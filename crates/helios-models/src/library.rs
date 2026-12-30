@@ -47,9 +47,12 @@ impl Library {
         if is_whole(&own) {
             return Some((own, true));
         }
-        // Another program may have fetched it from an older version of the page. The size says whether it is the same file.
-        let versions = self.shared.as_ref()?.join(format!("models--{}", file.repo.replace('/', "--"))).join("snapshots");
-        let found = versions.read_dir().ok()?.flatten().map(|version| version.path().join(&file.path)).find(|path| is_whole(path));
+        // The cache stores each file under its checksum, and the program that fetched it has compared the two. So the name says
+        // whether it is the same file, also in another version of the page.
+        let model = self.shared.as_ref()?.join(format!("models--{}", file.repo.replace('/', "--")));
+        let is_same = |path: &PathBuf| is_whole(path) && path.canonicalize().is_ok_and(|real| real.file_name() == Some(file.sha256.as_ref()));
+        let versions = model.join("snapshots").read_dir().ok()?.flatten();
+        let found = versions.map(|version| version.path().join(&file.path)).find(is_same);
         found.map(|path| (path, false))
     }
 
@@ -141,6 +144,19 @@ pub(crate) mod tests {
         fs::write(path, content).unwrap();
     }
 
+    /// The way the shared cache keeps a file: under its checksum, with links from every version.
+    #[cfg(unix)]
+    pub fn share(place: &Place, version: &str, file: &ModelFile, content: &[u8], sum: &str) -> PathBuf {
+        let model = place.0.join("shared/models--maker--model");
+        put(&model.join("blobs").join(sum), content);
+        let link = model.join("snapshots").join(version).join(&file.path);
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        let _ = fs::remove_file(&link);
+        std::os::unix::fs::symlink(model.join("blobs").join(sum), &link).unwrap();
+        link
+    }
+
+    #[cfg(unix)]
     #[test]
     fn finds_its_own_and_what_others_have() {
         let place = Place::new();
@@ -149,14 +165,17 @@ pub(crate) mod tests {
         assert!(library.installed(&model).is_none() && library.missing(&model).len() == 2);
         put(&library.place(&model.files[0]), b"weights");
         assert!(library.installed(&model).is_none() && library.missing(&model) == [&model.files[1]]);
-        let shared = place.0.join("shared/models--maker--model/snapshots/another-version/sub/v.gguf");
-        put(&shared, b"eye");
-        assert!(library.installed(&model).is_none(), "not the same file");
-        put(&shared, b"eyes");
+        let eyes = &model.files[1];
+        share(&place, "another-version", eyes, b"eye", &eyes.sha256);
+        assert!(library.installed(&model).is_none(), "not complete");
+        share(&place, "another-version", eyes, b"lies", "0123");
+        assert!(library.installed(&model).is_none(), "as long, but another file");
+        let shared = share(&place, "another-version", eyes, b"eyes", &eyes.sha256);
         let found = library.installed(&model).unwrap();
         assert_eq!((found.weights, found.vision, found.is_ours), (library.place(&model.files[0]), Some(shared), false));
     }
 
+    #[cfg(unix)]
     #[test]
     fn deletes_only_its_own() {
         let place = Place::new();
@@ -166,8 +185,7 @@ pub(crate) mod tests {
         for file in a.files.iter().chain(&b.files) {
             put(&library.place(file), &vec![0; file.bytes as usize]);
         }
-        let shared = place.0.join("shared/models--maker--model/snapshots/x/a.gguf");
-        put(&shared, b"aa");
+        let shared = share(&place, "x", &a.files[0], b"aa", &a.files[0].sha256);
         let stranger = library.own.join("maker/notes.txt");
         put(&stranger, b"mine");
         library.remove(&a, &[a.clone(), b.clone()]).unwrap();

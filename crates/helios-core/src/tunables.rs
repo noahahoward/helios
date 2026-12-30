@@ -37,3 +37,6 @@ pub const ANSWER_SHOWN: Duration = Duration::from_secs(10);
 pub const SHORT_ANSWER: usize = 200;
 /// How long quitting waits until everything has stopped.
 pub const QUIT_LIMIT: Duration = Duration::from_secs(2);
+/// How long a model stays after an answer, and after the bar was closed without a request.
+pub const MODEL_IDLE: Duration = Duration::from_secs(120);
+pub const MODEL_UNUSED: Duration = Duration::from_secs(20);

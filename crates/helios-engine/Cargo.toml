@@ -1,0 +1,15 @@
+[package]
+name = "helios-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+getrandom = "0.3"
+helios-core = { path = "../helios-core" }
+helios-models = { path = "../helios-models" }
+helios-platform = { path = "../helios-platform" }
+
+[lints]
+workspace = true

@@ -64,10 +64,15 @@ fn shader_cache() -> PathBuf {
     real(Path::new(&text)).join(ENGINE_ID)
 }
 
+/// Every place where files of users lie. The home folder is named as well, in case it lies somewhere else.
+fn private_places() -> String {
+    let home = quoted(&real(&std::env::home_dir().unwrap_or("/Users".into())));
+    format!(r#"(subpath {home}) (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/folders")"#)
+}
+
 fn engine_rules(program: &Path, readable: &[PathBuf], own: &Path) -> String {
     let (own, cache) = (quoted(&own_folder(own)), quoted(&shader_cache()));
-    let home = quoted(&real(&std::env::home_dir().unwrap_or("/Users".into())));
-    let program = quoted(&real(program));
+    let (program, private) = (quoted(&real(program)), private_places());
     let files: String = readable.iter().map(|path| format!("(allow file-read-data (literal {}))\n", quoted(&real(path)))).collect();
     format!(
         r#"(version 1)
@@ -79,8 +84,10 @@ fn engine_rules(program: &Path, readable: &[PathBuf], own: &Path) -> String {
 (deny file-write-unlink (literal {own}) (literal {cache}))
 (deny file-write-create (literal {own}))
 (allow file-write-data (literal "/dev/null"))
-(deny file-read-data (subpath {home}))
-(allow file-read-data (subpath {own}))
+(deny file-link)
+(deny file-clone)
+(deny file-read-data {private})
+(allow file-read-data (subpath {own}) (subpath {cache}))
 (allow file-read-data (literal {program}))
 {files}(deny process-fork)
 (deny process-exec*)
@@ -100,8 +107,7 @@ fn engine_rules(program: &Path, readable: &[PathBuf], own: &Path) -> String {
 
 /// The network, but only outwards and only encrypted web pages. No files of the user, nothing written, no other programs.
 fn download_rules(program: &Path) -> String {
-    let program = quoted(&real(program));
-    let home = quoted(&real(&std::env::home_dir().unwrap_or("/Users".into())));
+    let (program, private) = (quoted(&real(program)), private_places());
     format!(
         r#"(version 1)
 (allow default)
@@ -109,7 +115,7 @@ fn download_rules(program: &Path) -> String {
 (allow network-outbound (remote tcp "*:443") (literal "/private/var/run/mDNSResponder"))
 (deny file-write*)
 (allow file-write-data (literal "/dev/null"))
-(deny file-read-data (subpath {home}) (subpath "/Volumes") (subpath "/private/tmp"))
+(deny file-read-data {private})
 (allow file-read-data (literal {program}))
 (deny process-fork)
 (deny process-exec*)

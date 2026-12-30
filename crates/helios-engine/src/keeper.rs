@@ -1,0 +1,514 @@
+//! Loads the model when somebody needs it and lets it go soon afterwards. While the user just uses the computer, nothing is
+//! loaded.
+use crate::{
+    chat::{self, Answer, Message},
+    http,
+    launch::{Launch, arguments},
+};
+use helios_core::{ErrorCode, Problem, Result, StopSignal, StopToken};
+use helios_platform::{Cage, Cages, Child};
+use std::{
+    fs,
+    io::Write,
+    net::Shutdown,
+    path::{Path, PathBuf},
+    sync::{Arc, Condvar, Mutex, MutexGuard},
+    thread,
+    time::{Duration, Instant},
+};
+
+const LOAD_LIMIT: Duration = Duration::from_secs(180);
+/// How long the engine may be silent. Reading a long request takes a while on small computers.
+const SILENCE: Duration = Duration::from_secs(300);
+const LOOK: Duration = Duration::from_millis(30);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Model {
+    pub name: String,
+    pub weights: PathBuf,
+    pub vision: Option<PathBuf>,
+    pub context: u64,
+    pub repairs: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum State {
+    Off,
+    Loading,
+    Ready,
+    Failed(Problem),
+}
+
+struct Inner {
+    model: Option<Model>,
+    state: State,
+    /// Rises with every start and end. A thread that finds another number has lost its job.
+    run: u64,
+    child: Option<Box<dyn Child>>,
+    /// The bar that is open, the task that runs.
+    users: u32,
+    /// Without users, it goes then.
+    until: Instant,
+}
+
+struct Shared {
+    cages: Arc<dyn Cages>,
+    engine: PathBuf,
+    folder: PathBuf,
+    /// Asked just before loading: whether the model fits into memory right now.
+    fits: Box<dyn Fn(&Model) -> Result<()> + Send + Sync>,
+    inner: Mutex<Inner>,
+    changed: Condvar,
+}
+
+#[derive(Clone)]
+pub struct Keeper(Arc<Shared>);
+
+fn secret() -> String {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).expect("the system gives random numbers");
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+impl Keeper {
+    /// `folder` is for the socket, the key and the log; `engine` is the program.
+    pub fn new(cages: Arc<dyn Cages>, engine: PathBuf, folder: PathBuf, fits: impl Fn(&Model) -> Result<()> + Send + Sync + 'static) -> Self {
+        let inner = Inner { model: None, state: State::Off, run: 0, child: None, users: 0, until: Instant::now() };
+        Self(Arc::new(Shared { cages, engine, folder, fits: Box::new(fits), inner: Mutex::new(inner), changed: Condvar::new() }))
+    }
+
+    fn inner(&self) -> MutexGuard<'_, Inner> {
+        self.0.inner.lock().unwrap_or_else(|broken| broken.into_inner())
+    }
+
+    pub fn state(&self) -> State {
+        self.inner().state.clone()
+    }
+    pub fn model(&self) -> Option<Model> {
+        self.inner().model.clone()
+    }
+    /// What the engine holds in memory right now.
+    pub fn memory(&self) -> u64 {
+        self.inner().child.as_ref().map_or(0, |child| child.memory())
+    }
+
+    /// Another model, or none. The one before goes at once.
+    pub fn choose(&self, model: Option<Model>) {
+        let mut inner = self.inner();
+        if inner.model != model {
+            inner.model = model;
+            self.let_go(inner);
+        }
+    }
+
+    /// Somebody will probably ask something soon. Loading begins and nobody waits for it.
+    pub fn open(&self) {
+        let mut inner = self.inner();
+        inner.users += 1;
+        self.begin(inner);
+    }
+
+    /// The counterpart of `open`. After this time without anybody the model goes.
+    pub fn close(&self, grace: Duration) {
+        let mut inner = self.inner();
+        inner.users = inner.users.saturating_sub(1);
+        inner.until = Instant::now() + grace;
+    }
+
+    /// Ends the engine now, whoever uses it.
+    pub fn end(&self) {
+        self.let_go(self.inner());
+    }
+
+    fn let_go(&self, mut inner: MutexGuard<'_, Inner>) {
+        inner.run += 1;
+        inner.state = State::Off;
+        let child = inner.child.take();
+        drop(inner);
+        self.0.changed.notify_all();
+        drop(child); // ends it, which takes a moment
+    }
+
+    fn begin(&self, mut inner: MutexGuard<'_, Inner>) {
+        if matches!(inner.state, State::Loading | State::Ready) {
+            return;
+        }
+        let Some(model) = inner.model.clone() else { return };
+        inner.run += 1;
+        inner.state = State::Loading;
+        let (run, keeper) = (inner.run, self.clone());
+        drop(inner);
+        thread::spawn(move || {
+            let loaded = keeper.load(&model, run);
+            let mut inner = keeper.inner();
+            if inner.run != run {
+                return; // somebody has ended it meanwhile
+            }
+            match loaded {
+                Ok(()) => inner.state = State::Ready,
+                Err(problem) => {
+                    inner.state = State::Failed(problem);
+                    let child = inner.child.take();
+                    drop(inner);
+                    keeper.0.changed.notify_all();
+                    drop(child);
+                    return;
+                }
+            }
+            drop(inner);
+            keeper.0.changed.notify_all();
+            keeper.watch(run);
+        });
+    }
+
+    fn own(&self) -> PathBuf {
+        self.0.folder.join("main")
+    }
+    fn socket(&self) -> PathBuf {
+        self.own().join("engine.sock")
+    }
+    fn key_file(&self) -> PathBuf {
+        self.0.folder.join("main.key")
+    }
+
+    fn load(&self, model: &Model, run: u64) -> Result<()> {
+        (self.0.fits)(model)?;
+        let broken = |problem: std::io::Error| Problem::new(ErrorCode::EngineMissing).because(problem.kind());
+        let (socket, key_file) = (self.socket(), self.key_file());
+        helios_core::paths::private_folder(&self.0.folder).map_err(broken)?;
+        let _ = fs::remove_file(&key_file);
+        let key = secret();
+        private_file(&key_file).and_then(|mut file| file.write_all(key.as_bytes())).map_err(broken)?;
+        let launch = Launch {
+            weights: &model.weights,
+            vision: model.vision.as_deref(),
+            socket: &socket,
+            key: &key_file,
+            context: model.context,
+            repairs: model.repairs.clone(),
+        };
+        let readable: Vec<_> = [Some(&model.weights), model.vision.as_ref(), Some(&key_file)].into_iter().flatten().cloned().collect();
+        let child = self.0.cages.start(Cage::Engine, &self.0.engine, &arguments(&launch), &readable, &self.own())?;
+        {
+            let mut inner = self.inner();
+            if inner.run != run {
+                return Err(Problem::new(ErrorCode::Stopped)); // the child ends here
+            }
+            inner.child = Some(child);
+        }
+        let end = Instant::now() + LOAD_LIMIT;
+        while Instant::now() < end {
+            let healthy = http::send(&socket, &key, "/health", None, Duration::from_secs(2)).is_ok_and(|(reply, _)| reply.status == 200);
+            let mut inner = self.inner();
+            if inner.run != run {
+                return Err(Problem::new(ErrorCode::Stopped));
+            }
+            if healthy {
+                return Ok(());
+            }
+            if !inner.child.as_mut().is_some_and(|child| child.is_running()) {
+                return Err(Problem::about(ErrorCode::EngineCrashed, &model.name));
+            }
+            drop(inner);
+            thread::sleep(LOOK);
+        }
+        Err(Problem::about(ErrorCode::EngineLoadTimeout, &model.name))
+    }
+
+    /// Lets the model go when nobody has needed it for a while, and notices when the engine ends by itself.
+    fn watch(&self, run: u64) {
+        loop {
+            thread::sleep(LOOK * 4);
+            let mut inner = self.inner();
+            if inner.run != run {
+                return;
+            }
+            let is_running = inner.child.as_mut().is_some_and(|child| child.is_running());
+            if !is_running || (inner.users == 0 && Instant::now() >= inner.until) {
+                self.let_go(inner);
+                return;
+            }
+        }
+    }
+
+    /// Asks the model. `tell` gets the whole answer so far, whenever something was added. A stop ends it within a moment.
+    pub fn ask(&self, messages: &[Message], limit: u32, stop: (&StopSignal, StopToken), tell: &mut dyn FnMut(&str)) -> Result<Answer> {
+        self.open();
+        let answer = self.ready(stop).and_then(|()| self.talk(messages, limit, stop, tell));
+        self.close(helios_core::tunables::MODEL_IDLE);
+        // Closing the connection looks like a dead engine from here. What counts is why.
+        stop.0.check(stop.1)?;
+        answer
+    }
+
+    /// Waits until the model is loaded.
+    pub fn ready(&self, (signal, token): (&StopSignal, StopToken)) -> Result<()> {
+        let mut inner = self.inner();
+        if inner.model.is_none() {
+            return Err(Problem::new(ErrorCode::NoModel));
+        }
+        loop {
+            signal.check(token)?;
+            match &inner.state {
+                State::Ready => return Ok(()),
+                State::Failed(problem) => return Err(problem.clone()),
+                State::Off => return Err(Problem::new(ErrorCode::EngineCrashed)),
+                State::Loading => {}
+            }
+            let waited = self.0.changed.wait_timeout(inner, Duration::from_millis(50));
+            inner = waited.unwrap_or_else(|broken| broken.into_inner()).0;
+        }
+    }
+
+    fn talk(&self, messages: &[Message], limit: u32, (signal, token): (&StopSignal, StopToken), tell: &mut dyn FnMut(&str)) -> Result<Answer> {
+        let key = fs::read_to_string(self.key_file()).map_err(|problem| Problem::new(ErrorCode::EngineMissing).because(problem.kind()))?;
+        let (reply, connection) = http::send(&self.socket(), &key, "/v1/chat/completions", Some(&chat::body(messages, limit)), SILENCE)?;
+        let _ends_with_a_stop = signal.on_trip(move |_| _ = connection.shutdown(Shutdown::Both));
+        signal.check(token)?;
+        if reply.status != 200 {
+            return Err(Problem::new(ErrorCode::EngineRefused).because(reply.status));
+        }
+        let mut answer = Answer::default();
+        reply.events(|event| {
+            if chat::take(event, &mut answer)? {
+                tell(&answer.text);
+            }
+            Ok(true)
+        })?;
+        Ok(answer)
+    }
+}
+
+fn private_file(path: &Path) -> std::io::Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use helios_core::StopReason;
+    use std::{
+        io::{BufRead, BufReader, Read},
+        os::unix::net::UnixListener,
+        sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst},
+    };
+
+    /// An engine that answers slowly, word by word, until it is ended.
+    #[derive(Default)]
+    struct Pretend {
+        starts: AtomicU32,
+        alive: Arc<AtomicBool>,
+        /// It takes this many looks at its health until it is ready.
+        slow: u32,
+        dies: bool,
+        /// Connections that were closed in the middle of an answer.
+        broken_off: Arc<AtomicU32>,
+        asked: Arc<Mutex<Vec<String>>>,
+    }
+    struct Program(Arc<AtomicBool>);
+    impl Child for Program {
+        fn id(&self) -> u32 {
+            1
+        }
+        fn input(&mut self) -> Option<Box<dyn Write + Send>> {
+            None
+        }
+        fn output(&mut self) -> Option<Box<dyn Read + Send>> {
+            None
+        }
+        fn end(&mut self, _: Duration) {
+            self.0.store(false, SeqCst);
+        }
+        fn is_running(&mut self) -> bool {
+            self.0.load(SeqCst)
+        }
+        fn memory(&self) -> u64 {
+            7
+        }
+    }
+    impl Drop for Program {
+        fn drop(&mut self) {
+            self.0.store(false, SeqCst);
+        }
+    }
+    impl Cages for Pretend {
+        fn start(&self, cage: Cage, _: &Path, arguments: &[String], readable: &[PathBuf], own: &Path) -> Result<Box<dyn Child>> {
+            assert!(cage == Cage::Engine && readable.iter().any(|path| path.ends_with("main.key")));
+            self.starts.fetch_add(1, SeqCst);
+            self.alive.store(!self.dies, SeqCst);
+            fs::create_dir_all(own).unwrap();
+            let socket = &arguments[arguments.iter().position(|word| word == "--host").unwrap() + 1];
+            let _ = fs::remove_file(socket);
+            let listener = UnixListener::bind(socket).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let (alive, broken_off, asked) = (self.alive.clone(), self.broken_off.clone(), self.asked.clone());
+            let mut slow = self.slow;
+            thread::spawn(move || {
+                while alive.load(SeqCst) {
+                    let Ok((mut stream, _)) = listener.accept() else {
+                        thread::sleep(Duration::from_millis(1));
+                        continue;
+                    };
+                    stream.set_nonblocking(false).unwrap();
+                    let mut from = BufReader::new(stream.try_clone().unwrap());
+                    let (mut first, mut line, mut length) = (String::new(), String::new(), 0);
+                    from.read_line(&mut first).unwrap();
+                    while from.read_line(&mut line).unwrap() > 2 {
+                        if let Some(value) = line.strip_prefix("Content-Length: ") {
+                            length = value.trim().parse().unwrap();
+                        }
+                        line.clear();
+                    }
+                    if first.contains("/health") {
+                        let status = if slow > 0 { "503 Busy" } else { "200 OK" };
+                        slow = slow.saturating_sub(1);
+                        let _ = stream.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\n\r\n").as_bytes());
+                        continue;
+                    }
+                    let mut body = vec![0; length];
+                    from.read_exact(&mut body).unwrap();
+                    asked.lock().unwrap().push(String::from_utf8(body).unwrap());
+                    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n");
+                    for word in ["It ", "is ", "441", "."] {
+                        let event = format!("data: {{\"choices\":[{{\"delta\":{{\"content\":\"{word}\"}}}}]}}\n\n");
+                        if stream.write_all(event.as_bytes()).is_err() {
+                            broken_off.fetch_add(1, SeqCst);
+                            break;
+                        }
+                        thread::sleep(Duration::from_millis(20));
+                    }
+                    let _ = stream.write_all(b"data: [DONE]\n\n");
+                }
+            });
+            Ok(Box::new(Program(self.alive.clone())))
+        }
+    }
+
+    struct Bench {
+        keeper: Keeper,
+        cages: Arc<Pretend>,
+        folder: PathBuf,
+        signal: StopSignal,
+    }
+    impl Bench {
+        fn new(pretend: Pretend) -> Self {
+            Self::fitting(pretend, |_| Ok(()))
+        }
+        fn fitting(pretend: Pretend, fits: impl Fn(&Model) -> Result<()> + Send + Sync + 'static) -> Self {
+            static COUNT: AtomicU32 = AtomicU32::new(0);
+            let folder = std::env::temp_dir().join(format!("hk-{}-{}", std::process::id(), COUNT.fetch_add(1, SeqCst)));
+            let cages = Arc::new(pretend);
+            let keeper = Keeper::new(cages.clone(), "/engine".into(), folder.clone(), fits);
+            keeper.choose(Some(model("Holo")));
+            Self { keeper, cages, folder, signal: StopSignal::default() }
+        }
+        fn ask(&self, tell: &mut dyn FnMut(&str)) -> Result<Answer> {
+            self.keeper.ask(&[Message::new(crate::Speaker::User, "18% of 2450?")], 100, (&self.signal, self.signal.token()), tell)
+        }
+        #[track_caller]
+        fn until(&self, state: State) {
+            let end = Instant::now() + Duration::from_secs(3);
+            while self.keeper.state() != state {
+                assert!(Instant::now() < end, "still {:?}", self.keeper.state());
+                thread::sleep(Duration::from_millis(2));
+            }
+        }
+    }
+    impl Drop for Bench {
+        fn drop(&mut self) {
+            self.keeper.end();
+            let _ = fs::remove_dir_all(&self.folder);
+        }
+    }
+    fn model(name: &str) -> Model {
+        Model { name: name.into(), weights: "/w".into(), vision: None, context: 16_384, repairs: vec![] }
+    }
+
+    #[test]
+    fn answers_and_shows_every_word() {
+        let b = Bench::new(Pretend { slow: 3, ..Pretend::default() });
+        assert_eq!((b.keeper.state(), b.cages.starts.load(SeqCst), b.keeper.memory()), (State::Off, 0, 0), "nothing runs when idle");
+        let mut seen = vec![];
+        let answer = b.ask(&mut |text| seen.push(text.to_string())).unwrap();
+        assert_eq!((answer.text.as_str(), seen), ("It is 441.", vec!["It ".to_string(), "It is ".into(), "It is 441".into(), "It is 441.".into()]));
+        b.ask(&mut |_| ()).unwrap();
+        assert_eq!((b.cages.starts.load(SeqCst), b.keeper.memory()), (1, 7), "it stays for the next question");
+        assert!(b.cages.asked.lock().unwrap()[0].contains("18% of 2450?"));
+    }
+
+    /// The model loads while the user is still typing, and goes if they change their mind.
+    #[test]
+    fn loads_with_the_bar_and_goes_with_it() {
+        let b = Bench::new(Pretend { slow: 5, ..Pretend::default() });
+        let start = Instant::now();
+        b.keeper.open();
+        assert!(start.elapsed() < Duration::from_millis(20), "typing is never blocked");
+        b.until(State::Ready);
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(b.keeper.state(), State::Ready, "as long as the bar is open");
+        b.keeper.close(Duration::from_millis(50));
+        b.until(State::Off);
+        assert!(!b.cages.alive.load(SeqCst));
+    }
+
+    #[test]
+    fn a_stop_breaks_off_the_answer() {
+        let b = Bench::new(Pretend::default());
+        let (signal, mut stopped) = (b.signal.clone(), None);
+        let problem = b.ask(&mut |_| {
+            if stopped.is_none() {
+                stopped = Some(Instant::now());
+                signal.trip(StopReason::Hotkey);
+            }
+        });
+        assert_eq!(problem.unwrap_err().code, ErrorCode::Stopped);
+        assert!(stopped.unwrap().elapsed() < Duration::from_millis(100));
+        b.ask(&mut |_| ()).unwrap();
+        assert!(b.cages.broken_off.load(SeqCst) == 1 && b.cages.starts.load(SeqCst) == 1, "the engine heard it and goes on living");
+    }
+
+    #[test]
+    fn a_stop_ends_the_waiting_too() {
+        let b = Bench::new(Pretend { slow: 1000, ..Pretend::default() });
+        let signal = b.signal.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(60));
+            signal.trip(StopReason::Hotkey);
+        });
+        assert_eq!(b.ask(&mut |_| ()).unwrap_err().code, ErrorCode::Stopped);
+    }
+
+    #[test]
+    fn says_why_it_does_not_work() {
+        let code = |b: &Bench| b.ask(&mut |_| ()).unwrap_err();
+        let dead = Bench::new(Pretend { dies: true, slow: 9, ..Pretend::default() });
+        assert_eq!(code(&dead), Problem::about(ErrorCode::EngineCrashed, "Holo"));
+        let full = Bench::fitting(Pretend::default(), |model| Err(Problem::about(ErrorCode::NotEnoughMemory, &model.name)));
+        assert_eq!((code(&full).code, full.cages.starts.load(SeqCst)), (ErrorCode::NotEnoughMemory, 0), "asked before anything is loaded");
+        full.keeper.choose(None);
+        assert_eq!(code(&full).code, ErrorCode::NoModel);
+    }
+
+    #[test]
+    fn another_model_takes_its_place() {
+        let b = Bench::new(Pretend::default());
+        b.ask(&mut |_| ()).unwrap();
+        b.keeper.choose(Some(model("Holo")));
+        assert_eq!(b.keeper.state(), State::Ready, "the same one stays");
+        b.keeper.choose(Some(model("Qwen")));
+        assert!(b.keeper.state() == State::Off && !b.cages.alive.load(SeqCst));
+        b.ask(&mut |_| ()).unwrap();
+        assert_eq!(b.cages.starts.load(SeqCst), 2);
+    }
+
+    /// The engine ends by itself. The next question starts it again.
+    #[test]
+    fn comes_back_after_a_crash() {
+        let b = Bench::new(Pretend::default());
+        b.ask(&mut |_| ()).unwrap();
+        b.cages.alive.store(false, SeqCst);
+        b.until(State::Off);
+        assert_eq!(b.ask(&mut |_| ()).unwrap().text, "It is 441.");
+    }
+}

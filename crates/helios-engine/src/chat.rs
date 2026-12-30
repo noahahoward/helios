@@ -1,0 +1,129 @@
+//! What is said to a model, and how its answer arrives.
+use helios_core::{ErrorCode, Json, Problem, Result};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Speaker {
+    System,
+    User,
+    Model,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Part {
+    Text(String),
+    Jpeg(Vec<u8>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    pub speaker: Speaker,
+    pub parts: Vec<Part>,
+}
+
+impl Message {
+    pub fn new(speaker: Speaker, text: impl Into<String>) -> Self {
+        Self { speaker, parts: vec![Part::Text(text.into())] }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Answer {
+    pub text: String,
+    /// The model was not finished when it reached the limit.
+    pub is_cut_off: bool,
+}
+
+const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+fn base64(bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for three in bytes.chunks(3) {
+        let number = three.iter().fold(0u32, |sum, byte| sum << 8 | u32::from(*byte)) << (8 * (3 - three.len()));
+        for place in 0..4 {
+            let letter = LETTERS[(number >> (18 - 6 * place)) as usize & 63] as char;
+            text.push(if place <= three.len() { letter } else { '=' });
+        }
+    }
+    text
+}
+
+fn object(members: Vec<(&str, Json)>) -> Json {
+    Json::Object(members.into_iter().map(|(key, value)| (key.into(), value)).collect())
+}
+
+/// The request as the engine wants it.
+pub fn body(messages: &[Message], limit: u32) -> String {
+    let part = |part: &Part| match part {
+        Part::Text(text) => object(vec![("type", Json::text("text")), ("text", Json::text(text))]),
+        Part::Jpeg(bytes) => {
+            let address = Json::text(format!("data:image/jpeg;base64,{}", base64(bytes)));
+            object(vec![("type", Json::text("image_url")), ("image_url", object(vec![("url", address)]))])
+        }
+    };
+    let message = |message: &Message| {
+        let role = match message.speaker {
+            Speaker::System => "system",
+            Speaker::User => "user",
+            Speaker::Model => "assistant",
+        };
+        // Some templates take only plain text when there is no picture.
+        let content = if let [Part::Text(text)] = &message.parts[..] { Json::text(text) } else { Json::List(message.parts.iter().map(part).collect()) };
+        object(vec![("role", Json::text(role)), ("content", content)])
+    };
+    object(vec![
+        ("model", Json::text("main")),
+        ("stream", Json::Bool(true)),
+        ("cache_prompt", Json::Bool(true)),
+        ("temperature", Json::Int(0)),
+        ("max_tokens", Json::Int(limit.into())),
+        ("reasoning_effort", Json::text("none")),
+        ("chat_template_kwargs", object(vec![("enable_thinking", Json::Bool(false))])),
+        ("messages", Json::List(messages.iter().map(message).collect())),
+    ])
+    .to_string()
+}
+
+/// Adds one event to the answer. True if text was added.
+pub fn take(event: &str, answer: &mut Answer) -> Result<bool> {
+    let strange = || Problem::new(ErrorCode::EngineRefused).because("unknown event");
+    let event = Json::parse(event.as_bytes()).map_err(|_| strange())?;
+    if event.get("error").is_some() {
+        return Err(Problem::new(ErrorCode::EngineRefused).because("error event"));
+    }
+    let Some(Json::List(choices)) = event.get("choices") else { return Err(strange()) };
+    let Some(choice) = choices.first() else { return Ok(false) };
+    answer.is_cut_off |= choice.get("finish_reason").and_then(Json::as_str) == Some("length");
+    let text = choice.get("delta").and_then(|delta| delta.get("content")).and_then(Json::as_str).unwrap_or_default();
+    answer.text += text;
+    Ok(!text.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writes_what_the_engine_reads() {
+        for (bytes, text) in [(&b""[..], ""), (b"f", "Zg=="), (b"fo", "Zm8="), (b"foo", "Zm9v"), (b"foobar", "Zm9vYmFy"), (&[255, 254, 253, 0], "//79AA==")] {
+            assert_eq!(base64(bytes), text);
+        }
+        let picture = Message { speaker: Speaker::User, parts: vec![Part::Text("what \"is\" this?".into()), Part::Jpeg(b"foo".to_vec())] };
+        let body = body(&[Message::new(Speaker::System, "Be brief."), picture], 50);
+        let json = Json::parse(body.as_bytes()).unwrap();
+        assert_eq!(json.get("max_tokens").and_then(Json::as_int), Some(50));
+        assert!(body.contains(r#"{"role":"system","content":"Be brief."}"#), "{body}");
+        assert!(body.contains(r#"what \"is\" this?"#) && body.contains("data:image/jpeg;base64,Zm9v"));
+    }
+
+    #[test]
+    fn reads_the_answer_as_it_comes() {
+        let mut answer = Answer::default();
+        let mut add = |event: &str| take(event, &mut answer);
+        assert_eq!(add(r#"{"choices":[{"delta":{"role":"assistant","content":null}}]}"#), Ok(false));
+        assert_eq!(add(r#"{"choices":[{"delta":{"content":"It is "}}]}"#), Ok(true));
+        assert_eq!(add(r#"{"choices":[{"delta":{"content":"441"},"finish_reason":"length"}]}"#), Ok(true));
+        assert_eq!(add(r#"{"choices":[],"usage":{}}"#), Ok(false));
+        assert!(add(r#"{"error":{"message":"x"}}"#).is_err() && add("nonsense").is_err());
+        assert_eq!(answer, Answer { text: "It is 441".into(), is_cut_off: true });
+    }
+}

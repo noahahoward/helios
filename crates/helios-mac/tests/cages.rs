@@ -74,6 +74,37 @@ fn an_engine_gets_out_nowhere() {
     assert_eq!(lines, ["model yes", "secret no", "own yes", "outside no", "rules no", "port no", "program no"], "{said}");
 }
 
+/// A second name for a file of the user, inside the engine's own folder, would open it there. And secrets do not only lie in the
+/// home folder.
+#[test]
+fn an_engine_cannot_fetch_files_by_another_name() {
+    let place = Place::new("links");
+    let (secret, own) = (place.0.join("secret"), place.0.join("run/main"));
+    fs::write(&secret, "secret\n").unwrap();
+    let elsewhere = std::env::temp_dir().join(format!("helios-cage-secret-{}", std::process::id()));
+    fs::write(&elsewhere, "secret\n").unwrap();
+    let run = |program: &str, arguments: &[&str]| {
+        let arguments: Vec<_> = arguments.iter().map(|word| word.to_string()).collect();
+        let mut child = cages().start(Cage::Engine, program.as_ref(), &arguments, &[], &own).unwrap();
+        let end = Instant::now() + Duration::from_secs(3);
+        while child.is_running() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        fs::read_to_string(own.join("got")).is_ok_and(|text| text.contains("secret"))
+    };
+    let (from, outside, to) = (secret.to_string_lossy(), elsewhere.to_string_lossy(), own.join("got").to_string_lossy().into_owned());
+    let got = [
+        run("/bin/ln", &[&from, &to]),
+        run("/bin/cp", &["-c", &from, &to]),
+        run("/bin/cp", &[&from, &to]),
+        run("/bin/cp", &[&outside, &to]),
+        run("/bin/ln", &[&outside, &to]),
+    ];
+    let control = run("/bin/bash", &["-c", &format!("echo secret > '{to}'")]);
+    fs::remove_file(elsewhere).unwrap();
+    assert_eq!((got, control), ([false; 5], true));
+}
+
 #[test]
 fn an_engine_ends_when_it_is_let_go() {
     let place = Place::new("end");
@@ -104,10 +135,14 @@ fn the_downloader_gets_no_files() {
     let secret = place.0.join("secret");
     fs::write(&secret, "secret\n").unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let other = std::env::temp_dir().join(format!("helios-download-secret-{}", std::process::id()));
+    fs::write(&other, "secret\n").unwrap();
     let set = format!("MODEL=/etc/hosts; SECRET='{}'; OWN=/tmp; PORT={}\n{ESCAPE}", secret.display(), listener.local_addr().unwrap().port());
+    let set = format!("{set}try other 'read -r x < \"{}\"'\n", other.display());
     let mut child = cages().start(Cage::Download, "/bin/bash".as_ref(), &["-c".into(), set], &[], &place.0).unwrap();
     let mut said = String::new();
     child.output().unwrap().read_to_string(&mut said).unwrap();
     // The first line has to say yes. Otherwise the others would prove nothing.
-    assert_eq!(said, "model yes\nsecret no\nown no\noutside no\nrules no\nport no\nprogram no\nend\n");
+    assert_eq!(said, "model yes\nsecret no\nown no\noutside no\nrules no\nport no\nprogram no\nend\nother no\n");
+    fs::remove_file(other).unwrap();
 }

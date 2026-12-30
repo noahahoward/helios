@@ -1759,6 +1759,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "helios-engine"
+version = "0.0.1"
+dependencies = [
+ "getrandom 0.3.4",
+ "helios-core",
+ "helios-models",
+ "helios-platform",
+]
+
+[[package]]
 name = "helios-guard"
 version = "0.0.1"
 

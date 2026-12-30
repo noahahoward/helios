@@ -60,6 +60,7 @@ const LICENCES: &[&str] = &[
     "BSD-3-Clause",
     "BSL-1.0",
     "CC0-1.0",
+    "CDLA-Permissive-2.0", // only for data: the list of root certificates
     "GPL-3.0-only",
     "ISC",
     "MIT",
@@ -244,7 +245,9 @@ fn sources(name: &str, folder: &Path) -> Vec<String> {
     }
     for file in files(folder) {
         let text = fs::read_to_string(&file).unwrap_or_default();
-        if name != "xtask" && !MAY_GO_ONLINE.contains(&name) {
+        // The tests of the cages open a door on this computer, to prove that nobody in a cage gets through it.
+        let tests_cages = MAY_USE_UNSAFE.contains(&name) && file.ends_with("tests/cages.rs");
+        if name != "xtask" && !MAY_GO_ONLINE.contains(&name) && !tests_cages {
             for word in NETWORK_WORDS.iter().filter(|word| text.contains(**word)) {
                 problems.push(format!("{} uses {word}", file.display()));
             }

@@ -12,6 +12,8 @@ const MOST_KEYS: u64 = 100_000;
 const LONGEST_KEY: u64 = 1_000;
 /// Templates for chats are the longest texts that are kept.
 const LONGEST_TEXT: u64 = 2_000_000;
+/// All of them together, keys included. The largest real file has less than a tenth of it.
+const MOST_TEXT: u64 = 64_000_000;
 
 #[derive(Debug, Clone, PartialEq)]
 enum Value {
@@ -28,6 +30,8 @@ pub struct Header {
 struct Reader<R> {
     from: R,
     left: u64,
+    /// Bytes of text that may still be kept.
+    room: u64,
 }
 
 impl<R: Read + Seek> Reader<R> {
@@ -49,6 +53,8 @@ impl<R: Read + Seek> Reader<R> {
     }
     fn text(&mut self, longest: u64) -> Result<String> {
         let length = self.u64()?;
+        // Broken letters are replaced by a sign of three bytes.
+        self.room = self.room.checked_sub(length.saturating_mul(3)).ok_or_else(broken)?;
         if length > longest || length > self.left {
             return Err(broken());
         }
@@ -110,7 +116,7 @@ impl Header {
     }
 
     pub fn parse(from: impl Read + Seek, length: u64) -> Result<Header> {
-        let mut reader = Reader { from, left: length };
+        let mut reader = Reader { from, left: length, room: MOST_TEXT };
         if reader.take::<4>()? != *b"GGUF" || !(2..=3).contains(&reader.u32()?) {
             return Err(broken());
         }
@@ -224,6 +230,14 @@ mod tests {
             assert!(parse(bad).is_err());
         }
         assert!(parse(&good).is_ok() && start.elapsed().as_millis() < 100);
+    }
+
+    /// Many texts, each of them allowed, are too much together.
+    #[test]
+    fn keeps_only_so_much() {
+        let names: Vec<_> = (0..12).map(|i| format!("k{i}")).collect();
+        let entries: Vec<_> = names.iter().map(|name| (name.as_str(), 8, text(&"x".repeat(1_900_000)))).collect();
+        assert!(parse(&file(&entries)).is_err() && parse(&file(&entries[..8])).is_ok());
     }
 
     /// MiniCPM-o has 40 layers, of which only every fourth keeps everything.
