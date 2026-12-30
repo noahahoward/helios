@@ -41,6 +41,8 @@ pub trait Source {
     fn inside(&self, node: &Self::Node, thing: &Thing, most: u32) -> Option<(Vec<Self::Node>, u32)>;
 }
 
+/// What the rules get to see of a name, and what the model does.
+const LONGEST_NAME: usize = 400;
 const LONGEST_LABEL: usize = 80;
 const LONGEST_VALUE: usize = 160;
 const LONGEST_TEXT: usize = 400;
@@ -233,17 +235,27 @@ impl<S: Source> Walk<'_, S> {
 
     fn label(&mut self, thing: &Thing, inside: Option<&[S::Node]>) -> String {
         self.is_blurred = false;
-        let mut label = thing.names.iter().map(|name| cut(name, LONGEST_LABEL)).find(|name| !name.is_empty()).unwrap_or_default();
+        let is_command = matches!(
+            thing.role,
+            Role::Button | Role::Link | Role::Tab | Role::MenuItem | Role::Checkbox | Role::Radio | Role::Popup | Role::Disclosure | Role::Other
+        );
+        let is_too_long = |name: &str| name.chars().count() > LONGEST_NAME;
+        let own = thing.names.iter().find(|name| !name.trim().is_empty());
+        let mut label = own.map(|name| cut(name, LONGEST_NAME)).unwrap_or_default();
+        // The name of a file may be shortened. Half the name of a button is not its name.
+        self.is_blurred |= is_command && own.is_some_and(|name| is_too_long(name));
         if label.is_empty() && matches!(thing.role, Role::Row | Role::Cell | Role::Button | Role::Link | Role::Tab | Role::MenuItem | Role::Heading) {
             let (mut texts, mut looks) = (vec![], ROW_LOOKS);
             match inside {
-                Some(inside) => self.texts(inside, &mut texts, &mut looks),
+                Some(inside) => {
+                    self.texts(inside, &mut texts, &mut looks);
+                    self.is_blurred |= inside.len() >= self.limits.children as usize; // there may be more
+                }
                 None => self.is_blurred = true,
             }
-            label = cut(&texts.join(" · "), LONGEST_LABEL);
-            // The name of a file may be shortened. Half the name of a button is not its name.
-            let is_command = matches!(thing.role, Role::Button | Role::Link | Role::Tab | Role::MenuItem);
-            self.is_blurred |= is_command && (texts.len() >= ROW_TEXTS || texts.iter().map(|text| text.chars().count() + 3).sum::<usize>() > LONGEST_LABEL);
+            let all = texts.join(" · ");
+            self.is_blurred |= is_command && (texts.len() >= ROW_TEXTS || is_too_long(&all));
+            label = cut(&all, LONGEST_NAME);
         }
         if label.is_empty() && thing.is_search {
             label = "Search".into();
@@ -269,7 +281,7 @@ impl<S: Source> Walk<'_, S> {
             self.is_blurred |= thing.is_broken;
             let is_word = matches!(thing.role, Role::Text | Role::Heading | Role::Image | Role::Field | Role::Link | Role::Cell);
             let own =
-                thing.value.iter().filter(|_| thing.role != Role::Image).chain(&thing.names).map(|text| cut(text, LONGEST_LABEL)).find(|text| !text.is_empty());
+                thing.value.iter().filter(|_| thing.role != Role::Image).chain(&thing.names).map(|text| cut(text, LONGEST_NAME)).find(|text| !text.is_empty());
             match own.filter(|_| is_word) {
                 Some(text) if !texts.contains(&text) => texts.push(text),
                 Some(_) => {}
@@ -315,7 +327,14 @@ fn word(role: Role) -> &'static str {
 
 fn line(number: usize, element: &Element, clean: &dyn Fn(&str) -> String) -> String {
     let quoted = |text: &str| format!("\"{}\"", clean(text).replace('"', "'"));
-    let mut line = format!("{:indent$}e{} {} {}", "", number + 1, word(element.role), quoted(&element.label), indent = element.depth.min(12).into());
+    let mut line = format!(
+        "{:indent$}e{} {} {}",
+        "",
+        number + 1,
+        word(element.role),
+        quoted(&cut(&element.label, if element.role == Role::Text { LONGEST_TEXT } else { LONGEST_LABEL })),
+        indent = element.depth.min(12).into()
+    );
     let has_value = matches!(element.role, Role::Field | Role::TextArea | Role::Popup | Role::Slider | Role::Stepper);
     if has_value
         || element.value.as_deref().is_some_and(|value| !value.is_empty() && value != element.label) && !matches!(element.role, Role::Checkbox | Role::Radio)
@@ -537,7 +556,16 @@ mod tests {
         let words = |role, count: usize| fake(role, "", (0..count).map(|n| text(&format!("word {n}"))).collect());
         assert!(is_sure(&words(Role::Button, 2)) && !is_sure(&words(Role::Button, 7)), "too many words for a button");
         assert!(is_sure(&words(Role::Row, 7)), "a row is only a name");
-        assert!(!is_sure(&fake(Role::Link, "", vec![text(&"long ".repeat(15)), text("and delete everything")])));
+        assert!(!is_sure(&fake(Role::Link, "", vec![text(&"long ".repeat(79)), text("and delete everything")])));
+        // The model sees a short name, the rules the whole one, as long as there is a whole one.
+        let link = fake(Role::Link, &format!("{}delete", "long ".repeat(20)), vec![]);
+        let found = walk(&link, LIMITS, &Pretend::default()).0;
+        assert!(found[0].is_sure && found[0].label.ends_with(" delete") && !lines(&link).contains("delete") && lines(&link).chars().count() < 100);
+        assert!(!is_sure(&fake(Role::Checkbox, &"long ".repeat(100), vec![])));
+        let many = |count: usize| fake(Role::Row, "", (0..count).map(|_| text("same")).collect());
+        let few = Limits { children: 10, ..LIMITS };
+        let is_sure_of = |count| walk(&many(count), few, &Pretend::default()).0[0].is_sure;
+        assert_eq!((is_sure_of(9), is_sure_of(11)), (true, false), "some were not even handed over");
         let empty = (0..40).map(|_| fake(Role::Group, "", vec![])).collect();
         assert!(!is_sure(&fake(Role::Button, "", empty)), "it gave up looking");
         let mut closed = fake(Role::Button, "", vec![]);

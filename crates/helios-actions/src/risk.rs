@@ -178,8 +178,16 @@ fn is_for_documents(path: &str) -> bool {
         && !parts.iter().any(|part| part.starts_with('.') || ["library", "applications", "system", "bin", "sbin", "hooks", "opt", "usr", "etc"].contains(part))
 }
 
+fn is_finder(facts: &Facts) -> bool {
+    facts.app.eq_ignore_ascii_case("com.apple.finder")
+}
+/// Something is dropped or pasted into a folder in Finder, and there it only lies.
+fn lands_well(facts: &Facts) -> bool {
+    is_finder(facts) && facts.end_file.is_some_and(|end| end.is_folder && !end.is_program && is_for_documents(end.path))
+}
+
 fn opens(facts: &Facts) -> Opens {
-    let in_finder = facts.app.eq_ignore_ascii_case("com.apple.finder");
+    let in_finder = is_finder(facts);
     if !in_finder && !matches!(facts.action, Action::OpenPath(_)) {
         return Opens::Nothing;
     }
@@ -195,7 +203,6 @@ fn opens(facts: &Facts) -> Opens {
         Some(_) => Some(Opens::Nothing),
         None => Some(Opens::Program), // it may be an item of an open menu
     };
-    let lands_well = facts.end_file.is_some_and(|end| end.is_folder && !end.is_program && is_for_documents(end.path));
     // The whole name of a menu item. A file may be called "Paste Helper.app".
     let on_paste = target
         .is_some_and(|target| matches!(target.role, Role::MenuItem | Role::SeenText) && PASTE.split('|').any(|known| words(&target.label).trim() == known));
@@ -209,7 +216,7 @@ fn opens(facts: &Facts) -> Opens {
             _ => false,
         };
     if is_paste {
-        return if lands_well { Opens::Nothing } else { Opens::Program };
+        return if lands_well(facts) { Opens::Nothing } else { Opens::Program };
     }
     let known = match facts.action {
         Action::OpenPath(_) => None,
@@ -223,7 +230,7 @@ fn opens(facts: &Facts) -> Opens {
         Action::Menu(path) if path.first().is_some_and(|menu| ["edit", "view", "go", "window", "help"].contains(&words(menu).trim())) => Some(Opens::Nothing),
         Action::Menu(path) => path.last().map_or(Some(Opens::Program), |last| item(last)),
         // Dropping a file onto a program opens it there.
-        Action::Drag { .. } | Action::DragAt { .. } => Some(if lands_well { Opens::Nothing } else { Opens::Program }),
+        Action::Drag { .. } | Action::DragAt { .. } => Some(if lands_well(facts) { Opens::Nothing } else { Opens::Program }),
         _ => Some(Opens::Nothing),
     };
     if let Some(known) = known {
@@ -281,7 +288,7 @@ fn pressed<'a>(facts: &Facts<'a>) -> Pressed<'a> {
         Action::Drag { .. } | Action::DragAt { .. } => {
             press(facts.target);
             // On the empty space of a folder there is no control, but the folder is known.
-            if facts.end.is_some() || facts.end_file.is_none() {
+            if facts.end.is_some() || !lands_well(facts) {
                 press(facts.end);
             }
         }
@@ -728,6 +735,9 @@ mod tests {
             };
             assert_eq!(check(FINDER, double(), on(role, name), evil), ask(Install), "a file with the name of a command: {name}");
         }
+        // Only there and only in such folders the empty space is known.
+        assert_eq!(check(SAFARI, drag(), row(), into("/Users/a/Receipts")), ask(Unknown));
+        assert_eq!(check(TEXTEDIT, drag(), row(), into("/Applications")), ask(Unknown));
         assert_eq!(check(FINDER, press("cmd+v"), on(Role::Field, "report"), same), LOW, "into the name of a file");
         assert_eq!(check(TEXTEDIT, press("cmd+o"), None, same), LOW, "it only shows what there is to open");
     }
