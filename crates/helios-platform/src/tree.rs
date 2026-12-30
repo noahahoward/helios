@@ -82,6 +82,8 @@ struct Walk<'a, S: Source> {
     end: Instant,
     visited: u32,
     is_cut: bool,
+    /// Something that belongs to the name put together last could not be read.
+    is_blurred: bool,
     found: Vec<Element>,
 }
 
@@ -121,17 +123,18 @@ fn is_closed(role: Role) -> bool {
 pub fn again<S: Source>(source: &S, node: &S::Node) -> Option<(Thing, String)> {
     let total = std::time::Duration::from_millis(500);
     let limits = Limits { visited: 1, listed: 1, depth: 1, children: ROW_LOOKS, total };
-    let mut walk = Walk { source, limits, end: Instant::now() + total, visited: 0, is_cut: false, found: vec![] };
-    let thing = source.look(node)?;
+    let mut walk = Walk { source, limits, end: Instant::now() + total, visited: 0, is_cut: false, is_blurred: false, found: vec![] };
+    let mut thing = source.look(node)?;
     let (inside, _) = source.inside(node, &thing, limits.children);
     let label = walk.label(&thing, &inside);
+    thing.is_broken |= walk.is_blurred;
     let label = if thing.role == Role::Text { words(&thing, &label) } else { label };
     Some((thing, label))
 }
 
 /// Reads from the first root to the last. The second value is true if not everything could be read.
 pub fn read<S: Source>(source: &S, roots: Vec<S::Node>, seen: Rect, within: Context, limits: Limits) -> (Vec<Element>, bool) {
-    let mut walk = Walk { source, limits, end: Instant::now() + limits.total, visited: 0, is_cut: false, found: vec![] };
+    let mut walk = Walk { source, limits, end: Instant::now() + limits.total, visited: 0, is_cut: false, is_blurred: false, found: vec![] };
     let place = Place { depth: 0, indent: 0, seen, within, said: None };
     for root in roots {
         walk.visit(&root, place.clone());
@@ -152,7 +155,7 @@ impl<S: Source> Walk<'_, S> {
             return;
         }
         self.visited += 1;
-        let Some(thing) = self.source.look(node) else { return };
+        let Some(mut thing) = self.source.look(node) else { return };
         let frame = thing.frame.filter(|frame| frame.width > 0.0 && frame.height > 0.0);
         let visible = frame.and_then(|frame| frame.overlap(&place.seen));
         if frame.is_some() && visible.is_none() {
@@ -169,6 +172,7 @@ impl<S: Source> Walk<'_, S> {
         };
         self.is_cut |= inside.len() >= self.limits.children as usize;
         let label = self.label(&thing, &inside);
+        thing.is_broken |= self.is_blurred;
         let is_new_text = |text: &str| !text.is_empty() && place.said.as_ref().is_none_or(|said| !said.contains(text));
         let text = if thing.role == Role::Text { words(&thing, &label) } else { String::new() };
         let is_listed = visible.is_some()
@@ -226,6 +230,7 @@ impl<S: Source> Walk<'_, S> {
     }
 
     fn label(&mut self, thing: &Thing, inside: &[S::Node]) -> String {
+        self.is_blurred = false;
         let mut label = thing.names.iter().map(|name| cut(name, LONGEST_LABEL)).find(|name| !name.is_empty()).unwrap_or_default();
         if label.is_empty() && matches!(thing.role, Role::Row | Role::Cell | Role::Button | Role::Link | Role::Tab | Role::MenuItem | Role::Heading) {
             let (mut texts, mut looks) = (vec![], ROW_LOOKS);
@@ -245,7 +250,11 @@ impl<S: Source> Walk<'_, S> {
                 return;
             }
             *looks -= 1;
-            let Some(thing) = self.source.look(node) else { continue };
+            let Some(thing) = self.source.look(node) else {
+                self.is_blurred = true;
+                continue;
+            };
+            self.is_blurred |= thing.is_broken;
             let is_word = matches!(thing.role, Role::Text | Role::Heading | Role::Image | Role::Field | Role::Link | Role::Cell);
             let own =
                 thing.value.iter().filter(|_| thing.role != Role::Image).chain(&thing.names).map(|text| cut(text, LONGEST_LABEL)).find(|text| !text.is_empty());
@@ -504,6 +513,9 @@ mod tests {
         // One name around it that could not be read is enough, also in the middle of a whole window.
         let hidden = with(fake(Role::Group, "", vec![fake(Role::TextArea, "zsh", vec![])]), |group| group.is_broken = true);
         assert!(!walk(&hidden, LIMITS, &Pretend::default()).0[0].is_sure);
+        // The name of a row comes from the words in it, and one of them is missing.
+        let row = fake(Role::Row, "", vec![text("Invoice"), with(text(""), |word| word.is_broken = true)]);
+        assert!(!walk(&row, LIMITS, &Pretend::default()).0[0].is_sure);
         assert!(!walk(&with(fake(Role::Button, "", vec![]), |button| button.is_broken = true), LIMITS, &Pretend::default()).0[0].is_sure);
     }
 

@@ -315,8 +315,21 @@ pub fn read() -> Result<(), Box<dyn Error>> {
                 let words = helios_platform::tree::outline(&tree.menu, &tree.elements, 12_000, &helios_actions::text::clean);
                 let same = tree.elements.iter().filter(|element| helios_mac::MacReader.recheck(element) == helios_platform::Recheck::Same).count();
                 let agree = tree.elements.iter().filter(|element| helios_mac::MacReader.agrees(element)).count();
+                // What lies in the middle of each control: it, something else, only words, nothing, a problem.
+                let mut hits = [0; 5];
+                for element in &tree.elements {
+                    let place = element.visible.unwrap_or(element.frame).center();
+                    let hit = match helios_mac::MacReader.at(&app, place) {
+                        Ok(Some(hit)) if hit.label == element.label && hit.frame == element.frame => 0,
+                        Ok(Some(hit)) if hit.role == helios_platform::Role::SeenText => 2,
+                        Ok(Some(_)) => 1,
+                        Ok(None) => 3,
+                        Err(_) => 4,
+                    };
+                    hits[hit] += 1;
+                }
                 report += &format!(
-                    "## {name}: {} controls, {} letters, {} ms (longest {}), cut {}, found again {same}, same surroundings {agree}, default {:?}, window {:?}\n{words}\n",
+                    "## {name}: hits {hits:?}, {} controls, {} letters, {} ms (longest {}), cut {}, found again {same}, same surroundings {agree}, default {:?}, window {:?}\n{words}\n",
                     tree.elements.len(),
                     words.chars().count(),
                     times[2],

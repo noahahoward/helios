@@ -237,11 +237,19 @@ impl Source for Reading {
         if let Some((_, name)) = WINDOW_BUTTONS.iter().find(|(known, _)| *known == subrole) {
             names = vec![name.to_string()];
         }
+        // Everything that says what it is and what it is called. An answer that failed is not the same as no answer.
+        let mut is_unread = ["AXSubrole", "AXIdentifier", "AXTitleUIElement", "AXPosition", "AXSize"].iter().chain(&NAMES).any(|name| is_broken(get(name)));
+        is_unread |= role == Role::Text && is_broken(value);
         if names.is_empty()
             && let Some(title) = ax(get("AXTitleUIElement"))
-            && let Ok([value, title]) = title.ask(["AXValue", "AXTitle"])
         {
-            names.extend(text(&value).or(text(&title)));
+            match title.ask(["AXValue", "AXTitle"]) {
+                Ok([value, title]) => {
+                    is_unread |= is_broken(&value) || is_broken(&title);
+                    names.extend(text(&value).or(text(&title)));
+                }
+                Err(_) => is_unread = true,
+            }
         }
         let mut states = vec![];
         let is_control =
@@ -282,7 +290,7 @@ impl Source for Reading {
             is_search: subrole == "AXSearchField",
             is_window: kind == "AXWindow",
             is_app: kind == "AXApplication",
-            is_broken: ["AXSubrole", "AXTitle", "AXDescription", "AXIdentifier"].iter().any(|name| is_broken(get(name))),
+            is_broken: is_unread,
             file: get("AXURL").as_ref().and_then(|url| url.downcast_ref::<CFURL>()?.to_file_path()),
             is_page: kind == "AXWebArea",
             clips: kind == "AXScrollArea" || kind == "AXWebArea",
@@ -447,17 +455,21 @@ impl ScreenReader for MacReader {
             let status = AXUIElementCopyElementAtPosition(raw(&root.0), point.x as f32, point.y as f32, &raw mut found);
             (status, own(found))
         };
-        if status == kAXErrorAPIDisabled {
+        if !matches!(status, kAXErrorSuccess | kAXErrorNoValue) {
             return Err(problem(status, &app.name));
         }
         // Only what was hit and what is around it, never something else that happens to be in there.
         let alone = Limits { visited: 1, listed: 1, depth: 2, children: 30, total: std::time::Duration::from_millis(300) };
         let look = |node: &Ax| tree::read(&Reading, vec![node.clone()], Rect::new(-1e5, -1e5, 2e5, 2e5), context(node), alone).0.pop();
         let (mut node, mut words) = (ax(&found), None);
+        // From what was hit outwards to the window. If a single step cannot be read, nobody knows what lies there.
+        let gone = || Problem::new(ErrorCode::TargetGone);
         for _ in 0..MOST_PARENTS {
-            let Some(here) = node else { break };
-            if here.ask(["AXRole"]).map_or(true, |[role]| text(&role).is_none()) {
-                return Err(Problem::new(ErrorCode::TargetGone)); // what cannot be read is not passed over
+            let Some(here) = node else { return Ok(None) }; // nothing of this app lies there
+            let thing = Reading.look(&here).filter(|thing| !thing.is_broken).ok_or_else(gone)?;
+            if thing.is_window || thing.is_app {
+                // Only words lie there. Nobody knows what a press on them does.
+                return Ok(words.map(|words| Element { role: Role::SeenText, ..words }));
             }
             let element = look(&here).filter(|element| element.frame.contains(point));
             match element.as_ref().map(|element| element.role) {
@@ -465,10 +477,10 @@ impl ScreenReader for MacReader {
                 Some(Role::Group | Role::Area | Role::List | Role::Table) | None => {}
                 Some(_) => return Ok(element),
             }
-            node = here.ask(["AXParent"]).ok().and_then(|[parent]| ax(&parent));
+            let [parent] = here.ask(["AXParent"]).map_err(|_| gone())?;
+            node = Some(ax(&parent).ok_or_else(gone)?);
         }
-        // Only words lie there. Nobody knows what a press on them does.
-        Ok(words.map(|words| Element { role: Role::SeenText, ..words }))
+        Err(gone())
     }
 
     fn wake(&self, app: &App) {
