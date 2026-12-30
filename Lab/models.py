@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OWN = Path.home() / "Library/Application Support/Helios/Models"
 SHARED = Path.home() / ".cache/huggingface/hub"
-TESTS = "R2,R3,R4,R6,R7,R9,R10,R12"
+TESTS = "R2,R3,R4,R6,R7,R9,R10,R13,R12"
 
 
 def find(file):
