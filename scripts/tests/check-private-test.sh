@@ -104,6 +104,14 @@ expect "a file nobody can read is reported" 1 "notes.txt" bash "$script"
 repo; printf '\211PNG\r\n\032\n\000\000picture' > a.png; git add a.png
 expect "a picture is fine" 0 "" bash "$script"
 
+home=/Users                                  # in two pieces, so that this file does not find itself
+repo; save a.md "$home/a/x.pdf and $home/a"
+expect "the made-up user of the tests is nobody" 0 "" bash "$script"
+for name in ada anna a.b a-b b A; do
+  repo; save a.md "$home/$name/x"
+  expect "a real name is found: $name" 1 "" bash "$script"
+done
+
 repo; hook 1; save a.md "clean"
 expect "failing checks stop the push" 1 "" git push -q origin main
 

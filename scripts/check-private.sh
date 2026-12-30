@@ -20,7 +20,8 @@ root=$(git rev-parse --show-toplevel 2>/dev/null) && [ -n "$root" ] && cd "$root
 remote=""
 if [ "${1:-}" = "--remote" ]; then remote=${2:-}; shift 2; fi
 
-path='/Users/[A-Za-z][A-Za-z0-9._-]*'
+# "a" alone is the made-up user of the tests. Nothing else is let through.
+path='/Users/([A-Zb-z]|a[A-Za-z0-9._-])[A-Za-z0-9._-]*'
 address='[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}'
 # Addresses that are meant to be public, and image names such as icon@2x.png.
 allowed='@(users\.noreply\.github\.com|anthropic\.com|([A-Za-z0-9-]+\.)*example\.com|evil\.com|[23]x\.[a-z]+)$'
