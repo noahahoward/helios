@@ -169,7 +169,11 @@ impl Choices {
             "click" => Action::Click(id("on", &self.pressable)?),
             "double_click" => Action::DoubleClick(id("on", &self.pressable)?),
             "right_click" => Action::RightClick(id("on", &self.pressable)?),
-            "type" => Action::Type { on: id("on", &self.editable)?, text: text("text", 1900)?, replace: reply.get("replace")?.as_bool()? },
+            "type" => Action::Type {
+                on: id("on", &self.editable)?,
+                text: text("text", 1900).filter(|text| !text.chars().any(|sign| sign.is_control() && sign != '\n'))?,
+                replace: reply.get("replace")?.as_bool()?,
+            },
             "press" => Action::Press { keys: Combo::parse(&text("keys", 60)?)?, times: small("times", 20)? },
             "scroll" => {
                 let to = text("to", 5)?;
@@ -251,6 +255,10 @@ mod tests {
             r#""do":"click""#,
             r#""do":"click","on":"e1","force":true"#,
             r#""do":"type","on":"e2","text":"a","replace":"yes""#,
+            // A tab goes to the next control, and then the rest of the text would press that.
+            r#""do":"type","on":"e2","text":"a\t ","replace":true"#,
+            r#""do":"type","on":"e2","text":"a\u0003","replace":true"#,
+            r#""do":"type","on":"e2","text":"a\r","replace":true"#,
             r#""do":"press","keys":"cmd+banana","times":1"#,
             r#""do":"press","keys":"down","times":21"#,
             r#""do":"press","keys":"down","times":0"#,

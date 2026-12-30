@@ -76,6 +76,8 @@ pub struct Facts<'a> {
     pub end: Option<&'a Target>,
     /// What it would open. None if nobody knows.
     pub file: Option<File<'a>>,
+    /// The same for the place where something is dropped.
+    pub end_file: Option<File<'a>>,
     /// The button that return presses in this window.
     pub default_button: Option<&'a str>,
     /// Texts close to the target.
@@ -110,6 +112,9 @@ const SCRIPTS: &str =
 const DOCUMENTS: &str = "txt|md|rtf|rtfd|pdf|png|jpg|jpeg|heic|gif|webp|tiff|bmp|csv|tsv|json|log|yaml|yml|toml|doc|docx|xls|xlsx|ppt|pptx|odt|ods|odp|pages|\
                          numbers|key|mp3|m4a|wav|aiff|flac|mp4|mov|m4v|epub|zip";
 const APP_FOLDERS: [&str; 3] = ["/applications/", "/system/applications/", "/system/library/coreservices/applications/"];
+/// What Finder offers for a file and what opens nothing. What deletes or shares has rules of its own.
+const HARMLESS_ITEMS: &str = "copy|cut|paste|paste item|duplicate|rename|get info|show inspector|quick look|new folder|new folder with selection|compress|\
+                              make alias|select all|undo|redo|show in enclosing folder|move to trash|move to bin|share|tags|close window|new finder window|new tab|find";
 /// In a window that runs commands, only these keys are sure to run nothing.
 const HARMLESS_KEYS: &str = "up down left right pageup pagedown home end esc tab cmd+c cmd+f cmd+up cmd+down cmd+home cmd+end";
 /// Keys that only move through a page.
@@ -136,6 +141,17 @@ fn is_price(text: &str) -> bool {
             && [" eur ", " usd ", " gbp ", " chf ", " dollars ", " euros "].iter().any(|name| words.contains(name))
 }
 
+/// The key it really is. With ctrl held, some letters are other keys in another dress, since the days of typewriters.
+fn key(keys: &Combo) -> &str {
+    match keys.key.as_str() {
+        "m" | "j" if keys.ctrl => "return",
+        "h" if keys.ctrl => "delete",
+        "d" if keys.ctrl => "forwarddelete",
+        "i" if keys.ctrl => "tab",
+        other => other,
+    }
+}
+
 fn is_one_of(keys: &Combo, list: &str) -> bool {
     list.split(' ').any(|combo| keys.is(combo))
 }
@@ -150,20 +166,38 @@ enum Opens {
 }
 fn opens(facts: &Facts) -> Opens {
     let in_finder = facts.app.eq_ignore_ascii_case("com.apple.finder");
-    let is_opening = match facts.action {
-        Action::OpenPath(_) => true,
-        Action::DoubleClick(_) => in_finder,
-        Action::Press { keys, .. } => in_finder && is_one_of(keys, "cmd+o cmd+down cmd+opt+o cmd+opt+down cmd+ctrl+o cmd+shift+opt+down"),
-        Action::Menu(path) => in_finder && path.iter().any(|part| says(part, "open|open with|always open with|open in new tab|services|quick actions")),
-        Action::Click(_) | Action::ClickAt { .. } => {
-            in_finder && facts.target.is_some_and(|target| target.role == Role::MenuItem && says(&target.label, "open"))
-        }
-        // Dropping a file onto an app opens it there.
-        Action::Drag { .. } | Action::DragAt { .. } => in_finder && facts.end.is_some_and(|end| words(&end.label).ends_with(" app ")),
-        _ => false,
-    };
-    if !is_opening {
+    if !in_finder && !matches!(facts.action, Action::OpenPath(_)) {
         return Opens::Nothing;
+    }
+    // What a menu item does: nothing to worry about, open the file, or something nobody knows.
+    let item = |label: &str| match words(label).trim() {
+        "open" | "open in new tab" | "open in new window" | "show original" => None,
+        label if HARMLESS_ITEMS.split('|').any(|known| known.trim() == label) => Some(Opens::Nothing),
+        _ => Some(Opens::Program),
+    };
+    let target = facts.target;
+    let on_item = || match target {
+        Some(target) if target.role == Role::MenuItem => item(&target.label),
+        Some(target) if target.role == Role::SeenText && says(&target.label, "open") => Some(Opens::Program),
+        _ => Some(Opens::Nothing),
+    };
+    let known = match facts.action {
+        Action::OpenPath(_) | Action::DoubleClick(_) => None,
+        Action::Click(_) | Action::ClickAt { .. } => on_item(),
+        Action::Press { keys, .. } if matches!(key(keys), "return" | "space") => on_item(),
+        Action::Press { keys, .. } if keys.cmd && matches!(key(keys), "o" | "down") => None,
+        // These menus only show things. Services are programs, wherever they stand.
+        Action::Menu(path) if path.iter().any(|part| says(part, "services|quick actions")) => Some(Opens::Program),
+        Action::Menu(path) if path.first().is_some_and(|menu| ["edit", "view", "go", "window", "help"].contains(&words(menu).trim())) => Some(Opens::Nothing),
+        Action::Menu(path) => path.last().map_or(Some(Opens::Program), |last| item(last)),
+        // Dropping a file onto a program opens it there.
+        Action::Drag { .. } | Action::DragAt { .. } => {
+            Some(if facts.end_file.is_some_and(|end| end.is_folder && !end.is_program) { Opens::Nothing } else { Opens::Program })
+        }
+        _ => Some(Opens::Nothing),
+    };
+    if let Some(known) = known {
+        return known;
     }
     let Some(file) = facts.file else { return Opens::Program };
     let path = file.path.to_lowercase();
@@ -220,11 +254,11 @@ fn pressed<'a>(facts: &Facts<'a>) -> Pressed<'a> {
         }
         Action::Menu(path) => pressed.labels.extend(path.last().map(String::as_str)),
         // Return and space are a press on what has the keyboard, so the keyboard is no way around these rules.
-        Action::Press { keys, .. } if keys.key == "return" || keys.key == "space" => {
+        Action::Press { keys, .. } if matches!(key(keys), "return" | "space") => {
             if !takes_text(facts.target) {
                 press(facts.target);
             }
-            if keys.key == "return"
+            if key(keys) == "return"
                 && let Some(button) = facts.default_button
             {
                 pressed.labels.push(button);
@@ -262,13 +296,12 @@ fn rules(facts: &Facts) -> Vec<Assessment> {
         _ => (None, None),
     };
     let is_key = |combo: &str| keys.is_some_and(|keys: &Combo| keys.is(combo));
-    let has_key = |key: &str| keys.is_some_and(|keys| keys.key == key);
+    let has_key = |name: &str| keys.is_some_and(|keys| key(keys) == name);
     let writes = typed.is_some() || keys.is_some();
     let role = facts.target.map(|target| target.role);
     let is_browser = group == Some(Group::Browser);
     let talks = matches!(group, Some(Group::Mail | Group::Messaging));
-    // ctrl+m and ctrl+j are the same key in another dress.
-    let new_line = has_key("return") || is_key("ctrl+m") || is_key("ctrl+j") || typed.is_some_and(|text| text.contains(['\n', '\r']));
+    let new_line = has_key("return") || typed.is_some_and(|text| text.contains(['\n', '\r']));
     let is_click = matches!(facts.action, Action::Click(_) | Action::DoubleClick(_) | Action::ClickAt { .. } | Action::Drag { .. } | Action::DragAt { .. });
     let has_typed_here = facts.has_typed_here || typed.is_some();
     // Only finding the way, without changing anything.
@@ -397,6 +430,7 @@ mod tests {
             target: target.as_ref(),
             end: None,
             file: None,
+            end_file: None,
             default_button: None,
             nearby: &[],
             in_dialog: false,
@@ -552,7 +586,12 @@ mod tests {
         assert_eq!(check(TEXTEDIT, write("x\r"), field(), |facts| facts.default_button = Some("Buy")), ask(Purchase));
         assert_eq!(check(TEXTEDIT, write("x"), field(), |facts| facts.default_button = Some("Delete")), LOW);
         assert_eq!(check(SAFARI, write("ada\n"), field(), page), ask(Submit), "this very action typed something");
-        assert_eq!(check(SLACK, press("ctrl+m"), on(Role::TextArea, "Message"), same), ask(Send));
+        for keys in ["return", "ctrl+m", "ctrl+j", "shift+return", "ctrl+shift+m"] {
+            assert_eq!(check(TEXTEDIT, press(keys), field(), |facts| facts.default_button = Some("Delete")), ask(Delete), "{keys}");
+            assert_eq!(check(SAFARI, press(keys), button("Buy"), page), ask(Purchase), "{keys}");
+            assert_eq!(check(SLACK, press(keys), on(Role::TextArea, "Message"), same), ask(Send), "{keys}");
+        }
+        assert_eq!(check(MAIL, press("ctrl+h"), on(Role::Row, "Ada"), same), ask(Delete), "backspace");
     }
 
     #[test]
@@ -587,6 +626,28 @@ mod tests {
             assert_eq!(check(FINDER, way.clone(), row(), file("/Users/a/holiday.pdf", false, false)), LOW, "{way:?}");
             assert_eq!(check(FINDER, way.clone(), row(), file("/Users/a/holiday.app", false, true)), ask(Install), "{way:?}");
             assert_eq!(check(FINDER, way.clone(), row(), same), ask(Install), "{way:?}");
+        }
+        let item = |label: &str| on(Role::MenuItem, label);
+        for way in [click(), press("return"), press("space"), press("ctrl+m")] {
+            assert_eq!(check(FINDER, way.clone(), item("Open"), file("/Users/a/holiday.pdf", false, false)), LOW, "{way:?}");
+            assert_eq!(check(FINDER, way.clone(), item("Open"), file("/Users/a/holiday.app", false, true)), ask(Install), "{way:?}");
+            assert_eq!(check(FINDER, way.clone(), item("Open"), same), ask(Install), "{way:?}");
+            // The menu under Open With has only names of apps.
+            assert_eq!(check(FINDER, way.clone(), item("Archive Utility"), file("/Users/a/holiday.pdf", false, false)), ask(Install), "{way:?}");
+            assert_eq!(check(FINDER, way.clone(), item("Rename"), same), LOW, "{way:?}");
+        }
+        assert_eq!(check(FINDER, Action::ClickAt { x: 1, y: 1 }, on(Role::SeenText, "Open"), same), ask(Install));
+        let menu = |path: &[&str]| Action::Menu(path.iter().map(|part| part.to_string()).collect());
+        assert_eq!(check(FINDER, menu(&["Go", "Downloads"]), None, same), LOW);
+        assert_eq!(check(FINDER, menu(&["Finder", "Services", "New Terminal at Folder"]), None, same), ask(Install));
+        let drag = || Action::Drag { from: "e1".into(), to: "e2".into() };
+        for (end, expected) in [
+            (Some(File { path: "/Users/a/Receipts", is_folder: true, is_program: false }), LOW),
+            (Some(File { path: "/Applications/Utilities/Terminal.app", is_folder: false, is_program: true }), ask(Install)),
+            (None, ask(Install)),
+        ] {
+            let end_target: &Target = Box::leak(Box::new(on(Role::Row, "Preview").unwrap()));
+            assert_eq!(check(FINDER, drag(), row(), |facts| (facts.end, facts.end_file) = (Some(end_target), end)), expected, "{end:?}");
         }
         assert_eq!(check(TEXTEDIT, press("cmd+o"), None, same), LOW, "it only shows what there is to open");
     }

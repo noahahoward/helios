@@ -155,6 +155,10 @@ impl Fingers {
 
     /// One letter after the other. A new line is the return key; whether that may be pressed has been decided before.
     pub fn write(&self, text: &str, epoch: Epoch) -> Result<()> {
+        // A tab or another control sign is a key and no letter: it would lead the rest of the text somewhere else.
+        if text.chars().any(|sign| sign.is_control() && !matches!(sign, '\n' | '\r')) {
+            return Err(Problem::new(ErrorCode::BadReply).because("a control sign in the text"));
+        }
         let grip = self.begin(epoch)?;
         for letter in text.replace("\r\n", "\n").chars() {
             if matches!(letter, '\n' | '\r') {
@@ -275,6 +279,7 @@ mod tests {
         let (fingers, input, arbiter) = fingers();
         fingers.write("né😀\r\nx", arbiter.epoch()).unwrap();
         assert_eq!(input.log(), ["text n", "text é", "text 😀", "return down", "return up", "text x"]);
+        assert!(fingers.write("a\t ", arbiter.epoch()).is_err() && input.log().is_empty());
     }
 
     #[test]
