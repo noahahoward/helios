@@ -1,5 +1,5 @@
 import { ScrollView } from "std-widgets.slint";
-import { Theme, Icon, Label, Quiet, Push, IconPush, Toggle, Segments, Keycap, Rule, Group, FocusRing } from "theme.slint";
+import { Theme, Icon, Label, Quiet, Push, IconPush, Toggle, Segments, Keycap, Rule, Group, FocusRing, Field } from "theme.slint";
 import { Sun, Glow } from "sun.slint";
 
 export enum Sign { cursor, window }
@@ -244,6 +244,105 @@ export component TasksView inherits Rectangle {
     }
 }
 
+component Question inherits VerticalLayout {
+    in property <string> text;
+    in property <string> detail;
+    spacing: 8px;
+    vertical-stretch: 0;
+    alignment: start;
+    Label { text: root.text; font-weight: 600; }
+    @children
+    if root.detail != "": Quiet { text: root.detail; }
+}
+
+// What the first start asks and the account page changes later.
+component AboutYou inherits VerticalLayout {
+    in property <string> name;
+    in property <int> answers;
+    callback set-name(string);
+    callback set-answers(int);
+    spacing: 22px;
+    Question { text: "What should Helios call you?"; Field { name: "Your name"; example: "Your name"; text: root.name; edited(text) => { root.set-name(text); } } }
+    Question {
+        text: "How do you like your answers?";
+        HorizontalLayout { alignment: start; Segments { name: "Length of answers"; choices: ["Short", "Normal", "Detailed"]; chosen: root.answers; choose(i) => { root.set-answers(i); } } }
+    }
+}
+
+export component AccountView inherits Rectangle {
+    in property <string> name;
+    in property <int> answers;
+    in property <string> instructions;
+    in property <string> problem;
+    callback set-name(string);
+    callback set-answers(int);
+    callback set-instructions(string);
+    ScrollView {
+        VerticalLayout {
+            padding: 32px;
+            padding-top: 28px;
+            alignment: start;
+            Title { text: "Local account"; }
+            Rectangle { height: 6px; }
+            Label { text: "It exists only on this computer. There is no sign-in, and nobody else sees it."; color: Theme.quiet; }
+            Rectangle { height: 26px; }
+            AboutYou { name: root.name; answers: root.answers; set-name(text) => { root.set-name(text); } set-answers(i) => { root.set-answers(i); } }
+            Rectangle { height: 22px; }
+            Question {
+                text: "Your own instructions";
+                detail: "Helios reads them before every answer. They shape how it answers, not what it is allowed to do.";
+                Field { lines: 8; name: "Your own instructions"; example: "For example: I am a teacher. Use metric units. Explain things without technical words."; text: root.instructions; edited(text) => { root.set-instructions(text); } }
+            }
+            if root.problem != "": Quiet { text: root.problem; color: Theme.bad; }
+        }
+    }
+}
+
+component Person inherits Rectangle {
+    in property <string> name;
+    in property <string> initial;
+    in property <bool> chosen;
+    callback clicked;
+    height: 46px;
+    border-radius: Theme.round-control;
+    background: chosen ? Theme.raised : touch.has-hover ? Theme.raised.transparentize(55%) : transparent;
+    animate background { duration: Theme.quick; }
+    accessible-role: tab;
+    accessible-label: "Local account" + (name == "" ? "" : ", " + name);
+    accessible-item-selected: chosen;
+    accessible-action-default => { root.clicked(); }
+    focus := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return { root.clicked(); return accept; }
+            reject
+        }
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 7px;
+        padding-right: 7px;
+        spacing: 9px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                border-radius: 14px;
+                background: @linear-gradient(160deg, Theme.glow 0%, Theme.sun 80%);
+                Text { text: root.initial; color: Theme.on-sun; font-size: 13px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text { text: root.name == "" ? "You" : root.name; color: Theme.text; font-size: 13px; font-weight: 600; overflow: elide; }
+            Text { text: "Local account"; color: Theme.quiet; font-size: 11px; }
+        }
+    }
+    FocusRing { on: focus.has-focus; }
+}
+
 component Place inherits Rectangle {
     in property <string> name;
     in property <image> icon;
@@ -283,6 +382,14 @@ export component MainView inherits Rectangle {
     in property <bool> has-app-list;
     in property <string> note;
     in property <bool> has-model;
+    in property <string> name;
+    in property <string> initial;
+    in property <int> answers;
+    in property <string> instructions;
+    in property <string> account-problem;
+    callback set-name(string);
+    callback set-answers(int);
+    callback set-instructions(string);
     in property <[ModelRow]> models;
     in property <[int]> counts;
     callback download(int);
@@ -307,6 +414,7 @@ export component MainView inherits Rectangle {
             Place { name: "Models"; icon: @image-url("icons/box.svg"); chosen: root.page == 1; clicked => { root.page = 1; } }
             Place { name: "Permissions"; icon: @image-url("icons/key.svg"); chosen: root.page == 2; clicked => { root.page = 2; } }
             Rectangle { }
+            Person { name: root.name; initial: root.initial; chosen: root.page == 3; clicked => { root.page = 3; } }
             Place { name: "Settings"; icon: @image-url("icons/gear.svg"); clicked => { root.settings(); } }
         }
         Rectangle { width: 1px; background: Theme.line; }
@@ -314,6 +422,7 @@ export component MainView inherits Rectangle {
             horizontal-stretch: 1;
             if root.page == 0: TasksView { requests: root.requests; shortcut: root.shortcut; has-model: root.has-model; show-models => { root.page = 1; } new-task => { root.new-task(); } }
             if root.page == 1: ModelsView { models: root.models; counts: root.counts; download(i) => { root.download(i); } pause(i) => { root.pause(i); } use(i) => { root.use(i); } off => { root.off(); } remove(i) => { root.remove(i); } }
+            if root.page == 3: AccountView { name: root.name; answers: root.answers; instructions: root.instructions; problem: root.account-problem; set-name(text) => { root.set-name(text); } set-answers(i) => { root.set-answers(i); } set-instructions(text) => { root.set-instructions(text); } }
             if root.page == 2: PermissionsView { rows: root.rows; apps: root.apps; has-app-list: root.has-app-list; note: root.note; act(i) => { root.act(i); } help(i) => { root.help(i); } allow(i) => { root.allow(i); } add-app => { root.add-app(); } }
         }
     }
@@ -414,12 +523,32 @@ component Sunrise inherits Rectangle {
     }
 }
 
+component Steps inherits HorizontalLayout {
+    in property <string> words: "Continue";
+    in property <bool> main: true;
+    callback back;
+    callback next;
+    Push { text: "Back"; clicked => { root.back(); } }
+    Rectangle { horizontal-stretch: 1; }
+    Push { text: root.words; main: root.main; clicked => { root.next(); } }
+}
+
 export component WelcomeView inherits Rectangle {
     in-out property <int> page;
     in property <bool> full-access;
     in property <PermissionRow> control;
     in property <PermissionRow> screen;
     in property <string> steps;
+    in property <string> name;
+    in property <int> answers;
+    in property <[ModelRow]> models;
+    // One is here or on its way.
+    in property <bool> has-model;
+    callback set-name(string);
+    callback set-answers(int);
+    callback download(int);
+    callback pause(int);
+    callback use(int);
     callback choose(bool);
     callback act(int);
     callback help(int);
@@ -443,6 +572,32 @@ export component WelcomeView inherits Rectangle {
     if root.page == 1: VerticalLayout {
         padding: 30px;
         padding-top: 26px;
+        Title { text: "About you"; }
+        Rectangle { height: 6px; }
+        Quiet { text: "This stays on this computer. You can change it at any time under your name."; }
+        Rectangle { height: 26px; }
+        AboutYou { name: root.name; answers: root.answers; set-name(text) => { root.set-name(text); } set-answers(i) => { root.set-answers(i); } }
+        Rectangle { vertical-stretch: 1; }
+        Steps { back => { root.page = 0; } next => { root.page = 2; } }
+    }
+    if root.page == 3: VerticalLayout {
+        padding: 30px;
+        padding-top: 26px;
+        Title { text: "Give Helios something to think with"; }
+        Rectangle { height: 6px; }
+        Quiet { text: "The model does the thinking, on this computer. This one fits it well. There are others in the main window."; }
+        Rectangle { height: 22px; }
+        for model[i] in root.models: VerticalLayout {
+            if model.best: Group { ModelLine { model: model; download => { root.download(i); } pause => { root.pause(i); } use => { root.use(i); } } }
+        }
+        Rectangle { height: 10px; }
+        Quiet { text: "The files come from Hugging Face. You can go on while they load."; }
+        Rectangle { vertical-stretch: 1; }
+        Steps { words: root.has-model ? "Open Helios" : "Do this later"; main: root.has-model; back => { root.page = 2; } next => { root.finish(); } }
+    }
+    if root.page == 2: VerticalLayout {
+        padding: 30px;
+        padding-top: 26px;
         Title { text: "Which apps may Helios use?"; }
         Rectangle { height: 16px; }
         HorizontalLayout { alignment: start; Segments { name: "Which apps"; choices: ["All apps", "Only apps I choose"]; chosen: root.full-access ? 0 : 1; choose(i) => { root.choose(i == 0); } } }
@@ -453,10 +608,6 @@ export component WelcomeView inherits Rectangle {
         Rectangle { height: 10px; }
         Quiet { text: root.steps; }
         Rectangle { vertical-stretch: 1; }
-        HorizontalLayout {
-            property <bool> ready: root.control.good;
-            alignment: end;
-            Push { text: ready ? "Done" : "Do this later"; main: ready; clicked => { root.finish(); } }
-        }
+        Steps { words: root.control.good ? "Continue" : "Do this later"; main: root.control.good; back => { root.page = 1; } next => { root.page = 3; } }
     }
 }

@@ -16,3 +16,7 @@ all = "warn"
 
 [profile.release]
 lto = "thin"
+
+# Checksums of files with many GB. Without this a debug build needs a minute for what takes seconds.
+[profile.dev.package.sha2]
+opt-level = 3

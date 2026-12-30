@@ -144,6 +144,7 @@ fn every_screen() {
             ("tasks", 0, vec!["Make a folder called Receipts".into(), "What is 18% of 2,450?".into()]),
             ("models", 1, vec![]),
             ("permissions", 2, vec![]),
+            ("account", 3, vec![]),
         ] {
             let main = MainWindow::new().unwrap();
             main.global::<Palette>().set_color_scheme(scheme);
@@ -178,6 +179,9 @@ fn every_screen() {
                 model("MiniCPM-o 5.5", "Large and quick.", "22.3 GB, sees pictures, by OpenBMB", Standing::On, 1),
                 ModelRow { ..model("Muse-Glimmer 1.5 30B", "Careful and clever, but slow.", "17.4 GB, sees pictures, by Meta", Standing::Away, 2) },
             ]));
+            main.set_name("Ada Lovelace".into());
+            main.set_initial("A".into());
+            main.set_instructions(if dark { "I am a teacher. Use metric units.\nExplain things without technical words." } else { "" }.into());
             main.set_counts(list(vec![4, 1, 1]));
             main.set_requests(list(requests));
             main.set_has_model(name != "tasks-no-model");
@@ -204,16 +208,28 @@ fn every_screen() {
         ]));
         draw("settings", dark, 610, 560, &settings);
 
-        for page in [0, 1] {
+        for page in 0..4 {
             let welcome = WelcomeWindow::new().unwrap();
             welcome.global::<Palette>().set_color_scheme(scheme);
             welcome.global::<Theme>().set_still(true);
             welcome.set_page(page);
             welcome.set_full_access(true);
+            welcome.set_has_model(dark);
+            welcome.set_name(if dark { "" } else { "Ada" }.into());
+            welcome.set_models(list(vec![ModelRow {
+                name: "Holo 3.1 9B".into(),
+                line: "Made for using apps, and still light.".into(),
+                facts: "6.5 GB, sees pictures, by H Company".into(),
+                best: true,
+                standing: if dark { Standing::Coming } else { Standing::Away },
+                part: 0.3,
+                progress: "1.9 of 6.5 GB".into(),
+                ..Default::default()
+            }]));
             welcome.set_control(control.clone());
             welcome.set_screen(screen.clone());
             welcome.set_steps("In System Settings: switch Helios on, then choose all apps or the ones you want. Come back here afterwards.".into());
-            draw(&format!("welcome-{}", page + 1), dark, 500, 620, &welcome);
+            draw(&format!("welcome-{}", page + 1), dark, 540, 620, &welcome);
         }
     }
 }

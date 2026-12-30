@@ -199,6 +199,54 @@ export component Segments inherits Rectangle {
     }
 }
 
+// A place to write in. One line, or several with `lines`.
+export component Field inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> name;
+    in property <string> example;
+    in property <int> lines: 1;
+    callback edited(string);
+    callback accepted;
+    public function take-focus() { input.focus(); }
+    height: lines == 1 ? 36px : lines * 19px + 20px;
+    border-radius: Theme.round-control;
+    background: Theme.raised;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: input.has-focus ? Theme.sun : Theme.edge;
+    TouchArea { mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
+    flick := Flickable {
+        x: 12px;
+        y: 9px;
+        width: parent.width - 24px;
+        height: parent.height - 18px;
+        content-width: self.width;
+        content-height: max(self.height, input.preferred-height);
+        interactive: root.lines > 1;
+        input := TextInput {
+            width: parent.width;
+            height: parent.content-height;
+            font-size: 14px;
+            color: Theme.text;
+            selection-background-color: Theme.sun;
+            selection-foreground-color: Theme.on-sun;
+            single-line: root.lines == 1;
+            wrap: root.lines == 1 ? no-wrap : word-wrap;
+            vertical-alignment: root.lines == 1 ? center : top;
+            accessible-role: text-input;
+            accessible-label: root.name;
+            accessible-placeholder-text: root.example;
+            edited => { root.edited(self.text); }
+            accepted => { root.accepted(); }
+            // Keeps the line that is being written in sight.
+            cursor-position-changed(at) => {
+                if at.y + flick.content-y < 0px { flick.content-y = -at.y; }
+                if at.y + 19px + flick.content-y > flick.height { flick.content-y = flick.height - at.y - 19px; }
+            }
+        }
+    }
+    if root.text == "": Text { x: 12px; y: root.lines == 1 ? 0px : 9px; width: parent.width - 24px; height: root.lines == 1 ? parent.height : self.preferred-height; vertical-alignment: root.lines == 1 ? center : top; wrap: word-wrap; text: root.example; color: Theme.quiet; font-size: 14px; accessible-role: none; }
+}
+
 // A shortcut the way it looks on the keyboard.
 export component Keycap inherits Rectangle {
     in property <string> keys;

@@ -11,7 +11,10 @@ use helios_core::{
     error::ErrorAction,
     log,
     session::Session,
-    settings::{CURSOR_MOVEMENT, CursorMovement, FULL_ACCESS, HOT_CORNERS, KEEP_IN_MENU_BAR, KNOWS_HELIOS, OPEN_AT_LOGIN},
+    settings::{
+        AnswerLength, CURSOR_MOVEMENT, CursorMovement, FULL_ACCESS, HOT_CORNERS, KEEP_IN_MENU_BAR, KNOWS_HELIOS, OPEN_AT_LOGIN, USER_ANSWERS,
+        USER_INSTRUCTIONS, USER_NAME,
+    },
     tunables,
     watchdog::Watchdog,
 };
@@ -712,6 +715,9 @@ impl App {
                 on_pause => |app, row| app.with_model(row, Shelf::pause);
                 on_use => |app, row| app.with_model(row, Shelf::choose);
                 on_remove => |app, row| app.with_model(row, Shelf::remove);
+                on_set_name => |app, name| { app.keep(&USER_NAME, name.to_string()); app.refresh_account() };
+                on_set_answers => |app, index| app.set_answers(index);
+                on_set_instructions => |app, text| { app.keep(&USER_INSTRUCTIONS, text.to_string()); app.refresh_account() };
                 on_off => |app| if let Some(shelf) = &app.shelf { shelf.switch_off() };
             );
             self.windows.borrow_mut().main = Some(main);
@@ -719,6 +725,12 @@ impl App {
         self.access.borrow_mut().refresh();
         self.refresh_permissions();
         self.refresh_models();
+        self.refresh_account();
+        if let Some(main) = &self.windows.borrow().main {
+            // Only when the window opens: whoever is writing must not have the text put back under their hands.
+            main.set_name(self.settings.get(&USER_NAME).into());
+            main.set_instructions(self.settings.get(&USER_INSTRUCTIONS).into());
+        }
         self.refresh();
         let windows = self.windows.borrow();
         let Some(main) = windows.main.as_ref().map(ComponentHandle::clone_strong) else { return };
@@ -794,10 +806,18 @@ impl App {
             on_choose => |app, all| { app.keep(&FULL_ACCESS, all); app.refresh_permissions() };
             on_act => |app, row| app.ask_permission(row);
             on_help => |app, row| app.help_permission(row);
+            on_set_name => |app, name| app.keep(&USER_NAME, name.to_string());
+            on_set_answers => |app, index| app.set_answers(index);
+            on_download => |app, row| app.download_model(row);
+            on_pause => |app, row| app.with_model(row, Shelf::pause);
+            on_use => |app, row| app.with_model(row, Shelf::choose);
             on_finish => |app| app.finish_welcome();
         );
+        window.set_name(self.settings.get(&USER_NAME).into());
+        window.set_answers(self.settings.get(&USER_ANSWERS) as i32);
         self.windows.borrow_mut().welcome = Some(window.clone_strong());
         self.refresh_permissions();
+        self.refresh_models();
         self.bring_up("welcome", &window);
     }
 
@@ -948,6 +968,26 @@ impl App {
         window.set_keys(list(Shortcut::ALL.map(row)));
     }
 
+    // The local account
+
+    fn set_answers(&self, index: i32) {
+        self.keep(&USER_ANSWERS, [AnswerLength::Short, AnswerLength::Normal, AnswerLength::Detailed][index.clamp(0, 2) as usize]);
+        if let Some(welcome) = &self.windows.borrow().welcome {
+            welcome.set_answers(index);
+        }
+        self.refresh_account();
+    }
+
+    fn refresh_account(&self) {
+        let windows = self.windows.borrow();
+        let Some(main) = &windows.main else { return };
+        let name = self.settings.get(&USER_NAME);
+        let initial = name.trim().chars().next().map_or("Y".into(), |letter| letter.to_uppercase().to_string());
+        main.set_initial(initial.into());
+        main.set_answers(self.settings.get(&USER_ANSWERS) as i32);
+        main.set_account_problem(self.settings_problem.borrow().as_str().into());
+    }
+
     // Models
 
     fn with_model(&self, row: i32, run: fn(&Shelf, &str)) {
@@ -974,7 +1014,7 @@ impl App {
 
     fn refresh_models(&self) {
         let windows = self.windows.borrow();
-        let (Some(shelf), Some(main)) = (&self.shelf, &windows.main) else { return };
+        let Some(shelf) = &self.shelf else { return };
         let row = |row: shelf::Row| {
             let (standing, progress, words) = match row.standing {
                 Standing::Away => (helios_screens::Standing::Away, None, ""),
@@ -1002,6 +1042,11 @@ impl App {
             }
         };
         let rows: Vec<_> = shelf.rows().into_iter().map(row).collect();
+        if let Some(welcome) = &windows.welcome {
+            welcome.set_models(list(rows.clone()));
+            welcome.set_has_model(rows.iter().any(|row| matches!(row.standing, helios_screens::Standing::On | helios_screens::Standing::Coming)));
+        }
+        let Some(main) = &windows.main else { return };
         main.set_counts(list([0, 1, 2].map(|group| rows.iter().filter(|row| row.group == group).count() as i32)));
         main.set_models(list(rows));
         main.set_has_model(shelf.on().is_some());
@@ -1281,6 +1326,26 @@ mod tests {
         assert_eq!(b.open(), ["main"]);
         assert!(b.app.settings.get(&KNOWS_HELIOS));
         assert_eq!(Bench::known("greeted").open(), ["main"]);
+    }
+
+    /// What is asked on the first start is what the account page shows, and it is still there the next time.
+    #[test]
+    fn the_account_begins_with_the_first_start() {
+        let b = Bench::new("account", false, true);
+        {
+            let windows = b.app.windows.borrow();
+            let welcome = windows.welcome.as_ref().unwrap();
+            welcome.invoke_set_name("ada lovelace".into());
+            welcome.invoke_set_answers(2);
+        }
+        b.app.finish_welcome();
+        let main = b.app.windows.borrow().main.as_ref().unwrap().clone_strong();
+        assert_eq!((main.get_name().as_str(), main.get_initial().as_str(), main.get_answers()), ("ada lovelace", "A", 2));
+        main.invoke_set_instructions("Use metric units.".into());
+        main.invoke_set_name("".into());
+        let again = Settings::open(&b.folder.join("settings.json"));
+        assert_eq!((again.get(&USER_INSTRUCTIONS).as_str(), again.get(&USER_ANSWERS)), ("Use metric units.", AnswerLength::Detailed));
+        assert_eq!(main.get_initial(), "Y", "without a name it says You");
     }
 
     #[test]

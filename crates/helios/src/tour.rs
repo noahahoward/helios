@@ -187,7 +187,8 @@ pub fn ask() -> Result<(), Box<dyn Error>> {
     let mut arguments = std::env::args().skip(2);
     let (Some(name), Some(question)) = (arguments.next(), arguments.next()) else { return Err("helios --ask MODEL QUESTION [FILE]".into()) };
     let folder = std::env::temp_dir().join(format!("helios-ask-{}", std::process::id()));
-    let shelf = crate::parts::shelf(&Settings::open(&folder.join("settings.json")));
+    let settings = Settings::open(&folder.join("settings.json"));
+    let shelf = crate::parts::shelf(&settings);
     shelf.choose(&name);
     let model = shelf.keeper().model().ok_or("this model is not here")?;
     let files = arguments.map(PathBuf::from).map(|path| {
@@ -196,7 +197,7 @@ pub fn ask() -> Result<(), Box<dyn Error>> {
         Attachment { path, kind: if is_picture { AttachmentKind::Picture } else { AttachmentKind::File }, bytes }
     });
     let signal = StopSignal::default();
-    let answers = Answers::new(shelf.keeper().clone(), signal.clone());
+    let answers = Answers::new(shelf.keeper().clone(), signal.clone(), settings);
     let attachments: Vec<_> = files.collect();
     for turn in ["first", "second"] {
         let (start, times) = (Instant::now(), RefCell::new(vec![]));

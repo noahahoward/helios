@@ -46,6 +46,9 @@ macro_rules! choices {
 choices! {
     CursorMovement { Natural = "natural", Fast = "fast", Instant = "instant" }
 }
+choices! {
+    AnswerLength { Short = "short", Normal = "normal", Detailed = "detailed" }
+}
 
 /// A key press as this keyboard names it. Modifiers: 1 command or Windows key, 2 shift, 4 option or alt, 8 control.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -76,6 +79,10 @@ pub const KEEP_IN_MENU_BAR: Key<bool> = Key { name: "general.menuBar", fallback:
 pub const HOT_CORNERS: Key<bool> = Key { name: "general.hotCorners", fallback: || true };
 /// What the user said on the first page about apps: all of them, or only those they choose.
 pub const FULL_ACCESS: Key<bool> = Key { name: "agent.fullAccess", fallback: || true };
+/// The local account: what the user says about themselves. It stays in this file on this computer.
+pub const USER_NAME: Key<String> = Key { name: "user.name", fallback: String::new };
+pub const USER_ANSWERS: Key<AnswerLength> = Key { name: "user.answers", fallback: || AnswerLength::Short };
+pub const USER_INSTRUCTIONS: Key<String> = Key { name: "user.instructions", fallback: String::new };
 pub const KNOWS_HELIOS: Key<bool> = Key { name: "general.knowsHelios", fallback: || false };
 pub const CURSOR_MOVEMENT: Key<CursorMovement> = Key { name: "agent.cursor", fallback: || CursorMovement::Natural };
 

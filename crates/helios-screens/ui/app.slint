@@ -115,6 +115,14 @@ export component MainWindow inherits Framed {
     in property <bool> has-app-list <=> view.has-app-list;
     in property <string> note <=> view.note;
     in property <bool> has-model <=> view.has-model;
+    in property <string> name <=> view.name;
+    in property <string> initial <=> view.initial;
+    in property <int> answers <=> view.answers;
+    in property <string> instructions <=> view.instructions;
+    in property <string> account-problem <=> view.account-problem;
+    callback set-name <=> view.set-name;
+    callback set-answers <=> view.set-answers;
+    callback set-instructions <=> view.set-instructions;
     in property <[ModelRow]> models <=> view.models;
     in property <[int]> counts <=> view.counts;
     callback download <=> view.download;
@@ -156,12 +164,21 @@ export component WelcomeWindow inherits Framed {
     chosen(command) => { root.command(command); }
     title: "Welcome to Helios";
     width: 620px;
-    height: 500px;
+    height: 540px;
     in-out property <int> page <=> view.page;
     in property <bool> full-access <=> view.full-access;
     in property <PermissionRow> control <=> view.control;
     in property <PermissionRow> screen <=> view.screen;
     in property <string> steps <=> view.steps;
+    in property <string> name <=> view.name;
+    in property <int> answers <=> view.answers;
+    in property <[ModelRow]> models <=> view.models;
+    in property <bool> has-model <=> view.has-model;
+    callback set-name <=> view.set-name;
+    callback set-answers <=> view.set-answers;
+    callback download <=> view.download;
+    callback pause <=> view.pause;
+    callback use <=> view.use;
     callback choose <=> view.choose;
     callback act <=> view.act;
     callback help <=> view.help;

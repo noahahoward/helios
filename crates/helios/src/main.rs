@@ -29,7 +29,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let settings = Settings::open(&paths::support().join("settings.json"));
     let shelf = parts::shelf(&settings);
     let keeper = shelf.keeper().clone();
-    let answers = move |signal| Some(std::sync::Arc::new(helios_agent::Answers::new(keeper, signal)) as _);
+    let kept = settings.clone();
+    let answers = move |signal| Some(std::sync::Arc::new(helios_agent::Answers::new(keeper, signal, kept)) as _);
     let app = helios_ui::App::new(parts::system()?, settings, Some(shelf), answers)?;
     app.start();
     slint::run_event_loop_until_quit()?;
