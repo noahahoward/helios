@@ -17,6 +17,7 @@ Engines/out/
 *.gguf.part
 *.safetensors
 Lab/out/
+__pycache__/
 
 # macOS
 .DS_Store
