@@ -178,6 +178,8 @@ pub trait Apps: Send + Sync {
     fn activate(&self, app: &App) -> Result<()>;
     fn open(&self, id: &AppId) -> Result<App>;
     fn open_file(&self, path: &Path) -> Result<()>;
+    /// In the user's own browser. Helios itself does not go online for it.
+    fn open_page(&self, address: &str) -> Result<()>;
     fn is_elevated(&self, app: &App) -> bool;
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

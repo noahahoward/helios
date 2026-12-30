@@ -14,7 +14,7 @@ use objc2::{
 use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy, NSEvent, NSEventMask,
     NSEventModifierFlags, NSEventType, NSModalResponseOK, NSNormalWindowLevel, NSOpenPanel, NSPasteboard, NSPasteboardTypeString, NSRunningApplication,
-    NSScreen, NSStatusWindowLevel, NSView, NSWindow, NSWindowCollectionBehavior, NSWorkspace,
+    NSScreen, NSSound, NSStatusWindowLevel, NSView, NSWindow, NSWindowCollectionBehavior, NSWorkspace,
 };
 use objc2_core_graphics::{CGEvent, CGEventField};
 use objc2_foundation::{NSBundle, NSError, NSNotification, NSNotificationCenter, NSNumber, NSURL};
@@ -302,6 +302,12 @@ impl Desk for MacDesk {
     fn browse(&self, address: &str) {
         if let Some(url) = NSURL::URLWithString(&text(address)) {
             NSWorkspace::sharedWorkspace().openURL(&url);
+        }
+    }
+
+    fn chime(&self) {
+        if let Some(sound) = NSSound::soundNamed(&text("Glass")) {
+            sound.play();
         }
     }
 

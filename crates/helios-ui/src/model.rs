@@ -84,6 +84,7 @@ pub struct Model {
     mailbox: Mailbox,
     news: mpsc::Receiver<News>,
     waiting: VecDeque<NewTask>,
+    reminders: VecDeque<String>,
     /// The number of the task that runs. News from an earlier one do not count.
     running: Option<u64>,
     started: u64,
@@ -130,6 +131,7 @@ impl Model {
             mailbox,
             news,
             waiting: VecDeque::new(),
+            reminders: VecDeque::new(),
             running: None,
             started: 0,
             stopping: None,
@@ -285,6 +287,7 @@ impl Model {
             if let Some(next) = self.waiting.pop_front() {
                 self.start(next, Some(self.activity.phase.clone()));
             }
+            self.show_reminder();
         }
     }
 
@@ -380,7 +383,24 @@ impl Model {
     /// Takes the last message away, unless something is still going on.
     pub fn clear(&mut self) {
         if self.activity.phase.is_over() && self.stopping.is_none() && !self.is_running() {
+            self.activity.earlier = None;
             self.show(Phase::Idle);
+            self.show_reminder();
+        }
+    }
+
+    /// A timer is over. It is shown at once, or right after the task that runs.
+    pub fn remind(&mut self, about: String) {
+        self.reminders.push_back(about);
+        self.show_reminder();
+    }
+
+    fn show_reminder(&mut self) {
+        let is_free = !self.is_running() && self.stopping.is_none() && !matches!(self.activity.phase, Phase::Reminder(_));
+        if is_free && let Some(about) = self.reminders.pop_front() {
+            let earlier = Some(self.activity.phase.clone()).filter(|phase| matches!(phase, Phase::Done(_)));
+            self.activity = Activity { earlier, ..Activity::default() };
+            self.show(Phase::Reminder(about));
         }
     }
 
@@ -889,6 +909,22 @@ mod tests {
         assert_eq!(*b.phase(), warning);
         b.script.finish(None);
         b.until_phase(Phase::Stopped);
+        b.model.clear();
+        assert_eq!(*b.phase(), Phase::Idle);
+    }
+
+    /// A reminder must not get lost behind a task, and not push away an answer nobody has read.
+    #[test]
+    fn reminders_wait_for_their_turn() {
+        let mut b = Bench::working();
+        b.model.remind("pizza".into());
+        b.model.remind("tea".into());
+        assert_eq!(*b.phase(), Phase::Thinking);
+        b.script.finish(Some(done("441")));
+        b.until_phase(Phase::Reminder("pizza".into()));
+        assert_eq!(b.model.activity.earlier, Some(done("441")));
+        b.model.clear();
+        assert_eq!((b.phase(), b.model.activity.earlier.clone()), (&Phase::Reminder("tea".into()), None));
         b.model.clear();
         assert_eq!(*b.phase(), Phase::Idle);
     }

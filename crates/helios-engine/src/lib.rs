@@ -7,6 +7,6 @@ pub mod http;
 pub mod keeper;
 pub mod launch;
 
-pub use chat::{Answer, Message, Part, Speaker};
+pub use chat::{Answer, Form, Message, Part, Speaker, Way};
 #[cfg(unix)]
 pub use keeper::{Keeper, Model, State};

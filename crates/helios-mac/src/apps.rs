@@ -102,6 +102,13 @@ impl Apps for MacApps {
         if opened { Ok(()) } else { Err(Problem::about(ErrorCode::AppDidNotOpen, name)) }
     }
 
+    fn open_page(&self, address: &str) -> Result<()> {
+        // Other kinds of addresses can start programs or change settings.
+        let opened = address.starts_with("https://")
+            && autoreleasepool(|_| NSURL::URLWithString(&text(address)).is_some_and(|url| NSWorkspace::sharedWorkspace().openURL(&url)));
+        if opened { Ok(()) } else { Err(Problem::about(ErrorCode::AppDidNotOpen, "The browser")) }
+    }
+
     /// macOS has no such programs with windows.
     fn is_elevated(&self, _app: &App) -> bool {
         false

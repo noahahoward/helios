@@ -82,6 +82,8 @@ pub const FULL_ACCESS: Key<bool> = Key { name: "agent.fullAccess", fallback: || 
 /// The local account: what the user says about themselves. It stays in this file on this computer.
 pub const USER_NAME: Key<String> = Key { name: "user.name", fallback: String::new };
 pub const USER_ANSWERS: Key<AnswerLength> = Key { name: "user.answers", fallback: || AnswerLength::Short };
+/// What the user asked Helios to remember, one thing on each line.
+pub const USER_NOTES: Key<String> = Key { name: "user.notes", fallback: String::new };
 pub const USER_INSTRUCTIONS: Key<String> = Key { name: "user.instructions", fallback: String::new };
 pub const KNOWS_HELIOS: Key<bool> = Key { name: "general.knowsHelios", fallback: || false };
 pub const CURSOR_MOVEMENT: Key<CursorMovement> = Key { name: "agent.cursor", fallback: || CursorMovement::Natural };

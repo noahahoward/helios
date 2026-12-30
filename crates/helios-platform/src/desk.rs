@@ -67,6 +67,8 @@ pub trait Desk {
     fn copy(&self, text: &str);
     /// Opens a page in the user's browser. Helios itself does not go online for it.
     fn browse(&self, address: &str);
+    /// A short sound, so that a reminder is noticed.
+    fn chime(&self);
     fn show_about(&self);
     fn show_licences(&self);
     fn opens_at_login(&self) -> bool;

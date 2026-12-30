@@ -273,10 +273,12 @@ export component AccountView inherits Rectangle {
     in property <string> name;
     in property <int> answers;
     in property <string> instructions;
+    in property <string> notes;
     in property <string> problem;
     callback set-name(string);
     callback set-answers(int);
     callback set-instructions(string);
+    callback set-notes(string);
     ScrollView {
         VerticalLayout {
             padding: 32px;
@@ -292,6 +294,12 @@ export component AccountView inherits Rectangle {
                 text: "Your own instructions";
                 detail: "Helios reads them before every answer. They shape how it answers, not what it is allowed to do.";
                 Field { lines: 8; name: "Your own instructions"; example: "For example: I am a teacher. Use metric units. Explain things without technical words."; text: root.instructions; edited(text) => { root.set-instructions(text); } }
+            }
+            Rectangle { height: 22px; }
+            Question {
+                text: "What Helios remembers";
+                detail: "Say \"remember that …\" and it stands here. You can change or delete it.";
+                Field { lines: 5; name: "What Helios remembers"; example: "Nothing yet."; text: root.notes; edited(text) => { root.set-notes(text); } }
             }
             if root.problem != "": Quiet { text: root.problem; color: Theme.bad; }
         }
@@ -386,7 +394,9 @@ export component MainView inherits Rectangle {
     in property <string> initial;
     in property <int> answers;
     in property <string> instructions;
+    in property <string> notes;
     in property <string> account-problem;
+    callback set-notes(string);
     callback set-name(string);
     callback set-answers(int);
     callback set-instructions(string);
@@ -422,7 +432,7 @@ export component MainView inherits Rectangle {
             horizontal-stretch: 1;
             if root.page == 0: TasksView { requests: root.requests; shortcut: root.shortcut; has-model: root.has-model; show-models => { root.page = 1; } new-task => { root.new-task(); } }
             if root.page == 1: ModelsView { models: root.models; counts: root.counts; download(i) => { root.download(i); } pause(i) => { root.pause(i); } use(i) => { root.use(i); } off => { root.off(); } remove(i) => { root.remove(i); } }
-            if root.page == 3: AccountView { name: root.name; answers: root.answers; instructions: root.instructions; problem: root.account-problem; set-name(text) => { root.set-name(text); } set-answers(i) => { root.set-answers(i); } set-instructions(text) => { root.set-instructions(text); } }
+            if root.page == 3: AccountView { name: root.name; answers: root.answers; instructions: root.instructions; notes: root.notes; problem: root.account-problem; set-notes(text) => { root.set-notes(text); } set-name(text) => { root.set-name(text); } set-answers(i) => { root.set-answers(i); } set-instructions(text) => { root.set-instructions(text); } }
             if root.page == 2: PermissionsView { rows: root.rows; apps: root.apps; has-app-list: root.has-app-list; note: root.note; act(i) => { root.act(i); } help(i) => { root.help(i); } allow(i) => { root.allow(i); } add-app => { root.add-app(); } }
         }
     }

@@ -1745,6 +1745,7 @@ dependencies = [
  "helios-core",
  "helios-engine",
  "helios-platform",
+ "helios-test",
 ]
 
 [[package]]

@@ -5,6 +5,8 @@ pub mod app;
 pub mod bar;
 pub mod corners;
 pub mod guide;
+#[cfg(unix)]
+pub mod hands;
 pub mod keys;
 pub mod model;
 #[cfg(unix)]
@@ -16,6 +18,8 @@ pub use app::{App, System};
 pub use bar::{Bar, FollowUp};
 pub use corners::{Corner, Corners};
 pub use guide::{Freeze, Glide, Guide};
+#[cfg(unix)]
+pub use hands::AppHands;
 pub use keys::ShortcutKeys;
 pub use model::{Activity, Model};
 #[cfg(unix)]

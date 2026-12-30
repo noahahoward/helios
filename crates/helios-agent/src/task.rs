@@ -69,6 +69,8 @@ pub enum Phase {
     Stopped,
     Done(String),
     Unconfirmed,
+    /// Something the user asked to be told now. It stays until somebody has seen it.
+    Reminder(String),
     Failed(Problem),
 }
 
@@ -88,6 +90,7 @@ impl Phase {
             Self::Stopped => "Stopped".into(),
             Self::Done(answer) if answer.is_empty() => "Done".into(),
             Self::Done(answer) => answer.clone(),
+            Self::Reminder(about) => format!("You wanted to be reminded: {about}"),
             Self::Unconfirmed => "Finished, but I could not confirm it".into(),
             Self::Failed(problem) => problem.message(),
         }
@@ -99,7 +102,7 @@ impl Phase {
     }
 
     pub fn is_over(&self) -> bool {
-        matches!(self, Self::Stopped | Self::Done(_) | Self::Unconfirmed | Self::Failed(_))
+        matches!(self, Self::Stopped | Self::Done(_) | Self::Unconfirmed | Self::Reminder(_) | Self::Failed(_))
     }
 }
 

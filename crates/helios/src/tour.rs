@@ -197,7 +197,8 @@ pub fn ask() -> Result<(), Box<dyn Error>> {
         Attachment { path, kind: if is_picture { AttachmentKind::Picture } else { AttachmentKind::File }, bytes }
     });
     let signal = StopSignal::default();
-    let answers = Answers::new(shelf.keeper().clone(), signal.clone(), settings);
+    let hands = Arc::new(helios_ui::AppHands::new(Arc::new(MacApps), settings.clone(), |about| println!("reminder: {about}")));
+    let answers = Answers::new(shelf.keeper().clone(), hands, signal.clone(), settings);
     let attachments: Vec<_> = files.collect();
     for turn in ["first", "second"] {
         let (start, times) = (Instant::now(), RefCell::new(vec![]));

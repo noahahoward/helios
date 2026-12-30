@@ -1,7 +1,7 @@
 //! Loads the model when somebody needs it and lets it go soon afterwards. While the user just uses the computer, nothing is
 //! loaded.
 use crate::{
-    chat::{self, Answer, Message},
+    chat::{self, Answer, Form, Message, Speaker, Way},
     http,
     launch::{Launch, arguments},
 };
@@ -50,6 +50,8 @@ struct Inner {
     users: u32,
     /// Without users, it goes then.
     until: Instant,
+    /// How the model of this run takes a form. The inner None: not at all.
+    way: Option<Option<Way>>,
 }
 
 type Fits = Box<dyn Fn(&Model) -> Result<u64> + Send + Sync>;
@@ -76,7 +78,7 @@ fn secret() -> String {
 impl Keeper {
     /// `folder` is for the socket, the key and the log; `engine` is the program.
     pub fn new(cages: Arc<dyn Cages>, engine: PathBuf, folder: PathBuf, fits: impl Fn(&Model) -> Result<u64> + Send + Sync + 'static) -> Self {
-        let inner = Inner { model: None, state: State::Off, run: 0, child: None, users: 0, until: Instant::now() };
+        let inner = Inner { model: None, state: State::Off, run: 0, child: None, users: 0, until: Instant::now(), way: None };
         Self(Arc::new(Shared { cages, engine, folder, fits: Box::new(fits), inner: Mutex::new(inner), changed: Condvar::new() }))
     }
 
@@ -100,6 +102,7 @@ impl Keeper {
         let mut inner = self.inner();
         if inner.model != model {
             inner.model = model;
+            inner.way = None;
             self.let_go(inner);
         }
     }
@@ -230,9 +233,16 @@ impl Keeper {
     }
 
     /// Asks the model. `tell` gets the whole answer so far, whenever something was added. A stop ends it within a moment.
-    pub fn ask(&self, messages: &[Message], limit: u32, stop: (&StopSignal, StopToken), tell: &mut dyn FnMut(&str)) -> Result<Answer> {
+    /// With a `form`, the answer is in it, or the problem says that this model cannot do that.
+    pub fn ask(&self, messages: &[Message], limit: u32, form: Option<&Form>, stop: (&StopSignal, StopToken), tell: &mut dyn FnMut(&str)) -> Result<Answer> {
         self.open();
-        let answer = self.ready(stop).and_then(|()| self.talk(messages, limit, stop, tell));
+        let answer = self.ready(stop).and_then(|()| match form {
+            None => self.talk(messages, limit, None, stop, tell),
+            Some(form) => {
+                let way = self.way(stop)?.ok_or_else(|| Problem::new(ErrorCode::BadReply).because("takes no form"))?;
+                self.talk(messages, limit, Some((form, way)), stop, tell)
+            }
+        });
         self.close(helios_core::tunables::MODEL_IDLE);
         // Closing the connection looks like a dead engine from here. What counts is why.
         stop.0.check(stop.1)?;
@@ -258,14 +268,41 @@ impl Keeper {
         }
     }
 
-    fn talk(&self, messages: &[Message], limit: u32, (signal, token): (&StopSignal, StopToken), tell: &mut dyn FnMut(&str)) -> Result<Answer> {
+    /// Tries out once how this model takes a form.
+    fn way(&self, stop: (&StopSignal, StopToken)) -> Result<Option<Way>> {
+        if let Some(way) = self.inner().way {
+            return Ok(way);
+        }
+        let form = Form { start: "{\"say\":\"".into(), rules: "root ::= [a-z]{1,8} \"\\\",\\\"ok\\\":true}\"\n".into() };
+        let question = [Message::new(Speaker::User, "Answer with JSON: {\"say\":\"hello\",\"ok\":true}")];
+        let mut found = None;
+        for way in [Way::Direct, Way::Continued] {
+            let reply = self.talk(&question, 40, Some((&form, way)), stop, &mut |_| ());
+            stop.0.check(stop.1)?;
+            if reply.is_ok_and(|reply| helios_core::Json::parse(reply.text.trim().as_bytes()).is_ok_and(|json| json.get("ok").is_some())) {
+                found = Some(way);
+                break;
+            }
+        }
+        self.inner().way = Some(found);
+        Ok(found)
+    }
+
+    fn talk(
+        &self,
+        messages: &[Message],
+        limit: u32,
+        form: Option<(&Form, Way)>,
+        (signal, token): (&StopSignal, StopToken),
+        tell: &mut dyn FnMut(&str),
+    ) -> Result<Answer> {
         let key = fs::read_to_string(self.key_file()).map_err(|problem| Problem::new(ErrorCode::EngineMissing).because(problem.kind()))?;
         let stream = http::connect(&self.socket(), SILENCE)?;
         // Before anything is sent: the engine reads for a while before it says its first word, and a stop must not wait for that.
         let handle = stream.try_clone().map_err(|problem| Problem::new(ErrorCode::EngineCrashed).because(problem.kind()))?;
         let _ends_with_a_stop = signal.on_trip(move |_| _ = handle.shutdown(Shutdown::Both));
         signal.check(token)?;
-        let reply = http::send(stream, &key, "/v1/chat/completions", Some(&chat::body(messages, limit)))?;
+        let reply = http::send(stream, &key, "/v1/chat/completions", Some(&chat::body(messages, limit, form)))?;
         if reply.status != 200 {
             return Err(Problem::new(ErrorCode::EngineRefused).because(reply.status));
         }
@@ -276,11 +313,22 @@ impl Keeper {
                 return Err(Problem::new(ErrorCode::EngineRefused).because("longer than allowed"));
             }
             if grew {
+                with_start(&mut answer.text, form);
                 tell(&answer.text);
             }
             Ok(true)
         })?;
         Ok(answer)
+    }
+}
+
+/// Some templates give the handed-in beginning back and some do not. Afterwards it is always there, once.
+fn with_start(text: &mut String, form: Option<(&Form, Way)>) {
+    if let Some((form, Way::Continued)) = form
+        && !text.starts_with(form.start.as_str())
+        && !form.start.starts_with(text.as_str())
+    {
+        text.insert_str(0, &form.start);
     }
 }
 
@@ -412,7 +460,7 @@ mod tests {
             Self { keeper, cages, folder, signal: StopSignal::default() }
         }
         fn ask(&self, tell: &mut dyn FnMut(&str)) -> Result<Answer> {
-            self.keeper.ask(&[Message::new(crate::Speaker::User, "18% of 2450?")], 100, (&self.signal, self.signal.token()), tell)
+            self.keeper.ask(&[Message::new(crate::Speaker::User, "18% of 2450?")], 100, None, (&self.signal, self.signal.token()), tell)
         }
         #[track_caller]
         fn until(&self, state: State) {

@@ -16,6 +16,7 @@ pub fn line(phase: &Phase) -> Line {
         Phase::Stopping | Phase::Stopped => Glow::Stopped,
         Phase::Done(_) => Glow::Done,
         Phase::Unconfirmed => Glow::Unsure,
+        Phase::Reminder(_) => Glow::Rising,
         Phase::Failed(_) => Glow::Failed,
     };
     Line { words: phase.text().into(), glow }

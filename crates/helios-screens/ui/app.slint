@@ -123,6 +123,8 @@ export component MainWindow inherits Framed {
     callback set-name <=> view.set-name;
     callback set-answers <=> view.set-answers;
     callback set-instructions <=> view.set-instructions;
+    in property <string> notes <=> view.notes;
+    callback set-notes <=> view.set-notes;
     in property <[ModelRow]> models <=> view.models;
     in property <[int]> counts <=> view.counts;
     callback download <=> view.download;

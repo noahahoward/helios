@@ -1,5 +1,10 @@
 //! Stand-ins for the operating system. Only tests use them.
 #![forbid(unsafe_code)]
+#[cfg(unix)]
+mod engine;
+
+#[cfg(unix)]
+pub use engine::ScriptedEngine;
 use helios_core::{ErrorCode, Problem, Result, settings::Keys};
 use helios_platform::{
     Allowed, App, AppId, Apps, Away, Choice, Cursor, Desk, DeskNews, Display, Displays, Overlay, Permission, Permissions, Point, Rect, SessionNews, Shortcut,
@@ -197,6 +202,9 @@ impl Desk for FakeDesk {
     fn browse(&self, address: &str) {
         self.note(address);
     }
+    fn chime(&self) {
+        self.note("chime");
+    }
     fn show_about(&self) {}
     fn show_licences(&self) {}
     fn opens_at_login(&self) -> bool {
@@ -227,6 +235,9 @@ impl Apps for FakeApps {
         Err(Problem::about(ErrorCode::AppNotFound, &id.0))
     }
     fn open_file(&self, _: &Path) -> Result<()> {
+        Ok(())
+    }
+    fn open_page(&self, _: &str) -> Result<()> {
         Ok(())
     }
     fn is_elevated(&self, _: &App) -> bool {

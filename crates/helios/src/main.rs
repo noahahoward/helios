@@ -30,7 +30,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let shelf = parts::shelf(&settings);
     let keeper = shelf.keeper().clone();
     let kept = settings.clone();
-    let answers = move |signal| Some(std::sync::Arc::new(helios_agent::Answers::new(keeper, signal, kept)) as _);
+    let hands = std::sync::Arc::new(helios_ui::AppHands::new(std::sync::Arc::new(helios_mac::MacApps), settings.clone(), helios_ui::App::remind));
+    let answers = move |signal| Some(std::sync::Arc::new(helios_agent::Answers::new(keeper, hands, signal, kept)) as _);
     let app = helios_ui::App::new(parts::system()?, settings, Some(shelf), answers)?;
     app.start();
     slint::run_event_loop_until_quit()?;

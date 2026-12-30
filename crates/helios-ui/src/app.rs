@@ -13,7 +13,7 @@ use helios_core::{
     session::Session,
     settings::{
         AnswerLength, CURSOR_MOVEMENT, CursorMovement, FULL_ACCESS, HOT_CORNERS, KEEP_IN_MENU_BAR, KNOWS_HELIOS, OPEN_AT_LOGIN, USER_ANSWERS,
-        USER_INSTRUCTIONS, USER_NAME,
+        USER_INSTRUCTIONS, USER_NAME, USER_NOTES,
     },
     tunables,
     watchdog::Watchdog,
@@ -344,6 +344,12 @@ impl App {
 
     /// The button of a problem in the status display.
     fn act(&self) {
+        if matches!(self.model.borrow().activity().phase, Phase::Reminder(_)) {
+            self.model.borrow_mut().clear();
+            self.refresh();
+            self.give_back();
+            return;
+        }
         let action = words::button(&self.model.borrow().activity().phase).map(|(_, action)| action);
         match action {
             Some(ErrorAction::Quit) => self.command(Command::Quit),
@@ -573,7 +579,8 @@ impl App {
         self.status.set_paused(*phase == Phase::Paused);
         self.status.set_stopping(*phase == Phase::Stopping);
         self.status.set_long(words::needs_room(phase));
-        self.status.set_button(words::button(phase).map(|(title, _)| title).unwrap_or_default().into());
+        let button = if matches!(phase, Phase::Reminder(_)) { "OK".into() } else { words::button(phase).map(|(title, _)| title).unwrap_or_default() };
+        self.status.set_button(button.into());
         self.status.set_recent(list(activity.recent.iter().map(|line| line.as_str().into())));
         let phase = phase.clone();
         drop(model);
@@ -611,7 +618,9 @@ impl App {
                 app.bring_back(name);
             }
         });
-        if phase.is_over() {
+        if let Phase::Reminder(_) = phase {
+            self.desk.chime(); // and it stays until somebody has seen it
+        } else if phase.is_over() {
             self.hide_status_later();
         }
     }
@@ -717,6 +726,7 @@ impl App {
                 on_remove => |app, row| app.with_model(row, Shelf::remove);
                 on_set_name => |app, name| { app.keep(&USER_NAME, name.to_string()); app.refresh_account() };
                 on_set_answers => |app, index| app.set_answers(index);
+                on_set_notes => |app, text| { app.keep(&USER_NOTES, text.to_string()); app.refresh_account() };
                 on_set_instructions => |app, text| { app.keep(&USER_INSTRUCTIONS, text.to_string()); app.refresh_account() };
                 on_off => |app| if let Some(shelf) = &app.shelf { shelf.switch_off() };
             );
@@ -730,6 +740,7 @@ impl App {
             // Only when the window opens: whoever is writing must not have the text put back under their hands.
             main.set_name(self.settings.get(&USER_NAME).into());
             main.set_instructions(self.settings.get(&USER_INSTRUCTIONS).into());
+            main.set_notes(self.settings.get(&USER_NOTES).into());
         }
         self.refresh();
         let windows = self.windows.borrow();
@@ -966,6 +977,14 @@ impl App {
             }
         };
         window.set_keys(list(Shortcut::ALL.map(row)));
+    }
+
+    /// A timer is over. From any thread.
+    pub fn remind(about: String) {
+        later(move |app| {
+            app.model.borrow_mut().remind(about);
+            app.refresh();
+        });
     }
 
     // The local account

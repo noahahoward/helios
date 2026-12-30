@@ -51,8 +51,26 @@ fn object(members: Vec<(&str, Json)>) -> Json {
     Json::Object(members.into_iter().map(|(key, value)| (key.into(), value)).collect())
 }
 
+/// A strict form for the reply. The engine lets the model write nothing else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Form {
+    /// How every reply begins.
+    pub start: String,
+    /// What may follow, beginning with `root`.
+    pub rules: String,
+}
+
+/// How a model takes a form. Found out by trying, because it depends on how its chat template begins a reply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Way {
+    /// The model writes the whole reply.
+    Direct,
+    /// The model wants to write a head of its own first. So the beginning is handed in as a message to go on with.
+    Continued,
+}
+
 /// The request as the engine wants it.
-pub fn body(messages: &[Message], limit: u32) -> String {
+pub fn body(messages: &[Message], limit: u32, form: Option<(&Form, Way)>) -> String {
     let part = |part: &Part| match part {
         Part::Text(text) => object(vec![("type", Json::text("text")), ("text", Json::text(text))]),
         Part::Jpeg(bytes) => {
@@ -70,7 +88,8 @@ pub fn body(messages: &[Message], limit: u32) -> String {
         let content = if let [Part::Text(text)] = &message.parts[..] { Json::text(text) } else { Json::List(message.parts.iter().map(part).collect()) };
         object(vec![("role", Json::text(role)), ("content", content)])
     };
-    object(vec![
+    let mut said: Vec<_> = messages.iter().map(message).collect();
+    let mut members = vec![
         ("model", Json::text("main")),
         ("stream", Json::Bool(true)),
         ("cache_prompt", Json::Bool(true)),
@@ -78,9 +97,21 @@ pub fn body(messages: &[Message], limit: u32) -> String {
         ("max_tokens", Json::Int(limit.into())),
         ("reasoning_effort", Json::text("none")),
         ("chat_template_kwargs", object(vec![("enable_thinking", Json::Bool(false))])),
-        ("messages", Json::List(messages.iter().map(message).collect())),
-    ])
-    .to_string()
+    ];
+    if let Some((form, way)) = form {
+        let rules = match way {
+            Way::Direct => format!("root ::= {} rest\n{}", Json::text(&form.start), form.rules.replacen("root ::=", "rest ::=", 1)),
+            Way::Continued => {
+                said.push(message(&Message::new(Speaker::Model, &form.start)));
+                members.push(("continue_final_message", Json::text("content")));
+                members.push(("add_generation_prompt", Json::Bool(false)));
+                form.rules.clone()
+            }
+        };
+        members.push(("grammar", Json::text(rules)));
+    }
+    members.push(("messages", Json::List(said)));
+    object(members).to_string()
 }
 
 /// Adds one event to the answer. True if text was added.
@@ -108,11 +139,25 @@ mod tests {
             assert_eq!(base64(bytes), text);
         }
         let picture = Message { speaker: Speaker::User, parts: vec![Part::Text("what \"is\" this?".into()), Part::Jpeg(b"foo".to_vec())] };
-        let body = body(&[Message::new(Speaker::System, "Be brief."), picture], 50);
+        let body = body(&[Message::new(Speaker::System, "Be brief."), picture], 50, None);
         let json = Json::parse(body.as_bytes()).unwrap();
         assert_eq!(json.get("max_tokens").and_then(Json::as_int), Some(50));
         assert!(body.contains(r#"{"role":"system","content":"Be brief."}"#), "{body}");
         assert!(body.contains(r#"what \"is\" this?"#) && body.contains("data:image/jpeg;base64,Zm9v"));
+    }
+
+    #[test]
+    fn a_form_is_sent_in_the_way_the_model_takes_it() {
+        let form = Form { start: "{\"say\":\"".into(), rules: "root ::= char\nchar ::= [a-z]\n".into() };
+        let sent = |way| Json::parse(body(&[Message::new(Speaker::User, "hi")], 9, Some((&form, way))).as_bytes()).unwrap();
+        let text = |json: &Json, key: &str| json.get(key).and_then(Json::as_str).map(String::from);
+        let count = |json: &Json| if let Some(Json::List(messages)) = json.get("messages") { messages.len() } else { 0 };
+        let direct = sent(Way::Direct);
+        assert_eq!(text(&direct, "grammar").as_deref(), Some("root ::= \"{\\\"say\\\":\\\"\" rest\nrest ::= char\nchar ::= [a-z]\n"));
+        assert_eq!((count(&direct), text(&direct, "continue_final_message")), (1, None));
+        let continued = sent(Way::Continued);
+        assert_eq!((text(&continued, "grammar"), count(&continued)), (Some(form.rules.clone()), 2));
+        assert_eq!(text(&continued, "continue_final_message").as_deref(), Some("content"));
     }
 
     #[test]
