@@ -12,7 +12,10 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
     private lazy var session = SessionMonitor(arbiter: model.arbiter)
     private lazy var hud = HUDController(model: model, displays: model.displays)
     private lazy var watchdog = MainThreadWatchdog(limit: Tunables.watchdogLimit, ping: { answer in DispatchQueue.main.async(execute: answer) },
-                                                   onHang: { [stop = model.emergencyStop] in stop.trigger(.uiHang) })
+                                                   onHang: { [stop = model.emergencyStop, weak self] in
+        stop.trigger(.uiHang)
+        DispatchQueue.main.async { self?.model.stopped() }                 // as soon as it is back
+    })
     private lazy var bar: CommandBarController = {
         let model = model
         return CommandBarController(bar: CommandBarModel(send: { [weak self] in self?.barSent(); model.send($0) }, add: { [weak self] in self?.barSent(); model.add($0) },
@@ -33,6 +36,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
         session.start()
         model.onActivity = { [weak self] in self?.activityChanged() }
         for role in HotkeyRole.allCases { _ = take(role) }
+        model.stopKey = (arm: { [hotkeys] in try hotkeys.armStopKey() }, disarm: { [hotkeys] in hotkeys.disarmStopKey() })
         updateMenuBar()
         watchSettings()
         if UserDefaults.standard.bool(forKey: Self.knowsHelios) { showMain() } else { showOnboarding() }
@@ -87,8 +91,6 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
         let phase = model.activity.phase
         hud.update()
         menuBar?.update()
-        // The stop key belongs to Helios only while it works. When it is paused, the user is in control and needs the key.
-        if phase.isRunning, !phase.isPaused { try? hotkeys.armStopKey() } else { hotkeys.disarmStopKey() }
         if phase.isRunning { watchdog.start() } else { watchdog.stop() }
     }
 

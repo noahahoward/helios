@@ -30,6 +30,8 @@ protocol TaskRunning: AnyObject {
     @ObservationIgnored public private(set) lazy var emergencyStop = EmergencyStop(signal: stopSignal, arbiter: arbiter)
     @ObservationIgnored private(set) lazy var overlay = OverlayController(displays: displays, settings: settings, ticker: DisplayTicker(), visible: visible,
                                                                          reducesMotion: { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion })
+    /// Takes and gives back the stop shortcut. Helios does not work without one.
+    @ObservationIgnored var stopKey: (arm: () throws -> Void, disarm: () -> Void) = ({}, {})
     /// Called after every change of the activity.
     @ObservationIgnored var onActivity: (() -> Void)?
 
@@ -97,13 +99,13 @@ protocol TaskRunning: AnyObject {
 
     public func stop() {
         guard isRunning || arbiter.current != nil else { return }
-        waiting = []
         emergencyStop.trigger(.button)
         stopped()
     }
 
     /// Also called when the shortcut or the watchdog has already stopped everything.
     func stopped() {
+        waiting = []
         guard activity.phase != .stopping else { return }
         show(.stopping)
         Task {
@@ -136,7 +138,10 @@ protocol TaskRunning: AnyObject {
     func barClosed(sent: Bool) {
         ignoresInput = false
         guard isRunning else { return }
-        if sent || heldBefore == nil { resume() } else { holdsChanged() }
+        // Sending is a wish to go on. Closing ends only the pause the bar made itself.
+        if sent { resume(); return }
+        if heldBefore == nil { arbiter.release(.button) }
+        holdsChanged()
     }
 
     // MARK: Showing
@@ -146,12 +151,25 @@ protocol TaskRunning: AnyObject {
 
     private func report(_ phase: Activity.Phase) {
         reported = phase
-        guard activity.phase != .stopping else { return }
+        // After a stop only stopped() says how it went on.
+        guard activity.phase != .stopping, arbiter.current != .stopped else { return }
         show(isHeld && !phase.isOver ? .paused : phase)
     }
 
     private func show(_ phase: Activity.Phase) {
         guard phase != activity.phase else { return }
+        // The stop key belongs to Helios only while it works. When it is paused, the user is in control and needs the key.
+        if phase.isRunning, !phase.isPaused, phase != .stopping {
+            do { try stopKey.arm() } catch {
+                emergencyStop.trigger(.button)
+                waiting = []
+                activity.phase = .failed(error as? HeliosError ?? HeliosError(.shortcutTaken))
+                onActivity?()
+                return
+            }
+        } else if phase != .stopping {
+            stopKey.disarm()
+        }
         if case .saying(let words) = phase { activity.recent.append(words) }
         activity.phase = phase
         onActivity?()

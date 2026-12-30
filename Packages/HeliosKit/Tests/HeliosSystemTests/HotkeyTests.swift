@@ -73,6 +73,14 @@ import Testing
         #expect(stops.withLock { $0 } == 1)
     }
 
+    /// Better to hear it in the settings than when Helios is about to start.
+    @Test func aTakenStopKeyIsFoundWhenItIsChosen() {
+        let registrar = FakeRegistrar(), center = HotkeyCenter(registrar: registrar)
+        registrar.taken = [escape]
+        #expect(throws: HeliosError(.shortcutTaken, subject: "Escape")) { try center.set(escape, for: .stop, down: {}, up: {}) }
+        #expect(registrar.active.isEmpty)
+    }
+
     @Test func conflictIsReported() throws {
         let registrar = FakeRegistrar(), center = HotkeyCenter(registrar: registrar)
         try center.set(summon, for: .summon, down: {}, up: {})

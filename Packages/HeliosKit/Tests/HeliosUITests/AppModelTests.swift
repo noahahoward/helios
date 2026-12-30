@@ -72,6 +72,50 @@ import Testing
         try await until { model.activity.phase == .stopped }
     }
 
+    /// Stop means everything, also what was only waiting, and also when the shortcut or the watchdog stopped it.
+    @Test func stopForgetsWhatWasWaiting() async throws {
+        let model = model(runner)
+        model.send(NewTask(request: "first"))
+        try await until { runner.started.count == 1 }
+        model.queue(NewTask(request: "second"))
+        model.emergencyStop.trigger(.hotkey)
+        model.stopped()
+        runner.finish(.done("too late"))
+        try await until { model.activity.phase == .stopped }
+        model.send(NewTask(request: "third"))
+        try await until { runner.started.count == 2 }
+        runner.finish(.done(""))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(runner.started.map(\.request) == ["first", "third"])
+    }
+
+    @Test func worksOnlyWithAStopKey() async throws {
+        let model = model(runner), token = model.stopSignal.token()
+        model.stopKey = (arm: { throw HeliosError(.shortcutTaken, subject: "Escape") }, disarm: {})
+        model.send(NewTask(request: "x"))
+        try await until { model.activity.phase == .failed(HeliosError(.shortcutTaken, subject: "Escape")) }
+        #expect(model.stopSignal.isTripped(since: token) && model.arbiter.current == .stopped, "nothing may act")
+        runner.finish(.done(""))
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(model.activity.phase == .failed(HeliosError(.shortcutTaken, subject: "Escape")), "and the reason stays on the screen")
+    }
+
+    @Test func theStopKeyIsTakenOnlyWhileWorking() async throws {
+        let model = model(runner)
+        var armed = false
+        model.stopKey = (arm: { armed = true }, disarm: { armed = false })
+        model.send(NewTask(request: "x"))
+        try await until { model.activity.phase == .thinking }
+        #expect(armed)
+        model.pause()
+        #expect(!armed, "the user is in control and needs the key")
+        model.resume()
+        #expect(armed)
+        runner.finish(.done(""))
+        try await until { !model.isRunning }
+        #expect(!armed)
+    }
+
     @Test func oneAfterTheOther() async throws {
         let model = model(runner)
         model.send(NewTask(request: "first"))
@@ -99,6 +143,11 @@ import Testing
         model.barOpened()
         model.barClosed(sent: false)
         #expect(model.arbiter.current == .button, "it was paused before")
+        model.resume()
+        model.barOpened()
+        model.arbiter.hold(.user)                                   // meanwhile the user grabbed the mouse
+        model.barClosed(sent: false)
+        #expect(model.arbiter.current == .user, "the bar ends only its own pause")
         model.barOpened()
         model.barClosed(sent: true)
         #expect(model.arbiter.current == nil, "sending goes on")

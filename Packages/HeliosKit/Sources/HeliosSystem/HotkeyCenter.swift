@@ -30,12 +30,13 @@ enum HotkeyTable {
     public convenience init() { self.init(registrar: CarbonRegistrar.shared) }
     init(registrar: any HotkeyRegistering) { self.registrar = registrar }
 
-    /// Throws shortcutTaken if another app has the key; then the one from before stays. The stop key is only remembered here
-    /// and taken by armStopKey.
+    /// Throws shortcutTaken if another app has the key; then the one from before stays. The stop key is only tried and
+    /// remembered here. armStopKey takes it.
     public func set(_ key: Hotkey, for role: HotkeyRole, down: @escaping @Sendable () -> Void, up: @escaping @Sendable () -> Void) throws {
         let old = entries[role]
         var entry = Entry(key: key, handlers: (down, up))
-        if role != .stop || old?.id != nil { try take(&entry) }
+        try take(&entry)
+        if role == .stop, old?.id == nil, let id = entry.id { give(id); entry.id = nil }
         if let id = old?.id { give(id) }
         entries[role] = entry
     }
