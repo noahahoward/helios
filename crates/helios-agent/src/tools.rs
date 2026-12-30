@@ -55,7 +55,9 @@ impl Tool {
             Tool::OpenPage => "open_page (address) opens a web page in the user's browser, beginning with https://",
             Tool::Timer => "timer (minutes, about) reminds the user later",
             Tool::Remember => "remember (text) keeps a fact for all later talks, only if the user asks for it",
-            Tool::Search => "search (query) looks something up on the web: everything recent, and what you do not know for sure",
+            Tool::Search => {
+                "search (query) looks something up on the web: everything recent, and what you do not know for sure. Then name the page the answer comes from"
+            }
         }
     }
 

@@ -25,6 +25,12 @@ Planned: [llama.cpp-omni](https://github.com/tc-mb/llama.cpp-omni) (MIT) for the
 
 The full licence texts are copied from their sources by `scripts/third-party.sh` and ship inside the app.
 
+## Fetched when somebody presses Install web search, not shipped
+
+[SearXNG](https://github.com/searxng/searxng) (AGPL-3.0), [Python](https://github.com/astral-sh/python-build-standalone) (PSF-2.0) and the
+Python packages SearXNG needs. They come unchanged from their makers and run as a program of their own. Every part with its
+exact version, address and licence is in `crates/helios-models/search.json`.
+
 ## Files adapted from other projects
 
 None yet. A file that is adapted is named here in the same commit, with its source and licence.

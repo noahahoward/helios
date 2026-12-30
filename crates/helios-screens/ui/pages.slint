@@ -438,6 +438,8 @@ export component MainView inherits Rectangle {
     }
 }
 
+export enum SearchState { away, coming, preparing, here }
+
 component Setting inherits HorizontalLayout {
     in property <string> name;
     in property <string> detail;
@@ -470,6 +472,14 @@ export component SettingsView inherits Rectangle {
     callback set-menu-bar(bool);
     callback set-cursor(int);
     callback record(int);
+    in property <SearchState> search;
+    // Bytes that have arrived, from 0 to 1, and in words.
+    in property <float> search-part;
+    in property <string> search-progress;
+    in property <string> search-problem;
+    callback install-search;
+    callback cancel-search;
+    callback remove-search;
     background: Theme.floor;
     VerticalLayout {
         padding: 26px;
@@ -503,6 +513,32 @@ export component SettingsView inherits Rectangle {
         }
         if root.problem != "": Rectangle { height: 8px; }
         if root.problem != "": Quiet { text: root.problem; color: Theme.bad; }
+        Rectangle { height: 26px; }
+        Heading { text: "Web search"; }
+        Rectangle { height: 10px; }
+        Group {
+            VerticalLayout {
+                Setting {
+                    name: "Look things up on the web";
+                    detail: root.search == SearchState.away ? "Helios searches by itself, without opening a browser. 60 MB to download, 215 MB on the disk."
+                        : root.search == SearchState.coming ? root.search-progress
+                        : root.search == SearchState.preparing ? "Unpacking, and trying it out once…"
+                        : "Installed. It runs only while Helios is searching.";
+                    if root.search == SearchState.away: Push { text: "Install"; accessible-label: "Install web search"; main: true; clicked => { root.install-search(); } }
+                    if root.search == SearchState.coming || root.search == SearchState.preparing: Push { text: "Cancel"; accessible-label: "Cancel installing web search"; clicked => { root.cancel-search(); } }
+                    if root.search == SearchState.here: Push { text: "Remove"; accessible-label: "Remove web search"; clicked => { root.remove-search(); } }
+                }
+                if root.search == SearchState.coming || root.search == SearchState.preparing: HorizontalLayout {
+                    padding: 16px;
+                    padding-top: 0;
+                    Meter { part: root.search == SearchState.preparing ? 1 : root.search-part; }
+                }
+            }
+        }
+        if root.search-problem != "": Rectangle { height: 8px; }
+        if root.search-problem != "": Quiet { text: root.search-problem; color: Theme.bad; }
+        Rectangle { height: 8px; }
+        Quiet { text: "Helios uses SearXNG, a free program (AGPL-3.0) that comes straight from its makers. The words of a search go to Yahoo, Brave, DuckDuckGo, Bing and S1search, without an account. Then Helios reads the pages that fit."; }
     }
 }
 

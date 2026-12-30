@@ -1,10 +1,10 @@
 import { Palette } from "std-widgets.slint";
 import { BarView, FileChip } from "bar.slint";
 import { StatusView, Line } from "status.slint";
-import { MainView, SettingsView, WelcomeView, AppRow, PermissionRow, KeyRow, Sign, ModelRow, Standing } from "pages.slint";
+import { MainView, SettingsView, WelcomeView, AppRow, PermissionRow, KeyRow, Sign, ModelRow, Standing, SearchState } from "pages.slint";
 import { Theme } from "theme.slint";
 import { Glow } from "sun.slint";
-export { Palette, Theme, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow }
+export { Palette, Theme, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, SearchState }
 
 export enum Command { ask, open, settings, about, licences, updates, project, pause, resume, stop, quit }
 
@@ -158,6 +158,13 @@ export component SettingsWindow inherits Framed {
     in property <bool> corner <=> view.corner;
     callback set-corner <=> view.set-corner;
     callback record <=> view.record;
+    in property <SearchState> search <=> view.search;
+    in property <float> search-part <=> view.search-part;
+    in property <string> search-progress <=> view.search-progress;
+    in property <string> search-problem <=> view.search-problem;
+    callback install-search <=> view.install-search;
+    callback cancel-search <=> view.cancel-search;
+    callback remove-search <=> view.remove-search;
     view := SettingsView { }
 }
 

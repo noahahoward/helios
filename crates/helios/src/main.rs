@@ -24,15 +24,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().nth(1).as_deref() == Some("--get") {
         return tour::get();
     }
+    #[cfg(debug_assertions)]
+    if std::env::args().nth(1).as_deref() == Some("--search") {
+        return tour::search();
+    }
 
     log::start(&paths::logs());
     let settings = Settings::open(&paths::support().join("settings.json"));
     let shelf = parts::shelf(&settings);
     let keeper = shelf.keeper().clone();
     let kept = settings.clone();
-    let hands = std::sync::Arc::new(helios_ui::AppHands::new(std::sync::Arc::new(helios_mac::MacApps), settings.clone(), helios_ui::App::remind));
+    let search = parts::search();
+    let hands = parts::hands(&settings, search.clone(), helios_ui::App::remind);
     let answers = move |signal| Some(std::sync::Arc::new(helios_agent::Answers::new(keeper, hands, signal, kept)) as _);
-    let app = helios_ui::App::new(parts::system()?, settings, Some(shelf), answers)?;
+    let app = helios_ui::App::new(parts::system()?, settings, Some(shelf), Some(search), answers)?;
     app.start();
     slint::run_event_loop_until_quit()?;
     Ok(())

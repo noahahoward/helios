@@ -249,6 +249,8 @@ pub trait Overlay {
 pub enum Cage {
     Engine,
     Download,
+    /// Unpacks and prepares: no network, reads what is named, writes only its own folder.
+    Build,
     Search,
     Connect,
     Controller,
@@ -263,6 +265,8 @@ pub trait Child: Send {
     fn output(&mut self) -> Option<Box<dyn std::io::Read + Send>>;
     fn end(&mut self, grace: Duration);
     fn is_running(&mut self) -> bool;
+    /// Waits for the end. True if the program itself says that all went well.
+    fn went_well(&mut self) -> bool;
     fn memory(&self) -> u64;
 }
 pub trait Secrets: Send + Sync {
@@ -293,7 +297,28 @@ pub struct Memory {
     /// How much of it the graphics part may use.
     pub graphics: u64,
 }
+/// The clock on the wall, where the computer is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Moment {
+    pub year: i32,
+    /// 1 to 12.
+    pub month: u8,
+    pub day: u8,
+    /// 0 is Sunday.
+    pub weekday: u8,
+    pub hour: u8,
+    pub minute: u8,
+}
+impl std::fmt::Display for Moment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+        const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+        let (day, month) = (DAYS[usize::from(self.weekday % 7)], MONTHS[usize::from(self.month.clamp(1, 12)) - 1]);
+        write!(f, "{day}, {} {month} {}, {:02}:{:02}", self.day, self.year, self.hour, self.minute)
+    }
+}
 pub trait Computer: Send + Sync {
+    fn now(&self) -> Moment;
     fn memory(&self) -> Memory;
     /// Bytes free on the disk this folder is or will be on.
     fn free_disk(&self, folder: &Path) -> u64;

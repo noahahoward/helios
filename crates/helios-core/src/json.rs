@@ -46,6 +46,9 @@ impl Json {
         if let Json::Text(text) = self { Some(text) } else { None }
     }
 
+    pub fn as_list(&self) -> Option<&[Json]> {
+        if let Json::List(items) = self { Some(items) } else { None }
+    }
     pub fn as_int(&self) -> Option<i64> {
         if let Json::Int(value) = self { Some(*value) } else { None }
     }

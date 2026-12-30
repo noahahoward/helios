@@ -1,6 +1,6 @@
 //! How much memory and disk there is.
 use crate::ffi::*;
-use helios_platform::{Computer, Memory};
+use helios_platform::{Computer, Memory, Moment};
 use objc2::{msg_send, rc::Retained, runtime::AnyObject};
 use std::{ffi::CString, os::unix::ffi::OsStrExt, path::Path, sync::OnceLock};
 
@@ -27,6 +27,16 @@ fn graphics() -> u64 {
 }
 
 impl Computer for MacComputer {
+    fn now(&self) -> Moment {
+        let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64);
+        let mut clock = Clock::default();
+        // SAFETY: both belong to us, and the structure has the layout of the header.
+        unsafe { localtime_r(&raw const time, &raw mut clock) };
+        let small = |number: i32| u8::try_from(number).unwrap_or(0);
+        let (month, day) = (small(clock.month + 1), small(clock.day));
+        Moment { year: clock.year + 1900, month, day, weekday: small(clock.weekday), hour: small(clock.hour), minute: small(clock.minute) }
+    }
+
     fn memory(&self) -> Memory {
         let mut pages = VmStatistics::default();
         let mut count = (size_of::<VmStatistics>() / size_of::<i32>()) as u32;
@@ -55,6 +65,14 @@ impl Computer for MacComputer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn knows_the_time() {
+        let said =
+            || String::from_utf8(std::process::Command::new("/bin/date").arg("+%A, %-d %B %Y, %H:%M").env("LC_ALL", "C").output().unwrap().stdout).unwrap();
+        let (before, now, after) = (said(), MacComputer.now().to_string(), said());
+        assert!(now == before.trim() || now == after.trim(), "{now} {before}");
+    }
 
     /// Compared with what the system's own tools say.
     #[test]

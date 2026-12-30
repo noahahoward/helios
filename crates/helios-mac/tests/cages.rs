@@ -146,3 +146,34 @@ fn the_downloader_gets_no_files() {
     assert_eq!(said, "model yes\nsecret no\nown no\noutside no\nrules no\nport no\nprogram no\nend\nother no\n");
     fs::remove_file(other).unwrap();
 }
+
+/// What `bash` can do in this cage, with a file it was given, a secret, its own folder and a port on this computer.
+fn tries(cage: Cage, name: &str) -> Vec<String> {
+    let place = Place::new(name);
+    let (given, secret, own) = (place.0.join("given"), place.0.join("secret"), place.0.join("run/own"));
+    fs::create_dir_all(&own).unwrap();
+    fs::write(&given, "given\n").unwrap();
+    fs::write(&secret, "secret\n").unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let set = format!("MODEL='{}'; SECRET='{}'; OWN='{}'; PORT={port}\n{ESCAPE}", given.display(), secret.display(), own.display());
+    let set = format!("{set}try web 'echo x > /dev/tcp/1.1.1.1/443'\ntry plain 'echo x > /dev/tcp/1.1.1.1/80'\n");
+    let mut child = cages().start(cage, "/bin/bash".as_ref(), &["-c".into(), set], std::slice::from_ref(&given), &own).unwrap();
+    let mut said = String::new();
+    child.output().unwrap().read_to_string(&mut said).unwrap();
+    assert!(!child.is_running() || child.went_well());
+    said.lines().filter(|line| *line != "end").map(String::from).collect()
+}
+
+#[test]
+fn unpacking_has_no_network_and_one_folder() {
+    let expected = ["model yes", "secret no", "own yes", "outside no", "rules no", "port no", "program no", "web no", "plain no"];
+    assert_eq!(tries(Cage::Build, "build"), expected);
+}
+
+/// Needs the internet for the line that has to say yes.
+#[test]
+fn the_search_sees_only_the_web() {
+    let expected = ["model yes", "secret no", "own yes", "outside no", "rules no", "port no", "program no", "web yes", "plain no"];
+    assert_eq!(tries(Cage::Search, "search"), expected);
+}

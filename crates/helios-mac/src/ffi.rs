@@ -182,3 +182,23 @@ unsafe extern "C" {
 unsafe extern "C" {
     pub fn MTLCreateSystemDefaultDevice() -> Ref;
 }
+
+/// `struct tm` of time.h.
+#[repr(C)]
+#[derive(Default)]
+pub struct Clock {
+    pub second: i32,
+    pub minute: i32,
+    pub hour: i32,
+    pub day: i32,
+    pub month: i32,
+    pub year: i32,
+    pub weekday: i32,
+    pub day_of_year: i32,
+    pub is_summer: i32,
+    pub offset: i64,
+    pub zone: usize,
+}
+unsafe extern "C" {
+    pub fn localtime_r(time: *const i64, clock: *mut Clock) -> *mut Clock;
+}

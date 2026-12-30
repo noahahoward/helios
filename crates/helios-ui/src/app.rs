@@ -18,9 +18,11 @@ use helios_core::{
     tunables,
     watchdog::Watchdog,
 };
-use helios_models::Fit;
+use helios_models::{Fit, Progress, Search, search};
 use helios_platform::{Allowed, App as OtherApp, AppId, Apps, Choice, Desk, DeskNews, Overlay, Permissions, SessionNews, Shortcut, Shortcuts};
-use helios_screens::{AppRow, BarWindow, Command, FileChip, KeyRow, MainWindow, ModelRow, SettingsWindow, StatusWindow, Theme, Tray, WelcomeWindow};
+use helios_screens::{
+    AppRow, BarWindow, Command, FileChip, KeyRow, MainWindow, ModelRow, SearchState, SettingsWindow, StatusWindow, Theme, Tray, WelcomeWindow,
+};
 use slint::{CloseRequestResponse, ComponentHandle, LogicalPosition, ModelRc, Timer, TimerMode, VecModel};
 use std::{
     cell::{Cell, RefCell},
@@ -68,6 +70,7 @@ pub struct App {
     apps: Arc<dyn Apps>,
     settings: Settings,
     shelf: Option<Shelf>,
+    search: Option<Search>,
     model: RefCell<Model>,
     bar: RefCell<Bar>,
     access: RefCell<Access>,
@@ -126,6 +129,7 @@ impl App {
         system: System,
         settings: Settings,
         shelf: Option<Shelf>,
+        search: Option<Search>,
         runner: impl FnOnce(StopSignal) -> Option<Arc<dyn Runner>>,
     ) -> Result<Rc<Self>, slint::PlatformError> {
         let mut model = Model::new(None);
@@ -142,6 +146,9 @@ impl App {
                     });
                 }
             });
+        }
+        if let Some(search) = &search {
+            search.on_news(|| later(App::refresh_search));
         }
         model.on_news(|| later(App::pump));
         let (mailbox, emergency) = (model.mailbox(), model.emergency.clone());
@@ -166,6 +173,7 @@ impl App {
             apps: system.apps,
             settings,
             shelf,
+            search,
             model: RefCell::new(model),
             bar: RefCell::default(),
             access: RefCell::new(Access::new(system.permissions, system.files)),
@@ -350,10 +358,16 @@ impl App {
             self.give_back();
             return;
         }
-        let action = words::button(&self.model.borrow().activity().phase).map(|(_, action)| action);
+        let action = words::button(&self.model.borrow().activity().phase, self.misses_search()).map(|(_, action)| action);
         match action {
             Some(ErrorAction::Quit) => self.command(Command::Quit),
             Some(ErrorAction::OpenModels) => self.show_main(Some(1)),
+            Some(ErrorAction::InstallSearch) => {
+                self.show_settings(); // how far it is, how large, and a button to cancel
+                if let Some(search) = &self.search {
+                    search.install();
+                }
+            }
             Some(_) => self.show_main(Some(2)),
             None => {}
         }
@@ -389,6 +403,9 @@ impl App {
     fn let_go_of_models(&self) {
         if let Some(shelf) = &self.shelf {
             shelf.end();
+        }
+        if let Some(search) = &self.search {
+            search.end();
         }
     }
 
@@ -579,7 +596,11 @@ impl App {
         self.status.set_paused(*phase == Phase::Paused);
         self.status.set_stopping(*phase == Phase::Stopping);
         self.status.set_long(words::needs_room(phase));
-        let button = if matches!(phase, Phase::Reminder(_)) { "OK".into() } else { words::button(phase).map(|(title, _)| title).unwrap_or_default() };
+        let button = if matches!(phase, Phase::Reminder(_)) {
+            "OK".into()
+        } else {
+            words::button(phase, self.misses_search()).map(|(title, _)| title).unwrap_or_default()
+        };
         self.status.set_button(button.into());
         self.status.set_recent(list(activity.recent.iter().map(|line| line.as_str().into())));
         let phase = phase.clone();
@@ -591,6 +612,9 @@ impl App {
     }
 
     fn phase_changed(&self, before: Option<&Phase>, phase: &Phase) {
+        if let (Some(search), false, true) = (&self.search, before.is_some_and(Phase::is_running), phase.is_running()) {
+            search.forget_miss(); // a new question
+        }
         match (before.is_some_and(Phase::is_running), phase.is_running()) {
             (false, true) => self.watchdog.start(),
             (_, false) => self.watchdog.stop(),
@@ -799,11 +823,15 @@ impl App {
                 on_set_corner => |app, on| { app.keep(&HOT_CORNERS, on); app.desk.watch_mouse(on) };
                 on_set_cursor => |app, index| app.set_cursor(index);
                 on_record => |app, row| app.start_recording(row);
+                on_install_search => |app| if let Some(search) = &app.search { search.install() };
+                on_cancel_search => |app| if let Some(search) = &app.search { search.cancel() };
+                on_remove_search => |app| if let Some(search) = &app.search { search.remove() };
             );
             self.windows.borrow_mut().settings = Some(window);
         }
         self.settings_problem.borrow_mut().clear();
         self.refresh_settings();
+        self.refresh_search();
         let window = self.windows.borrow().settings.as_ref().map(ComponentHandle::clone_strong);
         if let Some(window) = window {
             self.bring_up("settings", &window);
@@ -977,6 +1005,27 @@ impl App {
             }
         };
         window.set_keys(list(Shortcut::ALL.map(row)));
+    }
+
+    fn misses_search(&self) -> bool {
+        self.search.as_ref().is_some_and(Search::was_missed)
+    }
+
+    fn refresh_search(&self) {
+        let Some(search) = &self.search else { return };
+        if let Some(window) = &self.windows.borrow().settings {
+            let (state, progress) = match search.standing() {
+                search::Standing::Away => (SearchState::Away, Progress::default()),
+                search::Standing::Coming(progress) => (SearchState::Coming, progress),
+                search::Standing::Preparing => (SearchState::Preparing, Progress::default()),
+                search::Standing::Here => (SearchState::Here, Progress::default()),
+            };
+            window.set_search(state);
+            window.set_search_part(progress.done as f32 / progress.total.max(1) as f32);
+            window.set_search_progress(format!("{} of {} MB", progress.done / 1_000_000, progress.total.div_ceil(1_000_000)).into());
+            window.set_search_problem(search.problem().map(|problem| problem.message()).unwrap_or_default().into());
+        }
+        self.refresh(); // the button that offers it goes
     }
 
     /// A timer is over. From any thread.
@@ -1301,7 +1350,7 @@ mod tests {
                 shortcuts: Box::new(shortcuts.clone()),
                 files: None,
             };
-            let app = App::new(system, settings, None, |_| with_model.then(|| worker.clone() as Arc<dyn Runner>)).unwrap();
+            let app = App::new(system, settings, None, Some(crate::no_search(&folder)), |_| with_model.then(|| worker.clone() as Arc<dyn Runner>)).unwrap();
             app.start();
             Self { app, desk, front, shortcuts, permissions, worker, end, folder }
         }
@@ -1322,6 +1371,7 @@ mod tests {
         /// What the event loop would do.
         fn turn(&self) {
             self.app.pump();
+            self.app.refresh_search();
             slint::platform::update_timers_and_animations();
         }
         fn ask(&self, words: &str, next: bool) {
@@ -1431,6 +1481,29 @@ mod tests {
             press(&b.app.status);
             assert!(b.desk.take_log().contains(&"back to Mail".into()), "the one the user was in last");
         }
+    }
+
+    /// The answer stays, and one press sets the search up.
+    #[test]
+    fn an_answer_without_search_offers_to_install_it() {
+        let b = Bench::known("search");
+        let search = b.app.search.clone().unwrap();
+        b.ask("what is the weather?", false);
+        b.until("it runs", |b| b.seen().len() == 1);
+        assert_eq!(search.search("weather", &|| false).unwrap_err().code, ErrorCode::SearchNotInstalled);
+        b.end.send(Phase::Done("Probably sunny.".into())).unwrap();
+        b.until("the offer", |b| b.app.status.get_button() == "Install web search");
+        assert_eq!(b.app.status_words(), "Probably sunny.");
+        b.app.act();
+        assert!(b.open().contains(&"settings"));
+        // Nothing can be fetched in a test, and the page says so.
+        b.until("the reason", |b| b.app.windows.borrow().settings.as_ref().unwrap().get_search_problem().contains("internet"));
+        assert_eq!(b.app.windows.borrow().settings.as_ref().unwrap().get_search(), SearchState::Away);
+        b.ask("thanks", false);
+        b.until("the next", |b| b.seen().len() == 2);
+        b.end.send(Phase::Done("Gladly.".into())).unwrap();
+        b.until("its end", |b| b.app.status_words() == "Gladly.");
+        assert_eq!(b.app.status.get_button(), "");
     }
 
     /// While a dialog is open, Escape belongs to it, and nothing goes on behind the user's back.

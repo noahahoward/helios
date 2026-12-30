@@ -1,5 +1,5 @@
-//! Fetches one file from Hugging Face and writes it to its output. The only part of Helios that goes online for models, and
-//! only after somebody pressed Download. It cannot open files: Helios itself puts the bytes where they belong.
+//! Fetches one file and writes it to its output: models from Hugging Face, the parts of the web search from their makers. It
+//! goes online only after somebody pressed Download or Install. It cannot open files: Helios itself puts the bytes where they belong.
 //!
 //!   helios-download ADDRESS FIRST_BYTE
 //!
@@ -12,6 +12,8 @@ use std::{
 
 /// Also after being sent on to another address. The large files lie on servers of their own.
 const HOSTS: [&str; 2] = ["huggingface.co", "hf.co"];
+/// For the web search. Only exactly these.
+const EXACT_HOSTS: [&str; 4] = ["github.com", "codeload.github.com", "release-assets.githubusercontent.com", "files.pythonhosted.org"];
 const MOST_REDIRECTS: usize = 6;
 
 fn main() -> ExitCode {
@@ -44,7 +46,8 @@ fn is_allowed(address: &str) -> bool {
     let Some(rest) = address.strip_prefix("https://") else { return false };
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let is_plain = !host.is_empty() && host.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'.' || byte == b'-');
-    is_plain && HOSTS.iter().any(|good| host == *good || host.strip_suffix(good).is_some_and(|before| before.ends_with('.') && before.len() > 1))
+    is_plain && EXACT_HOSTS.contains(&host)
+        || is_plain && HOSTS.iter().any(|good| host == *good || host.strip_suffix(good).is_some_and(|before| before.ends_with('.') && before.len() > 1))
 }
 
 /// Where the server sends us on to. Addresses without a host stay with the present one.
@@ -98,7 +101,14 @@ mod tests {
 
     #[test]
     fn goes_only_where_it_may() {
-        for good in ["https://huggingface.co/a/b", "https://cdn-lfs.huggingface.co/x?y=1", "https://us.aws.cdn.hf.co/x", "https://hf.co"] {
+        for good in [
+            "https://huggingface.co/a/b",
+            "https://cdn-lfs.huggingface.co/x?y=1",
+            "https://us.aws.cdn.hf.co/x",
+            "https://hf.co",
+            "https://github.com/a/b",
+            "https://files.pythonhosted.org/x",
+        ] {
             assert!(is_allowed(good), "{good}");
         }
         for bad in [
@@ -113,6 +123,9 @@ mod tests {
             "https://huggingface.co:8080/a",
             "https://127.0.0.1/a",
             "https://.hf.co/a",
+            "https://raw.githubusercontent.com/a",
+            "https://evil.github.com/a",
+            "https://pythonhosted.org/a",
             "https:///a",
             "file:///etc/passwd",
             "",

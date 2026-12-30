@@ -41,6 +41,9 @@ impl Child for Program {
     fn is_running(&mut self) -> bool {
         self.0.load(SeqCst)
     }
+    fn went_well(&mut self) -> bool {
+        false
+    }
     fn memory(&self) -> u64 {
         0
     }

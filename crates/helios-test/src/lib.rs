@@ -246,6 +246,19 @@ impl Apps for FakeApps {
 }
 
 pub struct NoOverlay;
+/// Plenty of memory and disk, on one Sunday morning.
+pub struct FakeComputer;
+impl helios_platform::Computer for FakeComputer {
+    fn now(&self) -> helios_platform::Moment {
+        helios_platform::Moment { year: 2026, month: 3, day: 1, weekday: 0, hour: 9, minute: 5 }
+    }
+    fn memory(&self) -> helios_platform::Memory {
+        helios_platform::Memory { physical: 64 << 30, used: 0, graphics: 48 << 30 }
+    }
+    fn free_disk(&self, _: &std::path::Path) -> u64 {
+        u64::MAX
+    }
+}
 impl Overlay for NoOverlay {
     fn show(&mut self, _: Cursor) {}
     fn place(&mut self, _: Point) {}

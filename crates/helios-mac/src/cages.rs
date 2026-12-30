@@ -132,6 +132,45 @@ fn download_rules(program: &Path) -> String {
     )
 }
 
+/// For programs that unpack and prepare what was downloaded. No network at all, and files only in one folder.
+fn build_rules(program: &Path, readable: &[PathBuf], own: &Path) -> String {
+    let (program, own, private) = (quoted(&real(program)), quoted(&own_folder(own)), private_places());
+    let files: String = readable.iter().map(|path| format!("(allow file-read-data (subpath {}))\n", quoted(&real(path)))).collect();
+    format!(
+        r#"(version 1)
+(allow default)
+(deny network*)
+(deny file-write*)
+(allow file-write* (subpath {own}))
+(allow file-write-data (literal "/dev/null"))
+(deny file-link)
+(deny file-clone)
+(deny file-read-data {private})
+(allow file-read-data (subpath {own}))
+{files}(deny process-fork)
+(deny process-exec*)
+(allow process-exec* (literal {program}))
+(deny lsopen)
+(deny appleevent-send)
+(deny signal (target others))
+(deny iokit-open*)
+(deny mach-lookup)
+"#
+    )
+}
+
+/// For the web search: encrypted web pages outwards and the questions which address a name has, but nothing on this computer.
+/// It reads its own package and writes one folder, which is empty at every start.
+fn search_rules(program: &Path, readable: &[PathBuf], own: &Path) -> String {
+    build_rules(program, readable, own)
+        + r#"(allow network-outbound (remote tcp "*:443") (remote udp "*:53") (remote tcp "*:53") (literal "/private/var/run/mDNSResponder"))
+(deny network-outbound (remote tcp "localhost:443"))
+(deny file-write-create (vnode-type SYMLINK))
+(allow mach-lookup (global-name "com.apple.SystemConfiguration.configd") (global-name "com.apple.SystemConfiguration.DNSConfiguration")
+  (global-name "com.apple.system.opendirectoryd.libinfo"))
+"#
+}
+
 /// An empty folder for this user only. Whatever was there before is removed, a link without following it.
 fn fresh(folder: &Path) -> io::Result<()> {
     match fs::symlink_metadata(folder) {
@@ -173,7 +212,19 @@ impl Cages for MacCages {
                 command.arg("-p").arg(download_rules(program)).arg(program).args(arguments).stderr(Stdio::null());
                 command.current_dir("/").env_clear().env("PATH", "/usr/bin:/bin");
             }
-            Cage::Search | Cage::Connect | Cage::Controller => return Err(Problem::new(ErrorCode::Unsupported)),
+            Cage::Build | Cage::Search => {
+                let rules = if cage == Cage::Search {
+                    fresh(own).and_then(|()| fs::create_dir(own.join("tmp"))).map_err(missing)?;
+                    search_rules(program, readable, own)
+                } else {
+                    build_rules(program, readable, own)
+                };
+                command = Command::new(LOCK);
+                command.arg("-p").arg(rules).arg(program).args(arguments).stderr(Stdio::null());
+                command.current_dir(own).env_clear().env("HOME", own).env("TMPDIR", own.join("tmp"));
+                command.env("PATH", "/usr/bin:/bin").env("LANG", "en_US.UTF-8");
+            }
+            Cage::Connect | Cage::Controller => return Err(Problem::new(ErrorCode::Unsupported)),
         }
         let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().map_err(missing)?;
         let mut inner = child.id();
@@ -214,6 +265,9 @@ impl Child for MacChild {
     }
     fn is_running(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))
+    }
+    fn went_well(&mut self) -> bool {
+        self.child.wait().is_ok_and(|status| status.success())
     }
     /// What macOS counts for this program, including what it holds on the graphics chip.
     fn memory(&self) -> u64 {

@@ -87,7 +87,7 @@ pub fn run(folder: &Path) -> Result<(), Box<dyn Error>> {
         files: Some((AppId("com.apple.finder".into()), "Finder".into())),
     };
     let shelf = crate::parts::shelf(&settings);
-    let app = App::new(system, settings, Some(shelf), |_| Some(Arc::new(Actor)))?;
+    let app = App::new(system, settings, Some(shelf), None, |_| Some(Arc::new(Actor)))?;
     app.start();
     let tour = Rc::new(Tour { app, desk, folder: folder.into(), notes: RefCell::default(), before });
     let opened = Rc::new(RefCell::new(Instant::now()));
@@ -197,7 +197,7 @@ pub fn ask() -> Result<(), Box<dyn Error>> {
         Attachment { path, kind: if is_picture { AttachmentKind::Picture } else { AttachmentKind::File }, bytes }
     });
     let signal = StopSignal::default();
-    let hands = Arc::new(helios_ui::AppHands::new(Arc::new(MacApps), settings.clone(), |about| println!("reminder: {about}")));
+    let hands = crate::parts::hands(&settings, crate::parts::search(), |about| println!("reminder: {about}"));
     let answers = Answers::new(shelf.keeper().clone(), hands, signal.clone(), settings);
     let attachments: Vec<_> = files.collect();
     for turn in ["first", "second"] {
@@ -254,4 +254,33 @@ pub fn get() -> Result<(), Box<dyn Error>> {
     }
     let _ = fs::remove_dir_all(folder);
     if failed { Err("not everything is here".into()) } else { Ok(()) }
+}
+
+/// `helios --search QUESTION…`: installs the web search as the app does if it is not here, and asks. `HELIOS_SUPPORT` says where.
+pub fn search() -> Result<(), Box<dyn Error>> {
+    use helios_models::search::Standing;
+
+    let search = crate::parts::search();
+    if search.standing() != Standing::Here {
+        let (start, mut last) = (Instant::now(), None);
+        search.install();
+        while matches!(search.standing(), Standing::Coming(_) | Standing::Preparing) {
+            let now = std::mem::discriminant(&search.standing());
+            if last.replace(now) != Some(now) {
+                println!("{:.1} s: {:?}", start.elapsed().as_secs_f32(), search.standing());
+            }
+            sleep(Duration::from_millis(50));
+        }
+        println!("{:.1} s: {:?} {:?}", start.elapsed().as_secs_f32(), search.standing(), search.problem());
+    }
+    for question in std::env::args().skip(2) {
+        let start = Instant::now();
+        let hits = search.search(&question, &|| false)?;
+        println!("\n{question}: {} hits in {:.1} s", hits.len(), start.elapsed().as_secs_f32());
+        for hit in hits {
+            println!("- {} | {} | {} letters", hit.title, hit.address, hit.text.chars().count());
+        }
+    }
+    search.end();
+    Ok(())
 }

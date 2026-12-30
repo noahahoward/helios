@@ -2,7 +2,8 @@
 //! before, in `helios-agent`.
 use helios_agent::{answers::Hands, tools::Tool};
 use helios_core::{ErrorCode, Problem, Result, Settings, settings::USER_NOTES};
-use helios_platform::{AppId, Apps};
+use helios_models::{Search, search::Hit};
+use helios_platform::{AppId, Apps, Computer};
 use std::{
     sync::{Arc, Mutex},
     thread,
@@ -16,6 +17,8 @@ type Ring = Arc<dyn Fn(String) + Send + Sync>;
 
 pub struct AppHands {
     apps: Arc<dyn Apps>,
+    computer: Arc<dyn Computer>,
+    search: Search,
     settings: Settings,
     /// Runs when a timer is over, on any thread.
     ring: Ring,
@@ -26,8 +29,8 @@ pub struct AppHands {
 }
 
 impl AppHands {
-    pub fn new(apps: Arc<dyn Apps>, settings: Settings, ring: impl Fn(String) + Send + Sync + 'static) -> Self {
-        Self { apps, settings, ring: Arc::new(ring), minute: Duration::from_secs(60), notes: Mutex::default() }
+    pub fn new(apps: Arc<dyn Apps>, computer: Arc<dyn Computer>, search: Search, settings: Settings, ring: impl Fn(String) + Send + Sync + 'static) -> Self {
+        Self { apps, computer, search, settings, ring: Arc::new(ring), minute: Duration::from_secs(60), notes: Mutex::default() }
     }
 
     fn installed(&self) -> Vec<(AppId, String)> {
@@ -50,6 +53,18 @@ fn find<'a>(name: &str, apps: &'a [(AppId, String)]) -> Option<&'a (AppId, Strin
         .find(|(_, app)| app.to_lowercase() == name)
         .or_else(|| only(&|app| app.starts_with(name)))
         .or_else(|| only(&|app| app.split(' ').any(|word| word == name)))
+}
+
+/// What a search found, for the model.
+fn found(hits: &[Hit]) -> String {
+    if hits.is_empty() {
+        return "Nothing was found. Try other words, or say that you found nothing.".into();
+    }
+    let hit = |(number, hit): (usize, &Hit)| {
+        let more = if hit.text.is_empty() { String::new() } else { format!("\nFrom the page:\n{}", hit.text) };
+        format!("{}. {}\n{}\n{}{more}", number + 1, hit.title, hit.address, hit.snippet)
+    };
+    hits.iter().enumerate().map(hit).collect::<Vec<_>>().join("\n\n")
 }
 
 impl Hands for AppHands {
@@ -94,8 +109,12 @@ impl Hands for AppHands {
         Ok(if saved.is_ok() { "It is noted. The user finds it under their account." } else { "It is noted, but only until Helios quits." }.into())
     }
 
-    fn search(&self, _: &str) -> Result<String> {
-        Err(Problem::new(ErrorCode::SearchNotInstalled))
+    fn search(&self, query: &str, is_stopped: &dyn Fn() -> bool) -> Result<String> {
+        Ok(found(&self.search.search(query, is_stopped)?))
+    }
+
+    fn now(&self) -> String {
+        self.computer.now().to_string()
     }
 }
 
@@ -103,14 +122,17 @@ impl Hands for AppHands {
 mod tests {
     use super::*;
     use helios_platform::App;
-    use helios_test::FakeApps;
+    use helios_test::{FakeApps, FakeComputer};
     use std::sync::mpsc;
 
     fn hands(name: &str) -> (AppHands, Settings, mpsc::Receiver<String>) {
         let settings = Settings::open(&std::env::temp_dir().join(format!("helios-hands-{name}-{}/settings.json", std::process::id())));
         let apps = Arc::new(FakeApps(Mutex::new(App { pid: 1, id: AppId("x".into()), name: "X".into() })));
         let (send, rings) = mpsc::channel();
-        let hands = AppHands { minute: Duration::from_millis(5), ..AppHands::new(apps, settings.clone(), move |about| _ = send.send(about)) };
+        let hands = AppHands {
+            minute: Duration::from_millis(5),
+            ..AppHands::new(apps, Arc::new(FakeComputer), crate::no_search(&std::env::temp_dir()), settings.clone(), move |about| _ = send.send(about))
+        };
         (hands, settings, rings)
     }
 
@@ -124,6 +146,19 @@ mod tests {
             [Some("Mail"), Some("Google Chrome"), Some("Calendar"), Some("Notes"), Some("Visual Studio Code")]
         );
         assert_eq!([found("Mai"), found(""), found("Photoshop")], [None, None, None], "never a guess between two");
+    }
+
+    #[test]
+    fn says_what_was_found_and_where() {
+        let hit = |title: &str, text: &str| Hit { title: title.into(), address: "https://a.example/x".into(), snippet: "short".into(), text: text.into() };
+        assert_eq!(
+            found(&[hit("One", "17 degrees"), hit("Two", "")]),
+            "1. One\nhttps://a.example/x\nshort\nFrom the page:\n17 degrees\n\n2. Two\nhttps://a.example/x\nshort"
+        );
+        assert!(found(&[]).starts_with("Nothing was found"));
+        let (hands, ..) = hands("search");
+        assert_eq!(hands.search("sun", &|| false).unwrap_err().code, ErrorCode::SearchNotInstalled);
+        assert_eq!(hands.now(), "Sunday, 1 March 2026, 09:05");
     }
 
     #[test]

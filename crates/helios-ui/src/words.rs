@@ -1,7 +1,7 @@
 //! How phases and permissions look and read.
 use crate::Access;
 use helios_agent::Phase;
-use helios_core::{error::ErrorAction, tunables::SHORT_ANSWER};
+use helios_core::{ErrorCode, Problem, error::ErrorAction, tunables::SHORT_ANSWER};
 use helios_platform::{Allowed, Permission};
 use helios_screens::{Glow, Line, PermissionRow, Sign};
 
@@ -27,11 +27,19 @@ pub fn needs_room(phase: &Phase) -> bool {
 }
 
 /// The button of a problem, but only if this version can do what it says.
-pub fn button(phase: &Phase) -> Option<(String, ErrorAction)> {
-    let Phase::Failed(problem) = phase else { return None };
+/// An answer that had to do without the web search offers to install it.
+pub fn button(phase: &Phase, misses_search: bool) -> Option<(String, ErrorAction)> {
+    let missing = Problem::new(ErrorCode::SearchNotInstalled);
+    let problem = match phase {
+        Phase::Failed(problem) => problem,
+        Phase::Done(_) if misses_search => &missing,
+        _ => return None,
+    };
     let button = problem.button()?;
-    let works =
-        matches!(button.action, ErrorAction::Quit | ErrorAction::OpenModels | ErrorAction::AllowApp | ErrorAction::AllowScreen | ErrorAction::OpenSettings);
+    let works = matches!(
+        button.action,
+        ErrorAction::Quit | ErrorAction::OpenModels | ErrorAction::AllowApp | ErrorAction::AllowScreen | ErrorAction::OpenSettings | ErrorAction::InstallSearch
+    );
     works.then_some((button.title, button.action))
 }
 
@@ -89,7 +97,6 @@ pub fn permission(what: Permission, access: &Access, all_wanted: bool) -> Permis
 #[cfg(test)]
 mod tests {
     use super::*;
-    use helios_core::{ErrorCode, Problem};
     use helios_platform::AppId;
     use helios_test::FakePermissions;
     use std::sync::Arc;
@@ -111,11 +118,11 @@ mod tests {
 
     #[test]
     fn no_button_without_a_use() {
-        let title = |code| button(&Phase::Failed(Problem::new(code))).map(|(title, _)| title);
+        let title = |code| button(&Phase::Failed(Problem::new(code)), false).map(|(title, _)| title);
         assert_eq!(title(ErrorCode::StopIncomplete).as_deref(), Some("Quit Helios"));
         assert_eq!(title(ErrorCode::NoModel).as_deref(), Some("Open Models"));
         assert_eq!(title(ErrorCode::EngineCrashed), None, "there is no page for logs yet");
-        assert!(button(&Phase::Thinking).is_none());
+        assert!(button(&Phase::Thinking, true).is_none());
     }
 
     #[test]

@@ -206,7 +206,10 @@ fn every_screen() {
             key("Pause or continue", "⌃⌥P", "Another app already uses ⌃⌥P.", false),
             key("Stop", "Escape", "", true),
         ]));
-        draw("settings", dark, 610, 560, &settings);
+        settings.set_search(if dark { SearchState::Coming } else { SearchState::Away });
+        settings.set_search_part(0.4);
+        settings.set_search_progress("24 of 60 MB".into());
+        draw("settings", dark, 800, 560, &settings);
 
         for page in 0..4 {
             let welcome = WelcomeWindow::new().unwrap();

@@ -291,6 +291,9 @@ mod tests {
     }
     struct Small;
     impl Computer for Small {
+        fn now(&self) -> helios_platform::Moment {
+            helios_platform::Moment::default()
+        }
         fn memory(&self) -> Memory {
             Memory { physical: 16 * GB, used: 0, graphics: 12 * GB }
         }
@@ -466,6 +469,9 @@ mod tests {
     fn starts_a_model_that_is_too_big_only_if_the_user_wants_it() {
         struct Full;
         impl Computer for Full {
+            fn now(&self) -> helios_platform::Moment {
+                helios_platform::Moment::default()
+            }
             fn memory(&self) -> Memory {
                 Memory { physical: 16 * GB, used: 15 * GB, graphics: 12 * GB }
             }

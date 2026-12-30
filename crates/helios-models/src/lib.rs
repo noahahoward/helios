@@ -5,9 +5,11 @@ pub mod download;
 pub mod gguf;
 pub mod library;
 pub mod memory;
+pub mod search;
 
 pub use catalog::{Entry, ModelFile, Role};
 pub use download::{CagedFetch, Fetch, Progress};
 pub use gguf::Header;
 pub use library::{Installed, Library};
 pub use memory::{Fit, Plan};
+pub use search::Search;

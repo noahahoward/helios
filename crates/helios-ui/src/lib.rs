@@ -24,3 +24,25 @@ pub use keys::ShortcutKeys;
 pub use model::{Activity, Model};
 #[cfg(unix)]
 pub use shelf::Shelf;
+
+/// A web search that is not installed, on a computer without internet.
+#[cfg(test)]
+fn no_search(folder: &std::path::Path) -> helios_models::Search {
+    use helios_core::{ErrorCode, Problem, Result};
+    use helios_platform::{Cage, Cages, Child};
+    use std::path::{Path, PathBuf};
+
+    struct Nothing;
+    impl Cages for Nothing {
+        fn start(&self, _: Cage, _: &Path, _: &[String], _: &[PathBuf], _: &Path) -> Result<Box<dyn Child>> {
+            Err(Problem::new(ErrorCode::EngineMissing))
+        }
+    }
+    impl helios_models::Fetch for Nothing {
+        fn open(&self, _: &str, _: u64) -> Result<Box<dyn std::io::Read + Send>> {
+            Err(Problem::new(ErrorCode::NoInternet))
+        }
+    }
+    let nothing = std::sync::Arc::new(Nothing);
+    helios_models::Search::new(nothing.clone(), nothing, std::sync::Arc::new(helios_test::FakeComputer), folder.join("Search"), folder.join("run"))
+}
