@@ -25,6 +25,7 @@ scope=(-- . ':(exclude)App/Resources/ThirdParty')
 
 found=""
 note() { [ -z "$1" ] || found+="$1"$'\n'; }
+label() { while IFS= read -r line; do printf '%s: %s\n' "$1" "$line"; done; }          # puts "$1: " before every line
 
 look_at_files() {                            # look_at_files <--cached or a commit>
   local out code
@@ -37,10 +38,10 @@ look_at_files() {                            # look_at_files <--cached or a comm
 }
 
 look_at_text() {                             # look_at_text <where> <text>
-  note "$( { grep -E "$path" <<< "$2"; grep -oE "$address" <<< "$2" | grep -vE "$allowed"; } | sed "s/^/$1 message: /")"
+  note "$( { grep -E "$path" <<< "$2"; grep -oE "$address" <<< "$2" | grep -vE "$allowed"; } | label "$1 message")"
 }
 look_at_maker() {                            # look_at_maker <where> <addresses, one per line>
-  note "$(grep -vE '^$|@users\.noreply\.github\.com$|^noreply@github\.com$' <<< "$2" | sort -u | sed "s/^/$1 made by: /")"
+  note "$(grep -vE '^$|@users\.noreply\.github\.com$|^noreply@github\.com$' <<< "$2" | sort -u | label "$1 made by")"
 }
 look_at_commit() {                           # its files, its message, and who it says made it
   local text who

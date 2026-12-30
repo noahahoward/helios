@@ -83,6 +83,9 @@ expect "a tag made under another address is caught" 1 "$mail" bash "$script" v1
 repo; save a.md "clean"; git tag -a v1 -m "notes are in $home_path"
 expect "a home folder path in a tag message is caught" 1 "alice" bash "$script" v1
 
+repo; save a.md "clean"; git -c user.email="$mail" tag -a release/v1 -m "first"
+expect "a slash in a tag name hides nothing" 1 "release/v1 made by: $mail" bash "$script" release/v1
+
 repo; mkdir scripts .githooks; cp "$script" scripts/; cp "$(dirname "$script")/../.githooks/pre-push" .githooks/
 git config core.hooksPath .githooks; git init -q --bare "$dir/backup.git"; git remote add backup "$dir/backup.git"
 save a.md "see $home_path"; git push -q --no-verify backup main 2>/dev/null; save a.md "clean now"
