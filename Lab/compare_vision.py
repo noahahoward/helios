@@ -4,13 +4,15 @@
 
 The community file is the one the main engine can read. It names two layers the other way round (ffn_up, ffn_down) and
 stores BF16 where the official one stores F16. Passes if all values are equal apart from that rounding.
-Needs numpy, which Xcode's python3 has.
+Needs numpy, installed for /usr/bin/python3 (pip3 install --user numpy).
 """
 import mmap
+import site
 import struct
 import sys
 
-import numpy as np
+sys.path.append(site.getusersitepackages())      # -I leaves it out
+import numpy as np  # noqa: E402
 
 F32, F16, BF16 = 0, 1, 30
 SCALARS = {0: "B", 1: "b", 2: "H", 3: "h", 4: "I", 5: "i", 6: "f", 7: "?", 10: "Q", 11: "q", 12: "d"}
@@ -18,8 +20,8 @@ SCALARS = {0: "B", 1: "b", 2: "H", 3: "h", 4: "I", 5: "i", 6: "f", 7: "?", 10: "
 
 class File:
     def __init__(self, path):
-        self.data = mmap.mmap(open(path, "rb").fileno(), 0, access=mmap.ACCESS_READ)
-        self.at = 0
+        with open(path, "rb") as file:
+            self.data = mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ)
         assert self.data[:4] == b"GGUF", f"{path} is not a GGUF file"
         self.at = 4
         _, count, keys = self.take("I"), self.take("Q"), self.take("Q")
