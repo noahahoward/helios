@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 pub mod displays;
 
-pub use displays::{Display, Displays};
+pub use displays::{Display, Displays, edge_strips};
 pub use helios_core::{Point, Problem, Rect, Result, session::Away, settings::Keys};
 use std::{
     path::{Path, PathBuf},

@@ -1,5 +1,5 @@
 //! Where the displays are, and how a place in a picture becomes a place on the screen.
-use helios_core::{NormalizedPoint, Point, Rect};
+use helios_core::{NormalizedPoint, Point, Rect, tunables};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Display {
@@ -36,6 +36,14 @@ pub fn point_in(n: NormalizedPoint, captured: &Rect) -> Point {
 pub fn normalized(p: Point, captured: &Rect) -> Option<NormalizedPoint> {
     let share = |at: f64, start: f64, length: f64| ((at - start) / length * 1000.0).round() as i32;
     captured.contains(p).then(|| NormalizedPoint { x: share(p.x, captured.x, captured.width), y: share(p.y, captured.y, captured.height) })
+}
+
+/// Four thin lines along the edges. Small windows on purpose: a clear window over the whole display is mixed into every
+/// frame, which slows the model down.
+pub fn edge_strips(display: &Rect) -> [Rect; 4] {
+    let Rect { x, y, width, height } = *display;
+    let thin = tunables::EDGE_STRIP;
+    [Rect::new(x, y, width, thin), Rect::new(x, y + height - thin, width, thin), Rect::new(x, y, thin, height), Rect::new(x + width - thin, y, thin, height)]
 }
 
 #[cfg(test)]
@@ -75,5 +83,19 @@ mod tests {
         }
         assert_eq!(normalized(Point::new(300.0, 250.0), &seen), Some(NormalizedPoint { x: 500, y: 500 }));
         assert_eq!(normalized(Point::new(701.0, 250.0), &seen), None);
+    }
+
+    #[test]
+    fn strips_touch_all_edges_and_stay_inside() {
+        for display in three().0 {
+            let (b, strips) = (display.bounds, edge_strips(&display.bounds));
+            for strip in &strips {
+                assert_eq!(strip.width.min(strip.height), 3.0);
+                assert_eq!(strip.overlap(&b).as_ref(), Some(strip), "nothing sticks out onto the neighbour");
+            }
+            let wide = |y: f64| strips.iter().any(|s| s.y == y && s.width == b.width);
+            let tall = |x: f64| strips.iter().any(|s| s.x == x && s.height == b.height);
+            assert!(wide(b.y) && wide(b.y + b.height - 3.0) && tall(b.x) && tall(b.x + b.width - 3.0));
+        }
     }
 }

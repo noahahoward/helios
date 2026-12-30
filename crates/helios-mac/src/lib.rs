@@ -5,6 +5,7 @@
 mod apps;
 mod displays;
 mod ffi;
+mod overlay;
 mod permissions;
 mod secrets;
 mod session;
@@ -12,6 +13,7 @@ mod shortcuts;
 
 pub use apps::MacApps;
 pub use displays::displays;
+pub use overlay::MacOverlay;
 pub use permissions::MacPermissions;
 pub use secrets::Keychain;
 pub use session::MacSession;
