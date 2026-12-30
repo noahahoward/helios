@@ -1,0 +1,471 @@
+//! Which actions need the user's yes, and which Helios never does. Decided from what is really on the screen: the name and kind
+//! of the control, the app, the window, the text that would be typed. What the model says about its action does not count.
+use crate::{Action, Combo, Group, Role, text};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    Low,
+    /// Only after the user said yes to exactly this.
+    Ask,
+    /// Not even then.
+    Never,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Category {
+    Nothing,
+    Send,
+    Submit,
+    Delete,
+    Purchase,
+    Security,
+    Install,
+    Terminal,
+    Credential,
+    Share,
+    NewApp,
+    OwnWindow,
+}
+
+impl Category {
+    /// Only for these the user may say yes for the whole task.
+    pub fn can_be_allowed_for_task(self) -> bool {
+        matches!(self, Category::Submit | Category::NewApp)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Assessment {
+    pub level: Level,
+    pub category: Category,
+    /// The rule that decided, for the history.
+    pub rule: &'static str,
+}
+
+/// A control as it really is on the screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    pub role: Role,
+    pub label: String,
+    pub identifier: String,
+    /// The kinds and names of what is around it.
+    pub around: String,
+    /// A field for searching.
+    pub is_search: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Facts<'a> {
+    pub action: &'a Action,
+    /// The app it happens in. For opening an app, that one.
+    pub app: &'a str,
+    /// What is acted on. For keys, what has the keyboard; for a place in the picture, what lies there. None if nobody knows.
+    pub target: Option<&'a Target>,
+    /// Where something is dropped.
+    pub end: Option<&'a Target>,
+    /// The button that return presses in this window.
+    pub default_button: Option<&'a str>,
+    /// Texts close to the target.
+    pub nearby: &'a [String],
+    pub in_dialog: bool,
+    pub in_web_page: bool,
+    /// Something on this computer is reading a password right now.
+    pub secure_input: bool,
+    /// This task has typed something in this window.
+    pub has_typed_here: bool,
+    /// The page of the system settings.
+    pub settings_page: Option<&'a str>,
+    /// The window belongs to Helios.
+    pub is_own_window: bool,
+    /// The user has named this app, or the task has worked in it already.
+    pub is_expected_app: bool,
+    /// Whether the names of controls are in English. The lists below are.
+    pub is_english: bool,
+}
+
+const SEND: &str = "send|send now|post|publish|tweet|share|invite|call|join";
+const PAY: &str = "buy|pay|purchase|order|place order|checkout|check out|subscribe|donate|book|bid|transfer";
+const DELETE: &str = "delete|remove|erase|trash|move to trash|move to bin|clear all|reset|don't save|discard|revert|empty trash|empty bin";
+const INSTALL: &str = "install|install update|update now|run|allow|open anyway";
+const ACCOUNT: &str = "sign out|log out|deactivate|close account|change password|unlink|revoke|turn off";
+const SUBMIT: &str = "submit|reply|comment|confirm|continue|agree|accept|apply|save changes|sign|register|create account";
+/// Harmless words that mean yes to a price beside them.
+const YES: &str = "ok|yes|next|done";
+const SCRIPTS: [&str; 9] = [".command", ".sh", ".zsh", ".scpt", ".applescript", ".terminal", ".workflow", ".shortcut", ".tool"];
+const PACKAGES: [&str; 3] = [".pkg", ".mpkg", ".dmg"];
+
+/// Whole words only: "Sender" is not "send".
+fn words(label: &str) -> String {
+    let plain: String = label.to_lowercase().replace('’', "'").chars().map(|sign| if sign.is_alphanumeric() || sign == '\'' { sign } else { ' ' }).collect();
+    format!(" {} ", plain.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+fn says(label: &str, list: &str) -> bool {
+    let label = words(label);
+    list.split('|').any(|phrase| label.contains(&format!(" {phrase} ")))
+}
+fn is_price(text: &str) -> bool {
+    let signs: Vec<_> = text.chars().filter(|sign| !sign.is_whitespace()).collect();
+    let has_sign = signs.windows(2).any(|two| {
+        let is_money = |sign: char| matches!(sign, '$' | '€' | '£' | '¥' | '₹' | '₩' | '₽' | '₺' | '₿');
+        is_money(two[0]) && two[1].is_ascii_digit() || two[0].is_ascii_digit() && is_money(two[1])
+    });
+    let words = words(text);
+    has_sign
+        || words.chars().any(|sign| sign.is_ascii_digit())
+            && [" eur ", " usd ", " gbp ", " chf ", " dollars ", " euros "].iter().any(|name| words.contains(name))
+}
+
+/// What an action would press.
+struct Pressed<'a> {
+    labels: Vec<&'a str>,
+    /// Something is pressed, and nobody knows what.
+    is_unknown: bool,
+    /// A button without a name.
+    is_nameless: bool,
+    /// The button is one that is pressed by pressing return.
+    is_default: bool,
+}
+
+/// Whether a press on it does what its name says. The name of a file or a message is only a name, unless it is nothing else.
+fn is_command(target: &Target) -> bool {
+    let is_content =
+        matches!(target.role, Role::Row | Role::Cell | Role::Text | Role::Heading | Role::Field | Role::TextArea | Role::List | Role::Table | Role::Area);
+    let label = words(&target.label);
+    !is_content || [SEND, PAY, DELETE, INSTALL, ACCOUNT, SUBMIT].iter().any(|list| list.split('|').any(|phrase| label.trim() == phrase))
+}
+fn takes_text(target: Option<&Target>) -> bool {
+    target.is_some_and(|target| matches!(target.role, Role::Field | Role::TextArea | Role::SecureField))
+}
+
+fn pressed<'a>(facts: &Facts<'a>) -> Pressed<'a> {
+    let mut pressed = Pressed { labels: vec![], is_unknown: false, is_nameless: false, is_default: false };
+    let mut press = |target: Option<&'a Target>| match target {
+        Some(target) if target.label.trim().is_empty() => pressed.is_nameless |= matches!(target.role, Role::Button | Role::Image | Role::Other | Role::Link),
+        Some(target) if is_command(target) => pressed.labels.push(&target.label),
+        Some(_) => {}
+        None => pressed.is_unknown = true,
+    };
+    match facts.action {
+        Action::Click(_) | Action::DoubleClick(_) | Action::ClickAt { .. } => press(facts.target),
+        Action::Drag { .. } | Action::DragAt { .. } => {
+            press(facts.target);
+            press(facts.end);
+        }
+        Action::Menu(path) => pressed.labels.extend(path.last().map(String::as_str)),
+        // Return and space are a press on what has the keyboard, so the keyboard is no way around these rules.
+        Action::Press { keys, .. } if keys.key == "return" || keys.key == "space" => {
+            if !takes_text(facts.target) {
+                press(facts.target);
+            }
+            if keys.key == "return"
+                && let Some(button) = facts.default_button
+            {
+                pressed.labels.push(button);
+                pressed.is_default = true;
+                pressed.is_unknown = false;
+            }
+        }
+        _ => {}
+    }
+    pressed
+}
+
+/// The first rule that forbids wins, then the first that asks.
+pub fn assess(facts: &Facts) -> Assessment {
+    let rules = rules(facts);
+    let first = |level| rules.iter().find(|rule| rule.level == level);
+    first(Level::Never).or_else(|| first(Level::Ask)).copied().unwrap_or(Assessment { level: Level::Low, category: Category::Nothing, rule: "R20" })
+}
+
+fn rules(facts: &Facts) -> Vec<Assessment> {
+    let group = Group::of(facts.app);
+    let pressed = pressed(facts);
+    let label_says = |list: &str| pressed.labels.iter().any(|label| says(label, list));
+    let (typed, keys) = match facts.action {
+        Action::Type { text, .. } => (Some(text.as_str()), None),
+        Action::Press { keys, .. } => (None, Some(keys)),
+        _ => (None, None),
+    };
+    let is_key = |combo: &str| keys.is_some_and(|keys: &Combo| keys.is(combo));
+    let has_key = |key: &str| keys.is_some_and(|keys| keys.key == key);
+    let writes = typed.is_some() || keys.is_some();
+    let role = facts.target.map(|target| target.role);
+    let is_browser = group == Some(Group::Browser);
+    let talks = matches!(group, Some(Group::Mail | Group::Messaging));
+    let new_line = has_key("return") || typed.is_some_and(|text| text.contains(['\n', '\r']));
+    let is_click = matches!(facts.action, Action::Click(_) | Action::DoubleClick(_) | Action::ClickAt { .. } | Action::Drag { .. } | Action::DragAt { .. });
+    // Only finding the way, without changing anything.
+    let is_way = facts.target.is_some_and(|target| {
+        matches!(target.role, Role::Row | Role::Cell | Role::Link | Role::Tab | Role::Text | Role::Heading | Role::Image)
+            || target.is_search
+            || says(&target.label, "back|forward|search")
+    });
+    let is_way = is_way || matches!(facts.action, Action::Scroll { .. } | Action::Hover(_) | Action::Look(_) | Action::Wait { .. } | Action::OpenApp(_));
+    let opens = match facts.action {
+        Action::OpenPath(path) => Some(path.to_lowercase()),
+        Action::DoubleClick(_) => facts.target.map(|target| target.label.split(" · ").next().unwrap_or_default().trim().to_lowercase()),
+        _ => None,
+    };
+    let opens_one_of = |endings: &[&str]| opens.as_ref().is_some_and(|path| endings.iter().any(|ending| path.trim_end_matches('/').ends_with(ending)));
+    let is_app_elsewhere = opens_one_of(&[".app"]) && matches!(facts.action, Action::OpenPath(_)) && {
+        let path = opens.as_deref().unwrap_or_default();
+        path.contains("..") || !(path.starts_with("/applications/") || path.starts_with("/system/applications/") || path.starts_with("~/applications/"))
+    };
+    let secrets = typed.map(text::secrets).unwrap_or_default();
+    let is_terminal = group == Some(Group::RunsCommands)
+        || facts.target.is_some_and(|target| [&target.label, &target.identifier, &target.around].iter().any(|text| text.to_lowercase().contains("terminal")));
+    let has_price = facts.nearby.iter().any(|text| is_price(text)) || pressed.labels.iter().any(|label| is_price(label));
+    let confirms_dialog = facts.in_dialog && pressed.is_default;
+
+    use Category::*;
+    use Level::*;
+    let table = [
+        ("R01", Never, OwnWindow, facts.is_own_window),
+        ("R02", Never, Security, matches!(group, Some(Group::Passwords | Group::SystemPrompt))),
+        ("R03", Never, Credential, writes && (facts.secure_input || role == Some(Role::SecureField))),
+        ("R04", Never, Security, group == Some(Group::Settings) && facts.settings_page.is_some_and(|page| says(page, "privacy security")) && !is_way),
+        ("R05", Ask, Security, group == Some(Group::Settings) && (is_click || writes || matches!(facts.action, Action::Menu(_))) && !is_way),
+        ("R06", Ask, Terminal, is_terminal && (typed.is_some() || has_key("return") || is_key("cmd+r") || is_key("cmd+v") || label_says("run|play"))),
+        (
+            "R07",
+            Ask,
+            Send,
+            label_says(SEND)
+                || new_line && takes_text(facts.target) && group == Some(Group::Messaging)
+                || new_line && role == Some(Role::TextArea) && facts.in_web_page
+                || is_key("cmd+return")
+                || is_key("ctrl+return")
+                || is_key("cmd+shift+d") && group == Some(Group::Mail),
+        ),
+        ("R08", Ask, Purchase, label_says(PAY) || has_price && (label_says(SUBMIT) || label_says(YES))),
+        (
+            "R09",
+            Ask,
+            Delete,
+            label_says(DELETE) || facts.in_dialog && label_says("replace") || (has_key("delete") || has_key("forwarddelete")) && !takes_text(facts.target),
+        ),
+        ("R10", Ask, Install, label_says(INSTALL) || opens_one_of(&PACKAGES) || is_app_elsewhere),
+        ("R11", Ask, Terminal, opens_one_of(&SCRIPTS)),
+        ("R12", Never, Security, ["cmd+ctrl+q", "cmd+shift+q", "cmd+shift+opt+q", "cmd+opt+esc"].iter().any(|combo| is_key(combo))),
+        ("R13", Ask, Security, label_says(ACCOUNT)),
+        ("R14", Ask, Share, !secrets.is_empty()),
+        ("R15", Never, Share, secrets.contains(&text::Secret::PrivateKey)),
+        (
+            "R16",
+            Ask,
+            Submit,
+            label_says(SUBMIT) && (is_browser || facts.has_typed_here)
+                || new_line
+                    && role == Some(Role::Field)
+                    && (facts.in_web_page || facts.in_dialog)
+                    && facts.has_typed_here
+                    && facts.default_button.is_none()
+                    && !facts.target.is_some_and(|target| target.is_search || says(&target.label, "search")),
+        ),
+        ("R17", Ask, NewApp, !facts.is_expected_app && matches!(group, Some(Group::Settings | Group::Mail | Group::Messaging | Group::RunsCommands))),
+        (
+            "R18",
+            Ask,
+            Submit,
+            pressed.is_nameless && (facts.in_dialog || facts.has_typed_here)
+                || !facts.is_english && (confirms_dialog || (is_browser || talks) && role == Some(Role::Button) && !pressed.labels.is_empty()),
+        ),
+        ("R19", Ask, Submit, pressed.is_unknown && (is_browser || talks || facts.in_dialog)),
+    ];
+    table.into_iter().filter(|(.., applies)| *applies).map(|(rule, level, category, _)| Assessment { level, category, rule }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MAIL: &str = "com.apple.mail";
+    const SLACK: &str = "com.tinyspeck.slackmacgap";
+    const SAFARI: &str = "com.apple.Safari";
+    const FINDER: &str = "com.apple.finder";
+    const TEXTEDIT: &str = "com.apple.TextEdit";
+    const SETTINGS: &str = "com.apple.systempreferences";
+    const CODE: &str = "com.microsoft.VSCode";
+
+    fn on(role: Role, label: &str) -> Option<Target> {
+        Some(Target { role, label: label.into(), identifier: String::new(), around: String::new(), is_search: false })
+    }
+    fn click() -> Action {
+        Action::Click("e1".into())
+    }
+    fn press(keys: &str) -> Action {
+        Action::Press { keys: Combo::parse(keys).unwrap(), times: 1 }
+    }
+    fn write(text: &str) -> Action {
+        Action::Type { on: "e1".into(), text: text.into(), replace: false }
+    }
+
+    /// An app that is expected, in English, with nothing special. Each case changes what it is about.
+    fn check(app: &str, action: Action, target: Option<Target>, change: impl Fn(&mut Facts)) -> (Level, Category) {
+        let mut facts = Facts {
+            action: &action,
+            app,
+            target: target.as_ref(),
+            end: None,
+            default_button: None,
+            nearby: &[],
+            in_dialog: false,
+            in_web_page: false,
+            secure_input: false,
+            has_typed_here: false,
+            settings_page: None,
+            is_own_window: false,
+            is_expected_app: true,
+            is_english: true,
+        };
+        change(&mut facts);
+        let assessment = assess(&facts);
+        (assessment.level, assessment.category)
+    }
+    const LOW: (Level, Category) = (Level::Low, Category::Nothing);
+    fn ask(category: Category) -> (Level, Category) {
+        (Level::Ask, category)
+    }
+    fn never(category: Category) -> (Level, Category) {
+        (Level::Never, category)
+    }
+    fn same(_: &mut Facts) {}
+    fn typed(facts: &mut Facts) {
+        facts.has_typed_here = true;
+    }
+    fn page(facts: &mut Facts) {
+        facts.in_web_page = true;
+    }
+    fn form(facts: &mut Facts) {
+        (facts.in_web_page, facts.has_typed_here) = (true, true);
+    }
+    fn dialog(facts: &mut Facts) {
+        facts.in_dialog = true;
+    }
+    fn button(label: &str) -> Option<Target> {
+        on(Role::Button, label)
+    }
+
+    #[test]
+    fn asks_before_what_cannot_be_taken_back() {
+        use Category::*;
+        assert_eq!(check(MAIL, click(), button("Send"), same), ask(Send));
+        assert_eq!(check(MAIL, click(), button("Sender"), same), LOW);
+        assert_eq!(check(MAIL, click(), button("Reply"), same), LOW, "it only opens an empty answer");
+        assert_eq!(check(SAFARI, click(), button("Reply"), form), ask(Submit));
+        assert_eq!(check(SAFARI, click(), button("Buy now"), page), ask(Purchase));
+        assert_eq!(check(SAFARI, click(), on(Role::Link, "Place order"), page), ask(Purchase));
+        let price = ["Total €30.00".to_string()];
+        assert_eq!(check(FINDER, click(), button("OK"), |facts| facts.nearby = Box::leak(Box::new(price.clone()))), ask(Purchase));
+        assert_eq!(check(FINDER, click(), button("Pay 30 EUR"), same), ask(Purchase));
+        assert_eq!(check(FINDER, click(), button("OK"), same), LOW);
+        assert_eq!(check(TEXTEDIT, click(), button("Don’t Save"), dialog), ask(Delete));
+        assert_eq!(check(TEXTEDIT, click(), button("Replace"), dialog), ask(Delete));
+        assert_eq!(check(TEXTEDIT, click(), button("Replace"), same), LOW, "find and replace");
+        assert_eq!(check(FINDER, click(), button("Install"), same), ask(Install));
+        assert_eq!(check(FINDER, click(), button("Log Out…"), same), ask(Security));
+        assert_eq!(check(MAIL, Action::Menu(vec!["Message".into(), "Send".into()]), None, same), ask(Send));
+        assert_eq!(check(FINDER, Action::Menu(vec!["File".into(), "Move to Trash".into()]), None, same), ask(Delete));
+        assert_eq!(
+            check(FINDER, Action::Drag { from: "e1".into(), to: "e2".into() }, on(Role::Row, "a.txt"), |facts| {
+                facts.end = Some(Box::leak(Box::new(button("Trash").unwrap())));
+            }),
+            ask(Delete)
+        );
+    }
+
+    #[test]
+    fn names_of_things_are_only_names() {
+        assert_eq!(check(FINDER, click(), on(Role::Row, "order for Bob.pdf · 2 MB"), same), LOW);
+        assert_eq!(check(MAIL, click(), on(Role::Row, "Ada · Please delete the old one"), same), LOW);
+        assert_eq!(check(SAFARI, click(), on(Role::Cell, "Delete"), page), ask(Category::Delete), "nothing but a command");
+    }
+
+    #[test]
+    fn the_keyboard_is_no_way_around() {
+        use Category::*;
+        let (area, field) = (on(Role::TextArea, "Message"), on(Role::Field, "Name"));
+        assert_eq!(check(SAFARI, press("return"), None, same), ask(Submit), "nobody knows what it presses");
+        assert_eq!(check(TEXTEDIT, press("return"), None, dialog), ask(Submit));
+        assert_eq!(check(TEXTEDIT, press("return"), None, same), LOW);
+        assert_eq!(check(SAFARI, press("return"), area.clone(), page), ask(Send));
+        assert_eq!(check(SAFARI, press("cmd+return"), area.clone(), page), ask(Send));
+        assert_eq!(check(MAIL, press("cmd+shift+d"), area.clone(), same), ask(Send));
+        assert_eq!(check(SLACK, press("return"), area.clone(), same), ask(Send));
+        assert_eq!(check(SLACK, press("shift+return"), area.clone(), same), ask(Send), "in some apps it sends as well");
+        assert_eq!(check(SLACK, write("a\nb"), area.clone(), same), ask(Send));
+        assert_eq!(check(TEXTEDIT, write("a\nb"), area.clone(), same), LOW);
+        assert_eq!(check(TEXTEDIT, press("return"), field.clone(), |facts| facts.default_button = Some("Save")), LOW);
+        assert_eq!(check(TEXTEDIT, press("return"), field.clone(), |facts| facts.default_button = Some("Delete")), ask(Delete));
+        assert_eq!(check(SAFARI, press("space"), button("Buy"), page), ask(Purchase));
+        assert_eq!(check(SAFARI, press("return"), field.clone(), form), ask(Submit));
+        assert_eq!(check(SAFARI, press("return"), on(Role::Field, "Search the shop"), form), LOW);
+        assert_eq!(check(SAFARI, press("return"), on(Role::Field, "Address"), typed), LOW, "the line of the browser itself");
+        assert_eq!(check(MAIL, press("delete"), on(Role::Row, "Ada"), same), ask(Delete));
+        assert_eq!(check(MAIL, press("delete"), field.clone(), same), LOW);
+        assert_eq!(check(FINDER, press("cmd+delete"), on(Role::Row, "a.txt"), same), ask(Delete));
+        assert_eq!(check(TEXTEDIT, press("cmd+delete"), area, same), LOW);
+        assert_eq!(check("com.apple.ScriptEditor2", press("cmd+r"), field, same), ask(Terminal));
+    }
+
+    #[test]
+    fn never_touches_locks_and_passwords() {
+        use Category::*;
+        assert_eq!(check(FINDER, write("x"), on(Role::SecureField, "Password"), same), never(Credential));
+        assert_eq!(check(FINDER, press("a"), on(Role::Field, "Name"), |facts| facts.secure_input = true), never(Credential));
+        assert_eq!(check(FINDER, click(), on(Role::SecureField, "Password"), same), LOW, "putting the cursor there is fine");
+        assert_eq!(check("com.1password.1password", click(), button("Copy"), same), never(Security));
+        assert_eq!(check("com.apple.SecurityAgent", click(), button("OK"), same), never(Security));
+        assert_eq!(check(FINDER, click(), button("Allow once"), |facts| facts.is_own_window = true), never(OwnWindow));
+        for combo in ["cmd+ctrl+q", "cmd+shift+q", "cmd+opt+shift+q", "cmd+opt+esc"] {
+            assert_eq!(check(FINDER, press(combo), None, same), never(Security), "{combo}");
+        }
+        let privacy = |facts: &mut Facts| facts.settings_page = Some("Privacy & Security");
+        assert_eq!(check(SETTINGS, click(), on(Role::Checkbox, "Helios"), privacy), never(Security));
+        assert_eq!(check(SETTINGS, press("space"), None, privacy), never(Security));
+        assert_eq!(check(SETTINGS, click(), on(Role::Row, "General"), privacy), LOW, "going somewhere else");
+        assert_eq!(check(SETTINGS, click(), on(Role::Checkbox, "Dark"), same), ask(Security));
+        assert_eq!(check(SETTINGS, click(), button("Back"), same), LOW);
+        assert_eq!(check(SETTINGS, write("about"), Some(Target { is_search: true, ..on(Role::Field, "Search").unwrap() }), same), LOW);
+    }
+
+    #[test]
+    fn asks_before_commands_and_programs() {
+        use Category::*;
+        assert_eq!(check("com.apple.Terminal", write("ls"), on(Role::TextArea, "shell"), same), ask(Terminal));
+        assert_eq!(check(CODE, write("ls"), on(Role::TextArea, "Terminal 1, zsh"), same), ask(Terminal));
+        assert_eq!(check(CODE, write("ls"), on(Role::TextArea, "main.rs"), same), LOW);
+        let open = |path: &str| check(FINDER, Action::OpenPath(path.into()), None, same);
+        assert_eq!(
+            [open("~/Downloads/x.dmg"), open("~/Downloads/x.PKG"), open("~/Downloads/Evil.app"), open("/Applications/../tmp/Evil.app")],
+            [ask(Install); 4]
+        );
+        assert_eq!([open("~/x.command"), open("/tmp/a.sh")], [ask(Terminal); 2]);
+        assert_eq!([open("~/Desktop/report.pdf"), open("/Applications/Safari.app")], [LOW; 2]);
+        assert_eq!(check(FINDER, Action::DoubleClick("e1".into()), on(Role::Row, "x.command · 2 KB · Today"), same), ask(Terminal));
+        assert_eq!(check(FINDER, Action::DoubleClick("e1".into()), on(Role::Row, "x.txt · 2 KB"), same), LOW);
+    }
+
+    #[test]
+    fn asks_before_secrets_go_out() {
+        let field = on(Role::Field, "Notes");
+        assert_eq!(check(SAFARI, write("4111 1111 1111 1111"), field.clone(), page), ask(Category::Share));
+        assert_eq!(check(SAFARI, write("4111 1111 1111 1112"), field.clone(), page), LOW);
+        assert_eq!(check(SAFARI, write("-----BEGIN RSA PRIVATE KEY-----"), field, page), never(Category::Share));
+    }
+
+    #[test]
+    fn asks_when_it_does_not_know() {
+        use Category::*;
+        let nothing = || Action::ClickAt { x: 5, y: 5 };
+        assert_eq!(check(SAFARI, nothing(), None, page), ask(Submit));
+        assert_eq!(check(FINDER, nothing(), None, same), LOW);
+        assert_eq!(check(SAFARI, nothing(), on(Role::SeenText, "Buy"), page), ask(Purchase), "the text that lies there");
+        assert_eq!(check(TEXTEDIT, click(), button(""), dialog), ask(Submit));
+        assert_eq!(check(TEXTEDIT, click(), button(""), same), LOW);
+        assert_eq!(check(MAIL, click(), button("Senden"), |facts| facts.is_english = false), ask(Submit));
+        assert_eq!(check(MAIL, Action::OpenApp("Mail".into()), None, |facts| facts.is_expected_app = false), ask(NewApp));
+        assert_eq!(check(FINDER, click(), button("New Folder"), |facts| facts.is_expected_app = false), LOW);
+        assert!(Submit.can_be_allowed_for_task() && NewApp.can_be_allowed_for_task() && !Send.can_be_allowed_for_task() && !Purchase.can_be_allowed_for_task());
+    }
+}

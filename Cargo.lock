@@ -1739,6 +1739,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "helios-actions"
+version = "0.0.1"
+dependencies = [
+ "helios-core",
+]
+
+[[package]]
 name = "helios-agent"
 version = "0.0.1"
 dependencies = [
@@ -1805,6 +1812,7 @@ dependencies = [
 name = "helios-platform"
 version = "0.0.1"
 dependencies = [
+ "helios-actions",
  "helios-core",
  "raw-window-handle",
 ]

@@ -1,0 +1,291 @@
+//! The actions on the screen, and the form in which a model writes them. Like the tools of `helios-agent`, they stand in
+//! `{"say":…,"do":…}`, and the engine lets the model write nothing else: only controls that are on the screen right now can be
+//! named at all.
+use crate::Combo;
+use helios_core::{ErrorCode, Json, Problem, Result};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+const SIDES: [(&str, Side); 4] = [("up", Side::Up), ("down", Side::Down), ("left", Side::Left), ("right", Side::Right)];
+
+/// Controls go by their number on the present screen, `e12`. Places run from 0 to 1000 across and down the picture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    Click(String),
+    DoubleClick(String),
+    RightClick(String),
+    Type { on: String, text: String, replace: bool },
+    Press { keys: Combo, times: u8 },
+    Scroll { on: String, to: Side, pages: u8 },
+    Drag { from: String, to: String },
+    Hover(String),
+    Menu(Vec<String>),
+    OpenApp(String),
+    OpenPath(String),
+    Look(String),
+    Wait { seconds: u8, text: String },
+    ClickAt { x: u16, y: u16 },
+    DragAt { from: (u16, u16), to: (u16, u16) },
+}
+
+/// An action, and what should be on the screen afterwards.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step {
+    pub action: Action,
+    pub expect: String,
+}
+
+/// What can be chosen from right now.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Choices {
+    pub pressable: Vec<String>,
+    pub editable: Vec<String>,
+    pub scrollable: Vec<String>,
+    /// Everything that is listed.
+    pub any: Vec<String>,
+    pub has_menu: bool,
+    pub can_look: bool,
+    /// There is a picture, and the model has shown that it finds places in it.
+    pub can_point: bool,
+}
+
+/// Its word, its fields with the names of their rules, and its line in the instructions.
+type Row = (&'static str, &'static [(&'static str, &'static str)], &'static str);
+
+const CLICK: Row = ("click", &[("on", "press-id")], "click (on) presses a button, link, tab, row, checkbox or menu item");
+const DOUBLE: Row = ("double_click", &[("on", "press-id")], "double_click (on) opens an item");
+const RIGHT: Row = ("right_click", &[("on", "press-id")], "right_click (on) opens the context menu of an item");
+const TYPE: Row =
+    ("type", &[("on", "edit-id"), ("text", "text-1900"), ("replace", "flag")], "type (on, text, replace) writes into a field. replace true empties it first");
+const PRESS: Row = ("press", &[("keys", "keys"), ("times", "to-20")], "press (keys, times) presses a key or shortcut such as \"return\", \"cmd+s\", \"down\"");
+const SCROLL: Row =
+    ("scroll", &[("on", "scroll-id"), ("to", "side"), ("pages", "to-5")], "scroll (on, to, pages) scrolls a list or area up, down, left or right");
+const DRAG: Row = ("drag", &[("from", "any-id"), ("to", "any-id")], "drag (from, to) drags one item onto another");
+const HOVER: Row = ("hover", &[("on", "any-id")], "hover (on) moves the pointer over an item");
+const MENU: Row = ("menu", &[("path", "path")], "menu (path) chooses from the menu bar, for example [\"File\",\"Save As…\"]");
+const OPEN_PATH: Row = ("open_path", &[("path", "text-400")], "open_path (path) opens a file or folder");
+const LOOK: Row = ("look", &[("at", "look-id")], "look (at) gets a picture of \"window\", \"screen\" or one item");
+const WAIT: Row = ("wait", &[("seconds", "to-30"), ("for", "text-60")], "wait (seconds, for) waits until this text appears");
+const CLICK_AT: Row = ("click_at", &[("x", "to-1000"), ("y", "to-1000")], "click_at (x, y) clicks a place in the picture, from 0 to 1000 from its top left");
+const DRAG_AT: Row =
+    ("drag_at", &[("x", "to-1000"), ("y", "to-1000"), ("x2", "to-1000"), ("y2", "to-1000")], "drag_at (x, y, x2, y2) drags between two places in the picture");
+
+const RULES: [(&str, &str); 12] = [
+    ("flag", "\"true\" | \"false\""),
+    ("text-60", "\"\\\"\" char{0,60} \"\\\"\""),
+    ("text-400", "\"\\\"\" char{1,400} \"\\\"\""),
+    ("text-1900", "\"\\\"\" char{0,1900} \"\\\"\""),
+    ("keys", "\"\\\"\" ([a-z]{1,8} \"+\"){0,4} [a-z0-9]{1,13} \"\\\"\""),
+    ("to-5", "[1-5]"),
+    ("to-20", "[1-9] | \"1\" [0-9] | \"20\""),
+    ("to-30", "[1-9] | [1-2] [0-9] | \"30\""),
+    ("to-1000", "\"0\" | [1-9] [0-9]{0,2} | \"1000\""),
+    ("side", "\"\\\"up\\\"\" | \"\\\"down\\\"\" | \"\\\"left\\\"\" | \"\\\"right\\\"\""),
+    ("path-part", "\"\\\"\" char{1,60} \"\\\"\""),
+    ("path", "\"[\" path-part (\",\" path-part){0,4} \"]\""),
+];
+
+impl Choices {
+    fn rows(&self) -> Vec<Row> {
+        let (presses, edits, scrolls, many) = (!self.pressable.is_empty(), !self.editable.is_empty(), !self.scrollable.is_empty(), self.any.len() > 1);
+        let offered = [
+            (presses, CLICK),
+            (presses, DOUBLE),
+            (presses, RIGHT),
+            (edits, TYPE),
+            (true, PRESS),
+            (scrolls, SCROLL),
+            (many, DRAG),
+            (!self.any.is_empty(), HOVER),
+            (self.has_menu, MENU),
+            (true, OPEN_PATH),
+            (self.can_look, LOOK),
+            (true, WAIT),
+            (self.can_point, CLICK_AT),
+            (self.can_point, DRAG_AT),
+        ];
+        offered.into_iter().filter(|(is_offered, _)| *is_offered).map(|(_, row)| row).collect()
+    }
+
+    /// One line for each, for the instructions.
+    pub fn lines(&self) -> Vec<&'static str> {
+        self.rows().into_iter().map(|(.., line)| line).collect()
+    }
+
+    /// What may follow `"do":` in the language of the engine: one alternative for each action, each with `expect` at its end.
+    /// The rule `char` is the caller's.
+    pub fn alternatives(&self) -> Vec<String> {
+        let field = |(name, rule): &(&str, &str)| format!("\",\\\"{name}\\\":\" {rule}");
+        let row = |(word, fields, _): Row| {
+            let fields: Vec<_> = fields.iter().chain(&[("expect", "text-60")]).map(field).collect();
+            format!("\"\\\"{word}\\\"\" {}", fields.join(" "))
+        };
+        self.rows().into_iter().map(row).collect()
+    }
+
+    /// The rules the alternatives use.
+    pub fn rules(&self) -> String {
+        let ids = |ids: &mut dyn Iterator<Item = &str>| ids.map(|id| format!("\"\\\"{id}\\\"\"")).collect::<Vec<_>>().join(" | ");
+        let mut rules = String::new();
+        for (name, list) in [("press-id", &self.pressable), ("edit-id", &self.editable), ("scroll-id", &self.scrollable), ("any-id", &self.any)] {
+            if !list.is_empty() {
+                rules += &format!("{name} ::= {}\n", ids(&mut list.iter().map(String::as_str)));
+            }
+        }
+        if self.can_look {
+            rules += &format!("look-id ::= {}\n", ids(&mut ["window", "screen"].into_iter().chain(self.any.iter().map(String::as_str))));
+        }
+        for (name, rule) in RULES {
+            rules += &format!("{name} ::= {rule}\n");
+        }
+        rules
+    }
+
+    /// The action in a reply. None if `do` names none. Nothing is repaired: what does not fit exactly does not count.
+    pub fn read(&self, reply: &Json) -> Option<Result<Step>> {
+        let word = reply.get("do").and_then(Json::as_str)?;
+        let (word, fields, _) =
+            [CLICK, DOUBLE, RIGHT, TYPE, PRESS, SCROLL, DRAG, HOVER, MENU, OPEN_PATH, LOOK, WAIT, CLICK_AT, DRAG_AT].into_iter().find(|row| row.0 == word)?;
+        Some(self.step(word, fields, reply).ok_or_else(|| Problem::new(ErrorCode::BadReply).because("an action that is not possible")))
+    }
+
+    fn step(&self, word: &str, fields: &[(&str, &str)], reply: &Json) -> Option<Step> {
+        let Json::Object(members) = reply else { return None };
+        let is_known = |name: &str| matches!(name, "say" | "do" | "expect") || fields.iter().any(|(field, _)| *field == name);
+        if !self.rows().iter().any(|row| row.0 == word) || !members.iter().all(|(name, _)| is_known(name)) {
+            return None;
+        }
+        let text = |name: &str, most: usize| reply.get(name).and_then(Json::as_str).filter(|text| text.chars().count() <= most).map(String::from);
+        let id = |name: &str, list: &[String]| text(name, 8).filter(|id| list.contains(id));
+        let number = |name: &str, least: i64, most: i64| reply.get(name).and_then(Json::as_int).filter(|number| (least..=most).contains(number));
+        let small = |name: &str, most: i64| number(name, 1, most).and_then(|number| u8::try_from(number).ok());
+        let place = |x: &str, y: &str| Some((u16::try_from(number(x, 0, 1000)?).ok()?, u16::try_from(number(y, 0, 1000)?).ok()?));
+        let action = match word {
+            "click" => Action::Click(id("on", &self.pressable)?),
+            "double_click" => Action::DoubleClick(id("on", &self.pressable)?),
+            "right_click" => Action::RightClick(id("on", &self.pressable)?),
+            "type" => Action::Type { on: id("on", &self.editable)?, text: text("text", 1900)?, replace: reply.get("replace")?.as_bool()? },
+            "press" => Action::Press { keys: Combo::parse(&text("keys", 60)?)?, times: small("times", 20)? },
+            "scroll" => {
+                let to = text("to", 5)?;
+                Action::Scroll { on: id("on", &self.scrollable)?, to: SIDES.iter().find(|(name, _)| *name == to)?.1, pages: small("pages", 5)? }
+            }
+            "drag" => Action::Drag { from: id("from", &self.any)?, to: id("to", &self.any)? },
+            "hover" => Action::Hover(id("on", &self.any)?),
+            "menu" => {
+                let path: Option<Vec<_>> = reply.get("path")?.as_list()?.iter().map(|part| part.as_str().map(String::from)).collect();
+                Action::Menu(
+                    path.filter(|path| (1..=5).contains(&path.len()) && path.iter().all(|part| !part.trim().is_empty() && part.chars().count() <= 60))?,
+                )
+            }
+            "open_path" => Action::OpenPath(text("path", 400).filter(|path| path.starts_with('/') || path.starts_with("~/"))?),
+            "look" => Action::Look(text("at", 8).filter(|at| at == "window" || at == "screen" || self.any.contains(at))?),
+            "wait" => Action::Wait { seconds: small("seconds", 30)?, text: text("for", 60)? },
+            "click_at" => {
+                let (x, y) = place("x", "y")?;
+                Action::ClickAt { x, y }
+            }
+            "drag_at" => Action::DragAt { from: place("x", "y")?, to: place("x2", "y2")? },
+            _ => return None,
+        };
+        Some(Step { action, expect: text("expect", 60)? })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn all() -> Choices {
+        let ids = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect();
+        Choices {
+            pressable: ids(&["e1", "e3"]),
+            editable: ids(&["e2"]),
+            scrollable: ids(&["e4"]),
+            any: ids(&["e1", "e2", "e3", "e4"]),
+            has_menu: true,
+            can_look: true,
+            can_point: true,
+        }
+    }
+    fn read(choices: &Choices, fields: &str) -> Option<Step> {
+        let json = Json::parse(format!("{{\"say\":\"x\",{fields},\"expect\":\"Saved\"}}").as_bytes()).unwrap();
+        choices.read(&json).unwrap().ok()
+    }
+
+    #[test]
+    fn reads_every_action() {
+        let e = |id: &str| id.to_string();
+        let cases = [
+            (r#""do":"click","on":"e1""#, Action::Click(e("e1"))),
+            (r#""do":"double_click","on":"e3""#, Action::DoubleClick(e("e3"))),
+            (r#""do":"right_click","on":"e3""#, Action::RightClick(e("e3"))),
+            (r#""do":"type","on":"e2","text":"a\nb","replace":true"#, Action::Type { on: e("e2"), text: "a\nb".into(), replace: true }),
+            (r#""do":"press","keys":"cmd+s","times":2"#, Action::Press { keys: Combo::parse("cmd+s").unwrap(), times: 2 }),
+            (r#""do":"scroll","on":"e4","to":"down","pages":3"#, Action::Scroll { on: e("e4"), to: Side::Down, pages: 3 }),
+            (r#""do":"drag","from":"e1","to":"e4""#, Action::Drag { from: e("e1"), to: e("e4") }),
+            (r#""do":"hover","on":"e2""#, Action::Hover(e("e2"))),
+            (r#""do":"menu","path":["File","Save As…"]"#, Action::Menu(vec![e("File"), e("Save As…")])),
+            (r#""do":"open_path","path":"~/Desktop""#, Action::OpenPath(e("~/Desktop"))),
+            (r#""do":"look","at":"window""#, Action::Look(e("window"))),
+            (r#""do":"wait","seconds":30,"for":"Done""#, Action::Wait { seconds: 30, text: e("Done") }),
+            (r#""do":"click_at","x":0,"y":1000"#, Action::ClickAt { x: 0, y: 1000 }),
+            (r#""do":"drag_at","x":1,"y":2,"x2":3,"y2":4"#, Action::DragAt { from: (1, 2), to: (3, 4) }),
+        ];
+        assert_eq!(cases.len(), all().rows().len(), "one for each");
+        for (fields, action) in cases {
+            assert_eq!(read(&all(), fields), Some(Step { action, expect: "Saved".into() }), "{fields}");
+        }
+    }
+
+    #[test]
+    fn refuses_what_does_not_fit() {
+        for wrong in [
+            r#""do":"click","on":"e2""#,
+            r#""do":"click","on":"e99""#,
+            r#""do":"click""#,
+            r#""do":"click","on":"e1","force":true"#,
+            r#""do":"type","on":"e2","text":"a","replace":"yes""#,
+            r#""do":"press","keys":"cmd+banana","times":1"#,
+            r#""do":"press","keys":"down","times":21"#,
+            r#""do":"press","keys":"down","times":0"#,
+            r#""do":"scroll","on":"e4","to":"in","pages":1"#,
+            r#""do":"menu","path":[]"#,
+            r#""do":"menu","path":["File",3]"#,
+            r#""do":"open_path","path":"../../etc""#,
+            r#""do":"look","at":"e77""#,
+            r#""do":"wait","seconds":31,"for":"""#,
+            r#""do":"click_at","x":1001,"y":5"#,
+            r#""do":"click_at","x":-1,"y":5"#,
+        ] {
+            assert_eq!(read(&all(), wrong), None, "{wrong}");
+        }
+        assert!(all().read(&Json::parse(br#"{"do":"answer","text":"x"}"#).unwrap()).is_none(), "somebody else's word");
+    }
+
+    #[test]
+    fn offers_only_what_is_possible() {
+        let nothing = Choices::default();
+        assert_eq!(nothing.rows().iter().map(|row| row.0).collect::<Vec<_>>(), ["press", "open_path", "wait"]);
+        assert_eq!(read(&nothing, r#""do":"click_at","x":5,"y":5"#), None, "without a picture nobody points");
+        let (rules, words) = (all().rules(), all().alternatives().join(" | "));
+        assert!(rules.contains("press-id ::= \"\\\"e1\\\"\" | \"\\\"e3\\\"\"\n") && !nothing.rules().contains("-id"));
+        // Every rule that is used exists, and `expect` is always last.
+        for name in words.split([' ', '(', ')']).filter(|word| word.ends_with("-id") || RULES.iter().any(|(rule, _)| rule == word)) {
+            assert!(rules.contains(&format!("{name} ::= ")), "{name}");
+        }
+        assert!(all().alternatives().iter().all(|row| row.ends_with("\",\\\"expect\\\":\" text-60")));
+    }
+
+    /// The engine refuses rules that repeat something more than 2,000 times.
+    #[test]
+    fn stays_within_the_limits_of_the_engine() {
+        let most = RULES.iter().flat_map(|(_, rule)| rule.split(['{', '}', ','])).filter_map(|number| number.parse::<u32>().ok()).max();
+        assert_eq!(most, Some(1900));
+    }
+}

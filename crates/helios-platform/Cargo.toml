@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+helios-actions = { path = "../helios-actions" }
 helios-core = { path = "../helios-core" }
 raw-window-handle = "0.6"
 

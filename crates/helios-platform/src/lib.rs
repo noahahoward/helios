@@ -27,33 +27,7 @@ pub struct WindowRef {
     pub frame: Rect,
     pub is_dialog: bool,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Role {
-    Button,
-    Link,
-    Field,
-    TextArea,
-    SecureField,
-    Checkbox,
-    Radio,
-    Popup,
-    MenuItem,
-    Tab,
-    Row,
-    Cell,
-    Slider,
-    Stepper,
-    Disclosure,
-    Image,
-    Text,
-    Heading,
-    List,
-    Table,
-    Area,
-    Group,
-    SeenText,
-    Other,
-}
+pub use helios_actions::Role;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum State {
     Disabled,
