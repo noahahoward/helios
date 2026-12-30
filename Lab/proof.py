@@ -27,6 +27,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ENGINE = ROOT / "Engines/out/llama-server"
+ENGINE_ID = "io.github.noahahoward.helios.engine"     # Engines/Info.plist
 FIXTURES = ROOT / "Lab/out/fixtures"
 RUN = ROOT / "Lab/out/run"
 CONTEXT = 65536
@@ -189,34 +190,41 @@ class UnixConnection(http.client.HTTPConnection):
         self.sock.connect(str(self.path))
 
 
-def sandbox_profile(readable, writable):
+def sandbox_profile(readable, own):
+    """What the engine may do. It gets one folder of its own; the files that rule it (key, profile) lie outside of it, so
+    it cannot replace them. Two Apple services: the Metal compiler, and the one that hands out its shader cache folder."""
     quoted = lambda path: json.dumps(os.path.realpath(path), ensure_ascii=False)
-    rules = ["(version 1)", "(allow default)",
-             "(deny network*)", f"(allow network-bind network-inbound (local unix-socket (subpath {quoted(RUN)})))",
-             "(deny file-write*)"]
-    rules += [f"(allow file-write* (subpath {quoted(path)}))" for path in writable]
-    rules += ['(allow file-write-data (literal "/dev/null"))', f"(deny file-read-data (subpath {quoted(Path.home())}))"]
-    rules += [f"(allow file-read-data (subpath {quoted(path)}))" for path in readable]
-    rules += ["(deny process-fork)", "(deny process-exec*)", f"(allow process-exec* (literal {quoted(ENGINE)}))"]
-    return "\n".join(rules) + "\n"
+    cache = subprocess.check_output(["getconf", "DARWIN_USER_CACHE_DIR"], text=True).strip()
+    return "\n".join([
+        "(version 1)", "(allow default)",
+        "(deny network*)", f"(allow network-bind network-inbound (local unix-socket (subpath {quoted(own)})))",
+        "(deny file-write*)", f"(allow file-write* (subpath {quoted(own)}) (subpath {quoted(cache + ENGINE_ID)}))",
+        '(allow file-write-data (literal "/dev/null"))',
+        f"(deny file-read-data (subpath {quoted(Path.home())}))",
+        *[f"(allow file-read-data (subpath {quoted(path)}))" for path in [own, ENGINE, *readable]],
+        "(deny process-fork)", "(deny process-exec*)", f"(allow process-exec* (literal {quoted(ENGINE)}))",
+        "(deny lsopen)", "(deny appleevent-send)", "(deny signal (target others))",
+        '(deny mach-lookup)', '(allow mach-lookup (global-name "com.apple.MTLCompilerService") (global-name "com.apple.bsd.dirhelper"))']) + "\n"
 
+
+def write_private(path, text):
+    """Creates the file anew, for this user only, and never through a link somebody else put there."""
+    path.unlink(missing_ok=True)
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "w") as file:
+        file.write(text)
 
 class Engine:
     def __init__(self, weights, vision, override, log):
         self.weights, self.vision, self.override, self.log = weights, vision, override, log
-        self.socket, self.key, self.process = RUN / "main.sock", secrets.token_hex(32), None
+        self.own, self.key, self.process = RUN / "main", secrets.token_hex(32), None
+        self.socket = self.own / "engine.sock"
 
     def __enter__(self):
-        RUN.mkdir(parents=True, exist_ok=True)
-        (RUN / "tmp").mkdir(exist_ok=True)
+        (self.own / "tmp").mkdir(parents=True, exist_ok=True)
         self.socket.unlink(missing_ok=True)
-        key_file = RUN / "main.key"
-        key_file.touch(mode=0o600)
-        key_file.write_text(self.key)
-        cache = subprocess.check_output(["getconf", "DARWIN_USER_CACHE_DIR"], text=True).strip()
-        # The shared model cache links into a folder of blobs, so the real file has to be readable as well.
-        readable = [RUN, ENGINE] + [path for path in (self.weights, self.vision) if path]
-        (RUN / "main.sb").write_text(sandbox_profile(readable, [RUN, cache]))
+        key_file, rules = RUN / "main.key", RUN / "main.sb"
+        write_private(key_file, self.key)
+        write_private(rules, sandbox_profile([key_file] + [path for path in (self.weights, self.vision) if path], self.own))
         arguments = ["--model", self.weights] + (["--mmproj", self.vision] if self.vision else []) + [
             "--alias", "main", "--host", str(self.socket), "--api-key-file", str(key_file), "--offline", "--no-ui", "--metrics",
             "--ctx-size", str(CONTEXT), "--parallel", "1", "--no-kv-unified", "--gpu-layers", "all",
@@ -227,9 +235,9 @@ class Engine:
         if self.override:
             arguments += ["--override-kv", self.override]
         began = time.monotonic()
-        self.process = subprocess.Popen(["/usr/bin/sandbox-exec", "-f", str(RUN / "main.sb"), str(ENGINE)] + arguments,
+        self.process = subprocess.Popen(["/usr/bin/sandbox-exec", "-f", str(rules), str(ENGINE)] + arguments,
                                         stdout=open(self.log, "w"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                        env={"HOME": str(RUN), "TMPDIR": str(RUN / "tmp"), "PATH": "/usr/bin:/bin"}, cwd=RUN)
+                                        env={"HOME": str(self.own), "TMPDIR": str(self.own / "tmp"), "PATH": "/usr/bin:/bin"}, cwd=self.own)
         try:
             while True:
                 if self.process.poll() is not None:
@@ -256,8 +264,8 @@ class Engine:
             except subprocess.TimeoutExpired:
                 self.process.kill()
                 self.process.wait()
-        for name in ("main.sock", "main.key"):
-            (RUN / name).unlink(missing_ok=True)
+        self.socket.unlink(missing_ok=True)
+        (RUN / "main.key").unlink(missing_ok=True)
 
     def headers(self):
         return {"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"}

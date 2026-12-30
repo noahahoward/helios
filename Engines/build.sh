@@ -16,6 +16,7 @@ check() {
   local server=out/llama-server support=out/engine-support.json
   [ -x "$server" ] || die "$server is missing. Run Engines/build.sh main"
   "$server" --version 2>&1 | grep -q "${LLAMA_COMMIT:0:7}" || die "$server is not built from $LLAMA_TAG"
+  otool -P "$server" | grep -q io.github.noahahoward.helios.engine || die "$server does not carry Engines/Info.plist"
   local foreign
   foreign=$(otool -L "$server" | tail -n +2 | awk '{ print $1 }' | grep -vE '^(/usr/lib/|/System/Library/)' || true)
   [ -z "$foreign" ] || die "$server needs libraries that a user's Mac does not have: $foreign"
@@ -43,7 +44,8 @@ build() {
     -DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF \
     -DLLAMA_OPENSSL=OFF -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF -DLLAMA_SUBPROCESS=OFF \
     -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_APP=OFF \
-    -DLLAMA_BUILD_NUMBER="${LLAMA_TAG#b}" -DLLAMA_BUILD_COMMIT="${LLAMA_COMMIT:0:7}"
+    -DLLAMA_BUILD_NUMBER="${LLAMA_TAG#b}" -DLLAMA_BUILD_COMMIT="${LLAMA_COMMIT:0:7}" \
+    -DCMAKE_EXE_LINKER_FLAGS="-sectcreate __TEXT __info_plist $PWD/Info.plist"
   cmake --build build/main --target llama-server --parallel
 }
 
