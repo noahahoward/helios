@@ -10,7 +10,7 @@ import Testing
     var active: [UInt32: Hotkey] = [:]
     var taken: Set<Hotkey> = []
     func register(_ key: Hotkey, id: UInt32) -> Bool {
-        guard !taken.contains(key) else { return false }
+        guard !taken.contains(key), !active.values.contains(key) else { return false }
         active[id] = key
         return true
     }
@@ -79,6 +79,39 @@ import Testing
         registrar.taken = [escape]
         #expect(throws: HeliosError(.shortcutTaken, subject: "Escape")) { try center.set(escape, for: .stop, down: {}, up: {}) }
         #expect(registrar.active.isEmpty)
+    }
+
+    /// Without a stop key Helios must not work. So arming may only succeed if there really is one.
+    @Test func aStopKeyThatWasRefusedIsTriedAgain() throws {
+        let registrar = FakeRegistrar(), center = HotkeyCenter(registrar: registrar), stops = Mutex(0)
+        #expect(throws: HeliosError.self, "nobody has chosen one yet") { try center.armStopKey() }
+        registrar.taken = [escape]
+        try? center.set(escape, for: .stop, down: { stops.withLock { $0 += 1 } }, up: {})
+        #expect(throws: HeliosError(.shortcutTaken, subject: "Escape")) { try center.armStopKey() }
+        registrar.taken = []                                        // the other app has quit
+        try center.armStopKey()
+        registrar.press(escape)
+        #expect(stops.withLock { $0 } == 1)
+    }
+
+    /// If the new stop key is refused, the one from before has to go on working, whether it is in use right now or not.
+    @Test(arguments: [false, true]) func aRefusedStopKeyLeavesTheOldOne(armed: Bool) throws {
+        let registrar = FakeRegistrar(), center = HotkeyCenter(registrar: registrar)
+        try center.set(escape, for: .stop, down: {}, up: {})
+        if armed { try center.armStopKey() }
+        registrar.taken = [other]
+        #expect(throws: HeliosError.self) { try center.set(other, for: .stop, down: {}, up: {}) }
+        try center.armStopKey()
+        #expect(Array(registrar.active.values) == [escape])
+    }
+
+    /// macOS gives a key only once, also to the app that already has it.
+    @Test func choosingTheSameKeyAgainWorks() throws {
+        let registrar = FakeRegistrar(), center = HotkeyCenter(registrar: registrar), seen = Mutex<[String]>([])
+        try center.set(summon, for: .summon, down: { seen.withLock { $0.append("old") } }, up: {})
+        try center.set(summon, for: .summon, down: { seen.withLock { $0.append("new") } }, up: {})
+        registrar.press(summon)
+        #expect(seen.withLock { $0 } == ["new"])
     }
 
     @Test func conflictIsReported() throws {

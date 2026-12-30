@@ -59,7 +59,11 @@ public final class StopSignal: Sendable {
             state.handlers.append((state.lastID, handler))
             return state.lastID
         }
-        return StopSubscription { [weak self] in self?.state.withLock { $0.handlers.removeAll { $0.id == id } } }
+        return StopSubscription { [weak self] in
+            // Taken out inside the lock and let go outside: what a handler holds may itself hold a subscription.
+            let gone = self?.state.withLock { state in state.handlers.firstIndex { $0.id == id }.map { state.handlers.remove(at: $0) } }
+            withExtendedLifetime(gone) {}
+        }
     }
 }
 

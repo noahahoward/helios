@@ -35,6 +35,27 @@ struct ArbiterTests {
         #expect(arbiter.current == nil)
     }
 
+    /// Whoever paused Helios or took the mouse and then stopped a task has not said that the next one may act.
+    @Test func endingAStopEndsNothingElse() {
+        for pause in [HoldReason.voice, .button, .user] {
+            let arbiter = Arbiter()
+            arbiter.hold(pause)
+            arbiter.hold(.stopped)
+            arbiter.release(.stopped)
+            #expect(arbiter.current == pause)
+        }
+    }
+
+    /// Continue ends every pause, but it cannot take a stop back.
+    @Test func continueDoesNotEndAStop() {
+        let arbiter = Arbiter()
+        for reason in [HoldReason.button, .user, .stopped] { arbiter.hold(reason) }
+        arbiter.release(.locked)
+        #expect(arbiter.current == .stopped)
+        arbiter.release(.stopped)
+        #expect(arbiter.current == nil)
+    }
+
     /// A new task clears an old stop. It must not clear the lock: nobody is there to watch.
     @Test func onlyUnlockingEndsTheLock() {
         let arbiter = Arbiter()
@@ -64,6 +85,19 @@ struct ArbiterTests {
         arbiter.hold(.voice)
         arbiter.release(.voice)
         #expect(arbiter.epoch == before, "speaking lets the action in progress finish")
+    }
+
+    /// Locking the screen or taking the mouse has to show, although nobody pressed a button of Helios.
+    @Test func saysWhenItChanges() {
+        let arbiter = Arbiter(), news = Mutex<[HoldReason?]>([])
+        arbiter.onChange { reason in news.withLock { $0.append(reason) } }
+        arbiter.hold(.user)
+        arbiter.hold(.voice)
+        arbiter.session(isLocked: true)
+        arbiter.release(.locked)
+        arbiter.session(isLocked: false)
+        arbiter.release(.locked)
+        #expect(news.withLock { $0 } == [.user, .locked, nil], "only when the answer to \"may Helios act?\" is a new one")
     }
 
     @Test func waitUntilClearReturnsAfterRelease() async throws {

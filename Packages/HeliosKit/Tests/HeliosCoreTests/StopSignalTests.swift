@@ -41,6 +41,21 @@ struct StopSignalTests {
         subscription.cancel()
     }
 
+    /// A handler may hold something that holds a subscription. Letting go of it inside the lock would lock twice and crash.
+    @Test func aSubscriptionInsideAHandlerEndsWithIt() {
+        final class Holder: Sendable {
+            let inner: StopSubscription
+            init(_ inner: StopSubscription) { self.inner = inner }
+        }
+        let signal = StopSignal(), runs = Mutex(0)
+        var holder: Holder? = Holder(signal.onTrip { _ in runs.withLock { $0 += 1 } })
+        let outer = signal.onTrip { [holder] _ in _ = holder }
+        holder = nil
+        outer.cancel()
+        signal.trip(.button)
+        #expect(runs.withLock { $0 } == 0)
+    }
+
     @Test func aForgottenSubscriptionEnds() {
         let signal = StopSignal(), runs = Mutex(0)
         _ = signal.onTrip { _ in runs.withLock { $0 += 1 } }

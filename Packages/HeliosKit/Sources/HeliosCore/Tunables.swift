@@ -6,6 +6,8 @@ public enum Tunables {
     public static let logFiles = 5
     /// How long Helios waits for the user to allow an app in macOS's dialog.
     public static let permissionWaitSeconds = 120
+    /// How many apps the permissions page offers.
+    public static let knownApps = 10
     /// How long a shortcut has to be down before it counts as held.
     public static let holdDelay = Duration.milliseconds(250)
     /// How long an emergency stop waits for one part before it goes on to the next.

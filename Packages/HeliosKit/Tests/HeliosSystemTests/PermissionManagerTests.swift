@@ -9,7 +9,10 @@ private final class FakeMacOS: PermissionProbing {
     struct State {
         var any = false, all = false, apps: Set<String> = [], screen = false
         var devices: [PermissionKind: PermissionState] = [:]
+        /// What the user sees.
         var asked: [String] = []
+        /// Apps Helios looked up without the user noticing.
+        var checked: [String] = []
         /// After this many questions about one app the user has clicked Allow.
         var grantsAfter = Int.max
     }
@@ -21,8 +24,8 @@ private final class FakeMacOS: PermissionProbing {
     func trustedForAll() -> Bool { state.withLock { $0.all } }
     func trusted(for bundleID: String, prompt: Bool) -> Bool {
         state.withLock {
-            $0.asked.append(prompt ? "prompt \(bundleID)" : bundleID)
-            if $0.asked.filter({ $0 == bundleID }).count >= $0.grantsAfter { $0.apps.insert(bundleID) }
+            if prompt { $0.asked.append("prompt \(bundleID)") } else { $0.checked.append(bundleID) }
+            if $0.checked.filter({ $0 == bundleID }).count >= $0.grantsAfter { $0.apps.insert(bundleID) }
             return $0.all || $0.apps.contains(bundleID)
         }
     }
@@ -50,7 +53,7 @@ private final class FakeMacOS: PermissionProbing {
     @Test func neverCached() {
         let macOS = FakeMacOS(.init(any: true, apps: ["a"])), manager = PermissionManager(probe: macOS)
         for _ in 0..<3 { #expect(manager.canControl("a")) }
-        #expect(macOS.asked == ["a", "a", "a"])
+        #expect(macOS.state.withLock { $0.checked.filter { $0 == "a" } }.count == 3)
         macOS.state.withLock { $0.apps = [] }
         #expect(!manager.canControl("a"))
     }
@@ -61,7 +64,7 @@ private final class FakeMacOS: PermissionProbing {
         await clock.advance(by: .seconds(3))
         #expect(await answer.value)
         #expect(start.duration(to: clock.now) == .seconds(3))
-        #expect(macOS.asked.filter { $0.hasPrefix("prompt") } == ["prompt a"], "macOS's dialog is shown once, not every second")
+        #expect(macOS.asked == ["prompt a"], "macOS's dialog is shown once, not every second")
     }
 
     @Test func requestGivesUp() async {
@@ -71,10 +74,38 @@ private final class FakeMacOS: PermissionProbing {
         #expect(await answer.value == false)
     }
 
+    /// macOS's dialog is about one app, but the user may well choose another one there.
+    @Test func anyAppEndsTheFirstRequest() async {
+        let macOS = FakeMacOS(), clock = ManualClock(), manager = PermissionManager(probe: macOS, clock: clock), start = clock.now
+        let answer = Task { await manager.request(.control) }
+        await clock.advance(by: .seconds(2))
+        macOS.state.withLock { $0.any = true; $0.apps = ["com.apple.Safari"] }
+        await clock.advance(by: .seconds(1))
+        #expect(await answer.value == .someApps)
+        #expect(start.duration(to: clock.now) == .seconds(3))
+        #expect(macOS.asked == ["prompt com.apple.finder"])
+    }
+
+    /// The page shows what is true now, not what was true when it was opened.
+    @Test func knowsWhichAppsAreAllowed() async {
+        let macOS = FakeMacOS(.init(any: true, apps: ["com.apple.finder", "com.apple.mail"])), manager = PermissionManager(probe: macOS)
+        manager.remember("com.apple.Safari", name: "Safari")
+        manager.remember("com.apple.mail", name: "Mail")
+        manager.remember("com.apple.Safari", name: "Safari")
+        await manager.refresh()
+        #expect(manager.apps.map(\.name) == ["Safari", "Mail", "Finder"], "the last one used comes first, each only once, and Finder is always there")
+        #expect(manager.apps.map(\.isAllowed) == [false, true, true])
+        macOS.state.withLock { $0.apps = ["com.apple.Safari"] }
+        await manager.refresh()
+        #expect(manager.apps.map(\.isAllowed) == [true, false, false], "given and taken back in System Settings")
+        for number in 0..<30 { manager.remember("app\(number)", name: "App \(number)") }
+        #expect(manager.apps.count == 10)
+    }
+
     @Test func requestIsShortIfAlreadyAllowed() async {
         let macOS = FakeMacOS(.init(any: true, apps: ["a"])), manager = PermissionManager(probe: macOS)
         #expect(await manager.requestControl(of: "a"))
-        #expect(!macOS.asked.contains("prompt a"))
+        #expect(macOS.asked.isEmpty)
     }
 
     /// Trying to capture before the user agreed makes macOS show dialogs out of nowhere.

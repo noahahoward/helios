@@ -4,7 +4,7 @@ import Synchronization
 
 /// macOS' list of shortcuts. CarbonRegistrar is the real one.
 @MainActor protocol HotkeyRegistering {
-    /// false if another app has the key.
+    /// false if the key is taken, by another app or by Helios itself.
     func register(_ key: Hotkey, id: UInt32) -> Bool
     func unregister(id: UInt32)
 }
@@ -35,15 +35,25 @@ enum HotkeyTable {
     public func set(_ key: Hotkey, for role: HotkeyRole, down: @escaping @Sendable () -> Void, up: @escaping @Sendable () -> Void) throws {
         let old = entries[role]
         var entry = Entry(key: key, handlers: (down, up))
-        try take(&entry)
-        if role == .stop, old?.id == nil, let id = entry.id { give(id); entry.id = nil }
-        if let id = old?.id { give(id) }
+        if let id = old?.id, old?.key == key {                    // it is ours already, and macOS would not give it twice
+            HotkeyTable.set(entry.handlers, for: id)
+            entry.id = id
+        } else {
+            do { try take(&entry) } catch {
+                // Without an old one this is still the stop key the user wants, and the other app may be gone when it is needed.
+                if role == .stop, old == nil { entries[role] = entry }
+                throw error
+            }
+            if role == .stop, old?.id == nil, let id = entry.id { give(id); entry.id = nil }
+            if let id = old?.id { give(id) }
+        }
         entries[role] = entry
     }
 
-    /// From now on the stop key belongs to Helios, in whatever app it is pressed.
+    /// From now on the stop key belongs to Helios, in whatever app it is pressed. If this does not throw, it really does.
     public func armStopKey() throws {
-        guard var entry = entries[.stop], entry.id == nil else { return }
+        guard var entry = entries[.stop] else { throw HeliosError(.shortcutTaken) }
+        guard entry.id == nil else { return }
         try take(&entry)
         entries[.stop] = entry
     }

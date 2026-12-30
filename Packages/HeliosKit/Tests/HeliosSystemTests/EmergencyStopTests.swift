@@ -33,7 +33,7 @@ struct EmergencyStopTests {
         let start = ContinuousClock.now
         stop.trigger(.hotkey)
         #expect(await eventually { ran.withLock { $0 } != nil })
-        #expect(ran.withLock { $0 }! - start < .milliseconds(600), "it waits 100 ms for the hanging part, not for ever")
+        #expect(ran.withLock { $0 }! - start < .milliseconds(400), "it waits 100 ms for the hanging part, not for ever")
         // Not everything is idle, so Helios may not claim to have stopped.
         #expect(await stop.confirmed(within: .milliseconds(100)) == false)
         free.signal()
@@ -67,9 +67,11 @@ struct MainThreadWatchdogTests {
         dog.stop()
     }
 
+    /// The task ended while the main thread was still busy. A late answer must not stop the next one.
     @Test func aStoppedWatchdogIsQuiet() async {
-        let hangs = Mutex(0), dog = MainThreadWatchdog(limit: .milliseconds(100), ping: { _ in }, onHang: { hangs.withLock { $0 += 1 } })
+        let hangs = Mutex(0), asked = Mutex(false), dog = MainThreadWatchdog(limit: .milliseconds(200), ping: { _ in asked.withLock { $0 = true } }, onHang: { hangs.withLock { $0 += 1 } })
         dog.start()
+        #expect(await eventually { asked.withLock { $0 } })
         dog.stop()
         try? await Task.sleep(for: .milliseconds(400))
         #expect(hangs.withLock { $0 } == 0)

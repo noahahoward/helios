@@ -37,7 +37,6 @@ public final class EmergencyStop: Sendable {
             for part in state.parts { state.busy[part.part, default: 0] += 1 }
             return state.parts
         }
-        Log.event("stop", ["reason": .code(reason)])
         queue.async { [self] in
             for part in parts {
                 let done = DispatchSemaphore(value: 0)
@@ -50,6 +49,7 @@ public final class EmergencyStop: Sendable {
                 _ = done.wait(timeout: .now() + Tunables.stopPartSeconds)
             }
         }
+        Log.event("stop", ["reason": .code(reason)])              // last, because writing to a file can take its time
     }
 
     /// Whether every part has reported that it is idle. Only then may Helios say "Stopped".
