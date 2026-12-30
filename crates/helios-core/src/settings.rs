@@ -1,0 +1,219 @@
+//! The user's choices, in one readable file. Works from any thread. A setting is added together with what it switches.
+use crate::{Json, paths};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard},
+};
+
+/// Something that can be kept in the file.
+pub trait Stored: Clone + PartialEq + Send + Sync + 'static {
+    fn write(&self) -> Json;
+    /// None for anything the settings page does not offer.
+    fn read(json: &Json) -> Option<Self>;
+}
+
+impl Stored for bool {
+    fn write(&self) -> Json {
+        Json::Bool(*self)
+    }
+    fn read(json: &Json) -> Option<Self> {
+        json.as_bool()
+    }
+}
+
+impl Stored for String {
+    fn write(&self) -> Json {
+        Json::text(self)
+    }
+    fn read(json: &Json) -> Option<Self> {
+        json.as_str().map(Into::into)
+    }
+}
+
+macro_rules! choices {
+    ($($(#[$doc:meta])* $name:ident { $($case:ident = $word:literal),+ $(,)? })+) => {$(
+        $(#[$doc])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum $name { $($case),+ }
+        impl Stored for $name {
+            fn write(&self) -> Json { Json::text(match self { $(Self::$case => $word),+ }) }
+            fn read(json: &Json) -> Option<Self> { match json.as_str()? { $($word => Some(Self::$case),)+ _ => None } }
+        }
+    )+};
+}
+
+choices! {
+    CursorMovement { Natural = "natural", Fast = "fast", Instant = "instant" }
+}
+
+/// A key press as this keyboard names it. Modifiers: 1 command or Windows key, 2 shift, 4 option or alt, 8 control.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Keys {
+    pub code: u16,
+    pub modifiers: u8,
+}
+
+impl Stored for Keys {
+    fn write(&self) -> Json {
+        Json::List(vec![Json::Int(self.code.into()), Json::Int(self.modifiers.into())])
+    }
+    fn read(json: &Json) -> Option<Self> {
+        let Json::List(parts) = json else { return None };
+        let [code, modifiers] = parts.as_slice() else { return None };
+        Some(Self { code: code.as_int()?.try_into().ok()?, modifiers: modifiers.as_int()?.try_into().ok().filter(|m| *m < 16)? })
+    }
+}
+
+/// Where a setting is stored, and what it is if nobody chose anything.
+pub struct Key<T> {
+    pub name: &'static str,
+    pub fallback: fn() -> T,
+}
+
+pub const OPEN_AT_LOGIN: Key<bool> = Key { name: "general.openAtLogin", fallback: || false };
+pub const KEEP_IN_MENU_BAR: Key<bool> = Key { name: "general.menuBar", fallback: || true };
+pub const KNOWS_HELIOS: Key<bool> = Key { name: "general.knowsHelios", fallback: || false };
+pub const CURSOR_MOVEMENT: Key<CursorMovement> = Key { name: "agent.cursor", fallback: || CursorMovement::Natural };
+
+type Listener = Arc<dyn Fn(&'static str) + Send + Sync>;
+
+struct State {
+    values: Vec<(String, Json)>,
+    listeners: Vec<Listener>,
+}
+
+#[derive(Clone)]
+pub struct Settings {
+    file: Arc<PathBuf>,
+    state: Arc<Mutex<State>>,
+}
+
+impl Settings {
+    /// A file that cannot be read is put aside as `….broken`, so nothing the user chose is lost without a trace.
+    pub fn open(file: &Path) -> Self {
+        let values = match fs::read(file).map(|bytes| Json::parse(&bytes)) {
+            Ok(Ok(Json::Object(values))) => values,
+            Ok(_) => {
+                let _ = fs::rename(file, file.with_extension("json.broken"));
+                vec![]
+            }
+            Err(_) => vec![],
+        };
+        Self { file: Arc::new(file.into()), state: Arc::new(Mutex::new(State { values, listeners: vec![] })) }
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|broken| broken.into_inner())
+    }
+
+    pub fn get<T: Stored>(&self, key: &Key<T>) -> T {
+        self.state().values.iter().find(|(name, _)| name == key.name).and_then(|(_, json)| T::read(json)).unwrap_or_else(key.fallback)
+    }
+
+    /// Holds from now on, even if the file cannot be written. Then the problem says so.
+    pub fn set<T: Stored>(&self, key: &Key<T>, value: &T) -> io::Result<()> {
+        let (written, listeners) = {
+            let mut state = self.state();
+            let json = value.write();
+            match state.values.iter_mut().find(|(name, _)| name == key.name) {
+                Some((_, old)) => *old = json,
+                None => state.values.push((key.name.into(), json)),
+            }
+            (self.save(&state.values), state.listeners.clone())
+        };
+        for tell in listeners {
+            tell(key.name);
+        }
+        written
+    }
+
+    /// Runs after every change, with the name of the key, on the thread that changed it.
+    pub fn on_change(&self, tell: impl Fn(&'static str) + Send + Sync + 'static) {
+        self.state().listeners.push(Arc::new(tell));
+    }
+
+    /// Written beside the old file and then put in its place, so a crash never leaves half a file.
+    fn save(&self, values: &[(String, Json)]) -> io::Result<()> {
+        if let Some(folder) = self.file.parent() {
+            paths::private_folder(folder)?;
+        }
+        let lines: Vec<_> = values.iter().map(|(name, json)| format!("  {}: {json}", Json::text(name))).collect();
+        let fresh = self.file.with_extension("json.new");
+        fs::write(&fresh, format!("{{\n{}\n}}\n", lines.join(",\n")))?;
+        fs::rename(fresh, &*self.file)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Place(PathBuf);
+    impl Place {
+        fn new() -> Self {
+            Self(std::env::temp_dir().join(crate::id::TaskId::new().0))
+        }
+        fn file(&self) -> PathBuf {
+            self.0.join("settings.json")
+        }
+        fn with(text: &str) -> Self {
+            let place = Self::new();
+            fs::create_dir_all(&place.0).unwrap();
+            fs::write(place.file(), text).unwrap();
+            place
+        }
+    }
+    impl Drop for Place {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn stores_and_reads() {
+        let place = Place::new();
+        let settings = Settings::open(&place.file());
+        assert!(settings.get(&KEEP_IN_MENU_BAR) && !settings.get(&OPEN_AT_LOGIN) && settings.get(&CURSOR_MOVEMENT) == CursorMovement::Natural);
+        settings.set(&CURSOR_MOVEMENT, &CursorMovement::Instant).unwrap();
+        settings.set(&KEEP_IN_MENU_BAR, &false).unwrap();
+        settings.set(&KEEP_IN_MENU_BAR, &true).unwrap();
+        let again = Settings::open(&place.file());
+        assert!(again.get(&CURSOR_MOVEMENT) == CursorMovement::Instant && again.get(&KEEP_IN_MENU_BAR));
+        assert_eq!(fs::read_to_string(place.file()).unwrap(), "{\n  \"agent.cursor\": \"instant\",\n  \"general.menuBar\": true\n}\n", "readable");
+    }
+
+    #[test]
+    fn bad_stored_value_falls_back() {
+        let place = Place::with(r#"{"agent.cursor":"sideways","general.menuBar":"no","something.newer":[1]}"#);
+        let settings = Settings::open(&place.file());
+        assert!(settings.get(&CURSOR_MOVEMENT) == CursorMovement::Natural && settings.get(&KEEP_IN_MENU_BAR));
+        settings.set(&OPEN_AT_LOGIN, &true).unwrap();
+        assert!(fs::read_to_string(place.file()).unwrap().contains("something.newer"), "what a newer Helios stored is kept");
+    }
+
+    #[test]
+    fn a_broken_file_is_kept_aside() {
+        let place = Place::with("{\"agent.cursor\": ");
+        assert_eq!(Settings::open(&place.file()).get(&CURSOR_MOVEMENT), CursorMovement::Natural);
+        assert!(place.0.join("settings.json.broken").exists() && !place.file().exists());
+    }
+
+    #[test]
+    fn keys_are_checked() {
+        let keys = Keys { code: 53, modifiers: 12 };
+        assert_eq!(Keys::read(&keys.write()), Some(keys));
+        for bad in ["[1]", "[-1,0]", "[70000,0]", "[1,16]", "\"a\""] {
+            assert_eq!(Keys::read(&Json::parse(bad.as_bytes()).unwrap()), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn tells_who_listens() {
+        let (place, seen) = (Place::new(), Arc::new(Mutex::new(vec![])));
+        let (settings, names) = (Settings::open(&place.file()), seen.clone());
+        settings.on_change(move |name| names.lock().unwrap().push(name));
+        settings.set(&OPEN_AT_LOGIN, &true).unwrap();
+        assert_eq!(*seen.lock().unwrap(), ["general.openAtLogin"]);
+    }
+}
