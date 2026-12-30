@@ -16,6 +16,7 @@ import os
 import random
 import re
 import secrets
+import shutil
 import socket
 import statistics
 import struct
@@ -192,19 +193,35 @@ class UnixConnection(http.client.HTTPConnection):
 
 def sandbox_profile(readable, own):
     """What the engine may do. It gets one folder of its own; the files that rule it (key, profile) lie outside of it, so
-    it cannot replace them. Two Apple services: the Metal compiler, and the one that hands out its shader cache folder."""
-    quoted = lambda path: json.dumps(os.path.realpath(path), ensure_ascii=False)
-    cache = subprocess.check_output(["getconf", "DARWIN_USER_CACHE_DIR"], text=True).strip()
+    it cannot replace them. Two Apple services: the Metal compiler, and the one that hands out its shader cache folder.
+    Only the parents of its two folders are resolved, and it may not replace the folders themselves: otherwise it could
+    leave a link in their place, and the next start would open whatever the link points to."""
+    quoted = lambda path: json.dumps(str(path), ensure_ascii=False)
+    real = lambda path: quoted(os.path.realpath(path))
+    own = quoted(Path(os.path.realpath(own.parent)) / own.name)
+    parent = subprocess.check_output(["getconf", "DARWIN_USER_CACHE_DIR"], text=True).strip()
+    cache = quoted(Path(os.path.realpath(parent)) / ENGINE_ID)
     return "\n".join([
         "(version 1)", "(allow default)",
-        "(deny network*)", f"(allow network-bind network-inbound (local unix-socket (subpath {quoted(own)})))",
-        "(deny file-write*)", f"(allow file-write* (subpath {quoted(own)}) (subpath {quoted(cache + ENGINE_ID)}))",
+        "(deny network*)", f"(allow network-bind network-inbound (local unix-socket (subpath {own})))",
+        "(deny file-write*)", f"(allow file-write* (subpath {own}) (subpath {cache}))",
+        f"(deny file-write-unlink (literal {own}) (literal {cache}))", f"(deny file-write-create (literal {own}))",
         '(allow file-write-data (literal "/dev/null"))',
-        f"(deny file-read-data (subpath {quoted(Path.home())}))",
-        *[f"(allow file-read-data (subpath {quoted(path)}))" for path in [own, ENGINE, *readable]],
-        "(deny process-fork)", "(deny process-exec*)", f"(allow process-exec* (literal {quoted(ENGINE)}))",
+        f"(deny file-read-data (subpath {real(Path.home())}))", f"(allow file-read-data (subpath {own}))",
+        *[f"(allow file-read-data (literal {real(path)}))" for path in [ENGINE, *readable]],
+        "(deny process-fork)", "(deny process-exec*)", f"(allow process-exec* (literal {real(ENGINE)}))",
         "(deny lsopen)", "(deny appleevent-send)", "(deny signal (target others))",
         '(deny mach-lookup)', '(allow mach-lookup (global-name "com.apple.MTLCompilerService") (global-name "com.apple.bsd.dirhelper"))']) + "\n"
+
+
+def fresh_folder(path):
+    """An empty folder for this user only. Whatever was there before is removed without following links."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.exists():
+        shutil.rmtree(path)
+    path.mkdir(mode=0o700)
 
 
 def write_private(path, text):
@@ -220,8 +237,8 @@ class Engine:
         self.socket = self.own / "engine.sock"
 
     def __enter__(self):
-        (self.own / "tmp").mkdir(parents=True, exist_ok=True)
-        self.socket.unlink(missing_ok=True)
+        fresh_folder(self.own)
+        (self.own / "tmp").mkdir()
         key_file, rules = RUN / "main.key", RUN / "main.sb"
         write_private(key_file, self.key)
         write_private(rules, sandbox_profile([key_file] + [path for path in (self.weights, self.vision) if path], self.own))
