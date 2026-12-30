@@ -1,0 +1,43 @@
+# Build products
+.build/
+build/
+DerivedData/
+Helios.xcodeproj/
+*.app/
+*.dmg
+*.xcuserdatad
+
+# Engine sources, builds and results are made by Engines/build.sh
+Engines/src/
+Engines/build/
+Engines/out/
+
+# Models and what lab runs leave behind
+*.gguf
+*.gguf.part
+*.safetensors
+Lab/out/
+
+# macOS
+.DS_Store
+
+# Private notes: the owner's messages, the build plan, rules for one Mac
+docs/private/
+CLAUDE.local.md
+
+# Local data, never part of the repository
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.log
+.heavy/
+
+# Release images are attached to GitHub Releases instead
+releases/
+
+# Signing material and secrets
+*.p12
+*.pem
+*.key
+*.keychain-db
+.env*
