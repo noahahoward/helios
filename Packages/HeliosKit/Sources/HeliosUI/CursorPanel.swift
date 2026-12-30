@@ -46,9 +46,14 @@ final class CursorView: NSView {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("Helios makes its views in code.") }
 
+    /// The user's accent colour. Graphite is no colour, and grey means paused, so then it is blue.
+    static func accent(_ system: NSColor = .controlAccentColor) -> NSColor {
+        (system.usingColorSpace(.sRGB)?.saturationComponent ?? 0) < 0.15 ? .systemBlue : system
+    }
+
     static func color(of state: CursorState) -> NSColor {
         switch state {
-        case .hidden, .thinking, .observing, .moving, .clicking, .typing, .waiting: .controlAccentColor
+        case .hidden, .thinking, .observing, .moving, .clicking, .typing, .waiting: accent()
         case .delegating, .receiving: .systemPurple
         case .approval: .systemOrange
         case .paused: .systemGray

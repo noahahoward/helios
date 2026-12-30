@@ -1,5 +1,6 @@
 import AppKit
 import HeliosDiagnostics
+import HeliosUI
 
 @main
 enum HeliosMain {
@@ -9,6 +10,11 @@ enum HeliosMain {
         if let probe = ProbeRequest(arguments: CommandLine.arguments) {
             app.setActivationPolicy(.accessory)             // no Dock icon, and it does not come to the front
             Task { exit(await ProbeRunner.run(probe)) }
+            app.run()
+        }
+        if CommandLine.arguments.dropFirst().starts(with: ["--demo", "cursor"]) {
+            app.setActivationPolicy(.accessory)
+            Task { await CursorDemo.run(); exit(0) }
             app.run()
         }
         #endif

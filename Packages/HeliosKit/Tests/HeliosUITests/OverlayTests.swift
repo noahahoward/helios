@@ -145,3 +145,30 @@ struct EdgeStripTests {
         #expect(overlay.strips.display == nil && overlay.position == nil, "its display is gone, so nothing stays behind")
     }
 }
+
+@MainActor struct CursorSnapshotTests {
+    /// With the graphite accent colour, "working" would look like "paused".
+    @Test func workingNeverLooksLikePaused() {
+        #expect(CursorView.accent(NSColor(white: 0.55, alpha: 1)) == .systemBlue)
+        #expect(CursorView.accent(NSColor(srgbRed: 0.55, green: 0.55, blue: 0.58, alpha: 1)) == .systemBlue)
+        #expect(CursorView.accent(.systemGreen) == .systemGreen)
+    }
+
+    /// All states side by side, each with its name, on a light and a dark ground.
+    @Test(arguments: [false, true]) func snapshots(dark: Bool) throws {
+        let side = CursorView.side, states = CursorState.allCases
+        try Snapshot.draw("cursor-\(dark ? "dark" : "light")", size: NSSize(width: side * 5, height: (side + 20) * 3), dark: dark) { context in
+            for (i, state) in states.enumerated() {
+                let view = CursorView(frame: .zero)
+                view.apply(state, reduceMotion: true)
+                view.layoutSubtreeIfNeeded()
+                context.saveGState()
+                context.translateBy(x: side * Double(i % 5), y: (side + 20) * Double(2 - i / 5) + 20)
+                view.layer?.render(in: context)
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+                (state.rawValue as NSString).draw(at: NSPoint(x: 30, y: -14), withAttributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: dark ? NSColor.white : .black])
+                context.restoreGState()
+            }
+        }
+    }
+}
