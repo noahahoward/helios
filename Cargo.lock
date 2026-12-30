@@ -21,10 +21,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "helios-agent"
+version = "0.0.1"
+dependencies = [
+ "helios-core",
+ "helios-platform",
+]
+
+[[package]]
 name = "helios-core"
 version = "0.0.1"
 dependencies = [
  "getrandom",
+]
+
+[[package]]
+name = "helios-platform"
+version = "0.0.1"
+dependencies = [
+ "helios-core",
+]
+
+[[package]]
+name = "helios-test"
+version = "0.0.1"
+dependencies = [
+ "helios-core",
+ "helios-platform",
+]
+
+[[package]]
+name = "helios-ui"
+version = "0.0.1"
+dependencies = [
+ "helios-agent",
+ "helios-core",
+ "helios-platform",
+ "helios-test",
 ]
 
 [[package]]

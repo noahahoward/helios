@@ -1,7 +1,7 @@
 //! Stops everything, without asking a model and without needing the main thread. Works from any thread.
 use crate::{Arbiter, Hold, StopReason, StopSignal, log, tunables};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Condvar, Mutex, MutexGuard, mpsc},
     thread,
     time::{Duration, Instant},
@@ -26,6 +26,8 @@ type Action = Arc<dyn Fn() + Send + Sync>;
 struct State {
     parts: Vec<(StopPart, Action)>,
     busy: HashMap<StopPart, u32>,
+    /// Parts whose last run broke. Nobody knows whether they let go.
+    broken: HashSet<StopPart>,
     runs: u32,
 }
 
@@ -74,10 +76,17 @@ impl EmergencyStop {
                 // Each on a thread of its own, so one that hangs only costs the others a moment.
                 thread::spawn(move || {
                     let _done = done;
-                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| action()));
-                    if let Some(count) = locked(&shared).busy.get_mut(&part) {
+                    let worked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| action())).is_ok();
+                    let mut state = locked(&shared);
+                    if let Some(count) = state.busy.get_mut(&part) {
                         *count -= 1;
                     }
+                    if worked {
+                        state.broken.remove(&part)
+                    } else {
+                        state.broken.insert(part)
+                    };
+                    drop(state);
                     shared.1.notify_all();
                 });
                 let _ = finished.recv_timeout(tunables::STOP_PART);
@@ -91,7 +100,7 @@ impl EmergencyStop {
         let end = Instant::now() + within;
         let mut state = locked(&self.shared);
         loop {
-            if state.runs > 0 && state.busy.values().all(|count| *count == 0) {
+            if state.runs > 0 && state.broken.is_empty() && state.busy.values().all(|count| *count == 0) {
                 return true;
             }
             let left = end.saturating_duration_since(Instant::now());
@@ -154,12 +163,29 @@ mod tests {
         assert!(stop.confirmed(Duration::from_secs(2)));
     }
 
-    /// If something did not let go the first time, pressing again has to help. A part that breaks must not stop the others.
+    /// A part that breaks must not stop the others. But nobody knows whether it let go, so Helios may not say "Stopped" until
+    /// the part has worked.
+    #[test]
+    fn a_part_that_breaks_is_not_idle() {
+        let (stop, runs, breaks) = (stop(), Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(1)));
+        let (count, broken) = (runs.clone(), breaks.clone());
+        stop.register(StopPart::Input, move || assert!(broken.load(SeqCst) == 0, "a mistake in a part"));
+        stop.register(StopPart::Prompts, move || {
+            count.fetch_add(1, SeqCst);
+        });
+        stop.trigger(StopReason::Hotkey);
+        assert!(!stop.confirmed(Duration::from_millis(300)));
+        assert_eq!(runs.load(SeqCst), 1);
+        breaks.store(0, SeqCst);
+        stop.trigger(StopReason::Hotkey);
+        assert!(stop.confirmed(Duration::from_secs(2)));
+    }
+
+    /// If something did not let go the first time, pressing again has to help.
     #[test]
     fn second_press_runs_again() {
         let (stop, runs) = (stop(), Arc::new(AtomicU32::new(0)));
         let count = runs.clone();
-        stop.register(StopPart::Cursor, || panic!("a mistake in a part"));
         stop.register(StopPart::Prompts, move || {
             count.fetch_add(1, SeqCst);
         });

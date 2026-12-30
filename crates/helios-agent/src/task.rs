@@ -1,0 +1,143 @@
+use helios_core::{Problem, StopToken, id::TaskId};
+use helios_platform::App;
+
+/// Which model works on a task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Brain {
+    #[default]
+    Main,
+    Helper,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TaskOrigin {
+    #[default]
+    Typed,
+    Spoken,
+    FollowUp,
+    Handoff,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttachmentKind {
+    File,
+    Folder,
+    Picture,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attachment {
+    pub path: std::path::PathBuf,
+    pub kind: AttachmentKind,
+    pub bytes: u64,
+}
+
+/// What the user asks for.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NewTask {
+    pub request: String,
+    pub origin: TaskOrigin,
+    pub attachments: Vec<Attachment>,
+    pub brain: Brain,
+    /// The task this one follows up on.
+    pub previous: Option<TaskId>,
+    /// The app that was in front when the user asked. The task starts there.
+    pub starting_app: Option<App>,
+}
+
+impl NewTask {
+    pub fn new(request: impl Into<String>) -> Self {
+        Self { request: request.into(), ..Self::default() }
+    }
+}
+
+/// What a task is doing right now, in the words of the status display.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Phase {
+    Idle,
+    Starting(String),
+    Reading(String),
+    Thinking,
+    Saying(String),
+    Checking,
+    WaitingForUser,
+    Paused,
+    Helper(String),
+    Stopping,
+    Stopped,
+    Done(String),
+    Unconfirmed,
+    Failed(Problem),
+}
+
+impl Phase {
+    pub fn text(&self) -> String {
+        match self {
+            Self::Idle => String::new(),
+            Self::Starting(model) => format!("Starting {model}…"),
+            Self::Reading(app) => format!("Reading {app}"),
+            Self::Thinking => "Thinking…".into(),
+            Self::Saying(words) => words.clone(),
+            Self::Checking => "Checking the result".into(),
+            Self::WaitingForUser => "Waiting for you".into(),
+            Self::Paused => "Paused. You are in control.".into(),
+            Self::Helper(line) => format!("Helper is working: {line}"),
+            Self::Stopping => "Stopping…".into(),
+            Self::Stopped => "Stopped".into(),
+            Self::Done(answer) if answer.is_empty() => "Done".into(),
+            Self::Done(answer) => answer.clone(),
+            Self::Unconfirmed => "Finished, but I could not confirm it".into(),
+            Self::Failed(problem) => problem.message(),
+        }
+    }
+
+    /// Something is going on that can be stopped.
+    pub fn is_running(&self) -> bool {
+        !matches!(self, Self::Idle) && !self.is_over()
+    }
+
+    pub fn is_over(&self) -> bool {
+        matches!(self, Self::Stopped | Self::Done(_) | Self::Unconfirmed | Self::Failed(_))
+    }
+}
+
+/// Whoever works on tasks. Runs on a thread of its own.
+pub trait Runner: Send + Sync {
+    /// Returns when the task is over, and soon after the token was tripped. The last phase reported is how it ended.
+    fn run(&self, task: NewTask, stop: StopToken, report: &dyn Fn(Phase));
+    /// The user adds something to the running task.
+    fn add(&self, addition: NewTask);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use helios_core::ErrorCode;
+
+    #[test]
+    fn phases_have_words() {
+        for (phase, text) in [
+            (Phase::Starting("MiniCPM-o 5.5".into()), "Starting MiniCPM-o 5.5…"),
+            (Phase::Reading("Safari".into()), "Reading Safari"),
+            (Phase::Saying("Opening the Save dialog".into()), "Opening the Save dialog"),
+            (Phase::Helper("reading 3 of 14 files".into()), "Helper is working: reading 3 of 14 files"),
+            (Phase::Done("It is 441.".into()), "It is 441."),
+            (Phase::Done(String::new()), "Done"),
+            (Phase::Failed(Problem::new(ErrorCode::Stuck)), "Helios is stuck."),
+        ] {
+            assert_eq!(phase.text(), text);
+        }
+    }
+
+    /// Stop and pause must be there exactly as long as something can be stopped.
+    #[test]
+    fn what_can_be_done() {
+        for phase in [Phase::Thinking, Phase::Checking, Phase::WaitingForUser, Phase::Paused, Phase::Stopping] {
+            assert!(phase.is_running() && !phase.is_over(), "{phase:?}");
+        }
+        for phase in [Phase::Stopped, Phase::Done("x".into()), Phase::Unconfirmed, Phase::Failed(Problem::new(ErrorCode::Stuck))] {
+            assert!(!phase.is_running() && phase.is_over(), "{phase:?}");
+        }
+        assert!(!Phase::Idle.is_running() && !Phase::Idle.is_over());
+    }
+}

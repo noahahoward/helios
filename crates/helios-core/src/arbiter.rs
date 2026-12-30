@@ -26,6 +26,7 @@ struct State {
     holds: BTreeSet<Hold>,
     session_is_locked: bool,
     epoch: u64,
+    stops: u64,
     observers: Vec<Observer>,
 }
 
@@ -33,6 +34,8 @@ struct State {
 struct Shared {
     state: Mutex<State>,
     changed: Condvar,
+    /// How many threads wait. For tests.
+    sleeping: std::sync::atomic::AtomicU32,
 }
 
 #[derive(Clone, Default)]
@@ -62,6 +65,7 @@ impl Arbiter {
         self.change(|state| {
             state.holds.insert(reason);
             state.epoch += u64::from(reason != Hold::Voice);
+            state.stops += u64::from(reason == Hold::Stopped);
         });
     }
 
@@ -100,11 +104,14 @@ impl Arbiter {
         }
     }
 
-    /// Returns when Helios may act, or at once with a problem when it was stopped.
+    /// Returns when Helios may act, or with a problem when it was stopped, even if that stop is over already.
     pub fn wait_until_clear(&self) -> Result<()> {
         let mut state = self.state();
+        let stops = state.stops;
+        self.0.sleeping.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         loop {
             match state.holds.last() {
+                _ if state.stops > stops => return Err(Problem::new(ErrorCode::Stopped)),
                 None => return Ok(()),
                 Some(Hold::Stopped) => return Err(Problem::new(ErrorCode::Stopped)),
                 Some(_) => state = self.0.changed.wait(state).unwrap_or_else(|broken| broken.into_inner()),
@@ -251,5 +258,22 @@ mod tests {
         arbiter.hold(Hold::Stopped);
         assert_eq!(told.recv_timeout(Duration::from_secs(5)), Ok(Err(Problem::new(ErrorCode::Stopped))));
         assert!(arbiter.wait_until_clear().is_err(), "and at once from now on");
+    }
+
+    /// The stop may be over before a waiting task has woken up. It has to end all the same.
+    #[test]
+    fn a_short_stop_is_not_missed() {
+        for _ in 0..200 {
+            let arbiter = Arbiter::default();
+            arbiter.hold(Hold::User);
+            let told = waiting(&arbiter);
+            while Arc::strong_count(&arbiter.0) < 2 || arbiter.0.sleeping.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+                thread::yield_now();
+            }
+            arbiter.hold(Hold::Stopped);
+            arbiter.release(Hold::Stopped);
+            arbiter.release(Hold::User);
+            assert_eq!(told.recv_timeout(Duration::from_secs(5)), Ok(Err(Problem::new(ErrorCode::Stopped))));
+        }
     }
 }

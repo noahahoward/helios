@@ -1,0 +1,17 @@
+[package]
+name = "helios-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+helios-agent = { path = "../helios-agent" }
+helios-core = { path = "../helios-core" }
+helios-platform = { path = "../helios-platform" }
+
+[dev-dependencies]
+helios-test = { path = "../helios-test" }
+
+[lints]
+workspace = true

@@ -1,0 +1,13 @@
+[package]
+name = "helios-test"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+helios-core = { path = "../helios-core" }
+helios-platform = { path = "../helios-platform" }
+
+[lints]
+workspace = true

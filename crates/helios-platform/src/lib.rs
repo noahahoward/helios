@@ -1,0 +1,268 @@
+//! helios-platform: what the shared code needs from a system. No implementation here.
+#![forbid(unsafe_code)]
+pub mod displays;
+
+pub use displays::{Display, Displays};
+pub use helios_core::{Point, Problem, Rect, Result, session::Away, settings::Keys};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+/// Bundle identifier on the Mac, program path or package name on Windows.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct AppId(pub String);
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct App {
+    pub pid: u32,
+    pub id: AppId,
+    pub name: String,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub struct WindowRef {
+    pub number: u64,
+    pub title: String,
+    pub frame: Rect,
+    pub is_dialog: bool,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Role {
+    Button,
+    Link,
+    Field,
+    TextArea,
+    SecureField,
+    Checkbox,
+    Radio,
+    Popup,
+    MenuItem,
+    Tab,
+    Row,
+    Cell,
+    Slider,
+    Stepper,
+    Disclosure,
+    Image,
+    Text,
+    Heading,
+    List,
+    Table,
+    Area,
+    Group,
+    SeenText,
+    Other,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum State {
+    Disabled,
+    Focused,
+    Selected,
+    On,
+    Off,
+    Mixed,
+    Expanded,
+    Collapsed,
+}
+/// A control of the running system. Only the system crate that made it can look inside.
+pub trait NativeElement: Send + Sync {
+    fn as_any(&self) -> &dyn std::any::Any;
+}
+#[derive(Clone)]
+pub struct Element {
+    pub role: Role,
+    pub label: String,
+    pub value: Option<String>,
+    pub frame: Rect,
+    pub visible: Option<Rect>,
+    pub states: Vec<State>,
+    pub actions: Vec<Action>,
+    pub identifier: Option<String>,
+    pub depth: u16,
+    pub hidden_rows: u32,
+    pub native: Arc<dyn NativeElement>,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Action {
+    Press,
+    Open,
+    ShowMenu,
+    Pick,
+    Cancel,
+    ScrollPageUp,
+    ScrollPageDown,
+}
+#[derive(Clone)]
+pub struct Tree {
+    pub app: App,
+    pub window: Option<WindowRef>,
+    pub menu: Vec<String>,
+    pub elements: Vec<Element>,
+    pub default_button: Option<String>,
+    pub truncated: bool,
+}
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    pub visited: u32,
+    pub listed: u32,
+    pub depth: u16,
+    pub children: u32,
+    pub total: Duration,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub enum Recheck {
+    Same,
+    Moved(Rect),
+    Changed,
+    Gone,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub enum Value {
+    Text(String),
+    Flag(bool),
+    Number(f64),
+}
+pub trait ScreenReader: Send + Sync {
+    fn read(&self, app: &App, limits: Limits) -> Result<Tree>;
+    fn recheck(&self, element: &Element) -> Recheck;
+    fn perform(&self, element: &Element, action: Action) -> Result<()>;
+    fn set(&self, element: &Element, value: Value) -> Result<()>;
+    fn at(&self, point: Point) -> Result<Option<Element>>;
+    /// Electron and Chromium build their tree only when asked. Takes about 2 seconds, so call it as soon as a task names the app.
+    fn wake(&self, app: &App);
+}
+pub struct Picture {
+    pub rgba: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    pub captured: Rect,
+}
+pub enum Shot {
+    Window(App, WindowRef),
+    Display(u32),
+    Region(Rect, Option<App>),
+}
+pub trait Capture: Send + Sync {
+    fn take(&self, shot: Shot, max_pixels: u32) -> Result<Picture>;
+    fn read_text(&self, picture: &Picture) -> Result<Vec<(String, f32, Rect)>>;
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Held {
+    Key(u16),
+    Left,
+    Right,
+}
+/// One physical event each. Order, pauses, checks and letting go are shared code above this.
+pub trait Input: Send + Sync {
+    fn pointer(&self) -> Point;
+    fn move_to(&self, to: Point) -> Result<()>;
+    fn press(&self, what: Held, down: bool) -> Result<()>;
+    fn text(&self, unit: char) -> Result<()>;
+    fn wheel(&self, x: i32, y: i32) -> Result<()>;
+    fn key_code(&self, key: &str) -> Option<u16>;
+    fn user_events(&self) -> UserEvents;
+}
+/// Counts of what real devices did. Helios' own events must not count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct UserEvents {
+    pub keys: u32,
+    pub buttons: u32,
+    pub wheel: u32,
+    pub moves: u32,
+}
+pub trait Apps: Send + Sync {
+    fn front(&self) -> Option<App>;
+    fn running(&self) -> Vec<App>;
+    fn installed(&self) -> Vec<(AppId, String, PathBuf)>;
+    fn activate(&self, app: &App) -> Result<()>;
+    fn open(&self, id: &AppId) -> Result<App>;
+    fn open_file(&self, path: &Path) -> Result<()>;
+    fn is_elevated(&self, app: &App) -> bool;
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Permission {
+    Control,
+    Screen,
+    Microphone,
+    Camera,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Allowed {
+    All,
+    Some,
+    No,
+    NotNeeded,
+}
+pub trait Permissions: Send + Sync {
+    fn state(&self, what: Permission) -> Allowed;
+    fn may_control(&self, app: &AppId) -> bool;
+    fn ask(&self, what: Permission, app: Option<&AppId>);
+    fn open_settings(&self, what: Permission);
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Shortcut {
+    Summon,
+    Pause,
+    Stop,
+}
+impl Shortcut {
+    pub const ALL: [Shortcut; 3] = [Shortcut::Summon, Shortcut::Pause, Shortcut::Stop];
+}
+/// `pressed` runs on whatever thread the system uses. It must not wait.
+pub trait Shortcuts {
+    /// `ShortcutTaken` if another app has the keys. The system gives them only once, also to Helios itself.
+    fn take(&mut self, which: Shortcut, keys: Keys, pressed: Arc<dyn Fn(bool) + Send + Sync>) -> Result<()>;
+    fn give(&mut self, which: Shortcut);
+    /// As people read it on this system and keyboard: ⌃⌥Space
+    fn label(&self, keys: Keys) -> String;
+}
+/// Says what it hears about the session, first what is true now. `helios_core::session` decides what it means.
+pub trait SessionNews {
+    fn listen(&mut self, tell: Arc<dyn Fn(Away, bool) + Send + Sync>);
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Cursor {
+    Hidden,
+    Thinking,
+    Observing,
+    Moving,
+    Clicking,
+    Typing,
+    Waiting,
+    Delegating,
+    Receiving,
+    Approval,
+    Paused,
+    Done,
+    Failed,
+}
+pub trait Overlay {
+    fn show(&mut self, state: Cursor);
+    fn place(&mut self, at: Point);
+    fn ring(&mut self, around: Option<Rect>);
+    fn edges(&mut self, display: Option<u32>);
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Cage {
+    Engine,
+    Download,
+    Search,
+    Connect,
+    Controller,
+}
+/// Starts a program locked into its cage. Dropping the child ends it and everything it started.
+pub trait Cages: Send + Sync {
+    fn start(&self, cage: Cage, program: &Path, arguments: &[String], readable: &[PathBuf], own: &Path) -> Result<Box<dyn Child>>;
+}
+pub trait Child: Send {
+    fn id(&self) -> u32;
+    fn input(&mut self) -> Option<Box<dyn std::io::Write + Send>>;
+    fn output(&mut self) -> Option<Box<dyn std::io::Read + Send>>;
+    fn end(&mut self, grace: Duration);
+    fn is_running(&mut self) -> bool;
+    fn memory(&self) -> u64;
+}
+pub trait Secrets: Send + Sync {
+    fn save(&self, name: &str, secret: &str) -> Result<()>;
+    fn load(&self, name: &str) -> Result<Option<String>>;
+    fn delete(&self, name: &str) -> Result<()>;
+}
