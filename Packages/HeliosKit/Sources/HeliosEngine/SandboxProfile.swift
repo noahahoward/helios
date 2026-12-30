@@ -3,7 +3,7 @@ import Foundation
 
 /// The rules macOS enforces for an engine. A model file comes from the internet and is read by a large C++ program, so Helios
 /// assumes that a bad file can take that program over, and gives it nothing to take: no network, none of the user's files, no
-/// other programs, one folder of its own.
+/// other programs, no device but the graphics chip (the lines Apple's own profiles use for that), one folder of its own.
 public enum SandboxProfile {
     /// - own: the only folder the engine may write to, besides its shader cache. What rules the engine (its key, this
     ///   profile) must lie outside of it, or the engine could replace it.
@@ -35,6 +35,10 @@ public enum SandboxProfile {
         (deny signal (target others))
         (deny mach-lookup)
         (allow mach-lookup (global-name "com.apple.MTLCompilerService") (global-name "com.apple.bsd.dirhelper"))
+        (deny iokit-open*)
+        (deny iokit-set-properties)
+        (allow iokit-open-service (iokit-registry-entry-class "IOAccelerator" "IOSurfaceRoot"))
+        (allow iokit-open-user-client (iokit-connection "IOAccelerator") (iokit-user-client-class "IOSurfaceRootUserClient"))
 
         """
     }

@@ -95,6 +95,38 @@ struct SandboxProfileTests {
         #expect(try run.run("/usr/bin/perl", ["-e", "print kill(0, getppid()) ? 'reached' : 'no';"]).text == "no", "no signals to others")
     }
 
+    /// Keyboard and mouse, sleep, disks: macOS reaches all of them through "user clients" of the kernel. The engine needs the
+    /// one of the graphics chip and no other. These two let every program in, so without the rule the engine would get in too.
+    @Test func opensNoDeviceButTheGraphicsChip() throws {
+        let run = try Run(), program = run.root.appending(path: "device"), source = run.root.appending(path: "device.c")
+        try Data("""
+        #include <IOKit/IOKitLib.h>
+        #include <stdio.h>
+        #include <stdlib.h>
+        int main(int count, char **words) {
+            io_service_t service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching(words[1]));
+            io_connect_t connection;
+            if (!service) { printf("missing"); return 1; }
+            printf(IOServiceOpen(service, mach_task_self(), atoi(words[2]), &connection) == KERN_SUCCESS ? "opened" : "refused");
+        }
+        """.utf8).write(to: source)
+        let compiler = Process()
+        compiler.executableURL = URL(filePath: "/usr/bin/xcrun")
+        compiler.arguments = ["clang", "-framework", "IOKit", "-framework", "CoreFoundation", source.path, "-o", program.path]
+        try compiler.run()
+        compiler.waitUntilExit()
+        try #require(compiler.terminationStatus == 0)
+        for device in [["IOHIDSystem", "1"], ["IOPMrootDomain", "0"]] {
+            let free = Process(), pipe = Pipe()
+            free.executableURL = program
+            free.arguments = device
+            free.standardOutput = pipe
+            try free.run()
+            #expect(String(decoding: try pipe.fileHandleForReading.readToEnd() ?? Data(), as: UTF8.self) == "opened", "without the sandbox it gets in")
+            #expect(try run.run(program.path, device).text == "refused", "\(device[0])")
+        }
+    }
+
     /// If the engine could leave a link in place of its folder, the next start would open whatever the link points to.
     @Test func cannotReplaceItsFolder() throws {
         let run = try Run(), victim = run.root.appending(path: "victim")

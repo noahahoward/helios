@@ -1,7 +1,9 @@
 """Runtime proof: does a model do what Helios needs, started exactly the way Helios will start it?
 
     python3 -I Lab/proof.py --weights FILE [--vision FILE] --name NAME [--override KEY=TYPE:VALUE] [--tests R1,R3] --out FILE
-    python3 -I Lab/proof.py --write-schema          writes Lab/step-schema.json for Lab/screen.txt
+        --format schema     send the format as response_format instead of as our own grammar
+        --cpu               leave the GPU alone. Only for toy models
+    python3 -I Lab/proof.py --write-schema          writes Lab/step-schema.json and Lab/step-grammar.gbnf for Lab/screen.txt
 
 It loads a model, so run it through scripts/heavy.sh. It needs only the standard library. The engine runs in the sandbox
 Helios will use, listens on a Unix socket, and is always ended, also when a test fails.
@@ -179,6 +181,100 @@ def fits(schema, value):
     return isinstance(value, dict) and list(value) == schema["required"] and all(fits(schema["properties"][key], value[key]) for key in value)
 
 
+def grammar(schema):
+    """The same format in the grammar language of llama.cpp, as compact JSON. Helios sends this and not the schema, because
+    some chat templates write a schema into the prompt. What all actions have in common stands outside of the choice, so the
+    engine follows one path instead of twenty while the model writes it."""
+    rules, names = {}, {}
+
+    def literal(value):
+        text = json.dumps(value, ensure_ascii=False) if not isinstance(value, bytes) else value.decode()
+        return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+    def shared(kind, body):                                 # one rule for everything that looks the same
+        if body not in names:
+            names[body] = f"{kind}-{len(names) + 1}"
+            rules[names[body]] = body
+        return names[body]
+
+    def digits(low, high):                                  # numbers of the same length
+        if low == high:
+            return [f'"{low}"']
+        at = next(i for i in range(len(low)) if low[i] != high[i])
+        head, rest = ([f'"{low[:at]}"'] if at else []), len(low) - at - 1
+        a, b, any_ = int(low[at]), int(high[at]), [] if not rest else ["[0-9]"] if rest == 1 else [f"[0-9]{{{rest}}}"]
+        out = []
+        if low[at + 1:].strip("0"):
+            out += [f'"{a}" {tail}' for tail in digits(low[at + 1:], "9" * rest)]
+            a += 1
+        upper = []
+        if high[at + 1:].strip("9"):
+            upper = [f'"{b}" {tail}' for tail in digits("0" * rest, high[at + 1:])]
+            b -= 1
+        if a <= b:
+            out.append(" ".join([f"[{a}-{b}]" if a < b else f'"{a}"'] + any_))
+        return [" ".join(head + [part]) for part in out + upper]
+
+    def whole(low, high):
+        parts = []
+        for length in range(len(str(low)), len(str(high)) + 1):
+            parts += digits(str(max(low, 10 ** (length - 1) if length > 1 else 0)), str(min(high, 10 ** length - 1)))
+        return " | ".join(parts)
+
+    def pattern(text):                                      # groups, classes, repeats and escaped signs, which is all we use
+        out = []
+        for part in re.findall(r"\\.|\[[^\]]*\]|.", text.strip("^$")):
+            if part in "()*+?|":
+                out.append(part)
+            else:
+                out.append(part if part[0] == "[" else literal(part[-1:].encode()))
+        return re.sub(r" (?=[*+?)])|(?<=\() ", "", " ".join(out))
+
+    def rule(schema):
+        if "const" in schema:
+            return literal(schema["const"])
+        if "enum" in schema:
+            return shared("one", " | ".join(literal(value) for value in schema["enum"]))
+        kind = schema["type"]
+        if kind == "boolean":
+            return shared("flag", '"true" | "false"')
+        if kind == "integer":
+            return shared("whole", whole(schema["minimum"], schema["maximum"]))
+        if kind == "number":
+            return shared("number", '"-"? ("0" | [1-9] [0-9]{0,15}) ("." [0-9]{1,15})?')
+        if kind == "string" and "pattern" in schema:
+            return shared("text", '"\\"" ' + pattern(schema["pattern"]) + ' "\\""')
+        if kind == "string":
+            rules["char"] = r'[^"\\\x7F\x00-\x1F] | [\\] (["\\bfnrt] | "u" [0-9a-fA-F]{4})'
+            return shared("text", f'"\\"" char{{0,{schema["maxLength"]}}} "\\""')
+        if kind == "array":
+            item, low, high = rule(schema["items"]), schema["minItems"], schema["maxItems"]
+            some = f'{item} ("," {item}){{{max(low, 1) - 1},{high - 1}}}'
+            return shared("list", f'"[" {some} "]"' if low else f'"[" ({some})? "]"')
+        return "{} {} {}".format('"{"', fields(list(schema["properties"].items())), '"}"')
+
+    def fields(members):
+        return ' "," '.join(f"{literal((json.dumps(key) + ':').encode())} {rule(value)}" for key, value in members)
+
+    if "oneOf" not in schema:
+        root = rule(schema)
+    else:
+        variants = [list(part["properties"].items()) for part in schema["oneOf"]]
+        head = tail = 0
+        while all(v[head] == variants[0][head] for v in variants):
+            head += 1
+        while all(v[-1 - tail] == variants[0][-1 - tail] for v in variants):
+            tail += 1
+        verbs = []
+        for variant in variants:
+            name = variant[head][1]["const"].replace("_", "-")
+            rules[name] = fields(variant[head:len(variant) - tail])
+            verbs.append(name)
+        rules["action"] = " | ".join(verbs)
+        root = f'"{{" {fields(variants[0][:head])} "," action "," {fields(variants[0][len(variants[0]) - tail:])} "}}"'
+    return "\n".join([f"root ::= {root}"] + [f"{name} ::= {body}" for name, body in rules.items()]) + "\n"
+
+
 # ---------------------------------------------------------------- the engine
 
 class UnixConnection(http.client.HTTPConnection):
@@ -212,7 +308,10 @@ def sandbox_profile(readable, own):
         *[f"(allow file-read-data (literal {real(path)}))" for path in [ENGINE, *readable]],
         "(deny process-fork)", "(deny process-exec*)", f"(allow process-exec* (literal {real(ENGINE)}))",
         "(deny lsopen)", "(deny appleevent-send)", "(deny signal (target others))",
-        '(deny mach-lookup)', '(allow mach-lookup (global-name "com.apple.MTLCompilerService") (global-name "com.apple.bsd.dirhelper"))']) + "\n"
+        '(deny mach-lookup)', '(allow mach-lookup (global-name "com.apple.MTLCompilerService") (global-name "com.apple.bsd.dirhelper"))',
+        "(deny iokit-open*)", "(deny iokit-set-properties)",
+        '(allow iokit-open-service (iokit-registry-entry-class "IOAccelerator" "IOSurfaceRoot"))',
+        '(allow iokit-open-user-client (iokit-connection "IOAccelerator") (iokit-user-client-class "IOSurfaceRootUserClient"))']) + "\n"
 
 
 def fresh_folder(path):
@@ -231,9 +330,11 @@ def write_private(path, text):
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "w") as file:
         file.write(text)
 
+
 class Engine:
-    def __init__(self, weights, vision, override, log):
+    def __init__(self, weights, vision, override, log, sends_schema=False, cpu=False):
         self.weights, self.vision, self.override, self.log = weights, vision, override, log
+        self.sends_schema, self.cpu = sends_schema, cpu
         self.own, self.key, self.process = RUN / "main", secrets.token_hex(32), None
         self.socket = self.own / "engine.sock"
 
@@ -245,7 +346,7 @@ class Engine:
         write_private(rules, sandbox_profile([key_file] + [path for path in (self.weights, self.vision) if path], self.own))
         arguments = ["--model", self.weights] + (["--mmproj", self.vision] if self.vision else []) + [
             "--alias", "main", "--host", str(self.socket), "--api-key-file", str(key_file), "--offline", "--no-ui", "--metrics",
-            "--ctx-size", str(CONTEXT), "--parallel", "1", "--no-kv-unified", "--gpu-layers", "all",
+            "--ctx-size", str(CONTEXT), "--parallel", "1", "--no-kv-unified", *(["--device", "none"] if self.cpu else ["--gpu-layers", "all"]),
             "--batch-size", "2048", "--ubatch-size", "2048", "--fit", "off",
             "--ctx-checkpoints", "8", "--checkpoint-min-step", "1024", "--cache-ram", "2048",
             "--no-chat-input-special", "--reasoning-format", "deepseek", "--reasoning-budget", "0",
@@ -315,7 +416,9 @@ class Engine:
     def chat(self, messages, schema=None, limit=1200, **extra):
         body = {"model": "main", "messages": messages, "temperature": 0, "max_tokens": limit, "cache_prompt": True, "id_slot": 0,
                 "reasoning_effort": "none", "chat_template_kwargs": {"enable_thinking": False}, **extra}
-        if schema:
+        if schema and not self.sends_schema:
+            body["grammar"] = grammar(schema)
+        elif schema:
             body["response_format"] = {"type": "json_schema", "json_schema": {"name": "step", "strict": True, "schema": schema}}
         data = self.post("/v1/chat/completions", body)
         choice = data["choices"][0]
@@ -486,18 +589,19 @@ def r6(engine, state):
 
 
 def r7(engine, state):
+    """Every screen offers other ids, so the format changes with every step. The stable part of the prompt must not."""
     screen = (ROOT / "Lab/screen.txt").read_text().strip()
-    schema = step_schema(choices(screen))
     messages = [{"role": "system", "content": system_prompt(True, True, False)}]
     first = task_message("Go through the files from top to bottom. Click each one once and note its size.")
     shares, reads = [], []
     for step in range(1, 11):
         now = screen.replace("212 more rows", f"{212 - step} more rows").replace('field "Search" = ""', f'field "Search" = "step {step}"')
+        now += "".join(f'\ne{30 + n} button "Extra {n}"' for n in range(1, step + 1))
         last = screen_message("Finder", "Downloads", now, first if step == 1 else f"RESULT\nconfirmed: step {step - 1} was done\n\n")
         stable = messages if step > 1 else messages[:1]
         prompt = engine.post("/apply-template", {"messages": stable + [user("@@LAST@@")], "chat_template_kwargs": {"enable_thinking": False}})["prompt"]
         prefix = engine.tokens(prompt[:prompt.index("@@LAST@@")], special=True)
-        reply = engine.chat(stable + [user(last)], schema)
+        reply = engine.chat(stable + [user(last)], step_schema(choices(now)))
         shares.append(round(min(1, reply["cache_n"] / prefix), 2))
         reads.append(reply["prompt_n"])
         if step == 1:                                # from now on the task message stands alone and never changes
@@ -579,17 +683,21 @@ def main():
     parser.add_argument("--override", default="")
     parser.add_argument("--tests", default="")
     parser.add_argument("--out")
+    parser.add_argument("--format", choices=["grammar", "schema"], default="grammar")
+    parser.add_argument("--cpu", action="store_true")
     parser.add_argument("--write-schema", action="store_true")
     options = parser.parse_args()
     if options.write_schema:
         schema = step_schema(choices((ROOT / "Lab/screen.txt").read_text()))
         (ROOT / "Lab/step-schema.json").write_text(json.dumps(schema, indent=1, ensure_ascii=False) + "\n")
+        (ROOT / "Lab/step-grammar.gbnf").write_text(grammar(schema))
         print(f"{len(schema['oneOf'])} actions")
         return 0
     wanted = [name for name in options.tests.split(",") if name] or list(TESTS) + ["R12"]
     out = Path(options.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    results = {"model": options.name, "override": options.override, "engine": "b13812", "tests": {}}
+    results = {"model": options.name, "override": options.override, "format": options.format, "engine": "b13812", "tests": {}}
+    how = {"sends_schema": options.format == "schema", "cpu": options.cpu}
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))      # so that the engine is ended below
 
     def record(name, passed, facts, seconds):
@@ -597,7 +705,7 @@ def main():
         out.write_text(json.dumps(results, indent=1, ensure_ascii=False) + "\n")
         print(f"{name:4} {'PASS' if passed else 'FAIL'} {seconds:6.1f} s  {json.dumps(facts, ensure_ascii=False)[:600]}", flush=True)
 
-    with Engine(options.weights, options.vision, options.override, out.with_suffix(".log")) as engine:
+    with Engine(options.weights, options.vision, options.override, out.with_suffix(".log"), **how) as engine:
         first, state = engine.load_seconds, {"props": engine.get("/props")[1]}
         for name in wanted:
             if name not in TESTS or (name in NEEDS_VISION and not options.vision):
@@ -615,7 +723,7 @@ def main():
         results["modalities"] = state["props"].get("modalities")
     if "R12" in wanted:
         began = time.monotonic()
-        with Engine(options.weights, options.vision, options.override, out.with_suffix(".second.log")) as engine:
+        with Engine(options.weights, options.vision, options.override, out.with_suffix(".second.log"), **how) as engine:
             record("R12", True, {"first load, s": first, "second load, s": engine.load_seconds}, time.monotonic() - began)
     failed = [name for name, result in results["tests"].items() if not result["pass"]]
     out.write_text(json.dumps(results, indent=1, ensure_ascii=False) + "\n")
