@@ -36,8 +36,9 @@ pub trait Source {
     type Node;
     /// None if it is gone.
     fn look(&self, node: &Self::Node) -> Option<Thing>;
-    /// What is in it, at most so many, and how many rows there are that are not on the screen.
-    fn inside(&self, node: &Self::Node, thing: &Thing, most: u32) -> (Vec<Self::Node>, u32);
+    /// What is in it, at most so many, and how many rows there are that are not on the screen. None if that could not be read,
+    /// which is not the same as nothing.
+    fn inside(&self, node: &Self::Node, thing: &Thing, most: u32) -> Option<(Vec<Self::Node>, u32)>;
 }
 
 const LONGEST_LABEL: usize = 80;
@@ -125,8 +126,8 @@ pub fn again<S: Source>(source: &S, node: &S::Node) -> Option<(Thing, String)> {
     let limits = Limits { visited: 1, listed: 1, depth: 1, children: ROW_LOOKS, total };
     let mut walk = Walk { source, limits, end: Instant::now() + total, visited: 0, is_cut: false, is_blurred: false, found: vec![] };
     let mut thing = source.look(node)?;
-    let (inside, _) = source.inside(node, &thing, limits.children);
-    let label = walk.label(&thing, &inside);
+    let inside = source.inside(node, &thing, limits.children).map(|(inside, _)| inside);
+    let label = walk.label(&thing, inside.as_deref());
     thing.is_broken |= walk.is_blurred;
     let label = if thing.role == Role::Text { words(&thing, &label) } else { label };
     Some((thing, label))
@@ -166,12 +167,13 @@ impl<S: Source> Walk<'_, S> {
             return;
         }
         let (inside, hidden_rows) = if matches!(thing.role, Role::Field | Role::TextArea | Role::SecureField | Role::Text) {
-            (vec![], 0)
+            (Some(vec![]), 0)
         } else {
-            self.source.inside(node, &thing, self.limits.children)
+            self.source.inside(node, &thing, self.limits.children).map_or((None, 0), |(inside, hidden)| (Some(inside), hidden))
         };
-        self.is_cut |= inside.len() >= self.limits.children as usize;
-        let label = self.label(&thing, &inside);
+        self.is_cut |= inside.as_ref().is_none_or(|inside| inside.len() >= self.limits.children as usize);
+        let label = self.label(&thing, inside.as_deref());
+        let inside = inside.unwrap_or_default();
         thing.is_broken |= self.is_blurred;
         let is_new_text = |text: &str| !text.is_empty() && place.said.as_ref().is_none_or(|said| !said.contains(text));
         let text = if thing.role == Role::Text { words(&thing, &label) } else { String::new() };
@@ -229,13 +231,19 @@ impl<S: Source> Walk<'_, S> {
         }
     }
 
-    fn label(&mut self, thing: &Thing, inside: &[S::Node]) -> String {
+    fn label(&mut self, thing: &Thing, inside: Option<&[S::Node]>) -> String {
         self.is_blurred = false;
         let mut label = thing.names.iter().map(|name| cut(name, LONGEST_LABEL)).find(|name| !name.is_empty()).unwrap_or_default();
         if label.is_empty() && matches!(thing.role, Role::Row | Role::Cell | Role::Button | Role::Link | Role::Tab | Role::MenuItem | Role::Heading) {
             let (mut texts, mut looks) = (vec![], ROW_LOOKS);
-            self.texts(inside, &mut texts, &mut looks);
+            match inside {
+                Some(inside) => self.texts(inside, &mut texts, &mut looks),
+                None => self.is_blurred = true,
+            }
             label = cut(&texts.join(" · "), LONGEST_LABEL);
+            // The name of a file may be shortened. Half the name of a button is not its name.
+            let is_command = matches!(thing.role, Role::Button | Role::Link | Role::Tab | Role::MenuItem);
+            self.is_blurred |= is_command && (texts.len() >= ROW_TEXTS || texts.iter().map(|text| text.chars().count() + 3).sum::<usize>() > LONGEST_LABEL);
         }
         if label.is_empty() && thing.is_search {
             label = "Search".into();
@@ -246,7 +254,11 @@ impl<S: Source> Walk<'_, S> {
     /// The words inside a row or a control without a name.
     fn texts(&mut self, nodes: &[S::Node], texts: &mut Vec<String>, looks: &mut u32) {
         for node in nodes {
-            if texts.len() >= ROW_TEXTS || *looks == 0 || Instant::now() >= self.end {
+            if texts.len() >= ROW_TEXTS {
+                return;
+            }
+            if *looks == 0 || Instant::now() >= self.end {
+                self.is_blurred = true; // there was more, and nobody has looked
                 return;
             }
             *looks -= 1;
@@ -262,10 +274,10 @@ impl<S: Source> Walk<'_, S> {
                 Some(text) if !texts.contains(&text) => texts.push(text),
                 Some(_) => {}
                 None if is_control(thing.role) => {}
-                None => {
-                    let (inside, _) = self.source.inside(node, &thing, ROW_LOOKS);
-                    self.texts(&inside, texts, looks);
-                }
+                None => match self.source.inside(node, &thing, ROW_LOOKS) {
+                    Some((inside, _)) => self.texts(&inside, texts, looks),
+                    None => self.is_blurred = true,
+                },
             }
         }
     }
@@ -391,8 +403,8 @@ mod tests {
             std::thread::sleep(self.0.slow);
             Some(node.thing.clone())
         }
-        fn inside(&self, node: &&'a Fake, _: &Thing, most: u32) -> (Vec<&'a Fake>, u32) {
-            (node.inside.iter().take(most as usize).collect(), node.hidden)
+        fn inside(&self, node: &&'a Fake, _: &Thing, most: u32) -> Option<(Vec<&'a Fake>, u32)> {
+            (node.hidden != u32::MAX).then(|| (node.inside.iter().take(most as usize).collect(), node.hidden))
         }
     }
 
@@ -517,6 +529,20 @@ mod tests {
         let row = fake(Role::Row, "", vec![text("Invoice"), with(text(""), |word| word.is_broken = true)]);
         assert!(!walk(&row, LIMITS, &Pretend::default()).0[0].is_sure);
         assert!(!walk(&with(fake(Role::Button, "", vec![]), |button| button.is_broken = true), LIMITS, &Pretend::default()).0[0].is_sure);
+    }
+
+    #[test]
+    fn half_a_name_is_no_name() {
+        let is_sure = |root: &Fake| walk(root, LIMITS, &Pretend::default()).0[0].is_sure;
+        let words = |role, count: usize| fake(role, "", (0..count).map(|n| text(&format!("word {n}"))).collect());
+        assert!(is_sure(&words(Role::Button, 2)) && !is_sure(&words(Role::Button, 7)), "too many words for a button");
+        assert!(is_sure(&words(Role::Row, 7)), "a row is only a name");
+        assert!(!is_sure(&fake(Role::Link, "", vec![text(&"long ".repeat(15)), text("and delete everything")])));
+        let empty = (0..40).map(|_| fake(Role::Group, "", vec![])).collect();
+        assert!(!is_sure(&fake(Role::Button, "", empty)), "it gave up looking");
+        let mut closed = fake(Role::Button, "", vec![]);
+        closed.hidden = u32::MAX; // what is in it cannot be read
+        assert!(!is_sure(&closed));
     }
 
     /// Only the rest of the long list is missing, not what stands beside it.

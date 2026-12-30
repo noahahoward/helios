@@ -212,6 +212,7 @@ pub const kAXValueCGPointType: u32 = 1;
 pub const kAXValueCGSizeType: u32 = 2;
 pub const kAXValueAXErrorType: u32 = 5;
 pub const kAXErrorAttributeUnsupported: i32 = -25205;
+pub const kAXErrorIllegalArgument: i32 = -25201;
 pub const kAXErrorNoValue: i32 = -25212;
 
 // Elements are `CFTypeRef`s that may be used from any thread.

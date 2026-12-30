@@ -280,7 +280,10 @@ fn pressed<'a>(facts: &Facts<'a>) -> Pressed<'a> {
         Action::Click(_) | Action::DoubleClick(_) | Action::ClickAt { .. } => press(facts.target),
         Action::Drag { .. } | Action::DragAt { .. } => {
             press(facts.target);
-            press(facts.end);
+            // On the empty space of a folder there is no control, but the folder is known.
+            if facts.end.is_some() || facts.end_file.is_none() {
+                press(facts.end);
+            }
         }
         Action::Menu(path) => pressed.labels.extend(path.last().map(String::as_str)),
         // Return and space are a press on what has the keyboard, so the keyboard is no way around these rules.
@@ -429,7 +432,7 @@ fn rules(facts: &Facts) -> Vec<Assessment> {
             new_line && facts.default_button.is_some_and(|name| name.trim().is_empty())
                 || facts.is_unsure && (is_click || writes || matches!(facts.action, Action::Menu(_))),
         ),
-        ("R19", Ask, Unknown, pressed.is_unknown && (is_browser || talks || facts.in_dialog)),
+        ("R19", Ask, Unknown, pressed.is_unknown),
     ];
     table.into_iter().filter(|(.., applies)| *applies).map(|(rule, level, category, _)| Assessment { level, category, rule }).collect()
 }
@@ -549,7 +552,7 @@ mod tests {
         let (area, field) = (on(Role::TextArea, "Message"), on(Role::Field, "Name"));
         assert_eq!(check(SAFARI, press("return"), None, same), ask(Unknown), "nobody knows what it presses");
         assert_eq!(check(TEXTEDIT, press("return"), None, dialog), ask(Unknown));
-        assert_eq!(check(TEXTEDIT, press("return"), None, same), LOW);
+        assert_eq!(check(TEXTEDIT, press("return"), None, same), ask(Unknown), "in every app");
         assert_eq!(check(SAFARI, press("return"), area.clone(), page), ask(Send));
         assert_eq!(check(SAFARI, press("cmd+return"), area.clone(), page), ask(Send));
         assert_eq!(check(MAIL, press("cmd+shift+d"), area.clone(), same), ask(Send));
@@ -765,7 +768,8 @@ mod tests {
         assert_eq!(check(TEXTEDIT, press("a"), on(Role::Field, "Name"), nameless), LOW);
         let nothing = || Action::ClickAt { x: 5, y: 5 };
         assert_eq!(check(SAFARI, nothing(), None, page), ask(Unknown));
-        assert_eq!(check(TEXTEDIT, nothing(), None, same), LOW);
+        assert_eq!(check(TEXTEDIT, nothing(), None, same), ask(Unknown));
+        assert_eq!(check(CODE, nothing(), None, same), ask(Unknown));
         assert_eq!(check(FINDER, nothing(), None, same), ask(Install), "perhaps an item of an open menu");
         assert_eq!(check(FINDER, nothing(), on(Role::SeenText, "Archive Utility"), same), ask(Install));
         assert_eq!(check(FINDER, nothing(), on(Role::SeenText, "Rename"), same), LOW);

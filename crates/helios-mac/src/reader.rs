@@ -146,13 +146,23 @@ impl Ax {
     }
 
     fn all(&self, attribute: &str, most: u32) -> Vec<Ax> {
+        self.try_all(attribute, most).unwrap_or_default()
+    }
+
+    /// None if it could not be read. Nothing is an empty list.
+    fn try_all(&self, attribute: &str, most: u32) -> Option<Vec<Ax>> {
         let mut values = std::ptr::null();
         // SAFETY: valid objects, and the list that comes back belongs to us.
-        let values = unsafe {
+        let (status, values) = unsafe {
             let status = AXUIElementCopyAttributeValues(raw(&self.0), (&raw const *name(attribute)).cast(), 0, most as isize, &raw mut values);
-            own(values).filter(|_| status == kAXErrorSuccess)
+            (status, own(values))
         };
-        values.map(list).unwrap_or_default().into_iter().filter_map(|value| ax(&Some(value))).collect()
+        match status {
+            kAXErrorSuccess => Some(values.map(list).unwrap_or_default().into_iter().filter_map(|value| ax(&Some(value))).collect()),
+            // The last one is what macOS says about an empty list.
+            kAXErrorNoValue | kAXErrorAttributeUnsupported | kAXErrorIllegalArgument => Some(vec![]),
+            _ => None,
+        }
     }
 
     fn count(&self, attribute: &str) -> Option<u32> {
@@ -298,23 +308,23 @@ impl Source for Reading {
         })
     }
 
-    fn inside(&self, node: &Ax, thing: &Thing, most: u32) -> (Vec<Ax>, u32) {
+    fn inside(&self, node: &Ax, thing: &Thing, most: u32) -> Option<(Vec<Ax>, u32)> {
         if matches!(thing.role, Role::List | Role::Table) {
             if let Some(all) = node.count("AXRows").filter(|all| *all > 0) {
                 let rows = node.all("AXVisibleRows", most);
                 let shown = node.count("AXVisibleRows").unwrap_or(rows.len() as u32);
                 if !rows.is_empty() {
-                    return (rows, all.saturating_sub(shown));
+                    return Some((rows, all.saturating_sub(shown)));
                 }
             }
             let shown = node.all("AXVisibleChildren", most);
             if !shown.is_empty() {
                 let all = node.count("AXChildren").unwrap_or(0);
                 let count = node.count("AXVisibleChildren").unwrap_or(shown.len() as u32);
-                return (shown, all.saturating_sub(count));
+                return Some((shown, all.saturating_sub(count)));
             }
         }
-        (node.all("AXChildren", most), 0)
+        Some((node.try_all("AXChildren", most)?, 0))
     }
 }
 
