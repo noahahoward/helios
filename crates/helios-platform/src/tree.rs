@@ -25,6 +25,8 @@ pub struct Thing {
     pub is_window: bool,
     /// The app itself, around all its windows.
     pub is_app: bool,
+    /// Some of what it is called could not be read, although there is something.
+    pub is_broken: bool,
     /// The file it stands for.
     pub file: Option<PathBuf>,
     pub native: Arc<dyn NativeElement>,
@@ -70,6 +72,7 @@ impl Context {
             }
         }
         self.in_page |= thing.is_page;
+        self.is_sure &= !thing.is_broken;
     }
 }
 
@@ -197,7 +200,7 @@ impl<S: Source> Walk<'_, S> {
                 hidden_rows,
                 is_search: thing.is_search,
                 in_page: place.within.in_page,
-                is_sure: place.within.is_sure,
+                is_sure: place.within.is_sure && !thing.is_broken,
                 around: place.within.around.clone(),
                 file: thing.file.clone(),
                 native: thing.native.clone(),
@@ -403,6 +406,7 @@ mod tests {
             clips: false,
             is_window: false,
             is_app: false,
+            is_broken: false,
             file: None,
             native,
         };
@@ -497,6 +501,10 @@ mod tests {
         let element = alone(within);
         assert_eq!((element.around.as_str(), element.in_page, element.is_sure), ("window/group Panel workbench.panel.terminal", true, true));
         assert!(!alone(Context::unknown()).is_sure);
+        // One name around it that could not be read is enough, also in the middle of a whole window.
+        let hidden = with(fake(Role::Group, "", vec![fake(Role::TextArea, "zsh", vec![])]), |group| group.is_broken = true);
+        assert!(!walk(&hidden, LIMITS, &Pretend::default()).0[0].is_sure);
+        assert!(!walk(&with(fake(Role::Button, "", vec![]), |button| button.is_broken = true), LIMITS, &Pretend::default()).0[0].is_sure);
     }
 
     /// Only the rest of the long list is missing, not what stands beside it.

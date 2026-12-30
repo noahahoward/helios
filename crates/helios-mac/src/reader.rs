@@ -282,6 +282,7 @@ impl Source for Reading {
             is_search: subrole == "AXSearchField",
             is_window: kind == "AXWindow",
             is_app: kind == "AXApplication",
+            is_broken: ["AXSubrole", "AXTitle", "AXDescription", "AXIdentifier"].iter().any(|name| is_broken(get(name))),
             file: get("AXURL").as_ref().and_then(|url| url.downcast_ref::<CFURL>()?.to_file_path()),
             is_page: kind == "AXWebArea",
             clips: kind == "AXScrollArea" || kind == "AXWebArea",
@@ -452,19 +453,22 @@ impl ScreenReader for MacReader {
         // Only what was hit and what is around it, never something else that happens to be in there.
         let alone = Limits { visited: 1, listed: 1, depth: 2, children: 30, total: std::time::Duration::from_millis(300) };
         let look = |node: &Ax| tree::read(&Reading, vec![node.clone()], Rect::new(-1e5, -1e5, 2e5, 2e5), context(node), alone).0.pop();
-        let (mut node, mut text) = (ax(&found), None);
+        let (mut node, mut words) = (ax(&found), None);
         for _ in 0..MOST_PARENTS {
             let Some(here) = node else { break };
+            if here.ask(["AXRole"]).map_or(true, |[role]| text(&role).is_none()) {
+                return Err(Problem::new(ErrorCode::TargetGone)); // what cannot be read is not passed over
+            }
             let element = look(&here).filter(|element| element.frame.contains(point));
             match element.as_ref().map(|element| element.role) {
-                Some(Role::Text | Role::Image | Role::Heading) => text = text.or(element),
-                Some(Role::Group | Role::Area | Role::List | Role::Table | Role::Other) | None => {}
+                Some(Role::Text | Role::Image | Role::Heading) => words = words.or(element),
+                Some(Role::Group | Role::Area | Role::List | Role::Table) | None => {}
                 Some(_) => return Ok(element),
             }
             node = here.ask(["AXParent"]).ok().and_then(|[parent]| ax(&parent));
         }
         // Only words lie there. Nobody knows what a press on them does.
-        Ok(text.map(|text| Element { role: Role::SeenText, ..text }))
+        Ok(words.map(|words| Element { role: Role::SeenText, ..words }))
     }
 
     fn wake(&self, app: &App) {

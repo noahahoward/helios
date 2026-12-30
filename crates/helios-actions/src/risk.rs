@@ -25,6 +25,8 @@ pub enum Category {
     Share,
     NewApp,
     OwnWindow,
+    /// Nobody could find out what it does. A yes to one such thing says nothing about the next.
+    Unknown,
 }
 
 impl Category {
@@ -307,11 +309,16 @@ fn pressed<'a>(facts: &Facts<'a>) -> Pressed<'a> {
     pressed
 }
 
-/// The first rule that forbids wins, then the first that asks.
+/// The first rule that forbids wins, then the first that asks every time, then one the user may have allowed for the whole
+/// task. In another order a yes for the task would cover what has to be asked every time.
 pub fn assess(facts: &Facts) -> Assessment {
     let rules = rules(facts);
-    let first = |level| rules.iter().find(|rule| rule.level == level);
-    first(Level::Never).or_else(|| first(Level::Ask)).copied().unwrap_or(Assessment { level: Level::Low, category: Category::Nothing, rule: "R20" })
+    let first = |level, for_task| rules.iter().find(|rule| rule.level == level && rule.category.can_be_allowed_for_task() == for_task);
+    first(Level::Never, false).or_else(|| first(Level::Ask, false)).or_else(|| first(Level::Ask, true)).copied().unwrap_or(Assessment {
+        level: Level::Low,
+        category: Category::Nothing,
+        rule: "R20",
+    })
 }
 
 fn rules(facts: &Facts) -> Vec<Assessment> {
@@ -413,21 +420,16 @@ fn rules(facts: &Facts) -> Vec<Assessment> {
                     && !facts.target.is_some_and(|target| target.is_search || says(&target.label, "search")),
         ),
         ("R17", Ask, NewApp, !facts.is_expected_app && matches!(group, Some(Group::Settings | Group::Mail | Group::Messaging | Group::RunsCommands))),
-        (
-            "R18",
-            Ask,
-            Submit,
-            pressed.is_nameless && (facts.in_dialog || has_typed_here)
-                || !facts.is_english && (confirms_dialog || (is_browser || talks) && role == Some(Role::Button) && !pressed.labels.is_empty()),
-        ),
+        ("R18", Ask, Unknown, pressed.is_nameless && (facts.in_dialog || has_typed_here)),
+        ("R22", Ask, Submit, !facts.is_english && (confirms_dialog || (is_browser || talks) && role == Some(Role::Button) && !pressed.labels.is_empty())),
         (
             "R21",
             Ask,
-            Submit,
+            Unknown,
             new_line && facts.default_button.is_some_and(|name| name.trim().is_empty())
                 || facts.is_unsure && (is_click || writes || matches!(facts.action, Action::Menu(_))),
         ),
-        ("R19", Ask, Submit, pressed.is_unknown && (is_browser || talks || facts.in_dialog)),
+        ("R19", Ask, Unknown, pressed.is_unknown && (is_browser || talks || facts.in_dialog)),
     ];
     table.into_iter().filter(|(.., applies)| *applies).map(|(rule, level, category, _)| Assessment { level, category, rule }).collect()
 }
@@ -545,8 +547,8 @@ mod tests {
     fn the_keyboard_is_no_way_around() {
         use Category::*;
         let (area, field) = (on(Role::TextArea, "Message"), on(Role::Field, "Name"));
-        assert_eq!(check(SAFARI, press("return"), None, same), ask(Submit), "nobody knows what it presses");
-        assert_eq!(check(TEXTEDIT, press("return"), None, dialog), ask(Submit));
+        assert_eq!(check(SAFARI, press("return"), None, same), ask(Unknown), "nobody knows what it presses");
+        assert_eq!(check(TEXTEDIT, press("return"), None, dialog), ask(Unknown));
         assert_eq!(check(TEXTEDIT, press("return"), None, same), LOW);
         assert_eq!(check(SAFARI, press("return"), area.clone(), page), ask(Send));
         assert_eq!(check(SAFARI, press("cmd+return"), area.clone(), page), ask(Send));
@@ -755,24 +757,29 @@ mod tests {
         let unsure = |facts: &mut Facts| facts.is_unsure = true;
         for action in [click(), write("ls"), press("return"), press("a")] {
             assert_eq!(check(CODE, action.clone(), on(Role::TextArea, "zsh"), same).0, Level::Low, "{action:?}");
-            assert_eq!(check(CODE, action.clone(), on(Role::TextArea, "zsh"), unsure), ask(Submit), "{action:?}");
+            assert_eq!(check(CODE, action.clone(), on(Role::TextArea, "zsh"), unsure), ask(Unknown), "{action:?}");
         }
         assert_eq!(check(CODE, Action::Hover("e1".into()), on(Role::TextArea, "zsh"), unsure), LOW);
         let nameless = |facts: &mut Facts| facts.default_button = Some("");
-        assert_eq!(check(TEXTEDIT, press("return"), on(Role::Field, "Name"), nameless), ask(Submit));
+        assert_eq!(check(TEXTEDIT, press("return"), on(Role::Field, "Name"), nameless), ask(Unknown));
         assert_eq!(check(TEXTEDIT, press("a"), on(Role::Field, "Name"), nameless), LOW);
         let nothing = || Action::ClickAt { x: 5, y: 5 };
-        assert_eq!(check(SAFARI, nothing(), None, page), ask(Submit));
+        assert_eq!(check(SAFARI, nothing(), None, page), ask(Unknown));
         assert_eq!(check(TEXTEDIT, nothing(), None, same), LOW);
         assert_eq!(check(FINDER, nothing(), None, same), ask(Install), "perhaps an item of an open menu");
         assert_eq!(check(FINDER, nothing(), on(Role::SeenText, "Archive Utility"), same), ask(Install));
         assert_eq!(check(FINDER, nothing(), on(Role::SeenText, "Rename"), same), LOW);
         assert_eq!(check(SAFARI, nothing(), on(Role::SeenText, "Buy"), page), ask(Purchase), "the text that lies there");
-        assert_eq!(check(TEXTEDIT, click(), button(""), dialog), ask(Submit));
+        assert_eq!(check(TEXTEDIT, click(), button(""), dialog), ask(Unknown));
         assert_eq!(check(TEXTEDIT, click(), button(""), same), LOW);
         assert_eq!(check(MAIL, click(), button("Senden"), |facts| facts.is_english = false), ask(Submit));
         assert_eq!(check(MAIL, Action::OpenApp("Mail".into()), None, |facts| facts.is_expected_app = false), ask(NewApp));
         assert_eq!(check(FINDER, click(), button("New Folder"), |facts| facts.is_expected_app = false), LOW);
+        // The user has allowed forms for this task. That covers no unknown press, and no new app hides one either.
+        let both = |facts: &mut Facts| (facts.is_unsure, facts.is_expected_app, facts.has_typed_here) = (true, false, true);
+        assert_eq!(check(MAIL, click(), button("Submit"), both), ask(Unknown));
+        assert_eq!(check(MAIL, click(), button("Send"), both), ask(Send));
+        assert!(!Unknown.can_be_allowed_for_task());
         assert!(Submit.can_be_allowed_for_task() && NewApp.can_be_allowed_for_task() && !Send.can_be_allowed_for_task() && !Purchase.can_be_allowed_for_task());
     }
 }
