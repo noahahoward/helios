@@ -16,7 +16,7 @@ let modules = [
     "HeliosDiagnostics",  // probes, lab suites, export
 ]
 /// Modules that have a folder in Tests.
-let tested = ["HeliosDiagnostics"]
+let tested = ["HeliosCore", "HeliosDiagnostics"]
 
 /// Probes and lab suites are part of debug builds. build-app.sh adds the same flag to lab builds, and never to a release.
 let diagnostics = SwiftSetting.define("HELIOS_DIAGNOSTICS", .when(configuration: .debug))
@@ -29,8 +29,11 @@ let package = Package(
     targets: modules.enumerated().map { index, name in
         .target(name: name, dependencies: modules[..<index].map { .byName(name: $0) },
                 swiftSettings: [diagnostics] + (name == "HeliosUI" ? [.defaultIsolation(MainActor.self)] : []))
-    } + tested.map { name in
-        .testTarget(name: name + "Tests", dependencies: [.byName(name: name)], swiftSettings: [diagnostics])
+    } + [
+        // A clock the tests move by hand, and fakes that several of them share.
+        .target(name: "HeliosTestSupport", path: "Tests/HeliosTestSupport"),
+    ] + tested.map { name in
+        .testTarget(name: name + "Tests", dependencies: [.byName(name: name), "HeliosTestSupport"], swiftSettings: [diagnostics])
     },
     swiftLanguageModes: [.v6]
 )
