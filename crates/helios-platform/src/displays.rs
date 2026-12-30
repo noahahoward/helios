@@ -38,6 +38,14 @@ pub fn normalized(p: Point, captured: &Rect) -> Option<NormalizedPoint> {
     captured.contains(p).then(|| NormalizedPoint { x: share(p.x, captured.x, captured.width), y: share(p.y, captured.y, captured.height) })
 }
 
+/// A place measured from the bottom left of the main display, as macOS gives it, turned around. At the very edge macOS names the
+/// first point outside; that is moved in, but only if no display is there.
+pub fn from_bottom_left(at: Point, main_height: f64, displays: &Displays) -> Point {
+    let here = Point::new(at.x, main_height - at.y);
+    let inside = [(0.0, 0.0), (0.0, -0.5), (-0.5, 0.0), (-0.5, -0.5)].map(|(x, y)| Point::new(here.x + x, here.y + y));
+    inside.into_iter().find(|p| displays.containing(*p).is_some()).unwrap_or(here)
+}
+
 /// Four thin lines along the edges. Small windows on purpose: a clear window over the whole display is mixed into every
 /// frame, which slows the model down.
 pub fn edge_strips(display: &Rect) -> [Rect; 4] {
@@ -83,6 +91,18 @@ mod tests {
         }
         assert_eq!(normalized(Point::new(300.0, 250.0), &seen), Some(NormalizedPoint { x: 500, y: 500 }));
         assert_eq!(normalized(Point::new(701.0, 250.0), &seen), None);
+    }
+
+    /// A laptop below the main display: its places must not end at the edge of the display above.
+    #[test]
+    fn mouse_is_found_on_every_display() {
+        let display = |id, bounds| Display { id, bounds, scale: 1.0, name: String::new(), is_main: id == 1 };
+        let both = Displays(vec![display(1, Rect::new(0.0, 0.0, 1920.0, 1080.0)), display(2, Rect::new(200.0, 1080.0, 1500.0, 900.0))]);
+        let at = |x, y| from_bottom_left(Point::new(x, y), 1080.0, &both);
+        assert_eq!([at(5.0, 1080.0), at(300.0, -400.0)], [Point::new(5.0, 0.0), Point::new(300.0, 1480.0)]);
+        assert_eq!(at(200.0, -900.0), Point::new(200.0, 1979.5), "the very bottom belongs to the display above it");
+        assert_eq!(at(5.0, 0.0), Point::new(5.0, 1079.5));
+        assert_eq!(both.containing(at(300.0, 0.0)).map(|d| d.id), Some(2), "the edge between two displays is no edge");
     }
 
     #[test]

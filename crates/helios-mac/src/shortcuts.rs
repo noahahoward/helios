@@ -7,7 +7,10 @@ use std::{
     collections::HashMap,
     ffi::c_void,
     ptr,
-    sync::{Arc, Mutex, MutexGuard, Once},
+    sync::{
+        Arc, Mutex, MutexGuard, Once,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
 };
 
 type Pressed = Arc<dyn Fn(bool) + Send + Sync>;
@@ -37,6 +40,10 @@ extern "C" fn fired(_call: Ref, event: Ref, _data: *mut c_void) -> i32 {
     0
 }
 
+static HANDLER: Once = Once::new();
+/// Whether macOS tells Helios about pressed shortcuts at all.
+static HEARS: AtomicBool = AtomicBool::new(false);
+
 /// Lives on the main thread: macOS ends an app that asks about the keyboard layout elsewhere.
 pub struct MacShortcuts {
     registered: HashMap<Shortcut, (u32, Ref)>,
@@ -45,11 +52,11 @@ pub struct MacShortcuts {
 
 impl MacShortcuts {
     pub fn new(main: MainThreadMarker) -> Self {
-        static HANDLER: Once = Once::new();
         HANDLER.call_once(|| {
             let kinds = [kEventHotKeyPressed, kEventHotKeyReleased].map(|kind| EventTypeSpec { class: kEventClassKeyboard, kind });
             // SAFETY: the handler is a plain function that lives as long as the program.
-            unsafe { InstallEventHandler(GetEventDispatcherTarget(), fired, kinds.len(), kinds.as_ptr(), ptr::null_mut(), ptr::null_mut()) };
+            let status = unsafe { InstallEventHandler(GetEventDispatcherTarget(), fired, kinds.len(), kinds.as_ptr(), ptr::null_mut(), ptr::null_mut()) };
+            HEARS.store(status == 0, SeqCst);
         });
         Self { registered: HashMap::new(), _main: main }
     }
@@ -63,6 +70,10 @@ fn carbon(modifiers: u8) -> u32 {
 impl Shortcuts for MacShortcuts {
     fn take(&mut self, which: Shortcut, keys: Keys, pressed: Pressed) -> Result<()> {
         self.give(which);
+        if !HEARS.load(SeqCst) {
+            // macOS would hand out the key, and pressing it would do nothing. A stop key like that is worse than none.
+            return Err(Problem::new(ErrorCode::Unsupported));
+        }
         let id = {
             let mut table = table();
             table.0 += 1;

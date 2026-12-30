@@ -22,9 +22,12 @@ pub enum DeskNews {
     Key(Keys),
     /// Another window has the keyboard now, or none of Helios'.
     KeyboardMoved,
+    /// Some app came to the front, maybe Helios.
+    AppChanged,
     /// The user came back to Helios, for example from the system's settings.
     CameToFront,
-    /// The app's icon was clicked although it runs already.
+    /// The app's icon was clicked although it runs already. Answer true if Helios has dealt with it; otherwise the system does
+    /// what is usual, such as bringing back a window that was put into the Dock.
     Reopened,
     DisplaysChanged,
     /// The system or the user wants Helios to quit. Answer true if it may.
@@ -41,6 +44,10 @@ pub trait Desk {
     fn work_area(&self, display: u32) -> Option<Rect>;
     fn reduces_motion(&self) -> bool;
 
+    /// The system makes a window only a moment after it was shown for the first time.
+    fn is_ready(&self, window: &dyn HasWindowHandle) -> bool;
+    /// Down to the usual windows again, so that a dialog can stand in front of it.
+    fn sink(&self, window: &dyn HasWindowHandle);
     /// Over other apps, on every desktop and next to full-screen apps.
     fn float(&self, window: &dyn HasWindowHandle);
     /// Gives this window the keyboard, whatever app has it now.

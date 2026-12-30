@@ -157,8 +157,17 @@ impl Desk for FakeDesk {
     fn reduces_motion(&self) -> bool {
         false
     }
-    fn float(&self, _: &dyn HasWindowHandle) {}
+    fn is_ready(&self, _: &dyn HasWindowHandle) -> bool {
+        true
+    }
+    fn sink(&self, _: &dyn HasWindowHandle) {
+        self.note("sink");
+    }
+    fn float(&self, _: &dyn HasWindowHandle) {
+        self.note("float");
+    }
     fn come_forward(&self, _: &dyn HasWindowHandle) {
+        self.note("come forward");
         self.keyboard.set(true);
     }
     fn has_keyboard(&self, _: &dyn HasWindowHandle) -> bool {
@@ -199,14 +208,14 @@ impl Desk for FakeDesk {
 }
 
 /// One app is in front and nothing else runs.
-pub struct FakeApps(pub App);
+pub struct FakeApps(pub Mutex<App>);
 
 impl Apps for FakeApps {
     fn front(&self) -> Option<App> {
-        Some(self.0.clone())
+        Some(self.0.lock().unwrap().clone())
     }
     fn running(&self) -> Vec<App> {
-        vec![self.0.clone()]
+        vec![self.0.lock().unwrap().clone()]
     }
     fn installed(&self) -> Vec<(AppId, String, PathBuf)> {
         vec![]

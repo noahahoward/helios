@@ -1713,7 +1713,6 @@ dependencies = [
  "helios-platform",
  "helios-screens",
  "helios-test",
- "raw-window-handle",
  "slint",
 ]
 

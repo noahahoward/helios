@@ -1,5 +1,5 @@
 import { ScrollView } from "std-widgets.slint";
-import { Theme, Icon, Label, Quiet, Push, IconPush, Toggle, Segments, Keycap, Rule, Group } from "theme.slint";
+import { Theme, Icon, Label, Quiet, Push, IconPush, Toggle, Segments, Keycap, Rule, Group, FocusRing } from "theme.slint";
 import { Sun, Glow } from "sun.slint";
 
 export enum Sign { cursor, window }
@@ -82,8 +82,17 @@ export component PermissionsView inherits Rectangle {
 export component TasksView inherits Rectangle {
     in property <[string]> requests;
     in property <string> shortcut;
+    in property <bool> has-model;
     callback new-task;
-    if root.requests.length == 0: VerticalLayout {
+    if root.requests.length == 0 && !root.has-model: VerticalLayout {
+        alignment: center;
+        HorizontalLayout { alignment: center; Sun { size: 72px; glow: Glow.rising; } }
+        Rectangle { height: 18px; }
+        Label { text: "Helios cannot do tasks yet"; font-size: 20px; font-weight: 600; horizontal-alignment: center; }
+        Rectangle { height: 10px; }
+        Quiet { text: "This version has no AI model. Models come with a later one."; font-size: 14px; horizontal-alignment: center; }
+    }
+    if root.requests.length == 0 && root.has-model: VerticalLayout {
         alignment: center;
         HorizontalLayout { alignment: center; Sun { size: 72px; glow: Glow.rest; } }
         Rectangle { height: 18px; }
@@ -138,9 +147,10 @@ component Place inherits Rectangle {
     HorizontalLayout {
         padding-left: 11px;
         spacing: 10px;
-        VerticalLayout { alignment: center; Icon { source: root.icon; size: 17px; colorize: root.chosen || focus.has-focus ? Theme.text : Theme.quiet; } }
+        VerticalLayout { alignment: center; Icon { source: root.icon; size: 17px; colorize: root.chosen ? Theme.text : Theme.quiet; } }
         Label { text: root.name; color: root.chosen ? Theme.text : Theme.quiet; font-weight: root.chosen ? 600 : 500; vertical-alignment: center; wrap: no-wrap; }
     }
+    FocusRing { on: focus.has-focus; }
 }
 
 export component MainView inherits Rectangle {
@@ -151,6 +161,7 @@ export component MainView inherits Rectangle {
     in property <[AppRow]> apps;
     in property <bool> has-app-list;
     in property <string> note;
+    in property <bool> has-model;
     callback new-task;
     callback settings;
     callback act(int);
@@ -172,7 +183,7 @@ export component MainView inherits Rectangle {
         Rectangle { width: 1px; background: Theme.line; }
         Rectangle {
             horizontal-stretch: 1;
-            if root.page == 0: TasksView { requests: root.requests; shortcut: root.shortcut; new-task => { root.new-task(); } }
+            if root.page == 0: TasksView { requests: root.requests; shortcut: root.shortcut; has-model: root.has-model; new-task => { root.new-task(); } }
             if root.page == 1: PermissionsView { rows: root.rows; apps: root.apps; has-app-list: root.has-app-list; note: root.note; act(i) => { root.act(i); } help(i) => { root.help(i); } allow(i) => { root.allow(i); } add-app => { root.add-app(); } }
         }
     }
@@ -221,7 +232,7 @@ export component SettingsView inherits Rectangle {
             VerticalLayout {
                 for key[i] in root.keys: VerticalLayout {
                     if i > 0: Rule { }
-                    Setting { name: key.name; detail: key.problem; warns: true; Push { text: key.listening ? "Press the keys…" : key.keys; accessible-label: key.name + ": " + key.keys; clicked => { root.record(i); } } }
+                    Setting { name: key.name; detail: key.problem; warns: true; Push { text: key.listening ? "Press the keys…" : key.keys; accessible-label: key.name + ": " + (key.listening ? "press the new keys now" : key.keys); clicked => { root.record(i); } } }
                 }
                 Rule { }
                 Setting { name: "Bottom left corner"; detail: "Throw the mouse into it to open Helios."; Toggle { name: "Bottom left corner opens Helios"; on: root.corner; toggled(on) => { root.set-corner(on); } } }
@@ -306,7 +317,7 @@ export component WelcomeView inherits Rectangle {
         Rectangle { height: 16px; }
         HorizontalLayout { alignment: start; Segments { name: "Which apps"; choices: ["All apps", "Only apps I choose"]; chosen: root.full-access ? 0 : 1; choose(i) => { root.choose(i == 0); } } }
         Rectangle { height: 10px; }
-        Quiet { text: root.full-access ? "Helios can help everywhere. It still asks before it sends, buys, deletes or installs anything." : "Helios works only in the apps you allow. You can add more at any time."; }
+        Quiet { text: root.full-access ? "Helios can help everywhere. It still asks before it sends, buys, deletes or installs anything." : "macOS keeps the list. Helios gets into the apps you allow there and into no others."; }
         Rectangle { height: 18px; }
         Group { vertical-stretch: 0; VerticalLayout { PermissionLine { entry: root.control; act => { root.act(0); } help => { root.help(0); } } Rule { } PermissionLine { entry: root.screen; act => { root.act(1); } help => { root.help(1); } } } }
         Rectangle { height: 10px; }

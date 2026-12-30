@@ -45,6 +45,8 @@ package_tests() {
   swift test --package-path Packages/HeliosKit > "$log" 2>&1 || { sed $'s/\x1b\\[[0-9;]*m//g' "$log" | grep -E 'error:|✘|recorded an issue|warning:' | head -40; return 1; }
   sed $'s/\x1b\\[[0-9;]*m//g' "$log" | awk '/Test run with/ { for (i = 1; i < NF; i++) if ($i == "with") n += $(i + 1) } END { print n " tests passed" }'
 }
+# Builds, signs and checks the app in Rust: no home folder in it, and no way online.
+rust_app() { HELIOS_OUT="$out/rust" HELIOS_JOBS=4 ./build-mac.sh debug; }
 offline_app() { HELIOS_OUT="$out/app" ./build-app.sh release && scripts/check-offline.sh "$out/app/Helios.app"; }
 
 rust_tests() { cargo test -q --workspace --locked 2>&1 | tee "$out/rust.log" | grep -E "FAILED|panicked|^error" -A 8; grep -qE "FAILED|^error" "$out/rust.log" && return 1; awk '/^test result: ok/ { n += $4 } END { print n " tests passed"; exit n == 0 }' "$out/rust.log"; }
@@ -58,11 +60,13 @@ part "nothing personal" scripts/check-private.sh
 for script in check-private heavy check-offline; do part "$script test" bash "scripts/tests/$script-test.sh"; done
 finish
 if [ "$level" = --quick ]; then
+  part "rust app, offline" rust_app
   part "release build, offline" offline_app
 else
   part "signing test" bash scripts/tests/signing-test.sh
   part "app test" bash scripts/tests/app-test.sh
   finish
+  part "rust app, offline" rust_app
   part "release build, offline" offline_app
 fi
 finish

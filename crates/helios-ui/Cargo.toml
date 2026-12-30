@@ -10,7 +10,6 @@ helios-agent = { path = "../helios-agent" }
 helios-core = { path = "../helios-core" }
 helios-platform = { path = "../helios-platform" }
 helios-screens = { path = "../helios-screens" }
-raw-window-handle = "0.6"
 slint = { version = "1.19", default-features = false, features = ["accessibility", "backend-winit", "compat-1-2", "raw-window-handle-06", "renderer-femtovg", "renderer-software", "std", "system-tray"] }
 
 [dev-dependencies]

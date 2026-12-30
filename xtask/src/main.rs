@@ -35,7 +35,22 @@ const GENERATED: &str = "helios-screens";
 /// Crates that open network connections.
 const NETWORK: &[&str] =
     &["attohttpc", "curl", "h2", "hyper", "isahc", "minreq", "native-tls", "openssl", "quinn", "reqwest", "rustls", "surf", "tokio", "tungstenite", "ureq"];
-const NETWORK_WORDS: &[&str] = &["TcpStream", "TcpListener", "UdpSocket", "NSURLSession", "NWConnection", "WinHttp", "WinInet", "WSASocket"];
+const NETWORK_WORDS: &[&str] = &[
+    "TcpStream",
+    "TcpListener",
+    "UdpSocket",
+    "to_socket_addrs",
+    "ToSocketAddrs",
+    "NSURLSession",
+    "NSURLConnection",
+    "dataWithContentsOfURL",
+    "NWConnection",
+    "WinHttp",
+    "WinInet",
+    "WSASocket",
+];
+/// Another program could go online in Helios' place. Only the system crates start programs, and those lock them in.
+const MAY_START_PROGRAMS: &[&str] = &["helios-mac", "helios-windows", "xtask"];
 const LICENCES: &[&str] = &[
     "0BSD",
     "Apache-2.0",
@@ -96,6 +111,9 @@ fn check(root: &Path) -> Vec<String> {
     }
     let packages = read(&Json::parse(&output.stdout).expect("cargo writes JSON"));
     let mut problems = rules(&packages);
+    if !forbids_unsafe(&fs::read_to_string(root.join("Cargo.toml")).unwrap_or_default()) {
+        problems.push("the workspace does not forbid unsafe code".into());
+    }
     for package in packages.values().filter(|p| p.ours) {
         problems.extend(sources(&package.name, &package.folder));
     }
@@ -192,34 +210,55 @@ fn licence_is_fine(licence: &str) -> bool {
     !plain.is_empty() && plain.split(" AND ").all(|part| part.split(" OR ").any(|one| LICENCES.contains(&one.trim())))
 }
 
+/// Everything written for a crate: also its build step, its tests and further programs.
+fn files(folder: &Path) -> Vec<PathBuf> {
+    let (mut found, mut folders) = (vec![], vec![folder.to_path_buf()]);
+    while let Some(folder) = folders.pop() {
+        for path in fs::read_dir(&folder).into_iter().flatten().flatten().map(|entry| entry.path()) {
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|kind| kind == "rs") {
+                found.push(path);
+            }
+        }
+    }
+    found
+}
+
 fn sources(name: &str, folder: &Path) -> Vec<String> {
     let mut problems = vec![];
-    let main = ["src/lib.rs", "src/main.rs"].iter().find_map(|file| fs::read_to_string(folder.join(file)).ok()).unwrap_or_default();
     if name == GENERATED {
+        let main = fs::read_to_string(folder.join("src/lib.rs")).unwrap_or_default();
         let code: Vec<_> = main.lines().filter(|line| !line.starts_with("//")).collect();
         let files = fs::read_dir(folder.join("src")).into_iter().flatten().count();
         if code != ["#![allow(clippy::all)]", "slint::include_modules!();"] || files != 1 {
             problems.push(format!("{name} holds code written by hand"));
         }
-    } else if !MAY_USE_UNSAFE.contains(&name) && !main.contains("#![forbid(unsafe_code)]") {
-        problems.push(format!("{name} does not forbid unsafe code"));
+    } else if !MAY_USE_UNSAFE.contains(&name) {
+        // The lints of the workspace forbid it in every file cargo builds, and nothing in a file can allow it again.
+        let settings = fs::read_to_string(folder.join("Cargo.toml")).unwrap_or_default();
+        if !settings.lines().collect::<Vec<_>>().windows(2).any(|lines| lines == ["[lints]", "workspace = true"]) {
+            problems.push(format!("{name} does not take over the lints that forbid unsafe code"));
+        }
     }
-    if name == "xtask" || MAY_GO_ONLINE.contains(&name) {
-        return problems;
-    }
-    let mut folders = vec![folder.join("src")];
-    while let Some(folder) = folders.pop() {
-        for file in fs::read_dir(&folder).into_iter().flatten().flatten().map(|entry| entry.path()) {
-            if file.is_dir() {
-                folders.push(file);
-            } else if let Ok(text) = fs::read_to_string(&file) {
-                for word in NETWORK_WORDS.iter().filter(|word| text.contains(**word)) {
-                    problems.push(format!("{} uses {word}", file.display()));
-                }
+    for file in files(folder) {
+        let text = fs::read_to_string(&file).unwrap_or_default();
+        if name != "xtask" && !MAY_GO_ONLINE.contains(&name) {
+            for word in NETWORK_WORDS.iter().filter(|word| text.contains(**word)) {
+                problems.push(format!("{} uses {word}", file.display()));
             }
+        }
+        if !MAY_START_PROGRAMS.contains(&name) && (text.contains("process::Command") || text.contains("Command::new(")) {
+            problems.push(format!("{} starts other programs", file.display()));
         }
     }
     problems
+}
+
+/// The lint itself, once for all.
+fn forbids_unsafe(workspace: &str) -> bool {
+    let lints = workspace.split("[workspace.lints.rust]").nth(1).unwrap_or_default().split("\n[").next().unwrap_or_default();
+    lints.lines().any(|line| line == "unsafe_code = \"forbid\"")
 }
 
 #[cfg(test)]
@@ -294,6 +333,33 @@ mod tests {
         assert_eq!(clean, Vec::<String>::new());
         assert!(added.len() == 1 && added[0].contains("written by hand"), "{added:?}");
         assert!(second_file.len() == 1 && second_file[0].contains("written by hand"), "{second_file:?}");
+    }
+
+    /// What one could do without thinking about the rules.
+    #[test]
+    fn nothing_slips_by() {
+        let folder = std::env::temp_dir().join(format!("helios-xtask-rules-{}", std::process::id()));
+        fs::create_dir_all(folder.join("src/bin")).unwrap();
+        let found = |settings: &str, file: &str, text: &str| {
+            fs::write(folder.join("Cargo.toml"), settings).unwrap();
+            fs::write(folder.join(file), text).unwrap();
+            let problems = sources("helios-agent", &folder);
+            fs::remove_file(folder.join(file)).unwrap();
+            problems.len()
+        };
+        let good = "[lints]\nworkspace = true\n";
+        let counts = [
+            found(good, "src/lib.rs", "fn fine() {}"),
+            found("# [lints]\n# workspace = true\n", "src/lib.rs", "// #![forbid(unsafe_code)]"),
+            found(good, "src/bin/b.rs", "x.to_socket_addrs()"),
+            found(good, "build.rs", "std::process::Command::new(\"curl\")"),
+        ];
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(counts, [0, 1, 1, 1]);
+        assert!(forbids_unsafe("[workspace.lints.rust]\nunsafe_code = \"forbid\"\n[x]"));
+        assert!(
+            !forbids_unsafe("[workspace.lints.rust]\n# unsafe_code = \"forbid\"\n") && !forbids_unsafe("[workspace.lints.rust]\n[x]\nunsafe_code = \"forbid\"")
+        );
     }
 
     #[test]

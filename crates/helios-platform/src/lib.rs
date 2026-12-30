@@ -4,7 +4,7 @@ pub mod desk;
 pub mod displays;
 
 pub use desk::{Choice, Desk, DeskNews};
-pub use displays::{Display, Displays, edge_strips};
+pub use displays::{Display, Displays, edge_strips, from_bottom_left};
 pub use helios_core::{Point, Problem, Rect, Result, session::Away, settings::Keys};
 use std::{
     path::{Path, PathBuf},

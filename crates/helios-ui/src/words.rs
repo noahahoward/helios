@@ -47,7 +47,8 @@ fn state(what: Permission, allowed: Allowed, apps: &[&str]) -> String {
 /// The two permissions this version uses. The others join them together with voice.
 pub const PERMISSIONS: [Permission; 2] = [Permission::Control, Permission::Screen];
 
-pub fn permission(what: Permission, access: &Access) -> PermissionRow {
+/// `all_wanted` is what the user said on the first page. Only with that is it clear whether single apps are enough.
+pub fn permission(what: Permission, access: &Access, all_wanted: bool) -> PermissionRow {
     let (name, why, sign, allowed) = match what {
         Permission::Screen => (
             "See windows",
@@ -58,7 +59,12 @@ pub fn permission(what: Permission, access: &Access) -> PermissionRow {
         _ => ("Use apps", "Lets Helios press buttons and type in your apps.", Sign::Cursor, access.control),
     };
     let names: Vec<_> = access.apps().iter().filter(|app| app.is_allowed).map(|app| app.name.as_str()).collect();
-    let good = matches!(allowed, Allowed::All | Allowed::NotNeeded);
+    let good = match allowed {
+        Allowed::NotNeeded => true,
+        Allowed::All => what != Permission::Control || all_wanted,
+        Allowed::Some => !all_wanted,
+        Allowed::No => false,
+    };
     let first = what != Permission::Control && !access.was_asked(what);
     PermissionRow {
         name: name.into(),
@@ -114,7 +120,7 @@ mod tests {
         let system = FakePermissions::default();
         let mut access = Access::new(Arc::new(system.clone()), None);
         let seen = |access: &Access, what| {
-            let row = permission(what, access);
+            let row = permission(what, access, true);
             (row.state.to_string(), row.button.to_string(), row.help)
         };
         assert_eq!(seen(&access, Permission::Control), ("Not allowed".into(), "Open Settings".into(), false));
@@ -126,7 +132,7 @@ mod tests {
             access.remember(AppId(name.into()), name.into());
         }
         access.refresh();
-        assert_eq!(permission(Permission::Control, &access).state, "Allowed for some apps (Finder, Safari, Mail, …)");
+        assert_eq!(permission(Permission::Control, &access, true).state, "Allowed for some apps (Finder, Safari, Mail, …)");
         system.set(|s| {
             s.all = true;
             s.screen = true

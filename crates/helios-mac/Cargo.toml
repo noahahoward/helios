@@ -17,8 +17,11 @@ objc2-foundation = "0.3"
 objc2-quartz-core = "0.3"
 raw-window-handle = "0.6"
 
-[lints]
-workspace = true
+# Not the lints of the workspace, because they forbid unsafe code (see xtask).
+[lints.rust]
+unused_must_use = "deny"
+[lints.clippy]
+all = "warn"
 
 [[test]]
 name = "main_thread"

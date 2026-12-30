@@ -157,6 +157,9 @@ impl Model {
     pub fn requests(&self) -> &[String] {
         &self.requests
     }
+    pub fn has_model(&self) -> bool {
+        self.runner.is_some()
+    }
     pub fn is_running(&self) -> bool {
         self.running.is_some()
     }
@@ -273,9 +276,8 @@ impl Model {
         } else if self.was_stopped() {
             self.stopped(Phase::Stopped);
         } else {
-            if !self.reported.is_over() {
-                self.report(Phase::Unconfirmed);
-            }
+            let last = if self.reported.is_over() { self.reported.clone() } else { Phase::Unconfirmed };
+            self.show(last);
             if let Some(next) = self.waiting.pop_front() {
                 self.start(next, Some(self.activity.phase.clone()));
             }
@@ -291,7 +293,26 @@ impl Model {
 
     /// Also ends the pause after the user took the mouse, and after unlocking the screen.
     pub fn resume(&mut self) {
-        self.arbiter.release(Hold::Locked);
+        self.let_go(Hold::Locked);
+    }
+
+    /// First the stop key, then the task: whoever waits for the end of the pause acts in the same moment.
+    fn let_go(&mut self, hold: Hold) {
+        if self.is_running() && self.stopping.is_none() && !self.was_stopped() {
+            if let Some(Err(problem)) = self.keys.as_mut().map(ShortcutKeys::arm_stop) {
+                self.emergency.trigger(StopReason::Button);
+                self.stopped(Phase::Failed(problem));
+                return;
+            }
+            self.arbiter.release(hold);
+            if self.is_held()
+                && let Some(keys) = &mut self.keys
+            {
+                keys.disarm_stop(); // still paused, so the user needs the key
+            }
+        } else {
+            self.arbiter.release(hold);
+        }
         self.holds_changed();
     }
 
@@ -352,9 +373,9 @@ impl Model {
         }
     }
 
-    /// Takes the last message away.
+    /// Takes the last message away, unless something is still going on.
     pub fn clear(&mut self) {
-        if self.activity.phase.is_over() {
+        if self.activity.phase.is_over() && self.stopping.is_none() && !self.is_running() {
             self.show(Phase::Idle);
         }
     }
@@ -383,7 +404,7 @@ impl Model {
 
     pub fn bar_opened(&mut self) {
         self.ignores_input = true;
-        if self.is_running() {
+        if self.is_running() && self.talk.is_none() {
             self.talk = Some(self.arbiter.current());
             self.arbiter.hold(Hold::Button);
             self.holds_changed();
@@ -396,10 +417,9 @@ impl Model {
         let Some(before) = self.talk.take() else { return };
         if sent {
             self.resume();
+        } else if before.is_none() {
+            self.let_go(Hold::Button);
         } else {
-            if before.is_none() {
-                self.arbiter.release(Hold::Button);
-            }
             self.holds_changed();
         }
     }
@@ -430,7 +450,10 @@ impl Model {
         // After a stop only `stopped` says how it went on.
         if self.stopping.is_none() && self.arbiter.current() != Some(Hold::Stopped) {
             self.reported = phase.clone();
-            self.show(if self.is_held() && !phase.is_over() { Phase::Paused } else { phase });
+            // How it ended is shown when it really has. Until then it can be stopped.
+            if !phase.is_over() {
+                self.show(if self.is_held() { Phase::Paused } else { phase });
+            }
         }
     }
 
@@ -800,6 +823,81 @@ mod tests {
         b.until_phase(taken());
         b.settle();
         assert_eq!(*b.phase(), taken(), "and the reason stays on the screen");
+    }
+
+    /// Whoever waits for the end of the pause acts in the same moment. So the key has to be there before.
+    #[test]
+    fn nothing_is_let_go_without_a_stop_key() {
+        for by_closing_the_bar in [false, true] {
+            let mut b = Bench::working();
+            if by_closing_the_bar {
+                b.model.bar_opened()
+            } else {
+                b.model.pause()
+            }
+            b.system.taken.borrow_mut().insert(stop_key());
+            let was_free = Arc::new(Mutex::new(false));
+            let seen = was_free.clone();
+            b.model.arbiter.on_change(move |hold| *seen.lock().unwrap() |= hold.is_none());
+            if by_closing_the_bar {
+                b.model.bar_closed(false)
+            } else {
+                b.model.resume()
+            }
+            assert!(!*was_free.lock().unwrap() && b.hold() == Some(Hold::Stopped), "not even for a moment");
+            b.script.finish(None);
+            b.until_phase(taken());
+        }
+    }
+
+    /// Continue while the screen is locked changes nothing, so the key stays with the user.
+    #[test]
+    fn a_locked_screen_keeps_the_pause() {
+        let mut b = Bench::working();
+        b.model.arbiter.session(true);
+        b.until_phase(Phase::Paused);
+        b.model.resume();
+        assert!(!b.armed() && *b.phase() == Phase::Paused);
+        b.script.finish(None);
+    }
+
+    /// A task that says it is done may still be busy. Until it has really ended it can be stopped.
+    #[test]
+    fn done_is_shown_when_the_task_has_really_ended() {
+        let mut b = Bench::working();
+        b.script.say(done("441"));
+        b.settle();
+        assert!(b.armed() && b.model.activity.phase.is_running());
+        b.script.finish(None);
+        b.until_phase(done("441"));
+        assert!(!b.armed());
+    }
+
+    /// Something may still be going on, so the warning stays until it is over.
+    #[test]
+    fn an_incomplete_stop_stays_on_the_screen() {
+        let mut b = Bench::with_limit(Duration::from_millis(30));
+        b.begin();
+        b.model.stop();
+        let warning = Phase::Failed(Problem::new(ErrorCode::StopIncomplete));
+        b.until_phase(warning.clone());
+        b.model.clear();
+        assert_eq!(*b.phase(), warning);
+        b.script.finish(None);
+        b.until_phase(Phase::Stopped);
+        b.model.clear();
+        assert_eq!(*b.phase(), Phase::Idle);
+    }
+
+    /// The bar may be open when a question comes up. Closing the question must lead back to where the task was before both.
+    #[test]
+    fn a_question_over_the_bar_is_one_pause() {
+        let mut b = Bench::working();
+        b.model.bar_opened();
+        assert!(b.model.asks_before_quitting());
+        b.model.bar_closed(false);
+        assert!(b.hold().is_none() && b.armed());
+        b.script.finish(None);
     }
 
     /// Somebody changes the stop key in the settings while a task runs, and in the end Helios has none.

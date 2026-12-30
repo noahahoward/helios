@@ -139,6 +139,19 @@ pub fn run(folder: &Path) -> Result<(), Box<dyn Error>> {
         (100, Box::new(|t| t.picture("7-answer"))),
         (100, Box::new(|t| t.note("the cursor went away by itself", t.app.cursor().is_none()))),
         (50, Box::new(|t| t.note("the stop key is free again", !t.app.holds_stop_key()))),
+        // The main window stands open in the background, as it does most of the day.
+        (100, Box::new(|t| t.app.show_main(Some(0)))),
+        (500, Box::new(|t| t.before.iter().for_each(|app| t.desk.step_back(app)))),
+        (500, Box::new(|t| t.app.toggle_bar())),
+        (400, Box::new(|t| t.note("the bar has the keyboard, with a window behind it", t.app.bar_has_keyboard()))),
+        (50, Box::new(|t| t.app.toggle_bar())),
+        (
+            400,
+            Box::new(|t| {
+                let name = t.before.as_ref().map(|app| app.name.clone()).unwrap_or_default();
+                t.note("the keyboard goes back although Helios has a window open", t.front() == name);
+            }),
+        ),
     ];
     next(tour.clone(), steps.into());
     slint::run_event_loop_until_quit()?;

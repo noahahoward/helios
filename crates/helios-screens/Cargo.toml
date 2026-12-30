@@ -11,5 +11,8 @@ slint = { version = "1.19", default-features = false, features = ["accessibility
 [build-dependencies]
 slint-build = "1.19"
 
-[lints]
-workspace = true
+# Not the lints of the workspace, because they forbid unsafe code (see xtask).
+[lints.rust]
+unused_must_use = "deny"
+[lints.clippy]
+all = "warn"

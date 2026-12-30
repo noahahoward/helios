@@ -2,7 +2,7 @@
 use crate::{MacApps, displays, ffi::SMAppServiceStatusEnabled, text};
 use block2::RcBlock;
 use helios_core::{ErrorCode, Problem, Result, tunables::EVENT_TAG};
-use helios_platform::{App, AppId, Apps, Choice, Desk, DeskNews, Displays, Keys, Point, Rect};
+use helios_platform::{App, AppId, Apps, Choice, Desk, DeskNews, Displays, Keys, Point, Rect, from_bottom_left};
 use objc2::{
     MainThreadMarker, class,
     ffi::class_addMethod,
@@ -13,8 +13,8 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy, NSEvent, NSEventMask,
-    NSEventModifierFlags, NSEventType, NSModalResponseOK, NSOpenPanel, NSPasteboard, NSPasteboardTypeString, NSRunningApplication, NSScreen,
-    NSStatusWindowLevel, NSView, NSWindow, NSWindowCollectionBehavior, NSWorkspace,
+    NSEventModifierFlags, NSEventType, NSModalResponseOK, NSNormalWindowLevel, NSOpenPanel, NSPasteboard, NSPasteboardTypeString, NSRunningApplication,
+    NSScreen, NSStatusWindowLevel, NSView, NSWindow, NSWindowCollectionBehavior, NSWorkspace,
 };
 use objc2_core_graphics::{CGEvent, CGEventField};
 use objc2_foundation::{NSBundle, NSError, NSNotification, NSNotificationCenter, NSNumber, NSURL};
@@ -41,11 +41,13 @@ pub struct MacDesk {
     mouse: RefCell<Vec<Retained<AnyObject>>>,
     watching: RefCell<Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>>,
     events: RefCell<Option<Retained<AnyObject>>>,
+    /// Belongs to the center of the workspace, not to the usual one.
+    apps: RefCell<Option<Retained<ProtocolObject<dyn NSObjectProtocol>>>>,
 }
 
 impl MacDesk {
     pub fn new(main: MainThreadMarker) -> Self {
-        Self { main, mouse: RefCell::default(), watching: RefCell::default(), events: RefCell::default() }
+        Self { main, mouse: RefCell::default(), watching: RefCell::default(), events: RefCell::default(), apps: RefCell::default() }
     }
 
     fn app(&self) -> Retained<NSApplication> {
@@ -99,8 +101,7 @@ fn mouse_moved(main: MainThreadMarker, event: &NSEvent) {
 
 fn mouse(main: MainThreadMarker) -> Point {
     let at = NSEvent::mouseLocation();
-    // At the very bottom macOS says 0, which is the first point below the display when measured from the top.
-    Point::new(at.x, (main_height(main) - at.y).min(main_height(main) - 0.5).max(-1e6))
+    from_bottom_left(Point::new(at.x, at.y), main_height(main), &displays(main))
 }
 
 fn main_height(main: MainThreadMarker) -> f64 {
@@ -150,6 +151,12 @@ impl Desk for MacDesk {
             let token = unsafe { center.addObserverForName_object_queue_usingBlock(Some(&text(name)), None, None, &block) };
             self.watching.borrow_mut().push(token);
         }
+        let workspace = NSWorkspace::sharedWorkspace().notificationCenter();
+        let block = RcBlock::new(|_: NonNull<NSNotification>| _ = tell(DeskNews::AppChanged));
+        // SAFETY: as above. The workspace sends its news on the main thread.
+        let token =
+            unsafe { workspace.addObserverForName_object_queue_usingBlock(Some(&text("NSWorkspaceDidActivateApplicationNotification")), None, None, &block) };
+        *self.apps.borrow_mut() = Some(token);
         let mask = NSEventMask::KeyDown | NSEventMask::LeftMouseDown | NSEventMask::LeftMouseUp | NSEventMask::RightMouseDown;
         let block = RcBlock::new(|event: NonNull<NSEvent>| {
             // SAFETY: macOS hands over a living event and takes back the same one, or nothing.
@@ -207,6 +214,16 @@ impl Desk for MacDesk {
 
     fn reduces_motion(&self) -> bool {
         NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+    }
+
+    fn is_ready(&self, handle: &dyn HasWindowHandle) -> bool {
+        window(handle).is_some()
+    }
+
+    fn sink(&self, handle: &dyn HasWindowHandle) {
+        if let Some(window) = window(handle) {
+            window.setLevel(NSNormalWindowLevel);
+        }
     }
 
     fn float(&self, handle: &dyn HasWindowHandle) {
@@ -327,6 +344,10 @@ impl Drop for MacDesk {
         for token in self.watching.borrow_mut().drain(..) {
             // SAFETY: the token came from this center.
             unsafe { NSNotificationCenter::defaultCenter().removeObserver(token.as_ref()) };
+        }
+        if let Some(token) = self.apps.borrow_mut().take() {
+            // SAFETY: the token came from the center of the workspace.
+            unsafe { NSWorkspace::sharedWorkspace().notificationCenter().removeObserver(token.as_ref()) };
         }
         if let Some(monitor) = self.events.borrow_mut().take() {
             // SAFETY: made in `listen` and removed only once.

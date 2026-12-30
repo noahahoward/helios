@@ -45,11 +45,12 @@ export component StatusView inherits Rectangle {
         HorizontalLayout {
             spacing: 13px;
             VerticalLayout { alignment: center; Sun { glow: root.now.glow; } }
-            Label { text: root.long ? "Done" : root.now.words; font-weight: root.long ? 600 : 400; horizontal-stretch: 1; vertical-alignment: center; accessible-role: text; accessible-label: root.now.words; }
+            Label { text: root.long ? "Done" : root.now.words; font-weight: root.long ? 600 : 400; horizontal-stretch: 1; vertical-alignment: center; accessible-role: text; accessible-label: root.now.words; accessible-live-region: polite; }
             HorizontalLayout {
                 spacing: 4px;
                 horizontal-stretch: 0;
                 alignment: end;
+                if root.recent.length > 0 && !root.long: VerticalLayout { alignment: center; IconPush { name: root.open ? "Hide the last steps" : "Show the last steps"; icon: @image-url("icons/more.svg"); clicked => { root.open = !root.open; } } }
                 if root.long: VerticalLayout { alignment: center; IconPush { name: "Copy"; icon: @image-url("icons/copy.svg"); clicked => { root.copy(root.now.words); } } }
                 if root.running && root.paused: VerticalLayout { alignment: center; padding-right: 4px; Push { text: "Continue"; main: true; clicked => { root.resume(); } } }
                 if root.running && !root.paused: VerticalLayout { alignment: center; IconPush { name: "Pause"; icon: @image-url("icons/pause.svg"); enabled: !root.stopping; clicked => { root.pause(); } } }

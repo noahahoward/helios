@@ -138,14 +138,18 @@ fn every_screen() {
             draw(name, dark, height, 460, &status);
         }
 
-        for (name, page, requests) in
-            [("tasks-empty", 0, vec![]), ("tasks", 0, vec!["Make a folder called Receipts".into(), "What is 18% of 2,450?".into()]), ("permissions", 1, vec![])]
-        {
+        for (name, page, requests) in [
+            ("tasks-empty", 0, vec![]),
+            ("tasks-no-model", 0, vec![]),
+            ("tasks", 0, vec!["Make a folder called Receipts".into(), "What is 18% of 2,450?".into()]),
+            ("permissions", 1, vec![]),
+        ] {
             let main = MainWindow::new().unwrap();
             main.global::<Palette>().set_color_scheme(scheme);
             main.global::<Theme>().set_still(true);
             main.set_page(page);
             main.set_requests(list(requests));
+            main.set_has_model(name != "tasks-no-model");
             main.set_shortcut("⌃ Space".into());
             main.set_rows(list(vec![PermissionRow { state: "Allowed for some apps (Finder, Safari)".into(), help: true, ..control.clone() }, screen.clone()]));
             main.set_has_app_list(true);

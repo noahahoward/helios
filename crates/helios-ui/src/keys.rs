@@ -46,12 +46,14 @@ pub struct ShortcutKeys {
     problems: BTreeMap<u8, Problem>,
     /// What the system has really given us right now.
     registered: BTreeSet<u8>,
+    /// The last change holds only until Helios quits, because the file could not be written.
+    pub is_unsaved: bool,
 }
 
 impl ShortcutKeys {
     pub fn new(system: Box<dyn Shortcuts>, settings: Settings, pressed: impl Fn(Shortcut) + Send + Sync + 'static) -> Self {
         let keys = Shortcut::ALL.iter().map(|which| (*which as u8, settings.get(setting(*which)))).collect();
-        Self { system, settings, pressed: Arc::new(pressed), keys, problems: BTreeMap::new(), registered: BTreeSet::new() }
+        Self { system, settings, pressed: Arc::new(pressed), keys, problems: BTreeMap::new(), registered: BTreeSet::new(), is_unsaved: false }
     }
 
     pub fn keys(&self, which: Shortcut) -> Keys {
@@ -100,8 +102,30 @@ impl ShortcutKeys {
         }
         self.problems.remove(&(which as u8));
         self.keys.insert(which as u8, new);
-        let _ = self.settings.set(setting(which), &new);
+        self.is_unsaved = self.settings.set(setting(which), &new).is_err();
         Ok(())
+    }
+
+    /// While a new shortcut is recorded, the present ones do nothing, so that they can be pressed as well.
+    pub fn rest(&mut self) {
+        self.give(Shortcut::Summon);
+        self.give(Shortcut::Pause);
+    }
+
+    pub fn wake(&mut self) {
+        for which in [Shortcut::Summon, Shortcut::Pause] {
+            if !self.is_registered(which) {
+                match self.take(which, self.keys(which)) {
+                    Ok(()) => self.problems.remove(&(which as u8)),
+                    Err(problem) => self.problems.insert(which as u8, problem),
+                };
+            }
+        }
+    }
+
+    /// Whether Helios itself uses these keys for something else.
+    pub fn is_own(&self, which: Shortcut, keys: Keys) -> bool {
+        Shortcut::ALL.iter().any(|other| *other != which && self.keys(*other) == keys)
     }
 
     /// From now on the stop key belongs to Helios, in whatever app it is pressed. If this is Ok, it really does.
@@ -131,7 +155,7 @@ impl ShortcutKeys {
     }
 
     fn take(&mut self, which: Shortcut, keys: Keys) -> Result<()> {
-        if Shortcut::ALL.iter().any(|other| *other != which && self.keys(*other) == keys) {
+        if self.is_own(which, keys) {
             return Err(Problem::about(ErrorCode::ShortcutTaken, self.system.label(keys)));
         }
         let pressed = self.pressed.clone();

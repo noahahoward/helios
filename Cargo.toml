@@ -10,9 +10,9 @@ publish = false
 
 [workspace.lints.rust]
 unused_must_use = "deny"
+unsafe_code = "forbid"
 [workspace.lints.clippy]
 all = "warn"
 
 [profile.release]
 lto = "thin"
-strip = "debuginfo"

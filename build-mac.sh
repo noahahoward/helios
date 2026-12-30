@@ -25,6 +25,8 @@ system=$(awk -F' = ' '/^MACOSX_DEPLOYMENT_TARGET/ { print $2 }' Config/Shared.xc
 version=$(awk -F' = ' '/^MARKETING_VERSION/ { print $2 }' Config/Version.xcconfig)
 commit=$(git rev-parse --short HEAD)
 [ -z "$(git status --porcelain)" ] || commit="$commit-changed"
+# Rust writes the place of every source file into the program. Without this the builder's name would be in every download.
+export RUSTFLAGS="--remap-path-prefix=$HOME/.cargo/registry/src=crates --remap-path-prefix=$PWD=helios --remap-path-prefix=$HOME=home"
 MACOSX_DEPLOYMENT_TARGET=$system cargo build --quiet --locked --jobs "${HELIOS_JOBS:-6}" -p helios ${flags[@]+"${flags[@]}"}
 scripts/third-party.sh > /dev/null
 
@@ -32,6 +34,7 @@ scripts/third-party.sh > /dev/null
 staged=target/staged/Helios.app
 rm -rf target/staged; mkdir -p "$staged/Contents/MacOS" "$staged/Contents/Resources"
 cp "target/$kind/helios" "$staged/Contents/MacOS/Helios"
+strip -S "$staged/Contents/MacOS/Helios"          # the table for debuggers names every build file
 cp -R App/Resources/ThirdParty "$staged/Contents/Resources/ThirdParty"
 said=$(xcrun actool App/AppIcon.icon --compile "$staged/Contents/Resources" --app-icon AppIcon --platform macosx \
   --minimum-deployment-target "$system" --output-partial-info-plist target/staged/icon.plist 2>&1) || { echo "$said" >&2; exit 1; }
@@ -54,6 +57,8 @@ fi
 said=$(codesign --force --options runtime --timestamp=none --identifier "$id" --entitlements App/Helios.entitlements "${identity[@]}" "$staged" 2>&1) \
   || { echo "$said" >&2; exit 1; }
 codesign --verify --strict --deep "$staged"
+if grep -rlaF "$HOME" "$staged" >&2; then echo "The app contains the path of your home folder, see above." >&2; exit 1; fi
+scripts/check-offline.sh "$staged" > /dev/null
 
 mkdir -p "$folder"
 if pkill -TERM -f "^$target/Contents/MacOS/Helios"; then
