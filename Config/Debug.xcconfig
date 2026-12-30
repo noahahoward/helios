@@ -1,0 +1,5 @@
+// For work on Helios: slow code that is easy to debug, with probes and lab suites.
+#include "Shared.xcconfig"
+SWIFT_OPTIMIZATION_LEVEL = -Onone
+ONLY_ACTIVE_ARCH = YES
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG HELIOS_DIAGNOSTICS
