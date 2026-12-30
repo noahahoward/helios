@@ -6,4 +6,4 @@ tips=()
 while read -r _ sha _ _; do
   [[ "$sha" =~ ^0+$ ]] || tips+=("$sha")     # all zeros: a branch is being deleted
 done
-exec scripts/check-private.sh "${tips[@]}"
+exec scripts/check-private.sh --remote "$1" "${tips[@]}"

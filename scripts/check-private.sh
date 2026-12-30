@@ -3,13 +3,18 @@
 # address that is not a noreply one. It looks at what is staged and at every commit that is not on a remote yet, because
 # a leak that a later commit removes is still in the history. Such a leak needs that history rewritten before the push.
 #
-#   scripts/check-private.sh [commit…]     commits to look at, HEAD if none are given
+#   scripts/check-private.sh [--remote name] [commit or tag…]
+#
+# Looks at HEAD if no commit is given. With --remote only what is on that remote counts as published.
 #
 # Runs before every push (.githooks/pre-push). Exit: 0 clean, 1 found something, 2 could not look.
 set -uo pipefail
 
 fail() { echo "check-private: $1" >&2; exit 2; }
 root=$(git rev-parse --show-toplevel 2>/dev/null) && [ -n "$root" ] && cd "$root" || fail "this is not a git repository"
+
+remote=""
+if [ "${1:-}" = "--remote" ]; then remote=${2:-}; shift 2; fi
 
 path='/Users/[A-Za-z]'
 address='[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}'
@@ -31,19 +36,37 @@ look_at_files() {                            # look_at_files <--cached or a comm
   note "$(grep -vE "$allowed" <<< "$out")"
 }
 
+look_at_text() {                             # look_at_text <where> <text>
+  note "$( { grep -E "$path" <<< "$2"; grep -oE "$address" <<< "$2" | grep -vE "$allowed"; } | sed "s/^/$1 message: /")"
+}
+look_at_maker() {                            # look_at_maker <where> <addresses, one per line>
+  note "$(grep -vE '^$|@users\.noreply\.github\.com$|^noreply@github\.com$' <<< "$2" | sort -u | sed "s/^/$1 made by: /")"
+}
 look_at_commit() {                           # its files, its message, and who it says made it
   local text who
   look_at_files "$1"
-  text=$(git log -1 --format=%B "$1") || fail "git log failed"
-  note "$( { grep -E "$path" <<< "$text"; grep -oE "$address" <<< "$text" | grep -vE "$allowed"; } | sed "s/^/${1:0:7} message: /")"
-  who=$(git log -1 --format='%ae%n%ce' "$1") || fail "git log failed"
-  note "$(grep -vE '@users\.noreply\.github\.com$|^noreply@github\.com$' <<< "$who" | sort -u | sed "s/^/${1:0:7} made by: /")"
+  text=$(git log -1 --format=%B "$1") && who=$(git log -1 --format='%ae%n%ce' "$1") || fail "git log failed"
+  look_at_text "commit ${1:0:7}" "$text"
+  look_at_maker "commit ${1:0:7}" "$who"
+}
+look_at_tag() {                              # an annotated tag has a maker and a message of its own
+  local text
+  text=$(git cat-file tag "$1") || fail "git cat-file failed"
+  look_at_maker "tag $1" "$(sed -n '/^$/q; s/^tagger .*<\(.*\)> .*$/\1/p' <<< "$text")"
+  look_at_text "tag $1" "$(sed '1,/^$/d' <<< "$text")"
 }
 
 look_at_files --cached
 if [ $# -eq 0 ] && git rev-parse -q --verify HEAD > /dev/null; then set -- HEAD; fi
+for tip in "$@"; do
+  kind=$(git cat-file -t "$tip" 2>/dev/null) || fail "$tip does not exist"
+  while [ "$kind" = tag ]; do
+    look_at_tag "$tip"
+    tip=$(git cat-file tag "$tip" | sed -n '1s/^object //p'); kind=$(git cat-file -t "$tip") || fail "$tip does not exist"
+  done
+done
 if [ $# -gt 0 ]; then
-  commits=$(git rev-list "$@" --not --remotes) || fail "git rev-list failed"
+  commits=$(git rev-list "$@" --not "--remotes${remote:+=$remote}") || fail "git rev-list failed"
   for commit in $commits; do look_at_commit "$commit"; done
 fi
 

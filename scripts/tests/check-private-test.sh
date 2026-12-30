@@ -77,5 +77,16 @@ repo; mkdir scripts .githooks; cp "$script" scripts/; cp "$(dirname "$script")/.
 git config core.hooksPath .githooks; save a.md "clean"
 expect "the hook lets a clean push through" 0 "Nothing personal" git push origin main
 
+repo; save a.md "clean"; git -c user.email="$mail" tag -a v1 -m "first"
+expect "a tag made under another address is caught" 1 "$mail" bash "$script" v1
+
+repo; save a.md "clean"; git tag -a v1 -m "notes are in $home_path"
+expect "a home folder path in a tag message is caught" 1 "alice" bash "$script" v1
+
+repo; mkdir scripts .githooks; cp "$script" scripts/; cp "$(dirname "$script")/../.githooks/pre-push" .githooks/
+git config core.hooksPath .githooks; git init -q --bare "$dir/backup.git"; git remote add backup "$dir/backup.git"
+save a.md "see $home_path"; git push -q --no-verify backup main 2>/dev/null; save a.md "clean now"
+expect "a leak on another remote is not published here yet" 1 "a.md:1:" git push -q origin main
+
 echo "$passed passed, $failed failed"
 [ "$failed" -eq 0 ]
