@@ -55,8 +55,19 @@ struct FixtureCopy {
 /// The mark on every event Helios makes: "HELIOS" in letters.
 enum Mark { static let value: Int64 = 0x4845_4C49_4F53 }
 
+/// Sends events to the fixture and to nothing else: a click only where its window is on top, a key only while it is in front.
+/// So a probe never clicks into somebody's work, whatever covers the fixture and whoever starts the probe.
 enum Post {
     enum Way: String, CaseIterable { case sessionTap = "session tap", process = "to the process" }
+
+    /// The app whose ordinary window is on top at a point.
+    private static func owner(at point: CGPoint) -> pid_t? {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return windows.first { window in
+            guard window[kCGWindowLayer as String] as? Int == 0, let bounds = window[kCGWindowBounds as String] as? [String: Any] else { return false }
+            return CGRect(dictionaryRepresentation: bounds as CFDictionary)?.contains(point) == true
+        }?[kCGWindowOwnerPID as String] as? pid_t
+    }
 
     private static func send(_ event: CGEvent?, _ way: Way, _ pid: pid_t) {
         event?.setIntegerValueField(.eventSourceUserData, value: Mark.value)
@@ -67,6 +78,7 @@ enum Post {
     }
 
     static func click(_ point: CGPoint, _ way: Way, _ pid: pid_t) async throws {
+        guard owner(at: point) == pid else { throw ProbeProblem("Another window covers the test app. Move it away and try again.") }
         let source = CGEventSource(stateID: .privateState)
         source?.localEventsSuppressionInterval = 0
         for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
@@ -76,6 +88,7 @@ enum Post {
     }
 
     static func key(_ code: Int, _ way: Way, _ pid: pid_t) async throws {
+        guard await NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { throw ProbeProblem("The test app is not in front any more.") }
         let source = CGEventSource(stateID: .privateState)
         source?.localEventsSuppressionInterval = 0
         for down in [true, false] {
@@ -103,5 +116,29 @@ enum Access {
         var value: CFTypeRef?
         return Int(AXUIElementCopyAttributeValue(app, kAXRoleAttribute as CFString, &value).rawValue)
     }
+}
+
+/// Tells the person at the Mac what to do. It takes no focus and lets clicks through.
+@MainActor final class Sign {
+    private let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 760, height: 90), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+
+    init(_ text: String) {
+        let label = NSTextField(labelWithString: text)
+        label.font = .systemFont(ofSize: 28, weight: .semibold)
+        label.alignment = .center
+        label.textColor = .white
+        label.frame = NSRect(x: 20, y: 26, width: 720, height: 38)
+        panel.backgroundColor = NSColor(srgbRed: 0.85, green: 0.45, blue: 0.1, alpha: 1)
+        panel.contentView?.addSubview(label)
+        panel.level = .statusBar
+        panel.ignoresMouseEvents = true
+        panel.hidesOnDeactivate = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        let screen = NSScreen.screens[0].visibleFrame
+        panel.setFrameOrigin(NSPoint(x: screen.midX - 380, y: screen.maxY - 130))
+        panel.orderFrontRegardless()
+    }
+
+    func close() { panel.orderOut(nil) }
 }
 #endif

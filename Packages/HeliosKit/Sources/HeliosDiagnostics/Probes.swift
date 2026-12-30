@@ -76,7 +76,8 @@ import Synchronization
         try await pause(200)
         let ours: Facts = ["hardware counters moved by": moved(hardware, read(.hidSystemState)), "session counters moved by": moved(session, read(.combinedSessionState))]
         CGWarpMouseCursorPosition(before)
-        // Now the owner presses a key.
+        let sign = Sign("Press the letter A on the keyboard once")
+        defer { sign.close() }
         let quiet = read(.hidSystemState), limit = now + (Double(request.options["wait"] ?? "") ?? 0)
         var hand: [String: Int] = [:]
         while now < limit, hand["keyDown"] == nil { try await pause(33); hand = moved(quiet, read(.hidSystemState)) }
@@ -98,6 +99,8 @@ import Synchronization
             try await pause(300)
             facts["our own Escape, \(way.rawValue)"] = ["shortcut fired": Presses.count.withLock { $0 } - presses, "app received": fixture.received(since: began)["keyDown"] ?? 0]
         }
+        let sign = Sign("Press Escape once")
+        defer { sign.close() }
         let presses = Presses.count.withLock { $0 }, limit = now + (Double(request.options["wait"] ?? "") ?? 0)
         while now < limit, Presses.count.withLock({ $0 }) == presses { try await pause(33) }
         facts["a real Escape fired it"] = Presses.count.withLock { $0 } > presses
@@ -204,7 +207,8 @@ import Synchronization
 
     /// P9: how fast Helios notices that the screen is locked, that the Mac sleeps, and that a password field is active.
     static func session(_ request: ProbeRequest) async throws -> Facts {
-        let began = now
+        let sign = Sign("Lock the screen (Control Command Q), then unlock it"), began = now
+        defer { sign.close() }
         @Sendable func note(_ what: String) { Notes.lines.withLock { $0.append("\(what) at \(String(format: "%.2f", now - began)) s") } }
         let distributed = DistributedNotificationCenter.default(), workspace = NSWorkspace.shared.notificationCenter
         var tokens: [(NotificationCenter, any NSObjectProtocol)] = []
