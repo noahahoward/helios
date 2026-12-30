@@ -90,6 +90,8 @@ pub struct Model {
     /// From a stop until everything has really ended.
     stopping: Option<Stopping>,
     stops: u64,
+    /// How many stops of the arbiter this model has dealt with. If there are more, news of one are still on the way.
+    seen_stops: u64,
     stop_limit: Duration,
     /// What the task last said about itself.
     reported: Phase,
@@ -132,6 +134,7 @@ impl Model {
             started: 0,
             stopping: None,
             stops: 0,
+            seen_stops: 0,
             stop_limit,
             reported: Phase::Idle,
             talk: None,
@@ -181,7 +184,11 @@ impl Model {
                     }
                 }
                 News::Pressed(Shortcut::Pause) => self.toggle_pause(),
-                News::Pressed(Shortcut::Stop) | News::Stopped => self.stopped(Phase::Stopped),
+                News::Pressed(Shortcut::Stop) | News::Stopped => {
+                    if self.was_stopped() {
+                        self.stopped(Phase::Stopped);
+                    }
+                }
                 News::PartsIdle(stop) => {
                     if let Some(stopping) = self.stopping.as_mut().filter(|s| s.number == stop) {
                         stopping.parts_are_idle = true;
@@ -205,10 +212,16 @@ impl Model {
     pub fn send(&mut self, request: NewTask) {
         self.requests.retain(|old| *old != request.request);
         self.requests.insert(0, request.request.clone());
+        if self.was_stopped() {
+            self.stopped(Phase::Stopped); // the news of it are still on the way
+        }
         if self.runner.is_none() {
             self.show(Phase::Failed(Problem::new(ErrorCode::NoModel)));
         } else if self.is_running() || self.stopping.is_some() {
             self.waiting.push_back(request);
+            if self.stopping.is_some() {
+                self.arbiter.release(Hold::Locked); // ends the pauses from before, not one that comes later, and not the stop
+            }
             if self.stopping.is_some() && self.activity.phase != Phase::Stopping {
                 self.show(Phase::Failed(Problem::new(ErrorCode::StopIncomplete)));
             }
@@ -228,8 +241,12 @@ impl Model {
 
     fn start(&mut self, request: NewTask, earlier: Option<Phase>) {
         let Some(runner) = self.runner.clone() else { return };
+        // First the token, then the look: a stop either trips the token or is seen here.
         let token = self.signal.token();
-        self.arbiter.release(Hold::Stopped);
+        if self.was_stopped() {
+            self.stopped(Phase::Stopped);
+            return;
+        }
         self.activity = Activity { earlier, ..Activity::default() };
         self.reported = Phase::Thinking;
         self.show(if self.is_held() { Phase::Paused } else { Phase::Thinking });
@@ -253,7 +270,9 @@ impl Model {
         self.running = None;
         if self.stopping.is_some() {
             self.finish_stop();
-        } else if self.arbiter.current() != Some(Hold::Stopped) {
+        } else if self.was_stopped() {
+            self.stopped(Phase::Stopped);
+        } else {
             if !self.reported.is_over() {
                 self.report(Phase::Unconfirmed);
             }
@@ -287,12 +306,17 @@ impl Model {
         }
     }
 
-    /// Everything has been told to stop. Waits until it really has, then shows `last`.
+    /// A stop has come that this model has not dealt with.
+    fn was_stopped(&self) -> bool {
+        self.arbiter.stops() != self.seen_stops
+    }
+
+    /// Everything has been told to stop. Waits until it really has, then shows `last`. A stop during a stop begins the
+    /// waiting again.
     fn stopped(&mut self, last: Phase) {
         self.waiting.clear();
-        if self.stopping.is_some() {
-            return;
-        }
+        self.seen_stops = self.arbiter.stops();
+        let last = self.stopping.take().map_or(last, |stopping| stopping.last);
         self.stops += 1;
         let (number, limit) = (self.stops, self.stop_limit);
         self.stopping = Some(Stopping { number, parts_are_idle: false, last });
@@ -316,10 +340,12 @@ impl Model {
         if self.is_running() || !self.stopping.as_ref().is_some_and(|s| s.parts_are_idle) {
             return;
         }
+        if !self.arbiter.end_stop(self.seen_stops) {
+            self.stopped(Phase::Stopped); // another one came in this moment
+            return;
+        }
         let Some(stopping) = self.stopping.take() else { return };
-        self.arbiter.release(Hold::Stopped);
         if let Some(next) = self.waiting.pop_front() {
-            self.arbiter.release(Hold::Locked); // asked for after the stop
             self.start(next, None);
         } else if self.activity.phase != Phase::Idle {
             self.show(stopping.last);
@@ -687,6 +713,52 @@ mod tests {
         b.script.finish(None);
         b.until(|b| b.script.requests().len() == 2);
         assert!(*b.phase() == Phase::Thinking && b.hold().is_none());
+        b.script.finish(None);
+    }
+
+    /// Somebody presses stop again in the very moment in which the first stop is over. Nothing may start.
+    #[test]
+    fn a_second_stop_at_the_end_of_the_first_counts() {
+        let mut b = Bench::working();
+        b.model.stop();
+        b.model.send(NewTask::new("second"));
+        b.script.finish(None);
+        assert!(b.model.emergency.confirmed(Duration::from_secs(2)));
+        thread::sleep(Duration::from_millis(40)); // the news of the first stop lie in the mailbox, nobody has read them
+        b.system.press(stop_key());
+        b.settle();
+        b.until_phase(Phase::Stopped);
+        b.settle();
+        assert_eq!(b.script.requests(), ["first"]);
+        assert_eq!(b.hold(), None);
+    }
+
+    /// The key was pressed, but the main thread has not heard of it yet when the user already sends the next request.
+    #[test]
+    fn a_request_right_after_the_stop_key_is_not_lost() {
+        let mut b = Bench::working();
+        b.system.press(stop_key());
+        b.model.send(NewTask::new("second"));
+        b.settle();
+        assert_eq!(b.script.requests(), ["first"], "the first one has not ended");
+        b.script.finish(None);
+        b.until(|b| b.script.requests().len() == 2);
+        assert!(*b.phase() == Phase::Thinking && b.hold().is_none());
+        assert!(!b.model.signal.is_tripped(b.script.tokens.lock().unwrap()[1]));
+        b.script.finish(None);
+    }
+
+    /// The user asks for something new during a stop and then takes the mouse. The new task has to wait.
+    #[test]
+    fn a_pause_after_the_request_counts() {
+        let mut b = Bench::working();
+        b.model.pause();
+        b.model.stop();
+        b.model.send(NewTask::new("second"));
+        b.model.arbiter.hold(Hold::User);
+        b.script.finish(None);
+        b.until(|b| b.script.requests().len() == 2);
+        assert!(*b.phase() == Phase::Paused && b.hold() == Some(Hold::User));
         b.script.finish(None);
     }
 

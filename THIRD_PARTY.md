@@ -10,6 +10,13 @@
 | xxHash | BSD-2-Clause | Part of llama.cpp |
 | miniaudio, subprocess.h, SHA-1, SHA-256 | Public domain | Parts of llama.cpp |
 
+Rust crates of the new version, each with the crates it needs (exact versions in `Cargo.lock`):
+
+| Crate | Licence | Why |
+|---|---|---|
+| getrandom | MIT or Apache-2.0 | Random identifiers |
+| objc2, objc2-app-kit, objc2-foundation, block2 | MIT, Zlib or Apache-2.0 | macOS from Rust |
+
 Planned: [llama.cpp-omni](https://github.com/tc-mb/llama.cpp-omni) (MIT) for the optional voice of MiniCPM-o.
 
 The full licence texts are copied from their sources by `scripts/third-party.sh` and ship inside the app.

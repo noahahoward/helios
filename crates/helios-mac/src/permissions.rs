@@ -1,0 +1,80 @@
+//! What macOS allows. Since macOS 27.3 the user allows single apps or all of them, and can change that at any time. So every
+//! question goes to macOS and no answer is kept.
+use crate::{ffi::*, text};
+use helios_platform::{Allowed, AppId, Permission, Permissions};
+use objc2::{
+    Message,
+    rc::{Retained, autoreleasepool},
+    runtime::AnyObject,
+};
+use objc2_app_kit::NSWorkspace;
+use objc2_foundation::{NSDictionary, NSNumber, NSString, NSURL};
+
+#[derive(Clone, Copy, Default)]
+pub struct MacPermissions;
+
+/// None asks about any app at all.
+enum Target<'a> {
+    Any,
+    All,
+    One(&'a AppId),
+}
+
+fn trusted(target: Target, prompt: bool) -> bool {
+    autoreleasepool(|_| {
+        // SAFETY: the keys are strings that live as long as the program, and the values have the kinds the header names.
+        unsafe {
+            let key = |key: Ref| &*key.cast::<NSString>();
+            let mut entries: Vec<(&NSString, Retained<AnyObject>)> = vec![(key(kAXTrustedCheckOptionPrompt), NSNumber::new_bool(prompt).into())];
+            match target {
+                Target::Any => {}
+                Target::All => entries.push((key(kAXTrustedCheckOptionTargetBundleIdentifier), key(kAXTrustedCheckTargetAllApplications).retain().into())),
+                Target::One(app) => entries.push((key(kAXTrustedCheckOptionTargetBundleIdentifier), text(&app.0).into())),
+            }
+            let (keys, values): (Vec<_>, Vec<_>) = entries.into_iter().unzip();
+            let options = NSDictionary::from_retained_objects(&keys, &values);
+            AXIsProcessTrustedWithOptions(Retained::as_ptr(&options).cast())
+        }
+    })
+}
+
+impl Permissions for MacPermissions {
+    fn state(&self, what: Permission) -> Allowed {
+        match what {
+            Permission::Control if trusted(Target::All, false) => Allowed::All,
+            Permission::Control if trusted(Target::Any, false) => Allowed::Some,
+            // SAFETY: only looks, shows nothing.
+            Permission::Screen if unsafe { CGPreflightScreenCaptureAccess() } => Allowed::All,
+            // Microphone and camera come together with voice.
+            _ => Allowed::No,
+        }
+    }
+
+    fn may_control(&self, app: &AppId) -> bool {
+        trusted(Target::One(app), false)
+    }
+
+    /// macOS may show nothing at all (see docs/findings/platform-probes.md), so never wait only for its dialog.
+    fn ask(&self, what: Permission, app: Option<&AppId>) {
+        match (what, app) {
+            (Permission::Control, Some(app)) => _ = trusted(Target::One(app), true),
+            (Permission::Control, None) => _ = trusted(Target::Any, true),
+            // SAFETY: shows macOS's own dialog.
+            (Permission::Screen, _) => _ = unsafe { CGRequestScreenCaptureAccess() },
+            _ => {}
+        }
+    }
+
+    fn open_settings(&self, what: Permission) {
+        let page = match what {
+            Permission::Control => "Privacy_Accessibility",
+            Permission::Screen => "Privacy_ScreenCapture",
+            Permission::Microphone => "Privacy_Microphone",
+            Permission::Camera => "Privacy_Camera",
+        };
+        let address = format!("x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?{page}");
+        if let Some(url) = NSURL::URLWithString(&text(&address)) {
+            NSWorkspace::sharedWorkspace().openURL(&url);
+        }
+    }
+}

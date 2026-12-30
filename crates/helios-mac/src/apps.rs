@@ -1,0 +1,109 @@
+use crate::text;
+use helios_core::{ErrorCode, Problem, Result};
+use helios_platform::{App, AppId, Apps};
+use objc2::rc::autoreleasepool;
+use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication, NSWorkspace, NSWorkspaceOpenConfiguration};
+use objc2_foundation::{NSBundle, NSURL};
+use std::{
+    path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
+};
+
+/// Which apps run and which are installed.
+#[derive(Clone, Copy, Default)]
+pub struct MacApps;
+
+fn describe(app: &NSRunningApplication) -> Option<App> {
+    let id = app.bundleIdentifier()?.to_string();
+    let name = app.localizedName().map_or_else(|| id.clone(), |name| name.to_string());
+    Some(App { pid: app.processIdentifier().try_into().ok()?, id: AppId(id), name })
+}
+
+fn running(app: &App) -> Result<objc2::rc::Retained<NSRunningApplication>> {
+    let gone = || Problem::about(ErrorCode::AppNotFound, &app.name);
+    NSRunningApplication::runningApplicationWithProcessIdentifier(app.pid.try_into().map_err(|_| gone())?).ok_or_else(gone)
+}
+
+const FOLDERS: [&str; 4] = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities"];
+
+impl MacApps {
+    fn wait_for_front(&self, pid: u32, limit: Duration) -> bool {
+        let end = Instant::now() + limit;
+        while self.front().is_none_or(|front| front.pid != pid) {
+            if Instant::now() > end {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        true
+    }
+}
+
+impl Apps for MacApps {
+    fn front(&self) -> Option<App> {
+        autoreleasepool(|_| describe(&*NSWorkspace::sharedWorkspace().frontmostApplication()?))
+    }
+
+    fn running(&self) -> Vec<App> {
+        autoreleasepool(|_| NSWorkspace::sharedWorkspace().runningApplications().iter().filter_map(|app| describe(&app)).collect())
+    }
+
+    fn installed(&self) -> Vec<(AppId, String, PathBuf)> {
+        let own = std::env::home_dir().map(|home| home.join("Applications"));
+        let folders = FOLDERS.iter().map(PathBuf::from).chain(own).chain([PathBuf::from("/System/Library/CoreServices/Finder.app/..")]);
+        let mut found = vec![];
+        for entry in folders.filter_map(|folder| folder.read_dir().ok()).flatten().flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|kind| kind == "app") && (!path.starts_with("/System/Library/CoreServices") || path.ends_with("Finder.app")) {
+                let id = autoreleasepool(|_| NSBundle::bundleWithPath(&text(&path.to_string_lossy()))?.bundleIdentifier().map(|id| id.to_string()));
+                let name = path.file_stem().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                found.extend(id.map(|id| (AppId(id), name, path)));
+            }
+        }
+        found
+    }
+
+    fn activate(&self, app: &App) -> Result<()> {
+        #[allow(deprecated)] // the new way refuses to work while Helios is not in front itself
+        running(app)?.activateWithOptions(NSApplicationActivationOptions::ActivateIgnoringOtherApps);
+        if self.wait_for_front(app.pid, Duration::from_millis(400)) { Ok(()) } else { Err(Problem::about(ErrorCode::AppDidNotOpen, &app.name)) }
+    }
+
+    fn open(&self, id: &AppId) -> Result<App> {
+        let missing = || Problem::about(ErrorCode::AppNotFound, &id.0);
+        let find = || self.running().into_iter().find(|app| app.id == *id);
+        autoreleasepool(|_| {
+            let workspace = NSWorkspace::sharedWorkspace();
+            let url = workspace.URLForApplicationWithBundleIdentifier(&text(&id.0)).ok_or_else(missing)?;
+            let configuration = NSWorkspaceOpenConfiguration::configuration();
+            configuration.setActivates(true);
+            workspace.openApplicationAtURL_configuration_completionHandler(&url, &configuration, None);
+            Ok(())
+        })?;
+        let end = Instant::now() + Duration::from_secs(8);
+        while Instant::now() < end {
+            if let Some(app) = find()
+                && self.wait_for_front(app.pid, Duration::from_millis(500))
+            {
+                return Ok(app);
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        Err(Problem::about(ErrorCode::AppDidNotOpen, find().map_or_else(|| id.0.clone(), |app| app.name)))
+    }
+
+    fn open_file(&self, path: &Path) -> Result<()> {
+        let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
+        if !path.exists() {
+            return Err(Problem::about(ErrorCode::FileNotFound, name));
+        }
+        let opened = autoreleasepool(|_| NSWorkspace::sharedWorkspace().openURL(&NSURL::fileURLWithPath(&text(&path.to_string_lossy()))));
+        if opened { Ok(()) } else { Err(Problem::about(ErrorCode::AppDidNotOpen, name)) }
+    }
+
+    /// macOS has no such programs with windows.
+    fn is_elevated(&self, _app: &App) -> bool {
+        false
+    }
+}

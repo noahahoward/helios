@@ -1,0 +1,111 @@
+//! Interfaces of macOS that are plain C. Names as in Apple's headers.
+#![allow(non_upper_case_globals, non_snake_case)]
+use std::ffi::c_void;
+
+pub type Ref = *const c_void;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct EventTypeSpec {
+    pub class: u32,
+    pub kind: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct EventHotKeyID {
+    pub signature: u32,
+    pub id: u32,
+}
+
+pub type EventHandler = extern "C" fn(call: Ref, event: Ref, data: *mut c_void) -> i32;
+
+pub const eventNotHandledErr: i32 = -9874;
+pub const kEventClassKeyboard: u32 = u32::from_be_bytes(*b"keyb");
+pub const kEventHotKeyPressed: u32 = 5;
+pub const kEventHotKeyReleased: u32 = 6;
+pub const kEventParamDirectObject: u32 = u32::from_be_bytes(*b"----");
+pub const typeEventHotKeyID: u32 = u32::from_be_bytes(*b"hkid");
+pub const kEventHotKeyExclusive: u32 = 1;
+
+#[link(name = "Carbon", kind = "framework")]
+unsafe extern "C" {
+    pub fn GetEventDispatcherTarget() -> Ref;
+    pub fn InstallEventHandler(target: Ref, handler: EventHandler, count: usize, kinds: *const EventTypeSpec, data: *mut c_void, handler_ref: *mut Ref) -> i32;
+    pub fn GetEventParameter(event: Ref, name: u32, kind: u32, actual_kind: *mut u32, size: usize, actual_size: *mut usize, data: *mut c_void) -> i32;
+    pub fn GetEventKind(event: Ref) -> u32;
+    pub fn RegisterEventHotKey(code: u32, modifiers: u32, id: EventHotKeyID, target: Ref, options: u32, key: *mut Ref) -> i32;
+    pub fn UnregisterEventHotKey(key: Ref) -> i32;
+    pub fn TISCopyCurrentKeyboardLayoutInputSource() -> Ref;
+    pub fn TISGetInputSourceProperty(source: Ref, key: Ref) -> Ref;
+    pub static kTISPropertyUnicodeKeyLayoutData: Ref;
+    pub fn LMGetKbdType() -> u8;
+}
+
+pub const kUCKeyActionDisplay: u16 = 3;
+pub const kUCKeyTranslateNoDeadKeysMask: u32 = 1;
+
+#[link(name = "CoreServices", kind = "framework")]
+unsafe extern "C" {
+    pub fn UCKeyTranslate(
+        layout: Ref,
+        code: u16,
+        action: u16,
+        modifiers: u32,
+        keyboard: u32,
+        options: u32,
+        dead: *mut u32,
+        limit: usize,
+        length: *mut usize,
+        text: *mut u16,
+    ) -> i32;
+}
+
+#[link(name = "ApplicationServices", kind = "framework")]
+unsafe extern "C" {
+    pub fn AXIsProcessTrustedWithOptions(options: Ref) -> bool;
+    pub static kAXTrustedCheckOptionPrompt: Ref;
+    pub static kAXTrustedCheckOptionTargetBundleIdentifier: Ref;
+    pub static kAXTrustedCheckTargetAllApplications: Ref;
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct CGRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    pub fn CGPreflightScreenCaptureAccess() -> bool;
+    pub fn CGRequestScreenCaptureAccess() -> bool;
+    pub fn CGDisplayBounds(display: u32) -> CGRect;
+    pub fn CGMainDisplayID() -> u32;
+    pub fn CGSessionCopyCurrentDictionary() -> Ref;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    pub fn CFRelease(value: Ref);
+    pub fn CFDataGetBytePtr(data: Ref) -> *const u8;
+}
+
+pub const errSecItemNotFound: i32 = -25300;
+pub const errSecDuplicateItem: i32 = -25299;
+
+#[link(name = "Security", kind = "framework")]
+unsafe extern "C" {
+    pub fn SecItemAdd(attributes: Ref, result: *mut Ref) -> i32;
+    pub fn SecItemUpdate(query: Ref, attributes: Ref) -> i32;
+    pub fn SecItemCopyMatching(query: Ref, result: *mut Ref) -> i32;
+    pub fn SecItemDelete(query: Ref) -> i32;
+    pub static kSecClass: Ref;
+    pub static kSecClassGenericPassword: Ref;
+    pub static kSecAttrService: Ref;
+    pub static kSecAttrAccount: Ref;
+    pub static kSecValueData: Ref;
+    pub static kSecReturnData: Ref;
+}

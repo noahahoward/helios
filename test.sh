@@ -47,6 +47,12 @@ package_tests() {
 }
 offline_app() { HELIOS_OUT="$out/app" ./build-app.sh release && scripts/check-offline.sh "$out/app/Helios.app"; }
 
+rust_tests() { cargo test -q --workspace --locked 2>&1 | tee "$out/rust.log" | grep -E "FAILED|panicked|^error" -A 8; grep -qE "FAILED|^error" "$out/rust.log" && return 1; awk '/^test result: ok/ { n += $4 } END { print n " tests passed"; exit n == 0 }' "$out/rust.log"; }
+rust_rules() { cargo fmt --all --check && cargo clippy -q --workspace --all-targets --locked -- -D warnings && cargo xtask check; }
+
+command -v cargo > /dev/null || PATH="$HOME/.rustup/toolchains/$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)-aarch64-apple-darwin/bin:$HOME/.rustup/toolchains/stable-aarch64-apple-darwin/bin:$PATH"
+part "rust tests" rust_tests
+part "rust rules" rust_rules
 part "package tests" package_tests
 part "nothing personal" scripts/check-private.sh
 for script in check-private heavy check-offline; do part "$script test" bash "scripts/tests/$script-test.sh"; done

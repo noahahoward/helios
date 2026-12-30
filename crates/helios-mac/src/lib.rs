@@ -1,0 +1,24 @@
+//! macOS behind the contract of `helios-platform`. Together with `helios-windows` the only place with unsafe code.
+//! Only public interfaces of the system.
+#![cfg(target_os = "macos")]
+
+mod apps;
+mod displays;
+mod ffi;
+mod permissions;
+mod secrets;
+mod session;
+mod shortcuts;
+
+pub use apps::MacApps;
+pub use displays::displays;
+pub use permissions::MacPermissions;
+pub use secrets::Keychain;
+pub use session::MacSession;
+pub use shortcuts::MacShortcuts;
+
+use objc2_foundation::NSString;
+
+fn text(value: &str) -> objc2::rc::Retained<NSString> {
+    NSString::from_str(value)
+}

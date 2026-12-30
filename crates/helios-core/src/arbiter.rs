@@ -56,6 +56,23 @@ impl Arbiter {
         Epoch(self.state().epoch)
     }
 
+    /// How often Helios was stopped. Whoever starts something looks here afterwards, so that no stop gets lost in between.
+    pub fn stops(&self) -> u64 {
+        self.state().stops
+    }
+
+    /// Ends the stop with this number. False if there was another one since; then nothing is ended.
+    pub fn end_stop(&self, seen: u64) -> bool {
+        let mut is_last = false;
+        self.change(|state| {
+            is_last = state.stops == seen;
+            if is_last {
+                state.holds.remove(&Hold::Stopped);
+            }
+        });
+        is_last
+    }
+
     /// Runs whenever `current` has become another one, on the thread that changed it. For showing it.
     pub fn on_change(&self, tell: impl Fn(Option<Hold>) + Send + Sync + 'static) {
         self.state().observers.push(Arc::new(tell));
