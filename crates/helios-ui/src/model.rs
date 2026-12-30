@@ -1,2 +1,849 @@
-pub struct Model;
-pub struct Activity;
+//! What the windows show and what their buttons do. Owns the parts that keep the user in control.
+//!
+//! Lives on the main thread. Other threads leave news in the mailbox and wake the main thread, which then calls `pump`.
+use crate::ShortcutKeys;
+use helios_agent::{NewTask, Phase, Runner};
+use helios_core::{Arbiter, EmergencyStop, ErrorCode, Hold, Problem, StopReason, StopSignal, tunables};
+use helios_platform::Shortcut;
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex, mpsc},
+    thread,
+    time::Duration,
+};
+
+/// What is shown. While something holds Helios, the phase is "paused", whatever the task itself reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Activity {
+    pub phase: Phase,
+    /// How the task before this one ended, if this one was waiting for it. Nobody has seen that answer yet.
+    pub earlier: Option<Phase>,
+    /// The last few steps, newest last, in the words Helios used for them.
+    pub recent: Vec<String>,
+}
+
+impl Default for Activity {
+    fn default() -> Self {
+        Self { phase: Phase::Idle, earlier: None, recent: vec![] }
+    }
+}
+
+enum News {
+    /// The mouse, the screen lock or a sentence held Helios or let it go.
+    Holds,
+    Report(u64, Phase),
+    Ended(u64),
+    Pressed(Shortcut),
+    /// Everything has already been told to stop, by the shortcut or the watchdog.
+    Stopped,
+    PartsIdle(u64),
+    TooLong(u64),
+}
+
+/// For other threads: leaves news and wakes the main thread.
+#[derive(Clone)]
+pub struct Mailbox {
+    news: mpsc::Sender<News>,
+    wake: Arc<Mutex<Box<dyn Fn() + Send>>>,
+}
+
+impl Mailbox {
+    fn leave(&self, news: News) {
+        if self.news.send(news).is_ok() {
+            (self.wake.lock().unwrap_or_else(|broken| broken.into_inner()))();
+        }
+    }
+
+    /// The shortcut or the watchdog has already stopped everything.
+    pub fn stopped(&self) {
+        self.leave(News::Stopped);
+    }
+
+    /// Runs on whatever thread the system uses. Stop works right here, the windows follow when they can.
+    pub fn pressed(&self, which: Shortcut, stop: &EmergencyStop) {
+        if which == Shortcut::Stop {
+            stop.trigger(StopReason::Hotkey);
+            self.stopped();
+        } else {
+            self.leave(News::Pressed(which));
+        }
+    }
+}
+
+pub struct Model {
+    activity: Activity,
+    /// Earlier requests, newest first.
+    requests: Vec<String>,
+    pub arbiter: Arbiter,
+    pub signal: StopSignal,
+    pub emergency: EmergencyStop,
+    pub keys: Option<ShortcutKeys>,
+    /// Called when the summon shortcut was pressed.
+    pub on_summon: Option<Box<dyn Fn()>>,
+    runner: Option<Arc<dyn Runner>>,
+    mailbox: Mailbox,
+    news: mpsc::Receiver<News>,
+    waiting: VecDeque<NewTask>,
+    /// The number of the task that runs. News from an earlier one do not count.
+    running: Option<u64>,
+    started: u64,
+    /// From a stop until everything has really ended.
+    stopping: Option<Stopping>,
+    stops: u64,
+    stop_limit: Duration,
+    /// What the task last said about itself.
+    reported: Phase,
+    /// Set while the bar or a question holds the task: what held it before.
+    talk: Option<Option<Hold>>,
+    ignores_input: bool,
+}
+
+struct Stopping {
+    number: u64,
+    parts_are_idle: bool,
+    /// What to show at the end.
+    last: Phase,
+}
+
+impl Model {
+    pub fn new(runner: Option<Arc<dyn Runner>>) -> Self {
+        Self::with_limit(runner, tunables::STOP_LIMIT)
+    }
+
+    fn with_limit(runner: Option<Arc<dyn Runner>>, stop_limit: Duration) -> Self {
+        let (sender, news) = mpsc::channel();
+        let mailbox = Mailbox { news: sender, wake: Arc::new(Mutex::new(Box::new(|| {}))) };
+        let (arbiter, signal) = (Arbiter::default(), StopSignal::default());
+        let tell = mailbox.clone();
+        arbiter.on_change(move |_| tell.leave(News::Holds));
+        Self {
+            activity: Activity::default(),
+            requests: vec![],
+            emergency: EmergencyStop::new(signal.clone(), arbiter.clone()),
+            arbiter,
+            signal,
+            keys: None,
+            on_summon: None,
+            runner,
+            mailbox,
+            news,
+            waiting: VecDeque::new(),
+            running: None,
+            started: 0,
+            stopping: None,
+            stops: 0,
+            stop_limit,
+            reported: Phase::Idle,
+            talk: None,
+            ignores_input: false,
+        }
+    }
+
+    pub fn mailbox(&self) -> Mailbox {
+        self.mailbox.clone()
+    }
+
+    /// `wake` runs on any thread and has to make the main thread call `pump` soon.
+    pub fn on_news(&self, wake: impl Fn() + Send + 'static) {
+        *self.mailbox.wake.lock().unwrap_or_else(|broken| broken.into_inner()) = Box::new(wake);
+    }
+
+    pub fn activity(&self) -> &Activity {
+        &self.activity
+    }
+    pub fn requests(&self) -> &[String] {
+        &self.requests
+    }
+    pub fn is_running(&self) -> bool {
+        self.running.is_some()
+    }
+    /// The user is typing to Helios, so key presses are not a sign that they took over.
+    pub fn ignores_input(&self) -> bool {
+        self.ignores_input
+    }
+    /// Whether there is a task that can still take something in.
+    pub fn takes_additions(&self) -> bool {
+        self.is_running() && self.activity.phase.is_running() && self.stopping.is_none()
+    }
+
+    /// Works through the news of the other threads. True if there were any, so the windows have to look again.
+    pub fn pump(&mut self) -> bool {
+        let mut any = false;
+        while let Ok(news) = self.news.try_recv() {
+            any = true;
+            match news {
+                News::Holds => self.holds_changed(),
+                News::Report(task, phase) if self.running == Some(task) => self.report(phase),
+                News::Ended(task) if self.running == Some(task) => self.ended(),
+                News::Pressed(Shortcut::Summon) => {
+                    if let Some(summon) = &self.on_summon {
+                        summon();
+                    }
+                }
+                News::Pressed(Shortcut::Pause) => self.toggle_pause(),
+                News::Pressed(Shortcut::Stop) | News::Stopped => self.stopped(Phase::Stopped),
+                News::PartsIdle(stop) => {
+                    if let Some(stopping) = self.stopping.as_mut().filter(|s| s.number == stop) {
+                        stopping.parts_are_idle = true;
+                        self.finish_stop();
+                    }
+                }
+                News::TooLong(stop) => {
+                    if self.stopping.as_ref().is_some_and(|s| s.number == stop) && self.activity.phase == Phase::Stopping {
+                        self.show(Phase::Failed(Problem::new(ErrorCode::StopIncomplete)));
+                    }
+                }
+                News::Report(..) | News::Ended(_) => {}
+            }
+        }
+        any
+    }
+
+    // Tasks
+
+    /// A task of its own. It waits if there is one already.
+    pub fn send(&mut self, request: NewTask) {
+        self.requests.retain(|old| *old != request.request);
+        self.requests.insert(0, request.request.clone());
+        if self.runner.is_none() {
+            self.show(Phase::Failed(Problem::new(ErrorCode::NoModel)));
+        } else if self.is_running() || self.stopping.is_some() {
+            self.waiting.push_back(request);
+            if self.stopping.is_some() && self.activity.phase != Phase::Stopping {
+                self.show(Phase::Failed(Problem::new(ErrorCode::StopIncomplete)));
+            }
+        } else {
+            self.arbiter.release(Hold::Locked); // whoever asks for something wants Helios to go on
+            self.start(request, None);
+        }
+    }
+
+    /// Goes to the running task. If that has ended meanwhile or is being stopped, it is a task of its own.
+    pub fn add(&mut self, addition: NewTask) {
+        match &self.runner {
+            Some(runner) if self.takes_additions() => runner.add(addition),
+            _ => self.send(addition),
+        }
+    }
+
+    fn start(&mut self, request: NewTask, earlier: Option<Phase>) {
+        let Some(runner) = self.runner.clone() else { return };
+        let token = self.signal.token();
+        self.arbiter.release(Hold::Stopped);
+        self.activity = Activity { earlier, ..Activity::default() };
+        self.reported = Phase::Thinking;
+        self.show(if self.is_held() { Phase::Paused } else { Phase::Thinking });
+        if !self.activity.phase.is_running() {
+            return; // there is no stop key
+        }
+        self.started += 1;
+        let (task, mailbox) = (self.started, self.mailbox.clone());
+        self.running = Some(task);
+        thread::spawn(move || {
+            let tell = mailbox.clone();
+            let worked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| runner.run(request, token, &|phase| tell.leave(News::Report(task, phase)))));
+            if worked.is_err() {
+                mailbox.leave(News::Report(task, Phase::Failed(Problem::new(ErrorCode::Stuck))));
+            }
+            mailbox.leave(News::Ended(task));
+        });
+    }
+
+    fn ended(&mut self) {
+        self.running = None;
+        if self.stopping.is_some() {
+            self.finish_stop();
+        } else if self.arbiter.current() != Some(Hold::Stopped) {
+            if !self.reported.is_over() {
+                self.report(Phase::Unconfirmed);
+            }
+            if let Some(next) = self.waiting.pop_front() {
+                self.start(next, Some(self.activity.phase.clone()));
+            }
+        }
+    }
+
+    pub fn pause(&mut self) {
+        if self.is_running() {
+            self.arbiter.hold(Hold::Button);
+            self.holds_changed();
+        }
+    }
+
+    /// Also ends the pause after the user took the mouse, and after unlocking the screen.
+    pub fn resume(&mut self) {
+        self.arbiter.release(Hold::Locked);
+        self.holds_changed();
+    }
+
+    pub fn toggle_pause(&mut self) {
+        if self.activity.phase == Phase::Paused { self.resume() } else { self.pause() }
+    }
+
+    pub fn stop(&mut self) {
+        if self.is_running() {
+            self.emergency.trigger(StopReason::Button);
+            self.stopped(Phase::Stopped);
+        }
+    }
+
+    /// Everything has been told to stop. Waits until it really has, then shows `last`.
+    fn stopped(&mut self, last: Phase) {
+        self.waiting.clear();
+        if self.stopping.is_some() {
+            return;
+        }
+        self.stops += 1;
+        let (number, limit) = (self.stops, self.stop_limit);
+        self.stopping = Some(Stopping { number, parts_are_idle: false, last });
+        self.show(Phase::Stopping);
+        let (emergency, mailbox) = (self.emergency.clone(), self.mailbox.clone());
+        thread::spawn(move || {
+            if !emergency.confirmed(limit) {
+                mailbox.leave(News::TooLong(number));
+                while !emergency.confirmed(Duration::from_secs(60)) {}
+            }
+            mailbox.leave(News::PartsIdle(number));
+        });
+        let mailbox = self.mailbox.clone();
+        thread::spawn(move || {
+            thread::sleep(limit);
+            mailbox.leave(News::TooLong(number));
+        });
+    }
+
+    fn finish_stop(&mut self) {
+        if self.is_running() || !self.stopping.as_ref().is_some_and(|s| s.parts_are_idle) {
+            return;
+        }
+        let Some(stopping) = self.stopping.take() else { return };
+        self.arbiter.release(Hold::Stopped);
+        if let Some(next) = self.waiting.pop_front() {
+            self.arbiter.release(Hold::Locked); // asked for after the stop
+            self.start(next, None);
+        } else if self.activity.phase != Phase::Idle {
+            self.show(stopping.last);
+        }
+    }
+
+    /// Takes the last message away.
+    pub fn clear(&mut self) {
+        if self.activity.phase.is_over() {
+            self.show(Phase::Idle);
+        }
+    }
+
+    /// Something the user should know although there is no task.
+    pub fn tell(&mut self, problem: Problem) {
+        if !self.is_running() {
+            self.show(Phase::Failed(problem));
+        }
+    }
+
+    // While the user is busy with Helios
+
+    pub fn bar_opened(&mut self) {
+        self.ignores_input = true;
+        if self.is_running() {
+            self.talk = Some(self.arbiter.current());
+            self.arbiter.hold(Hold::Button);
+            self.holds_changed();
+        }
+    }
+
+    /// Sending is a wish to go on. Closing ends only the pause the bar made itself.
+    pub fn bar_closed(&mut self, sent: bool) {
+        self.ignores_input = false;
+        let Some(before) = self.talk.take() else { return };
+        if sent {
+            self.resume();
+        } else {
+            if before.is_none() {
+                self.arbiter.release(Hold::Button);
+            }
+            self.holds_changed();
+        }
+    }
+
+    /// Quitting in the middle of a task asks first. Meanwhile the task waits, so that Escape answers the question and stops
+    /// nothing.
+    pub fn may_quit(&mut self, ask: impl FnOnce(&Model) -> bool) -> bool {
+        if !self.is_running() {
+            return true;
+        }
+        self.bar_opened();
+        let quits = ask(self);
+        if !quits {
+            self.bar_closed(false);
+        }
+        quits
+    }
+
+    // Showing
+
+    /// A sentence of the user lets the action in progress finish, so it does not show as a pause.
+    fn is_held(&self) -> bool {
+        self.arbiter.current().is_some_and(|hold| hold != Hold::Voice)
+    }
+
+    fn holds_changed(&mut self) {
+        if self.is_running() && self.activity.phase.is_running() && self.stopping.is_none() && self.arbiter.current() != Some(Hold::Stopped) {
+            self.show(if self.is_held() { Phase::Paused } else { self.reported.clone() });
+        }
+    }
+
+    fn report(&mut self, phase: Phase) {
+        // After a stop only `stopped` says how it went on.
+        if self.stopping.is_none() && self.arbiter.current() != Some(Hold::Stopped) {
+            self.reported = phase.clone();
+            self.show(if self.is_held() && !phase.is_over() { Phase::Paused } else { phase });
+        }
+    }
+
+    fn show(&mut self, phase: Phase) {
+        if phase == self.activity.phase {
+            return;
+        }
+        // The stop key belongs to Helios only while it works. When it is paused, the user is in control and needs the key.
+        let works = phase.is_running() && phase != Phase::Paused && phase != Phase::Stopping;
+        if let Some(keys) = &mut self.keys {
+            if works {
+                if let Err(problem) = keys.arm_stop() {
+                    let reason = Phase::Failed(problem);
+                    if self.is_running() {
+                        self.emergency.trigger(StopReason::Button);
+                        self.stopped(reason);
+                    } else {
+                        self.waiting.clear();
+                        self.show(reason);
+                    }
+                    return;
+                }
+            } else if phase != Phase::Stopping {
+                keys.disarm_stop();
+            }
+        }
+        if let Phase::Saying(words) = &phase {
+            self.activity.recent.push(words.clone());
+        }
+        self.activity.phase = phase;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keys;
+    use helios_agent::{Attachment, AttachmentKind, Brain};
+    use helios_core::{Settings, StopToken};
+    use helios_test::FakeShortcuts;
+    use std::{sync::Condvar, time::Instant};
+
+    /// Works on a task until the test lets it end, whatever Helios says.
+    #[derive(Default)]
+    struct Script {
+        started: Mutex<Vec<NewTask>>,
+        added: Mutex<Vec<NewTask>>,
+        words: Mutex<VecDeque<Option<Phase>>>,
+        changed: Condvar,
+        tokens: Mutex<Vec<StopToken>>,
+    }
+    impl Script {
+        fn say(&self, phase: Phase) {
+            self.words.lock().unwrap().push_back(Some(phase));
+            self.changed.notify_all();
+        }
+        fn finish(&self, phase: Option<Phase>) {
+            let mut words = self.words.lock().unwrap();
+            words.extend(phase.map(Some));
+            words.push_back(None);
+            self.changed.notify_all();
+        }
+        fn requests(&self) -> Vec<String> {
+            self.started.lock().unwrap().iter().map(|task| task.request.clone()).collect()
+        }
+    }
+    impl Runner for Script {
+        fn run(&self, task: NewTask, stop: StopToken, report: &dyn Fn(Phase)) {
+            self.tokens.lock().unwrap().push(stop);
+            self.started.lock().unwrap().push(task);
+            let mut words = self.words.lock().unwrap();
+            loop {
+                match words.pop_front() {
+                    Some(Some(phase)) => report(phase),
+                    Some(None) => return,
+                    None => words = self.changed.wait(words).unwrap(),
+                }
+            }
+        }
+        fn add(&self, addition: NewTask) {
+            self.added.lock().unwrap().push(addition);
+        }
+    }
+
+    struct Bench {
+        model: Model,
+        script: Arc<Script>,
+        system: FakeShortcuts,
+    }
+    fn stop_key() -> helios_core::settings::Keys {
+        (keys::STOP.fallback)()
+    }
+
+    impl Bench {
+        fn with_limit(limit: Duration) -> Self {
+            let (script, system) = (Arc::new(Script::default()), FakeShortcuts::default());
+            let mut model = Model::with_limit(Some(script.clone()), limit);
+            let (mailbox, emergency) = (model.mailbox(), model.emergency.clone());
+            let settings = Settings::open(&std::env::temp_dir().join(helios_core::id::TaskId::new().0));
+            let mut keys = ShortcutKeys::new(Box::new(system.clone()), settings, move |which| mailbox.pressed(which, &emergency));
+            keys.start();
+            model.keys = Some(keys);
+            Self { model, script, system }
+        }
+        fn new() -> Self {
+            Self::with_limit(Duration::from_secs(3))
+        }
+        /// With a task that is being worked on.
+        fn working() -> Self {
+            let mut bench = Self::new();
+            bench.begin();
+            bench
+        }
+        fn begin(&mut self) {
+            self.model.send(NewTask::new("first"));
+            self.until(|b| b.script.requests().len() == 1);
+        }
+        #[track_caller]
+        fn until(&mut self, wanted: impl Fn(&Self) -> bool) {
+            let end = Instant::now() + Duration::from_secs(3);
+            while !wanted(self) {
+                assert!(Instant::now() < end, "still {:?}", self.model.activity);
+                thread::sleep(Duration::from_millis(1));
+                self.model.pump();
+            }
+        }
+        #[track_caller]
+        fn until_phase(&mut self, phase: Phase) {
+            self.until(|b| b.model.activity.phase == phase);
+        }
+        fn settle(&mut self) {
+            thread::sleep(Duration::from_millis(40));
+            self.model.pump();
+        }
+        fn hold(&self) -> Option<Hold> {
+            self.model.arbiter.current()
+        }
+        fn phase(&self) -> &Phase {
+            &self.model.activity.phase
+        }
+        fn armed(&self) -> bool {
+            self.system.has(stop_key())
+        }
+    }
+    fn done(text: &str) -> Phase {
+        Phase::Done(text.into())
+    }
+
+    #[test]
+    fn without_a_model_it_says_so() {
+        let mut model = Model::new(None);
+        model.send(NewTask::new("x"));
+        assert_eq!(model.activity.phase, Phase::Failed(Problem::new(ErrorCode::NoModel)));
+    }
+
+    /// Something has to happen on the screen when Return is pressed, not only when the model answers.
+    #[test]
+    fn shows_at_once_that_it_works() {
+        let mut b = Bench::new();
+        b.model.send(NewTask::new("x"));
+        assert_eq!(*b.phase(), Phase::Thinking);
+        b.script.finish(None);
+    }
+
+    #[test]
+    fn pause_and_continue() {
+        let mut b = Bench::working();
+        b.model.pause();
+        assert!(*b.phase() == Phase::Paused && b.hold() == Some(Hold::Button));
+        b.script.say(Phase::Saying("clicking".into()));
+        b.settle();
+        assert_eq!(*b.phase(), Phase::Paused, "news from the task do not hide the pause");
+        b.model.resume();
+        assert!(b.hold().is_none() && *b.phase() == Phase::Saying("clicking".into()));
+        b.script.finish(Some(done("ok")));
+    }
+
+    /// Grabbing the mouse and locking the screen pause without anybody pressing a button of Helios.
+    #[test]
+    fn a_hold_from_elsewhere_shows_as_paused() {
+        for reason in [Hold::User, Hold::Locked] {
+            let mut b = Bench::working();
+            let arbiter = b.model.arbiter.clone();
+            thread::spawn(move || arbiter.hold(reason));
+            b.until_phase(Phase::Paused);
+            b.model.resume();
+            assert_eq!(*b.phase(), Phase::Thinking);
+            b.script.finish(None);
+        }
+    }
+
+    /// Nobody asked this task to go on, so it waits. But it has to say so.
+    #[test]
+    fn a_waiting_task_keeps_the_pause_and_shows_it() {
+        let mut b = Bench::working();
+        b.model.send(NewTask::new("second"));
+        b.model.arbiter.session(true);
+        b.script.finish(Some(done("1")));
+        b.until(|b| b.script.requests().len() == 2);
+        assert!(*b.phase() == Phase::Paused && b.hold() == Some(Hold::Locked));
+        b.model.arbiter.session(false);
+        b.model.resume();
+        assert!(*b.phase() == Phase::Thinking && b.hold().is_none());
+        b.script.finish(None);
+    }
+
+    /// Whoever sends a request wants it done, whatever was paused before.
+    #[test]
+    fn pause_then_stop_then_a_new_request() {
+        let mut b = Bench::working();
+        b.model.pause();
+        b.model.stop();
+        b.script.finish(None);
+        b.until_phase(Phase::Stopped);
+        assert_eq!(b.hold(), Some(Hold::Button), "the stop is over, the pause is not");
+        b.model.send(NewTask::new("second"));
+        assert!(b.hold().is_none() && *b.phase() == Phase::Thinking);
+        b.until(|b| b.script.requests().len() == 2);
+        b.script.finish(None);
+    }
+
+    #[test]
+    fn stop_says_stopped_only_when_all_is_idle() {
+        let mut b = Bench::working();
+        b.model.stop();
+        assert!(b.hold() == Some(Hold::Stopped) && *b.phase() == Phase::Stopping);
+        b.settle();
+        assert_eq!(*b.phase(), Phase::Stopping, "the task has not ended yet");
+        assert!(b.model.signal.is_tripped(b.script.tokens.lock().unwrap()[0]), "but it has been told to");
+        b.script.finish(Some(done("too late")));
+        b.until_phase(Phase::Stopped);
+        assert_eq!(b.hold(), None);
+    }
+
+    /// The task has ended, but the sound still plays or an engine still works.
+    #[test]
+    fn stop_waits_for_every_part() {
+        let mut b = Bench::working();
+        let busy = Arc::new(Mutex::new(()));
+        let (hold, wait) = (busy.lock().unwrap(), busy.clone());
+        b.model.emergency.register(helios_core::StopPart::Audio, move || drop(wait.lock()));
+        b.model.stop();
+        b.script.finish(None);
+        b.until(|b| !b.model.is_running());
+        b.settle();
+        assert!(*b.phase() == Phase::Stopping && b.hold() == Some(Hold::Stopped));
+        drop(hold);
+        b.until_phase(Phase::Stopped);
+    }
+
+    /// Stop means everything, also what was only waiting.
+    #[test]
+    fn stop_forgets_what_was_waiting() {
+        let mut b = Bench::working();
+        b.model.send(NewTask::new("second"));
+        b.system.press(stop_key());
+        assert_eq!(b.hold(), Some(Hold::Stopped), "at once, without waiting for the main thread");
+        b.script.finish(Some(done("too late")));
+        b.until_phase(Phase::Stopped);
+        b.model.send(NewTask::new("third"));
+        b.until(|b| b.script.requests().len() == 2);
+        b.script.finish(None);
+        b.settle();
+        assert_eq!(b.script.requests(), ["first", "third"]);
+    }
+
+    /// The user stops a task because they want something else, and does not wait until it has ended.
+    #[test]
+    fn a_request_during_a_stop_comes_next() {
+        let mut b = Bench::working();
+        b.model.pause();
+        b.model.stop();
+        b.model.add(NewTask::new("second"));
+        assert!(b.script.added.lock().unwrap().is_empty(), "not to the task that is ending");
+        b.script.finish(None);
+        b.until(|b| b.script.requests().len() == 2);
+        assert!(*b.phase() == Phase::Thinking && b.hold().is_none());
+        b.script.finish(None);
+    }
+
+    /// If something does not let go, the user has to hear it and get the Escape key back.
+    #[test]
+    fn a_stop_that_hangs_says_so() {
+        let hangs = Phase::Failed(Problem::new(ErrorCode::StopIncomplete));
+        let mut b = Bench::with_limit(Duration::from_millis(50));
+        b.begin();
+        b.model.stop();
+        b.until_phase(hangs.clone());
+        assert!(!b.armed() && b.hold() == Some(Hold::Stopped), "nothing may act meanwhile");
+        b.model.clear();
+        b.model.send(NewTask::new("second"));
+        assert!(*b.phase() == hangs && b.script.requests().len() == 1, "it says so again");
+        b.script.finish(None);
+        b.until(|b| b.script.requests().len() == 2);
+        assert!(*b.phase() == Phase::Thinking && b.armed());
+        b.script.finish(None);
+    }
+
+    fn taken() -> Phase {
+        Phase::Failed(Problem::about(ErrorCode::ShortcutTaken, format!("key {}", stop_key().code)))
+    }
+
+    #[test]
+    fn starts_only_with_a_stop_key() {
+        let mut b = Bench::new();
+        b.system.taken.borrow_mut().insert(stop_key());
+        b.model.send(NewTask::new("x"));
+        assert_eq!(*b.phase(), taken());
+        b.settle();
+        assert!(b.script.requests().is_empty() && !b.model.is_running());
+    }
+
+    #[test]
+    fn goes_on_only_with_a_stop_key() {
+        let mut b = Bench::working();
+        b.model.pause();
+        b.system.taken.borrow_mut().insert(stop_key());
+        b.model.resume();
+        assert!(b.model.signal.is_tripped(b.script.tokens.lock().unwrap()[0]) && b.hold() == Some(Hold::Stopped), "nothing may act");
+        b.script.finish(None);
+        b.until_phase(taken());
+        b.settle();
+        assert_eq!(*b.phase(), taken(), "and the reason stays on the screen");
+    }
+
+    #[test]
+    fn the_stop_key_is_taken_only_while_working() {
+        let mut b = Bench::working();
+        assert!(b.armed());
+        b.model.pause();
+        assert!(!b.armed(), "the user is in control and needs the key");
+        b.model.resume();
+        assert!(b.armed());
+        b.script.finish(Some(done("")));
+        b.until(|b| !b.model.is_running());
+        assert!(!b.armed());
+    }
+
+    /// The question "Quit anyway?" is answered with Escape too. That must not stop the task behind it.
+    #[test]
+    fn asking_whether_to_quit_holds_the_task() {
+        let mut b = Bench::new();
+        assert!(b.model.may_quit(|_| panic!("there is nothing to ask")));
+        b.begin();
+        let system = b.system.clone();
+        assert!(!b.model.may_quit(|model| {
+            assert!(model.arbiter.current() == Some(Hold::Button) && !system.has(stop_key()));
+            false
+        }));
+        assert!(b.hold().is_none() && b.armed() && *b.phase() == Phase::Thinking, "it goes on as if nothing had happened");
+        assert!(b.model.may_quit(|_| true));
+        assert_eq!(b.hold(), Some(Hold::Button));
+        b.script.finish(None);
+    }
+
+    #[test]
+    fn one_after_the_other() {
+        let mut b = Bench::working();
+        let file = Attachment { path: "/tmp/a".into(), kind: AttachmentKind::File, bytes: 1 };
+        let hurry = NewTask { attachments: vec![file], brain: Brain::Helper, ..NewTask::new("and hurry") };
+        b.model.send(NewTask::new("second"));
+        b.model.add(hurry.clone());
+        assert_eq!(*b.script.added.lock().unwrap(), [hurry], "with its files and with the model it was meant for");
+        b.script.finish(Some(done("1")));
+        b.until(|b| b.script.requests().len() == 2);
+        assert_eq!(b.model.requests(), ["second", "first"], "newest first, for the up arrow");
+        assert_eq!(b.model.activity.earlier, Some(done("1")), "otherwise nobody would ever see that answer");
+        b.script.finish(Some(done("2")));
+        b.until(|b| !b.model.is_running());
+        b.model.send(NewTask::new("third"));
+        assert_eq!(b.model.activity.earlier, None, "whoever asks for the next thing has seen the answer");
+        b.script.finish(None);
+    }
+
+    /// The task may end while the user is still typing.
+    #[test]
+    fn an_addition_that_comes_too_late_is_a_task_of_its_own() {
+        let mut b = Bench::working();
+        b.script.finish(Some(done("1")));
+        b.until(|b| !b.model.is_running());
+        b.model.add(NewTask::new("use the blue one"));
+        b.until(|b| b.script.requests().len() == 2);
+        assert!(b.script.added.lock().unwrap().is_empty());
+        b.script.finish(None);
+    }
+
+    #[test]
+    fn a_task_that_ends_without_a_word_is_not_forgotten() {
+        let mut b = Bench::working();
+        b.script.finish(None);
+        b.until_phase(Phase::Unconfirmed);
+    }
+
+    /// Typing into Helios is not grabbing the computer, and what was paused before stays paused.
+    #[test]
+    fn bar_holds_task() {
+        let mut b = Bench::working();
+        b.model.bar_opened();
+        assert!(b.hold() == Some(Hold::Button) && b.model.ignores_input());
+        b.model.bar_closed(false);
+        assert!(b.hold().is_none() && !b.model.ignores_input());
+        b.model.pause();
+        b.model.bar_opened();
+        b.model.bar_closed(false);
+        assert_eq!(b.hold(), Some(Hold::Button), "it was paused before");
+        b.model.resume();
+        b.model.bar_opened();
+        b.model.arbiter.hold(Hold::User); // meanwhile the user grabbed the mouse
+        b.model.bar_closed(false);
+        assert_eq!(b.hold(), Some(Hold::User), "the bar ends only its own pause");
+        b.model.bar_opened();
+        b.model.bar_closed(true);
+        assert_eq!(b.hold(), None, "sending goes on");
+        b.model.bar_opened();
+        b.script.finish(Some(done("")));
+        b.until(|b| !b.model.is_running());
+        b.model.bar_closed(false);
+        assert_eq!(b.hold(), None, "also if the task has ended meanwhile");
+    }
+
+    #[test]
+    fn the_shortcuts_do_what_they_say() {
+        let mut b = Bench::new();
+        let summoned = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = summoned.clone();
+        b.model.on_summon = Some(Box::new(move || count.set(count.get() + 1)));
+        b.system.press((keys::SUMMON.fallback)());
+        b.model.pump();
+        assert_eq!(summoned.get(), 1);
+        b.begin();
+        for phase in [Phase::Paused, Phase::Thinking] {
+            b.system.press((keys::PAUSE.fallback)());
+            b.model.pump();
+            assert_eq!(*b.phase(), phase);
+        }
+        b.system.press(stop_key());
+        b.script.finish(None);
+        b.until_phase(Phase::Stopped);
+    }
+
+    /// The main thread sleeps until somebody has news for it.
+    #[test]
+    fn news_wake_the_main_thread() {
+        let b = Bench::new();
+        let (tell, told) = mpsc::channel();
+        b.model.on_news(move || tell.send(()).unwrap());
+        b.model.arbiter.hold(Hold::User);
+        assert!(told.recv_timeout(Duration::from_secs(1)).is_ok());
+    }
+}

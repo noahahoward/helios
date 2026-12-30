@@ -214,6 +214,7 @@ mod tests {
         keys.change(Shortcut::Summon, FREE).unwrap(); // choosing the same again works
         assert!(system.has(FREE) && settings.get(&SUMMON) == FREE);
         assert!(keys.change(Shortcut::Pause, FREE).is_err(), "Helios itself uses it already");
+        assert!(keys.change(Shortcut::Pause, stop()).is_err(), "also the stop key, although nobody holds it right now");
     }
 
     #[test]
