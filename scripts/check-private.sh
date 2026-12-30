@@ -7,8 +7,12 @@
 #
 # Looks at HEAD if no commit is given. With --remote only what is on that remote counts as published.
 #
+# Programs and pictures are searched as well. Any other file that is not text is reported, because nobody can tell what is
+# in it.
+#
 # Runs before every push (.githooks/pre-push). Exit: 0 clean, 1 found something, 2 could not look.
 set -uo pipefail
+export LC_ALL=C                              # otherwise a line with bytes that are no UTF-8 is skipped without a word
 
 fail() { echo "check-private: $1" >&2; exit 2; }
 root=$(git rev-parse --show-toplevel 2>/dev/null) && [ -n "$root" ] && cd "$root" || fail "this is not a git repository"
@@ -16,25 +20,31 @@ root=$(git rev-parse --show-toplevel 2>/dev/null) && [ -n "$root" ] && cd "$root
 remote=""
 if [ "${1:-}" = "--remote" ]; then remote=${2:-}; shift 2; fi
 
-path='/Users/[A-Za-z]'
+path='/Users/[A-Za-z][A-Za-z0-9._-]*'
 address='[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}'
 # Addresses that are meant to be public, and image names such as icon@2x.png.
 allowed='@(users\.noreply\.github\.com|anthropic\.com|([A-Za-z0-9-]+\.)*example\.com|[23]x\.[a-z]+)$'
+pictures='\.(png|jpe?g|gif|icns|heic|webp)"?$'
 # Licence texts of other people keep their authors' addresses.
 scope=(-- . ':(exclude)App/Resources/ThirdParty')
+nothing=$(git hash-object -t tree /dev/null)
 
 found=""
 note() { [ -z "$1" ] || found+="$1"$'\n'; }
 label() { while IFS= read -r line; do printf '%s: %s\n' "$1" "$line"; done; }          # puts "$1: " before every line
 
 look_at_files() {                            # look_at_files <--cached or a commit>
-  local out code
-  out=$(git grep -nIE -e "$path" "$1" "${scope[@]}"); code=$?
+  local out code against=("$nothing" "$1")
+  out=$(git grep -naoE -e "$path" "$1" "${scope[@]}"); code=$?
   [ "$code" -le 1 ] || fail "git grep failed"          # 1 means nothing found, more means it did not look
   note "$out"
-  out=$(git grep -nIoE -e "$address" "$1" "${scope[@]}"); code=$?
+  out=$(git grep -naoE -e "$address" "$1" "${scope[@]}"); code=$?
   [ "$code" -le 1 ] || fail "git grep failed"
   note "$(grep -vE "$allowed" <<< "$out")"
+  # git counts the lines of a text and prints "-" for everything else.
+  [ "$1" != --cached ] || against=(--cached "$nothing")
+  out=$(git -c core.quotePath=false diff --no-ext-diff --no-textconv --numstat "${against[@]}" "${scope[@]}") || fail "git diff failed"
+  note "$(sed -n $'s/^-\t-\t//p' <<< "$out" | grep -viE "$pictures" | label "not a text, so it could not be checked")"
 }
 
 look_at_text() {                             # look_at_text <where> <text>

@@ -17,6 +17,12 @@ case "${1:-debug}" in
   release) config=Release ;;
   *) sed -n '2,8s/^# \{0,1\}//p' "$0" >&2; exit 64 ;;
 esac
+folder=${HELIOS_OUT:-$HOME/Applications}
+target="$folder/Helios.app"
+if [ -e "$target" ]; then
+  id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$target/Contents/Info.plist" 2>/dev/null) || id="unknown"
+  [ "$id" = io.github.noahahoward.helios ] || { echo "$target is another app ($id). Move it away first." >&2; exit 1; }
+fi
 command -v xcodegen > /dev/null || { echo "xcodegen is missing. Install it with: brew install xcodegen" >&2; exit 1; }
 Engines/build.sh check main > /dev/null
 scripts/third-party.sh > /dev/null
@@ -58,8 +64,6 @@ sign "$staged/Contents/Helpers/llama-server"
 sign --entitlements "$entitlements" "$staged"
 codesign --verify --strict --deep "$staged"
 
-folder=${HELIOS_OUT:-$HOME/Applications}
-target="$folder/Helios.app"
 mkdir -p "$folder"
 if pkill -TERM -f "^$target/Contents/MacOS/Helios"; then
   for _ in $(seq 50); do pgrep -f "^$target/Contents/MacOS/Helios" > /dev/null || break; sleep 0.1; done

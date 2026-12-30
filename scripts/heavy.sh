@@ -51,11 +51,12 @@ fi
 
 log() { printf '%s\t%s\t%s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" "$what" >> "$dir/log"; }
 child=""
-finish() {
-  if [ -n "$child" ] && kill -0 "$child" 2>/dev/null; then
+finish() {                      # ends the job, and also what a finished job left running
+  if [ -n "$child" ] && kill -0 -- "-$child" 2>/dev/null; then
     kill -TERM -- "-$child" 2>/dev/null
-    for _ in $(seq 100); do kill -0 "$child" 2>/dev/null || break; sleep 0.1; done
+    for _ in $(seq 100); do kill -0 -- "-$child" 2>/dev/null || break; sleep 0.1; done
     kill -KILL -- "-$child" 2>/dev/null
+    log "ended what was still running"
   fi
   rm -f "$dir/lock"
 }
@@ -69,6 +70,5 @@ set -m                          # the job gets a process group of its own, so al
 child=$!
 set +m
 wait "$child"; code=$?
-child=""
 log "end (code $code, $((SECONDS - began)) s)"
 exit "$code"

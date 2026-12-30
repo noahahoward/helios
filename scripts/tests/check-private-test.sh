@@ -2,7 +2,9 @@
 # Runs scripts/check-private.sh inside throwaway repositories and checks what it says.
 # The bad examples are put together from pieces, so this file does not trip the check itself.
 set -uo pipefail
+unset $(git rev-parse --local-env-vars)      # started by a git hook, this test would otherwise work on the real repository
 script="$(cd "$(dirname "$0")/.." && pwd)/check-private.sh"
+self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 home_path="/Us""ers/alice/notes.txt"
 mail="alice@""mail.test"
 passed=0; failed=0
@@ -93,8 +95,41 @@ repo; hook 0; git init -q --bare "$dir/backup.git"; git remote add backup "$dir/
 save a.md "see $home_path"; git push -q --no-verify backup main 2>/dev/null; save a.md "clean now"
 expect "a leak on another remote is not published here yet" 1 "a.md:1:" git push -q origin main
 
+repo; printf 'x\000\377\376see %s\000' "$home_path" > tool; git add tool
+expect "a path inside a program is caught" 1 "tool" bash "$script"
+
+repo; printf 'see %s' "$home_path" | iconv -f UTF-8 -t UTF-16 > notes.txt; git add notes.txt
+expect "a file nobody can read is reported" 1 "notes.txt" bash "$script"
+
+repo; printf '\211PNG\r\n\032\n\000\000picture' > a.png; git add a.png
+expect "a picture is fine" 0 "" bash "$script"
+
 repo; hook 1; save a.md "clean"
 expect "failing checks stop the push" 1 "" git push -q origin main
+
+# Git tells a hook which repository it runs for. In a linked worktree it does so in the environment, and then every git
+# command that is meant for another repository would work on this one.
+repo; hook 0; printf '#!/bin/bash\n[ -z "${GIT_DIR:-}" ] || { echo "GIT_DIR is still set"; exit 1; }\n' > test.sh; save a.md "clean"
+git worktree add -q -b side "$dir/side" 2>/dev/null; cd "$dir/side" || exit 1
+expect "checks before a push from a linked worktree do not carry its settings" 0 "" git push -q origin side
+
+if [ "${1:-}" != inner ]; then
+  repo; save a.md "mine"; real="$dir/clone"
+  state() { git -C "$real" rev-parse HEAD; git -C "$real" tag; git -C "$real" config --local --list | sort; }
+  before=$(state)
+  as_a_hook() { (cd "$real" && GIT_DIR="$real/.git" GIT_WORK_TREE="$real" GIT_INDEX_FILE="$real/.git/index" bash "$@" > /dev/null 2>&1); }
+  as_a_hook "$self" inner
+  if [ "$(state)" = "$before" ]; then passed=$((passed + 1)); else failed=$((failed + 1)); echo "FAILED: this test leaves a hook's own repository alone"; fi
+  cd /; rm -rf "$dir"
+
+  repo; save a.md "mine"; real="$dir/clone"; before=$(state)
+  git init -q "$dir/source"; git -C "$dir/source" -c user.name=me -c user.email=1+me@users.noreply.github.com commit -q --allow-empty -m engine
+  mkdir "$dir/Engines"; cp "$(dirname "$script")/../Engines/build.sh" "$dir/Engines/"
+  printf 'LLAMA_REPO=%s\nLLAMA_COMMIT=%s\nLLAMA_TAG=b1\n' "$dir/source" "$(git -C "$dir/source" rev-parse HEAD)" > "$dir/Engines/pins.env"
+  as_a_hook "$dir/Engines/build.sh" fetch main
+  if [ "$(state)" = "$before" ] && [ -d "$dir/Engines/src/llama.cpp/.git" ]; then passed=$((passed + 1)); else failed=$((failed + 1)); echo "FAILED: fetching the engine leaves a hook's own repository alone"; fi
+  cd /; rm -rf "$dir"
+fi
 
 echo "$passed passed, $failed failed"
 [ "$failed" -eq 0 ]

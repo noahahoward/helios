@@ -17,6 +17,7 @@ import random
 import re
 import secrets
 import shutil
+import signal
 import socket
 import statistics
 import struct
@@ -589,6 +590,7 @@ def main():
     out = Path(options.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     results = {"model": options.name, "override": options.override, "engine": "b13812", "tests": {}}
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))      # so that the engine is ended below
 
     def record(name, passed, facts, seconds):
         results["tests"][name] = {"pass": passed, "seconds": round(seconds, 1), "facts": facts}

@@ -9,6 +9,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 source pins.env
+unset $(git rev-parse --local-env-vars)      # started by a git hook, the commands below would work on that repository
 
 die() { echo "Engines: $1" >&2; exit 1; }
 

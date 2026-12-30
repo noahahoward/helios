@@ -37,5 +37,10 @@ if [ -z "$child" ]; then alive="never started"          # and nothing to kill: "
 elif kill -0 "$child" 2>/dev/null; then alive=yes; kill -KILL "$child"; fi
 check "exit codes come through, and ending the script ends the job" "$code alive: $alive, locks: $(ls "$HEAVY_DIR" | grep -c lock)" "7 alive: no, locks: 0"
 
+heavy --mem 1 --disk 1 --ok me -- bash -c "sleep 300 & echo \$! > '$work/left'" > /dev/null
+left=$(cat "$work/left" 2>/dev/null); sleep 0.3; alive=no
+if [ -z "$left" ]; then alive="never started"; elif kill -0 "$left" 2>/dev/null; then alive=yes; kill -KILL "$left"; fi
+check "what a finished job leaves running is ended" "$alive" "no"
+
 echo "$passed passed, $failed failed"
 [ "$failed" -eq 0 ]

@@ -2,6 +2,9 @@
 # Runs before every push. Turned on once per clone with: ./test.sh --install-hook
 # To push without it, once: git push --no-verify
 cd "$(git rev-parse --show-toplevel)" || exit 1
+# In a linked worktree git tells a hook which repository it runs for, and then every git command the checks run in another
+# folder would work on this repository.
+unset $(git rev-parse --local-env-vars)
 tips=()
 while read -r _ sha _ _; do
   [[ "$sha" =~ ^0+$ ]] || tips+=("$sha")     # all zeros: a branch is being deleted

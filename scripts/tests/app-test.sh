@@ -12,6 +12,10 @@ leaf() { requirement "$1" | grep -oE 'leaf = H"[0-9a-f]+"'; }
 allows() { codesign -d --entitlements - --xml "$1" 2>/dev/null | plutil -convert json -o - - 2>/dev/null | jq -r 'keys | join(" ")'; }
 hardened() { codesign -dv "$1" 2>&1 | grep -c 'flags=.*runtime'; }
 
+mkdir -p "$app/Contents"; plutil -create xml1 "$app/Contents/Info.plist"; plutil -insert CFBundleIdentifier -string com.example.helios "$app/Contents/Info.plist"
+./build-app.sh debug > /dev/null 2>&1; check "another app with the same name is left alone" "$? $(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" "1 com.example.helios"
+rm -rf "$app"
+
 ./build-app.sh debug > /dev/null; check "a debug build works" "$?" 0
 first=$(requirement "$app")
 check "macOS will know it by its certificate" "$(grep -c 'identifier "io.github.noahahoward.helios" and certificate leaf = H"' <<< "$first")" 1
