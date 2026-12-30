@@ -1,43 +1,35 @@
-import { Button, Switch, ComboBox, ScrollView, TabWidget } from "std-widgets.slint";
-import { Theme, Icon, Label, IconButton } from "theme.slint";
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Icon, Label, Quiet, Push, IconPush, Toggle, Segments, Keycap, Rule, Group } from "theme.slint";
+import { Sun, Glow } from "sun.slint";
 
+export enum Sign { cursor, window }
 export struct AppRow { name: string, allowed: bool, waiting: bool }
-export struct PermissionRow { name: string, why: string, state: string, good: bool, button: string, help: bool, icon: image }
+export struct PermissionRow { name: string, why: string, state: string, good: bool, button: string, help: bool, sign: Sign }
 export struct KeyRow { name: string, keys: string, problem: string, listening: bool }
 
-component Card inherits Rectangle {
-    background: Theme.card;
-    border-radius: 12px;
-    border-width: 1px;
-    border-color: Theme.line;
-}
-
-component Rule inherits Rectangle { height: 1px; background: Theme.line; }
+component Title inherits Label { font-size: 26px; font-weight: 700; letter-spacing: -0.3px; }
+component Heading inherits Label { font-size: 15px; font-weight: 600; }
 
 component PermissionLine inherits HorizontalLayout {
     in property <PermissionRow> entry;
     callback act;
     callback help;
-    padding: 14px;
+    padding: 16px;
     spacing: 14px;
-    VerticalLayout { alignment: start; padding-top: 2px; Icon { source: root.entry.icon; colorize: Theme.amber; } }
+    VerticalLayout { alignment: start; Icon { source: root.entry.sign == Sign.cursor ? @image-url("icons/cursor.svg") : @image-url("icons/window.svg"); size: 20px; colorize: Theme.quiet; } }
     VerticalLayout {
         horizontal-stretch: 1;
-        alignment: center;
+        alignment: start;
         spacing: 3px;
         Label { text: root.entry.name; font-weight: 600; }
-        Label { text: root.entry.why; color: Theme.quiet; font-size: 13px; }
+        Quiet { text: root.entry.why; }
+        Quiet { text: root.entry.state; color: root.entry.good ? Theme.good : Theme.ember; font-weight: 500; }
     }
-    VerticalLayout {
-        alignment: center;
-        spacing: 6px;
-        Label { text: root.entry.state; color: root.entry.good ? Theme.green : Theme.quiet; horizontal-alignment: right; wrap: no-wrap; font-size: 13px; }
-        HorizontalLayout {
-            alignment: end;
-            spacing: 6px;
-            if root.entry.help: Button { text: "Not working?"; clicked => { root.help(); } }
-            if root.entry.button != "": Button { text: root.entry.button; primary: !root.entry.help; clicked => { root.act(); } }
-        }
+    HorizontalLayout {
+        alignment: end;
+        spacing: 8px;
+        if root.entry.help: VerticalLayout { alignment: center; Push { text: "Not working?"; clicked => { root.help(); } } }
+        if root.entry.button != "": VerticalLayout { alignment: center; Push { text: root.entry.button; main: !root.entry.help; clicked => { root.act(); } } }
     }
 }
 
@@ -50,32 +42,39 @@ export component PermissionsView inherits Rectangle {
     callback help(int);
     callback allow(int);
     callback add-app;
-    background: Theme.floor;
     ScrollView {
         VerticalLayout {
-            padding: 24px;
-            spacing: 12px;
+            padding: 32px;
+            padding-top: 28px;
             alignment: start;
-            Label { text: "Permissions"; font-size: 24px; font-weight: 700; accessible-role: text; }
-            Card { VerticalLayout { for row[i] in root.rows: VerticalLayout { if i > 0: Rule { } PermissionLine { entry: row; act => { root.act(i); } help => { root.help(i); } } } } }
-            Label { text: root.note; color: Theme.quiet; font-size: 13px; }
-            if root.has-app-list: Label { text: "Apps Helios may use"; font-size: 16px; font-weight: 600; }
-            if root.has-app-list: Card {
-                VerticalLayout {
-                    for app[i] in root.apps: VerticalLayout {
-                        if i > 0: Rule { }
-                        HorizontalLayout {
-                            padding: 11px;
-                            padding-left: 14px;
-                            padding-right: 14px;
-                            Label { text: app.name; horizontal-stretch: 1; vertical-alignment: center; }
-                            if app.allowed: Label { text: "Allowed"; color: Theme.green; font-size: 13px; vertical-alignment: center; }
-                            if !app.allowed: Button { text: app.waiting ? "Waiting…" : "Allow…"; enabled: !app.waiting; accessible-label: "Allow " + app.name; clicked => { root.allow(i); } }
+            Title { text: "Permissions"; }
+            Rectangle { height: 18px; }
+            Group { VerticalLayout { for row[i] in root.rows: VerticalLayout { if i > 0: Rule { } PermissionLine { entry: row; act => { root.act(i); } help => { root.help(i); } } } } }
+            Rectangle { height: 10px; }
+            Quiet { text: root.note; }
+            if root.has-app-list: VerticalLayout {
+                padding-top: 30px;
+                HorizontalLayout {
+                    Heading { text: "Apps Helios may use"; vertical-alignment: center; horizontal-stretch: 1; }
+                    Push { text: "Add an app…"; clicked => { root.add-app(); } }
+                }
+                Rectangle { height: 12px; }
+                Group {
+                    VerticalLayout {
+                        for app[i] in root.apps: VerticalLayout {
+                            if i > 0: Rule { }
+                            HorizontalLayout {
+                                height: 48px;
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                Label { text: app.name; horizontal-stretch: 1; vertical-alignment: center; }
+                                if app.allowed: Quiet { text: "Allowed"; color: Theme.good; font-weight: 500; vertical-alignment: center; }
+                                if !app.allowed: VerticalLayout { alignment: center; Push { text: app.waiting ? "Waiting…" : "Allow"; enabled: !app.waiting; accessible-label: "Allow " + app.name; clicked => { root.allow(i); } } }
+                            }
                         }
                     }
                 }
             }
-            if root.has-app-list: HorizontalLayout { alignment: start; Button { text: "Add an app…"; clicked => { root.add-app(); } } }
         }
     }
 }
@@ -83,43 +82,64 @@ export component PermissionsView inherits Rectangle {
 export component TasksView inherits Rectangle {
     in property <[string]> requests;
     in property <string> shortcut;
-    background: Theme.floor;
+    callback new-task;
     if root.requests.length == 0: VerticalLayout {
         alignment: center;
-        spacing: 12px;
-        HorizontalLayout { alignment: center; Icon { source: @image-url("icons/sun.svg"); size: 52px; colorize: Theme.amber; } }
-        Label { text: "Nothing yet"; font-size: 20px; font-weight: 600; horizontal-alignment: center; }
-        Label { text: "Press " + root.shortcut + " and ask for something."; color: Theme.quiet; horizontal-alignment: center; }
+        HorizontalLayout { alignment: center; Sun { size: 72px; glow: Glow.rest; } }
+        Rectangle { height: 18px; }
+        Label { text: "What can Helios do for you?"; font-size: 20px; font-weight: 600; horizontal-alignment: center; }
+        Rectangle { height: 10px; }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 7px;
+            Quiet { text: "Press"; font-size: 14px; vertical-alignment: center; wrap: no-wrap; }
+            Keycap { keys: root.shortcut; }
+            Quiet { text: "in any app and say it in your own words."; font-size: 14px; vertical-alignment: center; wrap: no-wrap; }
+        }
+        Rectangle { height: 22px; }
+        HorizontalLayout { alignment: center; Push { text: "New task"; main: true; clicked => { root.new-task(); } } }
     }
     if root.requests.length > 0: ScrollView {
         VerticalLayout {
-            padding: 24px;
-            spacing: 12px;
+            padding: 32px;
+            padding-top: 28px;
             alignment: start;
-            Label { text: "Tasks"; font-size: 24px; font-weight: 700; }
-            Card { VerticalLayout { for request[i] in root.requests: VerticalLayout { if i > 0: Rule { } HorizontalLayout { padding: 13px; Label { text: request; } } } } }
+            Title { text: "Tasks"; }
+            Rectangle { height: 14px; }
+            for request[i] in root.requests: VerticalLayout {
+                if i > 0: Rule { }
+                HorizontalLayout { padding-top: 13px; padding-bottom: 13px; Label { text: request; } }
+            }
         }
     }
 }
 
-component Choice inherits Rectangle {
+component Place inherits Rectangle {
     in property <string> name;
     in property <image> icon;
     in property <bool> chosen;
     callback clicked;
     height: 34px;
-    border-radius: 8px;
-    background: chosen ? Theme.line : touch.has-hover ? Theme.line.transparentize(50%) : transparent;
+    border-radius: Theme.round-control;
+    background: chosen ? Theme.raised : touch.has-hover ? Theme.raised.transparentize(55%) : transparent;
+    animate background { duration: Theme.quick; }
     accessible-role: tab;
     accessible-label: name;
     accessible-item-selected: chosen;
     accessible-action-default => { root.clicked(); }
+    focus := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return { root.clicked(); return accept; }
+            reject
+        }
+    }
     touch := TouchArea { clicked => { root.clicked(); } }
     HorizontalLayout {
-        padding-left: 10px;
-        spacing: 9px;
-        VerticalLayout { alignment: center; Icon { source: root.icon; size: 17px; colorize: root.chosen ? Theme.amber : Theme.quiet; } }
-        Label { text: root.name; vertical-alignment: center; wrap: no-wrap; }
+        padding-left: 11px;
+        spacing: 10px;
+        VerticalLayout { alignment: center; Icon { source: root.icon; size: 17px; colorize: root.chosen || focus.has-focus ? Theme.text : Theme.quiet; } }
+        Label { text: root.name; color: root.chosen ? Theme.text : Theme.quiet; font-weight: root.chosen ? 600 : 500; vertical-alignment: center; wrap: no-wrap; }
     }
 }
 
@@ -139,31 +159,42 @@ export component MainView inherits Rectangle {
     callback add-app;
     background: Theme.floor;
     HorizontalLayout {
-        Rectangle {
-            width: 200px;
-            background: Theme.card;
-            VerticalLayout {
-                padding: 12px;
-                padding-top: 16px;
-                spacing: 4px;
-                Choice { name: "Tasks"; icon: @image-url("icons/list.svg"); chosen: root.page == 0; clicked => { root.page = 0; } }
-                Choice { name: "Permissions"; icon: @image-url("icons/lock.svg"); chosen: root.page == 1; clicked => { root.page = 1; } }
-                Rectangle { }
-                HorizontalLayout {
-                    spacing: 6px;
-                    IconButton { name: "New task"; icon: @image-url("icons/plus.svg"); clicked => { root.new-task(); } }
-                    IconButton { name: "Settings"; icon: @image-url("icons/gear.svg"); clicked => { root.settings(); } }
-                    Rectangle { }
-                }
-            }
+        VerticalLayout {
+            width: 196px;
+            padding: 14px;
+            padding-top: 20px;
+            spacing: 3px;
+            Place { name: "Tasks"; icon: @image-url("icons/list.svg"); chosen: root.page == 0; clicked => { root.page = 0; } }
+            Place { name: "Permissions"; icon: @image-url("icons/key.svg"); chosen: root.page == 1; clicked => { root.page = 1; } }
+            Rectangle { }
+            Place { name: "Settings"; icon: @image-url("icons/gear.svg"); clicked => { root.settings(); } }
         }
         Rectangle { width: 1px; background: Theme.line; }
         Rectangle {
             horizontal-stretch: 1;
-            if root.page == 0: TasksView { requests: root.requests; shortcut: root.shortcut; }
+            if root.page == 0: TasksView { requests: root.requests; shortcut: root.shortcut; new-task => { root.new-task(); } }
             if root.page == 1: PermissionsView { rows: root.rows; apps: root.apps; has-app-list: root.has-app-list; note: root.note; act(i) => { root.act(i); } help(i) => { root.help(i); } allow(i) => { root.allow(i); } add-app => { root.add-app(); } }
         }
     }
+}
+
+component Setting inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> detail;
+    in property <bool> warns;
+    padding-left: 16px;
+    padding-right: 16px;
+    padding-top: 11px;
+    padding-bottom: 11px;
+    spacing: 16px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        spacing: 2px;
+        Label { text: root.name; }
+        if root.detail != "": Quiet { text: root.detail; color: root.warns ? Theme.bad : Theme.quiet; }
+    }
+    VerticalLayout { alignment: center; @children }
 }
 
 export component SettingsView inherits Rectangle {
@@ -171,49 +202,74 @@ export component SettingsView inherits Rectangle {
     in property <bool> menu-bar;
     in property <string> menu-bar-name;
     in property <int> cursor;
+    in property <bool> corner;
     in property <[KeyRow]> keys;
     in property <string> problem;
+    callback set-corner(bool);
     callback set-open-at-login(bool);
     callback set-menu-bar(bool);
     callback set-cursor(int);
     callback record(int);
     background: Theme.floor;
     VerticalLayout {
-        padding: 24px;
-        spacing: 12px;
+        padding: 26px;
+        padding-top: 22px;
         alignment: start;
-        Label { text: "General"; font-size: 16px; font-weight: 600; }
-        Card {
-            VerticalLayout {
-                HorizontalLayout { padding: 13px; Label { text: "Open at login"; horizontal-stretch: 1; vertical-alignment: center; } Switch { checked: root.open-at-login; accessible-label: "Open at login"; toggled => { root.set-open-at-login(self.checked); } } }
-                Rule { }
-                HorizontalLayout { padding: 13px; Label { text: root.menu-bar-name; horizontal-stretch: 1; vertical-alignment: center; } Switch { checked: root.menu-bar; accessible-label: root.menu-bar-name; toggled => { root.set-menu-bar(self.checked); } } }
-                Rule { }
-                HorizontalLayout { padding: 13px; Label { text: "Cursor movement"; horizontal-stretch: 1; vertical-alignment: center; } ComboBox { width: 140px; model: ["Natural", "Fast", "Instant"]; current-index: root.cursor; accessible-label: "Cursor movement"; selected => { root.set-cursor(self.current-index); } } }
-            }
-        }
-        if root.problem != "": Label { text: root.problem; color: Theme.red; font-size: 13px; }
-        Label { text: "Shortcuts"; font-size: 16px; font-weight: 600; }
-        Card {
+        Heading { text: "Opening Helios"; }
+        Rectangle { height: 10px; }
+        Group {
             VerticalLayout {
                 for key[i] in root.keys: VerticalLayout {
                     if i > 0: Rule { }
-                    HorizontalLayout {
-                        padding: 11px;
-                        padding-left: 13px;
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            alignment: center;
-                            spacing: 3px;
-                            Label { text: key.name; }
-                            if key.problem != "": Label { text: key.problem; color: Theme.red; font-size: 13px; }
-                        }
-                        VerticalLayout { alignment: center; Button { text: key.listening ? "Press the keys…" : key.keys; accessible-label: key.name + ": " + key.keys; clicked => { root.record(i); } } }
-                    }
+                    Setting { name: key.name; detail: key.problem; warns: true; Push { text: key.listening ? "Press the keys…" : key.keys; accessible-label: key.name + ": " + key.keys; clicked => { root.record(i); } } }
                 }
+                Rule { }
+                Setting { name: "Bottom left corner"; detail: "Throw the mouse into it to open Helios."; Toggle { name: "Bottom left corner opens Helios"; on: root.corner; toggled(on) => { root.set-corner(on); } } }
             }
         }
-        Label { text: "They work in every app. The stop key stops Helios only while it is working; the rest of the time it belongs to the app you are in."; color: Theme.quiet; font-size: 13px; }
+        Rectangle { height: 8px; }
+        Quiet { text: "Shortcuts work in every app. The stop key belongs to Helios only while it is working."; }
+        Rectangle { height: 26px; }
+        Heading { text: "General"; }
+        Rectangle { height: 10px; }
+        Group {
+            VerticalLayout {
+                Setting { name: "Cursor movement"; Segments { name: "Cursor movement"; choices: ["Natural", "Fast", "Instant"]; chosen: root.cursor; choose(i) => { root.set-cursor(i); } } }
+                Rule { }
+                Setting { name: root.menu-bar-name; Toggle { name: root.menu-bar-name; on: root.menu-bar; toggled(on) => { root.set-menu-bar(on); } } }
+                Rule { }
+                Setting { name: "Open at login"; Toggle { name: "Open at login"; on: root.open-at-login; toggled(on) => { root.set-open-at-login(on); } } }
+            }
+        }
+        if root.problem != "": Rectangle { height: 8px; }
+        if root.problem != "": Quiet { text: root.problem; color: Theme.bad; }
+    }
+}
+
+// The one big moment: on the first start the sun comes up.
+component Sunrise inherits Rectangle {
+    property <float> going;
+    property <float> risen: Theme.still ? 1 : going;
+    init => { root.going = 1; }
+    animate going { duration: 1400ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    background: Theme.dark ? @linear-gradient(180deg, #1a1f2b 0%, #2a3047 58%, #5b4350 100%) : @linear-gradient(180deg, #dfe8f5 0%, #eef1f6 55%, #ffe9c9 100%);
+    clip: true;
+    Rectangle {
+        width: 420px;
+        height: 420px;
+        x: (parent.width - self.width) / 2;
+        y: parent.height - 134px - 76px * root.risen;
+        border-radius: 210px;
+        opacity: root.risen;
+        background: @radial-gradient(circle, #ffc45c8c 0%, #f59a2333 38%, #f59a2300 70%);
+    }
+    Rectangle {
+        width: 132px;
+        height: 132px;
+        x: (parent.width - self.width) / 2;
+        y: parent.height + 10px - 76px * root.risen;
+        border-radius: 66px;
+        background: @linear-gradient(170deg, #ffd27a 0%, #f59a23 75%);
     }
 }
 
@@ -228,38 +284,38 @@ export component WelcomeView inherits Rectangle {
     callback help(int);
     callback finish;
     background: Theme.floor;
-    VerticalLayout {
-        padding: 28px;
-        spacing: 16px;
-        if root.page == 0: VerticalLayout {
-            vertical-stretch: 1;
-            alignment: center;
-            spacing: 14px;
-            HorizontalLayout { alignment: center; Icon { source: @image-url("icons/sun.svg"); size: 70px; colorize: Theme.amber; } }
-            Label { text: "Helios"; font-size: 32px; font-weight: 700; horizontal-alignment: center; }
-            Label { text: "AI that runs on this computer and can use your apps for you."; font-size: 16px; horizontal-alignment: center; }
-            Label { text: "Nothing you say, type or show it leaves this computer, unless you connect an outside service yourself."; color: Theme.quiet; horizontal-alignment: center; }
-        }
-        if root.page == 1: VerticalLayout {
-            spacing: 12px;
+    if root.page == 0: VerticalLayout {
+        Sunrise { height: 216px; }
+        Rectangle { height: 1px; background: Theme.dark ? #ffc45c66 : #f59a2366; }
+        VerticalLayout {
+            padding: 28px;
             alignment: start;
-            Label { text: "Let Helios use your apps"; font-size: 24px; font-weight: 700; }
-            HorizontalLayout {
-                spacing: 10px;
-                Button { text: "All apps"; primary: root.full-access; clicked => { root.choose(true); } }
-                Button { text: "Only apps I choose"; primary: !root.full-access; clicked => { root.choose(false); } }
-                Rectangle { }
-            }
-            Label { text: root.full-access ? "Helios can help everywhere. It still asks before it sends, buys, deletes or installs anything." : "Helios works only in the apps you allow. You can add more at any time."; color: Theme.quiet; }
-            Card { VerticalLayout { PermissionLine { entry: root.control; act => { root.act(0); } help => { root.help(0); } } Rule { } PermissionLine { entry: root.screen; act => { root.act(1); } help => { root.help(1); } } } }
-            Label { text: root.steps; color: Theme.quiet; font-size: 13px; }
+            Label { text: "Helios"; font-size: 34px; font-weight: 700; letter-spacing: -0.6px; horizontal-alignment: center; }
+            Rectangle { height: 8px; }
+            Label { text: "It uses your apps for you, and it runs on this computer."; font-size: 16px; horizontal-alignment: center; }
+            Rectangle { height: 8px; }
+            Quiet { text: "What you say, type or show stays here, unless you connect an outside service yourself."; horizontal-alignment: center; }
         }
-        if root.page == 1: Rectangle { vertical-stretch: 1; }
+        Rectangle { vertical-stretch: 1; }
+        HorizontalLayout { alignment: center; padding-bottom: 28px; Push { text: "Get started"; main: true; width: 140px; height: 34px; clicked => { root.page = 1; } } }
+    }
+    if root.page == 1: VerticalLayout {
+        padding: 30px;
+        padding-top: 26px;
+        Title { text: "Which apps may Helios use?"; }
+        Rectangle { height: 16px; }
+        HorizontalLayout { alignment: start; Segments { name: "Which apps"; choices: ["All apps", "Only apps I choose"]; chosen: root.full-access ? 0 : 1; choose(i) => { root.choose(i == 0); } } }
+        Rectangle { height: 10px; }
+        Quiet { text: root.full-access ? "Helios can help everywhere. It still asks before it sends, buys, deletes or installs anything." : "Helios works only in the apps you allow. You can add more at any time."; }
+        Rectangle { height: 18px; }
+        Group { vertical-stretch: 0; VerticalLayout { PermissionLine { entry: root.control; act => { root.act(0); } help => { root.help(0); } } Rule { } PermissionLine { entry: root.screen; act => { root.act(1); } help => { root.help(1); } } } }
+        Rectangle { height: 10px; }
+        Quiet { text: root.steps; }
+        Rectangle { vertical-stretch: 1; }
         HorizontalLayout {
-            spacing: 8px;
-            Rectangle { }
-            if root.page == 1: Button { text: "Later"; clicked => { root.finish(); } }
-            Button { text: "Continue"; primary: true; clicked => { if root.page == 0 { root.page = 1; } else { root.finish(); } } }
+            property <bool> ready: root.control.good;
+            alignment: end;
+            Push { text: ready ? "Done" : "Do this later"; main: ready; clicked => { root.finish(); } }
         }
     }
 }

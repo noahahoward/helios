@@ -1,9 +1,59 @@
 import { Palette } from "std-widgets.slint";
 import { BarView, FileChip } from "bar.slint";
 import { StatusView, Line } from "status.slint";
-import { MainView, SettingsView, WelcomeView, AppRow, PermissionRow, KeyRow } from "pages.slint";
-import { Theme, Tone } from "theme.slint";
-export { Palette, Theme, Tone, Line, FileChip, AppRow, PermissionRow, KeyRow }
+import { MainView, SettingsView, WelcomeView, AppRow, PermissionRow, KeyRow, Sign } from "pages.slint";
+import { Theme } from "theme.slint";
+import { Glow } from "sun.slint";
+export { Palette, Theme, Glow, Sign, Line, FileChip, AppRow, PermissionRow, KeyRow }
+
+export enum Command { ask, open, settings, about, licences, updates, project, pause, resume, stop, quit }
+
+// The windows with a frame. On macOS their menus stand at the top of the screen.
+component Framed inherits Window {
+    callback chosen(Command);
+    if Platform.os == OperatingSystemType.macos: MenuBar {
+        Menu {
+            title: "Helios";
+            MenuItem { title: "About Helios"; role: about; activated => { root.chosen(Command.about); } }
+            MenuItem { title: "Settings…"; role: preferences; activated => { root.chosen(Command.settings); } }
+            MenuItem { title: "Quit Helios"; role: quit; activated => { root.chosen(Command.quit); } }
+            MenuItem { title: "New task"; shortcut: @keys(Control + N); activated => { root.chosen(Command.ask); } }
+            MenuItem { title: "Tasks and permissions"; shortcut: @keys(Control + "0"); activated => { root.chosen(Command.open); } }
+        }
+        Menu {
+            title: "Help";
+            MenuItem { title: "Helios on GitHub"; activated => { root.chosen(Command.project); } }
+            MenuItem { title: "Look for updates in the browser"; activated => { root.chosen(Command.updates); } }
+            MenuItem { title: "Licences"; activated => { root.chosen(Command.licences); } }
+        }
+    }
+}
+
+// The sun in the menu bar, or beside the clock on Windows.
+export component Tray inherits SystemTrayIcon {
+    in property <bool> running;
+    in property <bool> paused;
+    in property <string> doing;
+    in property <string> ask-keys;
+    in property <string> pause-keys;
+    in property <string> stop-keys;
+    callback command(Command);
+    // The menu bar may be dark while the windows are light.
+    property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    icon: paused ? (dark ? @image-url("icons/pause-light.svg") : @image-url("icons/pause.svg")) : running ? (dark ? @image-url("icons/sun-full-light.svg") : @image-url("icons/sun-full.svg")) : dark ? @image-url("icons/sun-light.svg") : @image-url("icons/sun.svg");
+    tooltip: running ? "Helios: " + doing : "Helios";
+    Menu {
+        MenuItem { title: "Ask Helios…   " + root.ask-keys; activated => { root.command(Command.ask); } }
+        MenuSeparator { }
+        if root.running && !root.paused: MenuItem { title: "Pause   " + root.pause-keys; activated => { root.command(Command.pause); } }
+        if root.running && root.paused: MenuItem { title: "Continue   " + root.pause-keys; activated => { root.command(Command.resume); } }
+        if root.running: MenuItem { title: "Stop task   " + root.stop-keys; activated => { root.command(Command.stop); } }
+        if root.running: MenuSeparator { }
+        MenuItem { title: "Open Helios"; activated => { root.command(Command.open); } }
+        MenuItem { title: "Settings…"; activated => { root.command(Command.settings); } }
+        MenuItem { title: "Quit Helios"; activated => { root.command(Command.quit); } }
+    }
+}
 
 export component BarWindow inherits Window {
     title: "Helios";
@@ -45,10 +95,13 @@ export component StatusWindow inherits Window {
     callback stop <=> view.stop;
     callback copy <=> view.copy;
     callback act <=> view.act;
+    callback resized <=> view.resized;
     view := StatusView { }
 }
 
-export component MainWindow inherits Window {
+export component MainWindow inherits Framed {
+    callback command(Command);
+    chosen(command) => { root.command(command); }
     title: "Helios";
     preferred-width: 980px;
     preferred-height: 680px;
@@ -70,10 +123,11 @@ export component MainWindow inherits Window {
     view := MainView { }
 }
 
-export component SettingsWindow inherits Window {
+export component SettingsWindow inherits Framed {
+    callback command(Command);
+    chosen(command) => { root.command(command); }
     title: "Settings";
-    width: 540px;
-    preferred-height: 560px;
+    width: 560px;
     in property <bool> open-at-login <=> view.open-at-login;
     in property <bool> menu-bar <=> view.menu-bar;
     in property <string> menu-bar-name <=> view.menu-bar-name;
@@ -83,14 +137,18 @@ export component SettingsWindow inherits Window {
     callback set-open-at-login <=> view.set-open-at-login;
     callback set-menu-bar <=> view.set-menu-bar;
     callback set-cursor <=> view.set-cursor;
+    in property <bool> corner <=> view.corner;
+    callback set-corner <=> view.set-corner;
     callback record <=> view.record;
     view := SettingsView { }
 }
 
-export component WelcomeWindow inherits Window {
+export component WelcomeWindow inherits Framed {
+    callback command(Command);
+    chosen(command) => { root.command(command); }
     title: "Welcome to Helios";
     width: 620px;
-    height: 480px;
+    height: 500px;
     in-out property <int> page <=> view.page;
     in property <bool> full-access <=> view.full-access;
     in property <PermissionRow> control <=> view.control;

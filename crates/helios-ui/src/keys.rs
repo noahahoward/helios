@@ -13,6 +13,7 @@ const COMMAND: u8 = 1;
 const ALT: u8 = 4;
 const CONTROL: u8 = 8;
 /// Escape, Space and P on this system's keyboards.
+pub const ESCAPE: u16 = CODES[0];
 const CODES: [u16; 3] = if cfg!(windows) { [0x1B, 0x20, 0x50] } else { [53, 49, 35] };
 
 pub const SUMMON: Key<Keys> = Key { name: "shortcut.summon", fallback: || Keys { code: CODES[1], modifiers: CONTROL } };

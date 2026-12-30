@@ -1,0 +1,67 @@
+//! Windows, displays and the mouse, as far as the app itself needs them.
+use crate::{App, Displays, Keys, Point, Rect, Result};
+use raw_window_handle::HasWindowHandle;
+use std::{path::PathBuf, rc::Rc};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    /// Any number of files and folders.
+    Files,
+    /// One app.
+    App,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DeskNews {
+    /// By the user's hand, not by Helios. Only while `watch_mouse` is on.
+    Mouse {
+        at: Point,
+        dragging: bool,
+    },
+    /// A key pressed in a window of Helios. Answer true if it is dealt with; then nobody else gets it.
+    Key(Keys),
+    /// Another window has the keyboard now, or none of Helios'.
+    KeyboardMoved,
+    /// The user came back to Helios, for example from the system's settings.
+    CameToFront,
+    /// The app's icon was clicked although it runs already.
+    Reopened,
+    DisplaysChanged,
+    /// The system or the user wants Helios to quit. Answer true if it may.
+    Quit,
+}
+
+/// Everything here belongs to the main thread.
+pub trait Desk {
+    fn listen(&self, tell: Rc<dyn Fn(DeskNews) -> bool>);
+    fn watch_mouse(&self, on: bool);
+    fn mouse(&self) -> Point;
+    fn displays(&self) -> Displays;
+    /// The display without menu bar, Dock or taskbar.
+    fn work_area(&self, display: u32) -> Option<Rect>;
+    fn reduces_motion(&self) -> bool;
+
+    /// Over other apps, on every desktop and next to full-screen apps.
+    fn float(&self, window: &dyn HasWindowHandle);
+    /// Gives this window the keyboard, whatever app has it now.
+    fn come_forward(&self, window: &dyn HasWindowHandle);
+    fn has_keyboard(&self, window: &dyn HasWindowHandle) -> bool;
+    /// Gives the keyboard back to the app the user came from. Does not wait for it.
+    fn step_back(&self, to: &App);
+    /// Whether Helios shows up in the Dock or taskbar like an app with windows.
+    fn show_in_dock(&self, shown: bool);
+
+    /// Waits for the user. Meanwhile news go on arriving.
+    fn choose(&self, what: Choice) -> Vec<PathBuf>;
+    /// Waits for the user. Escape means no.
+    fn confirm(&self, question: &str, detail: &str, yes: &str) -> bool;
+    /// Bundle identifier or program path, and the name.
+    fn describe_app(&self, path: &std::path::Path) -> Option<(crate::AppId, String)>;
+    fn copy(&self, text: &str);
+    /// Opens a page in the user's browser. Helios itself does not go online for it.
+    fn browse(&self, address: &str);
+    fn show_about(&self);
+    fn show_licences(&self);
+    fn opens_at_login(&self) -> bool;
+    fn open_at_login(&self, on: bool) -> Result<()>;
+}

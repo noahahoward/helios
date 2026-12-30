@@ -73,6 +73,9 @@ pub struct Key<T> {
 
 pub const OPEN_AT_LOGIN: Key<bool> = Key { name: "general.openAtLogin", fallback: || false };
 pub const KEEP_IN_MENU_BAR: Key<bool> = Key { name: "general.menuBar", fallback: || true };
+pub const HOT_CORNERS: Key<bool> = Key { name: "general.hotCorners", fallback: || true };
+/// What the user said on the first page about apps: all of them, or only those they choose.
+pub const FULL_ACCESS: Key<bool> = Key { name: "agent.fullAccess", fallback: || true };
 pub const KNOWS_HELIOS: Key<bool> = Key { name: "general.knowsHelios", fallback: || false };
 pub const CURSOR_MOVEMENT: Key<CursorMovement> = Key { name: "agent.cursor", fallback: || CursorMovement::Natural };
 

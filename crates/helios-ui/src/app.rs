@@ -1,0 +1,1174 @@
+//! Connects the parts of Helios: shortcuts, corners, windows, menu bar and stop. Everything here lives on the main thread.
+use crate::{Access, Bar, Corner, Corners, Guide, Model, ShortcutKeys, keys, words};
+use helios_agent::{Phase, Runner};
+use helios_core::{
+    ErrorCode, Point, Problem, Rect, Settings, StopReason,
+    emergency::StopPart,
+    error::ErrorAction,
+    session::Session,
+    settings::{CURSOR_MOVEMENT, CursorMovement, FULL_ACCESS, HOT_CORNERS, KEEP_IN_MENU_BAR, KNOWS_HELIOS, OPEN_AT_LOGIN},
+    tunables,
+    watchdog::Watchdog,
+};
+use helios_platform::{Allowed, App as OtherApp, AppId, Apps, Choice, Desk, DeskNews, Overlay, Permissions, SessionNews, Shortcut, Shortcuts};
+use helios_screens::{AppRow, BarWindow, Command, FileChip, KeyRow, MainWindow, SettingsWindow, StatusWindow, Theme, Tray, WelcomeWindow};
+use slint::{CloseRequestResponse, ComponentHandle, LogicalPosition, ModelRc, Timer, TimerMode, VecModel};
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeSet,
+    rc::{Rc, Weak},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+const PROJECT: &str = "https://github.com/noahahoward/helios";
+/// Between the status display and the lower edge of the screen, in points.
+const STATUS_GAP: f64 = 14.0;
+/// How far down the screen the bar stands.
+const BAR_HEIGHT: f64 = 0.27;
+const FRAME: Duration = Duration::from_millis(8);
+
+/// What the running system provides.
+pub struct System {
+    pub desk: Rc<dyn Desk>,
+    pub permissions: Arc<dyn Permissions>,
+    pub apps: Arc<dyn Apps>,
+    pub overlay: Box<dyn Overlay>,
+    pub session: Box<dyn SessionNews>,
+    pub shortcuts: Box<dyn Shortcuts>,
+    /// The app that shows files. It runs everywhere, so it is offered from the start.
+    pub files: Option<(AppId, String)>,
+}
+
+#[derive(Default)]
+struct Windows {
+    main: Option<MainWindow>,
+    settings: Option<SettingsWindow>,
+    welcome: Option<WelcomeWindow>,
+    /// Those the user has not closed.
+    open: BTreeSet<&'static str>,
+}
+
+pub struct App {
+    me: Weak<App>,
+    desk: Rc<dyn Desk>,
+    apps: Arc<dyn Apps>,
+    settings: Settings,
+    model: RefCell<Model>,
+    bar: RefCell<Bar>,
+    access: RefCell<Access>,
+    corners: RefCell<Corners>,
+    guide: RefCell<Guide<Box<dyn Overlay>>>,
+    session: RefCell<Box<dyn SessionNews>>,
+    watchdog: Watchdog,
+    bar_window: BarWindow,
+    status: StatusWindow,
+    tray: RefCell<Option<Tray>>,
+    windows: RefCell<Windows>,
+    bar_is_open: Cell<bool>,
+    /// A question or a file dialog is on the screen. The bar loses the keyboard and must stay.
+    asks: Cell<bool>,
+    /// The app the user came from. It gets the keyboard back.
+    front: RefCell<Option<OtherApp>>,
+    recording: Cell<Option<Shortcut>>,
+    key_hint: RefCell<Option<(Shortcut, String)>>,
+    settings_problem: RefCell<String>,
+    shown: RefCell<Option<Phase>>,
+    hiding: Timer,
+    asking: Timer,
+    gliding: Timer,
+    began: Instant,
+}
+
+thread_local!(static APP: RefCell<Weak<App>> = RefCell::default());
+
+/// Runs on the main thread, soon. From any thread.
+fn later(run: impl FnOnce(&App) + Send + 'static) {
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(app) = APP.with(|app| app.borrow().upgrade()) {
+            run(&app);
+        }
+    });
+}
+
+fn list<T: Clone + 'static>(items: impl IntoIterator<Item = T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from_iter(items))
+}
+
+/// Connects the callbacks of a window to the methods of the app.
+macro_rules! connect {
+    ($app:expr, $window:expr, $($on:ident => |$self:ident $(, $argument:ident)*| $run:expr;)+) => {$(
+        let me = $app.me.clone();
+        $window.$on(move |$($argument),*| if let Some($self) = me.upgrade() { $run; });
+    )+};
+}
+
+impl App {
+    pub fn new(system: System, settings: Settings, runner: Option<Arc<dyn Runner>>) -> Result<Rc<Self>, slint::PlatformError> {
+        let mut model = Model::new(runner);
+        model.on_news(|| later(App::pump));
+        let (mailbox, emergency) = (model.mailbox(), model.emergency.clone());
+        let (keys_mailbox, keys_emergency) = (mailbox.clone(), emergency.clone());
+        model.keys = Some(ShortcutKeys::new(system.shortcuts, settings.clone(), move |which| keys_mailbox.pressed(which, &keys_emergency)));
+        model.on_summon = Some(Box::new(|| later(App::toggle_bar)));
+        let guide = Guide::new(system.overlay, system.desk.displays());
+        let freezer = guide.freezer();
+        emergency.register(StopPart::Cursor, move || freezer.freeze());
+        let watchdog = Watchdog::new(
+            tunables::WATCHDOG_LIMIT,
+            |answer| _ = slint::invoke_from_event_loop(answer),
+            move || {
+                emergency.trigger(StopReason::UiHang);
+                mailbox.stopped();
+            },
+        );
+        let (bar_window, status) = (BarWindow::new()?, StatusWindow::new()?);
+        let app = Rc::new_cyclic(|me| Self {
+            me: me.clone(),
+            desk: system.desk,
+            apps: system.apps,
+            settings,
+            model: RefCell::new(model),
+            bar: RefCell::default(),
+            access: RefCell::new(Access::new(system.permissions, system.files)),
+            corners: RefCell::default(),
+            guide: RefCell::new(guide),
+            session: RefCell::new(system.session),
+            watchdog,
+            bar_window,
+            status,
+            tray: RefCell::default(),
+            windows: RefCell::default(),
+            bar_is_open: Cell::new(false),
+            asks: Cell::new(false),
+            front: RefCell::default(),
+            recording: Cell::new(None),
+            key_hint: RefCell::default(),
+            settings_problem: RefCell::default(),
+            shown: RefCell::default(),
+            hiding: Timer::default(),
+            asking: Timer::default(),
+            gliding: Timer::default(),
+            began: Instant::now(),
+        });
+        APP.with(|current| *current.borrow_mut() = app.me.clone());
+        app.connect();
+        Ok(app)
+    }
+
+    fn connect(&self) {
+        connect!(self, self.bar_window,
+            on_submit => |app, next| app.submit(next);
+            on_cancel => |app| app.close_bar(false);
+            on_earlier => |app| app.browse_history(Bar::earlier);
+            on_later => |app| app.browse_history(Bar::later);
+            on_choose_file => |app| app.choose_files();
+            on_remove_file => |app, index| { app.bar.borrow_mut().remove(index as usize); app.show_files() };
+        );
+        connect!(self, self.status,
+            on_pause => |app| app.command(Command::Pause);
+            on_resume => |app| app.command(Command::Resume);
+            on_stop => |app| app.command(Command::Stop);
+            on_copy => |app, text| app.desk.copy(&text);
+            on_act => |app| app.act();
+            on_resized => |app| app.place_status();
+        );
+    }
+
+    /// Call it once, when the windows can be made.
+    pub fn start(&self) {
+        let me = self.me.clone();
+        self.desk.listen(Rc::new(move |news| me.upgrade().is_some_and(|app| app.news(news))));
+        let session = Mutex::new(Session::new(self.model.borrow().arbiter.clone()));
+        self.session.borrow_mut().listen(Arc::new(move |cause, active| session.lock().unwrap_or_else(|broken| broken.into_inner()).changed(cause, active)));
+        let problem = {
+            let mut model = self.model.borrow_mut();
+            let keys = model.keys.as_mut().expect("made in new");
+            keys.start();
+            keys.worst().cloned()
+        };
+        self.desk.watch_mouse(self.settings.get(&HOT_CORNERS));
+        self.guide.borrow_mut().movement = self.settings.get(&CURSOR_MOVEMENT);
+        self.show_tray();
+        if self.settings.get(&KNOWS_HELIOS) {
+            self.show_main(None)
+        } else {
+            self.show_welcome()
+        }
+        if let Some(problem) = problem {
+            self.model.borrow_mut().tell(problem);
+        }
+        self.refresh();
+    }
+
+    // News
+
+    fn pump(&self) {
+        // A dialog of the system may be open in the middle of something. Whoever opened it looks again afterwards.
+        let any = self.model.try_borrow_mut().is_ok_and(|mut model| model.pump());
+        if any {
+            self.refresh();
+        }
+    }
+
+    /// True if the news is dealt with, or if Helios may quit.
+    fn news(&self, news: DeskNews) -> bool {
+        match news {
+            DeskNews::Mouse { at, dragging } => {
+                let displays = &self.guide.borrow().displays;
+                let corner = self.corners.borrow_mut().moved(at, self.now(), dragging, displays);
+                // The bottom right corner is for voice, which this version does not have.
+                if corner == Some(Corner::BottomLeft) {
+                    later_here(self, App::open_bar);
+                }
+                false
+            }
+            DeskNews::Key(pressed) => self.record(pressed),
+            DeskNews::KeyboardMoved => {
+                if self.bar_is_open.get() && !self.asks.get() {
+                    later_here(self, |app| {
+                        if app.bar_is_open.get() && !app.asks.get() && !app.desk.has_keyboard(&app.bar_window.window().window_handle()) {
+                            app.close_bar_only();
+                        }
+                    });
+                }
+                let settings_has_it = self.windows.borrow().settings.as_ref().is_some_and(|w| self.desk.has_keyboard(&w.window().window_handle()));
+                if self.recording.get().is_some() && !settings_has_it {
+                    self.recording.set(None);
+                    self.refresh_settings();
+                }
+                false
+            }
+            DeskNews::CameToFront => {
+                if self.access.borrow_mut().refresh() {
+                    self.refresh_permissions();
+                }
+                false
+            }
+            DeskNews::Reopened => {
+                if self.windows.borrow().open.is_empty() {
+                    self.show_main(None);
+                }
+                true
+            }
+            DeskNews::DisplaysChanged => {
+                self.guide.borrow_mut().displays_changed(self.desk.displays());
+                self.place_status();
+                false
+            }
+            DeskNews::Quit => self.may_quit(),
+        }
+    }
+
+    fn now(&self) -> f64 {
+        self.began.elapsed().as_secs_f64()
+    }
+
+    // Commands
+
+    pub fn command(&self, command: Command) {
+        match command {
+            Command::Ask => self.open_bar(),
+            Command::Open => self.show_main(None),
+            Command::Settings => self.show_settings(),
+            Command::About => self.desk.show_about(),
+            Command::Licences => self.desk.show_licences(),
+            Command::Updates => self.desk.browse(&format!("{PROJECT}/releases")),
+            Command::Project => self.desk.browse(PROJECT),
+            Command::Pause => self.model.borrow_mut().pause(),
+            Command::Resume => {
+                self.guide.borrow().freezer().thaw();
+                self.model.borrow_mut().resume();
+            }
+            Command::Stop => self.model.borrow_mut().stop(),
+            Command::Quit => {
+                if self.may_quit() {
+                    let _ = slint::quit_event_loop();
+                }
+            }
+        }
+        self.refresh();
+    }
+
+    /// The button of a problem in the status display.
+    fn act(&self) {
+        let action = words::button(&self.model.borrow().activity().phase).map(|(_, action)| action);
+        match action {
+            Some(ErrorAction::Quit) => self.command(Command::Quit),
+            Some(_) => self.show_main(Some(1)),
+            None => {}
+        }
+    }
+
+    fn may_quit(&self) -> bool {
+        if self.asks.get() {
+            return false; // the question is on the screen already
+        }
+        self.close_bar(false);
+        if !self.model.borrow_mut().asks_before_quitting() {
+            return true;
+        }
+        let quits = self.ask(|desk| desk.confirm("Helios is still working. Quit anyway?", "The task is stopped where it is.", "Quit"));
+        if !quits {
+            self.model.borrow_mut().bar_closed(false);
+            self.refresh();
+            return false;
+        }
+        let emergency = self.model.borrow().emergency.clone();
+        emergency.trigger(StopReason::Quit);
+        emergency.confirmed(tunables::QUIT_LIMIT);
+        true
+    }
+
+    /// Something of the system that waits for the user. The main thread is busy with it, which is not the same as hanging.
+    fn ask<T>(&self, question: impl FnOnce(&dyn Desk) -> T) -> T {
+        self.asks.set(true);
+        self.watchdog.stop();
+        let answer = question(&*self.desk);
+        self.asks.set(false);
+        *self.shown.borrow_mut() = None; // so that the watchdog starts again if there is something to watch
+        self.pump();
+        self.refresh();
+        answer
+    }
+
+    // The bar
+
+    pub fn toggle_bar(&self) {
+        if self.bar_is_open.get() { self.close_bar(false) } else { self.open_bar() }
+    }
+
+    pub fn open_bar(&self) {
+        if self.bar_is_open.get() || self.asks.get() {
+            return;
+        }
+        // Before the bar takes the keyboard. Afterwards the system would name Helios.
+        let front = self.apps.front().filter(|app| app.pid != std::process::id());
+        if let Some(app) = &front {
+            self.access.borrow_mut().remember(app.id.clone(), app.name.clone());
+        }
+        *self.front.borrow_mut() = front.clone();
+        self.bar_is_open.set(true);
+        self.model.borrow_mut().bar_opened();
+        self.bar.borrow_mut().open(front, self.model.borrow().requests(), None);
+        self.bar_window.set_words(self.bar.borrow().text.as_str().into());
+        self.show_files();
+        self.refresh();
+        if let Some(area) = self.area_with_mouse() {
+            let left = area.x + (area.width - 640.0) / 2.0;
+            self.bar_window.window().set_position(LogicalPosition::new(left as f32, (area.y + area.height * BAR_HEIGHT) as f32));
+        }
+        self.bar_window.global::<Theme>().set_still(self.desk.reduces_motion());
+        let _ = self.bar_window.show();
+        self.when_ready(&self.bar_window, |app, bar| {
+            if app.bar_is_open.get() {
+                app.desk.float(&bar.window().window_handle());
+                app.desk.come_forward(&bar.window().window_handle());
+                bar.invoke_take_focus();
+            }
+        });
+    }
+
+    /// Closes the bar and gives the keyboard back.
+    fn close_bar(&self, sent: bool) {
+        if self.bar_is_open.get() {
+            self.hide_bar(sent);
+            if self.windows.borrow().open.is_empty()
+                && let Some(app) = &*self.front.borrow()
+            {
+                self.desk.step_back(app);
+            }
+        }
+    }
+
+    /// The user is somewhere else already.
+    fn close_bar_only(&self) {
+        self.hide_bar(false);
+    }
+
+    fn hide_bar(&self, sent: bool) {
+        self.bar.borrow_mut().text = self.bar_window.get_words().into();
+        self.bar_is_open.set(false);
+        let _ = self.bar_window.hide();
+        self.model.borrow_mut().bar_closed(sent);
+        self.refresh();
+    }
+
+    /// `next` is true if the request should wait for its turn instead of joining the running task.
+    fn submit(&self, next: bool) {
+        let task = {
+            let mut bar = self.bar.borrow_mut();
+            bar.text = self.bar_window.get_words().into();
+            bar.submit()
+        };
+        let Some(task) = task else { return };
+        self.bar_window.set_words("".into());
+        self.guide.borrow().freezer().thaw();
+        {
+            let mut model = self.model.borrow_mut();
+            // Asked now and not when the bar opened: the task may have ended meanwhile.
+            if !next && model.takes_additions() { model.add(task) } else { model.send(task) }
+        }
+        self.close_bar(true);
+    }
+
+    fn browse_history(&self, go: fn(&mut Bar)) {
+        let mut bar = self.bar.borrow_mut();
+        bar.text = self.bar_window.get_words().into();
+        go(&mut bar);
+        self.bar_window.set_words(bar.text.as_str().into());
+    }
+
+    fn choose_files(&self) {
+        let files = self.ask(|desk| desk.choose(Choice::Files));
+        self.bar.borrow_mut().attach(files);
+        self.show_files();
+        if self.bar_is_open.get() {
+            self.desk.come_forward(&self.bar_window.window().window_handle());
+            self.bar_window.invoke_take_focus();
+        }
+    }
+
+    fn show_files(&self) {
+        let name = |path: &std::path::Path| path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().as_ref().into();
+        self.bar_window.set_files(list(self.bar.borrow().files().iter().map(|file| FileChip { name: name(&file.path) })));
+    }
+
+    fn area_with_mouse(&self) -> Option<Rect> {
+        let displays = self.desk.displays();
+        let mouse = self.desk.mouse();
+        let display = displays.containing(mouse).or(displays.0.first())?;
+        self.desk.work_area(display.id).or(Some(display.bounds))
+    }
+
+    /// Windows of the system exist only a moment after they were shown.
+    fn when_ready<T: ComponentHandle + 'static>(&self, window: &T, run: impl FnOnce(&App, &T) + 'static) {
+        fn wait<T: ComponentHandle + 'static>(me: Weak<App>, window: slint::Weak<T>, tries: u32, run: impl FnOnce(&App, &T) + 'static) {
+            let (Some(app), Some(there)) = (me.upgrade(), window.upgrade()) else { return };
+            if raw_window_handle::HasWindowHandle::window_handle(&there.window().window_handle()).is_ok() {
+                run(&app, &there);
+            } else if tries > 0 {
+                Timer::single_shot(Duration::from_millis(2), move || wait(me, window, tries - 1, run));
+            }
+        }
+        wait(self.me.clone(), window.as_weak(), 1000, run);
+    }
+
+    // What Helios is doing
+
+    /// Brings everything on the screen in line with the model.
+    fn refresh(&self) {
+        let model = self.model.borrow();
+        let (activity, running) = (model.activity(), model.activity().phase.is_running());
+        let phase = &activity.phase;
+        self.bar_window.set_adds(model.takes_additions());
+        if let Some(tray) = &*self.tray.borrow() {
+            tray.set_running(running);
+            tray.set_paused(*phase == Phase::Paused);
+            tray.set_doing(phase.text().into());
+        }
+        if let Some(main) = &self.windows.borrow().main {
+            main.set_requests(list(model.requests().iter().map(|request| request.as_str().into())));
+        }
+        self.status.set_now(words::line(phase));
+        self.status.set_has_earlier(activity.earlier.is_some());
+        if let Some(earlier) = &activity.earlier {
+            self.status.set_earlier(words::line(earlier));
+        }
+        self.status.set_running(running);
+        self.status.set_paused(*phase == Phase::Paused);
+        self.status.set_stopping(*phase == Phase::Stopping);
+        self.status.set_long(words::needs_room(phase));
+        self.status.set_button(words::button(phase).map(|(title, _)| title).unwrap_or_default().into());
+        self.status.set_recent(list(activity.recent.iter().map(|line| line.as_str().into())));
+        let phase = phase.clone();
+        drop(model);
+        let before = self.shown.borrow_mut().replace(phase.clone());
+        if before.as_ref() != Some(&phase) {
+            self.phase_changed(before.is_some_and(|before| before.is_running()), &phase);
+        }
+    }
+
+    fn phase_changed(&self, was_running: bool, phase: &Phase) {
+        match (was_running, phase.is_running()) {
+            (false, true) => self.watchdog.start(),
+            (_, false) => self.watchdog.stop(),
+            _ => {}
+        }
+        self.hiding.stop();
+        if *phase == Phase::Idle {
+            let _ = self.status.hide();
+            return;
+        }
+        self.place_status();
+        self.status.global::<Theme>().set_still(self.desk.reduces_motion());
+        let _ = self.status.show();
+        self.when_ready(&self.status, |app, status| {
+            app.desk.float(&status.window().window_handle());
+            app.place_status();
+        });
+        if phase.is_over() {
+            self.hide_status_later();
+        }
+    }
+
+    fn hide_status_later(&self) {
+        let me = self.me.clone();
+        self.hiding.start(TimerMode::SingleShot, tunables::ANSWER_SHOWN, move || {
+            let Some(app) = me.upgrade() else { return };
+            if app.status_frame().contains(app.desk.mouse()) {
+                later_here(&app, App::hide_status_later); // somebody is reading it
+            } else {
+                app.model.borrow_mut().clear();
+                app.refresh();
+            }
+        });
+    }
+
+    fn status_frame(&self) -> Rect {
+        let window = self.status.window();
+        let scale = window.scale_factor();
+        let (size, place) = (window.size().to_logical(scale), window.position().to_logical(scale));
+        Rect::new(place.x.into(), place.y.into(), size.width.into(), size.height.into())
+    }
+
+    /// At the bottom of the display Helios works on, or of the one with the mouse.
+    fn place_status(&self) {
+        let guide = self.guide.borrow();
+        let working = guide.position().and_then(|at| guide.displays.containing(at)).and_then(|display| self.desk.work_area(display.id));
+        if let Some(area) = working.or_else(|| self.area_with_mouse()) {
+            let size = self.status_frame();
+            let place = Point::new(area.x + (area.width - size.width) / 2.0, area.y + area.height - STATUS_GAP - size.height);
+            self.status.window().set_position(LogicalPosition::new(place.x as f32, place.y as f32));
+        }
+    }
+
+    /// Moves the cursor on until it has arrived.
+    pub fn guide(&self, lead: impl FnOnce(&mut Guide<Box<dyn Overlay>>, Point, f64)) {
+        let mut guide = self.guide.borrow_mut();
+        guide.reduce_motion = self.desk.reduces_motion();
+        lead(&mut guide, self.desk.mouse(), self.now());
+        let me = self.me.clone();
+        self.gliding.start(TimerMode::Repeated, FRAME, move || {
+            let Some(app) = me.upgrade() else { return };
+            let more = app.guide.borrow_mut().tick(app.now());
+            if !more {
+                app.gliding.stop();
+            }
+        });
+    }
+
+    // Windows with a frame
+
+    fn opened(&self, name: &'static str, window: &slint::Window) {
+        let me = self.me.clone();
+        window.on_close_requested(move || {
+            if let Some(app) = me.upgrade() {
+                app.closed(name);
+            }
+            CloseRequestResponse::HideWindow
+        });
+        self.windows.borrow_mut().open.insert(name);
+        self.desk.show_in_dock(true);
+    }
+
+    fn closed(&self, name: &'static str) {
+        let last = {
+            let mut windows = self.windows.borrow_mut();
+            windows.open.remove(name) && windows.open.is_empty()
+        };
+        if name == "settings" {
+            self.recording.set(None);
+        }
+        if !last {
+            return;
+        }
+        if self.settings.get(&KEEP_IN_MENU_BAR) {
+            self.desk.show_in_dock(false);
+        } else {
+            later_here(self, |app| {
+                app.command(Command::Quit);
+                if app.windows.borrow().open.is_empty() && app.model.borrow().is_running() {
+                    app.show_main(None); // the user stays, so there has to be something to stay with
+                }
+            });
+        }
+    }
+
+    /// `page` 0 shows the tasks, 1 the permissions. None leaves the page as it is.
+    pub fn show_main(&self, page: Option<i32>) {
+        if self.windows.borrow().main.is_none() {
+            let Ok(main) = MainWindow::new() else { return };
+            connect!(self, main,
+                on_command => |app, command| app.command(command);
+                on_new_task => |app| app.command(Command::Ask);
+                on_settings => |app| app.command(Command::Settings);
+                on_act => |app, row| app.ask_permission(row);
+                on_help => |app, row| app.help_permission(row);
+                on_allow => |app, row| app.allow_app(row);
+                on_add_app => |app| app.add_app();
+            );
+            self.windows.borrow_mut().main = Some(main);
+        }
+        self.access.borrow_mut().refresh();
+        self.refresh_permissions();
+        self.refresh();
+        let windows = self.windows.borrow();
+        let Some(main) = windows.main.as_ref().map(ComponentHandle::clone_strong) else { return };
+        drop(windows);
+        if let Some(page) = page {
+            main.set_page(page);
+        }
+        main.set_shortcut(self.key_label(Shortcut::Summon).into());
+        self.bring_up("main", &main);
+    }
+
+    fn bring_up<T: ComponentHandle + 'static>(&self, name: &'static str, window: &T)
+    where
+        for<'a> Theme<'a>: slint::Global<'a, T>,
+    {
+        window.global::<Theme>().set_still(self.desk.reduces_motion());
+        self.opened(name, window.window());
+        let _ = window.show();
+        self.when_ready(window, |app, window| app.desk.come_forward(&window.window().window_handle()));
+    }
+
+    pub fn show_settings(&self) {
+        if self.windows.borrow().settings.is_none() {
+            let Ok(window) = SettingsWindow::new() else { return };
+            window.set_menu_bar_name(if cfg!(windows) { "Keep Helios beside the clock" } else { "Keep Helios in the menu bar" }.into());
+            connect!(self, window,
+                on_command => |app, command| app.command(command);
+                on_set_open_at_login => |app, on| app.set_open_at_login(on);
+                on_set_menu_bar => |app, on| { app.keep(&KEEP_IN_MENU_BAR, on); app.show_tray() };
+                on_set_corner => |app, on| { app.keep(&HOT_CORNERS, on); app.desk.watch_mouse(on) };
+                on_set_cursor => |app, index| app.set_cursor(index);
+                on_record => |app, row| app.start_recording(row);
+            );
+            self.windows.borrow_mut().settings = Some(window);
+        }
+        self.settings_problem.borrow_mut().clear();
+        self.refresh_settings();
+        let window = self.windows.borrow().settings.as_ref().map(ComponentHandle::clone_strong);
+        if let Some(window) = window {
+            self.bring_up("settings", &window);
+        }
+    }
+
+    fn show_welcome(&self) {
+        let Ok(window) = WelcomeWindow::new() else { return };
+        connect!(self, window,
+            on_command => |app, command| app.command(command);
+            on_choose => |app, all| { app.keep(&FULL_ACCESS, all); app.refresh_permissions() };
+            on_act => |app, row| app.ask_permission(row);
+            on_help => |app, row| app.help_permission(row);
+            on_finish => |app| app.finish_welcome();
+        );
+        self.windows.borrow_mut().welcome = Some(window.clone_strong());
+        self.refresh_permissions();
+        self.bring_up("welcome", &window);
+    }
+
+    fn finish_welcome(&self) {
+        self.keep(&KNOWS_HELIOS, true);
+        self.show_main(None);
+        let window = self.windows.borrow_mut().welcome.take();
+        if let Some(window) = window {
+            let _ = window.hide();
+        }
+        self.closed("welcome");
+    }
+
+    fn show_tray(&self) {
+        if !self.settings.get(&KEEP_IN_MENU_BAR) {
+            self.tray.borrow_mut().take();
+            return;
+        }
+        if self.tray.borrow().is_none() {
+            let Ok(tray) = Tray::new() else { return };
+            connect!(self, tray, on_command => |app, command| app.command(command););
+            let _ = tray.show();
+            *self.tray.borrow_mut() = Some(tray);
+        }
+        self.refresh_keys();
+        self.refresh();
+    }
+
+    // Settings
+
+    fn keep<T: helios_core::settings::Stored>(&self, key: &helios_core::settings::Key<T>, value: T) {
+        let problem = if self.settings.set(key, &value).is_err() { "Helios could not save this. It holds until you quit." } else { "" };
+        *self.settings_problem.borrow_mut() = problem.into();
+        self.refresh_settings();
+    }
+
+    fn set_open_at_login(&self, on: bool) {
+        match self.desk.open_at_login(on) {
+            Ok(()) => self.keep(&OPEN_AT_LOGIN, on),
+            Err(_) => {
+                *self.settings_problem.borrow_mut() = "The system did not allow this. Look in its settings under login items.".into();
+                self.refresh_settings();
+            }
+        }
+    }
+
+    fn set_cursor(&self, index: i32) {
+        let movement = [CursorMovement::Natural, CursorMovement::Fast, CursorMovement::Instant][index.clamp(0, 2) as usize];
+        self.guide.borrow_mut().movement = movement;
+        self.keep(&CURSOR_MOVEMENT, movement);
+    }
+
+    fn start_recording(&self, row: i32) {
+        let which = Shortcut::ALL.get(row as usize).copied();
+        self.recording.set(if self.recording.get() == which { None } else { which });
+        self.key_hint.borrow_mut().take();
+        self.refresh_settings();
+    }
+
+    /// Takes a key for the shortcut that is being changed. Only in the settings: typing elsewhere goes on as usual.
+    fn record(&self, pressed: helios_platform::Keys) -> bool {
+        let Some(which) = self.recording.get() else { return false };
+        let is_here = self.windows.borrow().settings.as_ref().is_some_and(|w| self.desk.has_keyboard(&w.window().window_handle()));
+        if !is_here {
+            return false;
+        }
+        let hint = if pressed.code == keys::ESCAPE && which != Shortcut::Stop {
+            self.recording.set(None);
+            None
+        } else if !keys::is_allowed(which, pressed) {
+            Some(if cfg!(windows) { "Use Ctrl, Alt or the Windows key with it." } else { "Use ⌘, ⌃ or ⌥ with it." }.to_string())
+        } else {
+            self.recording.set(None);
+            self.model.borrow_mut().change_key(which, pressed).err().map(|problem| taken(&problem))
+        };
+        *self.key_hint.borrow_mut() = hint.map(|hint| (which, hint));
+        self.refresh_settings();
+        self.refresh_keys();
+        self.refresh();
+        true
+    }
+
+    fn key_label(&self, which: Shortcut) -> String {
+        self.model.borrow().keys.as_ref().map(|keys| keys.label(which)).unwrap_or_default()
+    }
+
+    fn refresh_keys(&self) {
+        if let Some(tray) = &*self.tray.borrow() {
+            tray.set_ask_keys(self.key_label(Shortcut::Summon).into());
+            tray.set_pause_keys(self.key_label(Shortcut::Pause).into());
+            tray.set_stop_keys(self.key_label(Shortcut::Stop).into());
+        }
+        if let Some(main) = &self.windows.borrow().main {
+            main.set_shortcut(self.key_label(Shortcut::Summon).into());
+        }
+    }
+
+    fn refresh_settings(&self) {
+        let windows = self.windows.borrow();
+        let Some(window) = &windows.settings else { return };
+        window.set_open_at_login(self.desk.opens_at_login());
+        window.set_menu_bar(self.settings.get(&KEEP_IN_MENU_BAR));
+        window.set_corner(self.settings.get(&HOT_CORNERS));
+        window.set_cursor(match self.settings.get(&CURSOR_MOVEMENT) {
+            CursorMovement::Natural => 0,
+            CursorMovement::Fast => 1,
+            CursorMovement::Instant => 2,
+        });
+        window.set_problem(self.settings_problem.borrow().as_str().into());
+        let row = |which: Shortcut| {
+            let name = match which {
+                Shortcut::Summon => "Open Helios",
+                Shortcut::Pause => "Pause or continue",
+                Shortcut::Stop => "Stop",
+            };
+            let hint = self.key_hint.borrow().as_ref().filter(|(about, _)| *about == which).map(|(_, hint)| hint.clone());
+            let lasting = self.model.borrow().keys.as_ref().and_then(|keys| keys.problem(which).map(taken));
+            KeyRow {
+                name: name.into(),
+                keys: self.key_label(which).into(),
+                problem: hint.or(lasting).unwrap_or_default().into(),
+                listening: self.recording.get() == Some(which),
+            }
+        };
+        window.set_keys(list(Shortcut::ALL.map(row)));
+    }
+
+    // Permissions
+
+    fn refresh_permissions(&self) {
+        let access = self.access.borrow();
+        let rows = words::PERMISSIONS.map(|what| words::permission(what, &access));
+        let windows = self.windows.borrow();
+        if let Some(main) = &windows.main {
+            main.set_rows(list(rows.clone()));
+            main.set_has_app_list(!matches!(access.control, Allowed::All | Allowed::NotNeeded));
+            main.set_apps(list(access.apps().iter().map(|app| AppRow {
+                name: app.name.as_str().into(),
+                allowed: app.is_allowed,
+                waiting: access.waits_for(&app.id),
+            })));
+            main.set_note(if cfg!(windows) { "" } else { "macOS shows a small indicator while Helios uses another app. That is normal." }.into());
+        }
+        if let Some(welcome) = &windows.welcome {
+            let all = self.settings.get(&FULL_ACCESS);
+            let [control, screen] = rows;
+            welcome.set_full_access(all);
+            welcome.set_control(control);
+            welcome.set_screen(screen);
+            let choose = if all { "choose all apps" } else { "add the apps you want" };
+            welcome.set_steps(format!("In System Settings: switch Helios on and {choose}. Then come back here.").into());
+        }
+    }
+
+    fn ask_permission(&self, row: i32) {
+        let Some(what) = words::PERMISSIONS.get(row as usize) else { return };
+        self.access.borrow_mut().ask(*what);
+        self.wait_for_permission();
+    }
+
+    fn help_permission(&self, row: i32) {
+        let Some(what) = words::PERMISSIONS.get(row as usize).copied() else { return };
+        let steps = "1. Open the settings with the button below.\n2. Select Helios in the list and remove it with the minus button.\n\
+                     3. Add Helios again with the plus button and switch it on.";
+        if self.ask(|desk| desk.confirm("If the switch is on but Helios still says no", steps, "Open Settings")) {
+            self.access.borrow().open_settings(what);
+        }
+    }
+
+    fn allow_app(&self, row: i32) {
+        let app = self.access.borrow().apps().get(row as usize).map(|app| app.id.clone());
+        if let Some(id) = app {
+            self.access.borrow_mut().allow(&id);
+            self.wait_for_permission();
+        }
+    }
+
+    fn add_app(&self) {
+        let chosen = self.ask(|desk| desk.choose(Choice::App)).into_iter().next().and_then(|path| self.desk.describe_app(&path));
+        if let Some((id, name)) = chosen {
+            {
+                let mut access = self.access.borrow_mut();
+                access.remember(id.clone(), name);
+                access.allow(&id);
+            }
+            self.wait_for_permission();
+        }
+    }
+
+    fn wait_for_permission(&self) {
+        self.refresh_permissions();
+        let me = self.me.clone();
+        self.asking.start(TimerMode::Repeated, Duration::from_secs(1), move || {
+            let Some(app) = me.upgrade() else { return };
+            let changed = app.access.borrow_mut().tick();
+            if changed {
+                app.refresh_permissions();
+            }
+            if !app.access.borrow().is_waiting() {
+                app.asking.stop();
+            }
+        });
+    }
+}
+
+/// Without the hint where to choose another one, because it is right here.
+fn taken(problem: &Problem) -> String {
+    let keys = problem.subject.as_deref().unwrap_or("this shortcut");
+    if problem.code == ErrorCode::ShortcutTaken { format!("Another app already uses {keys}.") } else { problem.message() }
+}
+
+/// Runs when the present event is over.
+fn later_here(app: &App, run: impl FnOnce(&App) + 'static) {
+    let me = app.me.clone();
+    Timer::single_shot(Duration::ZERO, move || {
+        if let Some(app) = me.upgrade() {
+            run(&app);
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use helios_agent::NewTask;
+    use helios_core::StopToken;
+    use helios_platform::Keys;
+    use helios_test::*;
+    use slint::platform::{
+        Platform, WindowAdapter,
+        software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
+    };
+    use std::sync::mpsc;
+
+    struct Paper;
+    impl Platform for Paper {
+        fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+            Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
+        }
+    }
+
+    /// Works until it is told how to end, or stopped.
+    struct Worker {
+        ends: Mutex<mpsc::Receiver<Phase>>,
+        seen: Mutex<Vec<(&'static str, NewTask)>>,
+    }
+    impl Runner for Worker {
+        fn run(&self, task: NewTask, _: StopToken, report: &dyn Fn(Phase)) {
+            self.seen.lock().unwrap().push(("run", task));
+            if let Ok(phase) = self.ends.lock().unwrap().recv_timeout(Duration::from_secs(5)) {
+                report(phase);
+            }
+        }
+        fn add(&self, task: NewTask) {
+            self.seen.lock().unwrap().push(("add", task));
+        }
+    }
+
+    struct Bench {
+        app: Rc<App>,
+        desk: Rc<FakeDesk>,
+        shortcuts: FakeShortcuts,
+        permissions: FakePermissions,
+        worker: Arc<Worker>,
+        end: mpsc::Sender<Phase>,
+        folder: std::path::PathBuf,
+    }
+    impl Drop for Bench {
+        fn drop(&mut self) {
+            let _ = self.end.send(Phase::Stopped);
+            let _ = std::fs::remove_dir_all(&self.folder);
+        }
+    }
+
+    const SUMMON: Keys = Keys { code: 49, modifiers: 8 };
+
+    impl Bench {
+        /// Without the sun in the menu bar: tests must leave no trace on the screen.
+        fn new(name: &str, known: bool, with_model: bool) -> Self {
+            let _ = slint::platform::set_platform(Box::new(Paper));
+            let folder = std::env::temp_dir().join(format!("helios-app-{name}-{}", std::process::id()));
+            let settings = Settings::open(&folder.join("settings.json"));
+            settings.set(&KEEP_IN_MENU_BAR, &false).unwrap();
+            settings.set(&KNOWS_HELIOS, &known).unwrap();
+            let (end, ends) = mpsc::channel();
+            let worker = Arc::new(Worker { ends: Mutex::new(ends), seen: Mutex::default() });
+            let (desk, shortcuts, permissions) = (Rc::new(FakeDesk::default()), FakeShortcuts::default(), FakePermissions::default());
+            let system = System {
+                desk: desk.clone(),
+                permissions: Arc::new(permissions.clone()),
+                apps: Arc::new(FakeApps(OtherApp { pid: 7, id: AppId("safari".into()), name: "Safari".into() })),
+                overlay: Box::new(NoOverlay),
+                session: Box::new(NoSession),
+                shortcuts: Box::new(shortcuts.clone()),
+                files: None,
+            };
+            let app = App::new(system, settings, with_model.then(|| worker.clone() as Arc<dyn Runner>)).unwrap();
+            app.start();
+            Self { app, desk, shortcuts, permissions, worker, end, folder }
+        }
+        fn known(name: &str) -> Self {
+            Self::new(name, true, true)
+        }
+        fn open(&self) -> Vec<&'static str> {
+            self.app.windows.borrow().open.iter().copied().collect()
+        }
+        fn until(&self, what: &str, is_so: impl Fn(&Self) -> bool) {
+            let end = Instant::now() + Duration::from_secs(5);
+            while !is_so(self) {
+                assert!(Instant::now() < end, "never: {what}");
+                self.turn();
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        /// What the event loop would do.
+        fn turn(&self) {
+            self.app.pump();
+            slint::platform::update_timers_and_animations();
+        }
+        fn ask(&self, words: &str, next: bool) {
+            self.app.open_bar();
+            self.app.bar_window.set_words(words.into());
+            self.app.submit(next);
+        }
+        fn seen(&self) -> Vec<(&'static str, String)> {
+            self.worker.seen.lock().unwrap().iter().map(|(how, task)| (*how, task.request.clone())).collect()
+        }
+        fn status(&self) -> String {
+            self.app.status.get_now().words.into()
+        }
+    }
+
+    #[test]
+    fn greets_only_once() {
+        let b = Bench::new("greets", false, true);
+        assert_eq!(b.open(), ["welcome"]);
+        b.app.finish_welcome();
+        assert_eq!(b.open(), ["main"]);
+        assert!(b.app.settings.get(&KNOWS_HELIOS));
+        assert_eq!(Bench::known("greeted").open(), ["main"]);
+    }
+
+    #[test]
+    fn a_request_goes_from_the_bar_to_the_model() {
+        let b = Bench::known("request");
+        b.app.settings.set(&KEEP_IN_MENU_BAR, &true).unwrap();
+        b.app.closed("main");
+        b.ask("Make a folder", false);
+        assert!(!b.app.bar_is_open.get());
+        assert!(b.desk.take_log().contains(&"back to Safari".into()), "the app from before has the keyboard again");
+        b.until("it runs", |b| !b.seen().is_empty());
+        assert_eq!(b.worker.seen.lock().unwrap()[0].1.starting_app.as_ref().unwrap().name, "Safari");
+        b.end.send(Phase::Done("There it is.".into())).unwrap();
+        b.until("the answer", |b| b.status() == "There it is.");
+    }
+
+    #[test]
+    fn says_what_is_missing_without_a_model() {
+        let b = Bench::new("no-model", true, false);
+        b.ask("Make a folder", false);
+        assert_eq!(b.status(), "Choose a model first.");
+    }
+
+    #[test]
+    fn adds_to_the_running_task_or_waits() {
+        let b = Bench::known("adds");
+        b.ask("first", false);
+        b.until("it runs", |b| b.seen().len() == 1);
+        b.ask("the blue one", false);
+        b.ask("then this", true);
+        assert_eq!(b.seen(), [("run", "first".into()), ("add", "the blue one".into())]);
+        b.end.send(Phase::Done(String::new())).unwrap();
+        b.until("the next one", |b| b.seen().last() == Some(&("run", "then this".into())));
+    }
+
+    /// Clicking somewhere else closes the bar, and what was typed is still there the next time.
+    #[test]
+    fn closes_when_the_user_goes_elsewhere() {
+        let b = Bench::known("elsewhere");
+        b.app.open_bar();
+        b.app.bar_window.set_words("half a thought".into());
+        b.desk.take_log();
+        b.desk.tell(DeskNews::KeyboardMoved);
+        b.until("closed", |b| !b.app.bar_is_open.get());
+        assert!(!b.desk.take_log().iter().any(|line| line.starts_with("back to")), "the user has chosen another app already");
+        b.app.open_bar();
+        assert_eq!(b.app.bar_window.get_words(), "half a thought");
+    }
+
+    #[test]
+    fn stays_while_a_file_is_chosen() {
+        let b = Bench::known("file");
+        let file = b.folder.join("note.txt");
+        std::fs::write(&file, "hello").unwrap();
+        *b.desk.files.borrow_mut() = vec![file];
+        b.app.open_bar();
+        b.app.choose_files();
+        b.turn();
+        assert!(b.app.bar_is_open.get());
+        b.app.bar_window.set_words("read this".into());
+        b.app.submit(false);
+        b.until("it runs", |b| !b.seen().is_empty());
+        assert_eq!(b.worker.seen.lock().unwrap()[0].1.attachments.len(), 1);
+    }
+
+    #[test]
+    fn bottom_left_corner_opens_the_bar() {
+        let b = Bench::known("corner");
+        assert!(b.desk.take_log().contains(&"watch mouse true".into()));
+        let throw = |x| {
+            for at in [Point::new(500.0, 400.0), Point::new(x, 799.0)] {
+                b.desk.tell(DeskNews::Mouse { at, dragging: false });
+            }
+            b.turn();
+        };
+        throw(999.0);
+        assert!(!b.app.bar_is_open.get(), "the other one is for voice");
+        throw(0.0);
+        b.until("open", |b| b.app.bar_is_open.get());
+        b.app.close_bar(false);
+        b.app.show_settings();
+        b.app.windows.borrow().settings.as_ref().unwrap().invoke_set_corner(false);
+        assert!(b.desk.take_log().contains(&"watch mouse false".into()) && !b.app.settings.get(&HOT_CORNERS));
+    }
+
+    #[test]
+    fn a_new_shortcut_is_recorded_only_in_the_settings() {
+        let b = Bench::known("record");
+        let row = |b: &Bench| slint::Model::row_data(&b.app.windows.borrow().settings.as_ref().unwrap().get_keys(), 0).unwrap();
+        b.app.show_settings();
+        assert!(!b.desk.tell(DeskNews::Key(SUMMON)), "nobody asked for a key");
+        b.app.start_recording(0);
+        b.desk.keyboard.set(false);
+        assert!(!b.desk.tell(DeskNews::Key(SUMMON)), "typed in another window");
+        b.desk.keyboard.set(true);
+        assert!(b.desk.tell(DeskNews::Key(Keys { code: 0, modifiers: 0 })) && row(&b).listening && row(&b).problem.starts_with("Use "));
+        let taken = Keys { code: 5, modifiers: 8 };
+        b.shortcuts.taken.borrow_mut().insert(taken);
+        assert!(b.desk.tell(DeskNews::Key(taken)) && row(&b).problem == "Another app already uses key 5." && b.shortcuts.has(SUMMON));
+        b.app.start_recording(0);
+        let new = Keys { code: 6, modifiers: 8 };
+        assert!(b.desk.tell(DeskNews::Key(new)) && b.shortcuts.has(new) && !b.shortcuts.has(SUMMON));
+        assert!(row(&b).problem.is_empty() && !row(&b).listening);
+        b.app.start_recording(0);
+        assert!(b.desk.tell(DeskNews::Key(Keys { code: keys::ESCAPE, modifiers: 0 })) && !row(&b).listening && b.shortcuts.has(new), "Escape leaves it");
+        b.app.start_recording(0);
+        b.desk.keyboard.set(false);
+        b.desk.tell(DeskNews::KeyboardMoved);
+        assert!(!row(&b).listening);
+    }
+
+    #[test]
+    fn quitting_during_a_task_asks() {
+        let b = Bench::known("quit");
+        b.ask("first", false);
+        b.until("it runs", |b| b.seen().len() == 1);
+        b.desk.take_log();
+        b.desk.answers.borrow_mut().push(false);
+        assert!(!b.desk.tell(DeskNews::Quit));
+        assert_eq!(b.desk.take_log(), ["Helios is still working. Quit anyway?"]);
+        assert!(b.app.model.borrow().is_running() && b.app.model.borrow().arbiter.current().is_none(), "it goes on");
+        b.desk.answers.borrow_mut().push(true);
+        assert!(b.desk.tell(DeskNews::Quit) && b.app.model.borrow().arbiter.stops() == 1);
+        assert!(Bench::known("quit-idle").desk.tell(DeskNews::Quit), "nothing to ask");
+    }
+
+    #[test]
+    fn opening_the_app_again_shows_its_window() {
+        let b = Bench::known("again");
+        b.app.settings.set(&KEEP_IN_MENU_BAR, &true).unwrap();
+        b.desk.take_log();
+        b.app.closed("main");
+        assert_eq!((b.desk.take_log(), b.open()), (vec!["dock false".to_string()], vec![]));
+        b.desk.tell(DeskNews::Reopened);
+        assert_eq!((b.desk.take_log(), b.open()), (vec!["dock true".to_string()], vec!["main"]));
+    }
+
+    #[test]
+    fn chosen_apps_appear_and_become_allowed() {
+        let b = Bench::known("apps");
+        *b.desk.files.borrow_mut() = vec!["/Applications/Notes.app".into()];
+        b.app.add_app();
+        let row = |b: &Bench| slint::Model::row_data(&b.app.windows.borrow().main.as_ref().unwrap().get_apps(), 0).unwrap();
+        assert!(row(&b).name == "Notes" && row(&b).waiting && !row(&b).allowed);
+        assert_eq!(b.permissions.log(), ["ask Control notes", "settings Control"]);
+        b.permissions.allow("notes");
+        b.desk.tell(DeskNews::CameToFront);
+        assert!(row(&b).allowed);
+    }
+
+    /// After a stop the cursor stands still until the user starts or continues something.
+    #[test]
+    fn stop_freezes_the_cursor() {
+        let b = Bench::known("freeze");
+        b.ask("first", false);
+        b.until("it runs", |b| b.seen().len() == 1);
+        let freezer = b.app.guide.borrow().freezer();
+        assert!(!freezer.is_frozen());
+        b.app.command(Command::Stop);
+        b.until("frozen", |_| freezer.is_frozen());
+        b.end.send(Phase::Stopped).unwrap();
+        b.until("stopped", |b| b.status() == "Stopped");
+        b.ask("second", false);
+        assert!(!freezer.is_frozen());
+    }
+}

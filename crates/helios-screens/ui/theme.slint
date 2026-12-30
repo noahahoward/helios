@@ -1,30 +1,34 @@
 import { Palette } from "std-widgets.slint";
 
-// The few measures and colours the screens share.
+// Sky and sun. Every surface is cool, and only Helios itself, the main button and what is switched on are warm.
 export global Theme {
     out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
-    out property <brush> floor: dark ? #1e1e22 : #f6f6f8;
-    out property <brush> card: dark ? #2a2a30 : #ffffff;
-    out property <brush> floating: dark ? #242428f4 : #fcfcfef4;
-    out property <brush> line: dark ? #ffffff24 : #0000001a;
-    out property <brush> text: dark ? #f3f3f5 : #1b1b1f;
-    out property <brush> quiet: dark ? #a5a5ae : #64646d;
-    out property <color> amber: #f08c21;
-    out property <color> blue: dark ? #4aa3ff : #0a76e0;
-    out property <color> green: dark ? #3fcf6e : #1c8f43;
-    out property <color> red: dark ? #ff6b60 : #cf2f26;
-    out property <color> violet: dark ? #c08bff : #7f3fd0;
-    out property <length> corner: 18px;
-}
+    // Set by Rust when the system asks for less movement.
+    in property <bool> still;
 
-export enum Tone { quiet, busy, good, unsure, bad, helper }
+    out property <color> floor: dark ? #1a1f2b : #eef1f6;
+    out property <color> raised: dark ? #252b3a : #ffffff;
+    out property <color> pressed: dark ? #323a4d : #e0e5ee;
+    out property <color> floating: dark ? #1f2533f7 : #fbfcfef7;
+    out property <color> line: dark ? #ffffff17 : #1d243314;
+    out property <color> edge: dark ? #ffffff2b : #1d24332e;
+    out property <color> text: dark ? #eef1f7 : #1d2433;
+    out property <color> quiet: dark ? #a3adc2 : #566076;
 
-export component Icon inherits Image {
-    in property <length> size: 20px;
-    width: size;
-    height: size;
-    colorize: Theme.text;
-    accessible-role: none;
+    out property <color> sun: #f59a23;
+    out property <color> glow: #ffc45c;
+    out property <color> ember: dark ? #ffb14a : #b4530b;
+    // Words on the sun's colour.
+    out property <color> on-sun: #2b1600;
+    out property <color> good: dark ? #58d08a : #1a7f4b;
+    out property <color> bad: dark ? #ff8076 : #c4342b;
+    out property <color> helper: dark ? #b9a2ff : #6a4fd0;
+
+    // Things that lie inside others have tighter corners.
+    out property <length> round-window: 20px;
+    out property <length> round-group: 12px;
+    out property <length> round-control: 8px;
+    out property <duration> quick: still ? 0ms : 140ms;
 }
 
 export component Label inherits Text {
@@ -33,30 +37,195 @@ export component Label inherits Text {
     wrap: word-wrap;
 }
 
-// A round button with a drawing instead of words. The words go to screen readers.
-export component IconButton inherits Rectangle {
-    in property <image> icon;
+export component Quiet inherits Label {
+    color: Theme.quiet;
+    font-size: 13px;
+}
+
+export component Icon inherits Image {
+    in property <length> size: 18px;
+    width: size;
+    height: size;
+    colorize: Theme.text;
+    accessible-role: none;
+}
+
+component FocusRing inherits Rectangle {
+    in property <bool> on;
+    in property <length> round: Theme.round-control;
+    Rectangle {
+        x: -3px;
+        y: -3px;
+        width: root.width + 6px;
+        height: root.height + 6px;
+        border-radius: root.round + 3px;
+        border-width: 2px;
+        border-color: root.on ? Theme.sun : transparent;
+    }
+}
+
+// What everything that can be pressed has in common: mouse, keyboard, screen reader.
+component Pressable inherits Rectangle {
     in property <string> name;
     in property <bool> enabled: true;
+    out property <bool> hovered: touch.has-hover && enabled;
+    out property <bool> down: touch.pressed;
+    out property <bool> focused: focus.has-focus;
     callback clicked;
-    width: 34px;
-    height: 28px;
-    border-radius: 8px;
-    background: touch.pressed ? Theme.line.darker(30%) : touch.has-hover || focus.has-focus ? Theme.line : transparent;
-    border-width: 1px;
-    border-color: focus.has-focus ? Theme.blue : Theme.line;
-    opacity: enabled ? 1 : 0.4;
     accessible-role: button;
     accessible-label: name;
     accessible-enabled: enabled;
     accessible-action-default => { if root.enabled { root.clicked(); } }
+    opacity: enabled ? 1 : 0.45;
     focus := FocusScope {
         enabled: root.enabled;
+        focus-on-click: false;
         key-pressed(event) => {
             if event.text == " " || event.text == Key.Return { root.clicked(); return accept; }
             reject
         }
     }
-    touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
-    Icon { source: root.icon; size: 15px; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
+    touch := TouchArea { enabled: root.enabled; mouse-cursor: default; clicked => { root.clicked(); } }
+}
+
+export component Push inherits Pressable {
+    in property <string> text <=> root.name;
+    in property <bool> main;
+    height: 30px;
+    min-width: 64px;
+    horizontal-stretch: 0;
+    border-radius: Theme.round-control;
+    background: main ? (self.down ? Theme.sun.darker(12%) : self.hovered ? Theme.glow : Theme.sun) : self.down ? Theme.pressed : self.hovered ? Theme.pressed.transparentize(35%) : Theme.raised;
+    border-width: main ? 0px : 1px;
+    border-color: Theme.edge;
+    animate background { duration: Theme.quick; }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        Text { text: root.text; color: root.main ? Theme.on-sun : Theme.text; font-size: 13px; font-weight: root.main ? 600 : 500; vertical-alignment: center; horizontal-alignment: center; accessible-role: none; }
+    }
+    FocusRing { on: root.focused; }
+}
+
+export component IconPush inherits Pressable {
+    in property <image> icon;
+    in property <length> icon-size: 16px;
+    width: 32px;
+    height: 32px;
+    border-radius: 16px;
+    background: self.down ? Theme.pressed : self.hovered ? Theme.pressed.transparentize(35%) : transparent;
+    animate background { duration: Theme.quick; }
+    Icon { source: root.icon; size: root.icon-size; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
+    FocusRing { on: root.focused; round: 16px; }
+}
+
+export component Toggle inherits Rectangle {
+    in property <bool> on;
+    in property <string> name;
+    callback toggled(bool);
+    width: 42px;
+    height: 24px;
+    border-radius: 12px;
+    background: on ? Theme.sun : Theme.edge;
+    animate background { duration: Theme.quick; }
+    accessible-role: switch;
+    accessible-label: name;
+    accessible-checkable: true;
+    accessible-checked: on;
+    accessible-action-default => { root.toggled(!root.on); }
+    focus := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return { root.toggled(!root.on); return accept; }
+            reject
+        }
+    }
+    TouchArea { clicked => { root.toggled(!root.on); } }
+    Rectangle {
+        x: root.on ? parent.width - self.width - 3px : 3px;
+        y: 3px;
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        background: white;
+        drop-shadow-blur: 3px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: #00000040;
+        animate x { duration: Theme.quick; easing: ease-out; }
+    }
+    FocusRing { on: focus.has-focus; round: 12px; }
+}
+
+// A few choices side by side, so nobody has to open a menu to see them.
+export component Segments inherits Rectangle {
+    in property <[string]> choices;
+    in property <int> chosen;
+    in property <string> name;
+    callback choose(int);
+    height: 32px;
+    horizontal-stretch: 0;
+    border-radius: Theme.round-control + 2px;
+    background: Theme.pressed.transparentize(Theme.dark ? 45% : 20%);
+    accessible-role: radio-group;
+    accessible-label: name;
+    HorizontalLayout {
+        padding: 2px;
+        for choice[i] in root.choices: Rectangle {
+            property <bool> is-chosen: root.chosen == i;
+            border-radius: Theme.round-control;
+            background: is-chosen ? (Theme.dark ? #475169 : Theme.raised) : transparent;
+            drop-shadow-blur: is-chosen ? 4px : 0px;
+            drop-shadow-offset-y: is-chosen ? 1px : 0px;
+            drop-shadow-color: is-chosen ? #0000002e : transparent;
+            accessible-role: radio-button;
+            accessible-label: choice;
+            accessible-checked: is-chosen;
+            accessible-action-default => { root.choose(i); }
+            focus := FocusScope {
+                focus-on-click: false;
+                key-pressed(event) => {
+                    if event.text == " " || event.text == Key.Return { root.choose(i); return accept; }
+                    reject
+                }
+            }
+            TouchArea { clicked => { root.choose(i); } }
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                Text { text: choice; color: is-chosen ? Theme.text : Theme.quiet; font-size: 13px; font-weight: is-chosen ? 600 : 500; vertical-alignment: center; horizontal-alignment: center; accessible-role: none; }
+            }
+            FocusRing { on: focus.has-focus; }
+        }
+    }
+}
+
+// A shortcut the way it looks on the keyboard.
+export component Keycap inherits Rectangle {
+    in property <string> keys;
+    in property <image> icon;
+    in property <bool> has-icon;
+    height: 21px;
+    min-width: 24px;
+    horizontal-stretch: 0;
+    border-radius: 6px;
+    background: Theme.raised;
+    border-width: 1px;
+    border-color: Theme.edge;
+    accessible-role: none;
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        alignment: center;
+        if root.has-icon: VerticalLayout { alignment: center; Icon { source: root.icon; size: 12px; colorize: Theme.quiet; } }
+        if !root.has-icon: Text { text: root.keys; color: Theme.quiet; font-size: 12px; font-weight: 500; vertical-alignment: center; }
+    }
+}
+
+export component Rule inherits Rectangle { height: 1px; background: Theme.line; }
+
+export component Group inherits Rectangle {
+    background: Theme.raised;
+    border-radius: Theme.round-group;
+    border-width: 1px;
+    border-color: Theme.line;
 }

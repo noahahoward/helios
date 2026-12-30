@@ -93,7 +93,10 @@ impl Shortcuts for MacShortcuts {
 
     fn label(&self, keys: Keys) -> String {
         let signs: String = [(8, '⌃'), (4, '⌥'), (2, '⇧'), (1, '⌘')].iter().filter(|(bit, _)| keys.modifiers & bit != 0).map(|(_, sign)| *sign).collect();
-        signs + &name(keys.code)
+        let name = name(keys.code);
+        // A word needs a little air behind the signs, a letter does not.
+        let gap = if signs.is_empty() || name.chars().count() < 2 { "" } else { " " };
+        format!("{signs}{gap}{name}")
     }
 }
 

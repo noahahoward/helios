@@ -1,7 +1,30 @@
-import { Button } from "std-widgets.slint";
-import { Theme, Icon, Label } from "theme.slint";
+import { Theme, Icon, Quiet, IconPush, Keycap } from "theme.slint";
+import { Sun, Glow } from "sun.slint";
 
 export struct FileChip { name: string }
+
+component Hint inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> keys;
+    in property <bool> enter;
+    spacing: 7px;
+    VerticalLayout { alignment: center; Keycap { keys: root.keys; has-icon: root.enter; icon: @image-url("icons/return.svg"); } }
+    Quiet { text: root.text; vertical-alignment: center; wrap: no-wrap; }
+}
+
+component Chip inherits Rectangle {
+    in property <string> name;
+    callback remove;
+    height: 28px;
+    border-radius: 14px;
+    background: Theme.pressed.transparentize(40%);
+    HorizontalLayout {
+        padding-left: 12px;
+        spacing: 2px;
+        Text { text: root.name; color: Theme.text; font-size: 13px; vertical-alignment: center; overflow: elide; max-width: 220px; }
+        VerticalLayout { alignment: center; IconPush { name: "Remove " + root.name; icon: @image-url("icons/close.svg"); width: 26px; height: 26px; clicked => { root.remove(); } } }
+    }
+}
 
 // The field that opens with the shortcut, over whatever the user is doing.
 export component BarView inherits Rectangle {
@@ -15,40 +38,53 @@ export component BarView inherits Rectangle {
     callback choose-file;
     callback remove-file(int);
     public function take-focus() { input.focus(); }
-    border-radius: Theme.corner;
+    border-radius: Theme.round-window;
     background: Theme.floating;
     border-width: 1px;
-    border-color: Theme.line;
+    border-color: Theme.edge;
     VerticalLayout {
         padding: 18px;
-        spacing: 12px;
-        input := TextInput {
-            font-size: 21px;
-            color: Theme.text;
-            single-line: false;
-            wrap: word-wrap;
-            accessible-role: text-input;
-            accessible-label: "What should Helios do?";
-            key-pressed(event) => {
-                if event.text == Key.Return && !event.modifiers.shift { root.submit(event.modifiers.alt); return accept; }
-                if event.text == Key.Escape { root.cancel(); return accept; }
-                if event.text == Key.UpArrow && (self.text == "" || event.modifiers.alt) { root.earlier(); return accept; }
-                if event.text == Key.DownArrow && event.modifiers.alt { root.later(); return accept; }
-                reject
+        padding-bottom: 12px;
+        spacing: 14px;
+        HorizontalLayout {
+            spacing: 14px;
+            VerticalLayout { alignment: start; Sun { glow: root.adds ? Glow.working : Glow.rest; size: 30px; } }
+            VerticalLayout {
+                alignment: center;
+                input := TextInput {
+                    font-size: 20px;
+                    color: Theme.text;
+                    selection-background-color: Theme.sun;
+                    selection-foreground-color: Theme.on-sun;
+                    single-line: false;
+                    wrap: word-wrap;
+                    accessible-role: text-input;
+                    accessible-label: "What should Helios do?";
+                    key-pressed(event) => {
+                        if event.text == Key.Return && !event.modifiers.shift { root.submit(event.modifiers.alt); return accept; }
+                        if event.text == Key.Escape { root.cancel(); return accept; }
+                        if event.text == Key.UpArrow && (self.text == "" || event.modifiers.alt) { root.earlier(); return accept; }
+                        if event.text == Key.DownArrow && event.modifiers.alt { root.later(); return accept; }
+                        reject
+                    }
+                    if input.text == "": Text { x: 0; y: 0; text: root.adds ? "Add something to this task" : "What should Helios do?"; color: Theme.quiet; font-size: 20px; accessible-role: none; }
+                }
             }
-            if input.text == "": Text { x: 0; y: 0; text: "What should Helios do?"; color: Theme.quiet; font-size: 21px; accessible-role: none; }
         }
         if root.files.length > 0: HorizontalLayout {
+            padding-left: 44px;
             alignment: start;
             spacing: 6px;
-            for file[i] in root.files: Button { text: file.name + "  ×"; accessible-label: "Remove " + file.name; clicked => { root.remove-file(i); } }
+            for file[i] in root.files: Chip { name: file.name; remove => { root.remove-file(i); } }
         }
         HorizontalLayout {
-            spacing: 6px;
-            Button { text: "Add file"; clicked => { root.choose-file(); } }
+            padding-left: 36px;
+            spacing: 16px;
+            VerticalLayout { alignment: center; IconPush { name: "Add files"; icon: @image-url("icons/attach.svg"); icon-size: 19px; clicked => { root.choose-file(); } } }
             Rectangle { }
-            Icon { source: @image-url("icons/return.svg"); size: 15px; colorize: Theme.quiet; y: (parent.height - self.height) / 2; }
-            Label { text: root.adds ? "Add to this task  ·  with ⌥ do next" : "Send  ·  esc"; color: Theme.quiet; font-size: 13px; vertical-alignment: center; wrap: no-wrap; }
+            if root.adds: Hint { keys: Platform.os == OperatingSystemType.macos ? "⌥" : "Alt"; text: "Do it next"; }
+            Hint { enter: true; text: root.adds ? "Add" : "Send"; }
+            Hint { keys: "esc"; text: "Close"; }
         }
     }
 }

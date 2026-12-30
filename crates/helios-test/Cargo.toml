@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 helios-core = { path = "../helios-core" }
 helios-platform = { path = "../helios-platform" }
+raw-window-handle = "0.6"
 
 [lints]
 workspace = true

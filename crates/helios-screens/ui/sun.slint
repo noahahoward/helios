@@ -1,0 +1,80 @@
+import { Theme, Icon } from "theme.slint";
+
+export enum Glow { rest, rising, working, helping, asking, paused, stopped, done, unsure, failed }
+
+component Mark inherits Rectangle {
+    in property <image> source;
+    in property <color> colorize;
+    Icon {
+        source: root.source;
+        colorize: root.colorize;
+        size: root.width * 0.5;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+}
+
+// Helios itself. Wherever it does something, this says what: it rises, its rays turn, it is eclipsed, it has set.
+export component Sun inherits Rectangle {
+    in property <Glow> glow;
+    in property <length> size: 30px;
+    property <bool> low: glow == Glow.rising || glow == Glow.stopped;
+    property <bool> has-rays: glow == Glow.rest || glow == Glow.rising || glow == Glow.working || glow == Glow.helping;
+    property <color> hue: glow == Glow.helping ? Theme.helper : glow == Glow.failed ? Theme.bad : glow == Glow.done ? Theme.good : glow == Glow.stopped || glow == Glow.paused ? Theme.quiet : Theme.sun;
+    property <length> disc: has-rays ? size * 0.46 : low ? size * 0.6 : size * 0.76;
+    property <float> turn;
+    width: size;
+    height: size;
+    accessible-role: none;
+    animate disc { duration: Theme.still ? 0ms : 260ms; easing: ease-out; }
+
+    Timer {
+        interval: 33ms;
+        running: !Theme.still && (root.glow == Glow.working || root.glow == Glow.helping || root.glow == Glow.rising);
+        triggered => { root.turn = mod(root.turn + 1.1, 360); }
+    }
+
+    sky := Rectangle {
+        x: 0;
+        y: 0;
+        width: root.size;
+        height: root.low ? root.size * 0.68 : root.size;
+        clip: root.low;
+        Rectangle {
+            x: 0;
+            y: root.low ? root.size * 0.18 : 0px;
+            width: root.size;
+            height: root.size;
+            Image {
+                visible: root.has-rays;
+                width: root.size;
+                height: root.size;
+                source: @image-url("icons/rays.svg");
+                colorize: root.hue;
+                transform-rotation: root.turn * 1deg;
+            }
+            Rectangle {
+                visible: root.glow != Glow.paused;
+                width: root.disc;
+                height: root.disc;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                border-radius: self.width / 2;
+                background: root.hue == Theme.sun ? @linear-gradient(160deg, Theme.glow 0%, Theme.sun 70%) : root.hue;
+            }
+            if root.glow == Glow.paused: Image { width: root.size; height: root.size; source: @image-url("icons/moon.svg"); colorize: root.hue; }
+            if root.glow == Glow.done: Mark { source: @image-url("icons/tick.svg"); colorize: Theme.dark ? #10291c : white; }
+            if root.glow == Glow.failed: Mark { source: @image-url("icons/alert.svg"); colorize: Theme.dark ? #3a0c08 : white; }
+            if root.glow == Glow.asking || root.glow == Glow.unsure: Mark { source: @image-url("icons/ask.svg"); colorize: Theme.on-sun; }
+        }
+    }
+    // The horizon.
+    if root.low: Rectangle {
+        x: root.size * 0.06;
+        y: root.size * 0.72;
+        width: root.size * 0.88;
+        height: max(1.5px, root.size * 0.07);
+        border-radius: self.height / 2;
+        background: root.hue;
+    }
+}

@@ -29,3 +29,11 @@ pub const CORNER_SPEED: f64 = 900.0;
 pub const CORNER_MEMORY: f64 = 0.12;
 /// Points the mouse has to go away before the same corner counts again.
 pub const CORNER_AWAY: f64 = 60.0;
+/// Marks the events Helios makes itself, so that it never presses its own buttons and never takes them for the user's.
+pub const EVENT_TAG: i64 = 0x4845_4C49_4F53;
+/// How long an answer stays on the screen, unless the mouse is over it.
+pub const ANSWER_SHOWN: Duration = Duration::from_secs(10);
+/// Longer answers get room to scroll.
+pub const SHORT_ANSWER: usize = 200;
+/// How long quitting waits until everything has stopped.
+pub const QUIT_LIMIT: Duration = Duration::from_secs(2);

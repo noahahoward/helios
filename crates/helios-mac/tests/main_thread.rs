@@ -9,7 +9,7 @@ fn main() {
     let main = objc2::MainThreadMarker::new().expect("the main thread");
     let quiet = || Arc::new(|_| {});
     let mut shortcuts = MacShortcuts::new(main);
-    for (code, modifiers, label) in [(49, 12, "⌃⌥Space"), (53, 0, "Escape"), (96, 15, "⌃⌥⇧⌘F5")] {
+    for (code, modifiers, label) in [(49, 8, "⌃ Space"), (49, 12, "⌃⌥ Space"), (53, 0, "Escape"), (96, 15, "⌃⌥⇧⌘ F5")] {
         assert_eq!(shortcuts.label(Keys { code, modifiers }), label);
     }
     assert_eq!(shortcuts.label(Keys { code: 35, modifiers: 8 }).chars().count(), 2, "a control key with a letter");

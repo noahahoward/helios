@@ -404,18 +404,13 @@ impl Model {
         }
     }
 
-    /// Quitting in the middle of a task asks first. Meanwhile the task waits, so that Escape answers the question and stops
-    /// nothing.
-    pub fn may_quit(&mut self, ask: impl FnOnce(&Model) -> bool) -> bool {
-        if !self.is_running() {
-            return true;
+    /// Quitting in the middle of a task asks first. True if there is something to ask. Then the task waits, so that Escape
+    /// answers the question and stops nothing. If the user stays, call `bar_closed(false)`.
+    pub fn asks_before_quitting(&mut self) -> bool {
+        if self.is_running() {
+            self.bar_opened();
         }
-        self.bar_opened();
-        let quits = ask(self);
-        if !quits {
-            self.bar_closed(false);
-        }
-        quits
+        self.is_running()
     }
 
     // Showing
@@ -839,16 +834,13 @@ mod tests {
     #[test]
     fn asking_whether_to_quit_holds_the_task() {
         let mut b = Bench::new();
-        assert!(b.model.may_quit(|_| panic!("there is nothing to ask")));
+        assert!(!b.model.asks_before_quitting(), "there is nothing to ask");
+        b.model.bar_closed(false);
         b.begin();
-        let system = b.system.clone();
-        assert!(!b.model.may_quit(|model| {
-            assert!(model.arbiter.current() == Some(Hold::Button) && !system.has(stop_key()));
-            false
-        }));
+        assert!(b.model.asks_before_quitting());
+        assert!(b.hold() == Some(Hold::Button) && !b.system.has(stop_key()));
+        b.model.bar_closed(false);
         assert!(b.hold().is_none() && b.armed() && *b.phase() == Phase::Thinking, "it goes on as if nothing had happened");
-        assert!(b.model.may_quit(|_| true));
-        assert_eq!(b.hold(), Some(Hold::Button));
         b.script.finish(None);
     }
 

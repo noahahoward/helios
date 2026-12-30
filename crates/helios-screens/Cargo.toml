@@ -6,7 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-slint = { version = "1.19", default-features = false, features = ["accessibility", "backend-winit", "compat-1-2", "raw-window-handle-06", "renderer-femtovg", "renderer-software", "std"] }
+slint = { version = "1.19", default-features = false, features = ["accessibility", "backend-winit", "compat-1-2", "raw-window-handle-06", "renderer-femtovg", "renderer-software", "std", "system-tray"] }
 
 [build-dependencies]
 slint-build = "1.19"

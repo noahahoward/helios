@@ -1,7 +1,9 @@
 //! helios-platform: what the shared code needs from a system. No implementation here.
 #![forbid(unsafe_code)]
+pub mod desk;
 pub mod displays;
 
+pub use desk::{Choice, Desk, DeskNews};
 pub use displays::{Display, Displays, edge_strips};
 pub use helios_core::{Point, Problem, Rect, Result, session::Away, settings::Keys};
 use std::{
@@ -265,4 +267,18 @@ pub trait Secrets: Send + Sync {
     fn save(&self, name: &str, secret: &str) -> Result<()>;
     fn load(&self, name: &str) -> Result<Option<String>>;
     fn delete(&self, name: &str) -> Result<()>;
+}
+impl<T: Overlay + ?Sized> Overlay for Box<T> {
+    fn show(&mut self, state: Cursor) {
+        (**self).show(state);
+    }
+    fn place(&mut self, at: Point) {
+        (**self).place(at);
+    }
+    fn ring(&mut self, around: Option<Rect>) {
+        (**self).ring(around);
+    }
+    fn edges(&mut self, display: Option<u32>) {
+        (**self).edges(display);
+    }
 }

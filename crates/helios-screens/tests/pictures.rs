@@ -2,7 +2,7 @@
 //! sure that something is drawn.
 use helios_screens::*;
 use slint::{
-    ComponentHandle, Image, ModelRc, PhysicalSize, PlatformError, Rgb8Pixel, SharedPixelBuffer, VecModel,
+    ComponentHandle, ModelRc, PhysicalSize, PlatformError, Rgb8Pixel, SharedPixelBuffer, VecModel,
     platform::{
         Platform, WindowAdapter,
         software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
@@ -44,25 +44,22 @@ fn draw<T: ComponentHandle>(name: &str, dark: bool, height: u32, width: u32, scr
 fn list<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(items))
 }
-fn icon(name: &str) -> Image {
-    Image::load_from_path(&Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("ui/icons/{name}.svg"))).unwrap()
-}
 
 #[test]
 fn every_screen() {
     slint::platform::set_platform(Box::new(Paper)).unwrap();
     for dark in [false, true] {
         let scheme = if dark { slint::language::ColorScheme::Dark } else { slint::language::ColorScheme::Light };
-        let row = |name: &str, why: &str, state: &str, good, button: &str, help, picture: &str| PermissionRow {
+        let row = |name: &str, why: &str, state: &str, good, button: &str, help, sign| PermissionRow {
             name: name.into(),
             why: why.into(),
             state: state.into(),
             good,
             button: button.into(),
             help,
-            icon: icon(picture),
+            sign,
         };
-        let control = row("Use apps", "Lets Helios press buttons and type in your apps.", "Not allowed", false, "Open Settings", false, "cursor");
+        let control = row("Use apps", "Lets Helios press buttons and type in your apps.", "Not allowed", false, "Open Settings", false, Sign::Cursor);
         let screen = row(
             "See windows",
             "Lets Helios look at a window when its controls cannot be read. Pictures stay in memory and are never saved.",
@@ -70,27 +67,29 @@ fn every_screen() {
             true,
             "",
             false,
-            "window",
+            Sign::Window,
         );
 
         let bar = BarWindow::new().unwrap();
         bar.global::<Palette>().set_color_scheme(scheme);
+        bar.global::<Theme>().set_still(true);
         draw("bar-empty", dark, 112, 640, &bar);
         let bar = BarWindow::new().unwrap();
         bar.global::<Palette>().set_color_scheme(scheme);
+        bar.global::<Theme>().set_still(true);
         bar.set_words("Make a folder called Receipts on my desktop and put this month's invoices into it, oldest first".into());
         bar.set_adds(true);
         bar.set_files(list(vec![FileChip { name: "march.pdf".into() }, FileChip { name: "april.pdf".into() }]));
         draw("bar-adding", dark, 180, 640, &bar);
 
-        let line = |words: &str, tone, picture: &str| Line { words: words.into(), tone, icon: icon(picture) };
+        let line = |words: &str, glow| Line { words: words.into(), glow };
         for (name, height, set) in [
-            ("status-working", 62, Box::new(|s: &StatusWindow| s.set_now(line("Opening the Save dialog", Tone::Busy, "cursor"))) as Box<dyn Fn(&StatusWindow)>),
+            ("status-working", 62, Box::new(|s: &StatusWindow| s.set_now(line("Opening the Save dialog", Glow::Working))) as Box<dyn Fn(&StatusWindow)>),
             (
                 "status-paused",
                 62,
                 Box::new(|s| {
-                    s.set_now(line("Paused. You are in control.", Tone::Quiet, "pause"));
+                    s.set_now(line("Paused. You are in control.", Glow::Paused));
                     s.set_paused(true);
                 }),
             ),
@@ -98,16 +97,16 @@ fn every_screen() {
                 "status-earlier",
                 112,
                 Box::new(|s| {
-                    s.set_now(line("Reading Mail", Tone::Busy, "eye"));
+                    s.set_now(line("Reading Mail", Glow::Working));
                     s.set_has_earlier(true);
-                    s.set_earlier(line("18% of 2,450 is 441.", Tone::Good, "check"));
+                    s.set_earlier(line("18% of 2,450 is 441.", Glow::Done));
                 }),
             ),
             (
                 "status-problem",
                 72,
                 Box::new(|s| {
-                    s.set_now(line("Helios could not stop everything. Quit it and open it again.", Tone::Bad, "warning"));
+                    s.set_now(line("Helios could not stop everything. Quit it and open it again.", Glow::Failed));
                     s.set_running(false);
                     s.set_button("Quit Helios".into());
                 }),
@@ -116,7 +115,7 @@ fn every_screen() {
                 "status-long",
                 305,
                 Box::new(|s| {
-                    s.set_now(line(&"Each of the 14 invoices names a customer, an amount and a date. ".repeat(12), Tone::Good, "check"));
+                    s.set_now(line(&"Each of the 14 invoices names a customer, an amount and a date. ".repeat(12), Glow::Done));
                     s.set_running(false);
                     s.set_long(true);
                 }),
@@ -125,7 +124,7 @@ fn every_screen() {
                 "status-open",
                 140,
                 Box::new(|s| {
-                    s.set_now(line("Typing the total", Tone::Busy, "cursor"));
+                    s.set_now(line("Typing the total", Glow::Working));
                     s.set_open(true);
                     s.set_recent(list(vec!["Opening Numbers".into(), "Selecting the empty cell".into()]));
                 }),
@@ -133,6 +132,7 @@ fn every_screen() {
         ] {
             let status = StatusWindow::new().unwrap();
             status.global::<Palette>().set_color_scheme(scheme);
+            status.global::<Theme>().set_still(true);
             status.set_running(true);
             set(&status);
             draw(name, dark, height, 460, &status);
@@ -143,9 +143,10 @@ fn every_screen() {
         {
             let main = MainWindow::new().unwrap();
             main.global::<Palette>().set_color_scheme(scheme);
+            main.global::<Theme>().set_still(true);
             main.set_page(page);
             main.set_requests(list(requests));
-            main.set_shortcut("⌃⌥Space".into());
+            main.set_shortcut("⌃ Space".into());
             main.set_rows(list(vec![PermissionRow { state: "Allowed for some apps (Finder, Safari)".into(), help: true, ..control.clone() }, screen.clone()]));
             main.set_has_app_list(true);
             main.set_note("macOS shows a small indicator while Helios uses another app. That is normal.".into());
@@ -156,25 +157,28 @@ fn every_screen() {
 
         let settings = SettingsWindow::new().unwrap();
         settings.global::<Palette>().set_color_scheme(scheme);
+        settings.global::<Theme>().set_still(true);
         settings.set_menu_bar(true);
+        settings.set_corner(true);
         settings.set_menu_bar_name("Keep Helios in the menu bar".into());
         let key = |name: &str, keys: &str, problem: &str, listening| KeyRow { name: name.into(), keys: keys.into(), problem: problem.into(), listening };
         settings.set_keys(list(vec![
-            key("Open Helios", "⌃⌥Space", "", false),
+            key("Open Helios", "⌃ Space", "", false),
             key("Pause or continue", "⌃⌥P", "Another app already uses ⌃⌥P.", false),
             key("Stop", "Escape", "", true),
         ]));
-        draw("settings", dark, 560, 540, &settings);
+        draw("settings", dark, 610, 560, &settings);
 
         for page in [0, 1] {
             let welcome = WelcomeWindow::new().unwrap();
             welcome.global::<Palette>().set_color_scheme(scheme);
+            welcome.global::<Theme>().set_still(true);
             welcome.set_page(page);
             welcome.set_full_access(true);
             welcome.set_control(control.clone());
             welcome.set_screen(screen.clone());
             welcome.set_steps("In System Settings: switch Helios on, then choose all apps or the ones you want. Come back here afterwards.".into());
-            draw(&format!("welcome-{}", page + 1), dark, 480, 620, &welcome);
+            draw(&format!("welcome-{}", page + 1), dark, 500, 620, &welcome);
         }
     }
 }

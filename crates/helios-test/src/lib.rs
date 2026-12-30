@@ -1,10 +1,15 @@
 //! Stand-ins for the operating system. Only tests use them.
 #![forbid(unsafe_code)]
 use helios_core::{ErrorCode, Problem, Result, settings::Keys};
-use helios_platform::{Allowed, AppId, Permission, Permissions, Shortcut, Shortcuts};
+use helios_platform::{
+    Allowed, App, AppId, Apps, Away, Choice, Cursor, Desk, DeskNews, Display, Displays, Overlay, Permission, Permissions, Point, Rect, SessionNews, Shortcut,
+    Shortcuts,
+};
+use raw_window_handle::HasWindowHandle;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{Arc, Mutex},
 };
@@ -103,4 +108,132 @@ impl Permissions for FakePermissions {
     fn open_settings(&self, what: Permission) {
         self.set(|granted| granted.log.push(format!("settings {what:?}")));
     }
+}
+
+type Tell = Rc<dyn Fn(DeskNews) -> bool>;
+
+/// A desktop without windows. Tests say what the user does and read what Helios did.
+#[derive(Default)]
+pub struct FakeDesk {
+    tell: RefCell<Option<Tell>>,
+    pub log: RefCell<Vec<String>>,
+    /// Whether the window that is asked about has the keyboard.
+    pub keyboard: Cell<bool>,
+    /// The user's next answers to questions.
+    pub answers: RefCell<Vec<bool>>,
+    pub files: RefCell<Vec<PathBuf>>,
+    pub mouse_at: Cell<Point>,
+}
+
+impl FakeDesk {
+    pub fn tell(&self, news: DeskNews) -> bool {
+        let tell = self.tell.borrow().clone();
+        tell.is_some_and(|tell| tell(news))
+    }
+    pub fn take_log(&self) -> Vec<String> {
+        self.log.take()
+    }
+    fn note(&self, what: impl Into<String>) {
+        self.log.borrow_mut().push(what.into());
+    }
+}
+
+impl Desk for FakeDesk {
+    fn listen(&self, tell: Rc<dyn Fn(DeskNews) -> bool>) {
+        *self.tell.borrow_mut() = Some(tell);
+    }
+    fn watch_mouse(&self, on: bool) {
+        self.note(format!("watch mouse {on}"));
+    }
+    fn mouse(&self) -> Point {
+        self.mouse_at.get()
+    }
+    fn displays(&self) -> Displays {
+        Displays(vec![Display { id: 1, bounds: Rect::new(0.0, 0.0, 1000.0, 800.0), scale: 2.0, name: String::new(), is_main: true }])
+    }
+    fn work_area(&self, _: u32) -> Option<Rect> {
+        Some(Rect::new(0.0, 25.0, 1000.0, 700.0))
+    }
+    fn reduces_motion(&self) -> bool {
+        false
+    }
+    fn float(&self, _: &dyn HasWindowHandle) {}
+    fn come_forward(&self, _: &dyn HasWindowHandle) {
+        self.keyboard.set(true);
+    }
+    fn has_keyboard(&self, _: &dyn HasWindowHandle) -> bool {
+        self.keyboard.get()
+    }
+    fn step_back(&self, to: &App) {
+        self.note(format!("back to {}", to.name));
+    }
+    fn show_in_dock(&self, shown: bool) {
+        self.note(format!("dock {shown}"));
+    }
+    fn choose(&self, _: Choice) -> Vec<PathBuf> {
+        self.tell(DeskNews::KeyboardMoved);
+        self.files.take()
+    }
+    fn confirm(&self, question: &str, _: &str, _: &str) -> bool {
+        self.note(question);
+        self.answers.borrow_mut().pop().expect("nobody expected a question")
+    }
+    fn describe_app(&self, path: &Path) -> Option<(AppId, String)> {
+        let name = path.file_stem()?.to_string_lossy();
+        Some((AppId(name.to_lowercase()), name.into()))
+    }
+    fn copy(&self, text: &str) {
+        self.note(format!("copy {text}"));
+    }
+    fn browse(&self, address: &str) {
+        self.note(address);
+    }
+    fn show_about(&self) {}
+    fn show_licences(&self) {}
+    fn opens_at_login(&self) -> bool {
+        false
+    }
+    fn open_at_login(&self, _: bool) -> Result<()> {
+        Err(Problem::new(ErrorCode::Unsupported))
+    }
+}
+
+/// One app is in front and nothing else runs.
+pub struct FakeApps(pub App);
+
+impl Apps for FakeApps {
+    fn front(&self) -> Option<App> {
+        Some(self.0.clone())
+    }
+    fn running(&self) -> Vec<App> {
+        vec![self.0.clone()]
+    }
+    fn installed(&self) -> Vec<(AppId, String, PathBuf)> {
+        vec![]
+    }
+    fn activate(&self, _: &App) -> Result<()> {
+        Ok(())
+    }
+    fn open(&self, id: &AppId) -> Result<App> {
+        Err(Problem::about(ErrorCode::AppNotFound, &id.0))
+    }
+    fn open_file(&self, _: &Path) -> Result<()> {
+        Ok(())
+    }
+    fn is_elevated(&self, _: &App) -> bool {
+        false
+    }
+}
+
+pub struct NoOverlay;
+impl Overlay for NoOverlay {
+    fn show(&mut self, _: Cursor) {}
+    fn place(&mut self, _: Point) {}
+    fn ring(&mut self, _: Option<Rect>) {}
+    fn edges(&mut self, _: Option<u32>) {}
+}
+
+pub struct NoSession;
+impl SessionNews for NoSession {
+    fn listen(&mut self, _: Arc<dyn Fn(Away, bool) + Send + Sync>) {}
 }
