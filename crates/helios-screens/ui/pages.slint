@@ -3,6 +3,8 @@ import { Theme, Icon, Label, Quiet, Push, IconPush, Toggle, Segments, Keycap, Ru
 import { Sun, Glow } from "sun.slint";
 
 export enum Sign { cursor, window }
+export enum Standing { away, coming, paused, here, on }
+export struct ModelRow { name: string, line: string, facts: string, standing: Standing, part: float, progress: string, problem: string, best: bool, tight: bool, ours: bool, group: int }
 export struct AppRow { name: string, allowed: bool, waiting: bool }
 export struct PermissionRow { name: string, why: string, state: string, good: bool, button: string, help: bool, sign: Sign }
 export struct KeyRow { name: string, keys: string, problem: string, listening: bool }
@@ -30,6 +32,122 @@ component PermissionLine inherits HorizontalLayout {
         spacing: 8px;
         if root.entry.help: VerticalLayout { alignment: center; Push { text: "Not working?"; clicked => { root.help(); } } }
         if root.entry.button != "": VerticalLayout { alignment: center; Push { text: root.entry.button; main: !root.entry.help; clicked => { root.act(); } } }
+    }
+}
+
+component Meter inherits Rectangle {
+    in property <float> part;
+    height: 5px;
+    border-radius: 2.5px;
+    background: Theme.edge;
+    accessible-role: progress-indicator;
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 1;
+    accessible-value: part;
+    Rectangle {
+        x: 0;
+        width: max(parent.height, parent.width * clamp(root.part, 0, 1));
+        border-radius: parent.border-radius;
+        background: Theme.sun;
+        animate width { duration: Theme.quick; }
+    }
+}
+
+component ModelLine inherits HorizontalLayout {
+    in property <ModelRow> model;
+    callback download;
+    callback pause;
+    callback use;
+    callback off;
+    callback remove;
+    padding: 16px;
+    spacing: 16px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: start;
+        spacing: 3px;
+        HorizontalLayout {
+            spacing: 9px;
+            Label { text: root.model.name; font-weight: 600; horizontal-stretch: 0; wrap: no-wrap; }
+            if root.model.best: Quiet { text: "Best start on this computer"; color: Theme.ember; font-weight: 500; vertical-alignment: center; wrap: no-wrap; }
+            Rectangle { }
+        }
+        Label { text: root.model.line; }
+        Quiet { text: root.model.facts; }
+        if root.model.standing == Standing.coming || root.model.standing == Standing.paused: VerticalLayout {
+            padding-top: 8px;
+            spacing: 6px;
+            Meter { part: root.model.part; }
+            Quiet { text: root.model.progress; }
+        }
+        if root.model.problem != "": Quiet { text: root.model.problem; color: Theme.bad; }
+        if root.model.tight: Quiet { text: "Runs here, but other apps may get slow."; color: Theme.ember; }
+    }
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 0;
+        HorizontalLayout {
+            spacing: 6px;
+            horizontal-stretch: 0;
+            if (root.model.ours && root.model.standing == Standing.here) || root.model.standing == Standing.paused: IconPush { name: "Delete " + root.model.name; icon: @image-url("icons/bin.svg"); clicked => { root.remove(); } }
+            if root.model.standing == Standing.away: Push { text: "Download"; accessible-label: "Download " + root.model.name; main: root.model.best; clicked => { root.download(); } }
+            if root.model.standing == Standing.coming: Push { text: "Pause"; accessible-label: "Pause the download of " + root.model.name; clicked => { root.pause(); } }
+            if root.model.standing == Standing.paused: Push { text: "Continue"; accessible-label: "Continue the download of " + root.model.name; main: true; clicked => { root.download(); } }
+            if root.model.standing == Standing.here: Push { text: "Switch on"; accessible-label: "Switch on " + root.model.name; clicked => { root.use(); } }
+            if root.model.standing == Standing.on: HorizontalLayout {
+                spacing: 10px;
+                Quiet { text: "On"; color: Theme.good; font-weight: 600; vertical-alignment: center; }
+                VerticalLayout { alignment: center; Toggle { name: root.model.name; on: true; toggled => { root.off(); } } }
+            }
+        }
+    }
+}
+
+export component ModelsView inherits Rectangle {
+    in property <[ModelRow]> models;
+    // How many there are in each part.
+    in property <[int]> counts;
+    callback download(int);
+    callback pause(int);
+    callback use(int);
+    callback off;
+    callback remove(int);
+    ScrollView {
+        VerticalLayout {
+            padding: 32px;
+            padding-top: 28px;
+            alignment: start;
+            Title { text: "Models"; }
+            Rectangle { height: 6px; }
+            Label { text: "The model is the part of Helios that thinks. It runs on this computer, and one is enough."; color: Theme.quiet; }
+            for title[group] in ["Light ones", "Larger ones", "Probably too big for this computer"]: VerticalLayout {
+                // Nothing at all if there is no model for this part.
+                visible: root.counts[group] > 0;
+                max-height: root.counts[group] > 0 ? 100000px : 0px;
+                Rectangle { height: 24px; }
+                Heading { text: title; }
+                Rectangle { height: 10px; }
+                Group {
+                    VerticalLayout {
+                        for model[i] in root.models: VerticalLayout {
+                            if model.group == group: VerticalLayout {
+                                if i > 0 && root.models[i - 1].group == group: Rule { }
+                                ModelLine {
+                                    model: model;
+                                    download => { root.download(i); }
+                                    pause => { root.pause(i); }
+                                    use => { root.use(i); }
+                                    off => { root.off(); }
+                                    remove => { root.remove(i); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Rectangle { height: 14px; }
+            Quiet { text: "Download fetches the files from Hugging Face. That is the only time Helios goes online for a model. It is loaded into memory when you open Helios and leaves it again soon after the answer."; }
+        }
     }
 }
 
@@ -84,26 +202,29 @@ export component TasksView inherits Rectangle {
     in property <string> shortcut;
     in property <bool> has-model;
     callback new-task;
+    callback show-models;
     if root.requests.length == 0 && !root.has-model: VerticalLayout {
         alignment: center;
         HorizontalLayout { alignment: center; Sun { size: 72px; glow: Glow.rising; } }
         Rectangle { height: 18px; }
-        Label { text: "Helios cannot do tasks yet"; font-size: 20px; font-weight: 600; horizontal-alignment: center; }
+        Label { text: "One thing is missing: a model"; font-size: 20px; font-weight: 600; horizontal-alignment: center; }
         Rectangle { height: 10px; }
-        Quiet { text: "This version has no AI model. Models come with a later one."; font-size: 14px; horizontal-alignment: center; }
+        Quiet { text: "It is the part of Helios that thinks, and it runs on this computer."; font-size: 14px; horizontal-alignment: center; }
+        Rectangle { height: 22px; }
+        HorizontalLayout { alignment: center; Push { text: "Choose a model"; main: true; clicked => { root.show-models(); } } }
     }
     if root.requests.length == 0 && root.has-model: VerticalLayout {
         alignment: center;
         HorizontalLayout { alignment: center; Sun { size: 72px; glow: Glow.rest; } }
         Rectangle { height: 18px; }
-        Label { text: "What can Helios do for you?"; font-size: 20px; font-weight: 600; horizontal-alignment: center; }
+        Label { text: "What would you like to know?"; font-size: 20px; font-weight: 600; horizontal-alignment: center; }
         Rectangle { height: 10px; }
         HorizontalLayout {
             alignment: center;
             spacing: 7px;
             Quiet { text: "Press"; font-size: 14px; vertical-alignment: center; wrap: no-wrap; }
             Keycap { keys: root.shortcut; }
-            Quiet { text: "in any app and say it in your own words."; font-size: 14px; vertical-alignment: center; wrap: no-wrap; }
+            Quiet { text: "in any app and ask in your own words."; font-size: 14px; vertical-alignment: center; wrap: no-wrap; }
         }
         Rectangle { height: 22px; }
         HorizontalLayout { alignment: center; Push { text: "New task"; main: true; clicked => { root.new-task(); } } }
@@ -162,6 +283,13 @@ export component MainView inherits Rectangle {
     in property <bool> has-app-list;
     in property <string> note;
     in property <bool> has-model;
+    in property <[ModelRow]> models;
+    in property <[int]> counts;
+    callback download(int);
+    callback pause(int);
+    callback use(int);
+    callback off;
+    callback remove(int);
     callback new-task;
     callback settings;
     callback act(int);
@@ -176,15 +304,17 @@ export component MainView inherits Rectangle {
             padding-top: 20px;
             spacing: 3px;
             Place { name: "Tasks"; icon: @image-url("icons/list.svg"); chosen: root.page == 0; clicked => { root.page = 0; } }
-            Place { name: "Permissions"; icon: @image-url("icons/key.svg"); chosen: root.page == 1; clicked => { root.page = 1; } }
+            Place { name: "Models"; icon: @image-url("icons/box.svg"); chosen: root.page == 1; clicked => { root.page = 1; } }
+            Place { name: "Permissions"; icon: @image-url("icons/key.svg"); chosen: root.page == 2; clicked => { root.page = 2; } }
             Rectangle { }
             Place { name: "Settings"; icon: @image-url("icons/gear.svg"); clicked => { root.settings(); } }
         }
         Rectangle { width: 1px; background: Theme.line; }
         Rectangle {
             horizontal-stretch: 1;
-            if root.page == 0: TasksView { requests: root.requests; shortcut: root.shortcut; has-model: root.has-model; new-task => { root.new-task(); } }
-            if root.page == 1: PermissionsView { rows: root.rows; apps: root.apps; has-app-list: root.has-app-list; note: root.note; act(i) => { root.act(i); } help(i) => { root.help(i); } allow(i) => { root.allow(i); } add-app => { root.add-app(); } }
+            if root.page == 0: TasksView { requests: root.requests; shortcut: root.shortcut; has-model: root.has-model; show-models => { root.page = 1; } new-task => { root.new-task(); } }
+            if root.page == 1: ModelsView { models: root.models; counts: root.counts; download(i) => { root.download(i); } pause(i) => { root.pause(i); } use(i) => { root.use(i); } off => { root.off(); } remove(i) => { root.remove(i); } }
+            if root.page == 2: PermissionsView { rows: root.rows; apps: root.apps; has-app-list: root.has-app-list; note: root.note; act(i) => { root.act(i); } help(i) => { root.help(i); } allow(i) => { root.allow(i); } add-app => { root.add-app(); } }
         }
     }
 }

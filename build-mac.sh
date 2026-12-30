@@ -27,14 +27,18 @@ commit=$(git rev-parse --short HEAD)
 [ -z "$(git status --porcelain)" ] || commit="$commit-changed"
 # Rust writes the place of every source file into the program. Without this the builder's name would be in every download.
 export RUSTFLAGS="--remap-path-prefix=$HOME/.cargo/registry/src=crates --remap-path-prefix=$PWD=helios --remap-path-prefix=$HOME=home"
-MACOSX_DEPLOYMENT_TARGET=$system cargo build --quiet --locked --jobs "${HELIOS_JOBS:-6}" -p helios ${flags[@]+"${flags[@]}"}
+MACOSX_DEPLOYMENT_TARGET=$system cargo build --quiet --locked --jobs "${HELIOS_JOBS:-6}" -p helios -p helios-guard -p helios-download ${flags[@]+"${flags[@]}"}
+Engines/build.sh check main > /dev/null
 scripts/third-party.sh > /dev/null
 
 # Everything below works on a copy, so an interrupted run never leaves a half-made app behind.
 staged=target/staged/Helios.app
 rm -rf target/staged; mkdir -p "$staged/Contents/MacOS" "$staged/Contents/Resources"
 cp "target/$kind/helios" "$staged/Contents/MacOS/Helios"
-strip -S "$staged/Contents/MacOS/Helios"          # the table for debuggers names every build file
+mkdir "$staged/Contents/Helpers"
+for helper in helios-guard helios-download; do cp "target/$kind/$helper" "$staged/Contents/Helpers/$helper"; done
+strip -S "$staged/Contents/MacOS/Helios" "$staged/Contents/Helpers/"*          # the table for debuggers names every build file
+cp Engines/out/llama-server "$staged/Contents/Helpers/llama-server"
 cp -R App/Resources/ThirdParty "$staged/Contents/Resources/ThirdParty"
 said=$(xcrun actool App/AppIcon.icon --compile "$staged/Contents/Resources" --app-icon AppIcon --platform macosx \
   --minimum-deployment-target "$system" --output-partial-info-plist target/staged/icon.plist 2>&1) || { echo "$said" >&2; exit 1; }
@@ -54,6 +58,10 @@ else
   security unlock-keychain -p "$(cat "$support/signing.pass")" "$keychain"
   identity=(--keychain "$keychain" --sign "Helios Local Signing")
 fi
+# From the inside out: signing the app seals what is in it.
+for helper in "$staged/Contents/Helpers/"*; do
+  said=$(codesign --force --options runtime --timestamp=none "${identity[@]}" "$helper" 2>&1) || { echo "$said" >&2; exit 1; }
+done
 said=$(codesign --force --options runtime --timestamp=none --identifier "$id" --entitlements App/Helios.entitlements "${identity[@]}" "$staged" 2>&1) \
   || { echo "$said" >&2; exit 1; }
 codesign --verify --strict --deep "$staged"

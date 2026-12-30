@@ -1,0 +1,41 @@
+//! The parts for macOS, put together.
+use helios_core::{Settings, paths};
+use helios_engine::Keeper;
+use helios_mac::{MacApps, MacCages, MacComputer, MacDesk, MacOverlay, MacPermissions, MacSession, MacShortcuts};
+use helios_models::{CagedFetch, Library};
+use helios_platform::AppId;
+use helios_ui::{Shelf, System, shelf};
+use std::{path::PathBuf, rc::Rc, sync::Arc};
+
+/// A program that belongs to Helios: inside the app, or beside this program while it is being developed.
+fn helper(name: &str) -> PathBuf {
+    let own = std::env::current_exe().and_then(|path| path.canonicalize()).unwrap_or_default();
+    let folder = own.parent().unwrap_or(&own);
+    let inside = folder.join("../Helpers").join(name);
+    if inside.exists() || !cfg!(debug_assertions) {
+        return inside.canonicalize().unwrap_or(inside);
+    }
+    let beside = folder.join(name);
+    if beside.exists() { beside } else { folder.join("../../Engines/out").join(name) }
+}
+
+pub fn system() -> Result<System, &'static str> {
+    let main = objc2::MainThreadMarker::new().ok_or("Helios has to start on the main thread")?;
+    Ok(System {
+        desk: Rc::new(MacDesk::new(main)),
+        permissions: Arc::new(MacPermissions),
+        apps: Arc::new(MacApps),
+        overlay: Box::new(MacOverlay::new(main)),
+        session: Box::new(MacSession::default()),
+        shortcuts: Box::new(MacShortcuts::new(main)),
+        files: Some((AppId("com.apple.finder".into()), "Finder".into())),
+    })
+}
+
+pub fn shelf(settings: &Settings) -> Shelf {
+    let kept = settings.clone();
+    let cages = Arc::new(MacCages::new(helper("helios-guard")));
+    let keeper = Keeper::new(cages.clone(), helper("llama-server"), paths::run(), move |model| shelf::fits(&MacComputer, &kept, model));
+    let fetch = Arc::new(CagedFetch { cages, program: helper("helios-download") });
+    Shelf::new(Library::usual(), keeper, Arc::new(MacComputer), fetch, settings.clone())
+}

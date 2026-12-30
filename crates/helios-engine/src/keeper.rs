@@ -52,12 +52,14 @@ struct Inner {
     until: Instant,
 }
 
+type Fits = Box<dyn Fn(&Model) -> Result<u64> + Send + Sync>;
+
 struct Shared {
     cages: Arc<dyn Cages>,
     engine: PathBuf,
     folder: PathBuf,
     /// Asked just before loading: whether the model fits into memory right now, and how much of a conversation it can keep.
-    fits: Box<dyn Fn(&Model) -> Result<u64> + Send + Sync>,
+    fits: Fits,
     inner: Mutex<Inner>,
     changed: Condvar,
 }

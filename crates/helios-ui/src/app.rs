@@ -1,8 +1,12 @@
 //! Connects the parts of Helios: shortcuts, corners, windows, menu bar and stop. Everything here lives on the main thread.
-use crate::{Access, Bar, Corner, Corners, Guide, Model, ShortcutKeys, keys, words};
+use crate::{
+    Access, Bar, Corner, Corners, Guide, Model, Shelf, ShortcutKeys, keys,
+    shelf::{self, Standing},
+    words,
+};
 use helios_agent::{Phase, Runner};
 use helios_core::{
-    ErrorCode, Hold, Point, Problem, Rect, Settings, StopReason,
+    ErrorCode, Hold, Point, Problem, Rect, Settings, StopReason, StopSignal,
     emergency::StopPart,
     error::ErrorAction,
     log,
@@ -11,14 +15,18 @@ use helios_core::{
     tunables,
     watchdog::Watchdog,
 };
+use helios_models::Fit;
 use helios_platform::{Allowed, App as OtherApp, AppId, Apps, Choice, Desk, DeskNews, Overlay, Permissions, SessionNews, Shortcut, Shortcuts};
-use helios_screens::{AppRow, BarWindow, Command, FileChip, KeyRow, MainWindow, SettingsWindow, StatusWindow, Theme, Tray, WelcomeWindow};
+use helios_screens::{AppRow, BarWindow, Command, FileChip, KeyRow, MainWindow, ModelRow, SettingsWindow, StatusWindow, Theme, Tray, WelcomeWindow};
 use slint::{CloseRequestResponse, ComponentHandle, LogicalPosition, ModelRc, Timer, TimerMode, VecModel};
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeSet,
     rc::{Rc, Weak},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
     time::{Duration, Instant},
 };
 
@@ -56,6 +64,7 @@ pub struct App {
     desk: Rc<dyn Desk>,
     apps: Arc<dyn Apps>,
     settings: Settings,
+    shelf: Option<Shelf>,
     model: RefCell<Model>,
     bar: RefCell<Bar>,
     access: RefCell<Access>,
@@ -109,8 +118,28 @@ macro_rules! connect {
 }
 
 impl App {
-    pub fn new(system: System, settings: Settings, runner: Option<Arc<dyn Runner>>) -> Result<Rc<Self>, slint::PlatformError> {
-        let mut model = Model::new(runner);
+    /// `runner` works on the tasks. It is made here, because it has to hear every stop.
+    pub fn new(
+        system: System,
+        settings: Settings,
+        shelf: Option<Shelf>,
+        runner: impl FnOnce(StopSignal) -> Option<Arc<dyn Runner>>,
+    ) -> Result<Rc<Self>, slint::PlatformError> {
+        let mut model = Model::new(None);
+        model.set_runner(runner(model.signal.clone()));
+        if let Some(shelf) = &shelf {
+            // A download tells of itself several times a second. One look at a time is enough.
+            let waits = Arc::new(AtomicBool::new(false));
+            shelf.on_news(move || {
+                if !waits.swap(true, SeqCst) {
+                    let waits = waits.clone();
+                    later(move |app| {
+                        waits.store(false, SeqCst);
+                        app.refresh_models();
+                    });
+                }
+            });
+        }
         model.on_news(|| later(App::pump));
         let (mailbox, emergency) = (model.mailbox(), model.emergency.clone());
         let (keys_mailbox, keys_emergency) = (mailbox.clone(), emergency.clone());
@@ -133,6 +162,7 @@ impl App {
             desk: system.desk,
             apps: system.apps,
             settings,
+            shelf,
             model: RefCell::new(model),
             bar: RefCell::default(),
             access: RefCell::new(Access::new(system.permissions, system.files)),
@@ -314,7 +344,8 @@ impl App {
         let action = words::button(&self.model.borrow().activity().phase).map(|(_, action)| action);
         match action {
             Some(ErrorAction::Quit) => self.command(Command::Quit),
-            Some(_) => self.show_main(Some(1)),
+            Some(ErrorAction::OpenModels) => self.show_main(Some(1)),
+            Some(_) => self.show_main(Some(2)),
             None => {}
         }
     }
@@ -330,6 +361,7 @@ impl App {
         }
         if !asks {
             self.model.borrow_mut().bar_closed(false);
+            self.let_go_of_models();
             return true;
         }
         let quits = self.ask(|desk| desk.confirm("Helios is still working. Quit anyway?", "The task is stopped where it is.", "Quit"));
@@ -341,7 +373,14 @@ impl App {
         let emergency = self.model.borrow().emergency.clone();
         emergency.trigger(StopReason::Quit);
         emergency.confirmed(tunables::QUIT_LIMIT);
+        self.let_go_of_models();
         true
+    }
+
+    fn let_go_of_models(&self) {
+        if let Some(shelf) = &self.shelf {
+            shelf.end();
+        }
     }
 
     /// Something of the system that waits for the user. The main thread is busy with it, which is not the same as hanging. The
@@ -382,6 +421,9 @@ impl App {
         }
         *self.front.borrow_mut() = front.clone();
         self.bar_is_open.set(true);
+        if let Some(shelf) = &self.shelf {
+            shelf.keeper().open(); // it loads while the user is still typing
+        }
         self.model.borrow_mut().bar_opened();
         self.bar.borrow_mut().open(front, self.model.borrow().requests(), None);
         self.bar_window.set_words(self.bar.borrow().text.as_str().into());
@@ -426,6 +468,9 @@ impl App {
     fn put_bar_away(&self) {
         self.bar.borrow_mut().text = self.bar_window.get_words().into();
         self.bar_is_open.set(false);
+        if let Some(shelf) = &self.shelf {
+            shelf.keeper().close(tunables::MODEL_UNUSED);
+        }
         let _ = self.bar_window.hide();
     }
 
@@ -513,7 +558,7 @@ impl App {
             tray.set_doing(phase.text().into());
         }
         if let Some(main) = &self.windows.borrow().main {
-            main.set_has_model(model.has_runner());
+            main.set_has_model(self.shelf.as_ref().map_or(model.has_runner(), |shelf| shelf.on().is_some()));
             main.set_requests(list(model.requests().iter().map(|request| request.as_str().into())));
         }
         self.status.set_now(words::line(phase));
@@ -651,7 +696,7 @@ impl App {
         }
     }
 
-    /// `page` 0 shows the tasks, 1 the permissions. None leaves the page as it is.
+    /// `page` 0 shows the tasks, 1 the models, 2 the permissions. None leaves the page as it is.
     pub fn show_main(&self, page: Option<i32>) {
         if self.windows.borrow().main.is_none() {
             let Ok(main) = MainWindow::new() else { return };
@@ -663,11 +708,17 @@ impl App {
                 on_help => |app, row| app.help_permission(row);
                 on_allow => |app, row| app.allow_app(row);
                 on_add_app => |app| app.add_app();
+                on_download => |app, row| app.download_model(row);
+                on_pause => |app, row| app.with_model(row, Shelf::pause);
+                on_use => |app, row| app.with_model(row, Shelf::choose);
+                on_remove => |app, row| app.with_model(row, Shelf::remove);
+                on_off => |app| if let Some(shelf) = &app.shelf { shelf.switch_off() };
             );
             self.windows.borrow_mut().main = Some(main);
         }
         self.access.borrow_mut().refresh();
         self.refresh_permissions();
+        self.refresh_models();
         self.refresh();
         let windows = self.windows.borrow();
         let Some(main) = windows.main.as_ref().map(ComponentHandle::clone_strong) else { return };
@@ -752,7 +803,8 @@ impl App {
 
     pub fn finish_welcome(&self) {
         self.keep(&KNOWS_HELIOS, true);
-        self.show_main(None);
+        let has_model = self.shelf.as_ref().is_none_or(|shelf| shelf.on().is_some());
+        self.show_main(if has_model { None } else { Some(1) });
         let window = self.windows.borrow_mut().welcome.take();
         if let Some(window) = window {
             let _ = window.hide();
@@ -894,6 +946,65 @@ impl App {
             }
         };
         window.set_keys(list(Shortcut::ALL.map(row)));
+    }
+
+    // Models
+
+    fn with_model(&self, row: i32, run: fn(&Shelf, &str)) {
+        if let Some(shelf) = &self.shelf
+            && let Some(row) = shelf.rows().get(row as usize)
+        {
+            run(shelf, &row.entry.name);
+        }
+    }
+
+    /// A model that is probably too big asks first.
+    fn download_model(&self, row: i32) {
+        let Some(shelf) = &self.shelf else { return };
+        let Some(name) = shelf.rows().get(row as usize).map(|row| row.entry.name.clone()) else { return };
+        match shelf.warning(&name) {
+            None => shelf.download(&name),
+            Some(words) => {
+                if self.ask(|desk| desk.confirm("This model may be too big for this computer", &words, "Download anyway")) {
+                    shelf.download_anyway(&name);
+                }
+            }
+        }
+    }
+
+    fn refresh_models(&self) {
+        let windows = self.windows.borrow();
+        let (Some(shelf), Some(main)) = (&self.shelf, &windows.main) else { return };
+        let row = |row: shelf::Row| {
+            let (standing, progress, words) = match row.standing {
+                Standing::Away => (helios_screens::Standing::Away, None, ""),
+                Standing::Coming(progress) => (helios_screens::Standing::Coming, Some(progress), ""),
+                Standing::Paused(progress) => (helios_screens::Standing::Paused, Some(progress), "Paused at "),
+                Standing::Here => (helios_screens::Standing::Here, None, ""),
+                Standing::On => (helios_screens::Standing::On, None, ""),
+            };
+            ModelRow {
+                name: row.entry.name.as_str().into(),
+                line: row.entry.line.as_str().into(),
+                facts: shelf::abilities(&row.entry).into(),
+                standing,
+                part: progress.map_or(0.0, |p| p.done as f32 / p.total.max(1) as f32),
+                progress: progress.map(|p| format!("{words}{:.1} of {}", p.done as f64 / 1e9, shelf::size(p.total))).unwrap_or_default().into(),
+                problem: row.problem.map(|problem| problem.message()).unwrap_or_default().into(),
+                best: row.is_recommended,
+                tight: row.fit == Fit::Tight,
+                ours: row.is_ours,
+                group: match row.fit {
+                    Fit::TooBig { .. } => 2,
+                    _ if row.entry.is_light() => 0,
+                    _ => 1,
+                },
+            }
+        };
+        let rows: Vec<_> = shelf.rows().into_iter().map(row).collect();
+        main.set_counts(list([0, 1, 2].map(|group| rows.iter().filter(|row| row.group == group).count() as i32)));
+        main.set_models(list(rows));
+        main.set_has_model(shelf.on().is_some());
     }
 
     // Permissions
@@ -1126,7 +1237,7 @@ mod tests {
                 shortcuts: Box::new(shortcuts.clone()),
                 files: None,
             };
-            let app = App::new(system, settings, with_model.then(|| worker.clone() as Arc<dyn Runner>)).unwrap();
+            let app = App::new(system, settings, None, |_| with_model.then(|| worker.clone() as Arc<dyn Runner>)).unwrap();
             app.start();
             Self { app, desk, front, shortcuts, permissions, worker, end, folder }
         }

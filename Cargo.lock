@@ -1729,7 +1729,9 @@ version = "0.0.1"
 dependencies = [
  "helios-agent",
  "helios-core",
+ "helios-engine",
  "helios-mac",
+ "helios-models",
  "helios-platform",
  "helios-ui",
  "objc2 0.6.5",

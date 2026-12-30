@@ -86,7 +86,7 @@ pub fn run(folder: &Path) -> Result<(), Box<dyn Error>> {
         shortcuts: Box::new(MacShortcuts::new(main)),
         files: Some((AppId("com.apple.finder".into()), "Finder".into())),
     };
-    let app = App::new(system, settings, Some(Arc::new(Actor)))?;
+    let app = App::new(system, settings, None, |_| Some(Arc::new(Actor)))?;
     app.start();
     let tour = Rc::new(Tour { app, desk, folder: folder.into(), notes: RefCell::default(), before });
     let opened = Rc::new(RefCell::new(Instant::now()));
@@ -95,7 +95,7 @@ pub fn run(folder: &Path) -> Result<(), Box<dyn Error>> {
         (1800, Box::new(|t| t.picture("1-welcome"))),
         (100, Box::new(|t| t.app.finish_welcome())),
         (700, Box::new(|t| t.picture("2-main"))),
-        (100, Box::new(|t| t.app.show_main(Some(1)))),
+        (100, Box::new(|t| t.app.show_main(Some(2)))),
         (500, Box::new(|t| t.picture("3-permissions"))),
         (100, Box::new(|t| t.app.show_settings())),
         (700, Box::new(|t| t.picture("4-settings"))),

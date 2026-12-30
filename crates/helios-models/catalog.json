@@ -6,7 +6,7 @@
   "sees": true,
   "hears": false,
   "licence": "Apache-2.0",
-  "memory": 8,
+  "first": false,
   "architecture": "qwen35",
   "files": [
    {
@@ -34,7 +34,7 @@
   "sees": true,
   "hears": false,
   "licence": "Apache-2.0",
-  "memory": 8,
+  "first": true,
   "architecture": "qwen35",
   "files": [
    {
@@ -62,7 +62,7 @@
   "sees": true,
   "hears": false,
   "licence": "Apache-2.0",
-  "memory": 8,
+  "first": false,
   "architecture": "qwen35",
   "files": [
    {
@@ -90,7 +90,7 @@
   "sees": true,
   "hears": true,
   "licence": "Apache-2.0",
-  "memory": 16,
+  "first": false,
   "architecture": "gemma4",
   "files": [
    {
@@ -113,12 +113,12 @@
  },
  {
   "name": "Holo 3.1 9B",
-  "line": "Made for using apps. The best start for most Macs.",
+  "line": "Made for using apps, and still light.",
   "maker": "H Company",
   "sees": true,
   "hears": false,
   "licence": "Apache-2.0",
-  "memory": 16,
+  "first": true,
   "architecture": "qwen35",
   "files": [
    {
@@ -146,7 +146,7 @@
   "sees": true,
   "hears": false,
   "licence": "Apache-2.0",
-  "memory": 16,
+  "first": false,
   "architecture": "qwen35",
   "files": [
    {
@@ -174,7 +174,7 @@
   "sees": false,
   "hears": false,
   "licence": "Apache-2.0",
-  "memory": 16,
+  "first": false,
   "architecture": "minicpm5_moe",
   "files": [
    {
@@ -194,7 +194,7 @@
   "sees": true,
   "hears": false,
   "licence": "Apache-2.0",
-  "memory": 32,
+  "first": false,
   "architecture": "muse-glimmer",
   "files": [
    {
@@ -222,7 +222,7 @@
   "sees": true,
   "hears": false,
   "licence": "Apache-2.0",
-  "memory": 36,
+  "first": false,
   "architecture": "qwen35moe",
   "files": [
    {

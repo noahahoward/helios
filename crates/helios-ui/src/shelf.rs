@@ -19,6 +19,8 @@ use std::{
 
 /// The name of the model that is switched on.
 pub const MAIN: Key<String> = Key { name: "models.main", fallback: String::new };
+/// Models the user wants although they are too big for this computer, one on each line.
+pub const ANYWAY: Key<String> = Key { name: "models.anyway", fallback: String::new };
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Standing {
@@ -35,7 +37,7 @@ pub enum Standing {
 pub struct Row {
     pub entry: Entry,
     pub standing: Standing,
-    pub fits: bool,
+    pub fit: Fit,
     pub is_recommended: bool,
     /// Helios downloaded it, so it may delete it.
     pub is_ours: bool,
@@ -100,8 +102,8 @@ impl Shelf {
     }
 
     pub fn rows(&self) -> Vec<Row> {
-        let physical = self.0.computer.memory().physical;
-        let recommended = catalog::recommended(&self.0.entries, physical).map(|entry| entry.name.clone());
+        let machine = self.0.computer.memory();
+        let recommended = catalog::recommended(&self.0.entries, machine).map(|entry| entry.name.clone());
         let on = self.0.settings.get(&MAIN);
         let coming = self.coming();
         let row = |entry: &Entry| {
@@ -116,7 +118,7 @@ impl Shelf {
             };
             Row {
                 standing,
-                fits: entry.suits(physical) == Fit::Fits,
+                fit: entry.suits(machine),
                 is_recommended: Some(&entry.name) == recommended.as_ref(),
                 is_ours: installed.is_some_and(|installed| installed.is_ours),
                 problem: job.and_then(|job| job.problem.clone()),
@@ -166,6 +168,29 @@ impl Shelf {
             }
             shelf.wake();
         });
+    }
+
+    /// None if it can simply be downloaded. Otherwise the words of the warning.
+    pub fn warning(&self, name: &str) -> Option<String> {
+        let (entry, machine) = (self.entry(name)?, self.0.computer.memory());
+        let Fit::TooBig { short } = entry.suits(machine) else { return None };
+        let limit = machine.graphics.min(machine.physical) / GB;
+        Some(format!(
+            "{name} is about {} GB too big. This computer has {} GB of memory, and models can use up to {limit} GB of it. It may still run by reading \
+             from the disk again and again, but then it is very slow, and other apps can get slow as well.",
+            short.div_ceil(GB),
+            machine.physical / GB
+        ))
+    }
+
+    /// The user has read the warning and wants it all the same.
+    pub fn download_anyway(&self, name: &str) {
+        let mut names = self.0.settings.get(&ANYWAY);
+        if !names.lines().any(|line| line == name) {
+            names += &format!("{name}\n");
+            let _ = self.0.settings.set(&ANYWAY, &names);
+        }
+        self.download(name);
     }
 
     /// What has arrived stays for the next time.
@@ -223,7 +248,8 @@ impl Shelf {
 }
 
 /// Whether a model fits into memory right now, and how much of a conversation it can keep then.
-pub fn fits(computer: &dyn Computer, model: &Model) -> Result<u64> {
+/// Those the user wants anyway are started with the shortest memory for conversations.
+pub fn fits(computer: &dyn Computer, settings: &Settings, model: &Model) -> Result<u64> {
     let length = |path: &std::path::Path| path.metadata().map(|facts| facts.len());
     let moved = |_| Problem::about(ErrorCode::ModelMoved, &model.name);
     let weights = length(&model.weights).map_err(moved)?;
@@ -231,6 +257,7 @@ pub fn fits(computer: &dyn Computer, model: &Model) -> Result<u64> {
     let plan = memory::plan(weights, vision, &Header::read(&model.weights)?, computer.memory());
     match plan.fit {
         Fit::Fits | Fit::Tight => Ok(plan.context),
+        Fit::TooBig { .. } if settings.get(&ANYWAY).lines().any(|line| line == model.name) => Ok(plan.context),
         Fit::TooBig { short } => Err(Problem::about(ErrorCode::NotEnoughMemory, &model.name).because(format!("{} GB short", short.div_ceil(GB)))),
     }
 }
@@ -304,7 +331,7 @@ mod tests {
     fn content(name: &str) -> Vec<u8> {
         name.repeat(3).into_bytes()
     }
-    fn entry(name: &str, memory: u64) -> Entry {
+    fn entry(name: &str) -> Entry {
         let file = |role, ending: &str| {
             let path = format!("{name}.{ending}");
             let bytes = content(&path);
@@ -317,7 +344,7 @@ mod tests {
             sees: true,
             hears: false,
             licence: "MIT".into(),
-            memory,
+            first: false,
             architecture: "qwen35".into(),
             files: vec![file(Role::Weights, "w"), file(Role::Vision, "v")],
         }
@@ -340,15 +367,7 @@ mod tests {
             let library = Library { own: folder.join("own"), shared: None };
             let keeper = Keeper::new(Arc::new(NoCages), "/engine".into(), folder.join("run"), |_| Ok(1));
             let settings = Settings::open(&folder.join("settings.json"));
-            Shelf::with(
-                vec![entry("small", 8), entry("light", 16), entry("large", 64)],
-                library,
-                keeper,
-                Arc::new(Small),
-                net,
-                settings,
-                Duration::from_millis(1),
-            )
+            Shelf::with(vec![entry("small"), entry("light"), entry("large")], library, keeper, Arc::new(Small), net, settings, Duration::from_millis(1))
         }
         fn standing(&self, name: &str) -> Standing {
             self.shelf.rows().into_iter().find(|row| row.entry.name == name).unwrap().standing
@@ -421,16 +440,60 @@ mod tests {
         assert!(!b.folder.join("own/a").exists());
     }
 
+    /// The files of the tests are tiny, so their size is only claimed.
     #[test]
-    fn recommends_what_fits() {
-        let b = Bench::new("fits");
-        let seen: Vec<_> = b.shelf.rows().iter().map(|row| (row.fits, row.is_recommended)).collect();
-        assert_eq!(seen, [(true, false), (true, true), (false, false)]);
+    fn warns_before_a_model_that_is_too_big() {
+        let claimed = |name: &str, gb: u64| {
+            let mut entry = entry(name);
+            entry.files[0].bytes = gb * 1_000_000_000;
+            entry
+        };
+        let folder = std::env::temp_dir().join(format!("helios-shelf-warns-{}", std::process::id()));
+        let settings = Settings::open(&folder.join("settings.json"));
+        let library = Library { own: folder.join("own"), shared: None };
+        let keeper = Keeper::new(Arc::new(NoCages), "/engine".into(), folder.join("run"), |_| Ok(1));
+        let net = Arc::new(Net::default());
+        *net.problem.lock().unwrap() = Some(ErrorCode::NoInternet);
+        let entries = vec![claimed("small", 2), claimed("light", 6), claimed("large", 40)];
+        let shelf = Shelf::with(entries, library, keeper, Arc::new(Small), net, settings.clone(), Duration::from_millis(1));
+        let seen: Vec<_> = shelf.rows().iter().map(|row| (matches!(row.fit, Fit::TooBig { .. }), row.is_recommended)).collect();
+        assert_eq!(seen, [(false, false), (false, true), (true, false)]);
+        assert!(shelf.warning("small").is_none() && shelf.warning("light").is_none());
+        let words = shelf.warning("large").unwrap();
+        assert!(words.starts_with("large is about 29 GB too big. This computer has 16 GB of memory, and models can use up to 12 GB"), "{words}");
+        shelf.download_anyway("large");
+        shelf.download_anyway("large");
+        assert_eq!(settings.get(&ANYWAY), "large\n", "remembered once, for starting it later");
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn starts_a_model_that_is_too_big_only_if_the_user_wants_it() {
+        struct Full;
+        impl Computer for Full {
+            fn memory(&self) -> Memory {
+                Memory { physical: 16 * GB, used: 15 * GB, graphics: 12 * GB }
+            }
+            fn free_disk(&self, _: &Path) -> u64 {
+                0
+            }
+        }
+        let folder = std::env::temp_dir().join(format!("helios-shelf-anyway-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        // The smallest file that counts as a model: the mark, version 3, no parts, no facts.
+        let weights = folder.join("w.gguf");
+        fs::write(&weights, [&b"GGUF\x03\0\0\0"[..], &[0; 16]].concat()).unwrap();
+        let settings = Settings::open(&folder.join("settings.json"));
+        let model = Model { name: "x".into(), weights, vision: None, repairs: vec![] };
+        assert_eq!(fits(&Full, &settings, &model).unwrap_err().code, ErrorCode::NotEnoughMemory);
+        settings.set(&ANYWAY, &"x\n".to_string()).unwrap();
+        assert_eq!(fits(&Full, &settings, &model), Ok(16_384));
+        let _ = fs::remove_dir_all(&folder);
     }
 
     #[test]
     fn says_in_words_what_a_model_can_do() {
-        let mut entry = entry("x", 8);
+        let mut entry = entry("x");
         entry.files[0].bytes = 6_500_000_000;
         assert_eq!(abilities(&entry), "6.5 GB, sees pictures, by M");
         entry.sees = false;

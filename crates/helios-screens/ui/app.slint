@@ -1,10 +1,10 @@
 import { Palette } from "std-widgets.slint";
 import { BarView, FileChip } from "bar.slint";
 import { StatusView, Line } from "status.slint";
-import { MainView, SettingsView, WelcomeView, AppRow, PermissionRow, KeyRow, Sign } from "pages.slint";
+import { MainView, SettingsView, WelcomeView, AppRow, PermissionRow, KeyRow, Sign, ModelRow, Standing } from "pages.slint";
 import { Theme } from "theme.slint";
 import { Glow } from "sun.slint";
-export { Palette, Theme, Glow, Sign, Line, FileChip, AppRow, PermissionRow, KeyRow }
+export { Palette, Theme, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow }
 
 export enum Command { ask, open, settings, about, licences, updates, project, pause, resume, stop, quit }
 
@@ -115,6 +115,13 @@ export component MainWindow inherits Framed {
     in property <bool> has-app-list <=> view.has-app-list;
     in property <string> note <=> view.note;
     in property <bool> has-model <=> view.has-model;
+    in property <[ModelRow]> models <=> view.models;
+    in property <[int]> counts <=> view.counts;
+    callback download <=> view.download;
+    callback pause <=> view.pause;
+    callback use <=> view.use;
+    callback off <=> view.off;
+    callback remove <=> view.remove;
     callback new-task <=> view.new-task;
     callback settings <=> view.settings;
     callback act <=> view.act;

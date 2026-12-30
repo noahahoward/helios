@@ -142,12 +142,43 @@ fn every_screen() {
             ("tasks-empty", 0, vec![]),
             ("tasks-no-model", 0, vec![]),
             ("tasks", 0, vec!["Make a folder called Receipts".into(), "What is 18% of 2,450?".into()]),
-            ("permissions", 1, vec![]),
+            ("models", 1, vec![]),
+            ("permissions", 2, vec![]),
         ] {
             let main = MainWindow::new().unwrap();
             main.global::<Palette>().set_color_scheme(scheme);
             main.global::<Theme>().set_still(true);
             main.set_page(page);
+            let model = |name: &str, line: &str, facts: &str, standing, group| ModelRow {
+                name: name.into(),
+                line: line.into(),
+                facts: facts.into(),
+                standing,
+                group,
+                ours: true,
+                ..Default::default()
+            };
+            main.set_models(list(vec![
+                ModelRow {
+                    part: 0.41,
+                    progress: "1.5 of 3.7 GB".into(),
+                    ..model("Holo 3.1 4B", "Small, and made for using apps.", "3.7 GB, sees pictures, by H Company", Standing::Coming, 0)
+                },
+                ModelRow {
+                    best: true,
+                    ..model("Holo 3.1 9B", "Made for using apps. The best start for most Macs.", "6.5 GB, sees pictures, by H Company", Standing::Away, 0)
+                },
+                model("Qwen3.5 4B", "Quick answers with little memory.", "3.4 GB, sees pictures, by Alibaba", Standing::Here, 0),
+                ModelRow {
+                    part: 0.7,
+                    progress: "Paused at 6.4 of 9.1 GB".into(),
+                    problem: "No internet connection. Only downloads need one.".into(),
+                    ..model("MiniCPM5 15B", "Very quick for its size. Reads text only.", "9.1 GB, text only, by OpenBMB", Standing::Paused, 0)
+                },
+                model("MiniCPM-o 5.5", "Large and quick.", "22.3 GB, sees pictures, by OpenBMB", Standing::On, 1),
+                ModelRow { ..model("Muse-Glimmer 1.5 30B", "Careful and clever, but slow.", "17.4 GB, sees pictures, by Meta", Standing::Away, 2) },
+            ]));
+            main.set_counts(list(vec![4, 1, 1]));
             main.set_requests(list(requests));
             main.set_has_model(name != "tasks-no-model");
             main.set_shortcut("⌃ Space".into());
@@ -156,7 +187,7 @@ fn every_screen() {
             main.set_note("macOS shows a small indicator while Helios uses another app. That is normal.".into());
             let app = |name: &str, allowed, waiting| AppRow { name: name.into(), allowed, waiting };
             main.set_apps(list(vec![app("Safari", true, false), app("Mail", false, false), app("Notes", false, true), app("Finder", true, false)]));
-            draw(name, dark, 600, 900, &main);
+            draw(name, dark, if name == "models" { 960 } else { 600 }, 900, &main);
         }
 
         let settings = SettingsWindow::new().unwrap();

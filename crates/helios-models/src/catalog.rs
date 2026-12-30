@@ -1,7 +1,8 @@
 //! The models Helios recommends. `scripts/update-catalog.py` writes the file, and only models that passed the tests of
 //! `docs/findings/models.md` are in it.
-use crate::memory::{Fit, GB};
+use crate::memory::{self, Fit};
 use helios_core::Json;
+use helios_platform::Memory;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
@@ -34,8 +35,8 @@ pub struct Entry {
     pub sees: bool,
     pub hears: bool,
     pub licence: String,
-    /// GB of memory a computer should have for it.
-    pub memory: u64,
+    /// The first choice for its size.
+    pub first: bool,
     pub architecture: String,
     pub files: Vec<ModelFile>,
 }
@@ -47,11 +48,12 @@ impl Entry {
     pub fn file(&self, role: Role) -> Option<&ModelFile> {
         self.files.iter().find(|file| file.role == role)
     }
-    /// Whether this computer is large enough, however full it is right now.
-    pub fn suits(&self, physical: u64) -> Fit {
-        // Makers count 16 GB as 16 × 1024³, and a little of it is always taken.
-        let wanted = self.memory * GB;
-        if physical >= wanted { Fit::Fits } else { Fit::TooBig { short: wanted - physical } }
+    /// Whether this computer is large enough for it, however full it is right now. An estimate, because the file is not here yet.
+    pub fn suits(&self, machine: Memory) -> Fit {
+        memory::estimate(self.bytes(), machine)
+    }
+    pub fn is_light(&self) -> bool {
+        self.bytes() < 10_000_000_000
     }
 }
 
@@ -85,23 +87,22 @@ fn entry(json: &Json) -> Option<Entry> {
         sees: json.get("sees")?.as_bool()?,
         hears: json.get("hears")?.as_bool()?,
         licence: text(json, "licence")?,
-        memory: number(json, "memory")?,
+        first: json.get("first")?.as_bool()?,
         architecture: text(json, "architecture")?,
         files: files.iter().map(file).collect::<Option<_>>()?,
     })
 }
 
-/// The one to suggest first: the largest that is made for this much memory with room to spare for the user's own apps.
-pub fn recommended(entries: &[Entry], physical: u64) -> Option<&Entry> {
-    entries
-        .iter()
-        .filter(|entry| entry.suits(physical) == Fit::Fits && entry.memory <= 16 && entry.sees)
-        .max_by_key(|entry| (entry.memory, entry.line.contains("best start")))
+/// The one to suggest first: the best light one that runs well here and sees. Light, because it shares the memory with the
+/// user's own apps.
+pub fn recommended(entries: &[Entry], machine: Memory) -> Option<&Entry> {
+    entries.iter().filter(|entry| entry.suits(machine) == Fit::Fits && entry.is_light() && entry.sees).max_by_key(|entry| (entry.first, entry.bytes()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::memory::GB;
 
     #[test]
     fn every_entry_is_complete() {
@@ -110,7 +111,7 @@ mod tests {
         for entry in &entries {
             assert_eq!(entry.files.iter().filter(|file| file.role == Role::Weights).count(), 1, "{}", entry.name);
             assert_eq!(entry.sees, entry.file(Role::Vision).is_some(), "{}: what it can do and what is downloaded belong together", entry.name);
-            assert!(entry.line.ends_with('.') && !entry.licence.is_empty() && entry.memory * GB > entry.bytes(), "{}", entry.name);
+            assert!(entry.line.ends_with('.') && !entry.licence.is_empty(), "{}", entry.name);
             for file in &entry.files {
                 assert!(file.sha256.len() == 64 && file.revision.len() == 40 && file.bytes > 100_000_000, "{}", file.path);
                 assert!(file.path.ends_with(".gguf") && !file.path.contains(".."), "{}", file.path);
@@ -121,12 +122,29 @@ mod tests {
         assert_eq!(names.len(), entries.len());
     }
 
+    /// Macs let the graphics part use about two thirds of a small memory, and more of a large one.
+    fn mac(gb: u64) -> Memory {
+        Memory { physical: gb * GB, used: 0, graphics: if gb <= 36 { gb * GB * 2 / 3 } else { gb * GB * 3 / 4 } }
+    }
+
     #[test]
     fn there_is_one_for_every_computer() {
         let entries = all();
-        let name = |gb| recommended(&entries, gb * GB).map(|entry| entry.memory);
-        assert_eq!([name(4), name(8), name(16), name(128)], [None, Some(8), Some(16), Some(16)]);
-        assert!(recommended(&entries, 16 * GB).unwrap().bytes() < 8_000_000_000, "light on purpose");
+        let size = |gb| recommended(&entries, mac(gb)).map_or(0, |entry| entry.bytes() / 1_000_000_000);
+        assert_eq!(size(4), 0, "honest: none of them runs well there");
+        assert!(
+            (1..4).contains(&size(8)) && (3..8).contains(&size(16)) && (6..10).contains(&size(32)) && size(128) == size(32),
+            "{:?}",
+            [8, 16, 32, 128].map(size)
+        );
+    }
+
+    #[test]
+    fn large_ones_need_large_computers() {
+        let entries = all();
+        let large = entries.iter().max_by_key(|entry| entry.bytes()).unwrap();
+        assert!(matches!(large.suits(mac(16)), Fit::TooBig { short } if short > 8 * GB));
+        assert_eq!((large.suits(mac(64)), large.suits(mac(128))), (Fit::Fits, Fit::Fits));
     }
 
     #[test]

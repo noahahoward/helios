@@ -25,6 +25,23 @@ pub struct Plan {
     pub fit: Fit,
 }
 
+/// Before anything is downloaded: from the size of the files alone, on this computer without other apps.
+pub fn estimate(bytes: u64, machine: Memory) -> Fit {
+    let need = bytes + bytes / 16 + 5 * GB / 4;
+    let ceiling = machine.physical.saturating_sub((3 * GB).max(machine.physical / 10)).min(machine.graphics);
+    judge(need, ceiling)
+}
+
+fn judge(need: u64, ceiling: u64) -> Fit {
+    if need <= ceiling / 10 * 9 {
+        Fit::Fits
+    } else if need <= ceiling {
+        Fit::Tight
+    } else {
+        Fit::TooBig { short: need - ceiling }
+    }
+}
+
 /// The longest memory for conversations that fits. If none does, the shortest, with what is missing.
 pub fn plan(weights: u64, vision: u64, header: &Header, machine: Memory) -> Plan {
     let free = machine.physical.saturating_sub(machine.used).saturating_sub(RESERVE.max(machine.physical / 10));
@@ -36,10 +53,7 @@ pub fn plan(weights: u64, vision: u64, header: &Header, machine: Memory) -> Plan
     };
     let choices = CONTEXTS.map(|context| context.min(longest));
     let fitting = choices.into_iter().find(|context| need(*context) <= ceiling / 10 * 9).map(|context| (context, Fit::Fits));
-    let (context, fit) = fitting.unwrap_or_else(|| {
-        let bytes = need(choices[2]);
-        (choices[2], if bytes <= ceiling { Fit::Tight } else { Fit::TooBig { short: bytes - ceiling } })
-    });
+    let (context, fit) = fitting.unwrap_or_else(|| (choices[2], judge(need(choices[2]), ceiling)));
     Plan { context, bytes: need(context), fit }
 }
 
