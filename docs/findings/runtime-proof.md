@@ -43,6 +43,13 @@ Files were already in the Mac's file cache, so a first load after a restart take
   5 of 5 numbers and hit 12 of 12 buttons as well. Helios still sets it, because the
   model's own configuration asks for it and larger pictures may show a difference.
 
+## Later runs on the same day
+
+- **Tighter sandbox, own grammar, other controls at every step:** MiniCPM-o passed again, 19 of 20 sensible, 92 to 95% of the conversation reused.
+- **Muse-Glimmer needed another way to take the format:** it writes a header before every reply. Helios now begins the reply and the engine continues it.
+  6 of 6 tests passed, 19 of 20 sensible, 94 to 96% reused. With the JSON schema nothing was reused and every step took about 10 s.
+- **Loading on demand:** with the files in the file cache MiniCPM-o gave its first answer 1.5 s after loading began, and was gone 0.1 s after it was ended.
+
 ## How each test works
 
 `Lab/proof.py` has the code. R3 gives 20 short requests about a made-up Finder window, 10 of them with 220 controls. "Sensible"
