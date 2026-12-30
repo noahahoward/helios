@@ -340,6 +340,19 @@ impl Model {
         }
     }
 
+    /// For the settings. A task that is left without a stop key ends.
+    pub fn change_key(&mut self, which: Shortcut, new: helios_core::settings::Keys) -> helios_core::Result<()> {
+        let Some(keys) = &mut self.keys else { return Err(Problem::new(ErrorCode::Unsupported)) };
+        let changed = keys.change(which, new);
+        let (holds, problem) = (keys.holds_stop(), keys.problem(Shortcut::Stop).cloned());
+        let works = self.is_running() && self.activity.phase.is_running() && self.activity.phase != Phase::Paused && self.stopping.is_none();
+        if works && !holds {
+            self.emergency.trigger(StopReason::Button);
+            self.stopped(Phase::Failed(problem.unwrap_or(Problem::new(ErrorCode::ShortcutTaken))));
+        }
+        changed
+    }
+
     // While the user is busy with Helios
 
     pub fn bar_opened(&mut self) {
@@ -720,6 +733,21 @@ mod tests {
         b.until_phase(taken());
         b.settle();
         assert_eq!(*b.phase(), taken(), "and the reason stays on the screen");
+    }
+
+    /// Somebody changes the stop key in the settings while a task runs, and in the end Helios has none.
+    #[test]
+    fn a_task_ends_when_the_stop_key_is_lost() {
+        let mut b = Bench::working();
+        let other = helios_core::settings::Keys { code: 2, modifiers: 4 };
+        b.system.taken.borrow_mut().insert(other);
+        assert!(b.model.change_key(Shortcut::Stop, other).is_err());
+        assert!(b.armed() && *b.phase() == Phase::Thinking, "the old one still works");
+        *b.system.grabs.borrow_mut() = true;
+        assert!(b.model.change_key(Shortcut::Stop, other).is_err());
+        assert!(!b.armed() && b.hold() == Some(Hold::Stopped) && *b.phase() == Phase::Stopping);
+        b.script.finish(None);
+        b.until_phase(taken());
     }
 
     #[test]

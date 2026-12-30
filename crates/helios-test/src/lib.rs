@@ -17,6 +17,8 @@ pub struct FakeShortcuts {
     active: Rc<RefCell<HashMap<Shortcut, (Keys, Pressed)>>>,
     /// Keys that belong to other apps.
     pub taken: Rc<RefCell<HashSet<Keys>>>,
+    /// Another app takes every key the moment Helios gives it back.
+    pub grabs: Rc<RefCell<bool>>,
 }
 
 impl FakeShortcuts {
@@ -43,7 +45,12 @@ impl Shortcuts for FakeShortcuts {
     }
 
     fn give(&mut self, which: Shortcut) {
-        self.active.borrow_mut().remove(&which);
+        let given = self.active.borrow_mut().remove(&which);
+        if let Some((keys, _)) = given
+            && *self.grabs.borrow()
+        {
+            self.taken.borrow_mut().insert(keys);
+        }
     }
 
     fn label(&self, keys: Keys) -> String {

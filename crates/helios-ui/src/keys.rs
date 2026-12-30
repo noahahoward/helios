@@ -4,7 +4,10 @@ use helios_core::{
     settings::{Key, Keys},
 };
 use helios_platform::{Shortcut, Shortcuts};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 const COMMAND: u8 = 1;
 const ALT: u8 = 4;
@@ -40,13 +43,14 @@ pub struct ShortcutKeys {
     keys: BTreeMap<u8, Keys>,
     /// Without a working key, because another app was faster.
     problems: BTreeMap<u8, Problem>,
-    stop_is_armed: bool,
+    /// What the system has really given us right now.
+    registered: BTreeSet<u8>,
 }
 
 impl ShortcutKeys {
     pub fn new(system: Box<dyn Shortcuts>, settings: Settings, pressed: impl Fn(Shortcut) + Send + Sync + 'static) -> Self {
         let keys = Shortcut::ALL.iter().map(|which| (*which as u8, settings.get(setting(*which)))).collect();
-        Self { system, settings, pressed: Arc::new(pressed), keys, problems: BTreeMap::new(), stop_is_armed: false }
+        Self { system, settings, pressed: Arc::new(pressed), keys, problems: BTreeMap::new(), registered: BTreeSet::new() }
     }
 
     pub fn keys(&self, which: Shortcut) -> Keys {
@@ -76,20 +80,21 @@ impl ShortcutKeys {
         self.disarm_stop();
     }
 
-    /// If another app has the new key, the one from before stays, in use and in the settings.
+    /// If another app has the new key, the one from before stays, in use and in the settings. Should that one be lost in the
+    /// same moment, `problem` says so. During a task use `Model::change_key`, which then ends the task.
     pub fn change(&mut self, which: Shortcut, new: Keys) -> Result<()> {
         let old = self.keys(which);
-        let was_taken = which != Shortcut::Stop || self.stop_is_armed;
-        if new != old || self.problem(which).is_some() {
-            self.system.give(which);
+        let was_registered = self.is_registered(which);
+        if new != old || !was_registered {
+            self.give(which);
             if let Err(problem) = self.take(which, new) {
-                if was_taken && self.problem(which).is_none() {
-                    let _ = self.take(which, old);
+                if was_registered && let Err(lost) = self.take(which, old) {
+                    self.problems.insert(which as u8, lost);
                 }
                 return Err(problem);
             }
-            if which == Shortcut::Stop && !self.stop_is_armed {
-                self.system.give(which); // only tried
+            if which == Shortcut::Stop && !was_registered {
+                self.give(which); // only tried
             }
         }
         self.problems.remove(&(which as u8));
@@ -100,16 +105,28 @@ impl ShortcutKeys {
 
     /// From now on the stop key belongs to Helios, in whatever app it is pressed. If this is Ok, it really does.
     pub fn arm_stop(&mut self) -> Result<()> {
-        if !self.stop_is_armed {
+        if !self.holds_stop() {
             self.take(Shortcut::Stop, self.keys(Shortcut::Stop))?;
-            self.stop_is_armed = true;
+            self.problems.remove(&(Shortcut::Stop as u8));
         }
         Ok(())
     }
 
     pub fn disarm_stop(&mut self) {
-        self.system.give(Shortcut::Stop);
-        self.stop_is_armed = false;
+        self.give(Shortcut::Stop);
+    }
+
+    pub fn holds_stop(&self) -> bool {
+        self.is_registered(Shortcut::Stop)
+    }
+
+    fn is_registered(&self, which: Shortcut) -> bool {
+        self.registered.contains(&(which as u8))
+    }
+
+    fn give(&mut self, which: Shortcut) {
+        self.system.give(which);
+        self.registered.remove(&(which as u8));
     }
 
     fn take(&mut self, which: Shortcut, keys: Keys) -> Result<()> {
@@ -117,15 +134,14 @@ impl ShortcutKeys {
             return Err(Problem::about(ErrorCode::ShortcutTaken, self.system.label(keys)));
         }
         let pressed = self.pressed.clone();
-        self.system.take(
-            which,
-            keys,
-            Arc::new(move |down| {
-                if down {
-                    pressed(which)
-                }
-            }),
-        )
+        let tell = move |down| {
+            if down {
+                pressed(which);
+            }
+        };
+        self.system.take(which, keys, Arc::new(tell))?;
+        self.registered.insert(which as u8);
+        Ok(())
     }
 }
 
@@ -186,6 +202,34 @@ mod tests {
         assert!(system.has(stop()));
     }
 
+    /// The key was refused at the start and worked later. Then choosing a bad one must still leave the working one.
+    #[test]
+    fn an_old_problem_does_not_cost_the_stop_key() {
+        let system = FakeShortcuts::default();
+        system.taken.borrow_mut().insert(stop());
+        let mut keys = center(&system, &settings());
+        keys.start();
+        system.taken.borrow_mut().remove(&stop());
+        keys.arm_stop().unwrap();
+        assert!(keys.problem(Shortcut::Stop).is_none(), "it works now");
+        system.taken.borrow_mut().insert(TAKEN);
+        assert!(keys.change(Shortcut::Stop, TAKEN).is_err());
+        assert!(system.has(stop()) && keys.holds_stop());
+    }
+
+    /// Worst case: the new key is refused, and another app takes the old one in the same moment. Helios must know it.
+    #[test]
+    fn a_lost_stop_key_is_known() {
+        let system = FakeShortcuts::default();
+        system.taken.borrow_mut().insert(TAKEN);
+        let mut keys = center(&system, &settings());
+        keys.start();
+        keys.arm_stop().unwrap();
+        *system.grabs.borrow_mut() = true;
+        assert!(keys.change(Shortcut::Stop, TAKEN).is_err());
+        assert!(!system.has(stop()) && !keys.holds_stop() && keys.problem(Shortcut::Stop).is_some() && keys.arm_stop().is_err());
+    }
+
     /// A key that another app has must not be stored: at the next start Helios would be without one.
     #[test]
     fn a_key_is_stored_only_if_it_works() {
@@ -205,8 +249,8 @@ mod tests {
             }
             assert!(keys.worst().is_none(), "the keys from before still work");
             keys.disarm_stop();
-            keys.system.give(Shortcut::Summon);
-            keys.system.give(Shortcut::Pause);
+            keys.give(Shortcut::Summon);
+            keys.give(Shortcut::Pause);
         }
         let mut keys = center(&system, &settings);
         keys.start();
