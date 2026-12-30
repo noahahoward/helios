@@ -486,7 +486,11 @@ def long_screen():
 def r1(engine, state):
     found = subprocess.run(["/usr/sbin/lsof", "-nP", "-i", "-a", "-p", str(engine.process.pid)], capture_output=True, text=True).stdout.strip()
     state["props"] = engine.get("/props")[1]
-    return engine.load_seconds <= 60 and not found, {"seconds to ready": engine.load_seconds, "internet sockets": found or "none"}
+    # "offloaded 41/41 layers to GPU" is printed even if the engine may not use the GPU. Its buffers there are the proof.
+    log = Path(engine.log).read_text(errors="replace")
+    on_gpu = [kind for kind in ("model", "KV", "compute") if re.search(rf"MTL0\S* {kind} buffer size", log)]
+    return engine.load_seconds <= 60 and not found and (engine.cpu or len(on_gpu) == 3), {
+        "seconds to ready": engine.load_seconds, "internet sockets": found or "none", "on the GPU": on_gpu or "nothing"}
 
 
 def r2(engine, state):
@@ -530,7 +534,7 @@ def r3(engine, state):
             if not fine:
                 notes.append(f"{request} → {reply['text'][:160]} [{reply['stop']}]")
     slower = 1 - statistics.median(speeds["long"]) / max(1, statistics.median(speeds["short"]))
-    return parsed == 20 and slower <= 0.2, {"parsed": f"{parsed} of 20", "sensible": f"{sensible} of 20", "tokens per second, 30 ids": round(statistics.median(speeds["short"])),
+    return parsed == 20 and sensible >= 18 and slower <= 0.2, {"parsed": f"{parsed} of 20", "sensible": f"{sensible} of 20", "tokens per second, 30 ids": round(statistics.median(speeds["short"])),
                                             "tokens per second, 220 ids": round(statistics.median(speeds["long"])), "not sensible": notes}
 
 

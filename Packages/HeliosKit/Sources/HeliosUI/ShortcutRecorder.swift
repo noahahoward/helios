@@ -15,12 +15,15 @@ struct ShortcutRecorder: View {
         VStack(alignment: .trailing) {
             Button(capture == nil ? shortcuts.keys[role]?.label ?? "" : "Press the keys…") { capture == nil ? listen() : capture?.end() }
                 .monospaced().frame(minWidth: 130, alignment: .trailing)
-            if let problem = problem ?? shortcuts.problems[role].map(ErrorCopy.message) {
+            if let problem = problem ?? shortcuts.problems[role].map(words) {
                 Text(problem).font(.caption).foregroundStyle(.red).multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
             }
         }
         .onDisappear { capture?.end() }
     }
+
+    /// Without the hint where to choose another one, because it is right here.
+    private func words(_ problem: HeliosError) -> String { "Another app already uses \(problem.subject ?? "this shortcut")." }
 
     private func listen() {
         problem = nil
@@ -29,7 +32,7 @@ struct ShortcutRecorder: View {
             if Int(event.keyCode) == kVK_Escape, role != .stop {
                 capture?.end()
             } else if pressed.isAllowed(for: role) {
-                problem = shortcuts.change(role, to: pressed).map(ErrorCopy.message)
+                problem = shortcuts.change(role, to: pressed).map(words)
                 capture?.end()
             } else {
                 problem = "Use ⌘, ⌃ or ⌥ with it."
