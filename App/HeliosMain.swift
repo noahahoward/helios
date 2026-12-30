@@ -18,8 +18,8 @@ enum HeliosMain {
             app.run()
         }
         #endif
-        let delegate = AppDelegate()
-        app.delegate = delegate
-        withExtendedLifetime(delegate) { app.run() }       // the app itself keeps only a weak reference
+        let controller = AppController()
+        app.delegate = controller
+        withExtendedLifetime(controller) { app.run() }      // the app itself keeps only a weak reference
     }
 }

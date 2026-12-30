@@ -22,6 +22,24 @@ import Testing
         #expect(Self.colors(in: image) > 1, "\(name) is empty")
     }
 
+    /// Draws a SwiftUI view the way a window would, without showing a window.
+    static func view(_ name: String, width: Double, height: Double? = nil, dark: Bool, _ view: some View) throws {
+        let host = NSHostingView(rootView: view.environment(\.colorScheme, dark ? .dark : .light).environment(\.drawsGlass, false))
+        host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let size = NSSize(width: width, height: height ?? host.fittingSize.height)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.appearance = host.appearance
+        window.contentView = host
+        host.frame = NSRect(origin: .zero, size: size)
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        let image = try #require(rep.cgImage)
+        try draw("\(name)-\(dark ? "dark" : "light")", size: size, dark: dark) { $0.draw(image, in: CGRect(origin: .zero, size: size)) }
+    }
+
     /// How many different colours a rough look finds.
     private static func colors(in image: CGImage) -> Int {
         guard let data = image.dataProvider?.data as Data? else { return 0 }

@@ -20,4 +20,10 @@ public enum Tunables {
     public static let edgeStripWidth = 3.0
     /// How long the tick or the cross stays before the cursor goes away.
     public static let resultSeconds = 1.2
+    /// A longer answer opens the HUD to a scrolling text. In characters.
+    public static let shortAnswer = 200
+    /// How long an answer stays in the HUD, in seconds.
+    public static let answerSeconds = 10.0
+    /// How long after a task the command bar offers to follow up on it.
+    public static let followUpMinutes = 10
 }
