@@ -22,8 +22,9 @@ OpenBMB's fork only for the model's own voice, which is optional and comes later
   A converted file by prithivMLmods works. All 459 tensors were compared with the official file
   (`Lab/compare_vision.py`): every value is equal, the largest difference is 3e-8 from rounding. 108 tensors only have the
   names `ffn_up` and `ffn_down` swapped, and one is new (`v.tok_embd_sep`).
-- **The official language file lacks a key** (`qwen35moe.rope.section_order`). llama.cpp then puts pictures in the wrong
-  order of positions and says nothing. Helios adds the key when it starts the model.
+- **The official language file lacks a key** (`qwen35moe.rope.section_order`). According to its source code, llama.cpp then
+  counts the positions inside a picture in another order than the model was trained with, and says nothing. In our tests
+  with small pictures the results were the same with and without it. Helios adds the key when it starts the model.
 - **Older parts of a conversation cannot be cut out.** 30 of the 40 layers are recurrent. The engine keeps checkpoints and
   always makes one at the start of the last user message, so Helios only ever adds to a conversation and puts the current
   screen into the last message.
