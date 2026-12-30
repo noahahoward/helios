@@ -1,0 +1,32 @@
+menu bar: Finder, File, Edit, View, Go, Window, Help
+e1 button "Back"
+e2 button "Forward" (disabled)
+e3 field "Search" = ""
+e4 button "New Folder"
+e5 button "Share"
+e6 popup "Sort by" = "Name"
+e7 list "Sidebar"
+ e8 row "Recents"
+ e9 row "Applications"
+ e10 row "Desktop"
+ e11 row "Documents"
+ e12 row "Downloads" (selected)
+ e13 row "Pictures"
+e14 list "Files"
+ e15 row "report.pdf · 2.1 MB · Today" (selected)
+ e16 row "notes.txt · 4 KB · Yesterday"
+ e17 row "budget.xlsx · 88 KB · Monday"
+ e18 row "photo-beach.jpg · 3.4 MB · 12 Dec"
+ e19 row "Invoices · folder · 3 Dec"
+ e20 row "slides.key · 14 MB · 28 Nov"
+ e21 row "todo.txt · 1 KB · 20 Nov"
+ e22 row "archive.zip · 120 MB · 2 Nov"
+ … 212 more rows, scroll to see them
+e23 area "Preview"
+ e24 image "report.pdf"
+ e25 text "PDF document, 2.1 MB"
+ e26 button "Open"
+ e27 button "Rename…"
+ e28 checkbox "Show extensions" (on)
+ e29 text area "Comments" = ""
+ e30 link "More info"
