@@ -23,6 +23,8 @@ pub struct Thing {
     pub clips: bool,
     /// The window itself. Its name is known already.
     pub is_window: bool,
+    /// The app itself, around all its windows.
+    pub is_app: bool,
     /// The file it stands for.
     pub file: Option<PathBuf>,
     pub native: Arc<dyn NativeElement>,
@@ -43,6 +45,34 @@ const LONGEST_TEXT: usize = 400;
 const ROW_TEXTS: usize = 6;
 const ROW_LOOKS: u32 = 30;
 
+/// What is around a control. The safety rules look here: in a terminal and on a web page the same key means something else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Context {
+    /// Kinds and names from the window inwards. Never shortened as a whole.
+    pub around: String,
+    pub in_page: bool,
+    /// False if it could not be followed up to the window. Then nobody knows, and the rules have to ask.
+    pub is_sure: bool,
+}
+impl Context {
+    pub fn window() -> Self {
+        Self { around: "window".into(), in_page: false, is_sure: true }
+    }
+    pub fn unknown() -> Self {
+        Self { around: String::new(), in_page: false, is_sure: false }
+    }
+    /// One step further in.
+    pub fn enter(&mut self, thing: &Thing, label: &str) {
+        self.around += &format!("/{:?}", thing.role).to_lowercase();
+        for name in [label, &cut(&thing.identifier, LONGEST_LABEL)] {
+            if !name.is_empty() {
+                self.around += &format!(" {name}");
+            }
+        }
+        self.in_page |= thing.is_page;
+    }
+}
+
 struct Walk<'a, S: Source> {
     source: &'a S,
     limits: Limits,
@@ -59,8 +89,7 @@ struct Place {
     /// How deep it stands in the list, for the reader.
     indent: u16,
     seen: Rect,
-    around: String,
-    in_page: bool,
+    within: Context,
     /// The name of the control or row around it. The same words need not be listed again.
     said: Option<String>,
 }
@@ -68,6 +97,11 @@ struct Place {
 fn cut(text: &str, most: usize) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if line.chars().count() <= most { line } else { line.chars().take(most - 1).chain(['…']).collect() }
+}
+
+/// What a text says.
+fn words(thing: &Thing, label: &str) -> String {
+    cut(thing.value.as_deref().filter(|value| !value.trim().is_empty()).unwrap_or(label), LONGEST_TEXT)
 }
 
 fn is_control(role: Role) -> bool {
@@ -88,13 +122,14 @@ pub fn again<S: Source>(source: &S, node: &S::Node) -> Option<(Thing, String)> {
     let thing = source.look(node)?;
     let (inside, _) = source.inside(node, &thing, limits.children);
     let label = walk.label(&thing, &inside);
+    let label = if thing.role == Role::Text { words(&thing, &label) } else { label };
     Some((thing, label))
 }
 
 /// Reads from the first root to the last. The second value is true if not everything could be read.
-pub fn read<S: Source>(source: &S, roots: Vec<S::Node>, seen: Rect, around: &str, limits: Limits) -> (Vec<Element>, bool) {
+pub fn read<S: Source>(source: &S, roots: Vec<S::Node>, seen: Rect, within: Context, limits: Limits) -> (Vec<Element>, bool) {
     let mut walk = Walk { source, limits, end: Instant::now() + limits.total, visited: 0, is_cut: false, found: vec![] };
-    let place = Place { depth: 0, indent: 0, seen, around: around.into(), in_page: false, said: None };
+    let place = Place { depth: 0, indent: 0, seen, within, said: None };
     for root in roots {
         walk.visit(&root, place.clone());
     }
@@ -132,11 +167,7 @@ impl<S: Source> Walk<'_, S> {
         self.is_cut |= inside.len() >= self.limits.children as usize;
         let label = self.label(&thing, &inside);
         let is_new_text = |text: &str| !text.is_empty() && place.said.as_ref().is_none_or(|said| !said.contains(text));
-        let text = if thing.role == Role::Text {
-            cut(thing.value.as_deref().filter(|value| !value.trim().is_empty()).unwrap_or(&label), LONGEST_TEXT)
-        } else {
-            String::new()
-        };
+        let text = if thing.role == Role::Text { words(&thing, &label) } else { String::new() };
         let is_listed = visible.is_some()
             && !thing.is_window
             && match thing.role {
@@ -165,8 +196,9 @@ impl<S: Source> Walk<'_, S> {
                 depth: place.indent,
                 hidden_rows,
                 is_search: thing.is_search,
-                in_page: place.in_page,
-                around: place.around.clone(),
+                in_page: place.within.in_page,
+                is_sure: place.within.is_sure,
+                around: place.within.around.clone(),
                 file: thing.file.clone(),
                 native: thing.native.clone(),
             });
@@ -174,14 +206,7 @@ impl<S: Source> Walk<'_, S> {
         if is_closed(thing.role) {
             return;
         }
-        // Never shortened as a whole: the rules look here whether something stands in a terminal.
-        place.around += &format!("/{:?}", thing.role).to_lowercase();
-        for name in [&label, &cut(&thing.identifier, LONGEST_LABEL)] {
-            if !name.is_empty() {
-                place.around += &format!(" {name}");
-            }
-        }
-        place.in_page |= thing.is_page;
+        place.within.enter(&thing, &label);
         place.depth += 1;
         place.indent += u16::from(is_listed);
         if thing.clips
@@ -377,6 +402,7 @@ mod tests {
             is_page: false,
             clips: false,
             is_window: false,
+            is_app: false,
             file: None,
             native,
         };
@@ -392,7 +418,7 @@ mod tests {
         fake
     }
     fn walk(root: &Fake, limits: Limits, pretend: &Pretend) -> (Vec<Element>, bool) {
-        read(&(pretend, std::marker::PhantomData), vec![root], WINDOW, "window", limits)
+        read(&(pretend, std::marker::PhantomData), vec![root], WINDOW, Context::window(), limits)
     }
     fn lines(root: &Fake) -> String {
         outline(&[], &walk(root, LIMITS, &Pretend::default()).0, 12_000, &|text| text.into())
@@ -457,6 +483,20 @@ mod tests {
         let (slow, start) = (Pretend { slow: Duration::from_millis(10), ..Pretend::default() }, Instant::now());
         assert!(walk(&fake(Role::Group, "", many()), Limits { total: Duration::from_millis(60), ..LIMITS }, &slow).1);
         assert!(start.elapsed() < Duration::from_millis(200));
+    }
+
+    #[test]
+    fn a_control_read_alone_keeps_its_surroundings() {
+        let mut within = Context::window();
+        let mut panel = fake(Role::Group, "", vec![]).thing;
+        (panel.identifier, panel.is_page) = ("workbench.panel.terminal".into(), true);
+        within.enter(&panel, "Panel");
+        let shell = fake(Role::TextArea, "zsh", vec![]);
+        let source = (&Pretend::default(), std::marker::PhantomData);
+        let alone = |within| read(&source, vec![&shell], WINDOW, within, LIMITS).0.remove(0);
+        let element = alone(within);
+        assert_eq!((element.around.as_str(), element.in_page, element.is_sure), ("window/group Panel workbench.panel.terminal", true, true));
+        assert!(!alone(Context::unknown()).is_sure);
     }
 
     /// Only the rest of the long list is missing, not what stands beside it.

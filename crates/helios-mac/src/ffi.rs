@@ -210,11 +210,15 @@ pub const kAXErrorCannotComplete: i32 = -25204;
 pub const kAXErrorAPIDisabled: i32 = -25211;
 pub const kAXValueCGPointType: u32 = 1;
 pub const kAXValueCGSizeType: u32 = 2;
+pub const kAXValueAXErrorType: u32 = 5;
+pub const kAXErrorAttributeUnsupported: i32 = -25205;
+pub const kAXErrorNoValue: i32 = -25212;
 
 // Elements are `CFTypeRef`s that may be used from any thread.
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     pub fn AXUIElementCreateApplication(pid: i32) -> Ref;
+    pub fn AXUIElementCreateSystemWide() -> Ref;
     pub fn AXUIElementGetTypeID() -> usize;
     pub fn AXUIElementSetMessagingTimeout(element: Ref, seconds: f32) -> i32;
     pub fn AXUIElementCopyMultipleAttributeValues(element: Ref, names: Ref, options: u32, values: *mut Ref) -> i32;

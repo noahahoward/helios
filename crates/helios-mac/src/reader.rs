@@ -4,13 +4,19 @@ use crate::ffi::*;
 use helios_core::{ErrorCode, Point, Problem, Rect, Result};
 use helios_platform::{
     Action, App, Element, Limits, NativeElement, Recheck, Role, ScreenReader, State, Tree, Value, WindowRef,
-    tree::{self, Source, Thing},
+    tree::{self, Context, Source, Thing},
 };
 use objc2_core_foundation::{CFArray, CFBoolean, CFNumber, CFRetained, CFString, CFType, CFURL, CGPoint, CGSize};
-use std::{any::Any, ptr::NonNull, sync::Arc};
+use std::{
+    any::Any,
+    ptr::NonNull,
+    sync::{Arc, Once},
+};
 
 /// How long an app may take for one answer, in seconds.
 const PATIENCE: f32 = 0.25;
+/// Deeper than any window. A chain that is longer than this goes in a circle.
+const MOST_PARENTS: usize = 60;
 /// Two frames closer than this, in points, are the same.
 const SAME: f64 = 2.0;
 /// The best name first.
@@ -95,6 +101,11 @@ fn pair<T: Default>(value: &Answer, kind: u32) -> Option<T> {
     unsafe { CFGetTypeID(raw(value)) == AXValueGetTypeID() && AXValueGetValue(raw(value), kind, (&raw mut pair).cast()) }.then_some(pair)
 }
 
+/// There should be an answer, but something went wrong. Not the same as an attribute the thing does not have.
+fn is_broken(value: &Answer) -> bool {
+    pair::<i32>(value, kAXValueAXErrorType).is_some_and(|status| !matches!(status, kAXErrorNoValue | kAXErrorAttributeUnsupported))
+}
+
 fn problem(status: i32, app: &str) -> Problem {
     match status {
         kAXErrorAPIDisabled => Problem::about(ErrorCode::ControlNotAllowed, app),
@@ -105,11 +116,17 @@ fn problem(status: i32, app: &str) -> Problem {
 
 impl Ax {
     fn app(pid: u32) -> Option<Self> {
+        static LIMIT: Once = Once::new();
+        LIMIT.call_once(|| {
+            // SAFETY: a valid element that is let go afterwards. Set on this one, the limit holds for every question Helios asks.
+            unsafe {
+                if let Some(everything) = own(AXUIElementCreateSystemWide()) {
+                    AXUIElementSetMessagingTimeout(raw(&everything), PATIENCE);
+                }
+            }
+        });
         // SAFETY: gives an element that belongs to us.
-        let app = Self(unsafe { own(AXUIElementCreateApplication(i32::try_from(pid).ok()?)) }?);
-        // SAFETY: a valid element. It holds for all elements of this app.
-        unsafe { AXUIElementSetMessagingTimeout(raw(&app.0), PATIENCE) };
-        Some(app)
+        Some(Self(unsafe { own(AXUIElementCreateApplication(i32::try_from(pid).ok()?)) }?))
     }
 
     /// Several attributes with one question. Those it does not have are None.
@@ -264,6 +281,7 @@ impl Source for Reading {
             actions: if is_control || matches!(role, Role::Image | Role::Group | Role::Other | Role::Cell) { node.actions() } else { vec![] },
             is_search: subrole == "AXSearchField",
             is_window: kind == "AXWindow",
+            is_app: kind == "AXApplication",
             file: get("AXURL").as_ref().and_then(|url| url.downcast_ref::<CFURL>()?.to_file_path()),
             is_page: kind == "AXWebArea",
             clips: kind == "AXScrollArea" || kind == "AXWebArea",
@@ -291,6 +309,27 @@ impl Source for Reading {
     }
 }
 
+/// What is around a single control, found from the inside out, in the words in which a whole window is read.
+fn context(node: &Ax) -> Context {
+    let (mut outer, mut at) = (vec![], node.clone());
+    for _ in 0..MOST_PARENTS {
+        let Some(parent) = at.ask(["AXParent"]).ok().and_then(|[parent]| ax(&parent)) else { return Context::unknown() };
+        let Some((thing, label)) = tree::again(&Reading, &parent) else { return Context::unknown() };
+        // The desktop has no window around it, only the app.
+        let (is_app, is_window) = (thing.is_app, thing.is_window);
+        if !is_app {
+            outer.push((thing, label));
+        }
+        if is_app || is_window {
+            let mut within = Context::window();
+            outer.iter().rev().for_each(|(thing, label)| within.enter(thing, label));
+            return within;
+        }
+        at = parent;
+    }
+    Context::unknown()
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct MacReader;
 
@@ -299,6 +338,16 @@ fn native(element: &Element) -> Result<&Ax> {
 }
 fn is_same(one: Rect, other: Rect) -> bool {
     [one.x - other.x, one.y - other.y, one.width - other.width, one.height - other.height].iter().all(|gap| gap.abs() <= SAME)
+}
+
+impl MacReader {
+    /// Whether nothing is missing in the surroundings when a control is read alone. For trying it out on real apps. Some apps
+    /// name a frame only when they are asked from the inside, so there may be more.
+    pub fn agrees(&self, element: &Element) -> bool {
+        let Ok(alone) = native(element).map(context) else { return false };
+        let mut parts = alone.around.split('/');
+        alone.is_sure && alone.in_page == element.in_page && element.around.split('/').all(|part| parts.any(|other| other == part))
+    }
 }
 
 impl ScreenReader for MacReader {
@@ -316,7 +365,7 @@ impl ScreenReader for MacReader {
         let mut roots: Vec<_> = menus.iter().filter(is_open).flat_map(|menu| menu.all("AXChildren", 1)).collect();
         let Some(window) = ax(&focused).or(ax(&main)).or_else(|| root.all("AXWindows", 1).pop()) else {
             let everything = Rect::new(-1e5, -1e5, 2e5, 2e5);
-            (tree.elements, tree.truncated) = tree::read(&Reading, roots, everything, "", limits);
+            (tree.elements, tree.truncated) = tree::read(&Reading, roots, everything, Context::window(), limits);
             return Ok(tree);
         };
         let thing = Reading.look(&window).ok_or_else(gone)?;
@@ -327,22 +376,26 @@ impl ScreenReader for MacReader {
         let [subrole, modal, default] = window.ask(["AXSubrole", "AXModal", "AXDefaultButton"]).map_err(|status| problem(status, &app.name))?;
         let is_dialog = sheet.is_some() || flag(&modal) == Some(true) || matches!(text(&subrole).as_deref(), Some("AXDialog" | "AXSystemDialog"));
         let default = match &sheet {
-            Some(sheet) => sheet.ask(["AXDefaultButton"]).ok().and_then(|[button]| ax(&button)),
-            None => ax(&default),
+            Some(sheet) => sheet.ask(["AXDefaultButton"]).map_or((None, true), |[button]| (ax(&button), is_broken(&button))),
+            None => (ax(&default), is_broken(&default)),
         };
-        tree.default_button = default.and_then(|button| tree::again(&Reading, &button)).map(|(_, label)| label);
+        tree.default_button = match default {
+            (None, false) => None,
+            (button, _) => Some(button.and_then(|button| tree::again(&Reading, &button)).map(|(_, label)| label).unwrap_or_default()),
+        };
         let (title, frame) = (thing.names.first().cloned().unwrap_or_default(), thing.frame.unwrap_or_default());
         tree.window = Some(WindowRef { number: 0, title, frame, is_dialog });
         // Behind a sheet nothing can be pressed.
         roots.push(sheet.unwrap_or(window));
         // Menus reach beyond their window. Each thing is cut to what is around it, so the screen as a whole is enough here.
         let seen = if roots.len() > 1 { Rect::new(-1e5, -1e5, 2e5, 2e5) } else { frame };
-        (tree.elements, tree.truncated) = tree::read(&Reading, roots, seen, "window", limits);
+        (tree.elements, tree.truncated) = tree::read(&Reading, roots, seen, Context::window(), limits);
         // What has the keyboard is needed for the rules, even if there was no room for it.
         if !tree.elements.iter().any(|element| element.states.contains(&State::Focused))
             && let Some(keyboard) = ax(&keyboard)
         {
-            let (mut found, _) = tree::read(&Reading, vec![keyboard], Rect::new(-1e5, -1e5, 2e5, 2e5), "window", Limits { listed: 1, visited: 1, ..limits });
+            let within = context(&keyboard);
+            let (mut found, _) = tree::read(&Reading, vec![keyboard], Rect::new(-1e5, -1e5, 2e5, 2e5), within, Limits { listed: 1, visited: 1, ..limits });
             found.retain(|element| !matches!(element.role, Role::Group | Role::Area));
             tree.elements.extend(found);
         }
@@ -351,9 +404,12 @@ impl ScreenReader for MacReader {
 
     fn recheck(&self, element: &Element) -> Recheck {
         let Some((thing, label)) = native(element).ok().and_then(|node| tree::again(&Reading, node)) else { return Recheck::Gone };
-        let label = if thing.role == Role::Text { element.label.clone() } else { label };
         let frame = thing.frame.unwrap_or_default();
-        if thing.role != element.role || label != element.label || thing.identifier != element.identifier.clone().unwrap_or_default() {
+        if thing.role != element.role
+            || label != element.label
+            || thing.identifier != element.identifier.clone().unwrap_or_default()
+            || thing.file != element.file
+        {
             Recheck::Changed
         } else if is_same(frame, element.frame) {
             Recheck::Same
@@ -393,18 +449,22 @@ impl ScreenReader for MacReader {
         if status == kAXErrorAPIDisabled {
             return Err(problem(status, &app.name));
         }
-        let limits = Limits { visited: 40, listed: 1, depth: 2, children: 30, total: std::time::Duration::from_millis(300) };
-        let mut node = ax(&found);
-        // The deepest thing may be the text on a button. What counts is the button.
-        for _ in 0..4 {
+        // Only what was hit and what is around it, never something else that happens to be in there.
+        let alone = Limits { visited: 1, listed: 1, depth: 2, children: 30, total: std::time::Duration::from_millis(300) };
+        let look = |node: &Ax| tree::read(&Reading, vec![node.clone()], Rect::new(-1e5, -1e5, 2e5, 2e5), context(node), alone).0.pop();
+        let (mut node, mut text) = (ax(&found), None);
+        for _ in 0..MOST_PARENTS {
             let Some(here) = node else { break };
-            let (elements, _) = tree::read(&Reading, vec![here.clone()], Rect::new(-1e5, -1e5, 2e5, 2e5), "window", limits);
-            if let Some(element) = elements.into_iter().next().filter(|element| !matches!(element.role, Role::Text | Role::Image | Role::Group | Role::Area)) {
-                return Ok(Some(element));
+            let element = look(&here).filter(|element| element.frame.contains(point));
+            match element.as_ref().map(|element| element.role) {
+                Some(Role::Text | Role::Image | Role::Heading) => text = text.or(element),
+                Some(Role::Group | Role::Area | Role::List | Role::Table | Role::Other) | None => {}
+                Some(_) => return Ok(element),
             }
             node = here.ask(["AXParent"]).ok().and_then(|[parent]| ax(&parent));
         }
-        Ok(None)
+        // Only words lie there. Nobody knows what a press on them does.
+        Ok(text.map(|text| Element { role: Role::SeenText, ..text }))
     }
 
     fn wake(&self, app: &App) {

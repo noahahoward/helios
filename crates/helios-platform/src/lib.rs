@@ -60,6 +60,8 @@ pub struct Element {
     pub is_search: bool,
     /// It belongs to a web page and not to the app around it.
     pub in_page: bool,
+    /// Whether `in_page` and `around` could be found out. If not, the rules ask.
+    pub is_sure: bool,
     /// Kinds and names of what is around it, from the window inwards.
     pub around: String,
     /// The file it stands for, as the system says and not as it is written there.
@@ -82,6 +84,7 @@ pub struct Tree {
     pub window: Option<WindowRef>,
     pub menu: Vec<String>,
     pub elements: Vec<Element>,
+    /// Empty if there is one whose name nobody can find out.
     pub default_button: Option<String>,
     pub truncated: bool,
 }

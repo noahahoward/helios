@@ -314,8 +314,9 @@ pub fn read() -> Result<(), Box<dyn Error>> {
             Ok(tree) => {
                 let words = helios_platform::tree::outline(&tree.menu, &tree.elements, 12_000, &helios_actions::text::clean);
                 let same = tree.elements.iter().filter(|element| helios_mac::MacReader.recheck(element) == helios_platform::Recheck::Same).count();
+                let agree = tree.elements.iter().filter(|element| helios_mac::MacReader.agrees(element)).count();
                 report += &format!(
-                    "## {name}: {} controls, {} letters, {} ms (longest {}), cut {}, found again {same}, default {:?}, window {:?}\n{words}\n",
+                    "## {name}: {} controls, {} letters, {} ms (longest {}), cut {}, found again {same}, same surroundings {agree}, default {:?}, window {:?}\n{words}\n",
                     tree.elements.len(),
                     words.chars().count(),
                     times[2],

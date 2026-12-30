@@ -72,13 +72,15 @@ pub struct Facts<'a> {
     pub app: &'a str,
     /// What is acted on. For keys, what has the keyboard; for a place in the picture, what lies there. None if nobody knows.
     pub target: Option<&'a Target>,
+    /// Nobody could find out what is around the target, so `in_web_page` and `Target::around` may be wrong.
+    pub is_unsure: bool,
     /// Where something is dropped.
     pub end: Option<&'a Target>,
     /// What it would open. None if nobody knows.
     pub file: Option<File<'a>>,
     /// The same for the place where something is dropped or pasted.
     pub end_file: Option<File<'a>>,
-    /// The button that return presses in this window.
+    /// The button that return presses in this window. Empty if there is one without a name.
     pub default_button: Option<&'a str>,
     /// Texts close to the target.
     pub nearby: &'a [String],
@@ -418,6 +420,13 @@ fn rules(facts: &Facts) -> Vec<Assessment> {
             pressed.is_nameless && (facts.in_dialog || has_typed_here)
                 || !facts.is_english && (confirms_dialog || (is_browser || talks) && role == Some(Role::Button) && !pressed.labels.is_empty()),
         ),
+        (
+            "R21",
+            Ask,
+            Submit,
+            new_line && facts.default_button.is_some_and(|name| name.trim().is_empty())
+                || facts.is_unsure && (is_click || writes || matches!(facts.action, Action::Menu(_))),
+        ),
         ("R19", Ask, Submit, pressed.is_unknown && (is_browser || talks || facts.in_dialog)),
     ];
     table.into_iter().filter(|(.., applies)| *applies).map(|(rule, level, category, _)| Assessment { level, category, rule }).collect()
@@ -454,6 +463,7 @@ mod tests {
             action: &action,
             app,
             target: target.as_ref(),
+            is_unsure: false,
             end: None,
             file: None,
             end_file: None,
@@ -741,6 +751,16 @@ mod tests {
     #[test]
     fn asks_when_it_does_not_know() {
         use Category::*;
+        // What looks like a plain text field may be a shell.
+        let unsure = |facts: &mut Facts| facts.is_unsure = true;
+        for action in [click(), write("ls"), press("return"), press("a")] {
+            assert_eq!(check(CODE, action.clone(), on(Role::TextArea, "zsh"), same).0, Level::Low, "{action:?}");
+            assert_eq!(check(CODE, action.clone(), on(Role::TextArea, "zsh"), unsure), ask(Submit), "{action:?}");
+        }
+        assert_eq!(check(CODE, Action::Hover("e1".into()), on(Role::TextArea, "zsh"), unsure), LOW);
+        let nameless = |facts: &mut Facts| facts.default_button = Some("");
+        assert_eq!(check(TEXTEDIT, press("return"), on(Role::Field, "Name"), nameless), ask(Submit));
+        assert_eq!(check(TEXTEDIT, press("a"), on(Role::Field, "Name"), nameless), LOW);
         let nothing = || Action::ClickAt { x: 5, y: 5 };
         assert_eq!(check(SAFARI, nothing(), None, page), ask(Submit));
         assert_eq!(check(TEXTEDIT, nothing(), None, same), LOW);
