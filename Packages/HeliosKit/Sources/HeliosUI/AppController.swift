@@ -42,7 +42,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
     }
 
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if !hasVisibleWindows { showMain() }
+        if windows.isEmpty { showMain() }                         // the bar and the HUD count as visible windows for macOS
         return true
     }
 

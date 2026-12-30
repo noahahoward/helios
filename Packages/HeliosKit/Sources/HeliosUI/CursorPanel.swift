@@ -157,6 +157,7 @@ final class DisplayTicker: NSObject, FrameTicking {
     private let reducesMotion: () -> Bool
     private nonisolated let frozen = Mutex(false)
     private var arrival: CheckedContinuation<Void, Never>?
+    private var limit: Task<Void, Never>?
     private(set) var position: GlobalPoint?
 
     /// `visible: false` moves everything as usual and shows nothing. For tests.
@@ -210,6 +211,11 @@ final class DisplayTicker: NSObject, FrameTicking {
         await withCheckedContinuation { continuation in
             arrival = continuation
             ticker.start(on: panel) { [weak self] time in self?.step(motion, time) }
+            // A display that sleeps shows no frames. Then the cursor is simply there when its time is over.
+            limit = Task {
+                try? await Task.sleep(for: .seconds(motion.duration + Tunables.glideGrace))
+                if !Task.isCancelled { step(motion, .infinity) }
+            }
         }
     }
 
@@ -227,6 +233,7 @@ final class DisplayTicker: NSObject, FrameTicking {
 
     private func arrive() {
         ticker.stop()
+        limit?.cancel()
         arrival?.resume()
         arrival = nil
     }

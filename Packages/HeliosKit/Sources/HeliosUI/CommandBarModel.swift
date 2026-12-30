@@ -13,6 +13,8 @@ import UniformTypeIdentifiers
     var followsUp = false
     /// While the file panel is open, the bar loses the keyboard and must not close.
     var isChoosingFile = false
+    /// Something is being dragged over the bar.
+    var isTargeted = false
     private(set) var attachments: [Attachment] = []
     private(set) var followUp: FollowUp?
 

@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import HeliosAgent
 import HeliosCore
 import Testing
@@ -64,6 +64,34 @@ import Testing
         model.text = ""
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
         #expect(bar.frame == before)
+    }
+
+    /// Fetching a file takes a click in Finder, and that takes the keyboard away from the bar. The bar has to be there when the
+    /// file arrives. If the button is released anywhere else, it was a click somewhere else, and that closes the bar.
+    @Test(arguments: [true, false]) func waitsForAFileThatIsBeingDragged(ontoTheBar: Bool) async throws {
+        var mouseIsDown = true
+        let sent = Sent(), model = bar(sent), bar = CommandBarController(bar: model, visible: false, mouseIsDown: { mouseIsDown })
+        bar.open()
+        bar.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(sent.closed == 0)
+        model.isTargeted = ontoTheBar
+        try await Task.sleep(for: .milliseconds(80))
+        mouseIsDown = false
+        model.isTargeted = false                                    // macOS says so before it hands over the file
+        for _ in 0..<200 where sent.closed == 0 { try await Task.sleep(for: .milliseconds(1)) }
+        #expect(sent.closed == (ontoTheBar ? 0 : 1))
+    }
+
+    @Test func anotherAppInFrontClosesTheBar() async throws {
+        let sent = Sent(), bar = CommandBarController(bar: bar(sent), visible: false, mouseIsDown: { false })
+        bar.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(sent.closed == 0, "it was not open")
+        bar.open()
+        bar.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+        for _ in 0..<1000 where sent.closed == 0 { try await Task.sleep(for: .milliseconds(1)) }
+        #expect(sent.closed == 1)
     }
 
     @Test func helperIsChosenWithTheMenuOrWithASlash() {

@@ -21,6 +21,8 @@ public enum Tunables {
     public static let eventTag: Int64 = 0x4845_4C49_4F53
     /// How the cursor glides: a start, a speed in points per second, and limits in seconds.
     public static let glideStart = 0.12, glideSpeed = 3200.0, glideShortest = 0.15, glideLongest = 0.45
+    /// How much longer than planned a glide may take, in seconds, before the cursor is put where it should be.
+    public static let glideGrace = 0.25
     public static let edgeStripWidth = 3.0
     /// How long the tick or the cross stays before the cursor goes away.
     public static let resultSeconds = 1.2

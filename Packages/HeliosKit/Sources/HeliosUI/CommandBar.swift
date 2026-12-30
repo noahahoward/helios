@@ -47,7 +47,7 @@ struct CommandBarView: View {
         .fixedSize(horizontal: false, vertical: true)             // as high as the text needs, whatever the window has now
         .floating()
         .onAppear { focused = true }
-        .dropDestination(for: URL.self) { urls, _ in model.attach(urls); return true }
+        .dropDestination(for: URL.self) { urls, _ in model.attach(urls); return true } isTargeted: { model.isTargeted = $0 }
         .fileImporter(isPresented: $model.isChoosingFile, allowedContentTypes: [.item, .folder], allowsMultipleSelection: true) { result in if case .success(let urls) = result { model.attach(urls) } }
     }
 }
@@ -59,16 +59,18 @@ final class CommandBarController: NSObject, NSWindowDelegate {
     let bar: CommandBarModel
     private let panel = KeyPanel(size: NSSize(width: Theme.barWidth, height: 110), level: .statusBar)
     private let visible: Bool
+    private let mouseIsDown: () -> Bool
+    private(set) var isOpen = false
 
     /// `visible` is false in tests.
-    init(bar: CommandBarModel, visible: Bool = true) {
+    init(bar: CommandBarModel, visible: Bool = true, mouseIsDown: @escaping () -> Bool = { NSEvent.pressedMouseButtons != 0 }) {
         self.bar = bar
         self.visible = visible
+        self.mouseIsDown = mouseIsDown
         super.init()
         panel.delegate = self
     }
 
-    var isOpen: Bool { panel.isVisible }
     var frame: NSRect { panel.frame }
 
     func open() {
@@ -78,10 +80,14 @@ final class CommandBarController: NSObject, NSWindowDelegate {
         panel.contentView = host
         let screen = (NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.screens[0]).visibleFrame, size = host.fittingSize
         panel.setFrame(NSRect(x: screen.midX - size.width / 2, y: screen.minY + screen.height * 0.62, width: size.width, height: size.height), display: true)
+        isOpen = true
         if visible { panel.makeKeyAndOrderFront(nil) }
     }
 
-    func close() { panel.orderOut(nil) }
+    func close() {
+        isOpen = false
+        panel.orderOut(nil)
+    }
 
     /// Another line, or files under the text. The upper edge stays where it is.
     private func fit(_ size: CGSize) {
@@ -89,6 +95,17 @@ final class CommandBarController: NSObject, NSWindowDelegate {
         panel.setFrame(NSRect(x: panel.frame.minX, y: panel.frame.maxY - size.height, width: size.width, height: size.height), display: true)
     }
 
-    /// A click anywhere else closes the bar.
-    func windowDidResignKey(_ notification: Notification) { if isOpen, !bar.isChoosingFile { bar.cancel() } }
+    /// A click anywhere else closes the bar, unless it is the beginning of a drag that ends here.
+    func windowDidResignKey(_ notification: Notification) {
+        guard isOpen, !bar.isChoosingFile else { return }
+        Task {
+            var isOver = false
+            while mouseIsDown() {
+                isOver = bar.isTargeted
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            guard isOpen, !panel.isKeyWindow else { return }
+            if isOver { panel.makeKey() } else { bar.cancel() }
+        }
+    }
 }

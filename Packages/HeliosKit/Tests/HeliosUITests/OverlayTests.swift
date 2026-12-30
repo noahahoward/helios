@@ -116,6 +116,18 @@ struct EdgeStripTests {
         #expect(overlay.position == target && !ticker.isRunning)
     }
 
+    /// A display that sleeps shows no frames. The task must not wait for one until somebody comes back.
+    @Test func aSleepingDisplayHoldsNobodyUp() async throws {
+        let overlay = overlay(), target = GlobalPoint(x: 700, y: 300)
+        await overlay.travel(to: GlobalPoint(x: 100, y: 300), highlight: nil)
+        let way = Task { await overlay.travel(to: target, highlight: nil) }
+        try await untilMoving()
+        for _ in 0..<1500 where ticker.isRunning { try await Task.sleep(for: .milliseconds(1)) }
+        #expect(overlay.position == target && !ticker.isRunning)
+        overlay.freeze()                                          // so that a mistake fails here and does not wait for ever
+        await way.value
+    }
+
     @Test func freezeIsImmediate() async throws {
         let overlay = overlay()
         await overlay.travel(to: GlobalPoint(x: 100, y: 300), highlight: nil)
