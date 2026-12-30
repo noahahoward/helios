@@ -27,6 +27,7 @@ fn main() {
     let displays = displays(main);
     assert!(displays.0.iter().filter(|d| d.is_main).count() == 1 && displays.0.iter().all(|d| d.bounds.width > 0.0 && d.scale >= 1.0), "{displays:?}");
     overlay(main, &displays);
+    desk(main, &displays);
     println!("main thread: ok");
 }
 
@@ -84,6 +85,63 @@ fn overlay(main: objc2::MainThreadMarker, displays: &helios_platform::Displays) 
     assert_eq!(frames.ring, Rect::new(96.0, 46.0, 88.0, 38.0));
     assert_eq!(frames.edges, helios_platform::edge_strips(&display.bounds));
     assert!(overlay.lets_everything_through());
+}
+
+#[cfg(target_os = "macos")]
+fn desk(main: objc2::MainThreadMarker, displays: &helios_platform::Displays) {
+    use helios_mac::MacDesk;
+    use helios_platform::{Desk, DeskNews};
+    use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType};
+    use objc2_core_graphics::{CGEvent, CGEventField};
+    use objc2_foundation::{NSPoint, NSString};
+    use std::{cell::RefCell, rc::Rc};
+
+    let desk = MacDesk::new(main);
+    for display in &displays.0 {
+        let area = desk.work_area(display.id).expect("every display has one");
+        assert_eq!(area.overlap(&display.bounds), Some(area), "measured from the top left, like everything else");
+        assert!(area.height < display.bounds.height || !display.is_main, "without the menu bar");
+    }
+    assert!(displays.containing(desk.mouse()).is_some(), "the mouse is on one of them: {:?}", desk.mouse());
+    let _ = desk.opens_at_login();
+    let (id, name) = desk.describe_app(std::path::Path::new("/System/Applications/Calculator.app")).expect("every Mac has it");
+    assert_eq!((id.0.as_str(), name.as_str()), ("com.apple.calculator", "Calculator"));
+
+    // Helios must never be able to press its own buttons. Nothing is posted: the events go only through Helios' own hands.
+    let heard = Rc::new(RefCell::new(vec![]));
+    let list = heard.clone();
+    desk.listen(Rc::new(move |news| {
+        list.borrow_mut().push(news);
+        true
+    }));
+    let app = NSApplication::sharedApplication(main);
+    let send = |tag: i64| {
+        let key = NSString::from_str("a");
+        let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+            NSEventType::KeyDown,
+            NSPoint::new(0.0, 0.0),
+            NSEventModifierFlags::Control,
+            0.0,
+            0,
+            None,
+            &key,
+            &key,
+            false,
+            0,
+        );
+        let made = event.expect("an event").CGEvent().expect("with its inside");
+        CGEvent::set_integer_value_field(Some(&made), CGEventField::EventSourceUserData, tag);
+        app.postEvent_atStart(&NSEvent::eventWithCGEvent(&made).expect("and back"), true);
+        let next =
+            app.nextEventMatchingMask_untilDate_inMode_dequeue(objc2_app_kit::NSEventMask::KeyDown, None, &NSString::from_str("kCFRunLoopDefaultMode"), true);
+        if let Some(event) = next {
+            app.sendEvent(&event);
+        }
+    };
+    send(helios_core::tunables::EVENT_TAG);
+    assert_eq!(*heard.borrow(), [], "its own");
+    send(0);
+    assert_eq!(*heard.borrow(), [DeskNews::Key(helios_core::settings::Keys { code: 0, modifiers: 8 })], "the user's");
 }
 
 #[cfg(not(target_os = "macos"))]

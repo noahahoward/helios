@@ -109,3 +109,9 @@ unsafe extern "C" {
     pub static kSecValueData: Ref;
     pub static kSecReturnData: Ref;
 }
+
+pub const SMAppServiceStatusEnabled: isize = 1;
+
+// Its one class is used by name.
+#[link(name = "ServiceManagement", kind = "framework")]
+unsafe extern "C" {}

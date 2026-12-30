@@ -395,7 +395,7 @@ impl App {
     }
 
     /// `next` is true if the request should wait for its turn instead of joining the running task.
-    fn submit(&self, next: bool) {
+    pub fn submit(&self, next: bool) {
         let task = {
             let mut bar = self.bar.borrow_mut();
             bar.text = self.bar_window.get_words().into();
@@ -669,7 +669,7 @@ impl App {
         self.bring_up("welcome", &window);
     }
 
-    fn finish_welcome(&self) {
+    pub fn finish_welcome(&self) {
         self.keep(&KNOWS_HELIOS, true);
         self.show_main(None);
         let window = self.windows.borrow_mut().welcome.take();
@@ -868,6 +868,61 @@ impl App {
                 app.asking.stop();
             }
         });
+    }
+}
+
+/// For the tour through a debug build, which looks at Helios on a real screen.
+#[cfg(debug_assertions)]
+impl App {
+    /// Every window that is open, as it is drawn right now.
+    pub fn pictures(&self) -> Vec<(&'static str, slint::SharedPixelBuffer<slint::Rgba8Pixel>)> {
+        let windows = self.windows.borrow();
+        let is_open = |name| windows.open.contains(name);
+        let mut pictures = vec![];
+        let mut add = |name, window: &slint::Window| pictures.extend(window.take_snapshot().ok().map(|picture| (name, picture)));
+        if let Some(window) = windows.main.as_ref().filter(|_| is_open("main")) {
+            add("main", window.window());
+        }
+        if let Some(window) = windows.settings.as_ref().filter(|_| is_open("settings")) {
+            add("settings", window.window());
+        }
+        if let Some(window) = windows.welcome.as_ref().filter(|_| is_open("welcome")) {
+            add("welcome", window.window());
+        }
+        if self.bar_is_open.get() {
+            add("bar", self.bar_window.window());
+        }
+        if self.shown.borrow().as_ref().is_some_and(|phase| *phase != Phase::Idle) {
+            add("status", self.status.window());
+        }
+        pictures
+    }
+    pub fn close_windows(&self) {
+        let windows = self.windows.borrow();
+        let _ = windows.main.as_ref().map(ComponentHandle::hide);
+        let _ = windows.settings.as_ref().map(ComponentHandle::hide);
+        drop(windows);
+        self.closed("main");
+        self.closed("settings");
+    }
+    pub fn bar_has_keyboard(&self) -> bool {
+        self.desk.has_keyboard(&self.bar_window.window().window_handle())
+    }
+    pub fn type_into_bar(&self, words: &str) {
+        for letter in words.chars() {
+            let text = slint::SharedString::from(letter);
+            self.bar_window.window().dispatch_event(slint::platform::WindowEvent::KeyPressed { text: text.clone() });
+            self.bar_window.window().dispatch_event(slint::platform::WindowEvent::KeyReleased { text });
+        }
+    }
+    pub fn holds_stop_key(&self) -> bool {
+        self.model.borrow().keys.as_ref().is_some_and(ShortcutKeys::holds_stop)
+    }
+    pub fn status_words(&self) -> String {
+        self.status.get_now().words.into()
+    }
+    pub fn cursor(&self) -> Option<Point> {
+        self.guide.borrow().position()
     }
 }
 

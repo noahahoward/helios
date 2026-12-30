@@ -1636,6 +1636,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
+name = "helios"
+version = "0.0.1"
+dependencies = [
+ "helios-agent",
+ "helios-core",
+ "helios-mac",
+ "helios-platform",
+ "helios-ui",
+ "objc2 0.6.5",
+ "slint",
+]
+
+[[package]]
 name = "helios-agent"
 version = "0.0.1"
 dependencies = [
@@ -1663,6 +1676,7 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "objc2-quartz-core 0.3.2",
+ "raw-window-handle",
 ]
 
 [[package]]

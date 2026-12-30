@@ -1,0 +1,329 @@
+//! Windows, displays, mouse and questions on macOS.
+use crate::{MacApps, displays, ffi::SMAppServiceStatusEnabled, text};
+use block2::RcBlock;
+use helios_core::{ErrorCode, Problem, Result, tunables::EVENT_TAG};
+use helios_platform::{App, AppId, Apps, Choice, Desk, DeskNews, Displays, Keys, Point, Rect};
+use objc2::{
+    MainThreadMarker, class,
+    ffi::class_addMethod,
+    msg_send,
+    rc::Retained,
+    runtime::{AnyObject, Bool, Imp, NSObjectProtocol, ProtocolObject, Sel},
+    sel,
+};
+use objc2_app_kit::{
+    NSAlert, NSAlertFirstButtonReturn, NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy, NSEvent, NSEventMask,
+    NSEventModifierFlags, NSEventType, NSModalResponseOK, NSOpenPanel, NSPasteboard, NSPasteboardTypeString, NSRunningApplication, NSScreen,
+    NSStatusWindowLevel, NSView, NSWindow, NSWindowCollectionBehavior, NSWorkspace,
+};
+use objc2_core_graphics::{CGEvent, CGEventField};
+use objc2_foundation::{NSBundle, NSError, NSNotification, NSNotificationCenter, NSNumber, NSURL};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use std::{
+    cell::RefCell,
+    path::{Path, PathBuf},
+    ptr::NonNull,
+    rc::Rc,
+};
+
+type Tell = Rc<dyn Fn(DeskNews) -> bool>;
+
+// Methods that macOS calls have no place for a closure, so they find it here. All of this runs on the main thread.
+thread_local!(static TELL: RefCell<Option<Tell>> = const { RefCell::new(None) });
+
+fn tell(news: DeskNews) -> Option<bool> {
+    let tell = TELL.with(|tell| tell.borrow().clone())?;
+    Some(tell(news))
+}
+
+pub struct MacDesk {
+    main: MainThreadMarker,
+    mouse: RefCell<Vec<Retained<AnyObject>>>,
+    watching: RefCell<Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>>,
+    events: RefCell<Option<Retained<AnyObject>>>,
+}
+
+impl MacDesk {
+    pub fn new(main: MainThreadMarker) -> Self {
+        Self { main, mouse: RefCell::default(), watching: RefCell::default(), events: RefCell::default() }
+    }
+
+    fn app(&self) -> Retained<NSApplication> {
+        NSApplication::sharedApplication(self.main)
+    }
+
+    fn come_to_front(&self) {
+        #[allow(deprecated)] // the new way waits for the app in front to give way, and most never do
+        self.app().activateIgnoringOtherApps(true);
+    }
+}
+
+fn window(handle: &dyn HasWindowHandle) -> Option<Retained<NSWindow>> {
+    let RawWindowHandle::AppKit(handle) = handle.window_handle().ok()?.as_raw() else { return None };
+    // SAFETY: the handle borrows a living window, so its view lives as well.
+    unsafe { Retained::retain(handle.ns_view.as_ptr().cast::<NSView>()) }?.window()
+}
+
+/// Made by Helios itself.
+fn is_ours(event: &NSEvent) -> bool {
+    event.CGEvent().is_some_and(|event| CGEvent::integer_value_field(Some(&event), CGEventField::EventSourceUserData) == EVENT_TAG)
+}
+
+fn keys(event: &NSEvent) -> Keys {
+    let flags = event.modifierFlags();
+    let pairs = [(NSEventModifierFlags::Command, 1), (NSEventModifierFlags::Shift, 2), (NSEventModifierFlags::Option, 4), (NSEventModifierFlags::Control, 8)];
+    Keys { code: event.keyCode(), modifiers: pairs.iter().filter(|(flag, _)| flags.contains(*flag)).map(|(_, bit)| bit).sum() }
+}
+
+/// What happens to an event for one of Helios' windows. False means nobody gets it: Helios must never press its own Allow
+/// button, and a key that was just recorded as a shortcut must do nothing else.
+fn lets_through(event: &NSEvent) -> bool {
+    if is_ours(event) {
+        return false;
+    }
+    !(event.r#type() == NSEventType::KeyDown && tell(DeskNews::Key(keys(event))) == Some(true))
+}
+
+fn mouse_moved(main: MainThreadMarker, event: &NSEvent) {
+    if !is_ours(event) {
+        tell(DeskNews::Mouse { at: mouse(main), dragging: NSEvent::pressedMouseButtons() != 0 });
+    }
+}
+
+fn mouse(main: MainThreadMarker) -> Point {
+    let at = NSEvent::mouseLocation();
+    // At the very bottom macOS says 0, which is the first point below the display when measured from the top.
+    Point::new(at.x, (main_height(main) - at.y).min(main_height(main) - 0.5).max(-1e6))
+}
+
+fn main_height(main: MainThreadMarker) -> f64 {
+    NSScreen::screens(main).firstObject().map_or(0.0, |screen| screen.frame().size.height)
+}
+
+type Quits = extern "C-unwind" fn(&AnyObject, Sel, &NSApplication) -> usize;
+type Reopens = extern "C-unwind" fn(&AnyObject, Sel, &NSApplication, Bool) -> Bool;
+
+extern "C-unwind" fn should_terminate(_: &AnyObject, _: Sel, _: &NSApplication) -> usize {
+    usize::from(tell(DeskNews::Quit) != Some(false)) // NSTerminateNow is 1, NSTerminateCancel 0
+}
+
+extern "C-unwind" fn should_reopen(_: &AnyObject, _: Sel, _: &NSApplication, _: Bool) -> Bool {
+    Bool::new(tell(DeskNews::Reopened) != Some(true))
+}
+
+/// winit's delegate does not answer these two questions of macOS, so Helios adds the answers.
+fn answer_for_the_app(app: &NSApplication) {
+    let Some(delegate) = app.delegate() else { return };
+    let object: &AnyObject = (*delegate).as_ref();
+    let class = std::ptr::from_ref(object.class()).cast_mut();
+    // SAFETY: both functions have the signature of the method they stand for, as the type strings say. Adding a method that is
+    // there already changes nothing.
+    unsafe {
+        class_addMethod(class, sel!(applicationShouldTerminate:), std::mem::transmute::<Quits, Imp>(should_terminate), c"Q@:@".as_ptr());
+        class_addMethod(class, sel!(applicationShouldHandleReopen:hasVisibleWindows:), std::mem::transmute::<Reopens, Imp>(should_reopen), c"B@:@B".as_ptr());
+    }
+    app.setDelegate(Some(&delegate)); // macOS looks only now which questions it can ask
+}
+
+const NEWS: [(&str, DeskNews); 4] = [
+    ("NSWindowDidResignKeyNotification", DeskNews::KeyboardMoved),
+    ("NSWindowDidBecomeKeyNotification", DeskNews::KeyboardMoved),
+    ("NSApplicationDidBecomeActiveNotification", DeskNews::CameToFront),
+    ("NSApplicationDidChangeScreenParametersNotification", DeskNews::DisplaysChanged),
+];
+
+impl Desk for MacDesk {
+    fn listen(&self, news: Tell) {
+        TELL.with(|tell| *tell.borrow_mut() = Some(news));
+        answer_for_the_app(&self.app());
+        let center = NSNotificationCenter::defaultCenter();
+        for (name, news) in NEWS {
+            let block = RcBlock::new(move |_: NonNull<NSNotification>| _ = tell(news));
+            // SAFETY: without a queue the block runs where the news is sent, and these four are sent on the main thread.
+            let token = unsafe { center.addObserverForName_object_queue_usingBlock(Some(&text(name)), None, None, &block) };
+            self.watching.borrow_mut().push(token);
+        }
+        let mask = NSEventMask::KeyDown | NSEventMask::LeftMouseDown | NSEventMask::LeftMouseUp | NSEventMask::RightMouseDown;
+        let block = RcBlock::new(|event: NonNull<NSEvent>| {
+            // SAFETY: macOS hands over a living event and takes back the same one, or nothing.
+            if lets_through(unsafe { event.as_ref() }) { event.as_ptr() } else { std::ptr::null_mut() }
+        });
+        // SAFETY: the block returns the event it was given, or nothing.
+        *self.events.borrow_mut() = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &block) };
+    }
+
+    fn watch_mouse(&self, on: bool) {
+        for monitor in self.mouse.borrow_mut().drain(..) {
+            // SAFETY: it came from one of the two calls below and is removed only once.
+            unsafe { NSEvent::removeMonitor(&monitor) };
+        }
+        if !on {
+            return;
+        }
+        let main = self.main;
+        let (mask, dragged) = (NSEventMask::MouseMoved, NSEventMask::LeftMouseDragged);
+        // SAFETY: the events live as long as the blocks run, and the second block returns the one it was given.
+        let monitors = unsafe {
+            [
+                NSEvent::addGlobalMonitorForEventsMatchingMask_handler(
+                    mask | dragged,
+                    &RcBlock::new(move |event: NonNull<NSEvent>| mouse_moved(main, event.as_ref())),
+                ),
+                NSEvent::addLocalMonitorForEventsMatchingMask_handler(
+                    mask | dragged,
+                    &RcBlock::new(move |event: NonNull<NSEvent>| {
+                        mouse_moved(main, event.as_ref());
+                        event.as_ptr()
+                    }),
+                ),
+            ]
+        };
+        self.mouse.borrow_mut().extend(monitors.into_iter().flatten());
+    }
+
+    fn mouse(&self) -> Point {
+        mouse(self.main)
+    }
+
+    fn displays(&self) -> Displays {
+        displays(self.main)
+    }
+
+    fn work_area(&self, display: u32) -> Option<Rect> {
+        let screen = NSScreen::screens(self.main).iter().find(|screen| {
+            let number = screen.deviceDescription().objectForKey(&text("NSScreenNumber"));
+            number.and_then(|n| n.downcast::<NSNumber>().ok()).is_some_and(|n| n.as_u32() == display)
+        })?;
+        let area = screen.visibleFrame();
+        Some(Rect::new(area.origin.x, main_height(self.main) - area.origin.y - area.size.height, area.size.width, area.size.height))
+    }
+
+    fn reduces_motion(&self) -> bool {
+        NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+    }
+
+    fn float(&self, handle: &dyn HasWindowHandle) {
+        if let Some(window) = window(handle) {
+            window.setLevel(NSStatusWindowLevel);
+            window.setCollectionBehavior(
+                NSWindowCollectionBehavior::CanJoinAllSpaces
+                    | NSWindowCollectionBehavior::FullScreenAuxiliary
+                    | NSWindowCollectionBehavior::Stationary
+                    | NSWindowCollectionBehavior::IgnoresCycle,
+            );
+            window.setHasShadow(true);
+            window.invalidateShadow();
+        }
+    }
+
+    fn come_forward(&self, handle: &dyn HasWindowHandle) {
+        if let Some(window) = window(handle) {
+            self.come_to_front();
+            window.makeKeyAndOrderFront(None);
+        }
+    }
+
+    fn has_keyboard(&self, handle: &dyn HasWindowHandle) -> bool {
+        window(handle).is_some_and(|window| window.isKeyWindow())
+    }
+
+    fn step_back(&self, to: &App) {
+        let pid = to.pid.try_into().unwrap_or(-1);
+        if let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) {
+            #[allow(deprecated)]
+            app.activateWithOptions(NSApplicationActivationOptions::ActivateIgnoringOtherApps);
+        }
+    }
+
+    fn show_in_dock(&self, shown: bool) {
+        self.app().setActivationPolicy(if shown { NSApplicationActivationPolicy::Regular } else { NSApplicationActivationPolicy::Accessory });
+    }
+
+    fn choose(&self, what: Choice) -> Vec<PathBuf> {
+        let panel = NSOpenPanel::openPanel(self.main);
+        panel.setAllowsMultipleSelection(what == Choice::Files);
+        panel.setCanChooseDirectories(what == Choice::Files);
+        if what == Choice::App {
+            panel.setDirectoryURL(Some(&NSURL::fileURLWithPath(&text("/Applications"))));
+        }
+        self.come_to_front();
+        if panel.runModal() != NSModalResponseOK {
+            return vec![];
+        }
+        panel.URLs().iter().filter_map(|url| url.path()).map(|path| PathBuf::from(path.to_string())).collect()
+    }
+
+    fn confirm(&self, question: &str, detail: &str, yes: &str) -> bool {
+        let alert = NSAlert::new(self.main);
+        alert.setMessageText(&text(question));
+        alert.setInformativeText(&text(detail));
+        alert.addButtonWithTitle(&text(yes));
+        alert.addButtonWithTitle(&text("Cancel"));
+        self.come_to_front();
+        alert.runModal() == NSAlertFirstButtonReturn
+    }
+
+    fn describe_app(&self, path: &Path) -> Option<(AppId, String)> {
+        let id = NSBundle::bundleWithPath(&text(&path.to_string_lossy()))?.bundleIdentifier()?;
+        Some((AppId(id.to_string()), path.file_stem()?.to_string_lossy().into_owned()))
+    }
+
+    fn copy(&self, words: &str) {
+        let board = NSPasteboard::generalPasteboard();
+        board.clearContents();
+        // SAFETY: a constant of the system.
+        board.setString_forType(&text(words), unsafe { NSPasteboardTypeString });
+    }
+
+    fn browse(&self, address: &str) {
+        if let Some(url) = NSURL::URLWithString(&text(address)) {
+            NSWorkspace::sharedWorkspace().openURL(&url);
+        }
+    }
+
+    fn show_about(&self) {
+        self.app().orderFrontStandardAboutPanel(None);
+        self.come_to_front();
+    }
+
+    fn show_licences(&self) {
+        if let Some(folder) = NSBundle::mainBundle().resourcePath() {
+            let _ = MacApps.open_file(&Path::new(&folder.to_string()).join("ThirdParty"));
+        }
+    }
+
+    fn opens_at_login(&self) -> bool {
+        // SAFETY: a property of the system's own object, a number.
+        let status: isize = unsafe { msg_send![&*login_item(), status] };
+        status == SMAppServiceStatusEnabled
+    }
+
+    fn open_at_login(&self, on: bool) -> Result<()> {
+        let item = login_item();
+        // SAFETY: both methods take a place for an error and say whether they worked.
+        let done: std::result::Result<(), Retained<NSError>> =
+            unsafe { if on { msg_send![&*item, registerAndReturnError: _] } else { msg_send![&*item, unregisterAndReturnError: _] } };
+        done.map_err(|error| Problem::new(ErrorCode::Unsupported).because(error.code()))
+    }
+}
+
+/// This app in the system's list of things that open at login.
+fn login_item() -> Retained<AnyObject> {
+    // SAFETY: the framework is linked in ffi.rs, and the class method gives an object that is always there.
+    unsafe { msg_send![class!(SMAppService), mainAppService] }
+}
+
+impl Drop for MacDesk {
+    fn drop(&mut self) {
+        self.watch_mouse(false);
+        TELL.with(|tell| tell.borrow_mut().take());
+        for token in self.watching.borrow_mut().drain(..) {
+            // SAFETY: the token came from this center.
+            unsafe { NSNotificationCenter::defaultCenter().removeObserver(token.as_ref()) };
+        }
+        if let Some(monitor) = self.events.borrow_mut().take() {
+            // SAFETY: made in `listen` and removed only once.
+            unsafe { NSEvent::removeMonitor(&monitor) };
+        }
+    }
+}

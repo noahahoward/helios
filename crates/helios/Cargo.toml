@@ -1,0 +1,20 @@
+[package]
+name = "helios"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+helios-agent = { path = "../helios-agent" }
+helios-core = { path = "../helios-core" }
+helios-platform = { path = "../helios-platform" }
+helios-ui = { path = "../helios-ui" }
+slint = { version = "1.19", default-features = false, features = ["accessibility", "backend-winit", "compat-1-2", "raw-window-handle-06", "renderer-femtovg", "renderer-software", "std", "system-tray"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+helios-mac = { path = "../helios-mac" }
+objc2 = "0.6"
+
+[lints]
+workspace = true
