@@ -23,7 +23,7 @@ if [ "${1:-}" = "--remote" ]; then remote=${2:-}; shift 2; fi
 path='/Users/[A-Za-z][A-Za-z0-9._-]*'
 address='[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}'
 # Addresses that are meant to be public, and image names such as icon@2x.png.
-allowed='@(users\.noreply\.github\.com|anthropic\.com|([A-Za-z0-9-]+\.)*example\.com|[23]x\.[a-z]+)$'
+allowed='@(users\.noreply\.github\.com|anthropic\.com|([A-Za-z0-9-]+\.)*example\.com|evil\.com|[23]x\.[a-z]+)$'
 pictures='\.(png|jpe?g|gif|icns|heic|webp)"?$'
 # Licence texts of other people keep their authors' addresses.
 scope=(-- . ':(exclude)App/Resources/ThirdParty')

@@ -22,7 +22,7 @@ MODELS = [
      ("mradermacher/Holo-3.1-4B-GGUF", "Holo-3.1-4B.Q4_K_M.gguf"), ("mradermacher/Holo-3.1-4B-GGUF", "Holo-3.1-4B.mmproj-f16.gguf")),
     ("Qwen3.5 4B", "Quick answers with little memory.", "Alibaba", "sees", "Apache-2.0",
      ("unsloth/Qwen3.5-4B-GGUF", "Qwen3.5-4B-Q4_K_M.gguf"), ("unsloth/Qwen3.5-4B-GGUF", "mmproj-F16.gguf")),
-    ("Gemma 4 E4B", "Sees and hears, and stays small.", "Google", "sees hears", "Apache-2.0",
+    ("Gemma 4 E4B", "A small all-rounder.", "Google", "sees hears", "Apache-2.0",
      ("google/gemma-4-E4B-it-qat-q4_0-gguf", "gemma-4-E4B_q4_0-it.gguf"), ("google/gemma-4-E4B-it-qat-q4_0-gguf", "gemma-4-E4B-it-mmproj.gguf")),
     ("Holo 3.1 9B", "Made for using apps, and still light.", "H Company", "sees", "Apache-2.0",
      ("mradermacher/Holo-3.1-9B-GGUF", "Holo-3.1-9B.Q4_K_M.gguf"), ("mradermacher/Holo-3.1-9B-GGUF", "Holo-3.1-9B.mmproj-f16.gguf")),
@@ -32,7 +32,7 @@ MODELS = [
      ("openbmb/MiniCPM5-15B-A2.5B-GGUF", "MiniCPM5-15B-A2.5B-Q4_K_M.gguf"), None),
     ("Muse-Glimmer 1.5 30B", "Careful and clever, but slow.", "Meta", "sees", "Apache-2.0",
      ("meta-models/Muse-Glimmer-1.5-30B-GGUF", "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"), ("meta-models/Muse-Glimmer-1.5-30B-GGUF", "mmproj-Muse-Glimmer-1.5-30B-INT4.gguf")),
-    ("MiniCPM-o 5.5", "Large and quick. Later it can hear and speak as well.", "OpenBMB", "sees", "Apache-2.0",
+    ("MiniCPM-o 5.5", "Large and quick.", "OpenBMB", "sees", "Apache-2.0",
      ("openbmb/MiniCPM-o-5_5-gguf", "MiniCPM-o-5_5-Q4_K_M.gguf"), ("prithivMLmods/MiniCPM-o-5_5-GGUF", "MiniCPM-o-5_5.mmproj-bf16.gguf")),
 ]
 

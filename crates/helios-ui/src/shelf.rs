@@ -2,7 +2,7 @@
 use helios_core::{ErrorCode, Problem, Result, Settings, settings::Key};
 use helios_engine::{Keeper, Model, launch};
 use helios_models::{
-    Entry, Fetch, Fit, Header, Library, Progress, Role, catalog,
+    Entry, Fetch, Fit, Header, Library, Progress, catalog,
     download::Job,
     memory::{self, GB},
 };
@@ -268,18 +268,13 @@ pub fn size(bytes: u64) -> String {
 }
 
 pub fn abilities(entry: &Entry) -> String {
-    let mut words = vec![size(entry.bytes())];
-    words.push(if entry.sees { "sees pictures" } else { "text only" }.into());
-    if entry.file(Role::Vision).is_some() && entry.hears {
-        words.push("can hear, from a later version on".into());
-    }
-    format!("{}, by {}", words.join(", "), entry.maker)
+    format!("{}, {}, by {}", size(entry.bytes()), if entry.sees { "sees pictures" } else { "text only" }, entry.maker)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use helios_models::ModelFile;
+    use helios_models::{ModelFile, Role};
     use helios_platform::{Cage, Cages, Child, Memory};
     use std::{
         fs,

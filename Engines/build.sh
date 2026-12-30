@@ -40,14 +40,17 @@ fetch() {                                    # fetch <folder> <repository> <comm
 }
 
 build() {
+  # Without the second line the builder's home folder would stand in the engine, and so in every download of Helios.
+  local map="-ffile-prefix-map=$PWD/src/="
   cmake -S src/llama.cpp -B build/main -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_C_FLAGS="$map" -DCMAKE_CXX_FLAGS="$map" -DCMAKE_OBJC_FLAGS="$map" -DCMAKE_ASM_FLAGS="$map" \
     -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=27.3 -DBUILD_SHARED_LIBS=OFF \
     -DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF \
     -DLLAMA_OPENSSL=OFF -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF -DLLAMA_SUBPROCESS=OFF \
     -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_APP=OFF \
     -DLLAMA_BUILD_NUMBER="${LLAMA_TAG#b}" -DLLAMA_BUILD_COMMIT="${LLAMA_COMMIT:0:7}" \
     -DCMAKE_EXE_LINKER_FLAGS="-sectcreate __TEXT __info_plist $PWD/Info.plist"
-  cmake --build build/main --target llama-server --parallel
+  cmake --build build/main --target llama-server --parallel "${HELIOS_JOBS:-$(sysctl -n hw.ncpu)}"
 }
 
 names() {                                    # names <enum prefix> <file>: the quoted names of a C++ table, as JSON

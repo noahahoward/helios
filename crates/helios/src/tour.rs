@@ -86,7 +86,8 @@ pub fn run(folder: &Path) -> Result<(), Box<dyn Error>> {
         shortcuts: Box::new(MacShortcuts::new(main)),
         files: Some((AppId("com.apple.finder".into()), "Finder".into())),
     };
-    let app = App::new(system, settings, None, |_| Some(Arc::new(Actor)))?;
+    let shelf = crate::parts::shelf(&settings);
+    let app = App::new(system, settings, Some(shelf), |_| Some(Arc::new(Actor)))?;
     app.start();
     let tour = Rc::new(Tour { app, desk, folder: folder.into(), notes: RefCell::default(), before });
     let opened = Rc::new(RefCell::new(Instant::now()));
@@ -94,7 +95,7 @@ pub fn run(folder: &Path) -> Result<(), Box<dyn Error>> {
     let steps: Vec<Step> = vec![
         (1800, Box::new(|t| t.picture("1-welcome"))),
         (100, Box::new(|t| t.app.finish_welcome())),
-        (700, Box::new(|t| t.picture("2-main"))),
+        (700, Box::new(|t| t.picture("2-models"))),
         (100, Box::new(|t| t.app.show_main(Some(2)))),
         (500, Box::new(|t| t.picture("3-permissions"))),
         (100, Box::new(|t| t.app.show_settings())),
@@ -174,4 +175,81 @@ fn next(tour: Rc<Tour>, mut steps: VecDeque<Step>) {
         step(&tour);
         next(tour, steps);
     });
+}
+
+/// `helios --ask MODEL QUESTION [FILE]`: loads this model as the app does, asks, and says how long everything took. Without
+/// windows. It loads a model, so run it through scripts/heavy.sh.
+pub fn ask() -> Result<(), Box<dyn Error>> {
+    use helios_agent::{Answers, Attachment, AttachmentKind};
+    use helios_core::StopSignal;
+    use helios_engine::State;
+
+    let mut arguments = std::env::args().skip(2);
+    let (Some(name), Some(question)) = (arguments.next(), arguments.next()) else { return Err("helios --ask MODEL QUESTION [FILE]".into()) };
+    let folder = std::env::temp_dir().join(format!("helios-ask-{}", std::process::id()));
+    let shelf = crate::parts::shelf(&Settings::open(&folder.join("settings.json")));
+    shelf.choose(&name);
+    let model = shelf.keeper().model().ok_or("this model is not here")?;
+    let files = arguments.map(PathBuf::from).map(|path| {
+        let bytes = path.metadata().map_or(0, |facts| facts.len());
+        let is_picture = path.extension().is_some_and(|kind| kind == "png" || kind == "jpg");
+        Attachment { path, kind: if is_picture { AttachmentKind::Picture } else { AttachmentKind::File }, bytes }
+    });
+    let signal = StopSignal::default();
+    let answers = Answers::new(shelf.keeper().clone(), signal.clone());
+    let attachments: Vec<_> = files.collect();
+    for turn in ["first", "second"] {
+        let (start, times) = (Instant::now(), RefCell::new(vec![]));
+        let task = NewTask {
+            attachments: if turn == "first" { attachments.clone() } else { vec![] },
+            ..NewTask::new(if turn == "first" { &question } else { "Say that again in five words." })
+        };
+        answers.run(task, signal.token(), &|phase| {
+            let what = match &phase {
+                Phase::Answering(_) if times.borrow().iter().any(|(what, _)| *what == "first words") => return,
+                Phase::Answering(_) => "first words",
+                Phase::Thinking => "loaded",
+                Phase::Done(_) => "done",
+                Phase::Failed(_) => "failed",
+                _ => "begun",
+            };
+            times.borrow_mut().push((what, start.elapsed().as_millis()));
+            if phase.is_over() {
+                println!("{turn}: {}", phase.text());
+            }
+        });
+        println!("{turn}: {:?} ms, {:.1} GB", times.borrow(), shelf.keeper().memory() as f64 / 1e9);
+    }
+    let start = Instant::now();
+    shelf.end();
+    println!("ended in {} ms, state {:?}", start.elapsed().as_millis(), shelf.keeper().state());
+    let _ = fs::remove_dir_all(folder);
+    if shelf.keeper().state() != State::Off || model.name != name { Err("it did not end".into()) } else { Ok(()) }
+}
+
+/// `helios --get MODEL…`: downloads these models as the app does. More than 2 GB, so run it through scripts/heavy.sh.
+pub fn get() -> Result<(), Box<dyn Error>> {
+    use helios_ui::shelf::Standing;
+
+    let folder = std::env::temp_dir().join(format!("helios-get-{}", std::process::id()));
+    let shelf = crate::parts::shelf(&Settings::open(&folder.join("settings.json")));
+    let mut failed = false;
+    for name in std::env::args().skip(2) {
+        let row = || shelf.rows().into_iter().find(|row| row.entry.name == name).ok_or("there is no such model");
+        let (start, before) = (Instant::now(), row()?.standing);
+        shelf.download(&name);
+        while matches!(row()?.standing, Standing::Coming(_)) {
+            sleep(Duration::from_millis(200));
+        }
+        let row = row()?;
+        failed |= row.problem.is_some();
+        println!(
+            "{name}: {before:?} -> {:?} in {} s {}",
+            row.standing,
+            start.elapsed().as_secs(),
+            row.problem.map(|problem| problem.message()).unwrap_or_default()
+        );
+    }
+    let _ = fs::remove_dir_all(folder);
+    if failed { Err("not everything is here".into()) } else { Ok(()) }
 }

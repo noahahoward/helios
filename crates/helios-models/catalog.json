@@ -85,7 +85,7 @@
  },
  {
   "name": "Gemma 4 E4B",
-  "line": "Sees and hears, and stays small.",
+  "line": "A small all-rounder.",
   "maker": "Google",
   "sees": true,
   "hears": true,
@@ -217,7 +217,7 @@
  },
  {
   "name": "MiniCPM-o 5.5",
-  "line": "Large and quick. Later it can hear and speak as well.",
+  "line": "Large and quick.",
   "maker": "OpenBMB",
   "sees": true,
   "hears": false,
