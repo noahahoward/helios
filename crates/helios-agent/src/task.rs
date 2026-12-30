@@ -90,7 +90,7 @@ impl Phase {
             Self::Stopped => "Stopped".into(),
             Self::Done(answer) if answer.is_empty() => "Done".into(),
             Self::Done(answer) => answer.clone(),
-            Self::Reminder(about) => format!("You wanted to be reminded: {about}"),
+            Self::Reminder(about) => format!("Reminder: {about}"),
             Self::Unconfirmed => "Finished, but I could not confirm it".into(),
             Self::Failed(problem) => problem.message(),
         }

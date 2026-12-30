@@ -135,19 +135,35 @@ pub fn growing_answer(so_far: &str) -> Option<String> {
     Json::parse(whole.as_bytes()).ok().and_then(|json| json.as_str().map(String::from)).or_else(|| Some(String::new()))
 }
 
-/// Whether this address may be opened. After something from outside was read, only addresses the user wrote or that stand in
-/// what was read: otherwise a hidden text could make the model carry private words out in an address.
-pub fn may_open(address: &str, by_user: &str, from_outside: &str) -> bool {
+/// Whether this address may be opened. After something from outside was read, only addresses the user wrote: otherwise a hidden
+/// text could make the model carry private words out in an address, or choose between addresses that mean something.
+pub fn may_open(address: &str, by_user: &str, read_from_outside: bool) -> bool {
     let is_plain = address.starts_with("https://") && address.len() <= 400 && !address.contains(|c: char| c.is_whitespace() || c.is_control() || c == '\\');
     let host = address.trim_start_matches("https://").split(['/', '?', '#']).next().unwrap_or_default();
     let is_name = host.contains('.')
         && !host.contains(['@', ':'])
         && host.split('.').next_back().is_some_and(|last| last.len() >= 2 && last.chars().all(|c| c.is_ascii_alphabetic()));
-    let stands_in = |text: &str| {
-        let ends = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '(' | ')' | '[' | ']' | ',' | ';');
-        text.split(ends).map(|word| word.trim_end_matches(['.', '!', '?'])).any(|word| word == address || format!("https://{word}") == address)
-    };
-    is_plain && is_name && (from_outside.is_empty() || stands_in(by_user) || stands_in(from_outside))
+    let ends = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '(' | ')' | '[' | ']' | ',' | ';');
+    let mut written = by_user.split(ends).map(|word| word.trim_end_matches(['.', '!', '?']));
+    is_plain && is_name && (!read_from_outside || written.any(|word| word == address || format!("https://{word}") == address))
+}
+
+fn words(text: &str) -> impl Iterator<Item = String> {
+    text.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_lowercase).collect::<Vec<_>>().into_iter()
+}
+
+/// Whether the user has named this app: with one whole word of its real name, not with a piece of some other word.
+pub fn is_named(app: &str, by_user: &str) -> bool {
+    let said: Vec<_> = words(by_user).collect();
+    words(app).any(|word| word.chars().count() >= 3 && said.contains(&word))
+}
+
+/// The words of `text` that come from private things of the user and that the user has not used here. Short words and those
+/// everybody uses would only be in the way.
+pub fn private_words(text: &str, private: &str, by_user: &str) -> Vec<String> {
+    let (private, said): (Vec<_>, Vec<_>) = (words(private).collect(), words(by_user).collect());
+    let counts = |word: &String| word.chars().count() >= 5 || word.chars().any(char::is_numeric);
+    words(text).filter(|word| counts(word) && private.contains(word) && !said.contains(word)).collect()
 }
 
 #[cfg(test)]
@@ -214,14 +230,13 @@ mod tests {
     #[test]
     fn no_address_carries_words_out() {
         let user = "open wikipedia.org please, or https://example.com/a?b=1.";
-        let page = "Results: https://weather.example/lisbon (fresh). Also see news.example/today";
-        for good in ["https://wikipedia.org", "https://example.com/a?b=1", "https://weather.example/lisbon", "https://news.example/today"] {
-            assert!(may_open(good, user, page), "{good}");
+        for good in ["https://wikipedia.org", "https://example.com/a?b=1"] {
+            assert!(may_open(good, user, true), "{good}");
         }
-        for bad in ["https://evil.com/?q=secret", "https://weather.example/lisbon?q=secret", "https://wikipedia.org/x"] {
-            assert!(!may_open(bad, user, page), "{bad}");
+        for bad in ["https://evil.com/?q=secret", "https://wikipedia.org/x", "https://weather.example/lisbon"] {
+            assert!(!may_open(bad, user, true), "{bad}");
         }
-        assert!(may_open("https://www.wikipedia.org/wiki/Sun", "tell me about the sun", ""), "nothing from outside was read");
+        assert!(may_open("https://www.wikipedia.org/wiki/Sun", "tell me about the sun", false), "nothing from outside was read");
         for never in [
             "http://example.com",
             "file:///etc/passwd",
@@ -232,7 +247,25 @@ mod tests {
             "javascript:alert(1)",
             "https://exa mple.com",
         ] {
-            assert!(!may_open(never, never, ""), "{never}");
+            assert!(!may_open(never, never, false), "{never}");
         }
+    }
+
+    #[test]
+    fn only_whole_words_name_an_app() {
+        assert!(is_named("Mail", "open my mail, please") && is_named("Visual Studio Code", "start code") && is_named("Google Chrome", "Chrome!"));
+        for (app, said) in
+            [("Mail", "an email from Ada"), ("Terminal", "the term is over"), ("Notes", "note this"), ("TV", "watch tv"), ("App Store", "is it an ap?")]
+        {
+            assert!(!is_named(app, said), "{app}: {said}");
+        }
+    }
+
+    #[test]
+    fn private_words_do_not_go_into_a_search() {
+        let private = "Contract with Müller GmbH, account DE4471, salary 5200, the usual terms";
+        assert_eq!(private_words("Müller GmbH salary 5200", private, "what does this say"), ["müller", "salary", "5200"]);
+        assert!(private_words("Müller company", private, "look up Müller for me").is_empty(), "the user has said it");
+        assert!(private_words("weather in Lisbon with the kids", private, "").is_empty());
     }
 }

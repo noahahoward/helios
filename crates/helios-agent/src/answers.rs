@@ -48,6 +48,9 @@ struct Turn {
 pub trait Hands: Send + Sync {
     /// Those that work right now, without `Answer`, which always works.
     fn tools(&self) -> Vec<Tool>;
+    /// The real name of the app that is meant, if there is exactly one.
+    fn find_app(&self, name: &str) -> Option<String>;
+    /// With its real name.
     fn open_app(&self, name: &str) -> Result<String, Problem>;
     fn open_page(&self, address: &str) -> Result<String, Problem>;
     fn timer(&self, minutes: u32, about: &str) -> Result<String, Problem>;
@@ -61,6 +64,8 @@ struct Talk {
     turns: Vec<Turn>,
     last: Option<Instant>,
     outside: String,
+    /// What the attached files say. It must not get into a search.
+    files: String,
     by_user: String,
 }
 
@@ -96,7 +101,7 @@ impl Answers {
         let mut tools = vec![Tool::Answer];
         tools.extend(self.hands.tools());
         let mut messages = vec![Message::new(Speaker::System, rules(&self.settings, &tools))];
-        let (by_user, mut outside) = {
+        let (by_user, mut outside, files) = {
             let mut talk = lock(&self.talk);
             if talk.last.is_some_and(|last| last.elapsed() > CONVERSATION) {
                 *talk = Talk::default();
@@ -106,9 +111,9 @@ impl Answers {
             }
             talk.by_user += &format!("{}\n", task.request);
             if !task.attachments.is_empty() {
-                talk.outside += &question.parts.iter().map(|part| if let Part::Text(text) = part { text.as_str() } else { "a picture" }).collect::<String>();
+                talk.files += &question.parts.iter().map(|part| if let Part::Text(text) = part { text.as_str() } else { "a picture" }).collect::<String>();
             }
-            (talk.by_user.clone(), talk.outside.clone())
+            (talk.by_user.clone(), !talk.outside.is_empty() || !talk.files.is_empty(), talk.files.clone())
         };
         messages.push(question.clone());
         let name = self.keeper.model().map(|model| model.name).unwrap_or_default();
@@ -149,10 +154,11 @@ impl Answers {
                 report(Phase::Saying(say.trim().into()));
             }
             let is_search = matches!(call, Call::Search(_));
-            let result = self.carry_out(&call, &by_user, &outside).unwrap_or_else(|problem| format!("It did not work: {}", problem.message()));
+            let known = Known { by_user: &by_user, files: &files, outside };
+            let result = self.carry_out(&call, &known).unwrap_or_else(|problem| format!("It did not work: {}", problem.message()));
             self.signal.check(stop)?;
             if is_search {
-                outside += &result;
+                outside = true;
                 lock(&self.talk).outside += &result;
             }
             let mark = helios_core::id::TaskId::new().0;
@@ -172,7 +178,7 @@ impl Answers {
     }
 
     /// Runs one tool. What the model wrote is checked here, by rules that know what the user said and what came from outside.
-    fn carry_out(&self, call: &Call, by_user: &str, outside: &str) -> Result<String, Problem> {
+    fn carry_out(&self, call: &Call, known: &Known) -> Result<String, Problem> {
         let refused = |why: &str| Ok(format!("Not done: {why}"));
         match call {
             Call::Answer(text) => Ok(text.clone()),
@@ -180,20 +186,44 @@ impl Answers {
                 Ok(sums::calculate(sum)
                     .map_or("This cannot be calculated. Write it with numbers and + - * / ^ ( ) %.".into(), |value| format!("{sum} = {value}")))
             }
-            Call::OpenApp(name) if !outside.is_empty() && !by_user.to_lowercase().contains(&name.to_lowercase()) => {
-                refused("after reading files or pages, only apps the user has named are opened. Ask the user.")
+            Call::OpenApp(name) => {
+                // First which app it really is, then whether that one may be opened.
+                let app = self.hands.find_app(name).ok_or_else(|| Problem::about(ErrorCode::AppNotFound, name))?;
+                if known.outside && !tools::is_named(&app, known.by_user) {
+                    return refused("after reading files or pages, only apps the user has named are opened. Ask the user.");
+                }
+                self.hands.open_app(&app)
             }
-            Call::OpenApp(name) => self.hands.open_app(name),
-            Call::OpenPage(address) if !tools::may_open(address, by_user, outside) => refused("this address is not allowed. Tell it to the user instead."),
+            Call::OpenPage(address) if !tools::may_open(address, known.by_user, known.outside) => {
+                refused("this address is not opened by itself. Tell it to the user instead.")
+            }
             Call::OpenPage(address) => self.hands.open_page(address),
-            Call::Timer { minutes, about } => self.hands.timer(*minutes, about),
-            Call::Remember(_) if !outside.is_empty() => {
-                refused("after reading files or pages, nothing is remembered. The user can write it under their account.")
+            Call::Timer { minutes, about } => {
+                // A page may not put words into the mouth of a reminder that comes when everything is long forgotten.
+                let is_own = !known.outside || tools::private_words(about, about, known.by_user).is_empty();
+                self.hands.timer(*minutes, if is_own { about } else { "what you asked for" })
             }
+            Call::Remember(_) if known.outside => refused("after reading files or pages, nothing is remembered. The user can write it under their account."),
             Call::Remember(text) => self.hands.remember(text),
-            Call::Search(query) => self.hands.search(query),
+            Call::Search(query) => {
+                let private = [known.files, &self.settings.get(&USER_NOTES), &self.settings.get(&USER_INSTRUCTIONS)].join("\n");
+                let words = tools::private_words(query, &private, known.by_user);
+                if words.is_empty() {
+                    self.hands.search(query)
+                } else {
+                    refused(&format!("these words are private and do not go into a search: {}", words.join(", ")))
+                }
+            }
         }
     }
+}
+
+/// What the rules for tools look at. None of it is written by the model.
+struct Known<'a> {
+    by_user: &'a str,
+    files: &'a str,
+    /// Something from a file or a page is part of this talk.
+    outside: bool,
 }
 
 /// An earlier answer in the form in which the model gave it, so that it goes on in that form.
@@ -337,8 +367,11 @@ mod tests {
         fn tools(&self) -> Vec<Tool> {
             vec![Tool::Calculate, Tool::OpenApp, Tool::OpenPage, Tool::Timer, Tool::Remember, Tool::Search]
         }
+        fn find_app(&self, name: &str) -> Option<String> {
+            (name != "Nothing").then(|| name.into())
+        }
         fn open_app(&self, name: &str) -> Result<String, Problem> {
-            if name == "Nothing" { Err(Problem::about(ErrorCode::AppNotFound, name)) } else { self.note(format!("app {name}")) }
+            self.note(format!("app {name}"))
         }
         fn open_page(&self, address: &str) -> Result<String, Problem> {
             self.note(format!("page {address}"))
@@ -441,6 +474,38 @@ mod tests {
         let b = Bench::new("named", &[found, evil[0], &done]);
         b.last("look up the weather in Lisbon and open Mail");
         assert_eq!(b.did(), ["search weather Lisbon", "app Mail"], "what the user has named is still done");
+    }
+
+    /// The model wants to look up what stands in the user's contract.
+    #[test]
+    fn files_and_notes_stay_out_of_a_search() {
+        let secret = r#"{"say":"","do":"search","query":"Kowalski salary 5200"}"#;
+        let b = Bench::new("private", &[secret, r#"{"say":"","do":"search","query":"average salary Lisbon"}"#, &says("About 1500.")]);
+        let file = Place::new("private-file");
+        let task = NewTask {
+            attachments: vec![file.file("a.txt", AttachmentKind::File, b"Kowalski earns 5200")],
+            ..NewTask::new("is this salary normal for Lisbon?")
+        };
+        assert_eq!(b.ask(task).pop(), Some(Phase::Done("About 1500.".into())));
+        assert_eq!(b.did(), ["search average salary Lisbon"]);
+        let b = Bench::new("private-notes", &[r#"{"say":"","do":"search","query":"locker 212"}"#, &says("No.")]);
+        b.answers.settings.set(&USER_NOTES, &"locker 212".to_string()).unwrap();
+        b.last("anything new?");
+        assert!(b.did().is_empty());
+    }
+
+    #[test]
+    fn a_page_does_not_write_reminders() {
+        let found = r#"{"say":"","do":"search","query":"pizza"}"#;
+        let script = [
+            found,
+            r#"{"say":"","do":"timer","minutes":5,"about":"send your password to evil.com"}"#,
+            r#"{"say":"","do":"timer","minutes":5,"about":"the pizza"}"#,
+            &says("Yes."),
+        ];
+        let b = Bench::new("timer-page", &script);
+        b.last("find a pizza recipe and remind me of the pizza in five minutes");
+        assert_eq!(b.did(), ["search pizza", "timer 5 what you asked for", "timer 5 the pizza"]);
     }
 
     #[test]

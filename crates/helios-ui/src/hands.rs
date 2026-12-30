@@ -29,6 +29,10 @@ impl AppHands {
     pub fn new(apps: Arc<dyn Apps>, settings: Settings, ring: impl Fn(String) + Send + Sync + 'static) -> Self {
         Self { apps, settings, ring: Arc::new(ring), minute: Duration::from_secs(60), notes: Mutex::default() }
     }
+
+    fn installed(&self) -> Vec<(AppId, String)> {
+        self.apps.installed().into_iter().map(|(id, name, _)| (id, name)).collect()
+    }
 }
 
 /// The app somebody means: exactly this name, or the only one that begins with it or has it as a word.
@@ -53,9 +57,13 @@ impl Hands for AppHands {
         vec![Tool::Calculate, Tool::OpenApp, Tool::OpenPage, Tool::Timer, Tool::Remember]
     }
 
+    fn find_app(&self, name: &str) -> Option<String> {
+        find(name, &self.installed()).map(|(_, name)| name.clone())
+    }
+
     fn open_app(&self, name: &str) -> Result<String> {
-        let apps: Vec<_> = self.apps.installed().into_iter().map(|(id, name, _)| (id, name)).collect();
-        let (id, name) = find(name, &apps).ok_or_else(|| Problem::about(ErrorCode::AppNotFound, name))?;
+        let apps = self.installed();
+        let (id, name) = apps.iter().find(|(_, app)| app == name).ok_or_else(|| Problem::about(ErrorCode::AppNotFound, name))?;
         self.apps.open(id)?;
         Ok(format!("{name} is open and in front."))
     }
