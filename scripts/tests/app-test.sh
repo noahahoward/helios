@@ -25,6 +25,7 @@ check "app and engine are hardened" "$(hardened "$app") $(hardened "$engine")" "
 check "the engine carries the same certificate and may do nothing special" "$(leaf "$engine") $(allows "$engine")" "$(leaf "$app") "
 check "the engine runs from inside the app" "$("$engine" --version 2>&1 | grep -c "$(sed -n 's/^LLAMA_TAG=b//p' Engines/pins.env)")" 1
 check "it says the version of Config/Version.xcconfig" "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" "$(sed -n 's/^MARKETING_VERSION = //p' Config/Version.xcconfig)"
+check "a release contains no probes" "$(strings -a "$app/Contents/MacOS/Helios" | grep -c "There is no probe called")" 0
 check "the licence texts are inside" "$(ls "$app/Contents/Resources/ThirdParty" | wc -l)" "$(ls Engines/out/licenses | wc -l)"
 echo "$passed passed, $failed failed"
 [ "$failed" -eq 0 ]
