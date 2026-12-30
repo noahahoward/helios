@@ -1,0 +1,104 @@
+import { Palette } from "std-widgets.slint";
+import { BarView, FileChip } from "bar.slint";
+import { StatusView, Line } from "status.slint";
+import { MainView, SettingsView, WelcomeView, AppRow, PermissionRow, KeyRow } from "pages.slint";
+import { Theme, Tone } from "theme.slint";
+export { Palette, Theme, Tone, Line, FileChip, AppRow, PermissionRow, KeyRow }
+
+export component BarWindow inherits Window {
+    title: "Helios";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    width: 640px;
+    in-out property <string> words <=> view.words;
+    in property <bool> adds <=> view.adds;
+    in property <[FileChip]> files <=> view.files;
+    callback submit <=> view.submit;
+    callback cancel <=> view.cancel;
+    callback earlier <=> view.earlier;
+    callback later <=> view.later;
+    callback choose-file <=> view.choose-file;
+    callback remove-file <=> view.remove-file;
+    public function take-focus() { view.take-focus(); }
+    view := BarView { }
+}
+
+export component StatusWindow inherits Window {
+    title: "Helios status";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    width: 460px;
+    in property <Line> now <=> view.now;
+    in property <bool> has-earlier <=> view.has-earlier;
+    in property <Line> earlier <=> view.earlier;
+    in property <bool> running <=> view.running;
+    in property <bool> paused <=> view.paused;
+    in property <bool> stopping <=> view.stopping;
+    in property <bool> long <=> view.long;
+    in property <string> button <=> view.button;
+    in property <[string]> recent <=> view.recent;
+    in-out property <bool> open <=> view.open;
+    callback pause <=> view.pause;
+    callback resume <=> view.resume;
+    callback stop <=> view.stop;
+    callback copy <=> view.copy;
+    callback act <=> view.act;
+    view := StatusView { }
+}
+
+export component MainWindow inherits Window {
+    title: "Helios";
+    preferred-width: 980px;
+    preferred-height: 680px;
+    min-width: 820px;
+    min-height: 560px;
+    in-out property <int> page <=> view.page;
+    in property <[string]> requests <=> view.requests;
+    in property <string> shortcut <=> view.shortcut;
+    in property <[PermissionRow]> rows <=> view.rows;
+    in property <[AppRow]> apps <=> view.apps;
+    in property <bool> has-app-list <=> view.has-app-list;
+    in property <string> note <=> view.note;
+    callback new-task <=> view.new-task;
+    callback settings <=> view.settings;
+    callback act <=> view.act;
+    callback help <=> view.help;
+    callback allow <=> view.allow;
+    callback add-app <=> view.add-app;
+    view := MainView { }
+}
+
+export component SettingsWindow inherits Window {
+    title: "Settings";
+    width: 540px;
+    preferred-height: 560px;
+    in property <bool> open-at-login <=> view.open-at-login;
+    in property <bool> menu-bar <=> view.menu-bar;
+    in property <string> menu-bar-name <=> view.menu-bar-name;
+    in property <int> cursor <=> view.cursor;
+    in property <[KeyRow]> keys <=> view.keys;
+    in property <string> problem <=> view.problem;
+    callback set-open-at-login <=> view.set-open-at-login;
+    callback set-menu-bar <=> view.set-menu-bar;
+    callback set-cursor <=> view.set-cursor;
+    callback record <=> view.record;
+    view := SettingsView { }
+}
+
+export component WelcomeWindow inherits Window {
+    title: "Welcome to Helios";
+    width: 620px;
+    height: 480px;
+    in-out property <int> page <=> view.page;
+    in property <bool> full-access <=> view.full-access;
+    in property <PermissionRow> control <=> view.control;
+    in property <PermissionRow> screen <=> view.screen;
+    in property <string> steps <=> view.steps;
+    callback choose <=> view.choose;
+    callback act <=> view.act;
+    callback help <=> view.help;
+    callback finish <=> view.finish;
+    view := WelcomeView { }
+}

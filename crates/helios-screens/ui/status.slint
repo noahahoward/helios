@@ -1,0 +1,65 @@
+import { Button, ScrollView } from "std-widgets.slint";
+import { Theme, Tone, Icon, IconButton, Label } from "theme.slint";
+
+export struct Line { words: string, tone: Tone, icon: image }
+
+component Sign inherits Icon {
+    in property <Tone> tone;
+    size: 21px;
+    colorize: tone == Tone.busy ? Theme.blue : tone == Tone.good ? Theme.green : tone == Tone.unsure ? Theme.amber : tone == Tone.bad ? Theme.red : tone == Tone.helper ? Theme.violet : Theme.quiet;
+}
+
+// The bar at the bottom of the screen that says what Helios is doing, with pause and stop.
+export component StatusView inherits Rectangle {
+    in property <Line> now;
+    in property <bool> has-earlier;
+    in property <Line> earlier;
+    in property <bool> running;
+    in property <bool> paused;
+    in property <bool> stopping;
+    in property <bool> long;
+    in property <string> button;
+    in property <[string]> recent;
+    in-out property <bool> open;
+    callback pause;
+    callback resume;
+    callback stop;
+    callback copy(string);
+    callback act;
+    border-radius: Theme.corner;
+    background: Theme.floating;
+    border-width: 1px;
+    border-color: Theme.line;
+    accessible-role: groupbox;
+    accessible-label: "Helios";
+    TouchArea { clicked => { root.open = !root.open; } }
+    VerticalLayout {
+        padding: 14px;
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 11px;
+        if root.has-earlier: HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout { alignment: center; Sign { source: root.earlier.icon; tone: root.earlier.tone; } }
+            Label { text: root.earlier.words; horizontal-stretch: 1; vertical-alignment: center; }
+            VerticalLayout { alignment: center; IconButton { name: "Copy"; icon: @image-url("icons/copy.svg"); clicked => { root.copy(root.earlier.words); } } }
+        }
+        if root.has-earlier: Rectangle { height: 1px; background: Theme.line; }
+        HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout { alignment: center; Sign { source: root.now.icon; tone: root.now.tone; } }
+            Label { text: root.long ? "Done" : root.now.words; font-weight: root.long ? 600 : 400; horizontal-stretch: 1; vertical-alignment: center; accessible-role: text; accessible-label: root.now.words; }
+            if root.long: VerticalLayout { alignment: center; IconButton { name: "Copy"; icon: @image-url("icons/copy.svg"); clicked => { root.copy(root.now.words); } } }
+            if root.running && root.paused: VerticalLayout { alignment: center; Button { text: "Continue"; primary: true; clicked => { root.resume(); } } }
+            if root.running && !root.paused: VerticalLayout { alignment: center; IconButton { name: "Pause"; icon: @image-url("icons/pause.svg"); enabled: !root.stopping; clicked => { root.pause(); } } }
+            if root.running: VerticalLayout { alignment: center; IconButton { name: "Stop"; icon: @image-url("icons/stop.svg"); enabled: !root.stopping; clicked => { root.stop(); } } }
+            if root.button != "": VerticalLayout { alignment: center; Button { text: root.button; clicked => { root.act(); } } }
+        }
+        if root.long: ScrollView {
+            height: 230px;
+            VerticalLayout { padding-right: 14px; Label { text: root.now.words; } }
+        }
+        if root.open && root.recent.length > 0: Rectangle { height: 1px; background: Theme.line; }
+        if root.open: VerticalLayout { spacing: 6px; for line in root.recent: Label { text: line; color: Theme.quiet; font-size: 13px; } }
+    }
+}

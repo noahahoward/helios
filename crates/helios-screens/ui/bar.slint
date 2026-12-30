@@ -1,0 +1,54 @@
+import { Button } from "std-widgets.slint";
+import { Theme, Icon, Label } from "theme.slint";
+
+export struct FileChip { name: string }
+
+// The field that opens with the shortcut, over whatever the user is doing.
+export component BarView inherits Rectangle {
+    in-out property <string> words <=> input.text;
+    in property <bool> adds;
+    in property <[FileChip]> files;
+    callback submit(bool);
+    callback cancel;
+    callback earlier;
+    callback later;
+    callback choose-file;
+    callback remove-file(int);
+    public function take-focus() { input.focus(); }
+    border-radius: Theme.corner;
+    background: Theme.floating;
+    border-width: 1px;
+    border-color: Theme.line;
+    VerticalLayout {
+        padding: 18px;
+        spacing: 12px;
+        input := TextInput {
+            font-size: 21px;
+            color: Theme.text;
+            single-line: false;
+            wrap: word-wrap;
+            accessible-role: text-input;
+            accessible-label: "What should Helios do?";
+            key-pressed(event) => {
+                if event.text == Key.Return && !event.modifiers.shift { root.submit(event.modifiers.alt); return accept; }
+                if event.text == Key.Escape { root.cancel(); return accept; }
+                if event.text == Key.UpArrow && (self.text == "" || event.modifiers.alt) { root.earlier(); return accept; }
+                if event.text == Key.DownArrow && event.modifiers.alt { root.later(); return accept; }
+                reject
+            }
+            if input.text == "": Text { x: 0; y: 0; text: "What should Helios do?"; color: Theme.quiet; font-size: 21px; accessible-role: none; }
+        }
+        if root.files.length > 0: HorizontalLayout {
+            alignment: start;
+            spacing: 6px;
+            for file[i] in root.files: Button { text: file.name + "  ×"; accessible-label: "Remove " + file.name; clicked => { root.remove-file(i); } }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Button { text: "Add file"; clicked => { root.choose-file(); } }
+            Rectangle { }
+            Icon { source: @image-url("icons/return.svg"); size: 15px; colorize: Theme.quiet; y: (parent.height - self.height) / 2; }
+            Label { text: root.adds ? "Add to this task  ·  with ⌥ do next" : "Send  ·  esc"; color: Theme.quiet; font-size: 13px; vertical-alignment: center; wrap: no-wrap; }
+        }
+    }
+}

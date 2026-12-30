@@ -20,13 +20,18 @@ const LAYERS: &[&[&str]] = &[
     &["helios-fast"],
     &["helios-agent"],
     &["helios-voice"],
+    &["helios-screens"],
     &["helios-ui"],
     &["helios", "helios-guard", "helios-download", "helios-search", "helios-connect", "helios-lab"],
 ];
+/// What Helios is built for. Crates that only other systems need never get into it.
+const SYSTEMS: &[&str] = &["aarch64-apple-darwin", "x86_64-pc-windows-msvc"];
 /// Stand-ins for tests, and this program.
 const TOOLS: &[&str] = &["helios-test", "xtask"];
 const MAY_USE_UNSAFE: &[&str] = &["helios-mac", "helios-windows"];
 const MAY_GO_ONLINE: &[&str] = &["helios-download", "helios-search", "helios-connect"];
+/// Holds only what a build step generated. That needs unsafe code, so nothing may be written there by hand.
+const GENERATED: &str = "helios-screens";
 /// Crates that open network connections.
 const NETWORK: &[&str] =
     &["attohttpc", "curl", "h2", "hyper", "isahc", "minreq", "native-tls", "openssl", "quinn", "reqwest", "rustls", "surf", "tokio", "tungstenite", "ureq"];
@@ -80,7 +85,12 @@ struct Package {
 }
 
 fn check(root: &Path) -> Vec<String> {
-    let output = Command::new(env!("CARGO")).args(["metadata", "--format-version", "1", "--locked"]).current_dir(root).output().expect("cargo runs");
+    let output = Command::new(env!("CARGO"))
+        .args(["metadata", "--format-version", "1", "--locked"])
+        .args(SYSTEMS.iter().flat_map(|system| ["--filter-platform", system]))
+        .current_dir(root)
+        .output()
+        .expect("cargo runs");
     if !output.status.success() {
         return vec![format!("cargo metadata: {}", String::from_utf8_lossy(&output.stderr))];
     }
@@ -185,7 +195,13 @@ fn licence_is_fine(licence: &str) -> bool {
 fn sources(name: &str, folder: &Path) -> Vec<String> {
     let mut problems = vec![];
     let main = ["src/lib.rs", "src/main.rs"].iter().find_map(|file| fs::read_to_string(folder.join(file)).ok()).unwrap_or_default();
-    if !MAY_USE_UNSAFE.contains(&name) && !main.contains("#![forbid(unsafe_code)]") {
+    if name == GENERATED {
+        let code: Vec<_> = main.lines().filter(|line| !line.starts_with("//")).collect();
+        let files = fs::read_dir(folder.join("src")).into_iter().flatten().count();
+        if code != ["#![allow(clippy::all)]", "slint::include_modules!();"] || files != 1 {
+            problems.push(format!("{name} holds code written by hand"));
+        }
+    } else if !MAY_USE_UNSAFE.contains(&name) && !main.contains("#![forbid(unsafe_code)]") {
         problems.push(format!("{name} does not forbid unsafe code"));
     }
     if name == "xtask" || MAY_GO_ONLINE.contains(&name) {
@@ -257,6 +273,27 @@ mod tests {
         ] {
             assert_eq!(licence_is_fine(licence), fine, "{licence}");
         }
+    }
+
+    /// The screens may hold unsafe code only as long as nobody writes any code there.
+    #[test]
+    fn generated_code_stays_generated() {
+        let folder = std::env::temp_dir().join(format!("helios-xtask-{}", std::process::id()));
+        let source = folder.join("src");
+        fs::create_dir_all(&source).unwrap();
+        let found = |text: &str| {
+            fs::write(source.join("lib.rs"), text).unwrap();
+            sources("helios-screens", &folder)
+        };
+        let good = "//! Words.\n#![allow(clippy::all)]\nslint::include_modules!();\n";
+        let clean = found(good);
+        let added = found(&format!("{good}pub fn more() {{}}\n"));
+        fs::write(source.join("more.rs"), "").unwrap();
+        let second_file = found(good);
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(clean, Vec::<String>::new());
+        assert!(added.len() == 1 && added[0].contains("written by hand"), "{added:?}");
+        assert!(second_file.len() == 1 && second_file[0].contains("written by hand"), "{second_file:?}");
     }
 
     #[test]

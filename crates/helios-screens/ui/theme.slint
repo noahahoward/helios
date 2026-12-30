@@ -1,0 +1,62 @@
+import { Palette } from "std-widgets.slint";
+
+// The few measures and colours the screens share.
+export global Theme {
+    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <brush> floor: dark ? #1e1e22 : #f6f6f8;
+    out property <brush> card: dark ? #2a2a30 : #ffffff;
+    out property <brush> floating: dark ? #242428f4 : #fcfcfef4;
+    out property <brush> line: dark ? #ffffff24 : #0000001a;
+    out property <brush> text: dark ? #f3f3f5 : #1b1b1f;
+    out property <brush> quiet: dark ? #a5a5ae : #64646d;
+    out property <color> amber: #f08c21;
+    out property <color> blue: dark ? #4aa3ff : #0a76e0;
+    out property <color> green: dark ? #3fcf6e : #1c8f43;
+    out property <color> red: dark ? #ff6b60 : #cf2f26;
+    out property <color> violet: dark ? #c08bff : #7f3fd0;
+    out property <length> corner: 18px;
+}
+
+export enum Tone { quiet, busy, good, unsure, bad, helper }
+
+export component Icon inherits Image {
+    in property <length> size: 20px;
+    width: size;
+    height: size;
+    colorize: Theme.text;
+    accessible-role: none;
+}
+
+export component Label inherits Text {
+    color: Theme.text;
+    font-size: 14px;
+    wrap: word-wrap;
+}
+
+// A round button with a drawing instead of words. The words go to screen readers.
+export component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> name;
+    in property <bool> enabled: true;
+    callback clicked;
+    width: 34px;
+    height: 28px;
+    border-radius: 8px;
+    background: touch.pressed ? Theme.line.darker(30%) : touch.has-hover || focus.has-focus ? Theme.line : transparent;
+    border-width: 1px;
+    border-color: focus.has-focus ? Theme.blue : Theme.line;
+    opacity: enabled ? 1 : 0.4;
+    accessible-role: button;
+    accessible-label: name;
+    accessible-enabled: enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return { root.clicked(); return accept; }
+            reject
+        }
+    }
+    touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+    Icon { source: root.icon; size: 15px; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
+}
