@@ -479,7 +479,8 @@ impl ScreenReader for MacReader {
             let thing = Reading.look(&here).filter(|thing| !thing.is_broken).ok_or_else(gone)?;
             if thing.is_window || thing.is_app {
                 // Only words lie there. Nobody knows what a press on them does.
-                return Ok(words.map(|words| Element { role: Role::SeenText, ..words }));
+                let is_whole = |words: &Element| words.label.chars().count() < tree::LONGEST_TEXT; // a longer one has been cut
+                return Ok(words.map(|words: Element| Element { role: Role::SeenText, is_sure: words.is_sure && is_whole(&words), ..words }));
             }
             let element = look(&here).filter(|element| element.frame.contains(point));
             match element.as_ref().map(|element| element.role) {

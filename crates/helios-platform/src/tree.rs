@@ -45,7 +45,7 @@ pub trait Source {
 const LONGEST_NAME: usize = 400;
 const LONGEST_LABEL: usize = 80;
 const LONGEST_VALUE: usize = 160;
-const LONGEST_TEXT: usize = 400;
+pub const LONGEST_TEXT: usize = 400;
 /// How many texts make up the name of a row, and how many things are looked at to find them.
 const ROW_TEXTS: usize = 6;
 const ROW_LOOKS: u32 = 30;
@@ -235,10 +235,7 @@ impl<S: Source> Walk<'_, S> {
 
     fn label(&mut self, thing: &Thing, inside: Option<&[S::Node]>) -> String {
         self.is_blurred = false;
-        let is_command = matches!(
-            thing.role,
-            Role::Button | Role::Link | Role::Tab | Role::MenuItem | Role::Checkbox | Role::Radio | Role::Popup | Role::Disclosure | Role::Other
-        );
+        let is_command = !thing.role.is_content();
         let is_too_long = |name: &str| name.chars().count() > LONGEST_NAME;
         let own = thing.names.iter().find(|name| !name.trim().is_empty());
         let mut label = own.map(|name| cut(name, LONGEST_NAME)).unwrap_or_default();
@@ -281,7 +278,7 @@ impl<S: Source> Walk<'_, S> {
             self.is_blurred |= thing.is_broken;
             let is_word = matches!(thing.role, Role::Text | Role::Heading | Role::Image | Role::Field | Role::Link | Role::Cell);
             let own =
-                thing.value.iter().filter(|_| thing.role != Role::Image).chain(&thing.names).map(|text| cut(text, LONGEST_NAME)).find(|text| !text.is_empty());
+                thing.value.iter().filter(|_| thing.role != Role::Image).chain(&thing.names).map(|text| cut(text, usize::MAX)).find(|text| !text.is_empty());
             match own.filter(|_| is_word) {
                 Some(text) if !texts.contains(&text) => texts.push(text),
                 Some(_) => {}
@@ -561,7 +558,14 @@ mod tests {
         let link = fake(Role::Link, &format!("{}delete", "long ".repeat(20)), vec![]);
         let found = walk(&link, LIMITS, &Pretend::default()).0;
         assert!(found[0].is_sure && found[0].label.ends_with(" delete") && !lines(&link).contains("delete") && lines(&link).chars().count() < 100);
-        assert!(!is_sure(&fake(Role::Checkbox, &"long ".repeat(100), vec![])));
+        for role in [Role::Checkbox, Role::Image, Role::Slider, Role::Button] {
+            assert!(!is_sure(&fake(role, &"long ".repeat(100), vec![])), "{role:?}");
+        }
+        for length in [399, 400, 401, 5000] {
+            let one = fake(Role::Button, "", vec![text(&"x".repeat(length))]);
+            assert_eq!(is_sure(&one), length <= 400, "one single word of {length} letters");
+            assert_eq!(is_sure(&fake(Role::Button, &"x".repeat(length), vec![])), length <= 400, "{length}");
+        }
         let many = |count: usize| fake(Role::Row, "", (0..count).map(|_| text("same")).collect());
         let few = Limits { children: 10, ..LIMITS };
         let is_sure_of = |count| walk(&many(count), few, &Pretend::default()).0[0].is_sure;

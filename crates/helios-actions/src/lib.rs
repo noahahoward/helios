@@ -40,3 +40,11 @@ pub enum Role {
     SeenText,
     Other,
 }
+
+impl Role {
+    /// Its words are the name of something, and pressing it does not do what they say. Everything else counts as a command, also
+    /// kinds that are added later.
+    pub fn is_content(self) -> bool {
+        matches!(self, Role::Row | Role::Cell | Role::Text | Role::Heading | Role::Field | Role::TextArea | Role::List | Role::Table | Role::Area)
+    }
+}

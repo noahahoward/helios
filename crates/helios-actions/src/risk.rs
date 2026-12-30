@@ -266,10 +266,8 @@ struct Pressed<'a> {
 
 /// Whether a press on it does what its name says. The name of a file or a message is only a name, unless it is nothing else.
 fn is_command(target: &Target) -> bool {
-    let is_content =
-        matches!(target.role, Role::Row | Role::Cell | Role::Text | Role::Heading | Role::Field | Role::TextArea | Role::List | Role::Table | Role::Area);
     let label = words(&target.label);
-    !is_content || [SEND, PAY, DELETE, INSTALL, ACCOUNT, SUBMIT].iter().any(|list| list.split('|').any(|phrase| label.trim() == phrase))
+    !target.role.is_content() || [SEND, PAY, DELETE, INSTALL, ACCOUNT, SUBMIT].iter().any(|list| list.split('|').any(|phrase| label.trim() == phrase))
 }
 fn takes_text(target: Option<&Target>) -> bool {
     target.is_some_and(|target| matches!(target.role, Role::Field | Role::TextArea | Role::SecureField))
