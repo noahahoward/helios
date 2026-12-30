@@ -157,8 +157,12 @@ impl Model {
     pub fn requests(&self) -> &[String] {
         &self.requests
     }
-    pub fn has_model(&self) -> bool {
+    pub fn has_runner(&self) -> bool {
         self.runner.is_some()
+    }
+    /// Whoever works on the tasks. It needs the signal of this model, so it comes afterwards.
+    pub fn set_runner(&mut self, runner: Option<Arc<dyn Runner>>) {
+        self.runner = runner;
     }
     pub fn is_running(&self) -> bool {
         self.running.is_some()

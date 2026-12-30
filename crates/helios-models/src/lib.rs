@@ -7,7 +7,7 @@ pub mod library;
 pub mod memory;
 
 pub use catalog::{Entry, ModelFile, Role};
-pub use download::{Fetch, Progress};
+pub use download::{CagedFetch, Fetch, Progress};
 pub use gguf::Header;
 pub use library::{Installed, Library};
-pub use memory::{Fit, Machine, Plan};
+pub use memory::{Fit, Plan};

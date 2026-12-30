@@ -4,6 +4,7 @@
 
 mod apps;
 mod cages;
+mod computer;
 mod desk;
 mod displays;
 mod ffi;
@@ -15,6 +16,7 @@ mod shortcuts;
 
 pub use apps::MacApps;
 pub use cages::MacCages;
+pub use computer::MacComputer;
 pub use desk::MacDesk;
 pub use displays::displays;
 pub use overlay::MacOverlay;

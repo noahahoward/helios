@@ -9,7 +9,7 @@ pub fn line(phase: &Phase) -> Line {
     let glow = match phase {
         Phase::Idle => Glow::Rest,
         Phase::Starting(_) => Glow::Rising,
-        Phase::Reading(_) | Phase::Checking | Phase::Thinking | Phase::Saying(_) => Glow::Working,
+        Phase::Reading(_) | Phase::Checking | Phase::Thinking | Phase::Saying(_) | Phase::Answering(_) => Glow::Working,
         Phase::Helper(_) => Glow::Helping,
         Phase::WaitingForUser => Glow::Asking,
         Phase::Paused => Glow::Paused,
@@ -22,7 +22,7 @@ pub fn line(phase: &Phase) -> Line {
 }
 
 pub fn needs_room(phase: &Phase) -> bool {
-    matches!(phase, Phase::Done(answer) if answer.chars().count() > SHORT_ANSWER)
+    matches!(phase, Phase::Done(answer) | Phase::Answering(answer) if answer.chars().count() > SHORT_ANSWER)
 }
 
 /// The button of a problem, but only if this version can do what it says.

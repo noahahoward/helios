@@ -10,6 +10,9 @@ use std::{
 
 /// Longest line of a head or an event. Pictures only go the other way.
 const LONGEST_LINE: u64 = 4_000_000;
+const MOST_HEAD_LINES: usize = 100;
+/// All events of one answer together. A normal answer has a hundredth of it.
+const MOST_EVENTS: u64 = 64_000_000;
 
 pub struct Reply {
     pub status: u16,
@@ -36,11 +39,21 @@ fn line(from: &mut BufReader<UnixStream>) -> Result<String> {
     if line.ends_with('\n') { Ok(line.trim_end().into()) } else { Err(Problem::new(ErrorCode::EngineCrashed).because("ended too early")) }
 }
 
-/// Sends a request and reads the head of the answer. `quiet` is how long the engine may say nothing.
-pub fn send(socket: &Path, key: &str, path: &str, body: Option<&str>, quiet: Duration) -> Result<(Reply, UnixStream)> {
-    let mut stream = UnixStream::connect(socket).map_err(lost)?;
+/// `quiet` is how long the engine may say nothing. Whoever wants to be able to break off keeps a copy of the stream.
+pub fn connect(socket: &Path, quiet: Duration) -> Result<UnixStream> {
+    // The folder belongs to the engine. If it put a link there, Helios would talk to some other program.
+    let is_socket = socket.symlink_metadata().is_ok_and(|facts| std::os::unix::fs::FileTypeExt::is_socket(&facts.file_type()));
+    if !is_socket {
+        return Err(Problem::new(ErrorCode::EngineCrashed).because("no socket"));
+    }
+    let stream = UnixStream::connect(socket).map_err(lost)?;
     stream.set_read_timeout(Some(quiet)).map_err(lost)?;
     stream.set_write_timeout(Some(quiet)).map_err(lost)?;
+    Ok(stream)
+}
+
+/// Sends a request and reads the head of the answer.
+pub fn send(mut stream: UnixStream, key: &str, path: &str, body: Option<&str>) -> Result<Reply> {
     let method = if body.is_some() { "POST" } else { "GET" };
     let body = body.unwrap_or_default();
     let head = format!(
@@ -48,15 +61,17 @@ pub fn send(socket: &Path, key: &str, path: &str, body: Option<&str>, quiet: Dur
         body.len()
     );
     stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(body.as_bytes())).map_err(lost)?;
-    let handle = stream.try_clone().map_err(lost)?;
     let mut from = BufReader::new(stream);
     let first = line(&mut from)?;
     let status = first.split(' ').nth(1).and_then(|word| word.parse().ok()).ok_or_else(|| Problem::new(ErrorCode::EngineRefused))?;
     let (mut length, mut in_pieces) = (u64::MAX, false);
-    loop {
+    for count in 0.. {
         let line = line(&mut from)?.to_ascii_lowercase();
         if line.is_empty() {
             break;
+        }
+        if count >= MOST_HEAD_LINES {
+            return Err(Problem::new(ErrorCode::EngineRefused).because("endless head"));
         }
         if let Some(value) = line.strip_prefix("content-length:") {
             length = value.trim().parse().unwrap_or(u64::MAX);
@@ -64,7 +79,7 @@ pub fn send(socket: &Path, key: &str, path: &str, body: Option<&str>, quiet: Dur
         in_pieces |= line.starts_with("transfer-encoding:") && line.contains("chunked");
     }
     let body = if in_pieces { Body::Pieces { from, left: 0, over: false } } else { Body::Whole(from.take(length)) };
-    Ok((Reply { status, body }, handle))
+    Ok(Reply { status, body })
 }
 
 impl Read for Reply {
@@ -105,11 +120,13 @@ impl Reply {
     /// Hands over what follows each `data:` as soon as it is complete. Stops when `tell` says so.
     pub fn events(self, mut tell: impl FnMut(&str) -> Result<bool>) -> Result<()> {
         let mut lines = BufReader::new(self);
+        let mut room = MOST_EVENTS;
         loop {
             let mut line = String::new();
             if lines.by_ref().take(LONGEST_LINE).read_line(&mut line).map_err(lost)? == 0 {
                 return Err(Problem::new(ErrorCode::EngineCrashed).because("ended too early"));
             }
+            room = room.checked_sub(line.len() as u64).ok_or_else(|| Problem::new(ErrorCode::EngineRefused).because("endless answer"))?;
             let Some(data) = line.strip_prefix("data:").map(str::trim) else { continue };
             if data == "[DONE]" || !tell(data)? {
                 return Ok(());
@@ -171,7 +188,7 @@ pub(crate) mod tests {
         [head].into_iter().chain(parts).chain([b"0\r\n\r\n".to_vec()]).collect()
     }
     fn ask(server: &Server) -> Result<Reply> {
-        send(&server.socket, "secret", "/x", Some("{}"), Duration::from_secs(2)).map(|(reply, _)| reply)
+        send(connect(&server.socket, Duration::from_secs(2))?, "secret", "/x", Some("{}"))
     }
 
     #[test]
@@ -210,6 +227,20 @@ pub(crate) mod tests {
         assert_eq!(ask(&server(vec![])).map(|_| ()).map_err(code), Err(ErrorCode::EngineCrashed));
         let half = ask(&server(chunked(&["data: a\n\n"])[..2].to_vec())).unwrap();
         assert_eq!(half.events(|_| Ok(true)).map_err(code), Err(ErrorCode::EngineCrashed));
-        assert!(send(Path::new("/tmp/no-such.sock"), "", "/", None, Duration::from_secs(1)).is_err());
+        assert!(connect(Path::new("/tmp/no-such.sock"), Duration::from_secs(1)).is_err());
+        let endless = [b"HTTP/1.1 200 OK\r\n".to_vec()].into_iter().chain((0..200).map(|_| b"x: y\r\n".to_vec())).collect();
+        assert_eq!(ask(&server(endless)).map(|_| ()).map_err(code), Err(ErrorCode::EngineRefused));
+    }
+
+    /// An engine that was taken over puts a link in place of its socket.
+    #[test]
+    fn talks_only_to_a_socket_and_not_to_a_link() {
+        let other = server(vec![]);
+        let link = other.socket.with_extension("link");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&other.socket, &link).unwrap();
+        assert!(connect(&link, Duration::from_secs(1)).is_err());
+        std::fs::remove_file(&link).unwrap();
+        let _ = ask(&other);
     }
 }

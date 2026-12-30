@@ -282,3 +282,17 @@ impl<T: Overlay + ?Sized> Overlay for Box<T> {
         (**self).edges(display);
     }
 }
+/// Bytes, as the system counts them right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Memory {
+    pub physical: u64,
+    /// What programs really hold. Files the system only keeps at hand do not count.
+    pub used: u64,
+    /// How much of it the graphics part may use.
+    pub graphics: u64,
+}
+pub trait Computer: Send + Sync {
+    fn memory(&self) -> Memory;
+    /// Bytes free on the disk this folder is or will be on.
+    fn free_disk(&self, folder: &Path) -> u64;
+}

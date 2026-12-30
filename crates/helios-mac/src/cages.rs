@@ -84,6 +84,7 @@ fn engine_rules(program: &Path, readable: &[PathBuf], own: &Path) -> String {
 (deny file-write-unlink (literal {own}) (literal {cache}))
 (deny file-write-create (literal {own}))
 (allow file-write-data (literal "/dev/null"))
+(deny file-write-create (vnode-type SYMLINK))
 (deny file-link)
 (deny file-clone)
 (deny file-read-data {private})

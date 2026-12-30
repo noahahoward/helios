@@ -59,6 +59,8 @@ pub enum Phase {
     Reading(String),
     Thinking,
     Saying(String),
+    /// The answer so far, while it is being written.
+    Answering(String),
     Checking,
     WaitingForUser,
     Paused,
@@ -77,7 +79,7 @@ impl Phase {
             Self::Starting(model) => format!("Starting {model}…"),
             Self::Reading(app) => format!("Reading {app}"),
             Self::Thinking => "Thinking…".into(),
-            Self::Saying(words) => words.clone(),
+            Self::Saying(words) | Self::Answering(words) => words.clone(),
             Self::Checking => "Checking the result".into(),
             Self::WaitingForUser => "Waiting for you".into(),
             Self::Paused => "Paused. You are in control.".into(),

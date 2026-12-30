@@ -2,14 +2,24 @@
 //! is right. Going online is the job of another program; here only bytes arrive.
 use crate::{Entry, Library, ModelFile};
 use helios_core::{ErrorCode, Problem, Result};
+use helios_platform::{Cage, Cages, Child};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, OpenOptions},
     io::{Read, Write},
-    sync::atomic::{AtomicBool, Ordering},
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
+
+/// The checksum as Hugging Face writes it.
+pub fn sum(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+}
 
 /// Always stays free on the disk.
 const SPARE: u64 = 10_000_000_000;
@@ -18,6 +28,44 @@ const TRIES: u32 = 6;
 /// Opens an address, beginning at this byte. Whoever drops the reader ends the connection.
 pub trait Fetch: Send + Sync {
     fn open(&self, address: &str, from: u64) -> Result<Box<dyn Read + Send>>;
+}
+
+/// Through `helios-download`, which may go online and nothing else.
+pub struct CagedFetch {
+    pub cages: Arc<dyn Cages>,
+    pub program: PathBuf,
+}
+
+struct Arriving {
+    from: Box<dyn Read + Send>,
+    /// Ends the program when nobody reads any more.
+    _child: Box<dyn Child>,
+}
+
+impl Read for Arriving {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        self.from.read(buffer)
+    }
+}
+
+impl Fetch for CagedFetch {
+    fn open(&self, address: &str, from: u64) -> Result<Box<dyn Read + Send>> {
+        let mut child = self.cages.start(Cage::Download, &self.program, &[address.into(), from.to_string()], &[], Path::new("/"))?;
+        let mut arriving = child.output().ok_or(Problem::new(ErrorCode::EngineMissing))?;
+        // The first line is one word. Byte by byte, because what follows it belongs to the file.
+        let (mut word, mut byte) = (String::new(), [0]);
+        while word.len() < 20 && arriving.read(&mut byte).is_ok_and(|read| read == 1) && byte != *b"\n" {
+            word.push(byte[0].into());
+        }
+        match word.as_str() {
+            "ok" => Ok(Box::new(Arriving { from: arriving, _child: child })),
+            "login" => Err(Problem::new(ErrorCode::ModelNeedsLogin)),
+            "missing" => Err(Problem::new(ErrorCode::RepoNotFound)),
+            "blocked" => Err(Problem::new(ErrorCode::DownloadBlockedHost)),
+            "offline" => Err(Problem::new(ErrorCode::NoInternet)),
+            _ => Err(Problem::new(ErrorCode::DownloadFailed)),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -107,7 +155,7 @@ impl Job<'_> {
         (self.tell)(Progress { done: before + length.min(file.bytes), total });
         if length < file.bytes {
             let mut from = self.fetch.open(&file.address(), length)?;
-            let mut told = Instant::now();
+            let mut told: Option<Instant> = None;
             while length < file.bytes {
                 self.check()?;
                 let room = buffer.len().min((file.bytes - length) as usize);
@@ -118,8 +166,8 @@ impl Job<'_> {
                 part.write_all(&buffer[..read]).map_err(failed)?;
                 hash.update(&buffer[..read]);
                 length += read as u64;
-                if told.elapsed() > Duration::from_millis(200) || length == file.bytes {
-                    told = Instant::now();
+                if told.is_none_or(|time| time.elapsed() > Duration::from_millis(200)) || length == file.bytes {
+                    told = Some(Instant::now());
                     (self.tell)(Progress { done: before + length, total });
                 }
             }

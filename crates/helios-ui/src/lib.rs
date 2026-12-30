@@ -7,6 +7,8 @@ pub mod corners;
 pub mod guide;
 pub mod keys;
 pub mod model;
+#[cfg(unix)]
+pub mod shelf;
 pub mod words;
 
 pub use access::{Access, KnownApp};
@@ -16,3 +18,5 @@ pub use corners::{Corner, Corners};
 pub use guide::{Freeze, Glide, Guide};
 pub use keys::ShortcutKeys;
 pub use model::{Activity, Model};
+#[cfg(unix)]
+pub use shelf::Shelf;

@@ -133,3 +133,52 @@ unsafe extern "C" {
     pub fn confstr(name: i32, buffer: *mut std::ffi::c_char, length: usize) -> usize;
     pub fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut c_void) -> i32;
 }
+
+pub const HOST_VM_INFO64: i32 = 4;
+
+/// `vm_statistics64` up to its first revision, 38 words long. macOS fills as much as the caller has room for.
+#[repr(C)]
+#[derive(Default)]
+pub struct VmStatistics {
+    pub free: u32,
+    pub active: u32,
+    pub inactive: u32,
+    pub wire: u32,
+    pub counters: [u64; 9],
+    pub purgeable: u32,
+    pub speculative: u32,
+    pub swapping: [u64; 4],
+    pub compressor: u32,
+    pub throttled: u32,
+    pub external: u32,
+    pub internal: u32,
+    pub uncompressed: u64,
+}
+
+/// `struct statfs`, 2168 bytes. Only its beginning is of interest.
+#[repr(C)]
+pub struct StatFs {
+    pub block: u32,
+    pub transfer: i32,
+    pub blocks: u64,
+    pub free: u64,
+    pub available: u64,
+    pub rest: [u64; 267],
+}
+impl Default for StatFs {
+    fn default() -> Self {
+        Self { block: 0, transfer: 0, blocks: 0, free: 0, available: 0, rest: [0; 267] }
+    }
+}
+
+unsafe extern "C" {
+    pub fn sysctlbyname(name: *const std::ffi::c_char, value: *mut c_void, size: *mut usize, new: *mut c_void, new_size: usize) -> i32;
+    pub fn mach_host_self() -> u32;
+    pub fn host_statistics64(host: u32, flavor: i32, info: *mut c_void, count: *mut u32) -> i32;
+    pub fn statfs(path: *const std::ffi::c_char, facts: *mut StatFs) -> i32;
+}
+
+#[link(name = "Metal", kind = "framework")]
+unsafe extern "C" {
+    pub fn MTLCreateSystemDefaultDevice() -> Ref;
+}

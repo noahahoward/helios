@@ -20,6 +20,8 @@ use std::{
 const LOAD_LIMIT: Duration = Duration::from_secs(180);
 /// How long the engine may be silent. Reading a long request takes a while on small computers.
 const SILENCE: Duration = Duration::from_secs(300);
+/// Bytes. No token of any model is longer, so more than this times the limit is no honest answer.
+const LONGEST_TOKEN: usize = 512;
 const LOOK: Duration = Duration::from_millis(30);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,7 +29,6 @@ pub struct Model {
     pub name: String,
     pub weights: PathBuf,
     pub vision: Option<PathBuf>,
-    pub context: u64,
     pub repairs: Vec<String>,
 }
 
@@ -55,8 +56,8 @@ struct Shared {
     cages: Arc<dyn Cages>,
     engine: PathBuf,
     folder: PathBuf,
-    /// Asked just before loading: whether the model fits into memory right now.
-    fits: Box<dyn Fn(&Model) -> Result<()> + Send + Sync>,
+    /// Asked just before loading: whether the model fits into memory right now, and how much of a conversation it can keep.
+    fits: Box<dyn Fn(&Model) -> Result<u64> + Send + Sync>,
     inner: Mutex<Inner>,
     changed: Condvar,
 }
@@ -72,7 +73,7 @@ fn secret() -> String {
 
 impl Keeper {
     /// `folder` is for the socket, the key and the log; `engine` is the program.
-    pub fn new(cages: Arc<dyn Cages>, engine: PathBuf, folder: PathBuf, fits: impl Fn(&Model) -> Result<()> + Send + Sync + 'static) -> Self {
+    pub fn new(cages: Arc<dyn Cages>, engine: PathBuf, folder: PathBuf, fits: impl Fn(&Model) -> Result<u64> + Send + Sync + 'static) -> Self {
         let inner = Inner { model: None, state: State::Off, run: 0, child: None, users: 0, until: Instant::now() };
         Self(Arc::new(Shared { cages, engine, folder, fits: Box::new(fits), inner: Mutex::new(inner), changed: Condvar::new() }))
     }
@@ -172,21 +173,15 @@ impl Keeper {
     }
 
     fn load(&self, model: &Model, run: u64) -> Result<()> {
-        (self.0.fits)(model)?;
+        let context = (self.0.fits)(model)?;
         let broken = |problem: std::io::Error| Problem::new(ErrorCode::EngineMissing).because(problem.kind());
         let (socket, key_file) = (self.socket(), self.key_file());
         helios_core::paths::private_folder(&self.0.folder).map_err(broken)?;
         let _ = fs::remove_file(&key_file);
         let key = secret();
         private_file(&key_file).and_then(|mut file| file.write_all(key.as_bytes())).map_err(broken)?;
-        let launch = Launch {
-            weights: &model.weights,
-            vision: model.vision.as_deref(),
-            socket: &socket,
-            key: &key_file,
-            context: model.context,
-            repairs: model.repairs.clone(),
-        };
+        let launch =
+            Launch { weights: &model.weights, vision: model.vision.as_deref(), socket: &socket, key: &key_file, context, repairs: model.repairs.clone() };
         let readable: Vec<_> = [Some(&model.weights), model.vision.as_ref(), Some(&key_file)].into_iter().flatten().cloned().collect();
         let child = self.0.cages.start(Cage::Engine, &self.0.engine, &arguments(&launch), &readable, &self.own())?;
         {
@@ -198,7 +193,8 @@ impl Keeper {
         }
         let end = Instant::now() + LOAD_LIMIT;
         while Instant::now() < end {
-            let healthy = http::send(&socket, &key, "/health", None, Duration::from_secs(2)).is_ok_and(|(reply, _)| reply.status == 200);
+            let looked = http::connect(&socket, Duration::from_secs(2)).and_then(|stream| http::send(stream, &key, "/health", None));
+            let healthy = looked.is_ok_and(|reply| reply.status == 200);
             let mut inner = self.inner();
             if inner.run != run {
                 return Err(Problem::new(ErrorCode::Stopped));
@@ -262,15 +258,22 @@ impl Keeper {
 
     fn talk(&self, messages: &[Message], limit: u32, (signal, token): (&StopSignal, StopToken), tell: &mut dyn FnMut(&str)) -> Result<Answer> {
         let key = fs::read_to_string(self.key_file()).map_err(|problem| Problem::new(ErrorCode::EngineMissing).because(problem.kind()))?;
-        let (reply, connection) = http::send(&self.socket(), &key, "/v1/chat/completions", Some(&chat::body(messages, limit)), SILENCE)?;
-        let _ends_with_a_stop = signal.on_trip(move |_| _ = connection.shutdown(Shutdown::Both));
+        let stream = http::connect(&self.socket(), SILENCE)?;
+        // Before anything is sent: the engine reads for a while before it says its first word, and a stop must not wait for that.
+        let handle = stream.try_clone().map_err(|problem| Problem::new(ErrorCode::EngineCrashed).because(problem.kind()))?;
+        let _ends_with_a_stop = signal.on_trip(move |_| _ = handle.shutdown(Shutdown::Both));
         signal.check(token)?;
+        let reply = http::send(stream, &key, "/v1/chat/completions", Some(&chat::body(messages, limit)))?;
         if reply.status != 200 {
             return Err(Problem::new(ErrorCode::EngineRefused).because(reply.status));
         }
         let mut answer = Answer::default();
         reply.events(|event| {
-            if chat::take(event, &mut answer)? {
+            let grew = chat::take(event, &mut answer)?;
+            if answer.text.len() > limit as usize * LONGEST_TOKEN {
+                return Err(Problem::new(ErrorCode::EngineRefused).because("longer than allowed"));
+            }
+            if grew {
                 tell(&answer.text);
             }
             Ok(true)
@@ -304,6 +307,8 @@ mod tests {
         dies: bool,
         /// Connections that were closed in the middle of an answer.
         broken_off: Arc<AtomicU32>,
+        /// Reads for this long before the first word.
+        thinks: Duration,
         asked: Arc<Mutex<Vec<String>>>,
     }
     struct Program(Arc<AtomicBool>);
@@ -343,7 +348,7 @@ mod tests {
             let listener = UnixListener::bind(socket).unwrap();
             listener.set_nonblocking(true).unwrap();
             let (alive, broken_off, asked) = (self.alive.clone(), self.broken_off.clone(), self.asked.clone());
-            let mut slow = self.slow;
+            let (mut slow, thinks) = (self.slow, self.thinks);
             thread::spawn(move || {
                 while alive.load(SeqCst) {
                     let Ok((mut stream, _)) = listener.accept() else {
@@ -369,6 +374,7 @@ mod tests {
                     let mut body = vec![0; length];
                     from.read_exact(&mut body).unwrap();
                     asked.lock().unwrap().push(String::from_utf8(body).unwrap());
+                    thread::sleep(thinks);
                     let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n");
                     for word in ["It ", "is ", "441", "."] {
                         let event = format!("data: {{\"choices\":[{{\"delta\":{{\"content\":\"{word}\"}}}}]}}\n\n");
@@ -393,9 +399,9 @@ mod tests {
     }
     impl Bench {
         fn new(pretend: Pretend) -> Self {
-            Self::fitting(pretend, |_| Ok(()))
+            Self::fitting(pretend, |_| Ok(16_384))
         }
-        fn fitting(pretend: Pretend, fits: impl Fn(&Model) -> Result<()> + Send + Sync + 'static) -> Self {
+        fn fitting(pretend: Pretend, fits: impl Fn(&Model) -> Result<u64> + Send + Sync + 'static) -> Self {
             static COUNT: AtomicU32 = AtomicU32::new(0);
             let folder = std::env::temp_dir().join(format!("hk-{}-{}", std::process::id(), COUNT.fetch_add(1, SeqCst)));
             let cages = Arc::new(pretend);
@@ -422,7 +428,7 @@ mod tests {
         }
     }
     fn model(name: &str) -> Model {
-        Model { name: name.into(), weights: "/w".into(), vision: None, context: 16_384, repairs: vec![] }
+        Model { name: name.into(), weights: "/w".into(), vision: None, repairs: vec![] }
     }
 
     #[test]
@@ -466,6 +472,22 @@ mod tests {
         assert!(stopped.unwrap().elapsed() < Duration::from_millis(100));
         b.ask(&mut |_| ()).unwrap();
         assert!(b.cages.broken_off.load(SeqCst) == 1 && b.cages.starts.load(SeqCst) == 1, "the engine heard it and goes on living");
+    }
+
+    /// With a long request the engine reads for seconds before the first word comes.
+    #[test]
+    fn a_stop_works_before_the_first_word() {
+        let b = Bench::new(Pretend { thinks: Duration::from_secs(2), ..Pretend::default() });
+        b.keeper.open();
+        b.until(State::Ready);
+        let signal = b.signal.clone();
+        let stopped = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            signal.trip(StopReason::Hotkey);
+            Instant::now()
+        });
+        assert_eq!(b.ask(&mut |_| ()).unwrap_err().code, ErrorCode::Stopped);
+        assert!(stopped.join().unwrap().elapsed() < Duration::from_millis(100));
     }
 
     #[test]

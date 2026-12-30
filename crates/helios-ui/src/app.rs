@@ -513,7 +513,7 @@ impl App {
             tray.set_doing(phase.text().into());
         }
         if let Some(main) = &self.windows.borrow().main {
-            main.set_has_model(model.has_model());
+            main.set_has_model(model.has_runner());
             main.set_requests(list(model.requests().iter().map(|request| request.as_str().into())));
         }
         self.status.set_now(words::line(phase));
