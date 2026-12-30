@@ -5,20 +5,6 @@ import Synchronization
 import Testing
 @testable import HeliosSystem
 
-/// Stands in for macOS' list of shortcuts.
-@MainActor private final class FakeRegistrar: HotkeyRegistering {
-    var active: [UInt32: Hotkey] = [:]
-    var taken: Set<Hotkey> = []
-    func register(_ key: Hotkey, id: UInt32) -> Bool {
-        guard !taken.contains(key), !active.values.contains(key) else { return false }
-        active[id] = key
-        return true
-    }
-    func unregister(id: UInt32) { active[id] = nil }
-    func press(_ key: Hotkey) { for (id, other) in active where other == key { HotkeyTable.fire(id: id, down: true) } }
-    func release(_ key: Hotkey) { for (id, other) in active where other == key { HotkeyTable.fire(id: id, down: false) } }
-}
-
 @MainActor struct HotkeyLabelTests {
     @Test func labels() {
         #expect(Hotkey(keyCode: 49, carbonModifiers: UInt32(controlKey | optionKey)).label == "⌃⌥Space")
@@ -103,6 +89,16 @@ import Testing
         #expect(throws: HeliosError.self) { try center.set(other, for: .stop, down: {}, up: {}) }
         try center.armStopKey()
         #expect(Array(registrar.active.values) == [escape])
+    }
+
+    /// macOS only reports a number. Two centres must not use the same one.
+    @Test func twoCentresDoNotMixUpTheirKeys() throws {
+        let registrar = FakeRegistrar(), first = HotkeyCenter(registrar: registrar), second = HotkeyCenter(registrar: registrar), seen = Mutex<[String]>([])
+        try first.set(summon, for: .summon, down: { seen.withLock { $0.append("first") } }, up: {})
+        try second.set(other, for: .summon, down: { seen.withLock { $0.append("second") } }, up: {})
+        registrar.press(summon)
+        registrar.press(other)
+        #expect(seen.withLock { $0 } == ["first", "second"])
     }
 
     /// macOS gives a key only once, also to the app that already has it.

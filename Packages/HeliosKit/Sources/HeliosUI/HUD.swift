@@ -10,17 +10,27 @@ struct HUDView: View {
     var pause: () -> Void = {}
     var resume: () -> Void = {}
     var stop: () -> Void = {}
+    var quit: () -> Void = {}
 
     private var phase: Activity.Phase { activity.phase }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if let earlier = activity.earlier {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Image(systemName: Theme.symbol(for: earlier)).foregroundStyle(Theme.color(for: earlier)).frame(width: 24).accessibilityHidden(true)
+                    Text(earlier.text).lineLimit(isOpen ? 12 : 3).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    Spacer(minLength: 8)
+                    Button("Copy", systemImage: "doc.on.doc") { copy(earlier) }.labelStyle(.iconOnly).help("Copy")
+                }
+                Divider()
+            }
             HStack(spacing: 12) {
                 Image(systemName: Theme.symbol(for: phase)).font(.title3).foregroundStyle(Theme.color(for: phase)).frame(width: 24).accessibilityHidden(true)
                 if phase.needsRoom {
                     Text("Done").font(.headline)
                     Spacer()
-                    Button("Copy", systemImage: "doc.on.doc") { copy() }.labelStyle(.titleAndIcon)
+                    Button("Copy", systemImage: "doc.on.doc") { copy(phase) }.labelStyle(.titleAndIcon)
                 } else {
                     Text(phase.text).lineLimit(3).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     Spacer(minLength: 8)
@@ -34,6 +44,7 @@ struct HUDView: View {
                     }
                     Button("Stop", systemImage: "stop.fill", action: stop).labelStyle(.iconOnly).help("Stop").disabled(phase == .stopping)
                 }
+                if case .failed(let error) = phase, let button = ErrorCopy.button(error), button.action == .quit { Button(button.title, action: quit) }
             }
             if phase.needsRoom { ScrollView { Text(phase.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(maxHeight: 260) }
             if isOpen, phase.isRunning { details }
@@ -60,7 +71,7 @@ struct HUDView: View {
         }
     }
 
-    private func copy() {
+    private func copy(_ phase: Activity.Phase) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(phase.text, forType: .string)
     }
@@ -115,7 +126,7 @@ private struct HUDHost: View {
     @State private var isOpen = false
 
     var body: some View {
-        HUDView(activity: model.activity, isOpen: $isOpen, pause: model.pause, resume: model.resume, stop: model.stop)
+        HUDView(activity: model.activity, isOpen: $isOpen, pause: model.pause, resume: model.resume, stop: model.stop, quit: { NSApp.terminate(nil) })
             .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in changed() }
     }
 }

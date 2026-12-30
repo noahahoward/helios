@@ -1,7 +1,7 @@
 /// What the button of a message does.
 public enum ErrorAction: String, CaseIterable, Sendable {
     case continueTask, allowApp, allowScreen, openSettings, openModels, getVisionFile, downloadFile, locateFile, checkFiles
-    case addLocalModel, tryAgain, resumeDownload, showLog, takeover, setUpVoice, chooseDevice, moveApp
+    case addLocalModel, tryAgain, resumeDownload, showLog, takeover, setUpVoice, chooseDevice, moveApp, quit
 }
 
 public struct ErrorButton: Equatable, Sendable {
@@ -17,7 +17,8 @@ public enum ErrorCopy {
         func the(_ otherwise: String) -> String { error.subject ?? otherwise }
         return switch error.code {
         case .stopped: "Stopped."
-        case .shortcutTaken: "Another app already uses \(the("this shortcut"))."
+        case .stopIncomplete: "Helios could not stop everything. Quit it and open it again."
+        case .shortcutTaken: "Another app already uses \(the("this shortcut")). Choose another one in Settings."
         case .sessionLocked: "Paused while the screen was locked."
         case .controlNotAllowed: "Helios is not allowed to use \(the("this app")) yet."
         case .inputBlocked: "macOS blocked a click or key press in \(the("this app"))."
@@ -95,6 +96,7 @@ public enum ErrorCopy {
         case .voiceFilesMissing, .languageNotSupported: ErrorButton(title: "Set up voice", action: .setUpVoice)
         case .noMicrophone, .noCamera, .audioFailed: ErrorButton(title: "Choose device", action: .chooseDevice)
         case .translocated: ErrorButton(title: "Move it", action: .moveApp)
+        case .stopIncomplete: ErrorButton(title: "Quit Helios", action: .quit)
         case .stopped, .shortcutTaken, .repoNotFound, .noGGUF, .notEnoughDisk, .downloadBlockedHost, .engineMissing, .memoryPressure, .targetChanged, .targetGone,
              .blockedByRule, .userDeclined, .appNotFound, .fileNotFound, .pathNotAllowed, .voiceEngineClosed, .databaseFailed, .databaseNewer: nil
         }

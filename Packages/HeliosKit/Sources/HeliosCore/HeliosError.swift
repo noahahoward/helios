@@ -1,6 +1,6 @@
 /// Everything that can go wrong in a way the user should hear about. The texts are in ErrorCopy.swift.
 public enum ErrorCode: String, Codable, CaseIterable, Sendable {
-    case stopped, shortcutTaken, sessionLocked
+    case stopped, stopIncomplete, shortcutTaken, sessionLocked
     case controlNotAllowed, inputBlocked, screenNotAllowed, microphoneNotAllowed, cameraNotAllowed
     case noModel, notEnoughMemory, unsupportedModel, wrongVisionFile, visionFileOnly, missingModelFile, modelMoved, modelChanged, modelNeedsLogin
     case repoNotFound, noGGUF, notEnoughDisk, noInternet, downloadFailed, downloadCorrupt, downloadBlockedHost

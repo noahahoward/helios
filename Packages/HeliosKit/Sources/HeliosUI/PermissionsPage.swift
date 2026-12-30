@@ -6,25 +6,23 @@ import SwiftUI
 /// What macOS allows Helios to do, with a button for each and help when it does not work.
 struct PermissionsPage: View {
     let permissions: PermissionManager
-    /// Apps the user has worked with, for allowing them one by one.
-    var apps: [AppRef] = []
     @State private var choosesApp = false
     @State private var askedFor: String?
 
     var body: some View {
         Form {
             Section {
-                ForEach(PermissionText.used, id: \.self) { kind in PermissionRow(kind: kind, permissions: permissions, apps: allowed.map(\.name)) }
+                ForEach(PermissionText.used, id: \.self) { kind in PermissionRow(kind: kind, permissions: permissions) }
             } footer: {
                 Text("macOS shows a small indicator while Helios uses another app. That is normal.")
             }
             Section("Apps Helios may use") {
-                ForEach(apps, id: \.bundleID) { app in
+                ForEach(permissions.apps) { app in
                     LabeledContent {
-                        if permissions.canControl(app.bundleID) {
+                        if app.isAllowed {
                             Label("Allowed", systemImage: "checkmark").foregroundStyle(.green)
                         } else {
-                            Button(askedFor == app.bundleID ? "Waiting for macOS…" : "Allow…") { allow(app.bundleID) }.disabled(askedFor != nil)
+                            Button(askedFor == app.id ? "Waiting for macOS…" : "Allow…") { allow(app.id) }.disabled(askedFor != nil)
                         }
                     } label: { Text(app.name) }
                 }
@@ -33,16 +31,14 @@ struct PermissionsPage: View {
         }
         .formStyle(.grouped)
         .navigationTitle("Permissions")
-        .task { await permissions.refresh() }
-        // The user comes back from System Settings.
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in Task { await permissions.refresh() } }
+        .keepsFresh(permissions)
         .fileImporter(isPresented: $choosesApp, allowedContentTypes: [.application]) { result in
-            if case .success(let url) = result, let id = Bundle(url: url)?.bundleIdentifier { allow(id) }
+            guard case .success(let url) = result, let id = Bundle(url: url)?.bundleIdentifier else { return }
+            permissions.remember(id, name: url.deletingPathExtension().lastPathComponent)
+            allow(id)
         }
         .fileDialogDefaultDirectory(URL(filePath: "/Applications"))
     }
-
-    private var allowed: [AppRef] { apps.filter { permissions.canControl($0.bundleID) } }
 
     private func allow(_ bundleID: String) {
         askedFor = bundleID
@@ -53,10 +49,17 @@ struct PermissionsPage: View {
     }
 }
 
+extension View {
+    /// Looks when it appears, and again when the user comes back from System Settings.
+    func keepsFresh(_ permissions: PermissionManager) -> some View {
+        task { await permissions.refresh() }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in Task { await permissions.refresh() } }
+    }
+}
+
 struct PermissionRow: View {
     let kind: PermissionKind
     let permissions: PermissionManager
-    var apps: [String] = []
     @State private var showsHelp = false
     /// Help is for those who have tried.
     @State private var tried = false
@@ -66,7 +69,7 @@ struct PermissionRow: View {
     var body: some View {
         LabeledContent {
             VStack(alignment: .trailing, spacing: 6) {
-                Text(PermissionText.state(kind, state, apps: apps)).foregroundStyle(state == .granted ? .green : .secondary)
+                Text(PermissionText.state(kind, state, apps: permissions.apps.filter(\.isAllowed).map(\.name))).foregroundStyle(state == .granted ? .green : .secondary)
                 HStack {
                     if state != .granted, state != .unavailable {
                         if tried { Button("Not working?") { showsHelp = true }.buttonStyle(.link).popover(isPresented: $showsHelp) { help } }

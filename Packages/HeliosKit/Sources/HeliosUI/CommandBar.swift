@@ -44,6 +44,7 @@ struct CommandBarView: View {
         }
         .padding(18)
         .frame(width: Theme.barWidth)
+        .fixedSize(horizontal: false, vertical: true)             // as high as the text needs, whatever the window has now
         .floating()
         .onAppear { focused = true }
         .dropDestination(for: URL.self) { urls, _ in model.attach(urls); return true }
@@ -57,26 +58,36 @@ private final class KeyPanel: HeliosPanel { override var canBecomeKey: Bool { tr
 final class CommandBarController: NSObject, NSWindowDelegate {
     let bar: CommandBarModel
     private let panel = KeyPanel(size: NSSize(width: Theme.barWidth, height: 110), level: .statusBar)
+    private let visible: Bool
 
-    init(bar: CommandBarModel) {
+    /// `visible` is false in tests.
+    init(bar: CommandBarModel, visible: Bool = true) {
         self.bar = bar
+        self.visible = visible
         super.init()
         panel.delegate = self
     }
 
     var isOpen: Bool { panel.isVisible }
+    var frame: NSRect { panel.frame }
 
     func open() {
         // Made anew, so the field has the keyboard every time.
-        let host = NSHostingView(rootView: CommandBarView(model: bar))
+        let host = NSHostingView(rootView: CommandBarView(model: bar).onGeometryChange(for: CGSize.self) { $0.size } action: { [weak self] in self?.fit($0) })
         host.sizingOptions = [.preferredContentSize, .intrinsicContentSize]
         panel.contentView = host
         let screen = (NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.screens[0]).visibleFrame, size = host.fittingSize
         panel.setFrame(NSRect(x: screen.midX - size.width / 2, y: screen.minY + screen.height * 0.62, width: size.width, height: size.height), display: true)
-        panel.makeKeyAndOrderFront(nil)
+        if visible { panel.makeKeyAndOrderFront(nil) }
     }
 
     func close() { panel.orderOut(nil) }
+
+    /// Another line, or files under the text. The upper edge stays where it is.
+    private func fit(_ size: CGSize) {
+        guard size.height > 0, size != panel.frame.size else { return }
+        panel.setFrame(NSRect(x: panel.frame.minX, y: panel.frame.maxY - size.height, width: size.width, height: size.height), display: true)
+    }
 
     /// A click anywhere else closes the bar.
     func windowDidResignKey(_ notification: Notification) { if isOpen, !bar.isChoosingFile { bar.cancel() } }

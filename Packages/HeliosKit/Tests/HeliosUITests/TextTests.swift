@@ -42,7 +42,7 @@ struct HUDTextTests {
         #expect(titles(running).contains("Continue") && !titles(running).contains("Pause"))
         var empty = base
         empty.modelName = nil
-        #expect(titles(empty) == ["Ask Helios…", "-", "Choose a model…", "-", "Open Helios", "Settings…", "Quit Helios"])
+        #expect(titles(empty) == ["Ask Helios…", "-", "Open Helios", "Settings…", "Quit Helios"], "nothing that does nothing")
         var stopped = base
         stopped.modelRuns = false
         stopped.modelState = "Stopped"

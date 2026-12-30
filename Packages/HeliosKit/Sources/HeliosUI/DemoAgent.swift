@@ -10,7 +10,7 @@ final class DemoAgent: TaskRunning {
     weak var model: AppModel?
     private var additions: [String] = []
 
-    func add(_ text: String) { additions.append(text) }
+    func add(_ addition: NewTask) { additions.append(addition.request) }
 
     func run(_ task: NewTask, report: @escaping (Activity.Phase) -> Void) async {
         guard let model else { return }

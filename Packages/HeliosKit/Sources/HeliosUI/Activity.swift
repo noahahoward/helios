@@ -41,6 +41,8 @@ nonisolated public struct Activity: Equatable, Sendable {
     }
 
     public var phase = Phase.idle
+    /// How the task before this one ended, if this one was waiting for it. Nobody has seen that answer yet.
+    public var earlier: Phase?
     public var step = 0
     public var plan: [PlanItem] = []
     /// The last few steps, newest last, in the words Helios used for them.

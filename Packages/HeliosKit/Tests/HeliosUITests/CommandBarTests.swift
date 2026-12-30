@@ -6,11 +6,12 @@ import Testing
 
 @MainActor struct CommandBarTests {
     private let safari = AppRef(pid: 7, bundleID: "com.apple.Safari", name: "Safari")
-    private final class Sent { var tasks: [NewTask] = [], added: [String] = [], queued: [NewTask] = [], closed = 0 }
+    private final class Sent { var tasks: [NewTask] = [], added: [NewTask] = [], closed = 0, taskRuns = false }
 
     private func bar(_ sent: Sent, running: Bool = false, history: [String] = []) -> CommandBarModel {
-        let bar = CommandBarModel(send: { sent.tasks.append($0) }, add: { sent.added.append($0) }, queue: { sent.queued.append($0) }, close: { sent.closed += 1 })
-        bar.open(over: safari, taskRuns: running, history: history, followUp: nil)
+        sent.taskRuns = running
+        let bar = CommandBarModel(taskRuns: { sent.taskRuns }, send: { sent.tasks.append($0) }, add: { sent.added.append($0) }, close: { sent.closed += 1 })
+        bar.open(over: safari, history: history, followUp: nil)
         return bar
     }
 
@@ -34,12 +35,35 @@ import Testing
         #expect(first.hint == "↩ Add to this task · ⌥↩ Do next")
         first.text = "use the blue one"
         first.submit(option: false)
-        #expect(sent.added == ["use the blue one"] && sent.tasks.isEmpty)
+        #expect(sent.added == [NewTask(request: "use the blue one", startingApp: safari)] && sent.tasks.isEmpty)
         let second = bar(sent, running: true)
         second.text = "then open Mail"
         second.submit(option: true)
-        #expect(sent.queued.map(\.request) == ["then open Mail"])
+        #expect(sent.tasks.map(\.request) == ["then open Mail"])
         #expect(bar(sent).hint == "↩ Send · esc")
+    }
+
+    /// The task ends while the user is typing. What counts is what is true when they press Return.
+    @Test func looksAgainWhenReturnIsPressed() {
+        let sent = Sent(), bar = bar(sent, running: true)
+        bar.text = "use the blue one"
+        sent.taskRuns = false
+        #expect(bar.hint == "↩ Send · esc")
+        bar.submit(option: false)
+        #expect(sent.tasks.map(\.request) == ["use the blue one"] && sent.added.isEmpty)
+    }
+
+    /// A long request must stay readable while it is typed, and the line being typed must not jump.
+    @Test func growsDownwards() {
+        let model = bar(Sent()), bar = CommandBarController(bar: model, visible: false)
+        bar.open()
+        let before = bar.frame
+        model.text = "one\ntwo\nthree\nfour"
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+        #expect(bar.frame.height > before.height + 50 && bar.frame.maxY == before.maxY)
+        model.text = ""
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+        #expect(bar.frame == before)
     }
 
     @Test func helperIsChosenWithTheMenuOrWithASlash() {
@@ -59,7 +83,7 @@ import Testing
         bar.text = "half a thought"
         bar.cancel()
         #expect(sent.closed == 1 && sent.tasks.isEmpty)
-        bar.open(over: safari, taskRuns: false, history: [], followUp: nil)
+        bar.open(over: safari, history: [], followUp: nil)
         #expect(bar.text == "half a thought", "what was typed is still there")
     }
 
@@ -74,7 +98,7 @@ import Testing
 
     @Test func followUpChip() {
         let sent = Sent(), bar = bar(sent), id = TaskID.make()
-        bar.open(over: safari, taskRuns: false, history: [], followUp: .init(id: id, request: "Make a folder called Receipts on my desktop"))
+        bar.open(over: safari, history: [], followUp: .init(id: id, request: "Make a folder called Receipts on my desktop"))
         #expect(bar.followUpTitle == "Follow up on “Make a folder called…”" && !bar.followsUp)
         bar.followsUp = true
         bar.text = "and one for 2027"

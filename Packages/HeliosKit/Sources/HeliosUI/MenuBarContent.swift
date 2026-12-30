@@ -20,8 +20,6 @@ enum MenuEntry: Equatable {
         var entries: [MenuEntry] = [.ask(status.summon), .line]
         if let name = status.modelName {
             entries += [.model("\(name) · \(status.modelState)"), status.modelRuns ? .stopModel : .startModel, .line]
-        } else {
-            entries += [.model("Choose a model…"), .line]
         }
         if status.phase.isRunning { entries += [status.phase.isPaused ? .resume(status.pause) : .pause(status.pause), .stopTask(status.stop), .line] }
         return entries + [.open, .settings, .quit]

@@ -8,7 +8,7 @@ import SwiftUI
 /// Starts Helios and connects its parts: shortcuts, windows, menu bar, stop.
 public final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let model = AppModel()
-    private let hotkeys = HotkeyCenter()
+    private lazy var shortcuts = model.connect(HotkeyCenter(), summon: { [weak self] in self?.toggleBar() })
     private lazy var session = SessionMonitor(arbiter: model.arbiter)
     private lazy var hud = HUDController(model: model, displays: model.displays)
     private lazy var watchdog = MainThreadWatchdog(limit: Tunables.watchdogLimit, ping: { answer in DispatchQueue.main.async(execute: answer) },
@@ -18,13 +18,12 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
     })
     private lazy var bar: CommandBarController = {
         let model = model
-        return CommandBarController(bar: CommandBarModel(send: { [weak self] in self?.barSent(); model.send($0) }, add: { [weak self] in self?.barSent(); model.add($0) },
-                                                         queue: { [weak self] in self?.barSent(); model.queue($0) }, close: { [weak self] in self?.closeBar() }))
+        return CommandBarController(bar: CommandBarModel(taskRuns: { model.takesAdditions }, send: { [weak self] in self?.sent = true; model.send($0) },
+                                                         add: { [weak self] in self?.sent = true; model.add($0) }, close: { [weak self] in self?.closeBar() }))
     }()
     private var menuBar: MenuBarItem?
     private var windows: [String: NSWindow] = [:]
-    /// Apps the user was in when they called Helios, newest first. For the permissions page.
-    private var seenApps: [AppRef] = []
+    /// Whether the bar closes because of a request.
     private var sent = false
 
     // MARK: Start and end
@@ -33,13 +32,13 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
         Log.start(in: Paths.logs)
         NSApp.mainMenu = MainMenu.make(target: self)
         _ = hud
-        session.start()
         model.onActivity = { [weak self] in self?.activityChanged() }
-        for role in HotkeyRole.allCases { _ = take(role) }
-        model.stopKey = (arm: { [hotkeys] in try hotkeys.armStopKey() }, disarm: { [hotkeys] in hotkeys.disarmStopKey() })
+        session.start()
+        shortcuts.start()
         updateMenuBar()
         watchSettings()
         if UserDefaults.standard.bool(forKey: Self.knowsHelios) { showMain() } else { showOnboarding() }
+        if let problem = shortcuts.worst { model.tell(problem) }
     }
 
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -50,13 +49,18 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !model.settings[.keepInMenuBar] }
 
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        bar.bar.cancel()
+        let quits = model.mayQuit {
+            NSApp.activate()                                      // the menu in the menu bar works while another app has the keyboard
+            let alert = NSAlert()
+            alert.messageText = "Helios is still working. Quit anyway?"
+            alert.informativeText = "The task is stopped where it is."
+            alert.addButton(withTitle: "Quit")
+            alert.addButton(withTitle: "Cancel")
+            return alert.runModal() == .alertFirstButtonReturn
+        }
+        guard quits else { return .terminateCancel }
         guard model.isRunning else { return .terminateNow }
-        let alert = NSAlert()
-        alert.messageText = "Helios is still working. Quit anyway?"
-        alert.informativeText = "The task is stopped where it is."
-        alert.addButton(withTitle: "Quit")
-        alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
         model.emergencyStop.trigger(.quit)
         Task {
             _ = await model.emergencyStop.confirmed(within: .seconds(2))
@@ -64,26 +68,6 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
         return .terminateLater
     }
-
-    // MARK: Shortcuts
-
-    /// Returns what is wrong with the key, nil if it works.
-    private func take(_ role: HotkeyRole) -> String? {
-        let stop = model.emergencyStop
-        do {
-            switch role {
-            case .summon: try hotkeys.set(model.settings[.summonShortcut], for: role, down: { [weak self] in DispatchQueue.main.async { self?.toggleBar() } }, up: {})
-            case .pause: try hotkeys.set(model.settings[.pauseShortcut], for: role, down: { [weak self] in DispatchQueue.main.async { self?.togglePause() } }, up: {})
-            // Stops right here, whatever the main thread is doing. The windows follow when they can.
-            case .stop: try hotkeys.set(model.settings[.stopShortcut], for: role, down: { [weak self] in stop.trigger(.hotkey); DispatchQueue.main.async { self?.model.stopped() } }, up: {})
-            }
-            return nil
-        } catch {
-            return ErrorCopy.message(error as? HeliosError ?? HeliosError(.shortcutTaken))
-        }
-    }
-
-    private func togglePause() { model.activity.phase.isPaused ? model.resume() : model.pause() }
 
     // MARK: What Helios is doing
 
@@ -105,14 +89,12 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
             guard let id = app.bundleIdentifier, app.processIdentifier != getpid() else { return nil }
             return AppRef(pid: app.processIdentifier, bundleID: id, name: app.localizedName ?? id)
         }
-        if let front { seenApps = [front] + seenApps.filter { $0.bundleID != front.bundleID }.prefix(9) }
+        if let front { model.permissions.remember(front.bundleID, name: front.name) }
         sent = false
         model.barOpened()
-        bar.bar.open(over: front, taskRuns: model.isRunning, history: model.requests, followUp: nil)
+        bar.bar.open(over: front, history: model.requests, followUp: nil)
         bar.open()
     }
-
-    private func barSent() { sent = true }
 
     private func closeBar() {
         guard bar.isOpen else { return }
@@ -124,9 +106,9 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
 
     private static let knowsHelios = "general.knowsHelios"
 
-    @objc func showMain() { show("main", title: "Helios", size: NSSize(width: 980, height: 680)) { MainView(model: model, apps: seenApps, newTask: { [weak self] in self?.newTask() }, openSettings: { [weak self] in self?.showSettings() }) } }
+    @objc func showMain() { show("main", title: "Helios", size: NSSize(width: 980, height: 680)) { MainView(model: model, newTask: { [weak self] in self?.newTask() }, openSettings: { [weak self] in self?.showSettings() }) } }
 
-    @objc func showSettings() { show("settings", title: "Settings") { SettingsView(settings: model.settings, shortcutChanged: { [weak self] role in self?.take(role) }) } }
+    @objc func showSettings() { show("settings", title: "Settings") { SettingsView(settings: model.settings, shortcuts: shortcuts) } }
 
     private func showOnboarding() {
         show("welcome", title: "Welcome") {
@@ -176,7 +158,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSWindowDeleg
     private func perform(_ entry: MenuEntry) {
         switch entry {
         case .ask: newTask()
-        case .pause, .resume: togglePause()
+        case .pause, .resume: model.togglePause()
         case .stopTask: model.stop()
         case .open, .model: showMain()
         case .settings: showSettings()

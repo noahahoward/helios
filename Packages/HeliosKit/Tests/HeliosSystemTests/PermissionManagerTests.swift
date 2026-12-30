@@ -4,37 +4,6 @@ import Synchronization
 import Testing
 @testable import HeliosSystem
 
-/// Stands in for macOS. Counts what it is asked and lets a test change the answers.
-private final class FakeMacOS: PermissionProbing {
-    struct State {
-        var any = false, all = false, apps: Set<String> = [], screen = false
-        var devices: [PermissionKind: PermissionState] = [:]
-        /// What the user sees.
-        var asked: [String] = []
-        /// Apps Helios looked up without the user noticing.
-        var checked: [String] = []
-        /// After this many questions about one app the user has clicked Allow.
-        var grantsAfter = Int.max
-    }
-    let state: Mutex<State>
-    init(_ state: State = State()) { self.state = Mutex(state) }
-    var asked: [String] { state.withLock { $0.asked } }
-
-    func trustedAtAll() -> Bool { state.withLock { $0.any } }
-    func trustedForAll() -> Bool { state.withLock { $0.all } }
-    func trusted(for bundleID: String, prompt: Bool) -> Bool {
-        state.withLock {
-            if prompt { $0.asked.append("prompt \(bundleID)") } else { $0.checked.append(bundleID) }
-            if $0.checked.filter({ $0 == bundleID }).count >= $0.grantsAfter { $0.apps.insert(bundleID) }
-            return $0.all || $0.apps.contains(bundleID)
-        }
-    }
-    func canCapture() -> Bool { state.withLock { $0.screen } }
-    func askCapture() -> Bool { state.withLock { $0.asked.append("capture"); return $0.screen } }
-    func access(_ kind: PermissionKind) async -> PermissionState { state.withLock { $0.devices[kind] ?? .notGranted } }
-    func ask(_ kind: PermissionKind) async -> PermissionState { state.withLock { $0.asked.append("ask \(kind)"); $0.devices[kind] = .granted; return .granted } }
-}
-
 @MainActor struct PermissionManagerTests {
     @Test func someAppsIsNotAll() async {
         let macOS = FakeMacOS(.init(any: true, apps: ["com.apple.finder"])), manager = PermissionManager(probe: macOS)
@@ -77,12 +46,13 @@ private final class FakeMacOS: PermissionProbing {
     /// macOS's dialog is about one app, but the user may well choose another one there.
     @Test func anyAppEndsTheFirstRequest() async {
         let macOS = FakeMacOS(), clock = ManualClock(), manager = PermissionManager(probe: macOS, clock: clock), start = clock.now
-        let answer = Task { await manager.request(.control) }
+        let answer = Task { (state: await manager.request(.control), after: start.duration(to: clock.now)) }
         await clock.advance(by: .seconds(2))
         macOS.state.withLock { $0.any = true; $0.apps = ["com.apple.Safari"] }
         await clock.advance(by: .seconds(1))
-        #expect(await answer.value == .someApps)
-        #expect(start.duration(to: clock.now) == .seconds(3))
+        await clock.advance(by: .seconds(120), sleepers: 0)       // so that a mistake fails here and does not wait for ever
+        let (state, after) = await answer.value
+        #expect(state == .someApps && after == .seconds(3))
         #expect(macOS.asked == ["prompt com.apple.finder"])
     }
 

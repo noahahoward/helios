@@ -12,6 +12,8 @@ public enum Tunables {
     public static let holdDelay = Duration.milliseconds(250)
     /// How long an emergency stop waits for one part before it goes on to the next.
     public static let stopPartSeconds = 0.1
+    /// After this time Helios says that something does not stop.
+    public static let stopLimit = Duration.seconds(3)
     /// The main thread is asked this often whether it is alive, and has this long to answer.
     public static let watchdogPause = 0.25
     public static let watchdogLimit = Duration.seconds(1)

@@ -1,7 +1,8 @@
 import AppKit
 import HeliosAgent
 import HeliosCore
-import HeliosSystem
+@testable import HeliosSystem
+import HeliosTestSupport
 import SwiftUI
 import Testing
 @testable import HeliosUI
@@ -33,7 +34,9 @@ private struct SomeMac: PermissionProbing {
 
     @Test(arguments: [false, true]) func hud(dark: Bool) throws {
         let long = "The folder holds 14 invoices from January to December. " + String(repeating: "Each of them names a customer, an amount and a date. ", count: 9)
-        let states = [activity(.thinking, step: 2), activity(.saying("Opening the Save dialog"), step: 3), activity(.paused, step: 3), activity(.saying("Typing the total"), step: 4, open: true),
+        var next = activity(.reading("Mail"), step: 1)
+        next.earlier = .done("18% of 2,450 is 441.")
+        let states = [activity(.thinking, step: 2), next, activity(.failed(HeliosError(.stopIncomplete))), activity(.saying("Opening the Save dialog"), step: 3), activity(.paused, step: 3), activity(.saying("Typing the total"), step: 4, open: true),
                       activity(.done("18% of 2,450 is 441.")), activity(.failed(HeliosError(.controlNotAllowed, subject: "Mail"))), activity(.done(long))]
         try Snapshot.view("hud", width: 500, dark: dark, VStack(spacing: 14) {
             ForEach(Array(states.enumerated()), id: \.offset) { _, state in HUDView(activity: state, isOpen: .constant(!state.plan.isEmpty)) }
@@ -42,8 +45,8 @@ private struct SomeMac: PermissionProbing {
 
     @Test(arguments: [false, true]) func commandBar(dark: Bool) throws {
         func bar(running: Bool, text: String, followUp: CommandBarModel.FollowUp?) -> some View {
-            let model = CommandBarModel(send: { _ in }, add: { _ in }, queue: { _ in }, close: {})
-            model.open(over: nil, taskRuns: running, history: [], followUp: followUp)
+            let model = CommandBarModel(taskRuns: { running }, send: { _ in }, add: { _ in }, close: {})
+            model.open(over: nil, history: [], followUp: followUp)
             model.text = text
             return CommandBarView(model: model)
         }
@@ -55,15 +58,19 @@ private struct SomeMac: PermissionProbing {
 
     @Test(arguments: [false, true]) func permissions(dark: Bool) async throws {
         let manager = PermissionManager(probe: SomeMac())
+        manager.remember("com.apple.mail", name: "Mail")
+        manager.remember("com.apple.Safari", name: "Safari")
         await manager.refresh()
-        let apps = [("com.apple.finder", "Finder"), ("com.apple.Safari", "Safari"), ("com.apple.mail", "Mail")].map { AppRef(pid: 1, bundleID: $0.0, name: $0.1) }
-        try Snapshot.view("permissions", width: 780, height: 680, dark: dark, PermissionsPage(permissions: manager, apps: apps))
+        try Snapshot.view("permissions", width: 780, height: 680, dark: dark, PermissionsPage(permissions: manager))
     }
 
     @Test(arguments: [false, true]) func settingsPages(dark: Bool) throws {
         try Snapshot.view("settings-general", width: 520, height: 170, dark: dark, GeneralSettings(settings: settings))
-        try Snapshot.view("settings-agent", width: 520, height: 230, dark: dark, AgentSettings(settings: settings))
-        try Snapshot.view("settings-shortcuts", width: 520, height: 260, dark: dark, ShortcutSettings(settings: settings, changed: { _ in nil }))
+        try Snapshot.view("settings-agent", width: 520, height: 110, dark: dark, AgentSettings(settings: settings))
+        let macOS = FakeRegistrar(), shortcuts = Shortcuts(center: HotkeyCenter(registrar: macOS), settings: settings, pressed: { _ in })
+        macOS.taken = [settings[.pauseShortcut]]
+        shortcuts.start()
+        try Snapshot.view("settings-shortcuts", width: 520, height: 280, dark: dark, ShortcutSettings(shortcuts: shortcuts))
     }
 
     @Test(arguments: [false, true]) func firstRun(dark: Bool) async throws {
@@ -71,6 +78,24 @@ private struct SomeMac: PermissionProbing {
         await manager.refresh()
         try Snapshot.view("first-run-1", width: 560, height: 400, dark: dark, Onboarding(permissions: manager))
         try Snapshot.view("first-run-2", width: 560, height: 400, dark: dark, Onboarding(permissions: manager, page: .apps))
+    }
+
+    /// The user switches Helios on in System Settings and comes back. The page has to know without being asked.
+    @Test func thePagesKeepUpWithSystemSettings() async throws {
+        for page in [0, 1] {
+            let macOS = FakeMacOS(), manager = PermissionManager(probe: macOS)
+            let host = NSHostingView(rootView: Group { if page == 0 { Onboarding(permissions: manager, page: .apps) } else { PermissionsPage(permissions: manager) } })
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 500), styleMask: [.borderless], backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            for _ in 0..<200 where manager.states.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(manager.states[.control] == .notGranted, "it looks when it appears")
+            macOS.state.withLock { $0.any = true; $0.apps = ["com.apple.finder"] }
+            NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+            for _ in 0..<200 where manager.states[.control] != .someApps { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(manager.states[.control] == .someApps && manager.apps[0].isAllowed)
+        }
     }
 
     @Test(arguments: [false, true]) func tasksPage(dark: Bool) throws {

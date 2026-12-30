@@ -31,7 +31,7 @@ let package = Package(
                 swiftSettings: [diagnostics] + (name == "HeliosUI" ? [.defaultIsolation(MainActor.self)] : []))
     } + [
         // A clock the tests move by hand, and fakes that several of them share.
-        .target(name: "HeliosTestSupport", path: "Tests/HeliosTestSupport"),
+        .target(name: "HeliosTestSupport", dependencies: ["HeliosCore", "HeliosSystem"], path: "Tests/HeliosTestSupport"),
     ] + tested.map { name in
         .testTarget(name: name + "Tests", dependencies: [.byName(name: name), "HeliosTestSupport"], swiftSettings: [diagnostics])
     } + [

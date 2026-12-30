@@ -43,6 +43,6 @@ struct Onboarding: View {
                 PermissionRow(kind: .control, permissions: permissions)
                 PermissionRow(kind: .screen, permissions: permissions)
             }.formStyle(.grouped).scrollDisabled(true).scrollContentBackground(.hidden).padding(.horizontal, -20)
-        }.padding([.top, .horizontal], 24)
+        }.padding([.top, .horizontal], 24).keepsFresh(permissions)
     }
 }

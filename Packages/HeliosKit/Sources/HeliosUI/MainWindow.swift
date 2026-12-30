@@ -12,7 +12,6 @@ struct MainView: View {
 
     let model: AppModel
     @State var page: Page? = .tasks
-    var apps: [AppRef] = []
     var newTask: () -> Void = {}
     var openSettings: () -> Void = {}
 
@@ -22,7 +21,7 @@ struct MainView: View {
         } detail: {
             switch page ?? .tasks {
             case .tasks: TasksPage(requests: model.requests, shortcut: model.settings[.summonShortcut].label)
-            case .permissions: PermissionsPage(permissions: model.permissions, apps: apps)
+            case .permissions: PermissionsPage(permissions: model.permissions)
             }
         }
         .toolbar {

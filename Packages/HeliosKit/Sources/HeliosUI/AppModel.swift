@@ -7,10 +7,10 @@ import Observation
 
 /// Whoever works on tasks. The real one comes with the models; until then debug builds have DemoAgent.
 protocol TaskRunning: AnyObject {
-    /// Returns when the task is over. The last phase reported is how it ended.
+    /// Returns when the task is over, and soon after it was cancelled. The last phase reported is how it ended.
     func run(_ task: NewTask, report: @escaping (Activity.Phase) -> Void) async
     /// The user adds something to the running task.
-    func add(_ text: String)
+    func add(_ addition: NewTask)
 }
 
 /// What the windows show and what their buttons do. Owns the parts that keep the user in control.
@@ -37,18 +37,26 @@ protocol TaskRunning: AnyObject {
 
     @ObservationIgnored private let runner: (any TaskRunning)?
     @ObservationIgnored private let visible: Bool
+    @ObservationIgnored private let stopLimit: Duration
     @ObservationIgnored private var waiting: [NewTask] = []
     @ObservationIgnored private var running: Task<Void, Never>?
+    /// From a stop until everything has really ended.
+    @ObservationIgnored private var isStopping = false
     /// What the task last said about itself.
     @ObservationIgnored private var reported = Activity.Phase.idle
-    @ObservationIgnored private var heldBefore: HoldReason?
+    private struct Talk { var heldBefore: HoldReason? }
+    /// Set while the bar or a question holds the task.
+    @ObservationIgnored private var talk: Talk?
 
-    init(settings: Settings, runner: (any TaskRunning)?, visible: Bool = true) {
+    init(settings: Settings, runner: (any TaskRunning)?, visible: Bool = true, stopLimit: Duration = Tunables.stopLimit) {
         self.settings = settings
         self.runner = runner
         self.visible = visible
+        self.stopLimit = stopLimit
         permissions = PermissionManager()
         emergencyStop.register(.cursor, order: 2) { [overlay] in overlay.freeze() }
+        // The mouse, the screen lock and the end of a sentence hold Helios and let it go without passing through here.
+        arbiter.onChange { [weak self] _ in Task { @MainActor in self?.holdsChanged() } }
     }
 
     public convenience init() {
@@ -62,28 +70,49 @@ protocol TaskRunning: AnyObject {
     }
 
     public var isRunning: Bool { running != nil }
+    /// Whether there is a task that can still take something in. Views that use it follow it.
+    var takesAdditions: Bool { activity.phase.isRunning && activity.phase != .stopping }
 
     // MARK: Tasks
 
+    /// A task of its own. It waits if there is one already.
     public func send(_ request: NewTask) {
         requests.removeAll { $0 == request.request }
         requests.insert(request.request, at: 0)
-        guard let runner else { show(.failed(HeliosError(.noModel))); return }
-        guard running == nil else { waiting.append(request); return }
-        let token = stopSignal.token()
-        arbiter.release(.stopped)
-        reported = .idle
-        activity = Activity()
-        running = Task {
-            await runner.run(request) { phase in self.report(phase) }
-            running = nil
-            if stopSignal.isTripped(since: token) { return }              // stop() has the last word
-            if !waiting.isEmpty { send(waiting.removeFirst()) }
+        guard runner != nil else { show(.failed(HeliosError(.noModel))); return }
+        guard running == nil, !isStopping else {
+            waiting.append(request)
+            if isStopping, activity.phase != .stopping { show(.failed(HeliosError(.stopIncomplete))) }
+            return
         }
+        arbiter.release(.locked)                                  // whoever asks for something wants Helios to go on
+        start(request)
     }
 
     public func queue(_ request: NewTask) { send(request) }
-    public func add(_ text: String) { runner?.add(text) }
+
+    /// Goes to the running task. If that has ended meanwhile or is being stopped, it is a task of its own.
+    public func add(_ addition: NewTask) {
+        if let runner, isRunning, takesAdditions { runner.add(addition) } else { send(addition) }
+    }
+
+    private func start(_ request: NewTask, after earlier: Activity.Phase? = nil) {
+        guard let runner else { return }
+        let token = stopSignal.token()
+        arbiter.release(.stopped)
+        activity = Activity()
+        activity.earlier = earlier
+        reported = .thinking
+        show(isHeld ? .paused : reported)
+        guard activity.phase.isRunning else { return }            // there is no stop key
+        running = Task {
+            await runner.run(request) { phase in self.report(phase) }
+            running = nil
+            if isStopping || stopSignal.isTripped(since: token) { return }        // stopped() has the last word
+            if !reported.isOver { report(.unconfirmed) }
+            if !waiting.isEmpty { start(waiting.removeFirst(), after: activity.phase) }
+        }
+    }
 
     public func pause() {
         guard isRunning else { return }
@@ -97,51 +126,94 @@ protocol TaskRunning: AnyObject {
         holdsChanged()
     }
 
+    func togglePause() { activity.phase.isPaused ? resume() : pause() }
+
     public func stop() {
-        guard isRunning || arbiter.current != nil else { return }
+        guard isRunning else { return }
         emergencyStop.trigger(.button)
         stopped()
     }
 
-    /// Also called when the shortcut or the watchdog has already stopped everything.
-    func stopped() {
+    /// Everything has been told to stop, by a button, the shortcut or the watchdog. Waits until it really has, then shows `last`.
+    func stopped(saying last: Activity.Phase = .stopped) {
         waiting = []
-        guard activity.phase != .stopping else { return }
+        running?.cancel()
+        guard !isStopping else { return }
+        isStopping = true
         show(.stopping)
         Task {
-            while running != nil { try? await Task.sleep(for: .milliseconds(10)) }
-            while !(await emergencyStop.confirmed(within: .seconds(1))) {}
+            while !(await isIdle(within: stopLimit)) {
+                if activity.phase == .stopping { show(.failed(HeliosError(.stopIncomplete))) }
+            }
+            isStopping = false
             arbiter.release(.stopped)
-            if activity.phase == .stopping { show(.stopped) }
+            if !waiting.isEmpty {                                 // asked for after the stop
+                arbiter.release(.locked)
+                start(waiting.removeFirst())
+            } else if activity.phase != .idle { show(last) }
         }
     }
 
-    /// Something else than a button may have paused Helios or let it go on.
-    func holdsChanged() {
-        guard activity.phase.isRunning, activity.phase != .stopping else { return }
-        show(isHeld ? .paused : reported)
+    private func isIdle(within limit: Duration) async -> Bool {
+        let end = ContinuousClock.now + limit
+        while running != nil {
+            guard .now < end else { return false }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return await emergencyStop.confirmed(within: end - .now)
     }
 
     /// Takes the last message away.
     func clear() { if activity.phase.isOver { show(.idle) } }
 
-    // MARK: The command bar
+    /// Something the user should know although there is no task.
+    func tell(_ problem: HeliosError) { if !isRunning { show(.failed(problem)) } }
+
+    // MARK: While the user is busy with Helios
 
     func barOpened() {
         ignoresInput = true
         guard isRunning else { return }
-        heldBefore = arbiter.current
+        talk = Talk(heldBefore: arbiter.current)
         arbiter.hold(.button)
         holdsChanged()
     }
 
     func barClosed(sent: Bool) {
         ignoresInput = false
-        guard isRunning else { return }
+        guard let talk else { return }
+        self.talk = nil
         // Sending is a wish to go on. Closing ends only the pause the bar made itself.
         if sent { resume(); return }
-        if heldBefore == nil { arbiter.release(.button) }
+        if talk.heldBefore == nil { arbiter.release(.button) }
         holdsChanged()
+    }
+
+    /// Quitting in the middle of a task asks first. Meanwhile the task waits, so that Escape answers the question and stops nothing.
+    func mayQuit(_ ask: () -> Bool) -> Bool {
+        guard isRunning else { return true }
+        barOpened()
+        let quits = ask()
+        if !quits { barClosed(sent: false) }
+        return quits
+    }
+
+    // MARK: Shortcuts
+
+    /// Connects the three shortcuts with what they do.
+    func connect(_ center: HotkeyCenter, summon: @escaping @MainActor () -> Void) -> Shortcuts {
+        stopKey = (arm: { try center.armStopKey() }, disarm: { center.disarmStopKey() })
+        return Shortcuts(center: center, settings: settings, pressed: { [emergencyStop, weak self] role in
+            // Right here, whatever the main thread is doing. The windows follow when they can.
+            if role == .stop { emergencyStop.trigger(.hotkey) }
+            Task { @MainActor in
+                switch role {
+                case .summon: summon()
+                case .pause: self?.togglePause()
+                case .stop: self?.stopped()
+                }
+            }
+        })
     }
 
     // MARK: Showing
@@ -149,10 +221,15 @@ protocol TaskRunning: AnyObject {
     /// A sentence of the user lets the action in progress finish, so it does not show as a pause.
     private var isHeld: Bool { arbiter.current.map { $0 != .voice } ?? false }
 
+    private func holdsChanged() {
+        guard activity.phase.isRunning, !isStopping, arbiter.current != .stopped else { return }
+        show(isHeld ? .paused : reported)
+    }
+
     private func report(_ phase: Activity.Phase) {
-        reported = phase
         // After a stop only stopped() says how it went on.
-        guard activity.phase != .stopping, arbiter.current != .stopped else { return }
+        guard !isStopping, arbiter.current != .stopped else { return }
+        reported = phase
         show(isHeld && !phase.isOver ? .paused : phase)
     }
 
@@ -161,10 +238,14 @@ protocol TaskRunning: AnyObject {
         // The stop key belongs to Helios only while it works. When it is paused, the user is in control and needs the key.
         if phase.isRunning, !phase.isPaused, phase != .stopping {
             do { try stopKey.arm() } catch {
-                emergencyStop.trigger(.button)
-                waiting = []
-                activity.phase = .failed(error as? HeliosError ?? HeliosError(.shortcutTaken))
-                onActivity?()
+                let reason = Activity.Phase.failed(error as? HeliosError ?? HeliosError(.shortcutTaken))
+                if isRunning {
+                    emergencyStop.trigger(.button)
+                    stopped(saying: reason)
+                } else {
+                    waiting = []
+                    show(reason)
+                }
                 return
             }
         } else if phase != .stopping {

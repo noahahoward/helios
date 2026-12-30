@@ -7,37 +7,70 @@ import SwiftUI
 /// Shows a shortcut and takes a new one: click, then press the keys.
 struct ShortcutRecorder: View {
     let role: HotkeyRole
-    @Binding var key: Hotkey
-    @State private var monitor: Any?
+    let shortcuts: Shortcuts
+    @State private var capture: KeyCapture?
     @State private var problem: String?
 
     var body: some View {
         VStack(alignment: .trailing) {
-            Button(monitor == nil ? key.label : "Press the keys…") { monitor == nil ? listen() : end() }.monospaced().frame(minWidth: 130, alignment: .trailing)
-            if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
+            Button(capture == nil ? shortcuts.keys[role]?.label ?? "" : "Press the keys…") { capture == nil ? listen() : capture?.end() }
+                .monospaced().frame(minWidth: 130, alignment: .trailing)
+            if let problem = problem ?? shortcuts.problems[role].map(ErrorCopy.message) {
+                Text(problem).font(.caption).foregroundStyle(.red).multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+            }
         }
-        .onDisappear(perform: end)
+        .onDisappear { capture?.end() }
     }
 
     private func listen() {
         problem = nil
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+        capture = KeyCapture(in: NSApp.keyWindow, onKey: { event in
             let pressed = Hotkey(event)
             if Int(event.keyCode) == kVK_Escape, role != .stop {
-                end()
+                capture?.end()
             } else if pressed.isAllowed(for: role) {
-                key = pressed
-                end()
+                problem = shortcuts.change(role, to: pressed).map(ErrorCopy.message)
+                capture?.end()
             } else {
                 problem = "Use ⌘, ⌃ or ⌥ with it."
             }
-            return nil                                            // the key does nothing else
+        }, onEnd: { capture = nil })
+    }
+}
+
+/// Takes the key presses of one window as long as it has the keyboard. Everywhere else typing goes on as usual.
+final class KeyCapture {
+    private weak var window: NSWindow?
+    private let onKey: (NSEvent) -> Void
+    private var onEnd: (() -> Void)?
+    private var monitor: Any?
+    private var watching: (any NSObjectProtocol)?
+
+    init(in window: NSWindow?, onKey: @escaping (NSEvent) -> Void, onEnd: @escaping () -> Void) {
+        self.window = window
+        self.onKey = onKey
+        self.onEnd = onEnd
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in self.map { $0.handle(event) } ?? event }
+        watching = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.end() }
         }
     }
 
-    private func end() {
+    /// nil if the key was taken. Then it does nothing else.
+    func handle(_ event: NSEvent) -> NSEvent? {
+        guard onEnd != nil, let window, event.window === window else { return event }
+        onKey(event)
+        return nil
+    }
+
+    func end() {
         if let monitor { NSEvent.removeMonitor(monitor) }
+        if let watching { NotificationCenter.default.removeObserver(watching) }
         monitor = nil
+        watching = nil
+        let told = onEnd
+        onEnd = nil
+        told?()
     }
 }
 

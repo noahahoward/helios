@@ -12,10 +12,12 @@ import Synchronization
 /// What to run for which registered key. macOS calls a plain C function, so this is a table that works from any thread.
 enum HotkeyTable {
     typealias Handlers = (down: @Sendable () -> Void, up: @Sendable () -> Void)
-    private static let handlers = Mutex<[UInt32: Handlers]>([:])
-    static func set(_ entry: Handlers?, for id: UInt32) { handlers.withLock { $0[id] = entry } }
+    private static let state = Mutex<(lastID: UInt32, handlers: [UInt32: Handlers])>((0, [:]))
+    /// Returns the number by which macOS will know the key.
+    static func add(_ entry: Handlers) -> UInt32 { state.withLock { $0.lastID += 1; $0.handlers[$0.lastID] = entry; return $0.lastID } }
+    static func set(_ entry: Handlers?, for id: UInt32) { state.withLock { $0.handlers[id] = entry } }
     static func fire(id: UInt32, down: Bool) {
-        let entry = handlers.withLock { $0[id] }
+        let entry = state.withLock { $0.handlers[id] }
         down ? entry?.down() : entry?.up()
     }
 }
@@ -24,7 +26,6 @@ enum HotkeyTable {
 @MainActor public final class HotkeyCenter {
     private struct Entry { var key: Hotkey; var handlers: HotkeyTable.Handlers; var id: UInt32? }
     private var entries: [HotkeyRole: Entry] = [:]
-    private var lastID: UInt32 = 0
     private let registrar: any HotkeyRegistering
 
     public convenience init() { self.init(registrar: CarbonRegistrar.shared) }
@@ -65,13 +66,12 @@ enum HotkeyTable {
     }
 
     private func take(_ entry: inout Entry) throws {
-        lastID += 1
-        HotkeyTable.set(entry.handlers, for: lastID)
-        guard registrar.register(entry.key, id: lastID) else {
-            HotkeyTable.set(nil, for: lastID)
+        let id = HotkeyTable.add(entry.handlers)
+        guard registrar.register(entry.key, id: id) else {
+            HotkeyTable.set(nil, for: id)
             throw HeliosError(.shortcutTaken, subject: entry.key.label)
         }
-        entry.id = lastID
+        entry.id = id
     }
 
     private func give(_ id: UInt32) {
