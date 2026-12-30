@@ -60,12 +60,15 @@ enum Mark { static let value: Int64 = 0x4845_4C49_4F53 }
 enum Post {
     enum Way: String, CaseIterable { case sessionTap = "session tap", process = "to the process" }
 
-    /// The app whose ordinary window is on top at a point.
+    /// The app whose window is on top at a point. Our own signs do not count, and neither do the clear layers over the
+    /// whole display that the Dock and similar apps keep: both let clicks through.
     private static func owner(at point: CGPoint) -> pid_t? {
         let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         return windows.first { window in
-            guard window[kCGWindowLayer as String] as? Int == 0, let bounds = window[kCGWindowBounds as String] as? [String: Any] else { return false }
-            return CGRect(dictionaryRepresentation: bounds as CFDictionary)?.contains(point) == true
+            guard let layer = window[kCGWindowLayer as String] as? Int, let bounds = window[kCGWindowBounds as String] as? [String: Any],
+                  let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary), frame.contains(point),
+                  window[kCGWindowOwnerPID as String] as? pid_t != getpid() else { return false }
+            return layer == 0 || frame.width < CGDisplayBounds(CGMainDisplayID()).width
         }?[kCGWindowOwnerPID as String] as? pid_t
     }
 
@@ -78,12 +81,13 @@ enum Post {
     }
 
     static func click(_ point: CGPoint, _ way: Way, _ pid: pid_t) async throws {
-        guard owner(at: point) == pid else { throw ProbeProblem("Another window covers the test app. Move it away and try again.") }
         let source = CGEventSource(stateID: .privateState)
         source?.localEventsSuppressionInterval = 0
         for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+            // Checked right before the button goes down. Once it is down, it is always let go again.
+            if type == .leftMouseDown, owner(at: point) != pid { throw ProbeProblem("Another window covers the test app. Move it away and try again.") }
             send(CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left), way, pid)
-            try await pause(type == .leftMouseUp ? 80 : 30)
+            if type == .leftMouseDown { usleep(30_000) } else { try await pause(type == .leftMouseUp ? 80 : 30) }
         }
     }
 
