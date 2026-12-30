@@ -203,3 +203,28 @@ pub struct Clock {
 unsafe extern "C" {
     pub fn localtime_r(time: *const i64, clock: *mut Clock) -> *mut Clock;
 }
+
+pub const kAXErrorSuccess: i32 = 0;
+pub const kAXErrorInvalidUIElement: i32 = -25202;
+pub const kAXErrorCannotComplete: i32 = -25204;
+pub const kAXErrorAPIDisabled: i32 = -25211;
+pub const kAXValueCGPointType: u32 = 1;
+pub const kAXValueCGSizeType: u32 = 2;
+
+// Elements are `CFTypeRef`s that may be used from any thread.
+#[link(name = "ApplicationServices", kind = "framework")]
+unsafe extern "C" {
+    pub fn AXUIElementCreateApplication(pid: i32) -> Ref;
+    pub fn AXUIElementGetTypeID() -> usize;
+    pub fn AXUIElementSetMessagingTimeout(element: Ref, seconds: f32) -> i32;
+    pub fn AXUIElementCopyMultipleAttributeValues(element: Ref, names: Ref, options: u32, values: *mut Ref) -> i32;
+    pub fn AXUIElementCopyAttributeValues(element: Ref, name: Ref, first: isize, most: isize, values: *mut Ref) -> i32;
+    pub fn AXUIElementGetAttributeValueCount(element: Ref, name: Ref, count: *mut isize) -> i32;
+    pub fn AXUIElementCopyActionNames(element: Ref, names: *mut Ref) -> i32;
+    pub fn AXUIElementPerformAction(element: Ref, name: Ref) -> i32;
+    pub fn AXUIElementSetAttributeValue(element: Ref, name: Ref, value: Ref) -> i32;
+    pub fn AXUIElementCopyElementAtPosition(app: Ref, x: f32, y: f32, element: *mut Ref) -> i32;
+    pub fn AXValueGetTypeID() -> usize;
+    pub fn AXValueGetValue(value: Ref, kind: u32, into: *mut c_void) -> bool;
+    pub fn CFGetTypeID(value: Ref) -> usize;
+}

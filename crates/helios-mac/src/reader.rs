@@ -1,0 +1,415 @@
+//! Reads the controls of other apps through the accessibility interface of macOS, and presses them there.
+#![allow(non_upper_case_globals)] // the names of Apple in patterns
+use crate::ffi::*;
+use helios_core::{ErrorCode, Point, Problem, Rect, Result};
+use helios_platform::{
+    Action, App, Element, Limits, NativeElement, Recheck, Role, ScreenReader, State, Tree, Value, WindowRef,
+    tree::{self, Source, Thing},
+};
+use objc2_core_foundation::{CFArray, CFBoolean, CFNumber, CFRetained, CFString, CFType, CFURL, CGPoint, CGSize};
+use std::{any::Any, ptr::NonNull, sync::Arc};
+
+/// How long an app may take for one answer, in seconds.
+const PATIENCE: f32 = 0.25;
+/// Two frames closer than this, in points, are the same.
+const SAME: f64 = 2.0;
+/// The best name first.
+const NAMES: [&str; 5] = ["AXTitle", "AXDescription", "AXFilename", "AXPlaceholderValue", "AXHelp"];
+const ASKED: [&str; 18] = [
+    "AXRole",
+    "AXSubrole",
+    "AXTitle",
+    "AXDescription",
+    "AXPlaceholderValue",
+    "AXHelp",
+    "AXValue",
+    "AXIdentifier",
+    "AXEnabled",
+    "AXFocused",
+    "AXSelected",
+    "AXExpanded",
+    "AXPosition",
+    "AXSize",
+    "AXTitleUIElement",
+    "AXModal",
+    "AXFilename",
+    "AXURL",
+];
+/// Buttons every window has. macOS only draws them and gives them no name.
+const WINDOW_BUTTONS: [(&str, &str); 4] =
+    [("AXCloseButton", "Close window"), ("AXMinimizeButton", "Minimize window"), ("AXFullScreenButton", "Full screen"), ("AXZoomButton", "Zoom window")];
+
+/// A control of another app.
+#[derive(Clone)]
+struct Ax(CFRetained<CFType>);
+// SAFETY: an AXUIElement is a name for something in another program. It never changes, and Apple allows its use on any thread.
+unsafe impl Send for Ax {}
+// SAFETY: as above.
+unsafe impl Sync for Ax {}
+
+impl NativeElement for Ax {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+type Answer = Option<CFRetained<CFType>>;
+
+/// Takes over what macOS has handed out with "Copy" in the name.
+///
+/// # Safety
+/// `value` is null or a reference that belongs to the caller.
+unsafe fn own(value: Ref) -> Answer {
+    // SAFETY: promised by the caller.
+    NonNull::new(value.cast_mut().cast()).map(|value| unsafe { CFRetained::from_raw(value) })
+}
+fn raw(value: &CFType) -> Ref {
+    (&raw const *value).cast()
+}
+fn name(text: &str) -> CFRetained<CFString> {
+    CFString::from_str(text)
+}
+
+fn list(values: CFRetained<CFType>) -> Vec<CFRetained<CFType>> {
+    // SAFETY: everything in a list of the accessibility interface is a CFType.
+    values.downcast::<CFArray>().map(|array| unsafe { array.cast_unchecked::<CFType>() }.iter().collect()).unwrap_or_default()
+}
+fn text(value: &Answer) -> Option<String> {
+    value.as_ref()?.downcast_ref::<CFString>().map(|text| text.to_string())
+}
+fn flag(value: &Answer) -> Option<bool> {
+    value.as_ref()?.downcast_ref::<CFBoolean>().map(CFBoolean::as_bool)
+}
+fn number(value: &Answer) -> Option<f64> {
+    value.as_ref()?.downcast_ref::<CFNumber>()?.as_f64()
+}
+fn ax(value: &Answer) -> Option<Ax> {
+    let value = value.as_ref()?;
+    // SAFETY: only asks which kind of value it is.
+    (unsafe { CFGetTypeID(raw(value)) == AXUIElementGetTypeID() }).then(|| Ax(value.clone()))
+}
+/// A point or a size. Errors of single attributes have the same type and another kind, and give None.
+fn pair<T: Default>(value: &Answer, kind: u32) -> Option<T> {
+    let (value, mut pair) = (value.as_ref()?, T::default());
+    // SAFETY: it is an AXValue, and macOS writes only if it is of the kind that belongs to `T`.
+    unsafe { CFGetTypeID(raw(value)) == AXValueGetTypeID() && AXValueGetValue(raw(value), kind, (&raw mut pair).cast()) }.then_some(pair)
+}
+
+fn problem(status: i32, app: &str) -> Problem {
+    match status {
+        kAXErrorAPIDisabled => Problem::about(ErrorCode::ControlNotAllowed, app),
+        kAXErrorInvalidUIElement => Problem::new(ErrorCode::TargetGone),
+        status => Problem::new(ErrorCode::Unsupported).because(status),
+    }
+}
+
+impl Ax {
+    fn app(pid: u32) -> Option<Self> {
+        // SAFETY: gives an element that belongs to us.
+        let app = Self(unsafe { own(AXUIElementCreateApplication(i32::try_from(pid).ok()?)) }?);
+        // SAFETY: a valid element. It holds for all elements of this app.
+        unsafe { AXUIElementSetMessagingTimeout(raw(&app.0), PATIENCE) };
+        Some(app)
+    }
+
+    /// Several attributes with one question. Those it does not have are None.
+    fn ask<const N: usize>(&self, names: [&str; N]) -> std::result::Result<[Answer; N], i32> {
+        let names = CFArray::from_retained_objects(&names.map(name));
+        let mut values = std::ptr::null();
+        // SAFETY: valid objects, and the list that comes back belongs to us.
+        let (status, values) = unsafe {
+            let status = AXUIElementCopyMultipleAttributeValues(raw(&self.0), (&raw const *names).cast(), 0, &raw mut values);
+            (status, own(values))
+        };
+        if status != kAXErrorSuccess {
+            return Err(status);
+        }
+        let mut values = values.map(list).unwrap_or_default().into_iter();
+        Ok(std::array::from_fn(|_| values.next()))
+    }
+
+    fn all(&self, attribute: &str, most: u32) -> Vec<Ax> {
+        let mut values = std::ptr::null();
+        // SAFETY: valid objects, and the list that comes back belongs to us.
+        let values = unsafe {
+            let status = AXUIElementCopyAttributeValues(raw(&self.0), (&raw const *name(attribute)).cast(), 0, most as isize, &raw mut values);
+            own(values).filter(|_| status == kAXErrorSuccess)
+        };
+        values.map(list).unwrap_or_default().into_iter().filter_map(|value| ax(&Some(value))).collect()
+    }
+
+    fn count(&self, attribute: &str) -> Option<u32> {
+        let mut count = 0;
+        // SAFETY: valid objects, and `count` receives one number.
+        let status = unsafe { AXUIElementGetAttributeValueCount(raw(&self.0), (&raw const *name(attribute)).cast(), &raw mut count) };
+        (status == kAXErrorSuccess).then(|| u32::try_from(count).unwrap_or(u32::MAX))
+    }
+
+    fn actions(&self) -> Vec<Action> {
+        let mut names = std::ptr::null();
+        // SAFETY: a valid element, and the list that comes back belongs to us.
+        let names = unsafe {
+            let status = AXUIElementCopyActionNames(raw(&self.0), &raw mut names);
+            own(names).filter(|_| status == kAXErrorSuccess)
+        };
+        let known = |found: CFRetained<CFType>| {
+            let found = text(&Some(found))?;
+            ACTIONS.iter().find(|(_, name)| *name == found).map(|(action, _)| *action)
+        };
+        names.map(list).unwrap_or_default().into_iter().filter_map(known).collect()
+    }
+
+    fn set(&self, attribute: &str, value: &CFType) -> std::result::Result<(), i32> {
+        // SAFETY: valid objects that live longer than the call.
+        let status = unsafe { AXUIElementSetAttributeValue(raw(&self.0), (&raw const *name(attribute)).cast(), raw(value)) };
+        if status == kAXErrorSuccess { Ok(()) } else { Err(status) }
+    }
+}
+
+const ACTIONS: [(Action, &str); 7] = [
+    (Action::Press, "AXPress"),
+    (Action::Open, "AXOpen"),
+    (Action::ShowMenu, "AXShowMenu"),
+    (Action::Pick, "AXPick"),
+    (Action::Cancel, "AXCancel"),
+    (Action::ScrollPageUp, "AXScrollUpByPage"),
+    (Action::ScrollPageDown, "AXScrollDownByPage"),
+];
+
+fn role(role: &str, subrole: &str) -> Role {
+    match (role, subrole) {
+        (_, "AXSecureTextField") => Role::SecureField,
+        (_, "AXTabButton") => Role::Tab,
+        ("AXButton", _) => Role::Button,
+        ("AXLink", _) => Role::Link,
+        ("AXTextField" | "AXComboBox" | "AXDateField" | "AXTimeField", _) => Role::Field,
+        ("AXTextArea", _) => Role::TextArea,
+        ("AXCheckBox", _) => Role::Checkbox,
+        ("AXRadioButton", _) => Role::Radio,
+        ("AXPopUpButton" | "AXMenuButton", _) => Role::Popup,
+        ("AXMenuItem" | "AXMenuBarItem", _) => Role::MenuItem,
+        ("AXRow", _) => Role::Row,
+        ("AXCell", _) => Role::Cell,
+        ("AXSlider", _) => Role::Slider,
+        ("AXIncrementor", _) => Role::Stepper,
+        ("AXDisclosureTriangle", _) => Role::Disclosure,
+        ("AXImage", _) => Role::Image,
+        ("AXStaticText", _) => Role::Text,
+        ("AXHeading", _) => Role::Heading,
+        ("AXList" | "AXOutline" | "AXContentList" | "AXBrowser", _) => Role::List,
+        ("AXTable" | "AXGrid", _) => Role::Table,
+        ("AXWebArea" | "AXScrollArea", _) => Role::Area,
+        ("AXGroup" | "AXSplitGroup" | "AXToolbar" | "AXTabGroup" | "AXSheet" | "AXWindow" | "AXRadioGroup" | "AXMenu" | "AXLayoutArea", _) => Role::Group,
+        _ => Role::Other,
+    }
+}
+
+struct Reading;
+
+impl Source for Reading {
+    type Node = Ax;
+
+    fn look(&self, node: &Ax) -> Option<Thing> {
+        let answers = node.ask(ASKED).ok()?;
+        let get = |wanted: &str| ASKED.iter().position(|name| *name == wanted).map_or(&None, |place| &answers[place]);
+        let (kind, subrole) = (text(get("AXRole"))?, text(get("AXSubrole")).unwrap_or_default());
+        let role = role(&kind, &subrole);
+        let value = get("AXValue");
+        let is_switch = matches!(role, Role::Checkbox | Role::Radio | Role::Tab);
+        let mut names: Vec<_> = NAMES.iter().filter_map(|name| text(get(name))).filter(|name| !name.trim().is_empty()).collect();
+        if let Some((_, name)) = WINDOW_BUTTONS.iter().find(|(known, _)| *known == subrole) {
+            names = vec![name.to_string()];
+        }
+        if names.is_empty()
+            && let Some(title) = ax(get("AXTitleUIElement"))
+            && let Ok([value, title]) = title.ask(["AXValue", "AXTitle"])
+        {
+            names.extend(text(&value).or(text(&title)));
+        }
+        let mut states = vec![];
+        let is_control =
+            !matches!(role, Role::Text | Role::Heading | Role::Image | Role::Group | Role::Area | Role::Other | Role::List | Role::Table | Role::Cell);
+        let mut state = |is_so: bool, state| {
+            if is_so {
+                states.push(state)
+            }
+        };
+        state(is_control && flag(get("AXEnabled")) == Some(false), State::Disabled);
+        state(flag(get("AXFocused")) == Some(true), State::Focused);
+        let on = number(value).or(flag(value).map(f64::from));
+        state(flag(get("AXSelected")) == Some(true) || role == Role::Tab && on == Some(1.0), State::Selected);
+        if matches!(role, Role::Checkbox | Role::Radio) {
+            state(on == Some(0.0), State::Off);
+            state(on == Some(1.0), State::On);
+            state(on == Some(2.0), State::Mixed);
+        }
+        if matches!(role, Role::Disclosure | Role::Row | Role::Popup) {
+            let is_open = flag(get("AXExpanded"));
+            state(is_open == Some(true), State::Expanded);
+            state(is_open == Some(false) && role == Role::Disclosure, State::Collapsed);
+        }
+        let (at, size) = (pair::<CGPoint>(get("AXPosition"), kAXValueCGPointType), pair::<CGSize>(get("AXSize"), kAXValueCGSizeType));
+        let value = match role {
+            Role::SecureField => None, // not even looked at
+            _ if is_switch => None,
+            _ => text(value).or_else(|| number(value).map(|number| number.to_string())),
+        };
+        Some(Thing {
+            role,
+            names,
+            value,
+            identifier: text(get("AXIdentifier")).unwrap_or_default(),
+            frame: at.zip(size).map(|(at, size)| Rect::new(at.x, at.y, size.width, size.height)),
+            states,
+            actions: if is_control || matches!(role, Role::Image | Role::Group | Role::Other | Role::Cell) { node.actions() } else { vec![] },
+            is_search: subrole == "AXSearchField",
+            is_window: kind == "AXWindow",
+            file: get("AXURL").as_ref().and_then(|url| url.downcast_ref::<CFURL>()?.to_file_path()),
+            is_page: kind == "AXWebArea",
+            clips: kind == "AXScrollArea" || kind == "AXWebArea",
+            native: Arc::new(node.clone()),
+        })
+    }
+
+    fn inside(&self, node: &Ax, thing: &Thing, most: u32) -> (Vec<Ax>, u32) {
+        if matches!(thing.role, Role::List | Role::Table) {
+            if let Some(all) = node.count("AXRows").filter(|all| *all > 0) {
+                let rows = node.all("AXVisibleRows", most);
+                let shown = node.count("AXVisibleRows").unwrap_or(rows.len() as u32);
+                if !rows.is_empty() {
+                    return (rows, all.saturating_sub(shown));
+                }
+            }
+            let shown = node.all("AXVisibleChildren", most);
+            if !shown.is_empty() {
+                let all = node.count("AXChildren").unwrap_or(0);
+                let count = node.count("AXVisibleChildren").unwrap_or(shown.len() as u32);
+                return (shown, all.saturating_sub(count));
+            }
+        }
+        (node.all("AXChildren", most), 0)
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct MacReader;
+
+fn native(element: &Element) -> Result<&Ax> {
+    element.native.as_any().downcast_ref().ok_or_else(|| Problem::new(ErrorCode::TargetGone))
+}
+fn is_same(one: Rect, other: Rect) -> bool {
+    [one.x - other.x, one.y - other.y, one.width - other.width, one.height - other.height].iter().all(|gap| gap.abs() <= SAME)
+}
+
+impl ScreenReader for MacReader {
+    fn read(&self, app: &App, limits: Limits) -> Result<Tree> {
+        let gone = || Problem::about(ErrorCode::AppNotFound, &app.name);
+        let root = Ax::app(app.pid).ok_or_else(gone)?;
+        let asked = root.ask(["AXFocusedWindow", "AXMainWindow", "AXMenuBar", "AXFocusedUIElement"]);
+        let [focused, main, bar, keyboard] = asked.map_err(|status| problem(status, &app.name))?;
+        let names = |menu: &Ax| Some(menu.ask(["AXTitle"]).ok()?).and_then(|[title]| text(&title)).filter(|title| title != "Apple" && !title.is_empty());
+        let menus = ax(&bar).map(|bar| bar.all("AXChildren", 30)).unwrap_or_default();
+        let menu: Vec<_> = menus.iter().filter_map(names).collect();
+        let mut tree = Tree { app: app.clone(), window: None, menu, elements: vec![], default_button: None, truncated: false };
+        // A menu that is open lies above everything else and takes every key.
+        let is_open = |menu: &&Ax| menu.ask(["AXSelected"]).is_ok_and(|[selected]| flag(&selected) == Some(true));
+        let mut roots: Vec<_> = menus.iter().filter(is_open).flat_map(|menu| menu.all("AXChildren", 1)).collect();
+        let Some(window) = ax(&focused).or(ax(&main)).or_else(|| root.all("AXWindows", 1).pop()) else {
+            let everything = Rect::new(-1e5, -1e5, 2e5, 2e5);
+            (tree.elements, tree.truncated) = tree::read(&Reading, roots, everything, "", limits);
+            return Ok(tree);
+        };
+        let thing = Reading.look(&window).ok_or_else(gone)?;
+        let sheet = window
+            .all("AXChildren", limits.children)
+            .into_iter()
+            .find(|child| child.ask(["AXRole"]).is_ok_and(|[role]| text(&role).as_deref() == Some("AXSheet")));
+        let [subrole, modal, default] = window.ask(["AXSubrole", "AXModal", "AXDefaultButton"]).map_err(|status| problem(status, &app.name))?;
+        let is_dialog = sheet.is_some() || flag(&modal) == Some(true) || matches!(text(&subrole).as_deref(), Some("AXDialog" | "AXSystemDialog"));
+        let default = match &sheet {
+            Some(sheet) => sheet.ask(["AXDefaultButton"]).ok().and_then(|[button]| ax(&button)),
+            None => ax(&default),
+        };
+        tree.default_button = default.and_then(|button| tree::again(&Reading, &button)).map(|(_, label)| label);
+        let (title, frame) = (thing.names.first().cloned().unwrap_or_default(), thing.frame.unwrap_or_default());
+        tree.window = Some(WindowRef { number: 0, title, frame, is_dialog });
+        // Behind a sheet nothing can be pressed.
+        roots.push(sheet.unwrap_or(window));
+        // Menus reach beyond their window. Each thing is cut to what is around it, so the screen as a whole is enough here.
+        let seen = if roots.len() > 1 { Rect::new(-1e5, -1e5, 2e5, 2e5) } else { frame };
+        (tree.elements, tree.truncated) = tree::read(&Reading, roots, seen, "window", limits);
+        // What has the keyboard is needed for the rules, even if there was no room for it.
+        if !tree.elements.iter().any(|element| element.states.contains(&State::Focused))
+            && let Some(keyboard) = ax(&keyboard)
+        {
+            let (mut found, _) = tree::read(&Reading, vec![keyboard], Rect::new(-1e5, -1e5, 2e5, 2e5), "window", Limits { listed: 1, visited: 1, ..limits });
+            found.retain(|element| !matches!(element.role, Role::Group | Role::Area));
+            tree.elements.extend(found);
+        }
+        Ok(tree)
+    }
+
+    fn recheck(&self, element: &Element) -> Recheck {
+        let Some((thing, label)) = native(element).ok().and_then(|node| tree::again(&Reading, node)) else { return Recheck::Gone };
+        let label = if thing.role == Role::Text { element.label.clone() } else { label };
+        let frame = thing.frame.unwrap_or_default();
+        if thing.role != element.role || label != element.label || thing.identifier != element.identifier.clone().unwrap_or_default() {
+            Recheck::Changed
+        } else if is_same(frame, element.frame) {
+            Recheck::Same
+        } else {
+            Recheck::Moved(frame)
+        }
+    }
+
+    /// `Ok` also if the app did not answer in time: it may have done it, so the screen has to say.
+    fn perform(&self, element: &Element, action: Action) -> Result<()> {
+        let node = native(element)?;
+        let wanted = ACTIONS.iter().find(|(known, _)| *known == action).map(|(_, name)| *name).unwrap_or_default();
+        // SAFETY: valid objects.
+        let status = unsafe { AXUIElementPerformAction(raw(&node.0), (&raw const *name(wanted)).cast()) };
+        if matches!(status, kAXErrorSuccess | kAXErrorCannotComplete) { Ok(()) } else { Err(problem(status, "")) }
+    }
+
+    /// A text or a number is its value. Yes or no selects a row and gives the keyboard to everything else.
+    fn set(&self, element: &Element, value: Value) -> Result<()> {
+        let node = native(element)?;
+        let done = match value {
+            Value::Text(text) => node.set("AXValue", &CFString::from_str(&text)),
+            Value::Number(number) => node.set("AXValue", &CFNumber::new_f64(number)),
+            Value::Flag(on) => node.set(if element.role == Role::Row { "AXSelected" } else { "AXFocused" }, CFBoolean::new(on)),
+        };
+        done.or_else(|status| if status == kAXErrorCannotComplete { Ok(()) } else { Err(problem(status, "")) })
+    }
+
+    fn at(&self, app: &App, point: Point) -> Result<Option<Element>> {
+        let Some(root) = Ax::app(app.pid) else { return Ok(None) };
+        let mut found = std::ptr::null();
+        // SAFETY: a valid element, and the one that comes back belongs to us.
+        let (status, found) = unsafe {
+            let status = AXUIElementCopyElementAtPosition(raw(&root.0), point.x as f32, point.y as f32, &raw mut found);
+            (status, own(found))
+        };
+        if status == kAXErrorAPIDisabled {
+            return Err(problem(status, &app.name));
+        }
+        let limits = Limits { visited: 40, listed: 1, depth: 2, children: 30, total: std::time::Duration::from_millis(300) };
+        let mut node = ax(&found);
+        // The deepest thing may be the text on a button. What counts is the button.
+        for _ in 0..4 {
+            let Some(here) = node else { break };
+            let (elements, _) = tree::read(&Reading, vec![here.clone()], Rect::new(-1e5, -1e5, 2e5, 2e5), "window", limits);
+            if let Some(element) = elements.into_iter().next().filter(|element| !matches!(element.role, Role::Text | Role::Image | Role::Group | Role::Area)) {
+                return Ok(Some(element));
+            }
+            node = here.ask(["AXParent"]).ok().and_then(|[parent]| ax(&parent));
+        }
+        Ok(None)
+    }
+
+    fn wake(&self, app: &App) {
+        if let Some(root) = Ax::app(app.pid) {
+            let _ = root.set("AXManualAccessibility", CFBoolean::new(true));
+        }
+    }
+}

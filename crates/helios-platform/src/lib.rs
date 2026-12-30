@@ -58,8 +58,12 @@ pub struct Element {
     pub hidden_rows: u32,
     /// A field for searching.
     pub is_search: bool,
+    /// It belongs to a web page and not to the app around it.
+    pub in_page: bool,
     /// Kinds and names of what is around it, from the window inwards.
     pub around: String,
+    /// The file it stands for, as the system says and not as it is written there.
+    pub file: Option<PathBuf>,
     pub native: Arc<dyn NativeElement>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -107,7 +111,8 @@ pub trait ScreenReader: Send + Sync {
     fn recheck(&self, element: &Element) -> Recheck;
     fn perform(&self, element: &Element, action: Action) -> Result<()>;
     fn set(&self, element: &Element, value: Value) -> Result<()>;
-    fn at(&self, point: Point) -> Result<Option<Element>>;
+    /// The control of this app that lies there.
+    fn at(&self, app: &App, point: Point) -> Result<Option<Element>>;
     /// Electron and Chromium build their tree only when asked. Takes about 2 seconds, so call it as soon as a task names the app.
     fn wake(&self, app: &App);
 }

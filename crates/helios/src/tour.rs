@@ -284,3 +284,49 @@ pub fn search() -> Result<(), Box<dyn Error>> {
     search.end();
     Ok(())
 }
+
+/// `helios --read FILE APP…`: writes what Helios sees of these running apps into the file. Presses nothing. Started with `open`,
+/// so that macOS asks for the permission of Helios and not of the terminal.
+pub fn read() -> Result<(), Box<dyn Error>> {
+    use helios_platform::{Apps, Limits, ScreenReader};
+
+    let mut arguments = std::env::args().skip(2);
+    let file = arguments.next().ok_or("helios --read FILE APP…")?;
+    let limits = Limits { visited: 1500, listed: 220, depth: 30, children: 80, total: Duration::from_millis(600) };
+    let mut report = String::new();
+    for name in arguments {
+        let Some(app) = MacApps.running().into_iter().find(|app| app.name == name) else {
+            report += &format!("## {name}: does not run\n");
+            continue;
+        };
+        let mut times = vec![];
+        let tree = loop {
+            let start = Instant::now();
+            let tree = helios_mac::MacReader.read(&app, limits);
+            times.push(start.elapsed().as_millis());
+            if times.len() == 5 {
+                break tree;
+            }
+        };
+        times.sort();
+        match tree {
+            Err(problem) => report += &format!("## {name}: {}\n", problem.message()),
+            Ok(tree) => {
+                let words = helios_platform::tree::outline(&tree.menu, &tree.elements, 12_000, &helios_actions::text::clean);
+                let same = tree.elements.iter().filter(|element| helios_mac::MacReader.recheck(element) == helios_platform::Recheck::Same).count();
+                report += &format!(
+                    "## {name}: {} controls, {} letters, {} ms (longest {}), cut {}, found again {same}, default {:?}, window {:?}\n{words}\n",
+                    tree.elements.len(),
+                    words.chars().count(),
+                    times[2],
+                    times[4],
+                    tree.truncated,
+                    tree.default_button,
+                    tree.window
+                );
+            }
+        }
+    }
+    fs::write(file, report)?;
+    Ok(())
+}

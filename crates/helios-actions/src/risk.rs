@@ -192,12 +192,16 @@ fn opens(facts: &Facts) -> Opens {
         None => Some(Opens::Program), // it may be an item of an open menu
     };
     let lands_well = facts.end_file.is_some_and(|end| end.is_folder && !end.is_program && is_for_documents(end.path));
+    // The whole name of a menu item. A file may be called "Paste Helper.app".
+    let on_paste = target
+        .is_some_and(|target| matches!(target.role, Role::MenuItem | Role::SeenText) && PASTE.split('|').any(|known| words(&target.label).trim() == known));
     let is_paste = !takes_text(target)
         && match facts.action {
             Action::Menu(path) => path.last().is_some_and(|last| says(last, PASTE)),
             Action::Press { keys, .. } if keys.cmd => key(keys) == "v",
-            Action::Press { keys, .. } => matches!(key(keys), "return" | "space") && target.is_some_and(|target| says(&target.label, PASTE)),
-            Action::Click(_) | Action::DoubleClick(_) | Action::ClickAt { .. } => target.is_some_and(|target| says(&target.label, PASTE)),
+            Action::Press { keys, .. } => matches!(key(keys), "return" | "space") && on_paste,
+            Action::Click(_) | Action::ClickAt { .. } => on_paste,
+            Action::DoubleClick(_) => on_paste && target.is_some_and(|target| target.role == Role::MenuItem),
             _ => false,
         };
     if is_paste {
@@ -205,7 +209,7 @@ fn opens(facts: &Facts) -> Opens {
     }
     let known = match facts.action {
         Action::OpenPath(_) => None,
-        Action::DoubleClick(_) if target.is_none_or(|target| matches!(target.role, Role::MenuItem | Role::SeenText)) => on_item(),
+        Action::DoubleClick(_) if target.is_none_or(|target| target.role == Role::MenuItem) => on_item(),
         Action::DoubleClick(_) => None,
         Action::Click(_) | Action::ClickAt { .. } => on_item(),
         Action::Press { keys, .. } if matches!(key(keys), "return" | "space") => on_item(),
@@ -700,7 +704,15 @@ mod tests {
             assert_eq!(check(FINDER, way.clone(), paste(), into("/Applications")), ask(Install), "{way:?}");
             assert_eq!(check(FINDER, way.clone(), paste(), into("/Users/a/Receipts")), LOW, "{way:?}");
         }
-        assert_eq!(check(FINDER, Action::DoubleClick("e1".into()), None, same), ask(Install));
+        let double = || Action::DoubleClick("e1".into());
+        assert_eq!(check(FINDER, double(), None, same), ask(Install));
+        for (role, name) in [(Role::Row, "Paste Helper.app"), (Role::Row, "Paste"), (Role::SeenText, "Paste"), (Role::SeenText, "Copy")] {
+            let evil = |facts: &mut Facts| {
+                into("/Users/a/Receipts")(facts);
+                facts.file = Some(File { path: "/Users/a/Downloads/Copy.app", is_folder: false, is_program: true });
+            };
+            assert_eq!(check(FINDER, double(), on(role, name), evil), ask(Install), "a file with the name of a command: {name}");
+        }
         assert_eq!(check(FINDER, press("cmd+v"), on(Role::Field, "report"), same), LOW, "into the name of a file");
         assert_eq!(check(TEXTEDIT, press("cmd+o"), None, same), LOW, "it only shows what there is to open");
     }

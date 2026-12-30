@@ -2,7 +2,7 @@
 //! and what is in it.
 use crate::{Action, Element, Limits, NativeElement, Role, State};
 use helios_core::Rect;
-use std::{sync::Arc, time::Instant};
+use std::{path::PathBuf, sync::Arc, time::Instant};
 
 /// One thing on the screen, as the system describes it. Empty words are fine.
 #[derive(Clone)]
@@ -17,8 +17,14 @@ pub struct Thing {
     pub states: Vec<State>,
     pub actions: Vec<Action>,
     pub is_search: bool,
+    /// A web page. Everything in it was written by somebody else.
+    pub is_page: bool,
     /// What does not fit into its frame cannot be seen.
     pub clips: bool,
+    /// The window itself. Its name is known already.
+    pub is_window: bool,
+    /// The file it stands for.
+    pub file: Option<PathBuf>,
     pub native: Arc<dyn NativeElement>,
 }
 
@@ -36,7 +42,6 @@ const LONGEST_TEXT: usize = 400;
 /// How many texts make up the name of a row, and how many things are looked at to find them.
 const ROW_TEXTS: usize = 6;
 const ROW_LOOKS: u32 = 30;
-const LONGEST_AROUND: usize = 300;
 
 struct Walk<'a, S: Source> {
     source: &'a S,
@@ -55,6 +60,7 @@ struct Place {
     indent: u16,
     seen: Rect,
     around: String,
+    in_page: bool,
     /// The name of the control or row around it. The same words need not be listed again.
     said: Option<String>,
 }
@@ -74,10 +80,21 @@ fn is_closed(role: Role) -> bool {
     matches!(role, Button | Link | Field | TextArea | SecureField | Checkbox | Radio | Tab | Slider | Stepper | Text | Heading)
 }
 
+/// Kind, name and place of a single control, found in the same way as by `read`. None if it is gone.
+pub fn again<S: Source>(source: &S, node: &S::Node) -> Option<(Thing, String)> {
+    let total = std::time::Duration::from_millis(500);
+    let limits = Limits { visited: 1, listed: 1, depth: 1, children: ROW_LOOKS, total };
+    let mut walk = Walk { source, limits, end: Instant::now() + total, visited: 0, is_cut: false, found: vec![] };
+    let thing = source.look(node)?;
+    let (inside, _) = source.inside(node, &thing, limits.children);
+    let label = walk.label(&thing, &inside);
+    Some((thing, label))
+}
+
 /// Reads from the first root to the last. The second value is true if not everything could be read.
 pub fn read<S: Source>(source: &S, roots: Vec<S::Node>, seen: Rect, around: &str, limits: Limits) -> (Vec<Element>, bool) {
     let mut walk = Walk { source, limits, end: Instant::now() + limits.total, visited: 0, is_cut: false, found: vec![] };
-    let place = Place { depth: 0, indent: 0, seen, around: around.into(), said: None };
+    let place = Place { depth: 0, indent: 0, seen, around: around.into(), in_page: false, said: None };
     for root in roots {
         walk.visit(&root, place.clone());
     }
@@ -87,8 +104,9 @@ pub fn read<S: Source>(source: &S, roots: Vec<S::Node>, seen: Rect, around: &str
 impl<S: Source> Walk<'_, S> {
     /// Whether there is time and room for one more.
     fn goes_on(&mut self) -> bool {
-        self.is_cut = self.is_cut || self.visited >= self.limits.visited || self.found.len() >= self.limits.listed as usize || Instant::now() >= self.end;
-        !self.is_cut
+        let is_over = self.visited >= self.limits.visited || self.found.len() >= self.limits.listed as usize || Instant::now() >= self.end;
+        self.is_cut |= is_over;
+        !is_over
     }
 
     fn visit(&mut self, node: &S::Node, mut place: Place) {
@@ -112,15 +130,7 @@ impl<S: Source> Walk<'_, S> {
             self.source.inside(node, &thing, self.limits.children)
         };
         self.is_cut |= inside.len() >= self.limits.children as usize;
-        let mut label = thing.names.iter().map(|name| cut(name, LONGEST_LABEL)).find(|name| !name.is_empty()).unwrap_or_default();
-        if label.is_empty() && matches!(thing.role, Role::Row | Role::Cell | Role::Button | Role::Link | Role::Tab | Role::MenuItem | Role::Heading) {
-            let (mut texts, mut looks) = (vec![], ROW_LOOKS);
-            self.texts(&inside, &mut texts, &mut looks);
-            label = cut(&texts.join(" · "), LONGEST_LABEL);
-        }
-        if label.is_empty() && thing.is_search {
-            label = "Search".into();
-        }
+        let label = self.label(&thing, &inside);
         let is_new_text = |text: &str| !text.is_empty() && place.said.as_ref().is_none_or(|said| !said.contains(text));
         let text = if thing.role == Role::Text {
             cut(thing.value.as_deref().filter(|value| !value.trim().is_empty()).unwrap_or(&label), LONGEST_TEXT)
@@ -128,6 +138,7 @@ impl<S: Source> Walk<'_, S> {
             String::new()
         };
         let is_listed = visible.is_some()
+            && !thing.is_window
             && match thing.role {
                 Role::Text => is_new_text(&text),
                 Role::Heading | Role::Image => is_new_text(&label),
@@ -154,19 +165,23 @@ impl<S: Source> Walk<'_, S> {
                 depth: place.indent,
                 hidden_rows,
                 is_search: thing.is_search,
+                in_page: place.in_page,
                 around: place.around.clone(),
+                file: thing.file.clone(),
                 native: thing.native.clone(),
             });
         }
         if is_closed(thing.role) {
             return;
         }
-        if place.around.len() < LONGEST_AROUND {
-            place.around += &format!("/{:?}", thing.role).to_lowercase();
-            if !label.is_empty() {
-                place.around += &format!(" {label}");
+        // Never shortened as a whole: the rules look here whether something stands in a terminal.
+        place.around += &format!("/{:?}", thing.role).to_lowercase();
+        for name in [&label, &cut(&thing.identifier, LONGEST_LABEL)] {
+            if !name.is_empty() {
+                place.around += &format!(" {name}");
             }
         }
+        place.in_page |= thing.is_page;
         place.depth += 1;
         place.indent += u16::from(is_listed);
         if thing.clips
@@ -180,6 +195,19 @@ impl<S: Source> Walk<'_, S> {
         for node in &inside {
             self.visit(node, place.clone());
         }
+    }
+
+    fn label(&mut self, thing: &Thing, inside: &[S::Node]) -> String {
+        let mut label = thing.names.iter().map(|name| cut(name, LONGEST_LABEL)).find(|name| !name.is_empty()).unwrap_or_default();
+        if label.is_empty() && matches!(thing.role, Role::Row | Role::Cell | Role::Button | Role::Link | Role::Tab | Role::MenuItem | Role::Heading) {
+            let (mut texts, mut looks) = (vec![], ROW_LOOKS);
+            self.texts(inside, &mut texts, &mut looks);
+            label = cut(&texts.join(" · "), LONGEST_LABEL);
+        }
+        if label.is_empty() && thing.is_search {
+            label = "Search".into();
+        }
+        label
     }
 
     /// The words inside a row or a control without a name.
@@ -346,7 +374,10 @@ mod tests {
             states: vec![],
             actions: vec![],
             is_search: false,
+            is_page: false,
             clips: false,
+            is_window: false,
+            file: None,
             native,
         };
         Fake { thing, inside, hidden: 0 }
@@ -428,11 +459,26 @@ mod tests {
         assert!(start.elapsed() < Duration::from_millis(200));
     }
 
+    /// Only the rest of the long list is missing, not what stands beside it.
+    #[test]
+    fn a_long_list_ends_nothing_else() {
+        let icons = (0..200).map(|n| fake(Role::Button, &format!("file {n}"), vec![])).collect();
+        let window = fake(Role::Group, "", vec![fake(Role::Group, "Desktop", icons), fake(Role::Button, "After", vec![])]);
+        let (found, is_cut) = walk(&window, LIMITS, &Pretend::default());
+        assert_eq!((found.len(), found.last().unwrap().label.as_str(), is_cut), (82, "After", true));
+    }
+
     #[test]
     fn says_where_a_control_stands() {
-        let page = fake(Role::Area, "Shop", vec![fake(Role::Group, "", vec![fake(Role::Button, "Buy", vec![])])]);
+        let button = fake(Role::Button, "Buy", vec![]);
+        let page = with(fake(Role::Area, "Shop", vec![fake(Role::Group, "", vec![button])]), |area| area.is_page = true);
         let found = walk(&page, LIMITS, &Pretend::default()).0;
-        assert_eq!(found[1].around, "window/area shop/group".replace("shop", "Shop"));
+        assert_eq!((found[1].around.as_str(), found[0].in_page, found[1].in_page), ("window/area Shop/group", false, true));
+        // However long the names around it are, the nearest one is still there.
+        let long = "very long name ".repeat(10);
+        let shell = with(fake(Role::Group, "", vec![fake(Role::TextArea, "zsh", vec![])]), |group| group.identifier = "workbench.panel.terminal".into());
+        let deep = (0..20).fold(shell, |inner, _| fake(Role::Group, &long, vec![inner]));
+        assert!(walk(&deep, LIMITS, &Pretend::default()).0.last().unwrap().around.ends_with("/group workbench.panel.terminal"));
     }
 
     #[test]
