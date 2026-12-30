@@ -37,6 +37,7 @@ unsafe extern "C" {
     pub fn RegisterEventHotKey(code: u32, modifiers: u32, id: EventHotKeyID, target: Ref, options: u32, key: *mut Ref) -> i32;
     pub fn UnregisterEventHotKey(key: Ref) -> i32;
     pub fn TISCopyCurrentKeyboardLayoutInputSource() -> Ref;
+    pub fn TISCopyCurrentASCIICapableKeyboardLayoutInputSource() -> Ref;
     pub fn TISGetInputSourceProperty(source: Ref, key: Ref) -> Ref;
     pub static kTISPropertyUnicodeKeyLayoutData: Ref;
     pub fn LMGetKbdType() -> u8;

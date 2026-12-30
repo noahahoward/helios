@@ -76,7 +76,7 @@ pub struct Facts<'a> {
     pub end: Option<&'a Target>,
     /// What it would open. None if nobody knows.
     pub file: Option<File<'a>>,
-    /// The same for the place where something is dropped.
+    /// The same for the place where something is dropped or pasted.
     pub end_file: Option<File<'a>>,
     /// The button that return presses in this window.
     pub default_button: Option<&'a str>,
@@ -113,8 +113,9 @@ const DOCUMENTS: &str = "txt|md|rtf|rtfd|pdf|png|jpg|jpeg|heic|gif|webp|tiff|bmp
                          numbers|key|mp3|m4a|wav|aiff|flac|mp4|mov|m4v|epub|zip";
 const APP_FOLDERS: [&str; 3] = ["/applications/", "/system/applications/", "/system/library/coreservices/applications/"];
 /// What Finder offers for a file and what opens nothing. What deletes or shares has rules of its own.
-const HARMLESS_ITEMS: &str = "copy|cut|paste|paste item|duplicate|rename|get info|show inspector|quick look|new folder|new folder with selection|compress|\
+const HARMLESS_ITEMS: &str = "copy|cut|duplicate|rename|get info|show inspector|quick look|new folder|new folder with selection|compress|\
                               make alias|select all|undo|redo|show in enclosing folder|move to trash|move to bin|share|tags|close window|new finder window|new tab|find";
+const PASTE: &str = "paste|paste item|paste items|move item here|move items here";
 /// In a window that runs commands, only these keys are sure to run nothing.
 const HARMLESS_KEYS: &str = "up down left right pageup pagedown home end esc tab cmd+c cmd+f cmd+up cmd+down cmd+home cmd+end";
 /// Keys that only move through a page.
@@ -177,10 +178,26 @@ fn opens(facts: &Facts) -> Opens {
     };
     let target = facts.target;
     let on_item = || match target {
-        Some(target) if target.role == Role::MenuItem => item(&target.label),
-        Some(target) if target.role == Role::SeenText && says(&target.label, "open") => Some(Opens::Program),
-        _ => Some(Opens::Nothing),
+        Some(target) if matches!(target.role, Role::MenuItem | Role::SeenText) => item(&target.label),
+        Some(_) => Some(Opens::Nothing),
+        None => Some(Opens::Program), // it may be an item of an open menu
     };
+    // Whatever lies in these folders gets started sooner or later, by the user or by the system itself.
+    let lands_well = facts.end_file.is_some_and(|end| {
+        let path = format!("{}/", end.path.to_lowercase().trim_end_matches('/'));
+        end.is_folder && !end.is_program && !path.contains("/applications/") && !path.contains("/library/") && !path.starts_with("/system/")
+    });
+    let is_paste = !takes_text(target)
+        && match facts.action {
+            Action::Menu(path) => path.last().is_some_and(|last| says(last, PASTE)),
+            Action::Press { keys, .. } if keys.cmd => key(keys) == "v",
+            Action::Press { keys, .. } => matches!(key(keys), "return" | "space") && target.is_some_and(|target| says(&target.label, PASTE)),
+            Action::Click(_) | Action::ClickAt { .. } => target.is_some_and(|target| says(&target.label, PASTE)),
+            _ => false,
+        };
+    if is_paste {
+        return if lands_well { Opens::Nothing } else { Opens::Program };
+    }
     let known = match facts.action {
         Action::OpenPath(_) | Action::DoubleClick(_) => None,
         Action::Click(_) | Action::ClickAt { .. } => on_item(),
@@ -191,9 +208,7 @@ fn opens(facts: &Facts) -> Opens {
         Action::Menu(path) if path.first().is_some_and(|menu| ["edit", "view", "go", "window", "help"].contains(&words(menu).trim())) => Some(Opens::Nothing),
         Action::Menu(path) => path.last().map_or(Some(Opens::Program), |last| item(last)),
         // Dropping a file onto a program opens it there.
-        Action::Drag { .. } | Action::DragAt { .. } => {
-            Some(if facts.end_file.is_some_and(|end| end.is_folder && !end.is_program) { Opens::Nothing } else { Opens::Program })
-        }
+        Action::Drag { .. } | Action::DragAt { .. } => Some(if lands_well { Opens::Nothing } else { Opens::Program }),
         _ => Some(Opens::Nothing),
     };
     if let Some(known) = known {
@@ -649,6 +664,17 @@ mod tests {
             let end_target: &Target = Box::leak(Box::new(on(Role::Row, "Preview").unwrap()));
             assert_eq!(check(FINDER, drag(), row(), |facts| (facts.end, facts.end_file) = (Some(end_target), end)), expected, "{end:?}");
         }
+        // Pasting and dropping: what counts is where it lands.
+        let into = |path: &'static str| move |facts: &mut Facts| facts.end_file = Some(File { path, is_folder: true, is_program: false });
+        for way in [press("cmd+v"), press("cmd+opt+v"), menu(&["Edit", "Paste Item"]), drag()] {
+            let target = || on(Role::Row, "x");
+            assert_eq!(check(FINDER, way.clone(), target(), into("/Users/a/Receipts")), LOW, "{way:?}");
+            for folder in ["/Applications", "/Applications/Utilities", "/Users/a/Applications", "/Users/a/Library/LaunchAgents", "/Library/Scripts"] {
+                assert_eq!(check(FINDER, way.clone(), target(), into(folder)), ask(Install), "{way:?} {folder}");
+            }
+            assert_eq!(check(FINDER, way.clone(), target(), same), ask(Install), "{way:?}");
+        }
+        assert_eq!(check(FINDER, press("cmd+v"), on(Role::Field, "report"), same), LOW, "into the name of a file");
         assert_eq!(check(TEXTEDIT, press("cmd+o"), None, same), LOW, "it only shows what there is to open");
     }
 
@@ -678,7 +704,10 @@ mod tests {
         use Category::*;
         let nothing = || Action::ClickAt { x: 5, y: 5 };
         assert_eq!(check(SAFARI, nothing(), None, page), ask(Submit));
-        assert_eq!(check(FINDER, nothing(), None, same), LOW);
+        assert_eq!(check(TEXTEDIT, nothing(), None, same), LOW);
+        assert_eq!(check(FINDER, nothing(), None, same), ask(Install), "perhaps an item of an open menu");
+        assert_eq!(check(FINDER, nothing(), on(Role::SeenText, "Archive Utility"), same), ask(Install));
+        assert_eq!(check(FINDER, nothing(), on(Role::SeenText, "Rename"), same), LOW);
         assert_eq!(check(SAFARI, nothing(), on(Role::SeenText, "Buy"), page), ask(Purchase), "the text that lies there");
         assert_eq!(check(TEXTEDIT, click(), button(""), dialog), ask(Submit));
         assert_eq!(check(TEXTEDIT, click(), button(""), same), LOW);

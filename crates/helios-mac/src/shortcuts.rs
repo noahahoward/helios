@@ -104,7 +104,7 @@ impl Shortcuts for MacShortcuts {
 
     fn label(&self, keys: Keys) -> String {
         let signs: String = [(8, '⌃'), (4, '⌥'), (2, '⇧'), (1, '⌘')].iter().filter(|(bit, _)| keys.modifiers & bit != 0).map(|(_, sign)| *sign).collect();
-        let name = name(keys.code);
+        let name = name(keys.code, self._main);
         // A word needs a little air behind the signs, a letter does not.
         let gap = if signs.is_empty() || name.chars().count() < 2 { "" } else { " " };
         format!("{signs}{gap}{name}")
@@ -120,7 +120,7 @@ impl Drop for MacShortcuts {
 }
 
 /// What is printed on the key: a fixed name, or the letter the user's keyboard layout has there.
-fn name(code: u16) -> String {
+fn name(code: u16, main: MainThreadMarker) -> String {
     let fixed = match code {
         49 => "Space",
         36 => "Return",
@@ -148,16 +148,17 @@ fn name(code: u16) -> String {
         109 => "F10",
         103 => "F11",
         111 => "F12",
-        _ => return letter(code).unwrap_or_else(|| format!("Key {code}")),
+        _ => return letter(code, false, main).unwrap_or_else(|| format!("Key {code}")),
     };
     fixed.into()
 }
 
-fn letter(code: u16) -> Option<String> {
+/// `latin` asks the keyboard with Latin letters that stands behind one without.
+pub(crate) fn letter(code: u16, latin: bool, _on_the: MainThreadMarker) -> Option<String> {
     let (mut dead, mut length, mut text) = (0, 0, [0u16; 4]);
-    // SAFETY: on the main thread (MacShortcuts cannot leave it). The layout data belongs to the source, which is let go last.
+    // SAFETY: on the main thread, as the marker proves. The layout data belongs to the source, which is let go last.
     let status = unsafe {
-        let source = TISCopyCurrentKeyboardLayoutInputSource();
+        let source = if latin { TISCopyCurrentASCIICapableKeyboardLayoutInputSource() } else { TISCopyCurrentKeyboardLayoutInputSource() };
         if source.is_null() {
             return None;
         }

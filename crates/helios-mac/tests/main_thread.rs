@@ -24,11 +24,28 @@ fn main() {
     drop(shortcuts);
     MacShortcuts::new(main).take(Shortcut::Stop, rare, quiet()).expect("given back at the end");
 
+    keyboard(main);
     let displays = displays(main);
     assert!(displays.0.iter().filter(|d| d.is_main).count() == 1 && displays.0.iter().all(|d| d.bounds.width > 0.0 && d.scale >= 1.0), "{displays:?}");
     overlay(main, &displays);
     desk(main, &displays);
     println!("main thread: ok");
+}
+
+/// Every key a model may name exists on this keyboard, each only once.
+#[cfg(target_os = "macos")]
+fn keyboard(main: objc2::MainThreadMarker) {
+    use helios_platform::Input;
+
+    let input = helios_mac::MacInput::new(main);
+    let signs = ('a'..='z').chain('0'..='9').map(String::from);
+    let named = "comma period minus slash return tab esc space delete forwarddelete up down left right home end pageup pagedown f1 f20 cmd shift opt ctrl";
+    let mut codes: Vec<_> = signs.chain(named.split(' ').map(String::from)).map(|key| input.key_code(&key).unwrap_or_else(|| panic!("no key {key}"))).collect();
+    let count = codes.len();
+    codes.sort();
+    codes.dedup();
+    assert_eq!((codes.len(), input.key_code("banana")), (count, None));
+    let _ = input.user_events(); // only looks
 }
 
 /// Nothing appears. Every state is drawn into target/pictures for a person to look at.

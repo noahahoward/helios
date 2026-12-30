@@ -12,6 +12,7 @@ struct State {
     held: Vec<Held>,
     count: usize,
     push_away: Option<usize>,
+    user: UserEvents,
     then: Option<(usize, Box<dyn FnOnce() + Send>)>,
 }
 
@@ -35,6 +36,12 @@ impl FakeInput {
     /// After this many events the user moves the mouse somewhere else.
     pub fn push_away_after(&self, events: usize) {
         self.state().push_away = Some(events);
+    }
+    /// The user's own hand did this much more.
+    pub fn user_does(&self, more: UserEvents) {
+        let user = &mut self.state().user;
+        *user =
+            UserEvents { keys: user.keys + more.keys, buttons: user.buttons + more.buttons, wheel: user.wheel + more.wheel, moves: user.moves + more.moves };
     }
     /// Runs this right after so many events, still inside the last one.
     pub fn then_after(&self, events: usize, run: impl FnOnce() + Send + 'static) {
@@ -89,6 +96,6 @@ impl Input for FakeInput {
         KEYS.iter().position(|known| *known == key).map(|place| place as u16)
     }
     fn user_events(&self) -> UserEvents {
-        UserEvents::default()
+        self.state().user
     }
 }

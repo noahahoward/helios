@@ -34,6 +34,8 @@ pub struct Fingers {
     arbiter: Arbiter,
     /// What is pressed right now. Also the lock that puts every press before or after a stop, never into the middle of one.
     held: Mutex<Vec<Held>>,
+    /// Where Helios last put the pointer.
+    put: Mutex<Option<Point>>,
 }
 
 /// One action. When it ends, in whatever way, everything it holds is let go.
@@ -49,11 +51,16 @@ impl Drop for Grip<'_> {
 
 impl Fingers {
     pub fn new(input: Arc<dyn Input>, arbiter: Arbiter) -> Self {
-        Self { input, arbiter, held: Mutex::default() }
+        Self { input, arbiter, held: Mutex::default(), put: Mutex::default() }
     }
 
     fn held(&self) -> MutexGuard<'_, Vec<Held>> {
         self.held.lock().unwrap_or_else(|broken| broken.into_inner())
+    }
+
+    /// Where the pointer should be, if Helios has moved it.
+    pub fn put(&self) -> Option<Point> {
+        *self.put.lock().unwrap_or_else(|broken| broken.into_inner())
     }
 
     /// Lets go of everything, the last first. From any thread, at any time; a stop calls it. How many there were.
@@ -194,6 +201,7 @@ impl Grip<'_> {
     fn move_to(&self, at: Point) -> Result<()> {
         let _in_order = self.fingers.held();
         self.check()?;
+        *self.fingers.put.lock().unwrap_or_else(|broken| broken.into_inner()) = Some(at);
         self.fingers.input.move_to(at)
     }
 
