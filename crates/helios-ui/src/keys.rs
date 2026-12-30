@@ -15,7 +15,7 @@ const CONTROL: u8 = 8;
 /// Escape, Space and P on this system's keyboards.
 const CODES: [u16; 3] = if cfg!(windows) { [0x1B, 0x20, 0x50] } else { [53, 49, 35] };
 
-pub const SUMMON: Key<Keys> = Key { name: "shortcut.summon", fallback: || Keys { code: CODES[1], modifiers: CONTROL | ALT } };
+pub const SUMMON: Key<Keys> = Key { name: "shortcut.summon", fallback: || Keys { code: CODES[1], modifiers: CONTROL } };
 pub const PAUSE: Key<Keys> = Key { name: "shortcut.pause", fallback: || Keys { code: CODES[2], modifiers: CONTROL | ALT } };
 pub const STOP: Key<Keys> = Key { name: "shortcut.stop", fallback: || Keys { code: CODES[0], modifiers: 0 } };
 

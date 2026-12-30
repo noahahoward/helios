@@ -30,7 +30,7 @@ Prefer to build it yourself? macOS does not block that. You need Xcode and three
 
 ### Then
 
-Press **Download** on a model, press **Start**, and press ⌃⌥Space anywhere to ask for something.
+Press **Download** on a model, press **Start**, and press ⌃Space anywhere to ask for something.
 
 ## Privacy
 

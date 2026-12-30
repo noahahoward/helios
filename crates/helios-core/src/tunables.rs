@@ -21,3 +21,11 @@ pub const GLIDE_LONGEST: f64 = 0.45;
 pub const EDGE_STRIP: f64 = 3.0;
 /// How long the tick or cross stays beside the cursor.
 pub const RESULT_SHOWN: Duration = Duration::from_millis(1200);
+/// Hot corners. Points around the corner that count as being in it.
+pub const CORNER_SIZE: f64 = 2.0;
+/// Points per second. Slower is somebody on the way to something else.
+pub const CORNER_SPEED: f64 = 900.0;
+/// The speed is measured over about this many seconds.
+pub const CORNER_MEMORY: f64 = 0.12;
+/// Points the mouse has to go away before the same corner counts again.
+pub const CORNER_AWAY: f64 = 60.0;

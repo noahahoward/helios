@@ -1,12 +1,12 @@
 //! Stand-ins for the operating system. Only tests use them.
 #![forbid(unsafe_code)]
 use helios_core::{ErrorCode, Problem, Result, settings::Keys};
-use helios_platform::{Shortcut, Shortcuts};
+use helios_platform::{Allowed, AppId, Permission, Permissions, Shortcut, Shortcuts};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
     rc::Rc,
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 
 type Pressed = Arc<dyn Fn(bool) + Send + Sync>;
@@ -55,5 +55,52 @@ impl Shortcuts for FakeShortcuts {
 
     fn label(&self, keys: Keys) -> String {
         format!("key {}", keys.code)
+    }
+}
+
+#[derive(Default)]
+pub struct Granted {
+    pub all: bool,
+    pub screen: bool,
+    pub apps: Vec<String>,
+    log: Vec<String>,
+}
+
+/// What the user has allowed in the system's settings, and what Helios asked for.
+#[derive(Clone, Default)]
+pub struct FakePermissions(Arc<Mutex<Granted>>);
+
+impl FakePermissions {
+    pub fn set(&self, change: impl FnOnce(&mut Granted)) {
+        change(&mut self.0.lock().unwrap());
+    }
+    pub fn allow(&self, app: &str) {
+        self.set(|granted| granted.apps.push(app.into()));
+    }
+    pub fn log(&self) -> Vec<String> {
+        self.0.lock().unwrap().log.clone()
+    }
+}
+
+impl Permissions for FakePermissions {
+    fn state(&self, what: Permission) -> Allowed {
+        let granted = self.0.lock().unwrap();
+        match what {
+            Permission::Control if granted.all => Allowed::All,
+            Permission::Control if !granted.apps.is_empty() => Allowed::Some,
+            Permission::Screen if granted.screen => Allowed::All,
+            _ => Allowed::No,
+        }
+    }
+    fn may_control(&self, app: &AppId) -> bool {
+        let granted = self.0.lock().unwrap();
+        granted.all || granted.apps.contains(&app.0)
+    }
+    fn ask(&self, what: Permission, app: Option<&AppId>) {
+        let app = app.map(|app| format!(" {}", app.0)).unwrap_or_default();
+        self.set(|granted| granted.log.push(format!("ask {what:?}{app}")));
+    }
+    fn open_settings(&self, what: Permission) {
+        self.set(|granted| granted.log.push(format!("settings {what:?}")));
     }
 }
