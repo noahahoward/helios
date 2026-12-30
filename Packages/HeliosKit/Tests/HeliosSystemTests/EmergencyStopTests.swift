@@ -77,14 +77,37 @@ struct MainThreadWatchdogTests {
 }
 
 @MainActor struct SessionMonitorTests {
+    private let arbiter = Arbiter()
+
     /// After unlocking, somebody else may sit at the Mac. Helios goes on only when it is told to.
     @Test func lockHolds() {
-        let arbiter = Arbiter(), monitor = SessionMonitor(arbiter: arbiter)
-        monitor.changed(locked: true)
+        let monitor = SessionMonitor(arbiter: arbiter)
+        monitor.changed(.screenLocked, true)
         #expect(arbiter.current == .locked && monitor.isLocked)
-        monitor.changed(locked: false)
+        monitor.changed(.screenLocked, false)
         #expect(arbiter.current == .locked && !monitor.isLocked)
         arbiter.release(.locked)
         #expect(arbiter.current == nil)
+    }
+
+    /// The Mac wakes up with its screen still locked.
+    @Test func wakingIsNotUnlocking() {
+        let monitor = SessionMonitor(arbiter: arbiter)
+        monitor.changed(.screenLocked, true)
+        monitor.changed(.asleep, true)
+        monitor.changed(.asleep, false)
+        #expect(monitor.isLocked)
+        arbiter.release(.locked)
+        #expect(arbiter.current == .locked)
+        monitor.changed(.screenLocked, false)
+        #expect(!monitor.isLocked)
+    }
+
+    @Test(arguments: [([:], true), (["kCGSSessionOnConsoleKey": true], false), (["kCGSSessionOnConsoleKey": true, "CGSSessionScreenIsLocked": true], true), (["kCGSSessionOnConsoleKey": false], true)]
+          as [([String: Bool], Bool)])
+    func looksWhenItStarts(session: [String: Bool], held: Bool) {
+        let monitor = SessionMonitor(arbiter: arbiter)
+        monitor.look(at: session.isEmpty ? nil : session)
+        #expect(monitor.isLocked == held, "if macOS does not say, assume nobody is there")
     }
 }

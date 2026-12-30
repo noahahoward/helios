@@ -35,6 +35,22 @@ struct ArbiterTests {
         #expect(arbiter.current == nil)
     }
 
+    /// A new task clears an old stop. It must not clear the lock: nobody is there to watch.
+    @Test func onlyUnlockingEndsTheLock() {
+        let arbiter = Arbiter()
+        arbiter.session(isLocked: true)
+        arbiter.hold(.stopped)
+        arbiter.release(.stopped)
+        #expect(arbiter.current == .locked)
+        arbiter.release(.locked)
+        #expect(arbiter.current == .locked, "still locked, so Continue does nothing")
+        arbiter.session(isLocked: false)
+        #expect(arbiter.current == .locked, "unlocking alone does not go on either")
+        arbiter.hold(.user)
+        arbiter.release(.locked)
+        #expect(arbiter.current == nil)
+    }
+
     @Test func epochRisesOnHold() {
         let arbiter = Arbiter()
         for reason in [HoldReason.button, .user, .locked, .stopped] {
@@ -43,6 +59,7 @@ struct ArbiterTests {
             #expect(arbiter.epoch.value > before.value, "\(reason) ends the action in progress")
         }
         arbiter.release(.stopped)
+        arbiter.release(.locked)
         let before = arbiter.epoch
         arbiter.hold(.voice)
         arbiter.release(.voice)

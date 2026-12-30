@@ -48,6 +48,9 @@ struct DisplayMapTests {
         // The far corner has to stay inside: one point further belongs to whatever is next to it.
         let corner = DisplayMap.point(NormalizedPoint(x: 1000, y: 1000), in: seen)
         #expect(seen.contains(corner) && corner.x > 698 && corner.y > 448)
+        for wild in [NormalizedPoint(x: -50, y: 500), NormalizedPoint(x: 500, y: 99_999), NormalizedPoint(x: .min, y: .max)] {
+            #expect(seen.contains(DisplayMap.point(wild, in: seen)), "whatever a model writes, the point stays in the picture it saw")
+        }
         #expect(DisplayMap.normalized(GlobalPoint(x: 300, y: 250), in: seen) == NormalizedPoint(x: 500, y: 500))
         #expect(DisplayMap.normalized(GlobalPoint(x: 701, y: 250), in: seen) == nil)
     }

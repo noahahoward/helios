@@ -52,9 +52,10 @@ public struct DisplayMap: Equatable, Sendable {
     public func local(_ r: GlobalRect, on d: DisplayInfo) -> CGRect { CGRect(x: r.x - d.bounds.x, y: r.y - d.bounds.y, width: r.width, height: r.height) }
 
     /// Where a point of 0…1000 in a picture lies on the screen. 1000 is the last point inside, not the first one outside.
+    /// Numbers beyond that end at the edge, so the point never leaves the picture.
     public static func point(_ n: NormalizedPoint, in captured: GlobalRect) -> GlobalPoint {
-        GlobalPoint(x: min(captured.x + captured.width * Double(n.x) / 1000, captured.x + captured.width - 1),
-                    y: min(captured.y + captured.height * Double(n.y) / 1000, captured.y + captured.height - 1))
+        func place(_ value: Int, _ start: Double, _ length: Double) -> Double { start + min(length * Double(min(max(value, 0), 1000)) / 1000, max(length - 1, 0)) }
+        return GlobalPoint(x: place(n.x, captured.x, captured.width), y: place(n.y, captured.y, captured.height))
     }
 
     /// nil if the point is not in the picture.

@@ -9,6 +9,7 @@ public enum HoldReason: Int, CaseIterable, Sendable { case voice = 30, button = 
 public final class Arbiter: Sendable {
     private struct State {
         var holds: Set<HoldReason> = []
+        var sessionIsLocked = false
         var epoch: UInt64 = 0
         var waiting: [UUID: CheckedContinuation<Void, any Error>] = [:]
         var current: HoldReason? { holds.max { $0.rawValue < $1.rawValue } }
@@ -34,10 +35,20 @@ public final class Arbiter: Sendable {
         for waiting in ended { waiting.resume(throwing: HeliosError(.stopped)) }
     }
 
-    /// Ends this hold and every weaker one. A stronger one stays.
+    /// Whether the screen is locked, the Mac asleep or somebody else logged in. Locking holds. Unlocking only makes it possible
+    /// to go on; the hold ends with release(.locked).
+    public func session(isLocked: Bool) {
+        state.withLock { $0.sessionIsLocked = isLocked }
+        if isLocked { hold(.locked) }
+    }
+
+    /// Ends this hold and every weaker one. A stronger one stays, and so does the lock: only release(.locked) ends it, and only
+    /// once the session is unlocked.
     public func release(_ reason: HoldReason) {
         let free = state.withLock { state -> [CheckedContinuation<Void, any Error>] in
-            state.holds = state.holds.filter { $0.rawValue > reason.rawValue }
+            state.holds = state.holds.filter { hold in
+                hold == .locked ? reason != .locked || state.sessionIsLocked : hold.rawValue > reason.rawValue
+            }
             guard state.holds.isEmpty else { return [] }
             defer { state.waiting = [:] }
             return Array(state.waiting.values)
