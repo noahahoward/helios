@@ -1,6 +1,7 @@
 #if HELIOS_DIAGNOSTICS
 import AppKit
 import Carbon.HIToolbox
+import HeliosCore
 
 /// What the probes share: the fixture app, events with Helios' mark, and simple accessibility calls.
 struct FixtureCopy {
@@ -33,7 +34,7 @@ struct FixtureCopy {
     func received(since: Double) -> [String: Int] {
         var counts: [String: Int] = [:]
         for line in lines where (line["at"] as? Double ?? 0) >= since {
-            if let event = line["event"] as? String, (line["tag"] as? Int64 ?? 0) == Mark.value { counts[event, default: 0] += 1 }
+            if let event = line["event"] as? String, (line["tag"] as? Int64 ?? 0) == Tunables.eventTag { counts[event, default: 0] += 1 }
             if line["pressed"] != nil { counts["button pressed", default: 0] += 1 }
         }
         return counts
@@ -51,9 +52,6 @@ struct FixtureCopy {
         try await pause(300)
     }
 }
-
-/// The mark on every event Helios makes: "HELIOS" in letters.
-enum Mark { static let value: Int64 = 0x4845_4C49_4F53 }
 
 /// Sends events to the fixture and to nothing else: a click only where its window is on top, a key only while it is in front.
 /// So a probe never clicks into somebody's work, whatever covers the fixture and whoever starts the probe.
@@ -73,7 +71,7 @@ enum Post {
     }
 
     private static func send(_ event: CGEvent?, _ way: Way, _ pid: pid_t) {
-        event?.setIntegerValueField(.eventSourceUserData, value: Mark.value)
+        event?.setIntegerValueField(.eventSourceUserData, value: Tunables.eventTag)
         switch way {
         case .sessionTap: event?.post(tap: .cgSessionEventTap)
         case .process: event?.postToPid(pid)

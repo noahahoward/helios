@@ -16,7 +16,7 @@ let modules = [
     "HeliosDiagnostics",  // probes, lab suites, export
 ]
 /// Modules that have a folder in Tests.
-let tested = ["HeliosCore", "HeliosSystem", "HeliosDiagnostics"]
+let tested = ["HeliosCore", "HeliosSystem", "HeliosUI", "HeliosDiagnostics"]
 
 /// Probes and lab suites are part of debug builds. build-app.sh adds the same flag to lab builds, and never to a release.
 let diagnostics = SwiftSetting.define("HELIOS_DIAGNOSTICS", .when(configuration: .debug))
