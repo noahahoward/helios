@@ -1,6 +1,6 @@
 # Working on Helios
 
-If this clone has `docs/private/`, read `handoff.md` (what the owner wants) and `helios-plan.md` (how it is built) there
+If this clone has `docs/private/`, read `handoff.md` (what the owner wants) and `helios-rust-plan.md` (how it is built) there
 first, and `CLAUDE.local.md` for the rules of this machine.
 
 - Engine builds, big downloads, models and benchmarks run only through `scripts/heavy.sh`, one at a time.
@@ -34,8 +34,11 @@ When several kinds are in one push, the biggest wins. Then, in the same push:
 
 ## Rules the code must keep
 
-- No networking code in the app. Only `Downloader/` may reach the internet, and only after a click.
-- Nothing a model writes reaches the executor without `ActionValidator` and `RiskClassifier`.
-- No private macOS APIs. No third-party Swift packages.
+- Our code is Rust. The Swift app in this repository is being replaced; do not add to it.
+- No networking code in the app. Only the small programs for downloads, web search and outside models may reach the internet,
+  each only for its job and only after the user turned it on or asked for it.
+- No debugging ports and no local server ports. The user's own apps and browser are used through screen, cursor and keyboard.
+- Nothing a model writes acts without the validator and the risk rules. That includes controllers.
+- No private system interfaces. Few crates, each with a reason in `THIRD_PARTY.md`.
 - No text from the screen, files or the user in logs.
-- A feature is called supported only after its named test passed on this Mac.
+- A feature is called supported only after its named test passed on that system.
