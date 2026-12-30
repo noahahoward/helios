@@ -120,7 +120,7 @@ import Synchronization
             for (name, level) in candidates {
                 panel.show(at: point, level: level)
                 try await pause(200)
-                seen[name] = try await Screen.showsSpot(at: point)
+                seen[name] = try await Screen.showsSpot(at: point) ? "visible" : "no, colour \(Screen.lastColor)"
             }
             return seen
         }
@@ -132,7 +132,8 @@ import Synchronization
             AXUIElementPerformAction(file, kAXPressAction as CFString)
             facts["over an open menu"] = try await visible(at: CGPoint(x: at.minX + 40, y: at.maxY + 14))
             AXUIElementPerformAction(file, kAXCancelAction as CFString)
-            try await Post.key(kVK_Escape, .process, pid)
+            // Only if the menu is still open. Then the test app is in front; if it is not, no key is sent.
+            try? await Post.key(kVK_Escape, .process, pid)
             try await pause(300)
         }
 
@@ -163,7 +164,8 @@ import Synchronization
         let began = now, clean = try await Screen.showsSpot(at: middle, onlyApp: fixture.app.processIdentifier) == false
         let first = now - began, again = now
         _ = try await Screen.showsSpot(at: middle, onlyApp: fixture.app.processIdentifier)
-        return ["whole display shows our window": try await Screen.showsSpot(at: middle), "picture of the app is clean": clean, "first picture ms": Int(first * 1000), "next picture ms": Int((now - again) * 1000)]
+        let shown = try await Screen.showsSpot(at: middle)
+        return ["whole display shows our window": shown, "colour seen there": Screen.lastColor, "picture of the app is clean": clean, "first picture ms": Int(first * 1000), "next picture ms": Int((now - again) * 1000)]
     }
 
     /// P7: which step brings an app forward while Helios is in the background.
@@ -219,11 +221,13 @@ import Synchronization
             tokens.append((workspace, workspace.addObserver(forName: name, object: nil, queue: .main) { _ in note(name.rawValue) }))
         }
         defer { for (center, token) in tokens { center.removeObserver(token) } }
-        var locked = false, secure = false
+        var locked = false, wasLocked = false, secure = false, unlockedAt: Double?
         let limit = now + (Double(request.options["wait"] ?? "") ?? 30)
         while now < limit {
             let isLocked = (IORegistryEntryCreateCFProperty(IORegistryGetRootEntry(kIOMainPortDefault), "IOConsoleLocked" as CFString, nil, 0)?.takeRetainedValue() as? Bool) ?? false
             if isLocked != locked { locked = isLocked; note("IOConsoleLocked is \(isLocked)") }
+            if isLocked { wasLocked = true } else if wasLocked { sign.close(); if unlockedAt == nil { unlockedAt = now } }
+            if let unlockedAt, now - unlockedAt > 1.5 { break }     // late news still count, then the owner has the Mac back
             if IsSecureEventInputEnabled() != secure { secure.toggle(); note("secure input is \(secure)") }
             try await pause(50)
         }
@@ -255,6 +259,9 @@ private enum Notes { static let lines = Mutex<[String]>([]) }
 }
 
 @MainActor private enum Screen {
+    /// Red, green and blue of the last look, so that a "no" can be explained.
+    static var lastColor: [Double] = []
+
     /// Is the magenta square at this point in a fresh picture of the display, or of one app only?
     static func showsSpot(at point: CGPoint, onlyApp pid: pid_t? = nil) async throws -> Bool {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -271,8 +278,10 @@ private enum Notes { static let lines = Mutex<[String]>([]) }
         settings.width = 8
         settings.height = 8
         settings.showsCursor = false
+        settings.colorSpaceName = CGColorSpace.sRGB
         let picture = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: settings)
         guard let color = NSBitmapImageRep(cgImage: picture).colorAt(x: 4, y: 4)?.usingColorSpace(.sRGB) else { return false }
+        lastColor = [color.redComponent, color.greenComponent, color.blueComponent].map { (component: CGFloat) -> Double in (Double(component) * 100).rounded() / 100 }
         return color.redComponent > 0.8 && color.greenComponent < 0.3 && color.blueComponent > 0.8
     }
 }
