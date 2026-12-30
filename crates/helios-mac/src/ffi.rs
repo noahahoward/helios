@@ -115,3 +115,21 @@ pub const SMAppServiceStatusEnabled: isize = 1;
 // Its one class is used by name.
 #[link(name = "ServiceManagement", kind = "framework")]
 unsafe extern "C" {}
+
+pub const _CS_DARWIN_USER_CACHE_DIR: i32 = 65538;
+pub const RUSAGE_INFO_V4: i32 = 4;
+
+/// `rusage_info_v4`: 16 bytes of identifier, then 35 numbers. The eighth of them is what the program holds in memory.
+#[repr(C)]
+#[derive(Default)]
+pub struct RUsageInfo {
+    pub uuid: [u8; 16],
+    pub before: [u64; 7],
+    pub footprint: u64,
+    pub after: [u64; 27],
+}
+
+unsafe extern "C" {
+    pub fn confstr(name: i32, buffer: *mut std::ffi::c_char, length: usize) -> usize;
+    pub fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut c_void) -> i32;
+}

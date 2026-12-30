@@ -3,6 +3,7 @@
 #![cfg(target_os = "macos")]
 
 mod apps;
+mod cages;
 mod desk;
 mod displays;
 mod ffi;
@@ -13,6 +14,7 @@ mod session;
 mod shortcuts;
 
 pub use apps::MacApps;
+pub use cages::MacCages;
 pub use desk::MacDesk;
 pub use displays::displays;
 pub use overlay::MacOverlay;

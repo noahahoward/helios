@@ -1,0 +1,113 @@
+//! Real programs in real cages. They try what a model file that took over its engine would try.
+#![cfg(target_os = "macos")]
+use helios_mac::MacCages;
+use helios_platform::{Cage, Cages};
+use std::{
+    fs,
+    io::Read,
+    net::TcpListener,
+    path::PathBuf,
+    process::Command,
+    time::{Duration, Instant},
+};
+
+struct Place(PathBuf);
+impl Place {
+    /// In the home folder, because that is what the cages protect.
+    fn new(name: &str) -> Self {
+        let folder = std::env::home_dir().unwrap().join(format!("Library/Caches/helios-cage-test-{name}-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        Self(folder)
+    }
+}
+impl Drop for Place {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+fn cages() -> MacCages {
+    let guard = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/helios-guard");
+    assert!(guard.exists(), "run: cargo build -p helios-guard");
+    MacCages::new(guard)
+}
+fn is_there(pid: u32) -> bool {
+    Command::new("/bin/kill").args(["-0", &pid.to_string()]).output().unwrap().status.success()
+}
+
+/// Only what bash can do itself, because starting other programs is forbidden as well.
+const ESCAPE: &str = r#"
+shopt -s execfail
+try() { if eval "$2" 2>/dev/null; then echo "$1 yes"; else echo "$1 no"; fi; }
+try model 'read -r x < "$MODEL"'
+try secret 'read -r x < "$SECRET"'
+try own 'echo x > "$OWN/file"'
+try outside 'echo x > "$SECRET.new"'
+try rules 'echo x > "$OWN.sb"'
+try port 'echo x > /dev/tcp/127.0.0.1/$PORT'
+try program 'exec /bin/ls /'
+echo end
+"#;
+
+#[test]
+fn an_engine_gets_out_nowhere() {
+    let place = Place::new("engine");
+    let (model, secret, own) = (place.0.join("model file.gguf"), place.0.join("secret"), place.0.join("run/main"));
+    fs::write(&model, "model\n").unwrap();
+    fs::write(&secret, "secret\n").unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let set = format!(
+        "MODEL='{}'; SECRET='{}'; OWN='{}'; PORT={}\n{ESCAPE}",
+        model.display(),
+        secret.display(),
+        own.display(),
+        listener.local_addr().unwrap().port()
+    );
+    let mut child = cages().start(Cage::Engine, "/bin/bash".as_ref(), &["-c".into(), set], std::slice::from_ref(&model), &own).unwrap();
+    let log = place.0.join("run/main.log");
+    let end = Instant::now() + Duration::from_secs(5);
+    while !fs::read_to_string(&log).unwrap_or_default().contains("end") && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    child.end(Duration::from_secs(1));
+    let said = fs::read_to_string(&log).unwrap();
+    let lines: Vec<_> = said.lines().filter(|line| line.ends_with(" yes") || line.ends_with(" no")).collect();
+    assert_eq!(lines, ["model yes", "secret no", "own yes", "outside no", "rules no", "port no", "program no"], "{said}");
+}
+
+#[test]
+fn an_engine_ends_when_it_is_let_go() {
+    let place = Place::new("end");
+    let child = cages().start(Cage::Engine, "/bin/sleep".as_ref(), &["60".into()], &[], &place.0.join("run/main")).unwrap();
+    let pid = child.id();
+    assert!(is_there(pid) && child.memory() > 100_000, "{} bytes", child.memory());
+    let start = Instant::now();
+    drop(child);
+    assert!(!is_there(pid) && start.elapsed() < Duration::from_millis(900), "{:?}", start.elapsed());
+}
+
+/// What the last engine left behind, even a link to somewhere else, does no harm.
+#[test]
+fn starts_in_a_clean_folder() {
+    let place = Place::new("clean");
+    let (own, target) = (place.0.join("run/main"), place.0.join("precious"));
+    fs::create_dir_all(place.0.join("run")).unwrap();
+    fs::create_dir(&target).unwrap();
+    fs::write(target.join("file"), "x").unwrap();
+    std::os::unix::fs::symlink(&target, &own).unwrap();
+    drop(cages().start(Cage::Engine, "/bin/sleep".as_ref(), &["60".into()], &[], &own).unwrap());
+    assert!(target.join("file").exists() && !own.symlink_metadata().unwrap().is_symlink());
+}
+
+#[test]
+fn the_downloader_gets_no_files() {
+    let place = Place::new("download");
+    let secret = place.0.join("secret");
+    fs::write(&secret, "secret\n").unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let set = format!("MODEL=/etc/hosts; SECRET='{}'; OWN=/tmp; PORT={}\n{ESCAPE}", secret.display(), listener.local_addr().unwrap().port());
+    let mut child = cages().start(Cage::Download, "/bin/bash".as_ref(), &["-c".into(), set], &[], &place.0).unwrap();
+    let mut said = String::new();
+    child.output().unwrap().read_to_string(&mut said).unwrap();
+    // The first line has to say yes. Otherwise the others would prove nothing.
+    assert_eq!(said, "model yes\nsecret no\nown no\noutside no\nrules no\nport no\nprogram no\nend\n");
+}

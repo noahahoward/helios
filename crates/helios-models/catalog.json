@@ -1,0 +1,246 @@
+[
+ {
+  "name": "Qwen3.5 2B",
+  "line": "The smallest. For simple questions and old Macs.",
+  "maker": "Alibaba",
+  "sees": true,
+  "hears": false,
+  "licence": "Apache-2.0",
+  "memory": 8,
+  "architecture": "qwen35",
+  "files": [
+   {
+    "role": "weights",
+    "repo": "unsloth/Qwen3.5-2B-GGUF",
+    "revision": "f6d5376be1edb4d416d56da11e5397a961aca8ae",
+    "path": "Qwen3.5-2B-Q4_K_M.gguf",
+    "bytes": 1280835840,
+    "sha256": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223"
+   },
+   {
+    "role": "vision",
+    "repo": "unsloth/Qwen3.5-2B-GGUF",
+    "revision": "f6d5376be1edb4d416d56da11e5397a961aca8ae",
+    "path": "mmproj-F16.gguf",
+    "bytes": 668227264,
+    "sha256": "7035e9cb8d7c6a9681d07eef9a364783e86ea4cd73faab2eabb4f43a101830c7"
+   }
+  ]
+ },
+ {
+  "name": "Holo 3.1 4B",
+  "line": "Small, and made for using apps.",
+  "maker": "H Company",
+  "sees": true,
+  "hears": false,
+  "licence": "Apache-2.0",
+  "memory": 8,
+  "architecture": "qwen35",
+  "files": [
+   {
+    "role": "weights",
+    "repo": "mradermacher/Holo-3.1-4B-GGUF",
+    "revision": "72283b3ae666b79a6408dfa69d8b38643dac7fa8",
+    "path": "Holo-3.1-4B.Q4_K_M.gguf",
+    "bytes": 3066386464,
+    "sha256": "cfdd26e8e9ee34de0c052ea68fb5c61dd8f34986fa3e1b631e2bab6ab1b44ac9"
+   },
+   {
+    "role": "vision",
+    "repo": "mradermacher/Holo-3.1-4B-GGUF",
+    "revision": "72283b3ae666b79a6408dfa69d8b38643dac7fa8",
+    "path": "Holo-3.1-4B.mmproj-f16.gguf",
+    "bytes": 672424256,
+    "sha256": "4eca6e6633c5384c4f6e220e1076fd6b96c53bc75baf421c553a8d8ba9649f5f"
+   }
+  ]
+ },
+ {
+  "name": "Qwen3.5 4B",
+  "line": "Quick answers with little memory.",
+  "maker": "Alibaba",
+  "sees": true,
+  "hears": false,
+  "licence": "Apache-2.0",
+  "memory": 8,
+  "architecture": "qwen35",
+  "files": [
+   {
+    "role": "weights",
+    "repo": "unsloth/Qwen3.5-4B-GGUF",
+    "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+    "path": "Qwen3.5-4B-Q4_K_M.gguf",
+    "bytes": 2740937888,
+    "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4"
+   },
+   {
+    "role": "vision",
+    "repo": "unsloth/Qwen3.5-4B-GGUF",
+    "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+    "path": "mmproj-F16.gguf",
+    "bytes": 672423616,
+    "sha256": "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864"
+   }
+  ]
+ },
+ {
+  "name": "Gemma 4 E4B",
+  "line": "Sees and hears, and stays small.",
+  "maker": "Google",
+  "sees": true,
+  "hears": true,
+  "licence": "Apache-2.0",
+  "memory": 16,
+  "architecture": "gemma4",
+  "files": [
+   {
+    "role": "weights",
+    "repo": "google/gemma-4-E4B-it-qat-q4_0-gguf",
+    "revision": "4b4a2c1d584be7264f87aac328a1bc739ce81b6c",
+    "path": "gemma-4-E4B_q4_0-it.gguf",
+    "bytes": 5154941280,
+    "sha256": "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee"
+   },
+   {
+    "role": "vision",
+    "repo": "google/gemma-4-E4B-it-qat-q4_0-gguf",
+    "revision": "4b4a2c1d584be7264f87aac328a1bc739ce81b6c",
+    "path": "gemma-4-E4B-it-mmproj.gguf",
+    "bytes": 991552256,
+    "sha256": "7498a37cb619e55f2fcf87eb931f56e99389ed6d432e4c5c66110694c0d65578"
+   }
+  ]
+ },
+ {
+  "name": "Holo 3.1 9B",
+  "line": "Made for using apps. The best start for most Macs.",
+  "maker": "H Company",
+  "sees": true,
+  "hears": false,
+  "licence": "Apache-2.0",
+  "memory": 16,
+  "architecture": "qwen35",
+  "files": [
+   {
+    "role": "weights",
+    "repo": "mradermacher/Holo-3.1-9B-GGUF",
+    "revision": "ce69b76eaf72ddb71d270ee708d1c094b3dac346",
+    "path": "Holo-3.1-9B.Q4_K_M.gguf",
+    "bytes": 5629110176,
+    "sha256": "e667aadce4ffd17cd351c5228bc5dd10bd4f362875c9bd4163ff2dee58249ff0"
+   },
+   {
+    "role": "vision",
+    "repo": "mradermacher/Holo-3.1-9B-GGUF",
+    "revision": "ce69b76eaf72ddb71d270ee708d1c094b3dac346",
+    "path": "Holo-3.1-9B.mmproj-f16.gguf",
+    "bytes": 918166624,
+    "sha256": "429fdd3e23b263b2653570fcd1a9aba856aa67a2018565ab05eea517ec9ce6af"
+   }
+  ]
+ },
+ {
+  "name": "Qwen3.5 9B",
+  "line": "A good all-rounder.",
+  "maker": "Alibaba",
+  "sees": true,
+  "hears": false,
+  "licence": "Apache-2.0",
+  "memory": 16,
+  "architecture": "qwen35",
+  "files": [
+   {
+    "role": "weights",
+    "repo": "unsloth/Qwen3.5-9B-GGUF",
+    "revision": "3885219b6810b007914f3a7950a8d1b469d598a5",
+    "path": "Qwen3.5-9B-Q4_K_M.gguf",
+    "bytes": 5680522464,
+    "sha256": "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8"
+   },
+   {
+    "role": "vision",
+    "repo": "unsloth/Qwen3.5-9B-GGUF",
+    "revision": "3885219b6810b007914f3a7950a8d1b469d598a5",
+    "path": "mmproj-F16.gguf",
+    "bytes": 918166080,
+    "sha256": "f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f"
+   }
+  ]
+ },
+ {
+  "name": "MiniCPM5 15B",
+  "line": "Very quick for its size. Reads text only.",
+  "maker": "OpenBMB",
+  "sees": false,
+  "hears": false,
+  "licence": "Apache-2.0",
+  "memory": 16,
+  "architecture": "minicpm5_moe",
+  "files": [
+   {
+    "role": "weights",
+    "repo": "openbmb/MiniCPM5-15B-A2.5B-GGUF",
+    "revision": "b88a7997e986940c7c55bb6f584ff73d2322ae66",
+    "path": "MiniCPM5-15B-A2.5B-Q4_K_M.gguf",
+    "bytes": 9115883936,
+    "sha256": "658e7b698a9ad0a7bd061b9a676a48c5c6acc0cf8bb98e327d6b3c8b306cf523"
+   }
+  ]
+ },
+ {
+  "name": "Muse-Glimmer 1.5 30B",
+  "line": "Careful and clever, but slow.",
+  "maker": "Meta",
+  "sees": true,
+  "hears": false,
+  "licence": "Apache-2.0",
+  "memory": 32,
+  "architecture": "muse-glimmer",
+  "files": [
+   {
+    "role": "weights",
+    "repo": "meta-models/Muse-Glimmer-1.5-30B-GGUF",
+    "revision": "916bf4e6737f6e99751310a7d4c569f21da516aa",
+    "path": "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+    "bytes": 15686273440,
+    "sha256": "ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91"
+   },
+   {
+    "role": "vision",
+    "repo": "meta-models/Muse-Glimmer-1.5-30B-GGUF",
+    "revision": "916bf4e6737f6e99751310a7d4c569f21da516aa",
+    "path": "mmproj-Muse-Glimmer-1.5-30B-INT4.gguf",
+    "bytes": 1664293760,
+    "sha256": "7b7ccaf0d05732d42c6c41add16616086cffdf426c7c55b9460db82429da2827"
+   }
+  ]
+ },
+ {
+  "name": "MiniCPM-o 5.5",
+  "line": "Large and quick. Later it can hear and speak as well.",
+  "maker": "OpenBMB",
+  "sees": true,
+  "hears": false,
+  "licence": "Apache-2.0",
+  "memory": 36,
+  "architecture": "qwen35moe",
+  "files": [
+   {
+    "role": "weights",
+    "repo": "openbmb/MiniCPM-o-5_5-gguf",
+    "revision": "002d2dcc2976b2a8619b6ee9d8fd6e9898a9557b",
+    "path": "MiniCPM-o-5_5-Q4_K_M.gguf",
+    "bytes": 21166323776,
+    "sha256": "20988ab7be8e2236c7d6fd3eed3647bb2ff240d09a8c02a3c0e94f63d194389b"
+   },
+   {
+    "role": "vision",
+    "repo": "prithivMLmods/MiniCPM-o-5_5-GGUF",
+    "revision": "9102e5e0df3d1efe54c89254045e0241bd08fb61",
+    "path": "MiniCPM-o-5_5.mmproj-bf16.gguf",
+    "bytes": 1119576032,
+    "sha256": "b5f5f8ccbc5bf5728ff40bcc1ad3f926992f8f475b726b1416a0430cbb0d403e"
+   }
+  ]
+ }
+]

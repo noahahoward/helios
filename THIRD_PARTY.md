@@ -15,6 +15,8 @@ Rust crates of the new version, each with the crates it needs (exact versions in
 | Crate | Licence | Why |
 |---|---|---|
 | getrandom | MIT or Apache-2.0 | Random identifiers |
+| ureq, native-tls | MIT or Apache-2.0 | Downloads, only in `helios-download`; encryption comes from the system |
+| sha2 | MIT or Apache-2.0 | Checksums of downloaded models |
 | raw-window-handle | MIT, Apache-2.0 or Zlib | Reaches the system window behind a Slint window |
 | slint, slint-build | GPL-3.0 (also offered under other licences) | The windows, the same on macOS and Windows |
 | objc2, objc2-app-kit, objc2-core-foundation, objc2-core-graphics, objc2-foundation, objc2-quartz-core, block2 | MIT, Zlib or Apache-2.0 | macOS from Rust |

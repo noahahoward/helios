@@ -49,8 +49,9 @@ const NETWORK_WORDS: &[&str] = &[
     "WinInet",
     "WSASocket",
 ];
-/// Another program could go online in Helios' place. Only the system crates start programs, and those lock them in.
-const MAY_START_PROGRAMS: &[&str] = &["helios-mac", "helios-windows", "xtask"];
+/// Another program could go online in Helios' place. Only the system crates start programs, and those lock them in; the guard
+/// starts what it is given.
+const MAY_START_PROGRAMS: &[&str] = &["helios-mac", "helios-windows", "helios-guard", "xtask"];
 const LICENCES: &[&str] = &[
     "0BSD",
     "Apache-2.0",
