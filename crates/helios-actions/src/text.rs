@@ -27,28 +27,50 @@ fn places(text: &str) -> Vec<(Secret, usize, usize)> {
             }
         }
     }
-    // Rows of digits, with single spaces or dashes in between.
-    let bytes = text.as_bytes();
-    let mut at = 0;
-    while at < bytes.len() {
-        if !bytes[at].is_ascii_digit() {
-            at += 1;
-            continue;
-        }
-        let (start, mut end) = (at, at);
-        while at < bytes.len() && (bytes[at].is_ascii_digit() || matches!(bytes[at], b' ' | b'-') && bytes.get(at + 1).is_some_and(u8::is_ascii_digit)) {
-            end = at + 1;
-            at += 1;
-        }
-        let digits: Vec<_> = bytes[start..end].iter().filter(|sign| sign.is_ascii_digit()).map(|sign| u32::from(sign - b'0')).collect();
-        if (13..=19).contains(&digits.len()) && is_card(&digits) {
-            found.push((Secret::CardNumber, start, end));
-        } else if bytes[start..end].split(|sign| *sign == b'-').map(<[u8]>::len).eq([3, 2, 4]) {
-            found.push((Secret::SocialSecurity, start, end));
+    for groups in rows(text) {
+        let length = |part: &[(usize, usize)]| part.iter().map(|(start, end)| end - start).sum::<usize>();
+        let windows = (0..groups.len()).flat_map(|first| (first..groups.len()).map(move |last| (first, last)));
+        // Something else may stand right beside the number: a date, the three digits from the back of the card.
+        for (first, last) in windows {
+            let part = &groups[first..=last];
+            let digits = || part.iter().flat_map(|(start, end)| text[*start..*end].bytes()).map(|sign| u32::from(sign - b'0')).collect::<Vec<_>>();
+            let secret = if (13..=19).contains(&length(part)) && is_card(&digits()) {
+                Secret::CardNumber
+            } else if part.iter().map(|(start, end)| end - start).eq([3, 2, 4]) {
+                Secret::SocialSecurity
+            } else {
+                continue;
+            };
+            // Hidden as a whole, because nobody knows what the rest belongs to.
+            found.push((secret, groups[0].0, groups[groups.len() - 1].1));
+            break;
         }
     }
     found.sort_by_key(|(_, start, _)| *start);
     found
+}
+
+/// Rows of digits in groups, with one or two signs in between. Start and end of every group.
+fn rows(text: &str) -> Vec<Vec<(usize, usize)>> {
+    let mut groups: Vec<(usize, usize)> = vec![];
+    for (at, _) in text.char_indices().filter(|(_, sign)| sign.is_ascii_digit()) {
+        match groups.last_mut() {
+            Some((_, end)) if *end == at => *end += 1,
+            _ => groups.push((at, at + 1)),
+        }
+    }
+    let mut rows: Vec<Vec<(usize, usize)>> = vec![];
+    for group in groups {
+        let belongs = rows.last().and_then(|row| row.last()).is_some_and(|(_, end)| {
+            let between = &text[*end..group.0];
+            between.chars().count() <= 2 && between.chars().all(|sign| sign.is_whitespace() || matches!(sign, '-' | '.' | '\u{2010}'..='\u{2015}'))
+        });
+        match rows.last_mut() {
+            Some(row) if belongs => row.push(group),
+            _ => rows.push(vec![group]),
+        }
+    }
+    rows
 }
 
 /// The check digit all card numbers have.
@@ -110,6 +132,12 @@ mod tests {
         for (text, secret) in [
             ("pay with 4111 1111 1111 1111 please", Secret::CardNumber),
             ("4111-1111-1111-1111", Secret::CardNumber),
+            ("4111 1111 1111 1111 123", Secret::CardNumber),
+            ("12 4111 1111 1111 1111", Secret::CardNumber),
+            ("4111 1111 1111 1111 12/27", Secret::CardNumber),
+            ("4111.1111.1111.1111", Secret::CardNumber),
+            ("4111\u{a0}1111  1111\n1111", Secret::CardNumber),
+            ("1 123-45-6789", Secret::SocialSecurity),
             ("ssn 123-45-6789", Secret::SocialSecurity),
             ("key: sk-abcdefghijklmnop1234", Secret::AccessKey),
             ("AKIAIOSFODNN7EXAMPLE", Secret::AccessKey),

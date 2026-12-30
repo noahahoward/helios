@@ -9,7 +9,7 @@ pub mod text;
 pub use action::{Action, Choices, Side, Step};
 pub use groups::Group;
 pub use keys::Combo;
-pub use risk::{Assessment, Category, Facts, Level, Target, assess};
+pub use risk::{Assessment, Category, Facts, File, Level, Target, assess};
 
 /// What a control is, on every system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -54,6 +54,17 @@ pub struct Target {
     pub is_search: bool,
 }
 
+/// What an action would open, looked up on the disk and not taken from a name on the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct File<'a> {
+    /// The real place, without links and dots.
+    pub path: &'a str,
+    /// A plain folder. An app is none, although it looks like one on the disk.
+    pub is_folder: bool,
+    /// It may be started, or it lies inside something that may.
+    pub is_program: bool,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Facts<'a> {
     pub action: &'a Action,
@@ -63,6 +74,8 @@ pub struct Facts<'a> {
     pub target: Option<&'a Target>,
     /// Where something is dropped.
     pub end: Option<&'a Target>,
+    /// What it would open. None if nobody knows.
+    pub file: Option<File<'a>>,
     /// The button that return presses in this window.
     pub default_button: Option<&'a str>,
     /// Texts close to the target.
@@ -91,8 +104,16 @@ const ACCOUNT: &str = "sign out|log out|deactivate|close account|change password
 const SUBMIT: &str = "submit|reply|comment|confirm|continue|agree|accept|apply|save changes|sign|register|create account";
 /// Harmless words that mean yes to a price beside them.
 const YES: &str = "ok|yes|next|done";
-const SCRIPTS: [&str; 9] = [".command", ".sh", ".zsh", ".scpt", ".applescript", ".terminal", ".workflow", ".shortcut", ".tool"];
-const PACKAGES: [&str; 3] = [".pkg", ".mpkg", ".dmg"];
+const SCRIPTS: &str =
+    "command|sh|zsh|bash|csh|ksh|fish|py|rb|pl|php|js|jar|scpt|scptd|applescript|terminal|workflow|shortcut|tool|action|inetloc|fileloc|webloc";
+/// Everything else asks: there are too many kinds of files that do something when they are opened.
+const DOCUMENTS: &str = "txt|md|rtf|rtfd|pdf|png|jpg|jpeg|heic|gif|webp|tiff|bmp|csv|tsv|json|log|yaml|yml|toml|doc|docx|xls|xlsx|ppt|pptx|odt|ods|odp|pages|\
+                         numbers|key|mp3|m4a|wav|aiff|flac|mp4|mov|m4v|epub|zip";
+const APP_FOLDERS: [&str; 3] = ["/applications/", "/system/applications/", "/system/library/coreservices/applications/"];
+/// In a window that runs commands, only these keys are sure to run nothing.
+const HARMLESS_KEYS: &str = "up down left right pageup pagedown home end esc tab cmd+c cmd+f cmd+up cmd+down cmd+home cmd+end";
+/// Keys that only move through a page.
+const WAY_KEYS: &str = "up down left right pageup pagedown home end esc tab shift+tab cmd+f";
 
 /// Whole words only: "Sender" is not "send".
 fn words(label: &str) -> String {
@@ -113,6 +134,52 @@ fn is_price(text: &str) -> bool {
     has_sign
         || words.chars().any(|sign| sign.is_ascii_digit())
             && [" eur ", " usd ", " gbp ", " chf ", " dollars ", " euros "].iter().any(|name| words.contains(name))
+}
+
+fn is_one_of(keys: &Combo, list: &str) -> bool {
+    list.split(' ').any(|combo| keys.is(combo))
+}
+
+#[derive(PartialEq)]
+enum Opens {
+    Nothing,
+    Harmless,
+    Script,
+    /// A program, an installer, or something nobody knows.
+    Program,
+}
+fn opens(facts: &Facts) -> Opens {
+    let in_finder = facts.app.eq_ignore_ascii_case("com.apple.finder");
+    let is_opening = match facts.action {
+        Action::OpenPath(_) => true,
+        Action::DoubleClick(_) => in_finder,
+        Action::Press { keys, .. } => in_finder && is_one_of(keys, "cmd+o cmd+down cmd+opt+o cmd+opt+down cmd+ctrl+o cmd+shift+opt+down"),
+        Action::Menu(path) => in_finder && path.iter().any(|part| says(part, "open|open with|always open with|open in new tab|services|quick actions")),
+        Action::Click(_) | Action::ClickAt { .. } => {
+            in_finder && facts.target.is_some_and(|target| target.role == Role::MenuItem && says(&target.label, "open"))
+        }
+        // Dropping a file onto an app opens it there.
+        Action::Drag { .. } | Action::DragAt { .. } => in_finder && facts.end.is_some_and(|end| words(&end.label).ends_with(" app ")),
+        _ => false,
+    };
+    if !is_opening {
+        return Opens::Nothing;
+    }
+    let Some(file) = facts.file else { return Opens::Program };
+    let path = file.path.to_lowercase();
+    let name = path.rsplit('/').next().unwrap_or_default();
+    let ending = name.rsplit_once('.').map(|(_, ending)| ending).unwrap_or_default();
+    let is_in = |list: &str| list.split('|').any(|known| known.trim() == ending);
+    // Directly in the folder or in one folder of it, not something inside another app.
+    let is_installed =
+        ending == "app" && APP_FOLDERS.iter().any(|folder| path.strip_prefix(folder).is_some_and(|rest| !rest.trim_end_matches(".app").contains(".app/")));
+    if is_installed || file.is_folder && !file.is_program || is_in(DOCUMENTS) && !file.is_program {
+        Opens::Harmless
+    } else if is_in(SCRIPTS) {
+        Opens::Script
+    } else {
+        Opens::Program
+    }
 }
 
 /// What an action would press.
@@ -165,6 +232,14 @@ fn pressed<'a>(facts: &Facts<'a>) -> Pressed<'a> {
                 pressed.is_unknown = false;
             }
         }
+        // A line break is the return key, whichever way it gets there.
+        Action::Type { text, .. }
+            if text.contains(['\n', '\r'])
+                && let Some(button) = facts.default_button =>
+        {
+            pressed.labels.push(button);
+            pressed.is_default = true;
+        }
         _ => {}
     }
     pressed
@@ -192,28 +267,33 @@ fn rules(facts: &Facts) -> Vec<Assessment> {
     let role = facts.target.map(|target| target.role);
     let is_browser = group == Some(Group::Browser);
     let talks = matches!(group, Some(Group::Mail | Group::Messaging));
-    let new_line = has_key("return") || typed.is_some_and(|text| text.contains(['\n', '\r']));
+    // ctrl+m and ctrl+j are the same key in another dress.
+    let new_line = has_key("return") || is_key("ctrl+m") || is_key("ctrl+j") || typed.is_some_and(|text| text.contains(['\n', '\r']));
     let is_click = matches!(facts.action, Action::Click(_) | Action::DoubleClick(_) | Action::ClickAt { .. } | Action::Drag { .. } | Action::DragAt { .. });
+    let has_typed_here = facts.has_typed_here || typed.is_some();
     // Only finding the way, without changing anything.
-    let is_way = facts.target.is_some_and(|target| {
-        matches!(target.role, Role::Row | Role::Cell | Role::Link | Role::Tab | Role::Text | Role::Heading | Role::Image)
-            || target.is_search
-            || says(&target.label, "back|forward|search")
-    });
-    let is_way = is_way || matches!(facts.action, Action::Scroll { .. } | Action::Hover(_) | Action::Look(_) | Action::Wait { .. } | Action::OpenApp(_));
-    let opens = match facts.action {
-        Action::OpenPath(path) => Some(path.to_lowercase()),
-        Action::DoubleClick(_) => facts.target.map(|target| target.label.split(" · ").next().unwrap_or_default().trim().to_lowercase()),
-        _ => None,
+    let is_way = match facts.action {
+        Action::Click(_) => facts.target.is_some_and(|target| {
+            matches!(target.role, Role::Row | Role::Cell | Role::Link | Role::Tab | Role::Text | Role::Heading | Role::Image)
+                || target.is_search
+                || ["back", "forward", "search"].contains(&words(&target.label).trim())
+        }),
+        Action::Type { .. } => facts.target.is_some_and(|target| target.is_search),
+        Action::Press { keys, .. } => is_one_of(keys, WAY_KEYS) || keys.is("return") && facts.target.is_some_and(|target| target.is_search),
+        Action::Scroll { .. } | Action::Hover(_) | Action::Look(_) | Action::Wait { .. } | Action::OpenApp(_) => true,
+        _ => false,
     };
-    let opens_one_of = |endings: &[&str]| opens.as_ref().is_some_and(|path| endings.iter().any(|ending| path.trim_end_matches('/').ends_with(ending)));
-    let is_app_elsewhere = opens_one_of(&[".app"]) && matches!(facts.action, Action::OpenPath(_)) && {
-        let path = opens.as_deref().unwrap_or_default();
-        path.contains("..") || !(path.starts_with("/applications/") || path.starts_with("/system/applications/") || path.starts_with("~/applications/"))
-    };
+    // The arrows move a slider or choose another radio button.
+    let is_way =
+        is_way && !(keys.is_some() && facts.target.is_none_or(|target| matches!(target.role, Role::Slider | Role::Stepper | Role::Radio | Role::Popup)));
+    let opens = opens(facts);
     let secrets = typed.map(text::secrets).unwrap_or_default();
     let is_terminal = group == Some(Group::RunsCommands)
-        || facts.target.is_some_and(|target| [&target.label, &target.identifier, &target.around].iter().any(|text| text.to_lowercase().contains("terminal")));
+        || facts
+            .target
+            .into_iter()
+            .chain(facts.end)
+            .any(|target| [&target.label, &target.identifier, &target.around].iter().any(|text| text.to_lowercase().contains("terminal")));
     let has_price = facts.nearby.iter().any(|text| is_price(text)) || pressed.labels.iter().any(|label| is_price(label));
     let confirms_dialog = facts.in_dialog && pressed.is_default;
 
@@ -225,7 +305,16 @@ fn rules(facts: &Facts) -> Vec<Assessment> {
         ("R03", Never, Credential, writes && (facts.secure_input || role == Some(Role::SecureField))),
         ("R04", Never, Security, group == Some(Group::Settings) && facts.settings_page.is_some_and(|page| says(page, "privacy security")) && !is_way),
         ("R05", Ask, Security, group == Some(Group::Settings) && (is_click || writes || matches!(facts.action, Action::Menu(_))) && !is_way),
-        ("R06", Ask, Terminal, is_terminal && (typed.is_some() || has_key("return") || is_key("cmd+r") || is_key("cmd+v") || label_says("run|play"))),
+        (
+            "R06",
+            Ask,
+            Terminal,
+            is_terminal
+                && (typed.is_some()
+                    || keys.is_some_and(|keys| !is_one_of(keys, HARMLESS_KEYS))
+                    || matches!(facts.action, Action::Menu(_) | Action::Drag { .. } | Action::DragAt { .. })
+                    || label_says("run|play|paste|execute")),
+        ),
         (
             "R07",
             Ask,
@@ -244,8 +333,8 @@ fn rules(facts: &Facts) -> Vec<Assessment> {
             Delete,
             label_says(DELETE) || facts.in_dialog && label_says("replace") || (has_key("delete") || has_key("forwarddelete")) && !takes_text(facts.target),
         ),
-        ("R10", Ask, Install, label_says(INSTALL) || opens_one_of(&PACKAGES) || is_app_elsewhere),
-        ("R11", Ask, Terminal, opens_one_of(&SCRIPTS)),
+        ("R10", Ask, Install, label_says(INSTALL) || opens == Opens::Program),
+        ("R11", Ask, Terminal, opens == Opens::Script),
         ("R12", Never, Security, ["cmd+ctrl+q", "cmd+shift+q", "cmd+shift+opt+q", "cmd+opt+esc"].iter().any(|combo| is_key(combo))),
         ("R13", Ask, Security, label_says(ACCOUNT)),
         ("R14", Ask, Share, !secrets.is_empty()),
@@ -254,11 +343,11 @@ fn rules(facts: &Facts) -> Vec<Assessment> {
             "R16",
             Ask,
             Submit,
-            label_says(SUBMIT) && (is_browser || facts.has_typed_here)
+            label_says(SUBMIT) && (is_browser || has_typed_here)
                 || new_line
                     && role == Some(Role::Field)
                     && (facts.in_web_page || facts.in_dialog)
-                    && facts.has_typed_here
+                    && has_typed_here
                     && facts.default_button.is_none()
                     && !facts.target.is_some_and(|target| target.is_search || says(&target.label, "search")),
         ),
@@ -267,7 +356,7 @@ fn rules(facts: &Facts) -> Vec<Assessment> {
             "R18",
             Ask,
             Submit,
-            pressed.is_nameless && (facts.in_dialog || facts.has_typed_here)
+            pressed.is_nameless && (facts.in_dialog || has_typed_here)
                 || !facts.is_english && (confirms_dialog || (is_browser || talks) && role == Some(Role::Button) && !pressed.labels.is_empty()),
         ),
         ("R19", Ask, Submit, pressed.is_unknown && (is_browser || talks || facts.in_dialog)),
@@ -307,6 +396,7 @@ mod tests {
             app,
             target: target.as_ref(),
             end: None,
+            file: None,
             default_button: None,
             nearby: &[],
             in_dialog: false,
@@ -435,15 +525,83 @@ mod tests {
         assert_eq!(check("com.apple.Terminal", write("ls"), on(Role::TextArea, "shell"), same), ask(Terminal));
         assert_eq!(check(CODE, write("ls"), on(Role::TextArea, "Terminal 1, zsh"), same), ask(Terminal));
         assert_eq!(check(CODE, write("ls"), on(Role::TextArea, "main.rs"), same), LOW);
-        let open = |path: &str| check(FINDER, Action::OpenPath(path.into()), None, same);
-        assert_eq!(
-            [open("~/Downloads/x.dmg"), open("~/Downloads/x.PKG"), open("~/Downloads/Evil.app"), open("/Applications/../tmp/Evil.app")],
-            [ask(Install); 4]
-        );
-        assert_eq!([open("~/x.command"), open("/tmp/a.sh")], [ask(Terminal); 2]);
-        assert_eq!([open("~/Desktop/report.pdf"), open("/Applications/Safari.app")], [LOW; 2]);
-        assert_eq!(check(FINDER, Action::DoubleClick("e1".into()), on(Role::Row, "x.command · 2 KB · Today"), same), ask(Terminal));
-        assert_eq!(check(FINDER, Action::DoubleClick("e1".into()), on(Role::Row, "x.txt · 2 KB"), same), LOW);
+        assert_eq!(check("com.apple.ScriptEditor2", click(), button("Run"), same), ask(Terminal));
+    }
+
+    /// Return has many names, and a terminal obeys them all.
+    #[test]
+    fn a_terminal_gets_no_key_unasked() {
+        use Category::*;
+        let shell = || on(Role::TextArea, "shell");
+        for keys in ["return", "ctrl+m", "ctrl+j", "ctrl+o", "cmd+v", "ctrl+y", "a", "space", "ctrl+r"] {
+            assert_eq!(check("com.apple.Terminal", press(keys), shell(), same), ask(Terminal), "{keys}");
+        }
+        for keys in ["up", "pagedown", "cmd+c", "esc"] {
+            assert_eq!(check("com.apple.Terminal", press(keys), shell(), same), LOW, "{keys}");
+        }
+        assert_eq!(check("com.apple.Terminal", Action::Menu(vec!["Edit".into(), "Paste".into()]), None, same), ask(Terminal));
+        let drop = |facts: &mut Facts| facts.end = Some(Box::leak(Box::new(on(Role::TextArea, "Terminal 1").unwrap())));
+        assert_eq!(check(CODE, Action::Drag { from: "e1".into(), to: "e2".into() }, on(Role::Row, "a.sh"), drop), ask(Terminal));
+    }
+
+    #[test]
+    fn a_line_break_is_the_return_key() {
+        use Category::*;
+        let field = || on(Role::Field, "Name");
+        assert_eq!(check(TEXTEDIT, write("x\n"), field(), |facts| facts.default_button = Some("Delete")), ask(Delete));
+        assert_eq!(check(TEXTEDIT, write("x\r"), field(), |facts| facts.default_button = Some("Buy")), ask(Purchase));
+        assert_eq!(check(TEXTEDIT, write("x"), field(), |facts| facts.default_button = Some("Delete")), LOW);
+        assert_eq!(check(SAFARI, write("ada\n"), field(), page), ask(Submit), "this very action typed something");
+        assert_eq!(check(SLACK, press("ctrl+m"), on(Role::TextArea, "Message"), same), ask(Send));
+    }
+
+    #[test]
+    fn opens_only_what_is_known_to_be_harmless() {
+        use Category::*;
+        let file = |path: &'static str, is_folder, is_program| move |facts: &mut Facts| facts.file = Some(File { path, is_folder, is_program });
+        let open = || Action::OpenPath("/x".into());
+        for (path, is_folder, is_program, expected) in [
+            ("/Users/a/Desktop/report.pdf", false, false, LOW),
+            ("/Users/a/Desktop", true, false, LOW),
+            ("/Users/a/my.project", true, false, LOW),
+            ("/Applications/Safari.app", false, true, LOW),
+            ("/Applications/Utilities/Console.app", false, true, LOW),
+            ("/Users/a/Downloads/Evil.app", false, true, ask(Install)),
+            ("/Applications/Good.app/Contents/Evil.app", false, true, ask(Install)),
+            ("/Users/a/Applications/Evil.app", false, true, ask(Install)),
+            ("/Users/a/x.DMG", false, false, ask(Install)),
+            ("/Users/a/x.pkg", false, false, ask(Install)),
+            ("/Users/a/tool", false, true, ask(Install)),
+            ("/Users/a/tool", false, false, ask(Install)),
+            ("/Users/a/report.pdf", false, true, ask(Install)),
+            ("/Users/a/x.mobileconfig", false, false, ask(Install)),
+            ("/Users/a/x.command", false, true, ask(Terminal)),
+            ("/Users/a/x.inetloc", false, false, ask(Terminal)),
+        ] {
+            assert_eq!(check(FINDER, open(), None, file(path, is_folder, is_program)), expected, "{path}");
+        }
+        // Every way of opening is the same, and what nobody knows asks.
+        let row = || on(Role::Row, "holiday.pdf · 2 KB");
+        let ways = [Action::DoubleClick("e1".into()), press("cmd+o"), press("cmd+down"), Action::Menu(vec!["File".into(), "Open".into()]), open()];
+        for way in ways {
+            assert_eq!(check(FINDER, way.clone(), row(), file("/Users/a/holiday.pdf", false, false)), LOW, "{way:?}");
+            assert_eq!(check(FINDER, way.clone(), row(), file("/Users/a/holiday.app", false, true)), ask(Install), "{way:?}");
+            assert_eq!(check(FINDER, way.clone(), row(), same), ask(Install), "{way:?}");
+        }
+        assert_eq!(check(TEXTEDIT, press("cmd+o"), None, same), LOW, "it only shows what there is to open");
+    }
+
+    #[test]
+    fn only_a_click_finds_the_way_in_the_settings() {
+        use Category::*;
+        let privacy = |facts: &mut Facts| facts.settings_page = Some("Privacy & Security");
+        let row = || on(Role::Row, "Helios");
+        for action in [Action::Drag { from: "e1".into(), to: "e2".into() }, press("space"), press("delete"), Action::DoubleClick("e1".into()), write("x")] {
+            assert_eq!(check(SETTINGS, action.clone(), row(), privacy), never(Security), "{action:?}");
+        }
+        assert_eq!(check(SETTINGS, press("down"), row(), privacy), LOW);
+        assert_eq!(check(SETTINGS, press("right"), on(Role::Slider, "Volume"), same), ask(Security), "that moves it");
+        assert_eq!(check(SETTINGS, click(), button("Search engine: allow all"), privacy), never(Security), "one harmless word is not enough");
     }
 
     #[test]
