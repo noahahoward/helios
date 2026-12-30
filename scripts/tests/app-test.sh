@@ -15,7 +15,7 @@ hardened() { codesign -dv "$1" 2>&1 | grep -c 'flags=.*runtime'; }
 ./build-app.sh debug > /dev/null; check "a debug build works" "$?" 0
 first=$(requirement "$app")
 check "macOS will know it by its certificate" "$(grep -c 'identifier "io.github.noahahoward.helios" and certificate leaf = H"' <<< "$first")" 1
-check "a debugger may attach to a debug build" "$(allows "$app")" "com.apple.security.device.audio-input com.apple.security.device.camera com.apple.security.get-task-allow"
+check "no debugger may attach, not even to a debug build" "$(allows "$app" | grep -c get-task-allow)" 0
 
 ./build-app.sh release > /dev/null; check "a release build works" "$?" 0
 check "macOS takes the next build for the same program" "$(requirement "$app")" "$first"

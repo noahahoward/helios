@@ -4,6 +4,7 @@
 #   ./build-app.sh [debug|lab|release]     debug if nothing is given
 #
 # lab is the code of a release plus probes and lab suites. HELIOS_OUT=<folder> puts the app there instead.
+# HELIOS_DEBUGGABLE=1 lets a debugger attach.
 # Needs Xcode, xcodegen and the engine (Engines/build.sh main).
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -14,7 +15,7 @@ case "${1:-debug}" in
   # The package only knows debug and release, so it gets the flag from here.
   lab) config=Lab; extra=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) HELIOS_DIAGNOSTICS') ;;
   release) config=Release ;;
-  *) sed -n '2,7s/^# \{0,1\}//p' "$0" >&2; exit 64 ;;
+  *) sed -n '2,8s/^# \{0,1\}//p' "$0" >&2; exit 64 ;;
 esac
 command -v xcodegen > /dev/null || { echo "xcodegen is missing. Install it with: brew install xcodegen" >&2; exit 1; }
 Engines/build.sh check main > /dev/null
@@ -51,7 +52,8 @@ sign() {
 }
 entitlements=.build/staged/Helios.entitlements
 cp App/Helios.entitlements "$entitlements"
-[ "$config" != Debug ] || /usr/libexec/PlistBuddy -c 'Add :com.apple.security.get-task-allow bool true' "$entitlements"    # for the debugger
+# A program a debugger may attach to lends its macOS permissions to every program that runs as you, so only on request.
+[ -z "${HELIOS_DEBUGGABLE:-}" ] || /usr/libexec/PlistBuddy -c 'Add :com.apple.security.get-task-allow bool true' "$entitlements"
 sign "$staged/Contents/Helpers/llama-server"
 sign --entitlements "$entitlements" "$staged"
 codesign --verify --strict --deep "$staged"
