@@ -34,6 +34,9 @@ let package = Package(
         .target(name: "HeliosTestSupport", path: "Tests/HeliosTestSupport"),
     ] + tested.map { name in
         .testTarget(name: name + "Tests", dependencies: [.byName(name: name), "HeliosTestSupport"], swiftSettings: [diagnostics])
-    },
+    } + [
+        // Version, changelog, note and README have to agree.
+        .testTarget(name: "ReleaseFilesTests"),
+    ],
     swiftLanguageModes: [.v6]
 )

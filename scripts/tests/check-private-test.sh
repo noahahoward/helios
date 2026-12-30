@@ -41,6 +41,11 @@ repo() {
   git config user.name me; git config user.email 1+me@users.noreply.github.com
   git remote add origin "$dir/remote.git"
 }
+# The real hook and the real check, with a test.sh that ends with the given code.
+hook() {
+  mkdir scripts .githooks; cp "$script" scripts/; cp "$(dirname "$script")/../.githooks/pre-push" .githooks/
+  printf '#!/bin/bash\nexit %s\n' "$1" > test.sh; chmod +x test.sh; git config core.hooksPath .githooks
+}
 save() { printf '%s\n' "$2" > "$1"; git add -A; git commit -q -m "${3:-save}"; }
 expect() {                                  # expect <name> <wanted exit code> <wanted text or ""> <command…>
   local name=$1 want=$2 text=$3 out code; shift 3
@@ -69,12 +74,10 @@ expect "a search that fails is no pass" 2 "" env PATH="$dir/bin:$PATH" bash "$sc
 dir=$(mktemp -d "${TMPDIR:-/tmp}/check-private.XXXXXX"); cd "$dir" || exit 1
 expect "outside a repository it fails" 2 "" bash "$script"
 
-repo; mkdir scripts .githooks; cp "$script" scripts/; cp "$(dirname "$script")/../.githooks/pre-push" .githooks/ 2>/dev/null
-git config core.hooksPath .githooks; save a.md "see $home_path"; save a.md "clean now"
+repo; hook 0; save a.md "see $home_path"; save a.md "clean now"
 expect "the hook stops the push" 1 "a.md:1:" git push -q origin main
 
-repo; mkdir scripts .githooks; cp "$script" scripts/; cp "$(dirname "$script")/../.githooks/pre-push" .githooks/ 2>/dev/null
-git config core.hooksPath .githooks; save a.md "clean"
+repo; hook 0; save a.md "clean"
 expect "the hook lets a clean push through" 0 "Nothing personal" git push origin main
 
 repo; save a.md "clean"; git -c user.email="$mail" tag -a v1 -m "first"
@@ -86,10 +89,12 @@ expect "a home folder path in a tag message is caught" 1 "alice" bash "$script" 
 repo; save a.md "clean"; git -c user.email="$mail" tag -a release/v1 -m "first"
 expect "a slash in a tag name hides nothing" 1 "release/v1 made by: $mail" bash "$script" release/v1
 
-repo; mkdir scripts .githooks; cp "$script" scripts/; cp "$(dirname "$script")/../.githooks/pre-push" .githooks/
-git config core.hooksPath .githooks; git init -q --bare "$dir/backup.git"; git remote add backup "$dir/backup.git"
+repo; hook 0; git init -q --bare "$dir/backup.git"; git remote add backup "$dir/backup.git"
 save a.md "see $home_path"; git push -q --no-verify backup main 2>/dev/null; save a.md "clean now"
 expect "a leak on another remote is not published here yet" 1 "a.md:1:" git push -q origin main
+
+repo; hook 1; save a.md "clean"
+expect "failing checks stop the push" 1 "" git push -q origin main
 
 echo "$passed passed, $failed failed"
 [ "$failed" -eq 0 ]
