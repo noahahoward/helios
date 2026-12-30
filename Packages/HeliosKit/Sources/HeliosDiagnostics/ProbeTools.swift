@@ -88,7 +88,7 @@ enum Post {
     }
 
     static func key(_ code: Int, _ way: Way, _ pid: pid_t) async throws {
-        guard await NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { throw ProbeProblem("The test app is not in front any more.") }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { throw ProbeProblem("The test app is not in front any more.") }
         let source = CGEventSource(stateID: .privateState)
         source?.localEventsSuppressionInterval = 0
         for down in [true, false] {
