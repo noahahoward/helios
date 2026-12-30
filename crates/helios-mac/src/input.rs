@@ -67,6 +67,8 @@ const SAME_PLACE: f64 = 3.0;
 #[derive(Default)]
 struct State {
     held: Vec<Held>,
+    /// Where the last movement went. Buttons are pressed exactly there and not where the pointer happens to be.
+    at: Option<CGPoint>,
     /// The last press of a button: which, where, when, and the how manieth in a row it was.
     click: Option<(Held, CGPoint, Instant, i64)>,
 }
@@ -126,7 +128,8 @@ fn with_flags(event: Event, held: &[Held]) -> Event {
 }
 
 impl State {
-    fn moved(&self, to: CGPoint) -> Result<Event> {
+    fn moved(&mut self, to: CGPoint) -> Result<Event> {
+        self.at = Some(to);
         let (kind, button) = match self.held.iter().find(|held| matches!(held, Held::Left | Held::Right)) {
             Some(Held::Left) => (CGEventType::LeftMouseDragged, CGMouseButton::Left),
             Some(_) => (CGEventType::RightMouseDragged, CGMouseButton::Right),
@@ -136,7 +139,8 @@ impl State {
         Ok(with_flags(event, &self.held))
     }
 
-    fn pressed(&mut self, what: Held, down: bool, at: CGPoint) -> Result<Event> {
+    fn pressed(&mut self, what: Held, down: bool) -> Result<Event> {
+        let at = self.at.filter(|_| !matches!(what, Held::Key(_)));
         self.held.retain(|held| *held != what);
         if down {
             self.held.push(what);
@@ -144,6 +148,7 @@ impl State {
         let event = match what {
             Held::Key(code) => CGEvent::new_keyboard_event(source().as_deref(), code, down).ok_or_else(blocked)?,
             button => {
+                let at = at.ok_or_else(blocked)?; // nobody has said where
                 let (kind, name) = match (button, down) {
                     (Held::Left, true) => (CGEventType::LeftMouseDown, CGMouseButton::Left),
                     (Held::Left, false) => (CGEventType::LeftMouseUp, CGMouseButton::Left),
@@ -191,7 +196,7 @@ impl Input for MacInput {
         send(self.state().moved(CGPoint { x: to.x, y: to.y }))
     }
     fn press(&self, what: Held, down: bool) -> Result<()> {
-        send(self.state().pressed(what, down, pointer()))
+        send(self.state().pressed(what, down))
     }
     fn text(&self, unit: char) -> Result<()> {
         send(letter_event(unit, true))?;
@@ -240,9 +245,9 @@ mod tests {
         let mut state = State::default();
         let events = [
             state.moved(HERE),
-            state.pressed(Held::Left, true, HERE),
-            state.pressed(Held::Left, false, HERE),
-            state.pressed(Held::Key(1), true, HERE),
+            state.pressed(Held::Left, true),
+            state.pressed(Held::Left, false),
+            state.pressed(Held::Key(1), true),
             letter_event('x', true),
             wheel_event(0, -5),
         ];
@@ -256,7 +261,9 @@ mod tests {
     fn a_double_click_says_so() {
         let mut state = State::default();
         let mut click = |what, at| {
-            let (down, up) = (state.pressed(what, true, at).unwrap(), state.pressed(what, false, at).unwrap());
+            state.moved(at).unwrap();
+            let (down, up) = (state.pressed(what, true).unwrap(), state.pressed(what, false).unwrap());
+            assert_eq!([&down, &up].map(|event| CGEvent::location(Some(event))), [at; 2]);
             [number(&down, CGEventField::MouseEventClickState), number(&up, CGEventField::MouseEventClickState)]
         };
         let there = CGPoint { x: 50.0, y: 20.0 };
@@ -266,25 +273,27 @@ mod tests {
     #[test]
     fn moving_with_the_button_down_is_dragging() {
         let mut state = State::default();
+        assert!(state.pressed(Held::Left, true).is_err(), "nobody has said where");
+        let mut state = State::default();
         assert_eq!(kind(&state.moved(HERE).unwrap()), CGEventType::MouseMoved);
-        state.pressed(Held::Left, true, HERE).unwrap();
+        state.pressed(Held::Left, true).unwrap();
         let dragged = state.moved(HERE).unwrap();
         assert_eq!((kind(&dragged), CGEvent::location(Some(&dragged))), (CGEventType::LeftMouseDragged, HERE));
-        state.pressed(Held::Left, false, HERE).unwrap();
+        state.pressed(Held::Left, false).unwrap();
         assert_eq!(kind(&state.moved(HERE).unwrap()), CGEventType::MouseMoved);
     }
 
     #[test]
     fn held_keys_are_in_the_flags() {
         let mut state = State::default();
-        state.pressed(Held::Key(55), true, HERE).unwrap();
-        state.pressed(Held::Key(56), true, HERE).unwrap();
-        let both = flags(&state.pressed(Held::Key(1), true, HERE).unwrap());
+        state.pressed(Held::Key(55), true).unwrap();
+        state.pressed(Held::Key(56), true).unwrap();
+        let both = flags(&state.pressed(Held::Key(1), true).unwrap());
         assert!(both.contains(CGEventFlags::MaskCommand | CGEventFlags::MaskShift) && !both.contains(CGEventFlags::MaskControl));
         for code in [1, 56, 55] {
-            state.pressed(Held::Key(code), false, HERE).unwrap();
+            state.pressed(Held::Key(code), false).unwrap();
         }
-        let none = flags(&state.pressed(Held::Key(125), true, HERE).unwrap());
+        let none = flags(&state.pressed(Held::Key(125), true).unwrap());
         assert!(!none.intersects(CGEventFlags::MaskCommand | CGEventFlags::MaskShift));
         assert!(none.contains(CGEventFlags::MaskSecondaryFn), "the arrows keep what macOS gives them");
         assert!(!flags(&letter_event('A', true).unwrap()).contains(CGEventFlags::MaskShift));

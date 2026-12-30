@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 pub mod desk;
 pub mod displays;
+pub mod tree;
 
 pub use desk::{Choice, Desk, DeskNews};
 pub use displays::{Display, Displays, edge_strips, from_bottom_left};
@@ -55,6 +56,10 @@ pub struct Element {
     pub identifier: Option<String>,
     pub depth: u16,
     pub hidden_rows: u32,
+    /// A field for searching.
+    pub is_search: bool,
+    /// Kinds and names of what is around it, from the window inwards.
+    pub around: String,
     pub native: Arc<dyn NativeElement>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

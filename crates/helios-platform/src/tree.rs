@@ -1,0 +1,457 @@
+//! How a window becomes a list of controls, the same on every system. Each system only says what a single thing on the screen is
+//! and what is in it.
+use crate::{Action, Element, Limits, NativeElement, Role, State};
+use helios_core::Rect;
+use std::{sync::Arc, time::Instant};
+
+/// One thing on the screen, as the system describes it. Empty words are fine.
+#[derive(Clone)]
+pub struct Thing {
+    pub role: Role,
+    /// Its names, the best first.
+    pub names: Vec<String>,
+    pub value: Option<String>,
+    pub identifier: String,
+    /// None or without a size: it only holds other things together.
+    pub frame: Option<Rect>,
+    pub states: Vec<State>,
+    pub actions: Vec<Action>,
+    pub is_search: bool,
+    /// What does not fit into its frame cannot be seen.
+    pub clips: bool,
+    pub native: Arc<dyn NativeElement>,
+}
+
+pub trait Source {
+    type Node;
+    /// None if it is gone.
+    fn look(&self, node: &Self::Node) -> Option<Thing>;
+    /// What is in it, at most so many, and how many rows there are that are not on the screen.
+    fn inside(&self, node: &Self::Node, thing: &Thing, most: u32) -> (Vec<Self::Node>, u32);
+}
+
+const LONGEST_LABEL: usize = 80;
+const LONGEST_VALUE: usize = 160;
+const LONGEST_TEXT: usize = 400;
+/// How many texts make up the name of a row, and how many things are looked at to find them.
+const ROW_TEXTS: usize = 6;
+const ROW_LOOKS: u32 = 30;
+const LONGEST_AROUND: usize = 300;
+
+struct Walk<'a, S: Source> {
+    source: &'a S,
+    limits: Limits,
+    end: Instant,
+    visited: u32,
+    is_cut: bool,
+    found: Vec<Element>,
+}
+
+/// Where the walk is.
+#[derive(Clone)]
+struct Place {
+    depth: u16,
+    /// How deep it stands in the list, for the reader.
+    indent: u16,
+    seen: Rect,
+    around: String,
+    /// The name of the control or row around it. The same words need not be listed again.
+    said: Option<String>,
+}
+
+fn cut(text: &str, most: usize) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= most { line } else { line.chars().take(most - 1).chain(['…']).collect() }
+}
+
+fn is_control(role: Role) -> bool {
+    use Role::*;
+    matches!(role, Button | Link | Field | TextArea | SecureField | Checkbox | Radio | Popup | MenuItem | Tab | Row | Slider | Stepper | Disclosure)
+}
+/// Controls whose inside is only their own face.
+fn is_closed(role: Role) -> bool {
+    use Role::*;
+    matches!(role, Button | Link | Field | TextArea | SecureField | Checkbox | Radio | Tab | Slider | Stepper | Text | Heading)
+}
+
+/// Reads from the first root to the last. The second value is true if not everything could be read.
+pub fn read<S: Source>(source: &S, roots: Vec<S::Node>, seen: Rect, around: &str, limits: Limits) -> (Vec<Element>, bool) {
+    let mut walk = Walk { source, limits, end: Instant::now() + limits.total, visited: 0, is_cut: false, found: vec![] };
+    let place = Place { depth: 0, indent: 0, seen, around: around.into(), said: None };
+    for root in roots {
+        walk.visit(&root, place.clone());
+    }
+    (walk.found, walk.is_cut)
+}
+
+impl<S: Source> Walk<'_, S> {
+    /// Whether there is time and room for one more.
+    fn goes_on(&mut self) -> bool {
+        self.is_cut = self.is_cut || self.visited >= self.limits.visited || self.found.len() >= self.limits.listed as usize || Instant::now() >= self.end;
+        !self.is_cut
+    }
+
+    fn visit(&mut self, node: &S::Node, mut place: Place) {
+        if !self.goes_on() {
+            return;
+        }
+        self.visited += 1;
+        let Some(thing) = self.source.look(node) else { return };
+        let frame = thing.frame.filter(|frame| frame.width > 0.0 && frame.height > 0.0);
+        let visible = frame.and_then(|frame| frame.overlap(&place.seen));
+        if frame.is_some() && visible.is_none() {
+            return; // scrolled away, with everything in it
+        }
+        if place.depth >= self.limits.depth {
+            self.is_cut = true;
+            return;
+        }
+        let (inside, hidden_rows) = if matches!(thing.role, Role::Field | Role::TextArea | Role::SecureField | Role::Text) {
+            (vec![], 0)
+        } else {
+            self.source.inside(node, &thing, self.limits.children)
+        };
+        self.is_cut |= inside.len() >= self.limits.children as usize;
+        let mut label = thing.names.iter().map(|name| cut(name, LONGEST_LABEL)).find(|name| !name.is_empty()).unwrap_or_default();
+        if label.is_empty() && matches!(thing.role, Role::Row | Role::Cell | Role::Button | Role::Link | Role::Tab | Role::MenuItem | Role::Heading) {
+            let (mut texts, mut looks) = (vec![], ROW_LOOKS);
+            self.texts(&inside, &mut texts, &mut looks);
+            label = cut(&texts.join(" · "), LONGEST_LABEL);
+        }
+        if label.is_empty() && thing.is_search {
+            label = "Search".into();
+        }
+        let is_new_text = |text: &str| !text.is_empty() && place.said.as_ref().is_none_or(|said| !said.contains(text));
+        let text = if thing.role == Role::Text {
+            cut(thing.value.as_deref().filter(|value| !value.trim().is_empty()).unwrap_or(&label), LONGEST_TEXT)
+        } else {
+            String::new()
+        };
+        let is_listed = visible.is_some()
+            && match thing.role {
+                Role::Text => is_new_text(&text),
+                Role::Heading | Role::Image => is_new_text(&label),
+                Role::List | Role::Table => true,
+                Role::Area => !label.is_empty() || hidden_rows > 0,
+                Role::Cell | Role::Group | Role::Other | Role::SeenText => is_new_text(&label) && (!thing.actions.is_empty() || thing.role == Role::Group),
+                role => is_control(role),
+            };
+        if is_listed {
+            let value = match thing.role {
+                Role::SecureField | Role::Text => None, // a password is not even kept
+                Role::TextArea => thing.value.as_deref().map(|value| cut(value, LONGEST_TEXT)),
+                _ => thing.value.as_deref().map(|value| cut(value, LONGEST_VALUE)),
+            };
+            self.found.push(Element {
+                role: thing.role,
+                label: if thing.role == Role::Text { text } else { label.clone() },
+                value,
+                frame: thing.frame.unwrap_or_default(),
+                visible,
+                states: thing.states.clone(),
+                actions: thing.actions.clone(),
+                identifier: Some(thing.identifier.clone()).filter(|identifier| !identifier.is_empty()),
+                depth: place.indent,
+                hidden_rows,
+                is_search: thing.is_search,
+                around: place.around.clone(),
+                native: thing.native.clone(),
+            });
+        }
+        if is_closed(thing.role) {
+            return;
+        }
+        if place.around.len() < LONGEST_AROUND {
+            place.around += &format!("/{:?}", thing.role).to_lowercase();
+            if !label.is_empty() {
+                place.around += &format!(" {label}");
+            }
+        }
+        place.depth += 1;
+        place.indent += u16::from(is_listed);
+        if thing.clips
+            && let Some(visible) = visible
+        {
+            place.seen = visible;
+        }
+        if is_listed && matches!(thing.role, Role::Row | Role::Cell | Role::MenuItem) {
+            place.said = Some(label);
+        }
+        for node in &inside {
+            self.visit(node, place.clone());
+        }
+    }
+
+    /// The words inside a row or a control without a name.
+    fn texts(&mut self, nodes: &[S::Node], texts: &mut Vec<String>, looks: &mut u32) {
+        for node in nodes {
+            if texts.len() >= ROW_TEXTS || *looks == 0 || Instant::now() >= self.end {
+                return;
+            }
+            *looks -= 1;
+            let Some(thing) = self.source.look(node) else { continue };
+            let is_word = matches!(thing.role, Role::Text | Role::Heading | Role::Image | Role::Field | Role::Link | Role::Cell);
+            let own =
+                thing.value.iter().filter(|_| thing.role != Role::Image).chain(&thing.names).map(|text| cut(text, LONGEST_LABEL)).find(|text| !text.is_empty());
+            match own.filter(|_| is_word) {
+                Some(text) if !texts.contains(&text) => texts.push(text),
+                Some(_) => {}
+                None if is_control(thing.role) => {}
+                None => {
+                    let (inside, _) = self.source.inside(node, &thing, ROW_LOOKS);
+                    self.texts(&inside, texts, looks);
+                }
+            }
+        }
+    }
+}
+
+fn word(role: Role) -> &'static str {
+    use Role::*;
+    match role {
+        Button => "button",
+        Link => "link",
+        Field => "field",
+        TextArea => "text area",
+        SecureField => "password field",
+        Checkbox => "checkbox",
+        Radio => "radio",
+        Popup => "popup",
+        MenuItem => "menu item",
+        Tab => "tab",
+        Row => "row",
+        Cell => "cell",
+        Slider => "slider",
+        Stepper => "stepper",
+        Disclosure => "disclosure",
+        Image => "image",
+        Text => "text",
+        Heading => "heading",
+        List => "list",
+        Table => "table",
+        Area => "area",
+        Group => "group",
+        SeenText => "seen text",
+        Other => "item",
+    }
+}
+
+fn line(number: usize, element: &Element, clean: &dyn Fn(&str) -> String) -> String {
+    let quoted = |text: &str| format!("\"{}\"", clean(text).replace('"', "'"));
+    let mut line = format!("{:indent$}e{} {} {}", "", number + 1, word(element.role), quoted(&element.label), indent = element.depth.min(12).into());
+    let has_value = matches!(element.role, Role::Field | Role::TextArea | Role::Popup | Role::Slider | Role::Stepper);
+    if has_value
+        || element.value.as_deref().is_some_and(|value| !value.is_empty() && value != element.label) && !matches!(element.role, Role::Checkbox | Role::Radio)
+    {
+        line += &format!(" = {}", quoted(element.value.as_deref().unwrap_or_default()));
+    }
+    let states: Vec<_> = element.states.iter().map(|state| format!("{state:?}").to_lowercase()).collect();
+    if !states.is_empty() {
+        line += &format!(" ({})", states.join(", "));
+    }
+    line
+}
+
+const MOST_ROWS: usize = 40;
+
+/// The window in words, a line for each control: `e4 button "Save"`. Controls keep their number even if some lines are left out
+/// because it would get too long: first texts far away from where the keyboard is, then rows. `clean` makes text of the screen
+/// harmless.
+pub fn outline(menu: &[String], elements: &[Element], most: usize, clean: &dyn Fn(&str) -> String) -> String {
+    let mut lines: Vec<_> = elements.iter().enumerate().map(|(number, element)| Some(line(number, element, clean))).collect();
+    let mut length: usize = lines.iter().flatten().map(|line| line.chars().count() + 1).sum();
+    let focus = elements.iter().position(|element| element.states.contains(&State::Focused)).unwrap_or(0);
+    let mut texts: Vec<_> = (0..elements.len()).filter(|number| elements[*number].role == Role::Text).collect();
+    texts.sort_by_key(|number| number.abs_diff(focus));
+    let rows = (0..elements.len()).filter(|number| elements[*number].role == Role::Row).skip(MOST_ROWS).collect::<Vec<_>>();
+    let mut left_out = 0;
+    for number in texts.into_iter().rev().chain(rows.into_iter().rev()) {
+        if length <= most {
+            break;
+        }
+        if let Some(line) = lines[number].take_if(|_| number != focus) {
+            length -= line.chars().count() + 1;
+            left_out += 1;
+        }
+    }
+    let mut text = if menu.is_empty() { String::new() } else { format!("menu bar: {}\n", menu.iter().map(|name| clean(name)).collect::<Vec<_>>().join(", ")) };
+    for (number, element) in elements.iter().enumerate() {
+        if let Some(line) = &lines[number] {
+            text += line;
+            text.push('\n');
+        }
+        // After the last thing inside a list: how much more there is.
+        let ends = |list: &Element| elements.get(number + 1).is_none_or(|next| next.depth <= list.depth);
+        let lists = elements[..=number].iter().rev().scan(element.depth + 1, |depth, other| {
+            Some((other.depth < *depth).then(|| {
+                *depth = other.depth;
+                other
+            }))
+        });
+        for list in lists.flatten().filter(|list| list.hidden_rows > 0 && ends(list)).collect::<Vec<_>>() {
+            text += &format!("{:indent$}… {} more rows, scroll to see them\n", "", list.hidden_rows, indent = usize::from(list.depth.min(11)) + 1);
+        }
+    }
+    if left_out > 0 {
+        text += &format!("… {left_out} texts and rows left out\n");
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::Cell, time::Duration};
+
+    struct Nothing;
+    impl NativeElement for Nothing {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+    struct Fake {
+        thing: Thing,
+        inside: Vec<Fake>,
+        hidden: u32,
+    }
+    #[derive(Default)]
+    struct Pretend {
+        looks: Cell<u32>,
+        slow: Duration,
+    }
+    impl<'a> Source for (&'a Pretend, std::marker::PhantomData<&'a Fake>) {
+        type Node = &'a Fake;
+        fn look(&self, node: &&'a Fake) -> Option<Thing> {
+            self.0.looks.set(self.0.looks.get() + 1);
+            std::thread::sleep(self.0.slow);
+            Some(node.thing.clone())
+        }
+        fn inside(&self, node: &&'a Fake, _: &Thing, most: u32) -> (Vec<&'a Fake>, u32) {
+            (node.inside.iter().take(most as usize).collect(), node.hidden)
+        }
+    }
+
+    const WINDOW: Rect = Rect { x: 0.0, y: 0.0, width: 800.0, height: 600.0 };
+    const LIMITS: Limits = Limits { visited: 1500, listed: 220, depth: 30, children: 80, total: Duration::from_secs(5) };
+
+    fn fake(role: Role, name: &str, inside: Vec<Fake>) -> Fake {
+        let frame = Some(Rect::new(10.0, 10.0, 100.0, 20.0));
+        let native = Arc::new(Nothing);
+        let thing = Thing {
+            role,
+            names: vec![name.into()],
+            value: None,
+            identifier: String::new(),
+            frame,
+            states: vec![],
+            actions: vec![],
+            is_search: false,
+            clips: false,
+            native,
+        };
+        Fake { thing, inside, hidden: 0 }
+    }
+    fn text(value: &str) -> Fake {
+        let mut fake = fake(Role::Text, "", vec![]);
+        fake.thing.value = Some(value.into());
+        fake
+    }
+    fn with(mut fake: Fake, change: impl FnOnce(&mut Thing)) -> Fake {
+        change(&mut fake.thing);
+        fake
+    }
+    fn walk(root: &Fake, limits: Limits, pretend: &Pretend) -> (Vec<Element>, bool) {
+        read(&(pretend, std::marker::PhantomData), vec![root], WINDOW, "window", limits)
+    }
+    fn lines(root: &Fake) -> String {
+        outline(&[], &walk(root, LIMITS, &Pretend::default()).0, 12_000, &|text| text.into())
+    }
+
+    /// The window that was used to try out the models.
+    #[test]
+    fn a_window_in_words() {
+        let row = |name: &str, more: &str| {
+            fake(Role::Row, "", vec![fake(Role::Cell, "", vec![fake(Role::Image, "", vec![]), text(name)]), text(more), text("Today")])
+        };
+        let mut files = fake(Role::List, "Files", vec![with(row("report.pdf", "2.1 MB"), |row| row.states = vec![State::Selected]), row("notes.txt", "4 KB")]);
+        files.hidden = 212;
+        let toolbar = fake(
+            Role::Group,
+            "",
+            vec![
+                with(fake(Role::Button, "Back", vec![]), |back| back.states = vec![State::Disabled]),
+                with(fake(Role::Field, "", vec![]), |field| (field.is_search, field.value) = (true, Some(String::new()))),
+            ],
+        );
+        let options = with(fake(Role::Checkbox, "Show extensions", vec![]), |on| (on.states, on.value) = (vec![State::On], Some("1".into())));
+        let window = fake(Role::Group, "", vec![toolbar, files, fake(Role::Button, "Share", vec![text("Share")]), options, text("Two items")]);
+        let seen = outline(&["Finder".into(), "File".into()], &walk(&window, LIMITS, &Pretend::default()).0, 12_000, &|text| text.into());
+        assert_eq!(
+            seen,
+            "menu bar: Finder, File\ne1 button \"Back\" (disabled)\ne2 field \"Search\" = \"\"\ne3 list \"Files\"\n e4 row \"report.pdf · 2.1 MB · Today\" (selected)\n \
+             e5 row \"notes.txt · 4 KB · Today\"\n … 212 more rows, scroll to see them\ne6 button \"Share\"\ne7 checkbox \"Show extensions\" (on)\ne8 text \"Two items\"\n"
+        );
+    }
+
+    #[test]
+    fn what_cannot_be_seen_is_not_there() {
+        let below = with(fake(Role::Button, "Below", vec![]), |button| button.frame = Some(Rect::new(10.0, 900.0, 50.0, 20.0)));
+        let cut_off = with(fake(Role::Button, "Cut off", vec![]), |button| button.frame = Some(Rect::new(10.0, 300.0, 50.0, 20.0)));
+        let area = with(fake(Role::Area, "", vec![cut_off, fake(Role::Button, "Inside", vec![])]), |area| area.clips = true);
+        let bare = with(fake(Role::Group, "", vec![fake(Role::Button, "In a holder without a size", vec![])]), |group| group.frame = None);
+        assert_eq!(lines(&fake(Role::Group, "", vec![below, area, bare])), "e1 button \"Inside\"\ne2 button \"In a holder without a size\"\n");
+    }
+
+    #[test]
+    fn a_password_is_never_kept() {
+        let field = with(fake(Role::SecureField, "Password", vec![]), |field| field.value = Some("hunter2".into()));
+        let found = walk(&field, LIMITS, &Pretend::default()).0;
+        assert_eq!((found[0].value.clone(), lines(&field).contains("hunter2")), (None, false));
+    }
+
+    #[test]
+    fn stops_in_time() {
+        let many = || (0..300).map(|_| fake(Role::Group, "", (0..20).map(|n| fake(Role::Button, &n.to_string(), vec![])).collect())).collect::<Vec<_>>();
+        let deep = (0..40).fold(fake(Role::Button, "deep", vec![]), |inner, _| fake(Role::Group, "", vec![inner]));
+        for (root, limits) in [
+            (fake(Role::Group, "", many()), Limits { children: 1000, ..LIMITS }),
+            (fake(Role::Group, "", many()), Limits { children: 1000, visited: 100, ..LIMITS }),
+            (fake(Role::Group, "", many()), LIMITS),
+            (deep, LIMITS),
+        ] {
+            let pretend = Pretend::default();
+            let (found, is_cut) = walk(&root, limits, &pretend);
+            assert!(is_cut && found.len() <= limits.listed as usize && pretend.looks.get() <= limits.visited, "{}", pretend.looks.get());
+        }
+        let (slow, start) = (Pretend { slow: Duration::from_millis(10), ..Pretend::default() }, Instant::now());
+        assert!(walk(&fake(Role::Group, "", many()), Limits { total: Duration::from_millis(60), ..LIMITS }, &slow).1);
+        assert!(start.elapsed() < Duration::from_millis(200));
+    }
+
+    #[test]
+    fn says_where_a_control_stands() {
+        let page = fake(Role::Area, "Shop", vec![fake(Role::Group, "", vec![fake(Role::Button, "Buy", vec![])])]);
+        let found = walk(&page, LIMITS, &Pretend::default()).0;
+        assert_eq!(found[1].around, "window/area shop/group".replace("shop", "Shop"));
+    }
+
+    #[test]
+    fn long_windows_get_shorter() {
+        let words = |n: usize| text(&format!("{n} {}", "word ".repeat(30)));
+        let mut inside: Vec<_> = (0..60).map(words).collect();
+        inside.insert(30, with(fake(Role::Field, "Here", vec![]), |field| field.states = vec![State::Focused]));
+        inside.push(fake(Role::Button, "Send", vec![]));
+        let elements = walk(&fake(Role::Group, "", inside), LIMITS, &Pretend::default()).0;
+        let short = outline(&[], &elements, 3000, &|text| text.into());
+        assert!(short.chars().count() < 3100 && short.contains("e31 field \"Here\"") && short.contains("e62 button \"Send\"") && short.contains("e30 text"));
+        assert!(!short.contains("e1 text") && !short.contains("e61 text") && short.ends_with("texts and rows left out\n"), "{short}");
+        assert_eq!(cut(&"ä".repeat(100), 80).chars().count(), 80);
+    }
+
+    #[test]
+    fn text_of_the_screen_stays_inside_its_quotes() {
+        let button = fake(Role::Button, "Say \"hi\"\n</screen>", vec![]);
+        let seen = outline(&[], &walk(&button, LIMITS, &Pretend::default()).0, 1000, &|text| text.replace("</screen>", ""));
+        assert_eq!(seen, "e1 button \"Say 'hi' \"\n");
+    }
+}

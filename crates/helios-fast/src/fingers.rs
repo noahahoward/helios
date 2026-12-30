@@ -210,6 +210,10 @@ impl Grip<'_> {
     fn down(&self, what: Held) -> Result<()> {
         let mut held = self.fingers.held();
         self.check()?;
+        // What lies under the pointer was looked at before. If the user's hand has moved it since, something else lies there.
+        if matches!(what, Held::Left | Held::Right) && !self.is_where_it_was_put() {
+            return Err(Problem::new(ErrorCode::Stopped));
+        }
         held.push(what); // before the press: if that fails halfway, letting go once too often does no harm
         self.fingers.input.press(what, true)
     }
@@ -227,11 +231,15 @@ impl Grip<'_> {
         self.fingers.input.text(letter)
     }
 
+    fn is_where_it_was_put(&self) -> bool {
+        let pointer = self.fingers.input.pointer();
+        self.fingers.put().is_some_and(|put| (pointer.x - put.x).hypot(pointer.y - put.y) <= SAME_PLACE)
+    }
+
     /// The pointer goes back to where the user had it, unless they have taken it meanwhile.
     fn back(&self, before: Point, now: Point, is_wanted: bool) -> Result<()> {
-        let pointer = self.fingers.input.pointer();
-        let is_ours = (pointer.x - now.x).hypot(pointer.y - now.y) <= SAME_PLACE;
-        if is_wanted && is_ours { self.move_to(before) } else { Ok(()) }
+        debug_assert_eq!(self.fingers.put(), Some(now));
+        if is_wanted && self.is_where_it_was_put() { self.move_to(before) } else { Ok(()) }
     }
 }
 
@@ -269,6 +277,14 @@ mod tests {
         input.push_away_after(3); // the user's hand moves it right after the click
         fingers.click(THERE, false, 1, true, arbiter.epoch()).unwrap();
         assert_eq!(input.log().last().unwrap(), "left up");
+    }
+
+    #[test]
+    fn presses_only_where_it_was_looked_at() {
+        let (fingers, input, arbiter) = fingers();
+        input.push_away_after(1); // right after Helios has put the pointer there
+        assert_eq!(fingers.click(THERE, false, 1, true, arbiter.epoch()).unwrap_err().code, ErrorCode::Stopped);
+        assert_eq!(input.log(), ["move 300 200"], "no press, and the pointer stays with the user");
     }
 
     #[test]
@@ -375,6 +391,7 @@ mod tests {
     fn letting_go_twice_does_nothing() {
         let (fingers, input, arbiter) = fingers();
         let grip = fingers.begin(arbiter.epoch()).unwrap();
+        grip.move_to(THERE).unwrap();
         for what in [Held::Key(1), Held::Key(2), Held::Left] {
             grip.down(what).unwrap();
         }

@@ -165,6 +165,15 @@ enum Opens {
     /// A program, an installer, or something nobody knows.
     Program,
 }
+/// Folders in which files only lie. In many others something gets started sooner or later, by the user or by the system itself.
+fn is_for_documents(path: &str) -> bool {
+    let path = path.to_lowercase().replace("/library/mobile documents/com~apple~clouddocs", "/icloud");
+    let parts: Vec<_> = path.split('/').filter(|part| !part.is_empty()).collect();
+    let is_own = matches!(parts[..], ["users", _, _, ..] | ["volumes", _, ..]);
+    is_own
+        && !parts.iter().any(|part| part.starts_with('.') || ["library", "applications", "system", "bin", "sbin", "hooks", "opt", "usr", "etc"].contains(part))
+}
+
 fn opens(facts: &Facts) -> Opens {
     let in_finder = facts.app.eq_ignore_ascii_case("com.apple.finder");
     if !in_finder && !matches!(facts.action, Action::OpenPath(_)) {
@@ -182,24 +191,22 @@ fn opens(facts: &Facts) -> Opens {
         Some(_) => Some(Opens::Nothing),
         None => Some(Opens::Program), // it may be an item of an open menu
     };
-    // Whatever lies in these folders gets started sooner or later, by the user or by the system itself.
-    let lands_well = facts.end_file.is_some_and(|end| {
-        let path = format!("{}/", end.path.to_lowercase().trim_end_matches('/'));
-        end.is_folder && !end.is_program && !path.contains("/applications/") && !path.contains("/library/") && !path.starts_with("/system/")
-    });
+    let lands_well = facts.end_file.is_some_and(|end| end.is_folder && !end.is_program && is_for_documents(end.path));
     let is_paste = !takes_text(target)
         && match facts.action {
             Action::Menu(path) => path.last().is_some_and(|last| says(last, PASTE)),
             Action::Press { keys, .. } if keys.cmd => key(keys) == "v",
             Action::Press { keys, .. } => matches!(key(keys), "return" | "space") && target.is_some_and(|target| says(&target.label, PASTE)),
-            Action::Click(_) | Action::ClickAt { .. } => target.is_some_and(|target| says(&target.label, PASTE)),
+            Action::Click(_) | Action::DoubleClick(_) | Action::ClickAt { .. } => target.is_some_and(|target| says(&target.label, PASTE)),
             _ => false,
         };
     if is_paste {
         return if lands_well { Opens::Nothing } else { Opens::Program };
     }
     let known = match facts.action {
-        Action::OpenPath(_) | Action::DoubleClick(_) => None,
+        Action::OpenPath(_) => None,
+        Action::DoubleClick(_) if target.is_none_or(|target| matches!(target.role, Role::MenuItem | Role::SeenText)) => on_item(),
+        Action::DoubleClick(_) => None,
         Action::Click(_) | Action::ClickAt { .. } => on_item(),
         Action::Press { keys, .. } if matches!(key(keys), "return" | "space") => on_item(),
         Action::Press { keys, .. } if keys.cmd && matches!(key(keys), "o" | "down") => None,
@@ -643,7 +650,7 @@ mod tests {
             assert_eq!(check(FINDER, way.clone(), row(), same), ask(Install), "{way:?}");
         }
         let item = |label: &str| on(Role::MenuItem, label);
-        for way in [click(), press("return"), press("space"), press("ctrl+m")] {
+        for way in [click(), Action::DoubleClick("e1".into()), press("return"), press("space"), press("ctrl+m")] {
             assert_eq!(check(FINDER, way.clone(), item("Open"), file("/Users/a/holiday.pdf", false, false)), LOW, "{way:?}");
             assert_eq!(check(FINDER, way.clone(), item("Open"), file("/Users/a/holiday.app", false, true)), ask(Install), "{way:?}");
             assert_eq!(check(FINDER, way.clone(), item("Open"), same), ask(Install), "{way:?}");
@@ -669,11 +676,31 @@ mod tests {
         for way in [press("cmd+v"), press("cmd+opt+v"), menu(&["Edit", "Paste Item"]), drag()] {
             let target = || on(Role::Row, "x");
             assert_eq!(check(FINDER, way.clone(), target(), into("/Users/a/Receipts")), LOW, "{way:?}");
-            for folder in ["/Applications", "/Applications/Utilities", "/Users/a/Applications", "/Users/a/Library/LaunchAgents", "/Library/Scripts"] {
+            assert_eq!(check(FINDER, way.clone(), target(), into("/Users/a/Library/Mobile Documents/com~apple~CloudDocs/Letters")), LOW, "{way:?}");
+            for folder in [
+                "/Applications",
+                "/Applications/Utilities",
+                "/Users/a/Applications",
+                "/Users/a/Library/LaunchAgents",
+                "/Library/Scripts",
+                "/Users/a",
+                "/Users/a/.ssh",
+                "/Users/a/project/.git/hooks",
+                "/Users/a/bin",
+                "/opt/homebrew",
+                "/private/etc",
+                "/",
+            ] {
                 assert_eq!(check(FINDER, way.clone(), target(), into(folder)), ask(Install), "{way:?} {folder}");
             }
             assert_eq!(check(FINDER, way.clone(), target(), same), ask(Install), "{way:?}");
         }
+        let paste = || on(Role::MenuItem, "Paste Item");
+        for way in [click(), Action::DoubleClick("e1".into()), press("return")] {
+            assert_eq!(check(FINDER, way.clone(), paste(), into("/Applications")), ask(Install), "{way:?}");
+            assert_eq!(check(FINDER, way.clone(), paste(), into("/Users/a/Receipts")), LOW, "{way:?}");
+        }
+        assert_eq!(check(FINDER, Action::DoubleClick("e1".into()), None, same), ask(Install));
         assert_eq!(check(FINDER, press("cmd+v"), on(Role::Field, "report"), same), LOW, "into the name of a file");
         assert_eq!(check(TEXTEDIT, press("cmd+o"), None, same), LOW, "it only shows what there is to open");
     }
