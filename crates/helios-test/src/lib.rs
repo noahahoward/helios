@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 #[cfg(unix)]
 mod engine;
+mod input;
 
 #[cfg(unix)]
 pub use engine::ScriptedEngine;
@@ -10,6 +11,7 @@ use helios_platform::{
     Allowed, App, AppId, Apps, Away, Choice, Cursor, Desk, DeskNews, Display, Displays, Overlay, Permission, Permissions, Point, Rect, SessionNews, Shortcut,
     Shortcuts,
 };
+pub use input::FakeInput;
 use raw_window_handle::HasWindowHandle;
 use std::{
     cell::{Cell, RefCell},

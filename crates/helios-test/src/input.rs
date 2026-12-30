@@ -1,0 +1,94 @@
+//! A mouse and a keyboard that only write down what happens.
+use helios_core::{Point, Result};
+use helios_platform::{Held, Input, UserEvents};
+use std::sync::{Mutex, MutexGuard};
+
+const KEYS: [&str; 9] = ["cmd", "shift", "opt", "ctrl", "return", "s", "down", "tab", "delete"];
+
+#[derive(Default)]
+struct State {
+    pointer: Point,
+    log: Vec<String>,
+    held: Vec<Held>,
+    count: usize,
+    push_away: Option<usize>,
+    then: Option<(usize, Box<dyn FnOnce() + Send>)>,
+}
+
+#[derive(Default)]
+pub struct FakeInput(Mutex<State>);
+
+impl FakeInput {
+    pub fn at(pointer: Point) -> Self {
+        Self(Mutex::new(State { pointer, ..State::default() }))
+    }
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.0.lock().unwrap_or_else(|broken| broken.into_inner())
+    }
+    /// What has happened since the last look.
+    pub fn log(&self) -> Vec<String> {
+        std::mem::take(&mut self.state().log)
+    }
+    pub fn held(&self) -> Vec<Held> {
+        self.state().held.clone()
+    }
+    /// After this many events the user moves the mouse somewhere else.
+    pub fn push_away_after(&self, events: usize) {
+        self.state().push_away = Some(events);
+    }
+    /// Runs this right after so many events, still inside the last one.
+    pub fn then_after(&self, events: usize, run: impl FnOnce() + Send + 'static) {
+        self.state().then = Some((events, Box::new(run)));
+    }
+
+    fn note(&self, line: String, change: impl FnOnce(&mut State)) -> Result<()> {
+        let mut state = self.state();
+        change(&mut state);
+        state.log.push(line);
+        state.count += 1;
+        if state.push_away == Some(state.count) {
+            state.pointer = Point { x: 999.0, y: 999.0 };
+        }
+        let count = state.count;
+        let then = state.then.take_if(|(events, _)| *events == count);
+        drop(state);
+        if let Some((_, run)) = then {
+            run();
+        }
+        Ok(())
+    }
+}
+
+impl Input for FakeInput {
+    fn pointer(&self) -> Point {
+        self.state().pointer
+    }
+    fn move_to(&self, to: Point) -> Result<()> {
+        self.note(format!("move {} {}", to.x, to.y), |state| state.pointer = to)
+    }
+    fn press(&self, what: Held, down: bool) -> Result<()> {
+        let name = match what {
+            Held::Key(code) => KEYS.get(usize::from(code)).copied().unwrap_or("key").to_string(),
+            Held::Left => "left".into(),
+            Held::Right => "right".into(),
+        };
+        self.note(format!("{name} {}", if down { "down" } else { "up" }), |state| {
+            state.held.retain(|other| *other != what);
+            if down {
+                state.held.push(what);
+            }
+        })
+    }
+    fn text(&self, unit: char) -> Result<()> {
+        self.note(format!("text {unit}"), |_| ())
+    }
+    fn wheel(&self, x: i32, y: i32) -> Result<()> {
+        self.note(format!("wheel {x} {y}"), |_| ())
+    }
+    fn key_code(&self, key: &str) -> Option<u16> {
+        KEYS.iter().position(|known| *known == key).map(|place| place as u16)
+    }
+    fn user_events(&self) -> UserEvents {
+        UserEvents::default()
+    }
+}
