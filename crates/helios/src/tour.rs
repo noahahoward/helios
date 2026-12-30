@@ -2,7 +2,7 @@
 //! a picture of every window into the folder, and quits. Its settings are in that folder too, so the user's stay as they are.
 //! Only in debug builds.
 use helios_agent::{NewTask, Phase, Runner};
-use helios_core::{Point, Rect, Settings, StopToken, settings};
+use helios_core::{Point, Rect, Settings, StopToken, log};
 use helios_mac::{MacApps, MacDesk, MacOverlay, MacPermissions, MacSession, MacShortcuts};
 use helios_platform::{App as OtherApp, AppId, Apps, Cursor, Desk};
 use helios_ui::{App, System};
@@ -62,6 +62,9 @@ impl Tour {
             let _ = fs::write(self.folder.join(format!("{name}-{window}.pam")), file);
         }
     }
+    fn write(&self) {
+        let _ = fs::write(self.folder.join("tour.txt"), self.notes.borrow().as_str());
+    }
     fn front(&self) -> String {
         MacApps.front().map(|app| app.name).unwrap_or_default()
     }
@@ -70,6 +73,7 @@ impl Tour {
 pub fn run(folder: &Path) -> Result<(), Box<dyn Error>> {
     fs::create_dir_all(folder)?;
     let main = objc2::MainThreadMarker::new().ok_or("not the main thread")?;
+    log::start(folder);
     let settings = Settings::open(&folder.join("settings.json"));
     let before = MacApps.front();
     let desk = Rc::new(MacDesk::new(main));
@@ -82,7 +86,7 @@ pub fn run(folder: &Path) -> Result<(), Box<dyn Error>> {
         shortcuts: Box::new(MacShortcuts::new(main)),
         files: Some((AppId("com.apple.finder".into()), "Finder".into())),
     };
-    let app = App::new(system, settings.clone(), Some(Arc::new(Actor)))?;
+    let app = App::new(system, settings, Some(Arc::new(Actor)))?;
     app.start();
     let tour = Rc::new(Tour { app, desk, folder: folder.into(), notes: RefCell::default(), before });
     let opened = Rc::new(RefCell::new(Instant::now()));
@@ -136,16 +140,21 @@ pub fn run(folder: &Path) -> Result<(), Box<dyn Error>> {
         (100, Box::new(|t| t.note("the cursor went away by itself", t.app.cursor().is_none()))),
         (50, Box::new(|t| t.note("the stop key is free again", !t.app.holds_stop_key()))),
     ];
-    settings.set(&settings::OPEN_AT_LOGIN, &false)?;
     next(tour.clone(), steps.into());
     slint::run_event_loop_until_quit()?;
-    fs::write(folder.join("tour.txt"), tour.notes.borrow().as_str())?;
     Ok(())
 }
 
 fn next(tour: Rc<Tour>, mut steps: VecDeque<Step>) {
     let Some((wait, step)) = steps.pop_front() else {
-        let _ = slint::quit_event_loop();
+        // macOS ends the program right after Helios said yes, so the notes are written before.
+        tour.write();
+        tour.desk.quit_like_the_system();
+        Timer::single_shot(Duration::from_secs(3), move || {
+            tour.note("macOS did not quit Helios", false);
+            tour.write();
+            let _ = slint::quit_event_loop();
+        });
         return;
     };
     Timer::single_shot(Duration::from_millis(wait), move || {

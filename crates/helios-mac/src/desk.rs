@@ -52,6 +52,13 @@ impl MacDesk {
         NSApplication::sharedApplication(self.main)
     }
 
+    /// The way every "Quit" of the system takes: Cmd+Q, the Dock, logging out. macOS asks Helios first. For the tour.
+    pub fn quit_like_the_system(&self) {
+        // In a moment, because the system never asks from inside an event of a window, and winit could not bear it.
+        // SAFETY: the app has this method, and it takes any sender, also none.
+        unsafe { msg_send![&*self.app(), performSelector: sel!(terminate:), withObject: None::<&AnyObject>, afterDelay: 0.1f64] }
+    }
+
     fn come_to_front(&self) {
         #[allow(deprecated)] // the new way waits for the app in front to give way, and most never do
         self.app().activateIgnoringOtherApps(true);

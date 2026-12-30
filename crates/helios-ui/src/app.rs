@@ -5,6 +5,7 @@ use helios_core::{
     ErrorCode, Point, Problem, Rect, Settings, StopReason,
     emergency::StopPart,
     error::ErrorAction,
+    log,
     session::Session,
     settings::{CURSOR_MOVEMENT, CursorMovement, FULL_ACCESS, HOT_CORNERS, KEEP_IN_MENU_BAR, KNOWS_HELIOS, OPEN_AT_LOGIN},
     tunables,
@@ -256,7 +257,11 @@ impl App {
                 self.place_status();
                 false
             }
-            DeskNews::Quit => self.may_quit(),
+            DeskNews::Quit => {
+                let may = self.may_quit();
+                log::event("system_quit", &[("allowed", log::Value::Flag(may))]);
+                may
+            }
         }
     }
 
