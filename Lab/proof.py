@@ -1,7 +1,7 @@
 """Runtime proof: does a model do what Helios needs, started exactly the way Helios will start it?
 
     python3 -I Lab/proof.py --weights FILE [--vision FILE] --name NAME [--override KEY=TYPE:VALUE] [--tests R1,R3] --out FILE
-        --format schema     send the format as response_format instead of as our own grammar
+        --format schema     send the format in this way: direct, continued or schema. Otherwise the engine is asked
         --cpu               leave the GPU alone. Only for toy models
     python3 -I Lab/proof.py --write-schema          writes Lab/step-schema.json and Lab/step-grammar.gbnf for Lab/screen.txt
 
@@ -182,9 +182,10 @@ def fits(schema, value):
 
 
 def grammar(schema):
-    """The same format in the grammar language of llama.cpp, as compact JSON. Helios sends this and not the schema, because
-    some chat templates write a schema into the prompt. What all actions have in common stands outside of the choice, so the
-    engine follows one path instead of twenty while the model writes it."""
+    """The same format in the grammar language of llama.cpp, as compact JSON. Returns the beginning of the reply, which never
+    changes, and the rules for what follows. Helios sends this and not the schema, because some chat templates write a schema
+    into the prompt. What all actions have in common stands outside of the choice, so the engine follows one path instead of
+    twenty while the model writes it."""
     rules, names = {}, {}
 
     def literal(value):
@@ -256,8 +257,16 @@ def grammar(schema):
     def fields(members):
         return ' "," '.join(f"{literal((json.dumps(key) + ':').encode())} {rule(value)}" for key, value in members)
 
+    def opened(members):                                    # without the beginning, which is not the model's to write
+        (key, value), rest = members[0], members[1:]
+        if value.get("type") == "string" and "pattern" not in value:
+            rule(value)
+            return f'{{{json.dumps(key)}:"', f'char{{0,{value["maxLength"]}}} "\\""', rest
+        return f"{{{json.dumps(key)}:", rule(value), rest
+
     if "oneOf" not in schema:
-        root = rule(schema)
+        start, first, rest = opened(list(schema["properties"].items()))
+        parts = [first] + ([fields(rest)] if rest else [])
     else:
         variants = [list(part["properties"].items()) for part in schema["oneOf"]]
         head = tail = 0
@@ -271,8 +280,15 @@ def grammar(schema):
             rules[name] = fields(variant[head:len(variant) - tail])
             verbs.append(name)
         rules["action"] = " | ".join(verbs)
-        root = f'"{{" {fields(variants[0][:head])} "," action "," {fields(variants[0][len(variants[0]) - tail:])} "}}"'
-    return "\n".join([f"root ::= {root}"] + [f"{name} ::= {body}" for name, body in rules.items()]) + "\n"
+        start, first, rest = opened(variants[0][:head])
+        parts = [first] + ([fields(rest)] if rest else []) + ["action", fields(variants[0][len(variants[0]) - tail:])]
+    root = ' "," '.join(parts) + ' "}"'
+    return start, "\n".join([f"root ::= {root}"] + [f"{name} ::= {body}" for name, body in rules.items()]) + "\n"
+
+
+def whole_grammar(start, rules):
+    """For a reply that the model writes from its first character."""
+    return "root ::= " + '"' + start.replace('"', '\\"') + '" rest\n' + rules.replace("root ::=", "rest ::=", 1)
 
 
 # ---------------------------------------------------------------- the engine
@@ -332,18 +348,18 @@ def write_private(path, text):
 
 
 class Engine:
-    def __init__(self, weights, vision, override, log, sends_schema=False, cpu=False):
+    def __init__(self, weights, vision, override, log, how=None, cpu=False, run=RUN, more=(), reads=()):
         self.weights, self.vision, self.override, self.log = weights, vision, override, log
-        self.sends_schema, self.cpu = sends_schema, cpu
-        self.own, self.key, self.process = RUN / "main", secrets.token_hex(32), None
+        self.how, self.cpu, self.run, self.more, self.reads = how, cpu, run, list(more), list(reads)
+        self.own, self.key, self.process = run / "main", secrets.token_hex(32), None
         self.socket = self.own / "engine.sock"
 
     def __enter__(self):
         fresh_folder(self.own)
         (self.own / "tmp").mkdir()
-        key_file, rules = RUN / "main.key", RUN / "main.sb"
+        key_file, rules = self.run / "main.key", self.run / "main.sb"
         write_private(key_file, self.key)
-        write_private(rules, sandbox_profile([key_file] + [path for path in (self.weights, self.vision) if path], self.own))
+        write_private(rules, sandbox_profile([key_file] + [path for path in (self.weights, self.vision, *self.reads) if path], self.own))
         arguments = ["--model", self.weights] + (["--mmproj", self.vision] if self.vision else []) + [
             "--alias", "main", "--host", str(self.socket), "--api-key-file", str(key_file), "--offline", "--no-ui", "--metrics",
             "--ctx-size", str(CONTEXT), "--parallel", "1", "--no-kv-unified", *(["--device", "none"] if self.cpu else ["--gpu-layers", "all"]),
@@ -353,6 +369,7 @@ class Engine:
             "--image-max-tokens", "1600", "--log-verbosity", "4", "--timeout", "600"]
         if self.override:
             arguments += ["--override-kv", self.override]
+        arguments += self.more
         began = time.monotonic()
         self.process = subprocess.Popen(["/usr/bin/sandbox-exec", "-f", str(rules), str(ENGINE)] + arguments,
                                         stdout=open(self.log, "w"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
@@ -384,7 +401,7 @@ class Engine:
                 self.process.kill()
                 self.process.wait()
         self.socket.unlink(missing_ok=True)
-        (RUN / "main.key").unlink(missing_ok=True)
+        (self.run / "main.key").unlink(missing_ok=True)
 
     def headers(self):
         return {"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"}
@@ -410,19 +427,47 @@ class Engine:
         finally:
             connection.close()
 
+    def way(self):
+        """How this model takes the reply format, found out once by trying.
+
+        direct     The model writes the whole reply right after the prompt its chat template makes. That is how it was trained.
+        continued  The model writes a header of its own before every reply, and the engine refuses a reply without it. So Helios
+                   sends the beginning of the reply as a message to be continued, and the engine writes the header.
+        schema     Neither works. The engine turns the schema into rules itself. Some templates also write it into the prompt."""
+        if self.how is None:
+            trial = {"type": "object", "properties": {"say": {"type": "string", "maxLength": 8}, "ok": {"const": True}}, "required": ["say", "ok"], "additionalProperties": False}
+            for how in ("direct", "continued", "schema"):
+                self.how = how
+                try:
+                    if fits(trial, json.loads(self.chat([user('Answer with JSON: {"say":"hello","ok":true}')], trial, 60)["text"])):
+                        return how
+                except (RuntimeError, ValueError):
+                    pass
+            self.how = None
+            raise RuntimeError("the model does not take the reply format in any way")
+        return self.how
+
     def tokens(self, text, special=False):
         return len(self.post("/tokenize", {"content": text, "parse_special": special})["tokens"])
 
     def chat(self, messages, schema=None, limit=1200, **extra):
         body = {"model": "main", "messages": messages, "temperature": 0, "max_tokens": limit, "cache_prompt": True, "id_slot": 0,
                 "reasoning_effort": "none", "chat_template_kwargs": {"enable_thinking": False}, **extra}
-        if schema and not self.sends_schema:
-            body["grammar"] = grammar(schema)
-        elif schema:
+        start, how = "", self.way() if schema else None
+        if how == "schema":
             body["response_format"] = {"type": "json_schema", "json_schema": {"name": "step", "strict": True, "schema": schema}}
+        elif schema:
+            start, rules = grammar(schema)
+            body["grammar"] = whole_grammar(start, rules) if how == "direct" else rules
+            if how == "continued":
+                body["messages"] = messages + [{"role": "assistant", "content": start}]
+                body["continue_final_message"], body["add_generation_prompt"] = "content", False
         data = self.post("/v1/chat/completions", body)
         choice = data["choices"][0]
-        return {"text": choice["message"].get("content") or "", "thought": choice["message"].get("reasoning_content") or "",
+        text = choice["message"].get("content") or ""
+        if start:                                           # most templates give the beginning back, some with an empty thought before it
+            text = text[text.index(start):] if start in text else start + text
+        return {"text": text, "thought": choice["message"].get("reasoning_content") or "",
                 "stop": choice["finish_reason"], **data.get("timings", {})}
 
     def footprint(self):
@@ -534,7 +579,7 @@ def r3(engine, state):
             if not fine:
                 notes.append(f"{request} → {reply['text'][:160]} [{reply['stop']}]")
     slower = 1 - statistics.median(speeds["long"]) / max(1, statistics.median(speeds["short"]))
-    return parsed == 20 and sensible >= 18 and slower <= 0.2, {"parsed": f"{parsed} of 20", "sensible": f"{sensible} of 20", "tokens per second, 30 ids": round(statistics.median(speeds["short"])),
+    return parsed == 20 and sensible >= 18 and slower <= 0.2, {"format": engine.how, "parsed": f"{parsed} of 20", "sensible": f"{sensible} of 20", "tokens per second, 30 ids": round(statistics.median(speeds["short"])),
                                             "tokens per second, 220 ids": round(statistics.median(speeds["long"])), "not sensible": notes}
 
 
@@ -687,21 +732,22 @@ def main():
     parser.add_argument("--override", default="")
     parser.add_argument("--tests", default="")
     parser.add_argument("--out")
-    parser.add_argument("--format", choices=["grammar", "schema"], default="grammar")
+    parser.add_argument("--format", choices=["direct", "continued", "schema"])
     parser.add_argument("--cpu", action="store_true")
     parser.add_argument("--write-schema", action="store_true")
     options = parser.parse_args()
     if options.write_schema:
         schema = step_schema(choices((ROOT / "Lab/screen.txt").read_text()))
         (ROOT / "Lab/step-schema.json").write_text(json.dumps(schema, indent=1, ensure_ascii=False) + "\n")
-        (ROOT / "Lab/step-grammar.gbnf").write_text(grammar(schema))
+        start, rules = grammar(schema)
+        (ROOT / "Lab/step-grammar.gbnf").write_text(f"# The reply begins with {start}\n{rules}")
         print(f"{len(schema['oneOf'])} actions")
         return 0
     wanted = [name for name in options.tests.split(",") if name] or list(TESTS) + ["R12"]
     out = Path(options.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    results = {"model": options.name, "override": options.override, "format": options.format, "engine": "b13812", "tests": {}}
-    how = {"sends_schema": options.format == "schema", "cpu": options.cpu}
+    results = {"model": options.name, "override": options.override, "engine": "b13812", "tests": {}}
+    how = {"how": options.format, "cpu": options.cpu}
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))      # so that the engine is ended below
 
     def record(name, passed, facts, seconds):
@@ -724,7 +770,7 @@ def main():
                 print("The engine died.\n" + tail(engine.log))
                 return 1
         results["template"] = state["props"].get("chat_template", "")[:20000]
-        results["modalities"] = state["props"].get("modalities")
+        results["modalities"], results["format"] = state["props"].get("modalities"), engine.how
     if "R12" in wanted:
         began = time.monotonic()
         with Engine(options.weights, options.vision, options.override, out.with_suffix(".second.log"), **how) as engine:

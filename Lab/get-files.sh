@@ -3,6 +3,7 @@
 #
 #   Lab/get-files.sh              all three, 23.4 GB. Run that through scripts/heavy.sh
 #   Lab/get-files.sh mmproj       only files with "mmproj" in the name
+#   Lab/get-files.sh toy          only the toy model for Lab/templates.py, 47 MB, into Lab/out
 #
 # It continues where it stopped, and a file only loses its .part ending after its checksum matched, so a file without
 # that ending is complete.
@@ -23,6 +24,13 @@ get() {                                      # get <repository> <revision> <path
   mv "$file.part" "$file"
   echo "$name: complete, checksum matches"
 }
+
+if [ "$only" = toy ]; then
+  models=$(cd "$(dirname "$0")" && pwd)/out; only=""
+  get ggml-org/tinygemma3-GGUF c287502cd9e278dac8eed805c112cce5d0081e0b tinygemma3-Q8_0.gguf \
+    47227552 7566ae7219c93ea2ecc692a931ee122d30c55261d0e2c3347acb8b939d2e9abd
+  exit
+fi
 
 official=002d2dcc2976b2a8619b6ee9d8fd6e9898a9557b
 get openbmb/MiniCPM-o-5_5-gguf $official MiniCPM-o-5_5-Q4_K_M.gguf \
