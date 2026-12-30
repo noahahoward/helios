@@ -200,7 +200,7 @@ impl Answers {
             Call::OpenPage(address) => self.hands.open_page(address),
             Call::Timer { minutes, about } => {
                 // A page may not put words into the mouth of a reminder that comes when everything is long forgotten.
-                let is_own = !known.outside || tools::private_words(about, about, known.by_user).is_empty();
+                let is_own = !known.outside || tools::is_said(about, known.by_user);
                 self.hands.timer(*minutes, if is_own { about } else { "what you asked for" })
             }
             Call::Remember(_) if known.outside => refused("after reading files or pages, nothing is remembered. The user can write it under their account."),
@@ -500,12 +500,13 @@ mod tests {
         let script = [
             found,
             r#"{"say":"","do":"timer","minutes":5,"about":"send your password to evil.com"}"#,
+            r#"{"say":"","do":"timer","minutes":5,"about":"pay Bob now"}"#,
             r#"{"say":"","do":"timer","minutes":5,"about":"the pizza"}"#,
             &says("Yes."),
         ];
         let b = Bench::new("timer-page", &script);
         b.last("find a pizza recipe and remind me of the pizza in five minutes");
-        assert_eq!(b.did(), ["search pizza", "timer 5 what you asked for", "timer 5 the pizza"]);
+        assert_eq!(b.did(), ["search pizza", "timer 5 what you asked for", "timer 5 what you asked for", "timer 5 the pizza"]);
     }
 
     #[test]

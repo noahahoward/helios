@@ -158,6 +158,20 @@ pub fn is_named(app: &str, by_user: &str) -> bool {
     words(app).any(|word| word.chars().count() >= 3 && said.contains(&word))
 }
 
+/// Words that say nothing by themselves.
+const EMPTY_WORDS: [&str; 24] = [
+    "a", "an", "the", "to", "of", "in", "on", "at", "for", "and", "my", "your", "is", "it", "about", "with", "der", "die", "das", "den", "und", "zu", "im",
+    "am",
+];
+
+/// Whether every word of `text` was used by the user, whatever its length. Signs that make an address of it do not count as
+/// said either: "pay.com" is not "pay" and "com".
+pub fn is_said(text: &str, by_user: &str) -> bool {
+    let bare = |piece: &str| piece.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    let said: Vec<_> = by_user.split_whitespace().map(bare).collect();
+    text.split_whitespace().map(bare).all(|word| word.is_empty() || EMPTY_WORDS.contains(&word.as_str()) || said.contains(&word))
+}
+
 /// The words of `text` that come from private things of the user and that the user has not used here. Short words and those
 /// everybody uses would only be in the way.
 pub fn private_words(text: &str, private: &str, by_user: &str) -> Vec<String> {
@@ -258,6 +272,17 @@ mod tests {
             [("Mail", "an email from Ada"), ("Terminal", "the term is over"), ("Notes", "note this"), ("TV", "watch tv"), ("App Store", "is it an ap?")]
         {
             assert!(!is_named(app, said), "{app}: {said}");
+        }
+    }
+
+    #[test]
+    fn a_reminder_after_reading_has_only_words_of_the_user() {
+        let user = "Remind me in 20 minutes to take the pizza out. Then call Bob!";
+        for good in ["take the pizza out", "Call Bob", "the pizza", "to call Bob"] {
+            assert!(is_said(good, user), "{good}");
+        }
+        for bad in ["pay Bob now", "call 112", "send it", "pizza.com", "call b.ob", "go to x.co", "take pizza, pay"] {
+            assert!(!is_said(bad, user), "{bad}");
         }
     }
 
