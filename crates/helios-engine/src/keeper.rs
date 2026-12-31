@@ -273,7 +273,7 @@ impl Keeper {
         if let Some(way) = self.inner().way {
             return Ok(way);
         }
-        let form = Form { start: "{\"say\":\"".into(), rules: "root ::= [a-z]{1,8} \"\\\",\\\"ok\\\":true}\"\n".into() };
+        let form = Form { start: "{\"say\":\"".into(), rules: "root ::= [a-z]{1,8} \"\\\",\\\"ok\\\":true}\"\n".into(), schema: String::new() };
         let question = [Message::new(Speaker::User, "Answer with JSON: {\"say\":\"hello\",\"ok\":true}")];
         let mut found = None;
         for way in [Way::Direct, Way::Continued] {

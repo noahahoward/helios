@@ -1,0 +1,20 @@
+[package]
+name = "helios-connect"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+helios-core = { path = "../helios-core" }
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+helios-engine = { path = "../helios-engine" }
+helios-mac = { path = "../helios-mac" }
+helios-models = { path = "../helios-models" }
+helios-platform = { path = "../helios-platform" }
+helios-test = { path = "../helios-test" }
+
+[lints]
+workspace = true

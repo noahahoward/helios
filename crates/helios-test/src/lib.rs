@@ -3,6 +3,8 @@
 #[cfg(unix)]
 mod engine;
 mod input;
+#[cfg(unix)]
+mod outside;
 mod screen;
 mod voice;
 
@@ -14,6 +16,8 @@ use helios_platform::{
     Shortcuts, SystemPage,
 };
 pub use input::FakeInput;
+#[cfg(unix)]
+pub use outside::{FakeSecrets, ScriptedServer};
 use raw_window_handle::HasWindowHandle;
 pub use screen::{FakeScreen, World, control};
 use std::{

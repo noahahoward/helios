@@ -11,5 +11,8 @@ helios-core = { path = "../helios-core" }
 helios-models = { path = "../helios-models" }
 helios-platform = { path = "../helios-platform" }
 
+[dev-dependencies]
+helios-test = { path = "../helios-test" }
+
 [lints]
 workspace = true

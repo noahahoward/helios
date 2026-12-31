@@ -50,12 +50,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     log::start(&paths::logs());
     let settings = Settings::open(&paths::support().join("settings.json"));
     let shelf = parts::shelf(&settings);
-    let keeper = shelf.keeper().clone();
+    let engines = parts::engines(&settings, shelf.keeper().clone());
+    let outside_search = parts::outside_search(&settings);
     let kept = settings.clone();
-    let search = parts::search();
+    let search = parts::search().with_outside(outside_search.clone());
+    let known = engines.clone();
     let hands = parts::hands(&settings, search.clone(), helios_ui::App::remind);
-    let answers = move |signal, _| Some(std::sync::Arc::new(helios_agent::Answers::new(keeper, hands, signal, kept)) as _);
+    let answers = move |signal, _| Some(std::sync::Arc::new(helios_agent::Answers::new(engines, hands, signal, kept)) as _);
     let app = helios_ui::App::new(parts::system()?, settings, Some(shelf), Some(search), answers)?;
+    app.connect_outside(known, outside_search);
     app.start();
     slint::run_event_loop_until_quit()?;
     Ok(())

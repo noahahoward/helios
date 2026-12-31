@@ -11,6 +11,7 @@ pub enum Speaker {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Part {
     Text(String),
+    /// JPEG or PNG.
     Jpeg(Vec<u8>),
 }
 
@@ -47,7 +48,7 @@ fn base64(bytes: &[u8]) -> String {
     text
 }
 
-fn object(members: Vec<(&str, Json)>) -> Json {
+pub(crate) fn object(members: Vec<(&str, Json)>) -> Json {
     Json::Object(members.into_iter().map(|(key, value)| (key.into(), value)).collect())
 }
 
@@ -58,6 +59,8 @@ pub struct Form {
     pub start: String,
     /// What may follow, beginning with `root`.
     pub rules: String,
+    /// The same as a JSON schema, for models outside.
+    pub schema: String,
 }
 
 /// How a model takes a form. Found out by trying, because it depends on how its chat template begins a reply.
@@ -69,26 +72,30 @@ pub enum Way {
     Continued,
 }
 
-/// The request as the engine wants it.
-pub fn body(messages: &[Message], limit: u32, form: Option<(&Form, Way)>) -> String {
+/// One message as every server that speaks like OpenAI's wants it.
+pub(crate) fn said(message: &Message) -> Json {
     let part = |part: &Part| match part {
         Part::Text(text) => object(vec![("type", Json::text("text")), ("text", Json::text(text))]),
         Part::Jpeg(bytes) => {
-            let address = Json::text(format!("data:image/jpeg;base64,{}", base64(bytes)));
+            // Strict servers look whether it is what it says.
+            let kind = if bytes.starts_with(b"\x89PNG") { "png" } else { "jpeg" };
+            let address = Json::text(format!("data:image/{kind};base64,{}", base64(bytes)));
             object(vec![("type", Json::text("image_url")), ("image_url", object(vec![("url", address)]))])
         }
     };
-    let message = |message: &Message| {
-        let role = match message.speaker {
-            Speaker::System => "system",
-            Speaker::User => "user",
-            Speaker::Model => "assistant",
-        };
-        // Some templates take only plain text when there is no picture.
-        let content = if let [Part::Text(text)] = &message.parts[..] { Json::text(text) } else { Json::List(message.parts.iter().map(part).collect()) };
-        object(vec![("role", Json::text(role)), ("content", content)])
+    let role = match message.speaker {
+        Speaker::System => "system",
+        Speaker::User => "user",
+        Speaker::Model => "assistant",
     };
-    let mut said: Vec<_> = messages.iter().map(message).collect();
+    // Some templates take only plain text when there is no picture.
+    let content = if let [Part::Text(text)] = &message.parts[..] { Json::text(text) } else { Json::List(message.parts.iter().map(part).collect()) };
+    object(vec![("role", Json::text(role)), ("content", content)])
+}
+
+/// The request as the engine wants it.
+pub fn body(messages: &[Message], limit: u32, form: Option<(&Form, Way)>) -> String {
+    let mut said: Vec<_> = messages.iter().map(self::said).collect();
     let mut members = vec![
         ("model", Json::text("main")),
         ("stream", Json::Bool(true)),
@@ -102,7 +109,7 @@ pub fn body(messages: &[Message], limit: u32, form: Option<(&Form, Way)>) -> Str
         let rules = match way {
             Way::Direct => format!("root ::= {} rest\n{}", Json::text(&form.start), form.rules.replacen("root ::=", "rest ::=", 1)),
             Way::Continued => {
-                said.push(message(&Message::new(Speaker::Model, &form.start)));
+                said.push(self::said(&Message::new(Speaker::Model, &form.start)));
                 members.push(("continue_final_message", Json::text("content")));
                 members.push(("add_generation_prompt", Json::Bool(false)));
                 form.rules.clone()
@@ -144,11 +151,13 @@ mod tests {
         assert_eq!(json.get("max_tokens").and_then(Json::as_int), Some(50));
         assert!(body.contains(r#"{"role":"system","content":"Be brief."}"#), "{body}");
         assert!(body.contains(r#"what \"is\" this?"#) && body.contains("data:image/jpeg;base64,Zm9v"));
+        let png = said(&Message { speaker: Speaker::User, parts: vec![Part::Jpeg(b"\x89PNG".to_vec())] }).to_string();
+        assert!(png.contains("data:image/png;base64,"), "{png}");
     }
 
     #[test]
     fn a_form_is_sent_in_the_way_the_model_takes_it() {
-        let form = Form { start: "{\"say\":\"".into(), rules: "root ::= char\nchar ::= [a-z]\n".into() };
+        let form = Form { start: "{\"say\":\"".into(), rules: "root ::= char\nchar ::= [a-z]\n".into(), schema: String::new() };
         let sent = |way| Json::parse(body(&[Message::new(Speaker::User, "hi")], 9, Some((&form, way))).as_bytes()).unwrap();
         let text = |json: &Json, key: &str| json.get(key).and_then(Json::as_str).map(String::from);
         let count = |json: &Json| if let Some(Json::List(messages)) = json.get("messages") { messages.len() } else { 0 };

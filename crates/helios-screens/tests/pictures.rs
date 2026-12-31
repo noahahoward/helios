@@ -97,6 +97,86 @@ fn orbs(dark: bool, scheme: slint::language::ColorScheme) {
     }
 }
 
+/// Everything that tells the user what leaves this computer.
+fn outside(dark: bool, scheme: slint::language::ColorScheme) {
+    let model = SourceState {
+        address: "https://api.example.com/v1".into(),
+        name: "some-large-model".into(),
+        place: "https://api.example.com".into(),
+        has_key: true,
+        ..Default::default()
+    };
+    let search = SourceState { address: "http://192.168.1.5:8080".into(), place: "http://192.168.1.5:8080".into(), ..Default::default() };
+    let notice = "Everything you ask goes to https://api.example.com, together with the talk so far, attached files, what Helios found, and your name, \
+                  notes and instructions. Pictures stay here.";
+    let on = |state: &SourceState| SourceState { on: true, ..state.clone() };
+    for (name, open, model, search) in [
+        ("settings-advanced", true, SourceState::default(), SourceState::default()),
+        (
+            "settings-advanced-asks",
+            true,
+            SourceState { notice: notice.into(), trial: Trial::Good, line: "It works.".into(), ..model.clone() },
+            SourceState { trial: Trial::Bad, line: "192.168.1.5 cannot be reached.".into(), ..search.clone() },
+        ),
+        ("settings-advanced-on", true, SourceState { sees: true, ..on(&model) }, on(&search)),
+        ("settings-folded-on", false, on(&model), SourceState::default()),
+    ] {
+        let settings = SettingsWindow::new().unwrap();
+        settings.global::<Palette>().set_color_scheme(scheme);
+        settings.global::<Theme>().set_still(true);
+        settings.set_menu_bar_name("Keep Helios in the menu bar".into());
+        settings.set_search(SearchState::Here);
+        let advanced = settings.global::<Advanced>();
+        advanced.set_open(open);
+        advanced.set_model(model);
+        advanced.set_search(search);
+        draw(name, dark, if open { 1360 } else { 800 }, 560, &settings);
+    }
+
+    // As the user sees it after unfolding: moved into sight.
+    let settings = SettingsWindow::new().unwrap();
+    settings.global::<Palette>().set_color_scheme(scheme);
+    settings.global::<Theme>().set_still(true);
+    draw("settings-unfolded", dark, 700, 560, &settings);
+    settings.set_menu_bar_name("Keep Helios in the menu bar".into());
+    settings.global::<Advanced>().set_open(true);
+    for _ in 0..3 {
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        draw("settings-unfolded", dark, 700, 560, &settings);
+    }
+
+    let main = MainWindow::new().unwrap();
+    main.global::<Palette>().set_color_scheme(scheme);
+    main.global::<Theme>().set_still(true);
+    main.set_page(1);
+    main.set_counts(list(vec![1, 0, 0]));
+    main.set_models(list(vec![ModelRow {
+        name: "Holo 3.1 9B".into(),
+        line: "Made for using apps.".into(),
+        facts: "6.5 GB, sees pictures, by H Company".into(),
+        standing: Standing::On,
+        ..Default::default()
+    }]));
+    main.global::<Advanced>().set_model(on(&model));
+    draw("models-outside", dark, 480, 900, &main);
+    main.set_page(3);
+    draw("account-outside", dark, 600, 900, &main);
+
+    for (name, height, words, long) in [
+        ("status-outside", 76, "Thinking…".to_string(), false),
+        ("status-outside-long", 320, "Each of the 14 invoices names a customer, an amount and a date. ".repeat(12), true),
+    ] {
+        let status = StatusWindow::new().unwrap();
+        status.global::<Palette>().set_color_scheme(scheme);
+        status.global::<Theme>().set_still(true);
+        status.global::<Advanced>().set_answering("some-large-model".into());
+        status.set_now(Line { words: words.into(), glow: if long { Glow::Done } else { Glow::Working } });
+        status.set_running(!long);
+        status.set_long(long);
+        draw(name, dark, height, 460, &status);
+    }
+}
+
 /// The cards with which Helios asks for a yes, and one with a question.
 fn cards(dark: bool, scheme: slint::language::ColorScheme) {
     let card = |name: &str, height, set: &dyn Fn(&CardWindow)| {
@@ -378,6 +458,8 @@ fn every_screen() {
         settings.window().set_size(slint::LogicalSize::new(560.0, 760.0));
         settings.invoke_show_voice();
         draw("settings-voice", dark, 760, 560, &settings);
+
+        outside(dark, scheme);
 
         for page in 0..4 {
             let welcome = WelcomeWindow::new().unwrap();

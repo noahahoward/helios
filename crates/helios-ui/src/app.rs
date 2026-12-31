@@ -21,11 +21,12 @@ use helios_core::{
 use helios_models::{Fit, Progress, Search, search};
 use helios_platform::{Allowed, App as OtherApp, AppId, Apps, Choice, Desk, DeskNews, Overlay, Permission, Permissions, SessionNews, Shortcut, Shortcuts};
 use helios_screens::{
-    AppRow, BarWindow, CardWindow, Command, FileChip, KeyRow, MainWindow, ModelRow, SearchState, SettingsWindow, StatusWindow, Theme, Tray, WelcomeWindow,
+    Advanced, AppRow, BarWindow, CardWindow, Command, FileChip, KeyRow, MainWindow, ModelRow, SearchState, SettingsWindow, StatusWindow, Theme, Tray,
+    WelcomeWindow,
 };
 use slint::{CloseRequestResponse, ComponentHandle, LogicalPosition, ModelRc, Timer, TimerMode, VecModel};
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::BTreeSet,
     rc::{Rc, Weak},
     sync::{
@@ -73,6 +74,7 @@ pub struct App {
     settings: Settings,
     shelf: Option<Shelf>,
     search: Option<Search>,
+    sources: OnceCell<outside::Sources>,
     model: RefCell<Model>,
     approvals: Approvals,
     bar: RefCell<Bar>,
@@ -93,6 +95,8 @@ pub struct App {
     tray: RefCell<Option<Tray>>,
     windows: RefCell<Windows>,
     bar_is_open: Cell<bool>,
+    /// The open bar holds the model that is here.
+    holds_model: Cell<bool>,
     /// A question or a file dialog is on the screen. The bar loses the keyboard and must stay.
     asks: Cell<bool>,
     /// The app the user opened the bar from. It gets the keyboard back.
@@ -135,6 +139,7 @@ macro_rules! connect {
 }
 
 mod card;
+mod outside;
 mod voice;
 
 use voice::Voice;
@@ -192,6 +197,7 @@ impl App {
             settings,
             shelf,
             search,
+            sources: OnceCell::new(),
             approvals: model.approvals.clone(),
             model: RefCell::new(model),
             bar: RefCell::default(),
@@ -209,6 +215,7 @@ impl App {
             tray: RefCell::default(),
             windows: RefCell::default(),
             bar_is_open: Cell::new(false),
+            holds_model: Cell::new(false),
             asks: Cell::new(false),
             front: RefCell::default(),
             last: RefCell::default(),
@@ -395,6 +402,7 @@ impl App {
         match action {
             Some(ErrorAction::Quit) => self.command(Command::Quit),
             Some(ErrorAction::OpenModels) => self.show_main(Some(1)),
+            Some(ErrorAction::OpenOwnSettings) => self.show_advanced(),
             Some(ErrorAction::InstallSearch) => {
                 self.show_settings(); // how far it is, how large, and a button to cancel
                 if let Some(window) = &self.windows.borrow().settings {
@@ -494,8 +502,9 @@ impl App {
         *self.front.borrow_mut() = front.clone();
         self.bar_is_open.set(true);
         self.cover_card();
-        if let Some(shelf) = &self.shelf {
+        if let Some(shelf) = self.shelf.as_ref().filter(|_| !self.asks_outside()) {
             shelf.keeper().open(); // it loads while the user is still typing
+            self.holds_model.set(true);
         }
         self.model.borrow_mut().bar_opened();
         self.bar.borrow_mut().open(front, self.model.borrow().requests(), None);
@@ -549,7 +558,7 @@ impl App {
     fn put_bar_away(&self) {
         self.bar.borrow_mut().text = self.bar_window.get_words().into();
         self.bar_is_open.set(false);
-        if let Some(shelf) = &self.shelf {
+        if let Some(shelf) = self.shelf.as_ref().filter(|_| self.holds_model.take()) {
             shelf.keeper().close(tunables::MODEL_UNUSED);
         }
         let _ = self.bar_window.hide();
@@ -640,7 +649,7 @@ impl App {
             tray.set_doing(phase.text().into());
         }
         if let Some(main) = &self.windows.borrow().main {
-            main.set_has_model(self.shelf.as_ref().map_or(model.has_runner(), |shelf| shelf.on().is_some()));
+            main.set_has_model(self.has_model());
             main.set_requests(list(model.requests().iter().map(|request| request.as_str().into())));
         }
         self.status.set_now(words::line(phase));
@@ -653,6 +662,7 @@ impl App {
         self.status.set_paused(*phase == Phase::Paused);
         self.status.set_stopping(*phase == Phase::Stopping);
         self.status.set_long(words::needs_room(phase));
+        self.status.global::<Advanced>().set_answering(self.answering_outside(phase).into());
         let button = if matches!(phase, Phase::Reminder(_)) {
             "OK".into()
         } else {
@@ -818,11 +828,13 @@ impl App {
                 on_set_instructions => |app, text| { app.keep(&USER_INSTRUCTIONS, text.to_string()); app.refresh_account() };
                 on_off => |app| if let Some(shelf) = &app.shelf { shelf.switch_off() };
             );
+            self.connect_advanced(main.global::<Advanced>());
             self.windows.borrow_mut().main = Some(main);
         }
         self.access.borrow_mut().refresh();
         self.refresh_permissions();
         self.refresh_models();
+        self.refresh_outside();
         self.refresh_account();
         if let Some(main) = &self.windows.borrow().main {
             // Only when the window opens: whoever is writing must not have the text put back under their hands.
@@ -892,11 +904,13 @@ impl App {
                 on_remove_search => |app| if let Some(search) = &app.search { search.remove() };
             );
             self.connect_voice_settings(&window);
+            self.connect_advanced(window.global::<Advanced>());
             self.windows.borrow_mut().settings = Some(window);
         }
         self.settings_problem.borrow_mut().clear();
         self.refresh_settings();
         self.refresh_search();
+        self.refresh_outside();
         let window = self.windows.borrow().settings.as_ref().map(ComponentHandle::clone_strong);
         if let Some(window) = window {
             self.bring_up("settings", &window);
@@ -927,7 +941,7 @@ impl App {
 
     pub fn finish_welcome(&self) {
         self.keep(&KNOWS_HELIOS, true);
-        let has_model = self.shelf.as_ref().is_none_or(|shelf| shelf.on().is_some());
+        let has_model = self.shelf.is_none() || self.has_model();
         self.show_main(if has_model { None } else { Some(1) });
         let window = self.windows.borrow_mut().welcome.take();
         if let Some(window) = window {
@@ -1183,7 +1197,7 @@ impl App {
         let Some(main) = &windows.main else { return };
         main.set_counts(list([0, 1, 2].map(|group| rows.iter().filter(|row| row.group == group).count() as i32)));
         main.set_models(list(rows));
-        main.set_has_model(shelf.on().is_some());
+        main.set_has_model(self.has_model());
     }
 
     // Permissions
@@ -1366,6 +1380,7 @@ mod tests {
     use std::sync::mpsc;
 
     mod card;
+    mod outside;
     mod voice;
 
     struct Paper;
@@ -1395,6 +1410,8 @@ mod tests {
         }
     }
 
+    type MakeRunner = Box<dyn FnOnce(StopSignal) -> Arc<dyn Runner>>;
+
     struct Bench {
         app: Rc<App>,
         desk: Rc<FakeDesk>,
@@ -1422,6 +1439,10 @@ mod tests {
     impl Bench {
         /// Without the sun in the menu bar: tests must leave no trace on the screen.
         fn new(name: &str, known: bool, with_model: bool) -> Self {
+            Self::with(name, known, with_model, |_, _| (None, None))
+        }
+        /// With models of its own, and with whoever answers instead of the worker.
+        fn with(name: &str, known: bool, with_model: bool, make: impl FnOnce(&std::path::Path, &Settings) -> (Option<Shelf>, Option<MakeRunner>)) -> Self {
             let _ = slint::platform::set_platform(Box::new(Paper));
             let folder = std::env::temp_dir().join(format!("helios-app-{name}-{}", std::process::id()));
             let settings = Settings::open(&folder.join("settings.json"));
@@ -1442,7 +1463,12 @@ mod tests {
                 files: None,
                 voice: Some(VoiceParts { sound: Arc::new(voice.clone()), listener: Box::new(voice.clone()), speaker: Box::new(voice.clone()) }),
             };
-            let app = App::new(system, settings, None, Some(crate::no_search(&folder)), |_, _| with_model.then(|| worker.clone() as Arc<dyn Runner>)).unwrap();
+            let (shelf, runner) = make(&folder, &settings);
+            let app = App::new(system, settings, shelf, Some(crate::no_search(&folder)), |signal, _| match runner {
+                Some(runner) => Some(runner(signal)),
+                None => with_model.then(|| worker.clone() as Arc<dyn Runner>),
+            })
+            .unwrap();
             app.start();
             Self { app, desk, front, shortcuts, permissions, voice, worker, end, folder }
         }

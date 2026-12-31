@@ -1,0 +1,192 @@
+import { Theme, Icon, Label, Quiet, Push, Toggle, Field, Group, Rule, FocusRing } from "theme.slint";
+
+export enum Source { model, search }
+export enum Trial { none, running, good, bad }
+// What is entered for a server outside, and how it stands with it.
+export struct SourceState {
+    address: string,
+    name: string,
+    sees: bool,
+    has-key: bool,
+    on: bool,
+    // Where it goes, as the user should read it.
+    place: string,
+    // Not empty while the user is asked whether this may be sent.
+    notice: string,
+    trial: Trial,
+    line: string,
+}
+
+// Every window has one of its own. Rust keeps them the same.
+export global Advanced {
+    in-out property <bool> open;
+    in property <SourceState> model;
+    in property <SourceState> search;
+    // The outside model that has the present question. Empty if it stays on this computer.
+    in property <string> answering;
+    callback set-address(Source, string);
+    callback set-name(string);
+    callback set-sees(bool);
+    // False if it was not taken. Then it stays in the field.
+    callback set-key(Source, string) -> bool;
+    callback forget-key(Source);
+    callback turn(Source, bool);
+    callback agree(Source, string);
+    callback cancel(Source);
+    callback test(Source);
+}
+
+component Entry inherits HorizontalLayout {
+    in property <string> name;
+    padding-left: 16px;
+    padding-right: 16px;
+    padding-top: 5px;
+    padding-bottom: 5px;
+    spacing: 12px;
+    Label { text: root.name; width: 62px; vertical-alignment: center; wrap: no-wrap; }
+    @children
+}
+
+component Server inherits Group {
+    in property <Source> source;
+    in property <SourceState> state;
+    in property <string> name;
+    in property <string> purpose;
+    // Where it goes follows.
+    in property <string> sends;
+    in property <string> example;
+    // Whatever is in the field for the key goes to the keychain, and the field is empty again.
+    function keep-key() {
+        if key.text != "" && Advanced.set-key(root.source, key.text) { key.text = ""; }
+    }
+    VerticalLayout {
+        HorizontalLayout {
+            padding: 16px;
+            padding-top: 12px;
+            padding-bottom: 12px;
+            spacing: 16px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                Label { text: root.name; font-weight: 600; }
+                Quiet { text: root.state.on ? root.sends + root.state.place : root.purpose; color: root.state.on ? Theme.ember : Theme.quiet; }
+            }
+            VerticalLayout { alignment: center; Toggle { name: root.name; on: root.state.on; toggled(on) => { root.keep-key(); Advanced.turn(root.source, on); } } }
+        }
+        if root.state.notice != "": Rectangle {
+            background: Theme.sun.transparentize(Theme.dark ? 86% : 84%);
+            VerticalLayout {
+                padding: 16px;
+                padding-top: 13px;
+                padding-bottom: 13px;
+                spacing: 12px;
+                Label { text: root.state.notice; accessible-live-region: assertive; }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    Push { text: "Cancel"; clicked => { Advanced.cancel(root.source); } }
+                    Push { text: "Use it"; main: true; on-purpose: true; clicked => { Advanced.agree(root.source, root.state.notice); } }
+                }
+            }
+        }
+        Rule { }
+        Rectangle { height: 7px; }
+        Entry {
+            name: "Address";
+            Field { name: "Address of the " + root.name; example: root.example; text: root.state.address; edited(text) => { Advanced.set-address(root.source, text); } }
+        }
+        if root.source == Source.model: Entry {
+            name: "Model";
+            Field { name: "Name of the outside model"; example: "Its name, as the server calls it"; text: root.state.name; edited(text) => { Advanced.set-name(text); } }
+        }
+        Entry {
+            name: "Key";
+            key := Field {
+                horizontal-stretch: 1;
+                secret: true;
+                name: "Key for the " + root.name;
+                example: root.state.has-key ? "••••••••••••  in your keychain" : "Only if the server wants one";
+                accepted => { root.keep-key(); }
+                changed focused => { if !self.focused { root.keep-key(); } }
+            }
+            if root.state.has-key: VerticalLayout { alignment: center; Push { text: "Forget"; accessible-label: "Forget the key for the " + root.name; clicked => { Advanced.forget-key(root.source); } } }
+        }
+        if root.source == Source.model: HorizontalLayout {
+            padding: 16px;
+            padding-top: 9px;
+            padding-bottom: 4px;
+            spacing: 16px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Label { text: "Sees pictures"; }
+                Quiet { text: root.state.sees ? "Pictures are sent to it." : "Every picture stays on this computer."; }
+            }
+            VerticalLayout { alignment: center; Toggle { name: "Sees pictures"; on: root.state.sees; toggled(on) => { Advanced.set-sees(on); } } }
+        }
+        HorizontalLayout {
+            padding: 16px;
+            padding-top: 9px;
+            padding-bottom: 14px;
+            spacing: 12px;
+            VerticalLayout { alignment: center; Push { text: "Test connection"; accessible-label: "Test the " + root.name; enabled: root.state.trial != Trial.running; clicked => { root.keep-key(); Advanced.test(root.source); } } }
+            Quiet {
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                text: root.state.line;
+                color: root.state.trial == Trial.good ? Theme.good : root.state.trial == Trial.bad ? Theme.bad : Theme.quiet;
+                accessible-live-region: polite;
+            }
+        }
+    }
+}
+
+// Folded away, because hardly anybody needs it.
+export component AdvancedView inherits VerticalLayout {
+    // It was unfolded, so it should be moved into sight.
+    callback unfolded;
+    property <bool> open: Advanced.open;
+    // How high it is now is known only after it was drawn once.
+    property <bool> waits;
+    changed open => { self.waits = self.open; }
+    Timer { interval: 30ms; running: root.waits; triggered => { root.waits = false; root.unfolded(); } }
+    Rectangle {
+        height: 32px;
+        border-radius: Theme.round-control;
+        accessible-role: button;
+        accessible-label: "Advanced";
+        accessible-expandable: true;
+        accessible-expanded: Advanced.open;
+        accessible-action-default => { self.turn(); }
+        function turn() { Advanced.open = !Advanced.open; }
+        focus := FocusScope {
+            focus-on-click: false;
+            key-pressed(event) => {
+                if event.text == " " || event.text == Key.Return { parent.turn(); return accept; }
+                reject
+            }
+        }
+        TouchArea { clicked => { parent.turn(); } }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            Label { text: "Advanced"; font-size: 15px; font-weight: 600; vertical-alignment: center; }
+            VerticalLayout { alignment: center; Icon { source: Advanced.open ? @image-url("icons/down.svg") : @image-url("icons/right.svg"); size: 14px; colorize: Theme.quiet; } }
+        }
+        FocusRing { on: focus.has-focus; }
+    }
+    Quiet {
+        text: "Connect a model or a web search that is not on this computer."
+            + (Advanced.model.on && Advanced.search.on ? " Both are on." : Advanced.model.on ? " The outside model is on." : Advanced.search.on ? " The outside search is on." : " Both are off.");
+        color: Advanced.model.on || Advanced.search.on ? Theme.ember : Theme.quiet;
+    }
+    if Advanced.open: VerticalLayout {
+        padding-top: 12px;
+        spacing: 14px;
+        Server { source: Source.model; state: Advanced.model; name: "Outside model"; purpose: "It answers in place of the model on this computer."; sends: "On. Everything you ask goes to "; example: "For example https://api.example.com/v1"; }
+        Server { source: Source.search; state: Advanced.search; name: "Outside search"; purpose: "It searches in place of the web search on this computer."; sends: "On. Every search goes to "; example: "For example https://search.example.com"; }
+        Quiet { text: "A model server has to speak like OpenAI's. A search server has to answer like SearXNG, in JSON."; }
+        Quiet { text: "A key goes only to the server it was entered for. Without https, Helios reaches only servers at home. If a server does not answer, Helios says so and asks nobody else."; }
+    }
+}

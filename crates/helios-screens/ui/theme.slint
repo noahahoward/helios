@@ -217,6 +217,9 @@ export component Field inherits Rectangle {
     in property <string> name;
     in property <string> example;
     in property <int> lines: 1;
+    // Shows dots in place of the letters.
+    in property <bool> secret;
+    out property <bool> focused: input.has-focus;
     callback edited(string);
     callback accepted;
     public function take-focus() { input.focus(); }
@@ -242,6 +245,7 @@ export component Field inherits Rectangle {
             selection-background-color: Theme.sun;
             selection-foreground-color: Theme.on-sun;
             single-line: root.lines == 1;
+            input-type: root.secret ? InputType.password : InputType.text;
             wrap: root.lines == 1 ? no-wrap : word-wrap;
             vertical-alignment: root.lines == 1 ? center : top;
             accessible-role: text-input;

@@ -28,6 +28,8 @@
 	<string>Helios looks through the camera only while you switch it on. Pictures stay on this Mac.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>GPL-3.0. The source code is on GitHub.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Helios connects to a server in your home network only if you enter one under Advanced.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Helios listens only while you talk to it. Audio stays on this Mac.</string>
 	<key>NSPrincipalClass</key>

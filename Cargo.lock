@@ -1756,8 +1756,22 @@ dependencies = [
  "helios-core",
  "helios-engine",
  "helios-fast",
+ "helios-models",
  "helios-platform",
  "helios-test",
+]
+
+[[package]]
+name = "helios-connect"
+version = "0.0.1"
+dependencies = [
+ "helios-core",
+ "helios-engine",
+ "helios-mac",
+ "helios-models",
+ "helios-platform",
+ "helios-test",
+ "ureq",
 ]
 
 [[package]]
@@ -1782,6 +1796,7 @@ dependencies = [
  "helios-core",
  "helios-models",
  "helios-platform",
+ "helios-test",
 ]
 
 [[package]]
@@ -1837,6 +1852,7 @@ version = "0.0.1"
 dependencies = [
  "helios-core",
  "helios-platform",
+ "helios-test",
  "sha2",
 ]
 

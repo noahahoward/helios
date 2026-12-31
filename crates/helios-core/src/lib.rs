@@ -1,6 +1,7 @@
 //! What every other part of Helios uses. Knows no operating system.
 #![forbid(unsafe_code)]
 
+pub mod address;
 pub mod arbiter;
 pub mod emergency;
 pub mod error;
@@ -15,6 +16,7 @@ pub mod stop;
 pub mod tunables;
 pub mod watchdog;
 
+pub use address::Address;
 pub use arbiter::{Arbiter, Epoch, Hold};
 pub use emergency::{EmergencyStop, StopPart};
 pub use error::{ErrorCode, Problem, Result};

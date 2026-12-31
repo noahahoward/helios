@@ -5,8 +5,9 @@ import { CardView, Fact, TypedPart, KeySign } from "card.slint";
 import { MainView, SettingsView, WelcomeView, AppRow, PermissionRow, KeyRow, Sign, ModelRow, Standing, SearchState } from "pages.slint";
 import { OrbView, OrbFace } from "orb.slint";
 import { Theme } from "theme.slint";
+import { Advanced, Source, SourceState, Trial } from "advanced.slint";
 import { Glow } from "sun.slint";
-export { Palette, Theme, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, SearchState, Fact, TypedPart, KeySign, OrbFace }
+export { Palette, Theme, Advanced, Source, SourceState, Trial, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, SearchState, Fact, TypedPart, KeySign, OrbFace }
 
 export enum Command { ask, talk, open, settings, about, licences, updates, project, pause, resume, stop, quit }
 
@@ -204,7 +205,7 @@ export component SettingsWindow inherits Framed {
     title: "Settings";
     width: 560px;
     min-height: 420px;
-    preferred-height: 760px;
+    preferred-height: min(view.whole, 800px);
     in property <bool> open-at-login <=> view.open-at-login;
     in property <bool> menu-bar <=> view.menu-bar;
     in property <string> menu-bar-name <=> view.menu-bar-name;

@@ -10,5 +10,8 @@ helios-core = { path = "../helios-core" }
 helios-platform = { path = "../helios-platform" }
 sha2 = "0.10"
 
+[dev-dependencies]
+helios-test = { path = "../helios-test" }
+
 [lints]
 workspace = true

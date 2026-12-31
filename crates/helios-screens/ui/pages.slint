@@ -1,6 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme, Icon, Label, Quiet, Push, IconPush, Toggle, Segments, Keycap, Rule, Group, FocusRing, Field } from "theme.slint";
 import { Sun, Glow } from "sun.slint";
+import { Advanced, AdvancedView, Source } from "advanced.slint";
 
 export enum Sign { cursor, window, mic }
 export enum Standing { away, coming, paused, here, on }
@@ -96,7 +97,7 @@ component ModelLine inherits HorizontalLayout {
             if root.model.standing == Standing.here: Push { text: "Switch on"; accessible-label: "Switch on " + root.model.name; clicked => { root.use(); } }
             if root.model.standing == Standing.on: HorizontalLayout {
                 spacing: 10px;
-                Quiet { text: "On"; color: Theme.good; font-weight: 600; vertical-alignment: center; }
+                Quiet { text: Advanced.model.on ? "Waits" : "On"; color: Advanced.model.on ? Theme.quiet : Theme.good; font-weight: 600; vertical-alignment: center; }
                 VerticalLayout { alignment: center; Toggle { name: root.model.name; on: true; toggled => { root.off(); } } }
             }
         }
@@ -119,7 +120,23 @@ export component ModelsView inherits Rectangle {
             alignment: start;
             Title { text: "Models"; }
             Rectangle { height: 6px; }
-            Label { text: "The model is the part of Helios that thinks. It runs on this computer, and one is enough."; color: Theme.quiet; }
+            Label { text: "The model is the part of Helios that thinks. " + (Advanced.model.on ? "Right now it is not on this computer." : "It runs on this computer, and one is enough."); color: Theme.quiet; }
+            if Advanced.model.on: VerticalLayout {
+                padding-top: 20px;
+                Group {
+                    HorizontalLayout {
+                        padding: 16px;
+                        spacing: 16px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 3px;
+                            Label { text: "Outside: " + Advanced.model.name; font-weight: 600; }
+                            Quiet { text: "Everything you ask goes to " + Advanced.model.place + ". The models below wait until you switch it off."; color: Theme.ember; }
+                        }
+                        VerticalLayout { alignment: center; Toggle { name: "Outside: " + Advanced.model.name; on: true; toggled => { Advanced.turn(Source.model, false); } } }
+                    }
+                }
+            }
             for title[group] in ["Light ones", "Larger ones", "Probably too big for this computer"]: VerticalLayout {
                 // Nothing at all if there is no model for this part.
                 visible: root.counts[group] > 0;
@@ -146,7 +163,7 @@ export component ModelsView inherits Rectangle {
                 }
             }
             Rectangle { height: 14px; }
-            Quiet { text: "Download fetches the files from Hugging Face. That is the only time Helios goes online for a model. It is loaded into memory when you open Helios and leaves it again soon after the answer."; }
+            Quiet { text: "Download fetches the files from Hugging Face. " + (Advanced.model.on ? "" : "That is the only time Helios goes online for a model. ") + "It is loaded into memory when you open Helios and leaves it again soon after the answer."; }
         }
     }
 }
@@ -286,7 +303,7 @@ export component AccountView inherits Rectangle {
             alignment: start;
             Title { text: "Local account"; }
             Rectangle { height: 6px; }
-            Label { text: "It exists only on this computer. There is no sign-in, and nobody else sees it."; color: Theme.quiet; }
+            Label { text: Advanced.model.on ? "It is kept on this computer, without a sign-in. As long as the outside model is on, all of it also goes to " + Advanced.model.place + " with every question." : "It exists only on this computer. There is no sign-in, and nobody else sees it."; color: Advanced.model.on ? Theme.ember : Theme.quiet; }
             Rectangle { height: 26px; }
             AboutYou { name: root.name; answers: root.answers; set-name(text) => { root.set-name(text); } set-answers(i) => { root.set-answers(i); } }
             Rectangle { height: 22px; }
@@ -490,11 +507,13 @@ export component SettingsView inherits Rectangle {
     callback set-voice-corner(bool);
     callback change-voice;
     callback fix-voice;
+    // How high it is without scrolling.
+    out property <length> whole: all.preferred-height;
     public function show-voice() { scroll.show(voice.y); }
     public function show-search() { scroll.show(web.y); }
     scroll := ScrollView {
         function show(y: length) { self.content-y = -max(0px, min(y - 22px, self.content-height - self.visible-height)); }
-        VerticalLayout {
+        all := VerticalLayout {
             padding: 26px;
             padding-top: 22px;
             alignment: start;
@@ -578,7 +597,10 @@ export component SettingsView inherits Rectangle {
             if root.search-problem != "": Rectangle { height: 8px; }
             if root.search-problem != "": Quiet { text: root.search-problem; color: Theme.bad; }
             Rectangle { height: 8px; }
-            Quiet { text: "Helios uses SearXNG, a free program (AGPL-3.0) that comes straight from its makers. The words of a search go to Yahoo, Brave, DuckDuckGo, Bing and S1search, without an account. Then Helios reads the pages that fit."; }
+            if Advanced.search.on: Quiet { text: "Not used now: every search goes to " + Advanced.search.place + ". You can change that under Advanced."; color: Theme.ember; }
+            if !Advanced.search.on: Quiet { text: "Helios uses SearXNG, a free program (AGPL-3.0) that comes straight from its makers. The words of a search go to Yahoo, Brave, DuckDuckGo, Bing and S1search, without an account. Then Helios reads the pages that fit."; }
+            Rectangle { height: 26px; }
+            advanced := AdvancedView { unfolded => { scroll.show(advanced.y); } }
         }
     }
 }

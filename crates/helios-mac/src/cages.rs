@@ -1,6 +1,7 @@
 //! Locks programs in before they start. A model file comes from the internet and is read by a large C++ program, so Helios
 //! assumes that a bad file can take that program over, and gives it nothing to take: no network, none of the user's files, no
-//! other programs, one folder of its own. The program that downloads gets the network and no files at all.
+//! other programs, one folder of its own. The programs that download and that talk to an
+//! outside server get the network and no files at all.
 use crate::ffi::{_CS_DARWIN_USER_CACHE_DIR, RUSAGE_INFO_V4, RUsageInfo, confstr, proc_pid_rusage};
 use helios_core::{ErrorCode, Json, Problem, Result};
 use helios_platform::{Cage, Cages, Child};
@@ -106,14 +107,15 @@ fn engine_rules(program: &Path, readable: &[PathBuf], own: &Path) -> String {
     )
 }
 
-/// The network, but only outwards and only encrypted web pages. No files of the user, nothing written, no other programs.
-fn download_rules(program: &Path) -> String {
+/// The network, but only outwards and only through this door: 443 is the one of encrypted web pages. No files of the user,
+/// nothing written, no other programs.
+fn online_rules(program: &Path, door: &str) -> String {
     let (program, private) = (quoted(&real(program)), private_places());
     format!(
         r#"(version 1)
 (allow default)
 (deny network*)
-(allow network-outbound (remote tcp "*:443") (literal "/private/var/run/mDNSResponder"))
+(allow network-outbound (remote tcp "*:{door}") (literal "/private/var/run/mDNSResponder"))
 (deny file-write*)
 (allow file-write-data (literal "/dev/null"))
 (deny file-read-data {private})
@@ -207,9 +209,12 @@ impl Cages for MacCages {
                 command.arg(LOCK).arg("-f").arg(rules).arg(program).args(arguments).stderr(log);
                 command.current_dir(own).env_clear().env("HOME", own).env("TMPDIR", own.join("tmp")).env("PATH", "/usr/bin:/bin");
             }
-            Cage::Download => {
+            Cage::Download | Cage::Connect => {
+                // A server at home may listen at any door, and macOS cannot be told a single place. Which one it is, and that it
+                // may be reached without encryption only at home, is checked by `helios-connect` itself.
+                let door = if cage == Cage::Connect { "*" } else { "443" };
                 command = Command::new(LOCK);
-                command.arg("-p").arg(download_rules(program)).arg(program).args(arguments).stderr(Stdio::null());
+                command.arg("-p").arg(online_rules(program, door)).arg(program).args(arguments).stderr(Stdio::null());
                 command.current_dir("/").env_clear().env("PATH", "/usr/bin:/bin");
             }
             Cage::Build | Cage::Search => {
@@ -224,7 +229,7 @@ impl Cages for MacCages {
                 command.current_dir(own).env_clear().env("HOME", own).env("TMPDIR", own.join("tmp"));
                 command.env("PATH", "/usr/bin:/bin").env("LANG", "en_US.UTF-8");
             }
-            Cage::Connect | Cage::Controller => return Err(Problem::new(ErrorCode::Unsupported)),
+            Cage::Controller => return Err(Problem::new(ErrorCode::Unsupported)),
         }
         let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().map_err(missing)?;
         let mut inner = child.id();

@@ -1,8 +1,8 @@
 //! The parts for macOS, put together.
 use helios_core::{Settings, paths};
-use helios_engine::Keeper;
-use helios_mac::{MacApps, MacCages, MacComputer, MacDesk, MacListener, MacOverlay, MacPermissions, MacSession, MacShortcuts, MacSound, MacSpeaker};
-use helios_models::{CagedFetch, Library, Search};
+use helios_engine::{Engines, Keeper};
+use helios_mac::{Keychain, MacApps, MacCages, MacComputer, MacDesk, MacListener, MacOverlay, MacPermissions, MacSession, MacShortcuts, MacSound, MacSpeaker};
+use helios_models::{CagedFetch, Library, Outside, Search, outside::Job};
 use helios_platform::AppId;
 use helios_ui::{AppHands, Shelf, System, VoiceParts, shelf};
 use std::{path::PathBuf, rc::Rc, sync::Arc};
@@ -40,6 +40,20 @@ pub fn shelf(settings: &Settings) -> Shelf {
     let keeper = Keeper::new(cages.clone(), helper("llama-server"), paths::run(), move |model| shelf::fits(&MacComputer, &kept, model));
     let fetch = Arc::new(CagedFetch { cages, program: helper("helios-download") });
     Shelf::new(Library::usual(), keeper, Arc::new(MacComputer), fetch, settings.clone())
+}
+
+/// A server the user may connect under Advanced. Off until they do.
+fn outside(job: Job, settings: &Settings) -> Outside {
+    let cages = Arc::new(MacCages::new(helper("helios-guard")));
+    Outside::new(job, cages, helper("helios-connect"), settings.clone(), Arc::new(Keychain::new("io.github.noahahoward.helios")))
+}
+
+pub fn engines(settings: &Settings, keeper: Keeper) -> Engines {
+    Engines::new(keeper, outside(Job::Model, settings))
+}
+
+pub fn outside_search(settings: &Settings) -> Outside {
+    outside(Job::Search, settings)
 }
 
 pub fn search() -> Search {

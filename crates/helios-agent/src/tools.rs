@@ -91,6 +91,41 @@ pub fn grammar(tools: &[Tool]) -> String {
     rules
 }
 
+/// The same form as a JSON schema, for models outside. All fields of all tools stand side by side, and those of other tools are
+/// null, because the strict servers allow no choice between forms at the top.
+pub fn schema(tools: &[Tool]) -> String {
+    let mut fields: Vec<(&str, &str)> = vec![];
+    for field in tools.iter().flat_map(|tool| tool.fields()) {
+        if !fields.iter().any(|(name, _)| *name == field.0) {
+            fields.push(*field);
+        }
+    }
+    let own = |(name, rule): &(&str, &str)| format!("\"{name}\":{{\"type\":[\"{}\",\"null\"]}}", if *rule == "minutes" { "integer" } else { "string" });
+    let words = tools.iter().map(|tool| format!("\"{}\"", tool.word())).collect::<Vec<_>>().join(",");
+    let names = ["say", "do"].into_iter().chain(fields.iter().map(|(name, _)| *name)).map(|name| format!("\"{name}\"")).collect::<Vec<_>>().join(",");
+    format!(
+        "{{\"type\":\"object\",\"properties\":{{\"say\":{{\"type\":\"string\"}},\"do\":{{\"type\":\"string\",\"enum\":[{words}]}},{}}},\
+         \"required\":[{names}],\"additionalProperties\":false}}",
+        fields.iter().map(own).collect::<Vec<_>>().join(",")
+    )
+}
+
+/// What the engine here enforces while the model writes. A server outside may not, so it is looked at again.
+fn fits(json: &Json, tool: Tool) -> bool {
+    let Json::Object(members) = json else { return false };
+    members.iter().all(|(name, value)| {
+        let length = value.as_str().map_or(0, |text| text.chars().count());
+        match (name.as_str(), tool.fields().iter().find(|(own, _)| own == name)) {
+            ("say", _) => length <= 200,
+            ("do", _) => true,
+            (_, Some((_, "short"))) => (1..=120).contains(&length),
+            (_, Some((_, "long"))) => (1..=400).contains(&length),
+            (_, Some(_)) => true,
+            (_, None) => *value == Json::Null,
+        }
+    })
+}
+
 /// Only a complete reply in exactly this form counts. Nothing is repaired or guessed.
 pub fn parse(text: &str, tools: &[Tool]) -> Result<Reply> {
     let bad = |why: &'static str| Problem::new(ErrorCode::BadReply).because(why);
@@ -98,6 +133,9 @@ pub fn parse(text: &str, tools: &[Tool]) -> Result<Reply> {
     let word = |key: &str| json.get(key).and_then(Json::as_str).map(str::to_string).ok_or_else(|| bad("a field is missing"));
     let name = word("do")?;
     let tool = tools.iter().find(|tool| tool.word() == name).ok_or_else(|| bad("unknown tool"))?;
+    if !fits(&json, *tool) {
+        return Err(bad("another form"));
+    }
     let call = match tool {
         Tool::Answer => Call::Answer(word("text")?),
         Tool::Calculate => Call::Calculate(word("expression")?),
@@ -228,6 +266,40 @@ mod tests {
         for tool in ALL {
             assert!(tool.line().starts_with(tool.word()) && tool.fields().iter().all(|(name, _)| tool.line().contains(name)), "{tool:?}");
         }
+    }
+
+    /// A server outside may ignore the form it was given.
+    #[test]
+    fn bad_reply_is_refused() {
+        let read = |text: String| parse(&text, &ALL).is_ok();
+        let search = |query: &str| format!(r#"{{"say":"","do":"search","query":"{query}"}}"#);
+        assert!(read(search("sun")) && read(search(&"ä".repeat(120))));
+        assert!(!read(search(&"x".repeat(121))) && !read(search("")));
+        assert!(!read(format!(r#"{{"say":"{}","do":"answer","text":"x"}}"#, "x".repeat(201))));
+        assert!(read(r#"{"say":"","do":"answer","text":"x","query":null,"minutes":null}"#.into()));
+        for bad in [
+            r#"{"say":"","do":"answer","text":"x","query":"y"}"#,
+            r#"{"say":"","do":"answer","text":"x","run":"y"}"#,
+            r#"{"say":"","do":"answer","text":null}"#,
+            r#"{"say":"","do":"timer","minutes":"5","about":"x"}"#,
+            r#"{"say":"","do":["answer"],"text":"x"}"#,
+            r#"```json {"say":"","do":"answer","text":"x"} ```"#,
+            r#"[{"say":"","do":"answer","text":"x"}]"#,
+        ] {
+            assert!(!read(bad.into()), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_schema_says_the_same_as_the_grammar() {
+        let json = Json::parse(schema(&[Tool::Answer, Tool::Timer, Tool::Remember]).as_bytes()).unwrap();
+        let names = |json: &Json| if let Json::Object(members) = json { members.iter().map(|(name, _)| name.clone()).collect() } else { vec![] };
+        let fields = names(json.get("properties").unwrap());
+        assert_eq!(fields, ["say", "do", "text", "minutes", "about"], "text stands directly behind do, so an answer can be read while it grows");
+        let required: Vec<_> = json.get("required").and_then(Json::as_list).unwrap().iter().filter_map(Json::as_str).collect();
+        assert_eq!((required, json.get("additionalProperties")), (fields.iter().map(String::as_str).collect(), Some(&Json::Bool(false))));
+        let text = json.to_string();
+        assert!(text.contains(r#""enum":["answer","timer","remember"]"#) && text.contains(r#""minutes":{"type":["integer","null"]}"#), "{text}");
     }
 
     #[test]
