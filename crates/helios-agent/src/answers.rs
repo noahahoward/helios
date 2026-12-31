@@ -326,16 +326,17 @@ impl Answers {
             return Ok(Phase::Done(text));
         }
         // No model is quick enough for a game, and none is needed to know that one is meant.
-        if let (Some(screen), Some(arcade), Some(game)) = (apps, &self.arcade, games::meant(&task.request))
+        if let (Some(screen), Some(arcade), Some(wish)) = (apps, &self.arcade, games::meant(&task.request))
             && task.origin != TaskOrigin::Handoff
         {
-            report(Phase::Saying(format!("I am playing {}.", game.name)));
+            let name = wish.game.name;
+            report(Phase::Saying(format!("I am playing {name}.")));
             lock(&self.talk).by_user += &format!("{}\n", task.request);
-            let played = arcade.play(game, (&self.signal, stop), &screen.hand.arbiter)?;
-            self.journal.note("helios", || format!("played {} (without the model): {played:?}", game.name));
-            let again = if played.games > 1 { format!(" It took {} games.", played.games) } else { String::new() };
-            let text = format!("I reached {} in {:.1} seconds, with {} moves.{again}", played.highest, played.took.as_secs_f64(), played.moves);
-            note(&mut record.happened, &format!("played {}: {text}", game.name));
+            let played = arcade.play(wish, (&self.signal, stop), &screen.hand.arbiter, &|how| report(Phase::Saying(how)));
+            let played = played.inspect_err(|problem| self.journal.note("helios", || format!("did not play {name}: {:?} {}", problem.code, problem.detail)))?;
+            self.journal.note("helios", || format!("played {name} (without the model): {played:?}"));
+            let text = played.words();
+            note(&mut record.happened, &format!("played {name}: {text}"));
             self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), Claim::Done), None);
             return Ok(Phase::Done(text));
         }

@@ -254,6 +254,34 @@ impl OwnWindow {
         }
     }
 
+    /// Where the first element that this selector finds lies in the page: left, top, width, height. None if there is none.
+    pub fn place_of(&mut self, css: &str, leave: &Leave) -> Option<(f64, f64, f64, f64)> {
+        let text = format!(
+            "(() => {{ const it = document.querySelector({}); if (!it) return null; const at = it.getBoundingClientRect(); return [at.x, at.y, at.width, at.height] }})()",
+            Json::text(css)
+        );
+        if self.world.is_none() {
+            self.make_world(leave).ok()?;
+        }
+        let found = self.evaluate(text, self.world, leave);
+        if found.is_err() {
+            self.world = None; // the page has become another one
+        }
+        let found = found.ok()?;
+        let number = |at: usize| match found.as_list()?.get(at)? {
+            Json::Int(number) => Some(*number as f64),
+            Json::Double(number) => Some(*number),
+            _ => None,
+        };
+        Some((number(0)?, number(1)?, number(2)?, number(3)?)).filter(|(_, _, width, height)| *width > 0.0 && *height > 0.0)
+    }
+
+    /// A click at a place in the page. Only for pages of Helios' own list: nothing asks what lies there.
+    pub(crate) fn tap(&mut self, x: f64, y: f64, leave: &Leave) -> Result<(), No> {
+        let spot = Spot { here: Here::default(), id: String::new(), x, y, is_free: true, is_disabled: false };
+        self.click(&spot, leave)
+    }
+
     pub fn process(&self) -> u32 {
         self.child.id()
     }

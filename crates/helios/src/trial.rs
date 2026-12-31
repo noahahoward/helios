@@ -50,22 +50,35 @@ struct Case {
 }
 const BLANK: &[&str] = &["chrome://newtab/"];
 /// The sentences of real people, with the name of this browser.
-const CASES: [Case; 11] = [
+const CASES: [Case; 12] = [
     Case { name: "beat-2048", pages: BLANK, from: "com.microsoft.VSCode", says: &["beat 2048"], is_done: |_, answer| answer.contains("I reached 2048") },
     Case { name: "tab-2048", pages: BLANK, from: CHROME_ID, says: &["open a new tab and beat 2048"], is_done: |_, answer| answer.contains("I reached 2048") },
-    Case { name: "tetris", pages: BLANK, from: CHROME_ID, says: &["open new tab, play tetris"], is_done: |seen, _| seen.tabs.len() >= 2 && is_game(seen) },
     Case {
-        name: "tetris-from-code",
+        name: "tetris",
         pages: BLANK,
         from: "com.microsoft.VSCode",
-        says: &["Open a new tab and play Tetris."],
+        says: &["open a new tab and play tetris, clear 10 lines"],
+        is_done: |_, answer| answer.contains("I cleared 1") && !answer.contains("over"),
+    },
+    Case {
+        name: "long-game",
+        pages: BLANK,
+        from: CHROME_ID,
+        says: &["play tetris and clear 100 lines"],
+        is_done: |_, answer| answer.contains("I cleared 10") && !answer.contains("over"),
+    },
+    Case {
+        name: "solitaire-from-code",
+        pages: BLANK,
+        from: "com.microsoft.VSCode",
+        says: &["Open a new tab and play Solitaire."],
         is_done: |seen, _| seen.tabs.len() >= 2 && is_game(seen),
     },
     Case {
-        name: "tetris-in-two",
+        name: "solitaire-in-two",
         pages: BLANK,
         from: "com.microsoft.VSCode",
-        says: &["Open a new tab in Chrome browser, not in VS Code.", "Play Tetris in that new Chrome app."],
+        says: &["Open a new tab in Chrome browser, not in VS Code.", "Play Solitaire in that new Chrome app."],
         is_done: |seen, _| is_game(seen),
     },
     Case {
@@ -111,11 +124,11 @@ const CASES: [Case; 11] = [
         is_done: |seen, _| seen.title.contains("Octopus") && seen.address.contains("/wiki/Octopus"),
     },
 ];
-/// A page where Tetris can be played, and not a list of results.
+/// A page where Solitaire can be played, and not a list of results.
 fn is_game(seen: &Seen) -> bool {
     let address = seen.address.to_lowercase();
     let is_list = ["google.", "bing.", "duckduckgo.", "search"].iter().any(|part| address.contains(part));
-    seen.has("tetris") && !is_list && !address.is_empty()
+    seen.has("solitaire") && !is_list && !address.is_empty()
 }
 
 /// The browser of the test and nothing else. Whatever is wanted of another app is written down and refused.
@@ -341,8 +354,9 @@ fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Se
         .with_arcade(crate::parts::arcade(input.clone()));
     let is_over = Arc::new(AtomicBool::new(false));
     let (over, late) = (is_over.clone(), signal.clone());
+    let is_long = case.name.starts_with("long");
     let clock = thread::spawn(move || {
-        let end = Instant::now() + LONGEST;
+        let end = Instant::now() + if is_long { LONGEST * 4 } else { LONGEST };
         while Instant::now() < end && !over.load(SeqCst) {
             thread::sleep(Duration::from_millis(50));
         }

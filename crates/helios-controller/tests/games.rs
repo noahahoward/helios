@@ -5,7 +5,7 @@
 #![cfg(target_os = "macos")]
 use helios_core::{Arbiter, StopSignal};
 use helios_fast::{Arcade, games};
-use helios_mac::{MacApps, MacCages, MacInput};
+use helios_mac::{MacApps, MacCages, MacFeed, MacInput, MacReader, run_main_loop};
 use std::{path::Path, sync::Arc};
 
 /// Without the harness, because macOS says only on the main thread what the user's hands do.
@@ -21,22 +21,31 @@ fn main() {
     let arcade = Arcade::new(Arc::new(MacCages::new(guard)), Arc::new(MacApps), Arc::new(MacApps), input, run.clone())
         .with_pages(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Lab/web").canonicalize().unwrap());
     let arcade = if std::env::var_os("HELIOS_OFFLINE").is_some() { arcade.offline() } else { arcade };
-    let game = games::meant(&wish).expect("a game it knows");
-    let (mut won, mut times) = (0, vec![]);
-    for number in 1..=runs {
-        let (stop, arbiter) = (StopSignal::default(), Arbiter::default());
-        match arcade.play(game, (&stop, stop.token()), &arbiter) {
-            Ok(played) => {
-                won += 1;
-                times.push(played.took);
-                println!("run {number}: {} in {:.2} s, {} moves, game {}", played.highest, played.took.as_secs_f64(), played.moves, played.games);
+    let arcade = arcade.with_eyes(Arc::new(MacReader::default()), Arc::new(MacFeed::default()));
+    let wish = games::meant(&wish).expect("a game it knows");
+    let work = std::thread::spawn(move || {
+        let mut won = 0;
+        for number in 1..=runs {
+            let (stop, arbiter) = (StopSignal::default(), Arbiter::default());
+            match arcade.play(wish, (&stop, stop.token()), &arbiter, &|how| println!("   {how}")) {
+                Ok(played) => {
+                    won += 1;
+                    println!("run {number}: {} {played:?}", played.words());
+                }
+                Err(problem) => println!("run {number}: not won: {:?} {}", problem.code, problem.detail),
             }
-            Err(problem) => println!("run {number}: not won: {:?} {}", problem.code, problem.detail),
         }
+        if std::env::var_os("HELIOS_STAY").is_some() {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+        }
+        arcade.close();
+        won
+    });
+    while !work.is_finished() {
+        run_main_loop(std::time::Duration::from_millis(20));
     }
-    arcade.close();
+    let won = work.join().unwrap();
     let _ = std::fs::remove_dir_all(&run);
-    times.sort();
-    println!("{won} of {runs} won, median {:.2?}, slowest {:.2?}", times.get(times.len() / 2), times.last());
+    println!("{won} of {runs} won");
     assert_eq!(won, runs);
 }

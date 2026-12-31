@@ -250,13 +250,13 @@ impl MacFeed {
     }
 
     /// Without the permission nothing of macOS is touched that takes pictures: it would ask the user.
-    fn watch_if(&self, is_allowed: bool, make: &Make) -> Result<()> {
+    fn watch_if(&self, is_allowed: bool, make: &Make, pace: u32) -> Result<()> {
         self.stop();
         if !is_allowed {
             return Err(Problem::new(ErrorCode::ScreenNotAllowed));
         }
-        let run = self.newest.begin();
-        let started = autoreleasepool(|_| self.start(run, make));
+        let run = self.newest.begin_at(pace);
+        let started = autoreleasepool(|_| self.start(run, make, pace));
         // Taken together with the look whether it is still wanted, so that a stop finds it here or it never gets here.
         let mut running = self.running();
         match started {
@@ -279,11 +279,11 @@ impl MacFeed {
         }
     }
 
-    fn start(&self, run: u64, make: &Make) -> Result<Running> {
+    fn start(&self, run: u64, make: &Make, pace: u32) -> Result<Running> {
         // SAFETY: connects to the window server, see `capture`.
         unsafe { CGMainDisplayID() };
         let Sight { filter, how, seen } = make(&Content::now()?)?;
-        many(&how);
+        many(&how, pace);
         let frames = Frames::new(Told { newest: self.newest.clone(), run, seen, count: self.count.clone() });
         let queue = DispatchQueue::new("helios.frames", None);
         // SAFETY: valid objects of the kinds the header names. The stream holds neither of the two, so `Running` does.
@@ -328,8 +328,8 @@ impl MacFeed {
 }
 
 /// What a stream needs beyond a single picture.
-fn many(how: &SCStreamConfiguration) {
-    let pause = CMTime { value: 1, timescale: FRAMES_A_SECOND as i32, flags: 1, epoch: 0 };
+fn many(how: &SCStreamConfiguration, pace: u32) {
+    let pause = CMTime { value: 1, timescale: pace as i32, flags: 1, epoch: 0 };
     // SAFETY: plain numbers as the header wants them.
     unsafe {
         let () = msg_send![how, setMinimumFrameInterval: pause];
@@ -341,13 +341,16 @@ fn many(how: &SCStreamConfiguration) {
 
 impl Feed for MacFeed {
     fn watch(&self, app: &App, window: &WindowRef) -> Result<()> {
+        self.watch_fast(app, window, FRAMES_A_SECOND)
+    }
+    fn watch_fast(&self, app: &App, window: &WindowRef, pace: u32) -> Result<()> {
         // SAFETY: only looks, shows nothing.
         let make = |content: &Content| Sight::of(content, &Shot::Window(app.clone(), window.clone()), FRAME_PIXELS);
         let is_allowed = unsafe { CGPreflightScreenCaptureAccess() };
         // Before the pictures begin, so that whatever changes meanwhile counts as new.
         let pid = i32::try_from(app.pid).map_err(|_| Problem::about(ErrorCode::AppNotFound, &app.name))?;
         let known = private_windows(Some(pid)).ok_or_else(|| unsupported("nobody can say which windows there are"))?;
-        self.watch_if(is_allowed, &make)?;
+        self.watch_if(is_allowed, &make, pace)?;
         *self.private() = Some((pid, known));
         Ok(())
     }
@@ -365,7 +368,7 @@ impl Feed for MacFeed {
             Ok(sight)
         };
         // SAFETY: only looks, shows nothing.
-        self.watch_if(unsafe { CGPreflightScreenCaptureAccess() }, &make)?;
+        self.watch_if(unsafe { CGPreflightScreenCaptureAccess() }, &make, FRAMES_A_SECOND)?;
         let left_out = left_out.into_inner().unwrap_or_else(|broken| broken.into_inner());
         *self.screen() = Some(Screen { display, left_out, hides });
         Ok(())
@@ -529,7 +532,7 @@ mod tests {
         // SAFETY: a plain object, and it is only read.
         unsafe {
             let how = SCStreamConfiguration::new();
-            many(&how);
+            many(&how, FRAMES_A_SECOND);
             let pause: CMTime = msg_send![&how, minimumFrameInterval];
             assert_eq!((pause.value, pause.timescale), (1, 10));
             assert_eq!((how.pixelFormat(), how.queueDepth(), how.capturesAudio()), (kCVPixelFormatType_32BGRA, 3, false));
@@ -542,7 +545,7 @@ mod tests {
         let app = App { pid: 1, id: AppId("a".into()), name: "A".into() };
         let window = WindowRef { number: 0, title: "A".into(), frame: SEEN, is_dialog: false };
         let make = |content: &Content| Sight::of(content, &Shot::Window(app.clone(), window.clone()), FRAME_PIXELS);
-        assert_eq!(feed.watch_if(false, &make).unwrap_err().code, ErrorCode::ScreenNotAllowed);
+        assert_eq!(feed.watch_if(false, &make, FRAMES_A_SECOND).unwrap_err().code, ErrorCode::ScreenNotAllowed);
         assert!(feed.running().is_none() && feed.newest(Instant::now()).is_err());
     }
 

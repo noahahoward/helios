@@ -15,7 +15,9 @@ pub const FRAMES_A_SECOND: u32 = 10;
 /// larger one costs memory with every frame and time with every step, because the engine has to read it.
 pub const FRAME_PIXELS: u32 = 1_024_000;
 /// If the system is silent for this long, nothing has changed: a change would have come by now.
-const QUIET: Duration = Duration::from_millis(1500 / FRAMES_A_SECOND as u64);
+fn quiet(pace: u32) -> Duration {
+    Duration::from_millis(1500 / u64::from(pace.max(1)))
+}
 
 /// Which apps may never be in a picture, by their process and identifier: Helios itself, password managers, questions of the system.
 pub type Hides = Arc<dyn Fn(u32, &str) -> bool + Send + Sync>;
@@ -24,6 +26,10 @@ pub trait Feed: Send + Sync {
     /// From now on shows this window, with the menus of its app and without anything of any other app. What was shown before ends.
     /// Returns when it runs. A stop that comes meanwhile wins. `ScreenNotAllowed` without the permission, and nothing is asked.
     fn watch(&self, app: &App, window: &WindowRef) -> Result<()>;
+    /// The same for what is too quick for a model: up to so many frames a second.
+    fn watch_fast(&self, app: &App, window: &WindowRef, _frames: u32) -> Result<()> {
+        self.watch(app, window)
+    }
     /// From now on shows the whole of this display, with the Dock and the menu bar, and without anything of the apps that `hides`
     /// names, also when they come up later. Otherwise like `watch`, except that one that already shows this goes on.
     fn watch_screen(&self, display: Rect, hides: Hides) -> Result<()>;
@@ -38,6 +44,8 @@ pub trait Feed: Send + Sync {
 struct State<T> {
     /// Rises with every start and stop. Whatever comes with another number comes too late.
     run: u64,
+    /// See `quiet`.
+    quiet: Duration,
     is_on: bool,
     frame: Option<T>,
     /// When the system last said how the window looks: with a frame, or that nothing has changed.
@@ -55,7 +63,7 @@ impl<T> Clone for Newest<T> {
 }
 impl<T> Default for Newest<T> {
     fn default() -> Self {
-        Self(Arc::new((Mutex::new(State { run: 0, is_on: false, frame: None, heard: None, ended: None }), Condvar::new())))
+        Self(Arc::new((Mutex::new(State { run: 0, quiet: quiet(FRAMES_A_SECOND), is_on: false, frame: None, heard: None, ended: None }), Condvar::new())))
     }
 }
 
@@ -78,10 +86,16 @@ impl<T> Newest<T> {
 
     /// A new feed begins. Its number goes with everything it sends.
     pub fn begin(&self) -> u64 {
+        self.begin_at(FRAMES_A_SECOND)
+    }
+
+    /// The same with so many frames a second.
+    pub fn begin_at(&self, pace: u32) -> u64 {
         let mut run = 0;
         self.change(None, |state| {
             (state.run, state.is_on, state.heard, state.ended) = (state.run + 1, true, None, None);
             run = state.run;
+            state.quiet = quiet(pace);
             state.frame.take()
         });
         run
@@ -145,7 +159,7 @@ impl<T> Newest<T> {
             if !state.is_on {
                 return Err(Problem::new(ErrorCode::TargetGone).because("no feed"));
             }
-            let is_new = state.heard.is_some_and(|heard| heard >= since) || since.elapsed() >= QUIET;
+            let is_new = state.heard.is_some_and(|heard| heard >= since) || since.elapsed() >= state.quiet;
             if let Some(frame) = state.frame.as_ref().filter(|_| is_new) {
                 let frame = frame.clone();
                 drop(state); // reading takes a moment, and the next frame may come
@@ -255,7 +269,7 @@ mod tests {
         thread::sleep(Duration::from_millis(5));
         let start = Instant::now();
         assert_eq!(get(&newest, start), Ok(7));
-        assert!(start.elapsed() >= QUIET, "only after a change would have come: {:?}", start.elapsed());
+        assert!(start.elapsed() >= quiet(FRAMES_A_SECOND), "only after a change would have come: {:?}", start.elapsed());
         newest.nothing(run);
         assert_eq!(get(&newest, start), Err(ErrorCode::Unsupported), "the display is dark");
     }

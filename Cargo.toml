@@ -24,3 +24,7 @@ opt-level = 3
 # It thinks between two pictures of the display. Unoptimised it takes fifteen times as long, and nothing measured with it would count.
 [profile.dev.package.helios-fast]
 opt-level = 3
+[profile.dev.package.helios-mac]
+opt-level = 3
+[profile.dev.package.helios-platform]
+opt-level = 3

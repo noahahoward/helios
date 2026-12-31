@@ -119,6 +119,7 @@ pub fn arcade(input: Arc<MacInput>) -> helios_fast::Arcade {
     helios_fast::own::remove_leftovers(&run);
     helios_fast::Arcade::new(Arc::new(MacCages::new(helper("helios-guard"))), Arc::new(MacApps), Arc::new(MacApps), input, run)
         .with_pages(resources().join("Play"))
+        .with_eyes(Arc::new(MacReader::default()), Arc::new(MacFeed::default()))
 }
 
 /// Mouse and keyboard. On the main thread, because only there macOS tells which key has which letter.

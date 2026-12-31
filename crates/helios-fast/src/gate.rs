@@ -36,11 +36,14 @@ pub struct Grant {
     /// Words the task has read somewhere else and the user has not said, in small letters. None if nobody has told; then every
     /// text could have some.
     pub private: Option<HashSet<String>>,
+    /// A game Helios knows, on a page of its own list and in a profile without anything of the user. The keys are still only those
+    /// that were granted, but what they mean there no rule has to guess.
+    pub is_known_game: bool,
 }
 impl Grant {
     /// Looking only, with the usual limits.
     pub fn new(window: WindowTarget) -> Self {
-        Self { window, verbs: vec![], keys: vec![], actions: 5_000, time: Duration::from_secs(60), private: None }
+        Self { window, verbs: vec![], keys: vec![], actions: 5_000, time: Duration::from_secs(60), private: None, is_known_game: false }
     }
     pub fn keys(mut self, keys: &[Combo]) -> Self {
         self.verbs.push(Verb::Press);
@@ -207,7 +210,11 @@ impl<'a> Gate<'a> {
                 self.keep(looked)?.0
             }
         };
-        self.assess(&Action::Press { keys: keys.clone(), times: 1 }, &here)?;
+        if self.grant.is_known_game {
+            self.is_granted_window(&here)?;
+        } else {
+            self.assess(&Action::Press { keys: keys.clone(), times: 1 }, &here)?;
+        }
         self.check()?;
         self.actions += 1;
         let done = self.window.press(keys, &self.leave);
