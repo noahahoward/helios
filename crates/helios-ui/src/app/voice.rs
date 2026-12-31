@@ -239,7 +239,8 @@ impl App {
         } else if was_stopped {
             control.quiet(Instant::now());
         }
-        control.set_can_judge(!asked_back && self.beside.get().is_some_and(Beside::is_ready));
+        control.set_expects_answer(asked_back);
+        control.set_can_judge(self.beside.get().is_some_and(Beside::is_ready));
         // The card itself and not what the windows know of it: it counts from the moment in which it is there.
         control.set_scene(match self.approvals.card().map(|card| matches!(card.asks, Asks::Question(_))) {
             Some(true) => Scene::Question,
@@ -270,7 +271,7 @@ impl App {
             Order::Talk(words) => {
                 let task = self.model.borrow().wish().map(String::from);
                 match (self.beside.get(), task) {
-                    (Some(beside), Some(task)) => beside.answer(words, task, self.happened()),
+                    (Some(beside), Some(task)) => beside.answer(words, task, self.announced()),
                     // The task has ended meanwhile, so this is a question like any other.
                     _ => {
                         let task = self.spoken(words);
@@ -322,8 +323,9 @@ impl App {
         }
     }
 
-    /// The last things the running task has said of itself. None of it is an answer or text from a window.
-    fn happened(&self) -> Vec<String> {
+    /// The last things the running task has said of itself. A model that may have read a window wrote them, so they go only
+    /// into the answer and never to the judge.
+    fn announced(&self) -> Vec<String> {
         let model = self.model.borrow();
         let activity = model.activity();
         let mut lines: Vec<String> = activity.recent.iter().rev().take(5).rev().cloned().collect();

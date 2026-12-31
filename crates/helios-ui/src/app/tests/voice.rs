@@ -853,7 +853,7 @@ fn no_answer_after_a_stop() {
 fn no_answer_after_a_spoken_stop() {
     let b = Bench::working("voice-stop-answer").talking();
     let judge = Judge::of(&b, "stop-answer", &[r#"{"heard":"talk"}"#, r#"{"say":"Yes.","claims":"nothing"}"#]);
-    *judge.engine.slow.lock().unwrap() = Some("what happened last".into());
+    *judge.engine.slow.lock().unwrap() = Some("what you announced".into());
     b.says("can you hear me");
     b.until("the answer is being written", |_| judge.asked() == 2);
     b.says("stop");
@@ -863,4 +863,21 @@ fn no_answer_after_a_spoken_stop() {
     sleep(Duration::from_millis(50));
     b.hear();
     assert!(b.said().is_empty() && b.seen().len() == 1 && b.orb().1 != "Yes.");
+}
+
+#[test]
+fn a_hum_after_a_question_in_words_is_an_answer() {
+    let b = Bench::known("voice-hum").talking();
+    let judge = Judge::of(&b, "hum", &[r#"{"heard":"go"}"#, r#"{"heard":"ignore"}"#]);
+    b.says("open it");
+    b.until("it runs", |b| b.seen().len() == 1);
+    b.end.send(Phase::Done("Should I open it?".into())).unwrap();
+    b.until("the question", |b| b.status() == "Should I open it?");
+    while b.voice.is_playing() {
+        b.played();
+    }
+    sleep(NO_ECHO);
+    b.says("Mm-hmm.");
+    b.until("it runs", |b| b.seen().last() == Some(&("run", "Mm-hmm.".into())));
+    assert_eq!(judge.asked(), 1);
 }

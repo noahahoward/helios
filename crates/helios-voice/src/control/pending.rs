@@ -34,6 +34,11 @@ impl VoiceControl {
         self.can_judge = can_judge;
     }
 
+    /// Helios asked something in words, so what comes next is its answer: it is neither judged nor taken for a filler.
+    pub fn set_expects_answer(&mut self, expects_answer: bool) {
+        self.expects_answer = expects_answer;
+    }
+
     /// The number of the judgement that is still wanted.
     pub fn judging(&self) -> Option<u32> {
         self.pending.as_ref()?.judge
@@ -114,7 +119,7 @@ impl VoiceControl {
         if self.scene == Scene::Question && !pending.saw_approval {
             return Order::Answer(pending.words);
         }
-        if !self.can_judge || pending.saw_approval {
+        if !self.can_judge || self.expects_answer || pending.saw_approval {
             return self.go(&pending);
         }
         self.judgements += 1;

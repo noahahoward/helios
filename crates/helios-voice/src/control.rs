@@ -132,6 +132,7 @@ pub struct VoiceControl {
     session: u32,
     holds: bool,
     can_judge: bool,
+    expects_answer: bool,
     judgements: u32,
     pending: Option<Pending>,
     last_clip: Instant,
@@ -168,6 +169,7 @@ impl VoiceControl {
             session: 0,
             holds: false,
             can_judge: false,
+            expects_answer: false,
             judgements: 0,
             pending: None,
             last_clip: now,
@@ -459,7 +461,7 @@ impl VoiceControl {
             return None;
         }
         // A filler is nothing to act on, unless Helios waits for an answer.
-        if stop.is_none() && !one.saw_approval && self.scene != Scene::Question && is_filler(text) {
+        if stop.is_none() && !one.saw_approval && self.scene != Scene::Question && !self.expects_answer && is_filler(text) {
             self.hesitates(now);
             self.go_on(now);
             return None;
