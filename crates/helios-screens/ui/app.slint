@@ -1,10 +1,11 @@
 import { Palette } from "std-widgets.slint";
 import { BarView, FileChip } from "bar.slint";
 import { StatusView, Line } from "status.slint";
+import { CardView, Fact, TypedPart, KeySign } from "card.slint";
 import { MainView, SettingsView, WelcomeView, AppRow, PermissionRow, KeyRow, Sign, ModelRow, Standing, SearchState } from "pages.slint";
 import { Theme } from "theme.slint";
 import { Glow } from "sun.slint";
-export { Palette, Theme, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, SearchState }
+export { Palette, Theme, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, SearchState, Fact, TypedPart, KeySign }
 
 export enum Command { ask, open, settings, about, licences, updates, project, pause, resume, stop, quit }
 
@@ -97,6 +98,35 @@ export component StatusWindow inherits Window {
     callback act <=> view.act;
     callback resized <=> view.resized;
     view := StatusView { }
+}
+
+export component CardWindow inherits Window {
+    title: "Helios asks";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    width: 520px;
+    in property <bool> is-question <=> view.is-question;
+    in property <string> headline <=> view.title;
+    in property <string> reason <=> view.reason;
+    in property <[Fact]> facts <=> view.facts;
+    in property <[TypedPart]> typed <=> view.typed;
+    in property <bool> is-command <=> view.is-command;
+    in property <string> for-task <=> view.for-task;
+    in property <bool> ready <=> view.ready;
+    in property <string> question <=> view.question;
+    in property <[string]> options <=> view.options;
+    in-out property <int> chosen <=> view.chosen;
+    in-out property <string> words <=> view.words;
+    callback allow <=> view.allow;
+    callback refuse <=> view.refuse;
+    callback instead <=> view.instead;
+    callback pick <=> view.pick;
+    callback stop <=> view.stop;
+    callback resized <=> view.resized;
+    public function begin() { view.begin(); }
+    public function take-focus() { view.take-focus(); }
+    view := CardView { }
 }
 
 export component MainWindow inherits Framed {

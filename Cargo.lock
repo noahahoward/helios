@@ -1751,6 +1751,7 @@ dependencies = [
 name = "helios-agent"
 version = "0.0.1"
 dependencies = [
+ "helios-actions",
  "helios-core",
  "helios-engine",
  "helios-platform",
@@ -1867,6 +1868,7 @@ dependencies = [
 name = "helios-ui"
 version = "0.0.1"
 dependencies = [
+ "helios-actions",
  "helios-agent",
  "helios-core",
  "helios-engine",

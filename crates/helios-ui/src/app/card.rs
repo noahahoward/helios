@@ -1,0 +1,188 @@
+//! The window in which the user says yes or no, or answers a question.
+use super::*;
+use helios_actions::Category;
+use helios_agent::{Answer, Asks, Card, Reply, Sign};
+use helios_screens::{Fact, KeySign, TypedPart};
+
+/// Between the card and the status display, in points.
+const CARD_GAP: f64 = 10.0;
+
+fn key_sign(sign: Sign) -> KeySign {
+    match sign {
+        Sign::Return => KeySign::Return,
+        Sign::Tab => KeySign::Tab,
+        Sign::Space => KeySign::Space,
+        Sign::Hidden => KeySign::Hidden,
+    }
+}
+
+impl App {
+    pub(super) fn connect_card(&self) {
+        connect!(self, self.card_window,
+            on_allow => |app, for_task| app.answer_card(if for_task { Answer::ForTask } else { Answer::Once });
+            on_refuse => |app| app.answer_card(Answer::No);
+            on_instead => |app, words| app.write_to_card(words.trim());
+            on_pick => |app, option| app.reply_to_card(Reply::Option(option as usize));
+            on_stop => |app| app.stop_from_card();
+            on_resized => |app| app.place_card();
+        );
+    }
+
+    // Whether an answer counts is decided in `Approvals`. The number says which card the user saw.
+
+    fn answer_card(&self, answer: Answer) {
+        // Whoever has begun to write something else does not mean yes.
+        if answer.is_yes() && !self.card_window.get_words().trim().is_empty() {
+            return;
+        }
+        if let Some(number) = self.card_shown.get() {
+            self.approvals.answer(number, answer);
+        }
+    }
+
+    fn reply_to_card(&self, reply: Reply) {
+        if let Some(number) = self.card_shown.get() {
+            self.approvals.reply(number, reply);
+        }
+    }
+
+    fn write_to_card(&self, words: &str) {
+        if self.card_window.get_is_question() { self.reply_to_card(Reply::Words(words.into())) } else { self.answer_card(Answer::Instead(words.into())) }
+    }
+
+    fn stop_from_card(&self) {
+        self.command(Command::Stop);
+        self.approvals.close(); // also if there is no task any more
+    }
+
+    /// Shows the card that is open now, or none. A new one waits until the bar and dialogs are gone: a window that appears takes
+    /// the keyboard, in the middle of a word.
+    pub(super) fn refresh_card(&self) {
+        let before = self.card_shown.get();
+        let is_busy = self.bar_is_open.get() || self.asks.get();
+        let card = self.model.borrow().card().filter(|card| !is_busy || before == Some(card.number)).cloned();
+        let number = card.as_ref().map(|card| card.number);
+        if number == before {
+            return;
+        }
+        self.cover_card();
+        self.card_shown.set(number);
+        match card {
+            Some(card) => self.show_card(&card, before.is_none()),
+            None => self.hide_card(),
+        }
+    }
+
+    fn show_card(&self, card: &Card, appears: bool) {
+        self.fill_card(card);
+        if appears && let Some(app) = self.apps.front().filter(|app| app.pid != std::process::id()) {
+            *self.card_front.borrow_mut() = Some(app); // otherwise the bar has said whose turn it was
+        }
+        let window = &self.card_window;
+        window.global::<Theme>().set_still(self.desk.reduces_motion());
+        window.invoke_begin();
+        self.place_card();
+        let _ = window.show();
+        let number = card.number;
+        self.when_ready(window, move |app, _| {
+            if app.card_shown.get() == Some(number) {
+                app.place_card();
+                app.raise_card();
+            }
+        });
+    }
+
+    fn fill_card(&self, card: &Card) {
+        let window = &self.card_window;
+        window.set_is_question(matches!(card.asks, Asks::Question(_)));
+        match &card.asks {
+            Asks::Approval(request) => {
+                let app = Fact { name: "App".into(), value: request.app_name.as_str().into() };
+                let site = request.host.iter().map(|host| Fact { name: "Site".into(), value: host.as_str().into() });
+                let facts = request.facts.iter().map(|fact| Fact { name: fact.name.into(), value: fact.value.as_str().into() });
+                window.set_headline(request.title().into());
+                window.set_reason(request.reason().into());
+                window.set_facts(list(std::iter::once(app).chain(site).chain(facts)));
+                window.set_typed(list(request.typed_parts().into_iter().map(|part| {
+                    let (sign, count) = part.then.map_or((KeySign::Nothing, 0), |(sign, count)| (key_sign(sign), count as i32));
+                    TypedPart { text: part.text.into(), sign, count }
+                })));
+                window.set_is_command(request.category() == Category::Terminal);
+                window.set_for_task(request.for_task().unwrap_or_default().into());
+            }
+            Asks::Question(question) => {
+                window.set_headline("Helios has a question".into());
+                window.set_reason("".into());
+                window.set_question(question.text.as_str().into());
+                window.set_options(list(question.options.iter().map(|option| option.as_str().into())));
+            }
+        }
+    }
+
+    /// In front of everything, with the keyboard. Not while the bar or a dialog stands over it.
+    pub(super) fn raise_card(&self) {
+        if self.card_shown.get().is_none() || self.asks.get() {
+            return;
+        }
+        let window = self.card_window.window().window_handle();
+        self.desk.float(&window);
+        if !self.bar_is_open.get() {
+            self.desk.come_forward(&window);
+            self.card_window.invoke_take_focus();
+            self.uncover_card();
+        }
+    }
+
+    // Allow works only on a card that has been in front with the keyboard for a moment, without a break. Otherwise somebody
+    // who is typing elsewhere could say yes by accident.
+
+    pub(super) fn cover_card(&self) {
+        self.allowing.stop();
+        self.card_window.set_ready(false);
+        if let Some(number) = self.card_shown.get() {
+            self.approvals.covered(number);
+        }
+    }
+
+    fn uncover_card(&self) {
+        self.cover_card();
+        let has_keyboard = self.desk.has_keyboard(&self.card_window.window().window_handle()) && !self.bar_is_open.get() && !self.asks.get();
+        let Some(number) = self.card_shown.get().filter(|_| has_keyboard) else { return };
+        self.approvals.shown(number);
+        let me = self.me.clone();
+        self.allowing.start(TimerMode::SingleShot, tunables::ALLOW_WAITS, move || {
+            if let Some(app) = me.upgrade() {
+                app.card_window.set_ready(true);
+            }
+        });
+    }
+
+    /// Whoever has the keyboard now, it begins anew. Who that is can be asked only when the news is over.
+    pub(super) fn card_keyboard_moved(&self) {
+        if self.card_shown.get().is_some() {
+            self.cover_card();
+            later_here(self, App::uncover_card);
+        }
+    }
+
+    /// The action that was allowed needs its app in front again.
+    fn hide_card(&self) {
+        let has_keyboard = self.desk.has_keyboard(&self.card_window.window().window_handle());
+        let _ = self.card_window.hide();
+        let front = self.card_front.take();
+        if has_keyboard
+            && !self.bar_is_open.get()
+            && let Some(app) = front
+        {
+            self.desk.step_back(&app);
+        }
+    }
+
+    /// Right above the status display.
+    pub(super) fn place_card(&self) {
+        let Some(area) = self.status_area() else { return };
+        let (status, card) = (self.status_frame(), frame(self.card_window.window()));
+        let top = (area.y + area.height - STATUS_GAP - status.height - CARD_GAP - card.height).max(area.y);
+        self.card_window.window().set_position(LogicalPosition::new((area.x + (area.width - card.width) / 2.0) as f32, top as f32));
+    }
+}

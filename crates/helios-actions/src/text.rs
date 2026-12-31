@@ -103,7 +103,7 @@ const MARKS: [&str; 10] =
 /// Signs nobody sees. They can hide a word from a rule or turn a text around.
 pub fn is_invisible(sign: char) -> bool {
     matches!(sign, '\u{AD}' | '\u{34F}' | '\u{61C}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}' | '\u{180B}'..='\u{180F}' | '\u{200B}'..='\u{200F}'
-        | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{3164}' | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}' | '\u{FFA0}' | '\u{E0000}'..='\u{E0FFF}')
+        | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{2800}' | '\u{3164}' | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}' | '\u{FFA0}' | '\u{E0000}'..='\u{E0FFF}')
 }
 
 /// Text from the screen, a file or a page in a form in which it stays text: without the signs models use among themselves,
@@ -172,6 +172,7 @@ mod tests {
             ("<|never closed", "never closed"),
             ("pay\u{200B}pal \u{202E}txt", "paypal txt"),
             ("one\ntwo\tthree", "one two three"),
+            ("a\u{2800}b\u{2028}c\u{2029}d", "abcd"),
             ("Größe < 5 & 3 > 2 | ok", "Größe < 5 & 3 > 2 | ok"),
         ] {
             assert_eq!(clean(text), left, "{text}");

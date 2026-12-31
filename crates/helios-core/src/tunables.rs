@@ -61,3 +61,9 @@ pub const ECHO_MEMORY: Duration = Duration::from_secs(10);
 pub const ECHO_BEGINS: Duration = Duration::from_millis(300);
 /// Speaking is given up if nothing moves on for this long.
 pub const SPEECH_LOST: Duration = Duration::from_secs(10);
+/// A question to the user that nobody answered ends after this time. That is never a yes.
+pub const CARD_EXPIRES: Duration = Duration::from_secs(300);
+/// Allow does nothing this long after its card appeared or got the keyboard back, so that nobody presses it with a click meant for something else.
+pub const ALLOW_WAITS: Duration = Duration::from_millis(500);
+/// The hand that pressed a button of a card is still on the mouse this long after the card has gone.
+pub const AFTER_CARD: Duration = Duration::from_millis(500);
