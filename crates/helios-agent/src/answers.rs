@@ -10,9 +10,10 @@ use crate::{
     approval, checks,
     deeds::{self, Deeds},
     files::{self, Shelf, Trashed, Use},
-    habits::{Around, End, Habits},
+    habits::{self, Around, End, Habits},
     journal::Journal,
     looks,
+    net::{Net, Place},
     progress::Progress,
     screen::{self, Screen, Seat, Sits},
     sites, steps, sums,
@@ -22,7 +23,7 @@ use crate::{
 use helios_actions::{Group, text::words};
 use helios_core::{
     Arbiter, ErrorCode, Problem, Settings, StopSignal, StopToken,
-    settings::{AnswerLength, SAVE_ACTIONS, USER_ANSWERS, USER_INSTRUCTIONS, USER_NAME, USER_NOTES},
+    settings::{AnswerLength, KEEP_HISTORY, KeepHistory, SAVE_ACTIONS, USER_ANSWERS, USER_INSTRUCTIONS, USER_NAME, USER_NOTES},
 };
 use helios_engine::{
     Engine, Engines, Keeper,
@@ -238,6 +239,8 @@ struct Talk {
     /// What stood in files and windows. It must not get into a search or into a page.
     private: Private,
     by_user: String,
+    /// The last wish that came true in an app, and where.
+    last_place: Option<(String, Place, Instant)>,
     /// The files that were found.
     shelf: Shelf,
     /// Who got the last question, if it was a model outside.
@@ -261,6 +264,8 @@ pub struct Answers {
     talk: Mutex<Talk>,
     journal: Journal,
     habits: Option<Habits>,
+    /// Where the user's wishes belong.
+    net: Option<Net>,
     arcade: Option<Arcade>,
     progress: Progress,
 }
@@ -285,6 +290,7 @@ impl Answers {
             talk: Mutex::default(),
             journal,
             habits: None,
+            net: None,
             arcade: None,
         }
     }
@@ -302,6 +308,12 @@ impl Answers {
     }
 
     /// With them what has worked once is done again without the model.
+    pub fn with_net(mut self, net: Net) -> Self {
+        self.net = Some(net);
+        self
+    }
+
+    /// What has worked is saved here, and done the next time without a model.
     pub fn with_habits(mut self, habits: Habits) -> Self {
         self.habits = Some(habits);
         self
@@ -730,8 +742,39 @@ impl Answers {
         let there_before = went_on.map(|(app, ..)| app).filter(|app| running().iter().any(|one| one.pid == app.pid));
         let browser =
             || there_before.clone().filter(is_browser).or_else(|| running().into_iter().find(is_browser)).filter(|_| is_for_browser).map(|app| app.name);
+        // What the user has named themselves needs no net, and what a model wants says nothing about the user.
+        let installed: Vec<String> = apps.map(|screen| screen.hand.apps.installed().into_iter().map(|(_, name, _)| name).collect()).unwrap_or_default();
+        let installed: Vec<&str> = installed.iter().map(String::as_str).collect();
+        let net = self.net.as_ref().filter(|_| apps.is_some() && is_users && self.settings.get(&SAVE_ACTIONS));
+        let named_app = installed.iter().find(|app| tools::is_named(app, &order));
+        if let (Some(net), Some(right)) = (net, named_app.filter(|_| looks::corrects(&order))) {
+            let last = lock(&self.talk).last_place.take_if(|(.., when)| when.elapsed() < GOES_ON);
+            let id = apps.and_then(|screen| screen.hand.apps.installed().into_iter().find(|(_, name, _)| name == right)).map(|(id, ..)| id.0);
+            if let (Some((wish, wrong, _)), Some(id)) = (last, id)
+                && wrong.app != id
+            {
+                net.corrected(&wish, Some(&wrong), Some(&Place { app: id, name: right.to_string(), host: String::new() }), &installed, habits::now());
+            }
+        }
+        let learned = net.filter(|_| named_app.is_none() && !looks::means_here(&order)).and_then(|net| net.place_for(&order, &installed));
+        // By its id: a name may have changed, and an app that is gone is no place any more.
+        let learned = learned.and_then(|place| {
+            let (_, name, _) = apps?.hand.apps.installed().into_iter().find(|(id, ..)| id.0 == place.app)?;
+            Some(Place { name, ..place })
+        });
+        if let Some(place) = &learned {
+            let on = if place.host.is_empty() { String::new() } else { format!(", on {}", place.host) };
+            self.journal.note("helios", || format!("the net says {}{on}", place.name));
+            say_more(
+                &mut messages,
+                &format!(
+                    "The last times the user wanted something like this, it was done in {}{on}. Begin there, unless they mean something else.",
+                    place.name
+                ),
+            );
+        }
         let is_for = || {
-            let named = looks::named_for_it(&order, &find).or_else(plays_there).or_else(browser);
+            let named = looks::named_for_it(&order, &find).or_else(|| learned.as_ref().map(|place| place.name.clone())).or_else(plays_there).or_else(browser);
             named.or_else(|| looks::apps_for(&order).iter().find_map(|name| find(name))).or_else(|| there_before.clone().map(|app| app.name))
         };
         // Files need no app, and with the window of one before it the model would look for them there.
@@ -767,7 +810,7 @@ impl Answers {
             && seat.is_none()
             && !is_about_files
             && task.starting_app.as_ref().is_none_or(|here| here.name != app)
-            && (is_for_browser || looks::needs_look(&order, false) || !looks::apps_for(&order).is_empty())
+            && (is_for_browser || learned.is_some() || looks::needs_look(&order, false) || !looks::apps_for(&order).is_empty())
         {
             let Sits { seat: sits, line, verdict, instead: words } = screen.sit(&app, &find, task, &by_user, sees, stop)?;
             instead = instead.or(words);
@@ -1254,6 +1297,11 @@ impl Answers {
         if let (Some(sits), Some(from)) = (&seat, &task.starting_app) {
             lock(&self.talk).worked_in = Some((sits.work.app.clone(), Instant::now(), from.pid));
         }
+        // Where it was done. The page is only known if the window was read after the last step.
+        let place = seat.as_ref().map(|sits| {
+            let page = sits.tree().and_then(|tree| tree.elements.iter().find(|element| element.in_page)).map(|element| habits::host(&element.page));
+            Place { app: sits.work.app.id.0.clone(), name: sits.work.app.name.clone(), host: page.unwrap_or_default() }
+        });
         drop(seat);
         // Where the user was then does not matter any more.
         if let Some(Part::Text(text)) = question.parts.last_mut() {
@@ -1274,6 +1322,15 @@ impl Answers {
             && did.iter().all(|(call, _)| matches!(call, Call::UseApp(_)))
         {
             habits.learn(&task.request, task.starting_app.as_ref(), &trail);
+        }
+        // A place counts if it was gone to or something was done there, and only for what the user has said in one piece.
+        let has_worked = matches!(end, Phase::Done(_)) && claims != Some(Claim::NotDone) && !deeds.is_declined && deeds.was_there();
+        let is_one_wish = by_user.len() == said_before + task.request.len() + 1;
+        if let (Some(net), Some(place)) = (net, place.filter(|_| has_worked && is_one_wish)) {
+            if self.settings.get(&KEEP_HISTORY) != KeepHistory::Never {
+                net.worked(&task.request, &place, &installed, habits::now());
+            }
+            lock(&self.talk).last_place = Some((task.request.clone(), place, Instant::now()));
         }
         let claims = if matches!(end, Phase::NotDone(_)) { Claim::NotDone } else { claims.unwrap_or(Claim::Nothing) };
         if let Phase::NotDone(text) = &end {

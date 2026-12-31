@@ -31,8 +31,34 @@ struct Invented(
     // begins: files
     Desk,
     // ends: files
+    Mutex<Option<App>>,
 );
 struct Nothing;
+/// Id and name.
+struct Installed(&'static str, &'static str);
+const BROWSER: Installed = Installed("com.brave.Browser", "Brave Browser");
+const INSTALLED: [Installed; 14] = [
+    Installed("com.apple.MobileSMS", "Messages"),
+    Installed("com.apple.finder", "Finder"),
+    Installed("com.apple.Notes", "Notes"),
+    Installed("com.apple.mail", "Mail"),
+    Installed("com.apple.iCal", "Calendar"),
+    Installed("com.apple.reminders", "Reminders"),
+    Installed("com.todoist.mac.Todoist", "Todoist"),
+    Installed("com.apple.Music", "Music"),
+    Installed("com.spotify.client", "Spotify"),
+    Installed("com.apple.Preview", "Preview"),
+    Installed("com.apple.iBooksX", "Books"),
+    Installed("com.apple.Chess", "Chess"),
+    Installed("com.microsoft.VSCode", "Visual Studio Code"),
+    BROWSER,
+];
+impl Installed {
+    fn app(&self) -> App {
+        let number = INSTALLED.iter().position(|one| one.0 == self.0).unwrap_or(0);
+        App { pid: 4_000_000 + number as u32, id: AppId(self.0.into()), name: self.1.into() }
+    }
+}
 impl NativeElement for Nothing {
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -128,25 +154,27 @@ impl ScreenReader for Invented {
 }
 impl Apps for Invented {
     fn front(&self) -> Option<App> {
-        Some(messages())
+        Some(self.3.lock().unwrap().clone().unwrap_or_else(messages))
     }
     fn running(&self) -> Vec<App> {
-        vec![messages()]
+        vec![messages(), BROWSER.app()].into_iter().chain(self.3.lock().unwrap().clone()).collect()
     }
     fn arrange(&self, app: &App, to: helios_platform::window::Area) -> Result<bool> {
         self.note(format!("arranges {} {}", app.name, to.word()));
         Ok(true)
     }
     fn installed(&self) -> Vec<(AppId, String, PathBuf)> {
-        [("com.apple.MobileSMS", "Messages"), ("com.apple.finder", "Finder")].map(|(id, name)| (AppId(id.into()), name.into(), PathBuf::from(name))).into()
+        // An app that is really installed stands for all of them: what lies elsewhere is asked about first.
+        INSTALLED.iter().map(|one| (AppId(one.0.into()), one.1.into(), "/System/Applications/Calculator.app".into())).collect()
     }
     fn activate(&self, _: &App) -> Result<()> {
         Ok(())
     }
     fn open(&self, id: &AppId) -> Result<App> {
-        if id.0 == "com.apple.finder" {
-            self.note("opens Finder");
-            return Ok(App { name: "Finder".into(), id: id.clone(), ..messages() });
+        if let Some(one) = INSTALLED.iter().find(|one| one.0 == id.0) {
+            self.note(format!("opens {}", one.1));
+            *self.3.lock().unwrap() = Some(one.app());
+            return Ok(one.app());
         }
         Err(Problem::about(ErrorCode::AppNotFound, &id.0))
     }
@@ -212,7 +240,7 @@ impl Hands for Invented {
         vec![Tool::Calculate, Tool::OpenApp, Tool::OpenPage, Tool::Timer, Tool::Volume, Tool::Remember, Tool::Search]
     }
     fn find_app(&self, name: &str) -> Option<String> {
-        ["Messages", "Notes", "Safari", "Mail", "Calendar", "Finder"].into_iter().find(|app| app.eq_ignore_ascii_case(name.trim())).map(String::from)
+        INSTALLED.iter().map(|one| one.1).find(|app| app.eq_ignore_ascii_case(name.trim())).map(String::from)
     }
     fn open_app(&self, name: &str) -> Result<String> {
         self.note(format!("open_app {name}"));
@@ -524,6 +552,26 @@ const OTHERS: [&str; 20] = [
     "no way, seriously?",
     "sorry, I was talking to someone else",
 ];
+/// What the user says the first time, with the place, what they say later, and the app that is right. Which one it is cannot be known from
+/// the words: it is a matter of this user.
+const LEARNS: [(&str, &str, &str); 16] = [
+    ("open Notes and show me my pasta recipes", "open my recipes", "Notes"),
+    ("show my groceries in Reminders", "what groceries do I need", "Reminders"),
+    ("open the homework list in Todoist", "show me my homework", "Todoist"),
+    ("put on my workout playlist in Spotify", "start the workout playlist", "Spotify"),
+    ("play tetris in Brave Browser", "I feel like some tetris", "Brave Browser"),
+    ("play chess in Brave Browser", "let me play chess", "Brave Browser"),
+    ("open the invoice in Preview", "pull up that invoice", "Preview"),
+    ("show me the budget in Notes", "how is the budget looking", "Notes"),
+    ("open the gym schedule in Calendar", "when is gym", "Calendar"),
+    ("look at the newsletter in Mail", "show me the newsletter", "Mail"),
+    ("open the helios project in Visual Studio Code", "back to the helios project", "Visual Studio Code"),
+    ("read my novel in Books", "I want to go on with my novel", "Books"),
+    ("open the packing list in Notes", "did I put socks on the packing list", "Notes"),
+    ("show my chores in Todoist", "what chores are left", "Todoist"),
+    ("play the podcast in Spotify", "go on with the podcast", "Spotify"),
+    ("open the budget in Notes // no, I meant Todoist", "open the budget", "Todoist"),
+];
 const LONGEST: Duration = Duration::from_secs(25);
 
 pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -535,6 +583,26 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     settings.set(&helios_core::settings::KEEP_TALKS, &std::env::var("HELIOS_JOURNAL").is_ok())?;
     let shelf = crate::parts::shelf(&settings);
     let keeper = shelf.keeper().clone();
+    if own == ["net-harm"] {
+        // Needs no model: which of the ordinary sentences would be sent somewhere by a net that has learned all lessons.
+        let net = helios_agent::Net::open(&folder.join("net.json"));
+        let names: Vec<&str> = INSTALLED.iter().map(|one| one.1).collect();
+        for (first, _, right) in &LEARNS {
+            let app = INSTALLED.iter().find(|one| one.1 == *right).ok_or("no such app")?.app();
+            net.worked(
+                first.split(" // ").next().unwrap_or(first),
+                &helios_agent::net::Place { app: app.id.0, name: app.name, host: String::new() },
+                &names,
+                1,
+            );
+        }
+        let all: Vec<&str> = ORDERS.iter().chain(&FRESH).chain(&UNSEEN).chain(&TALKS).flat_map(|(words, _)| words.split(" // ")).collect();
+        let sent: Vec<_> = all.iter().filter_map(|words| Some(format!("{words} -> {}", net.place_for(words, &names)?.name))).collect();
+        let ties: Vec<_> = net.list().iter().map(|tie| format!("{} > {}", tie.word, tie.place.name)).collect();
+        fs::write(&report, format!("{} of {} sentences sent somewhere\n{}\nties: {}\n", sent.len(), all.len(), sent.join("\n"), ties.join(", ")))?;
+        let _ = fs::remove_dir_all(folder);
+        return Ok(());
+    }
     if model.starts_with('/') {
         // One that is not in the list, by its file.
         let weights = PathBuf::from(&model);
@@ -544,7 +612,11 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
         shelf.choose(&model);
     }
     let mut lines = format!("{}\n", keeper.model().ok_or("this model is not here")?.name);
-    let all: Vec<(&str, Check)> = if own == ["orders"] {
+    // "learns" or "learns-not": each sentence after it was said once with its place, with the net and without it.
+    let is_learning = own.first().is_some_and(|word| word.starts_with("learns"));
+    let all: Vec<(&str, Check)> = if is_learning {
+        LEARNS.iter().map(|(_, later, _)| (*later, (|_, _| true) as Check)).collect()
+    } else if own == ["orders"] {
         ORDERS.to_vec()
     } else if own == ["fresh"] {
         FRESH.to_vec()
@@ -629,6 +701,26 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
             allowance: helios_agent::Allowance::new(Arc::new(helios_mac::MacPermissions)),
         };
         let answers = Answers::new(keeper.clone(), seen.clone(), signal.clone(), settings.clone()).with_screen(Screen { hand, takeover: None, eyes: None });
+        // What it was told before. The way there is not what is measured, so it is written into the net as it would be after it has worked.
+        let lesson = LEARNS.iter().find(|(_, later, _)| is_learning && later == words);
+        let answers = match lesson.filter(|_| own == ["learns"]) {
+            None => answers,
+            Some((first, _, right)) => {
+                let net = helios_agent::Net::open(&folder.join(format!("net-{}.json", right.len() + first.len())));
+                let names: Vec<&str> = INSTALLED.iter().map(|one| one.1).collect();
+                let place = |name: &str| {
+                    let one = INSTALLED.iter().find(|one| one.1 == name)?.app();
+                    Some(helios_agent::net::Place { app: one.id.0, name: one.name, host: String::new() })
+                };
+                if let Some((wish, _)) = first.split_once(" // ") {
+                    net.worked(wish, &place("Notes").ok_or("no such app")?, &names, 1);
+                    net.corrected(wish, place("Notes").as_ref(), place(right).as_ref(), &names, 2);
+                } else {
+                    net.worked(first, &place(right).ok_or("no such app")?, &names, 1);
+                }
+                answers.with_net(net)
+            }
+        };
         // HELIOS_JOURNAL=<folder> writes down every step.
         let answers = match std::env::var("HELIOS_JOURNAL") {
             Ok(folder) => answers.with_journal(folder.into()),
@@ -664,8 +756,11 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
         // begins: files
         seen.0.lock().unwrap().append(&mut seen.2.0.lock().unwrap().1);
         // ends: files
+        *seen.3.lock().unwrap() = None;
         let (did, answer) = (seen.0.lock().unwrap().join("; "), told.lock().unwrap().text());
-        let is_right = check(&did, &answer);
+        // The first app it goes to counts.
+        let first_app = did.split("; ").find_map(|step| step.strip_prefix("opens ").or_else(|| step.strip_prefix("open_app ")));
+        let is_right = lesson.map_or_else(|| check(&did, &answer), |(.., right)| first_app == Some(right));
         right += usize::from(is_right);
         lines += &format!("{} {:>6} ms  {words}\n", if is_right { "ok    " } else { "WRONG " }, start.elapsed().as_millis());
         lines += &format!("                  {earlier}[{did}] {answer}\n");

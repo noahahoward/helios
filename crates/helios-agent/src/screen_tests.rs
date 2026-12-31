@@ -116,7 +116,10 @@ impl Bench {
         let eyes = eyes(&arbiter, &signal);
         let settings = Settings::open(&folder.join("settings.json"));
         let habits = crate::habits::Habits::open(&folder.join("actions.json"));
-        let answers = Answers::new(keeper, hands.clone(), signal.clone(), settings).with_screen(Screen { hand, takeover: None, eyes }).with_habits(habits);
+        let answers = Answers::new(keeper, hands.clone(), signal.clone(), settings)
+            .with_screen(Screen { hand, takeover: None, eyes })
+            .with_habits(habits)
+            .with_net(crate::Net::open(&folder.join("net.json")));
         let answers = Arc::new(answers);
         Self { answers, engine, screen, input, hands, signal, arbiter, approvals, folder, permissions }
     }
@@ -1625,4 +1628,64 @@ fn nobody_is_asked_whether_they_meant_it() {
     // Once: there may really be a choice.
     let b = Bench::new("asks-twice", bold(), &[&asks, &asks]);
     assert_eq!((b.last("make it bold"), b.asked().len()), (done("Would you like me to make it bold?"), 2));
+}
+
+/// "My recipes" were in Mail the first time. The second time Helios goes there before the model has said a word.
+#[test]
+fn learns_where_things_belong() {
+    let mail = r#"{"say":"","do":"open_app","name":"Mail"}"#;
+    let installed = vec![(helios_platform::AppId("com.apple.mail".into()), "Mail".into(), "/System/Applications/Mail.app".into())];
+    let b = Bench::new("learns", bold(), &[mail, &claims("Here they are.", "done"), &claims("Here they are.", "done")]);
+    b.screen.world().installed = installed;
+    assert_eq!(b.last("show me my recipes in Mail"), done("Here they are."));
+    let net = crate::Net::open(&b.folder.join("net.json"));
+    assert_eq!(net.list().iter().map(|tie| (tie.word.as_str(), tie.place.app.as_str())).collect::<Vec<_>>(), [("recipe", "com.apple.mail")]);
+    b.screen.world().front = App { pid: 7, id: AppId("com.apple.TextEdit".into()), name: "TextEdit".into() };
+    let task = NewTask { starting_app: Some(b.screen.world().front.clone()), ..NewTask::new("open my recipes") };
+    b.answers.run(task, b.signal.token(), &|_| ());
+    let asked = b.asked().pop().unwrap();
+    assert!(asked.contains("it was done in") && asked.contains("begins: screen of"), "it is there already: {asked}");
+    // Switched off, nothing is learned and nothing is used.
+    b.answers.settings.set(&SAVE_ACTIONS, &false).unwrap();
+    b.last("open my recipes");
+    assert!(!b.asked().pop().unwrap().contains("it was done in"));
+}
+
+/// What the user did not want, or what was not done, belongs nowhere.
+#[test]
+fn learns_nothing_from_what_did_not_work() {
+    let send = r#"{"say":"","do":"click","on":"e1","label":"Send","expect":""}"#;
+    let not = claims("I did not send it.", "not done");
+    let b = Bench::new("learns-not", vec![control(Role::Button, "Send", 0)], &[USE, send, &not]);
+    user_says(&b, 0, crate::Answer::No);
+    b.last("send the invoice");
+    assert!(crate::Net::open(&b.folder.join("net.json")).list().is_empty());
+    // Looking where the user is says nothing either.
+    let b = Bench::new("learns-looks", bold(), &[USE, &claims("There is a box.", "nothing")]);
+    b.last("what about the invoice here?");
+    assert!(crate::Net::open(&b.folder.join("net.json")).list().is_empty());
+}
+
+/// The card said "Use Messages?", because that was in front, and it was about Mail.
+#[test]
+fn a_card_names_the_app_that_would_be_opened() {
+    let mail = r#"{"say":"","do":"open_app","name":"Mail"}"#;
+    let b = Bench::new("names-app", bold(), &[mail, &claims("I did not open it.", "not done")]);
+    b.screen.world().installed = vec![(helios_platform::AppId("com.apple.mail".into()), "Mail".into(), "/System/Applications/Mail.app".into())];
+    let (approvals, seen) = (b.approvals.clone(), Arc::new(Mutex::new(vec![])));
+    let notes = seen.clone();
+    b.approvals.on_change(move || {
+        let Some(card) = approvals.card() else { return };
+        if let crate::Asks::Approval(request) = &card.asks {
+            lock(&notes).push((request.title(), request.app.0.clone()));
+        }
+        let approvals = approvals.clone();
+        thread::spawn(move || {
+            approvals.shown(card.number);
+            thread::sleep(helios_core::tunables::ALLOW_WAITS + Duration::from_millis(20));
+            approvals.answer(card.number, crate::Answer::No);
+        });
+    });
+    b.last("show me the newsletter");
+    assert_eq!(*lock(&seen), [("Use Mail?".to_string(), "com.apple.mail".to_string())]);
 }

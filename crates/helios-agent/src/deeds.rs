@@ -138,6 +138,11 @@ impl Deeds {
         self.has_looked || self.has_gone || self.has_changed || self.may_have_changed
     }
 
+    /// It went to another app or has changed something. Whoever has only looked where the user was says nothing about places.
+    pub fn was_there(&self) -> bool {
+        self.has_gone || self.has_changed
+    }
+
     pub fn nothing_was_tried(&self) -> bool {
         !self.has_changed && !self.may_have_changed
     }

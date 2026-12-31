@@ -4,6 +4,13 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.21.0 — 2026-12-31
+Still in progress, and still no app to download.
+- Helios learns where things belong. Say "show me my recipes in Notes" once, and "open my recipes" goes to Notes the next time. If it was the wrong
+  place, say "no, I meant Todoist". Everything it has learned is listed under **Saved actions**, where you can forget each of it or switch
+  it off. It stays on your Mac.
+- Fixed: a card that asks whether Helios may open an app named the app in front in place of the one it was about.
+
 ## 0.20.2 — 2026-12-31
 Still in progress, and still no app to download.
 - Fixed: while the microphone is open, Helios often took what you said for something that was not meant for it, above all short words and

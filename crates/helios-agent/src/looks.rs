@@ -224,6 +224,13 @@ pub(crate) fn only_opens(wish: &str) -> bool {
             .iter()
             .all(|order| matches!(order.as_str(), "open" | "launch" | "get" | "bring" | "pull" | "show" | "start" | "switch" | "go" | "are" | "why"))
 }
+/// "No, in Todoist", "I meant Brave": the last thing happened in the wrong place.
+pub(crate) fn corrects(wish: &str) -> bool {
+    let wish = wish.to_lowercase().replace('’', "'");
+    let first = words(&wish).next().unwrap_or_default().to_string();
+    matches!(first.as_str(), "no" | "nope" | "wrong" | "not" | "nein")
+        || ["i meant", "i mean ", "wrong app", "should be in", "should have been"].iter().any(|start| wish.contains(start))
+}
 /// "Ok delete it": what was talked about just before.
 pub(crate) fn points_back(wish: &str) -> bool {
     let wish = wish.to_lowercase();

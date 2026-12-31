@@ -21,6 +21,7 @@ pub mod history;
 #[cfg(unix)]
 pub mod journal;
 mod looks;
+pub mod net;
 pub mod progress;
 pub mod scene;
 #[cfg(unix)]
@@ -43,6 +44,8 @@ pub use approval::{Answer, Approvals, Asks, Card, Fact, Question, Reply, Request
 pub use eyes::Eyes;
 #[cfg(unix)]
 pub use habits::{Habits, Saved};
+#[cfg(unix)]
+pub use net::Net;
 #[cfg(unix)]
 pub use screen::Screen;
 pub use task::{Attachment, AttachmentKind, Brain, CameraPicture, NewTask, Phase, Runner, TaskOrigin};

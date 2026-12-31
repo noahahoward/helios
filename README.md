@@ -81,6 +81,8 @@ history and models stay unless you say otherwise. With `--list` it only shows. I
   them, or keep none: then nothing is written and the list is gone when you quit.
 - Whole conversations are written to a file on your Mac only if you switch that on. What has worked once is saved there
   too, so it can be done again without the model.
+- Helios remembers single words of what you ask for together with the app or site where it was done, such as "recipe" and Notes. You can see and
+  delete them under **Saved actions**. They stay on your Mac.
 - When you ask for a file, Helios looks through the names, sizes and dates of your files on your Mac. It never searches your Library or hidden
   folders, and a model that runs elsewhere is not told about any of them.
 - **Save a report for a bug** writes a text file you read first. It has no requests, answers or names, and Helios sends

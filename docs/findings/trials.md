@@ -41,6 +41,12 @@ Asked without Helios which tools they would like, and what they would write by t
 `open_url`, `set_volume`, `move_window`, `move_to_trash`. With those names in place of Helios' own ones, and with questions like "shall I open it?"
 given back, right of 73: MiniCPM-o 5.5 70 and 70, Qwen3.5 9B 64 and 69, Qwen3.5 4B 62 and 67.
 
+## Where things belong
+
+`helios --talk MODEL REPORT learns` and `learns-not`: 16 wishes like "open my recipes", where nobody can know the right app from the words. After the user
+had said it once with the place, Helios went to the right app first in 14 of 16, and in 0 of 16 without that (MiniCPM-o 5.5 and Qwen3.5 4B
+the same). Of 119 other sentences a net that had learned all of this sent none anywhere. On a made-up desktop only.
+
 ## Games and videos, with MiniCPM-o 5.5
 
 - "Beat 2048": won in every run through the app, in 2.0 to 2.4 s from the moment the page opens, and in 37 of 37 of the player alone (slowest

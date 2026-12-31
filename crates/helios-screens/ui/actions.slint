@@ -6,10 +6,12 @@ export struct ActionRow { words: string, detail: string }
 
 export component ActionsView inherits Rectangle {
     in property <[ActionRow]> actions;
+    in property <[ActionRow]> ties;
     in property <bool> saves;
     in property <string> problem;
     callback set-saves(bool);
     callback forget(int);
+    callback forget-tie(int);
     callback forget-all;
     ScrollView {
         VerticalLayout {
@@ -18,15 +20,15 @@ export component ActionsView inherits Rectangle {
             alignment: start;
             Label { text: "Saved actions"; font-size: 26px; font-weight: 700; letter-spacing: -0.3px; }
             Rectangle { height: 6px; }
-            Label { color: Theme.quiet; text: "What has worked once, Helios does at once when you say the same again, without the model. It looks for every control anew and asks wherever it would ask otherwise. Forget one and it is learned anew."; }
+            Label { color: Theme.quiet; text: "What has worked once, Helios does at once when you say the same again, without the model. It looks for every control anew and asks wherever it would ask otherwise. Forget one and it is learned anew. Helios also remembers where things belong, such as recipes in Notes, and begins there. All of it stays on this computer."; }
             Rectangle { height: 22px; }
             HorizontalLayout {
                 spacing: 16px;
-                Label { text: "Save and use actions"; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
-                VerticalLayout { alignment: center; Toggle { name: "Save and use actions"; on: root.saves; toggled(on) => { root.set-saves(on); } } }
+                Label { text: "Learn from what has worked"; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                VerticalLayout { alignment: center; Toggle { name: "Learn from what has worked"; on: root.saves; toggled(on) => { root.set-saves(on); } } }
             }
             Rectangle { height: 18px; }
-            if root.actions.length == 0: Quiet { text: "Nothing is saved yet."; }
+            if root.actions.length == 0 && root.ties.length == 0: Quiet { text: "Nothing is saved yet."; }
             if root.actions.length > 0: Group {
                 VerticalLayout {
                     for entry[i] in root.actions: VerticalLayout {
@@ -46,10 +48,34 @@ export component ActionsView inherits Rectangle {
                     }
                 }
             }
-            if root.actions.length > 0: HorizontalLayout {
+            if root.ties.length > 0: VerticalLayout {
+                padding-top: 22px;
+                padding-bottom: 10px;
+                Label { text: "Where things belong"; font-weight: 600; }
+            }
+            if root.ties.length > 0: Group {
+                VerticalLayout {
+                    for entry[i] in root.ties: VerticalLayout {
+                        if i > 0: Rule { }
+                        HorizontalLayout {
+                            padding: 16px;
+                            spacing: 16px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 3px;
+                                Label { text: entry.words; font-weight: 600; }
+                                Quiet { text: entry.detail; }
+                            }
+                            VerticalLayout { alignment: center; Push { text: "Forget"; accessible-label: "Forget " + entry.words; clicked => { root.forget-tie(i); } } }
+                        }
+                    }
+                }
+            }
+            if root.actions.length > 0 || root.ties.length > 0: HorizontalLayout {
                 alignment: start;
                 padding-top: 12px;
-                Push { text: "Delete all"; accessible-label: "Delete all saved actions"; clicked => { root.forget-all(); } }
+                Push { text: "Delete all"; accessible-label: "Delete everything Helios has learned"; clicked => { root.forget-all(); } }
             }
             if root.problem != "": VerticalLayout {
                 padding-top: 12px;

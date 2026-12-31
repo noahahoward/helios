@@ -135,7 +135,7 @@ fn kinds(around: &str) -> String {
 }
 
 /// "youtube.com" of "https://www.youtube.com/watch?v=x". Empty if it is not an ordinary page.
-fn host(page: &str) -> String {
+pub(crate) fn host(page: &str) -> String {
     let rest = page.strip_prefix("https://").or_else(|| page.strip_prefix("http://")).unwrap_or_default();
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let is_plain = !host.is_empty() && !host.contains(['@', ':']);
@@ -560,7 +560,7 @@ fn is_sound(habit: &Habit) -> bool {
     is_wish && (1..=MOST_STEPS).contains(&habit.steps.len()) && habit.steps.iter().all(is_step) && (!is_state(&habit.wish) || shows_it) && is_plain_host
 }
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(0))
 }
 
@@ -671,9 +671,29 @@ fn is_private(file: &Path) -> bool {
     facts.is_file() && facts.len() <= LARGEST_FILE
 }
 
+/// None if it is damaged, or if somebody else could have written it.
+pub(crate) fn read_private(file: &Path) -> Option<Json> {
+    if is_private(file) { fs::read(file).ok().and_then(|bytes| Json::parse(&bytes).ok()) } else { None }
+}
+
+/// `{head:[lines]}`, written beside the old file, for the user alone from the first byte, and then put in its place.
+pub(crate) fn write_private(file: &Path, head: &str, lines: impl Iterator<Item = Json>) -> std::io::Result<()> {
+    if let Some(folder) = file.parent() {
+        helios_core::paths::private_folder(folder)?;
+    }
+    let lines: Vec<_> = lines.map(|line| format!("  {line}")).collect();
+    let fresh = file.with_extension("json.new");
+    let _ = fs::remove_file(&fresh);
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    writeln!(options.open(&fresh)?, "{{{head}:[\n{}\n]}}", lines.join(",\n"))?;
+    fs::rename(fresh, file)
+}
+
 fn load(file: &Path) -> Vec<Habit> {
-    let json = if is_private(file) { fs::read(file).ok().and_then(|bytes| Json::parse(&bytes).ok()) } else { None };
-    let Some(json) = json.filter(|json| json.get("version").and_then(Json::as_int) == Some(VERSION)) else { return vec![] };
+    let Some(json) = read_private(file).filter(|json| json.get("version").and_then(Json::as_int) == Some(VERSION)) else { return vec![] };
     json.get("actions").and_then(Json::as_list).unwrap_or_default().iter().filter_map(read).take(MOST_HABITS).collect()
 }
 
@@ -722,20 +742,8 @@ impl Habits {
         self.save(&all)
     }
 
-    /// Written beside the old file, for the user alone from the first byte, and then put in its place.
     fn save(&self, all: &[Habit]) -> std::io::Result<()> {
-        if let Some(folder) = self.file.parent() {
-            helios_core::paths::private_folder(folder)?;
-        }
-        let lines: Vec<_> = all.iter().map(|habit| format!("  {}", write(habit))).collect();
-        let fresh = self.file.with_extension("json.new");
-        let _ = fs::remove_file(&fresh);
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        writeln!(options.open(&fresh)?, "{{\"version\":{VERSION},\"actions\":[\n{}\n]}}", lines.join(",\n"))?;
-        fs::rename(fresh, &*self.file)
+        write_private(&self.file, &format!("\"version\":{VERSION},\"actions\""), all.iter().map(write))
     }
 
     /// After a task that has worked. A file that cannot be written stops nothing.

@@ -7,13 +7,13 @@ what has changed for the user goes into `CHANGELOG.md`.
 
 - [ ] Merge into `main`, so that updates begin to arrive: Helios follows only that branch. The install line in the README works for everybody
       from then on.
-- [ ] A net of what belongs together, learned from what has worked: 2048 is played in the browser because it is not installed here, a video is
-      paused with the space bar, "my notes" means this one app. Only from steps that were seen to work and from corrections by the user,
-      never from the text of a page. The model gets the two or three that fit the request, not all of them. The user can see and delete
-      them, and they never stand for a yes. First version: which app or site a thing belongs to. Measure it: the same kinds of wishes a
-      second time, with the net and without it.
 - [ ] Autonomy in three levels in place of one switch. Low: a card before every click, key and text. Medium, as it is now: the rules decide what
       needs a yes, and the model may also ask for one, but never lift one. High: today's full autonomy.
+- [ ] Knowing the voice of the user, set up by reading a few sentences, as Siri does. Then what others say needs no guessing. The same sentences, kept
+      only if the user wants that, show which dictation model hears this user best (Granite Speech, Cohere Transcribe, Nemotron against ours).
+- [ ] A better voice for answers than that of macOS. The engine knows the kind of Qwen3-TTS already; compare a few and let the ear decide.
+- [ ] The net, second step: kinds of things and not only single words. All video players pause with the space bar, first person games move with
+      the same keys. And which player and which site a game needs.
 - [ ] A button in the settings for uninstalling, as Anode has one. So far it is a command.
 - [ ] Signed updates: make the release key, put the public half into `App/update-signers`, and run `make-release.sh` once with it. Only the
       owner can do that. Until then Helios trusts GitHub and the rule that only the owner can change `main`.

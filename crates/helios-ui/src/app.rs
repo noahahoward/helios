@@ -1178,6 +1178,7 @@ impl App {
                 on_delete_talks => |app| app.delete_talks();
                 on_set_saves_actions => |app, on| app.set_saves_actions(on);
                 on_forget_action => |app, row| app.forget_action(row);
+                on_forget_tie => |app, row| app.forget_tie(row);
                 on_forget_actions => |app| app.forget_actions();
                 on_set_notes => |app, text| { app.keep(&USER_NOTES, text.to_string()); app.refresh_account() };
                 on_set_instructions => |app, text| { app.keep(&USER_INSTRUCTIONS, text.to_string()); app.refresh_account() };
@@ -2154,7 +2155,7 @@ mod tests {
         std::fs::write(&file, format!(r#"{{"version":1,"actions":[{},{}]}}"#, one("open new tab", 2), one("new window", 1))).unwrap();
         #[cfg(unix)]
         std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
-        b.app.keep_actions(Habits::open(&file));
+        b.app.keep_actions(Habits::open(&file), helios_agent::Net::open(&b.folder.join("net.json")));
         let main = b.app.windows.borrow().main.as_ref().unwrap().clone_strong();
         let words = || main.get_actions().iter().map(|row| row.words.to_string()).collect::<Vec<_>>();
         assert!(main.get_saves_actions());

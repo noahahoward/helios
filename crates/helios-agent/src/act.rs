@@ -661,15 +661,20 @@ impl Hand {
         {
             add("Presses", button.clone());
         }
-        add("Window", scene.tree.window.as_ref().map(|window| window.title.clone()).unwrap_or_default());
+        if !matches!(action, Action::OpenApp(_)) {
+            add("Window", scene.tree.window.as_ref().map(|window| window.title.clone()).unwrap_or_default());
+        }
         let in_web_page = element.is_some_and(|element| element.in_page);
         let host = element.map(|element| element.page.as_str()).and_then(|page| page.strip_prefix("https://"));
         let host = host.and_then(|rest| rest.split(['/', '?', '#']).next()).filter(|host| !host.is_empty() && !host.contains(['@', ':']));
+        // It is about the app that would be opened, and a yes for the task holds for that one. Not for the one that happens to be in front.
+        let opens = if let Action::OpenApp(name) = action { self.installed(name).map(|(id, name, _)| (id, name)) } else { None };
+        let (app, app_name) = opens.unwrap_or_else(|| (scene.tree.app.id.clone(), scene.tree.app.name.clone()));
         Request {
             task: work.task.clone(),
             assessment,
-            app: scene.tree.app.id.clone(),
-            app_name: scene.tree.app.name.clone(),
+            app,
+            app_name,
             in_web_page,
             host: host.map(String::from),
             facts,

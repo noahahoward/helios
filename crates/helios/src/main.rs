@@ -104,6 +104,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let arcade = parts::arcade(screen.clone());
     let habits = helios_agent::Habits::open(&paths::support().join("actions.json"));
     let learns = habits.clone();
+    let net = helios_agent::Net::open(&paths::support().join("net.json"));
+    let ties = net.clone();
     // What comes of the steps of a task, for the answer beside it.
     let progress = helios_agent::progress::Progress::default();
     let told = progress.clone();
@@ -118,6 +120,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .with_journal(paths::logs())
             .with_progress(told)
             .with_habits(learns)
+            .with_net(ties)
             .with_arcade(arcade);
         if let Some(ear) = ear {
             answers = answers.with_ears(std::sync::Arc::new(helios_mac::MacHears), ear, &arbiter);
@@ -131,7 +134,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = helios_ui::App::new(system, settings, Some(shelf), Some(search), answers)?;
     app.set_aside(beside);
     app.keep_talks_in(paths::logs());
-    app.keep_actions(habits);
+    app.keep_actions(habits, net);
     app.keep_history(parts::history(), parts::computer(), parts::about(), paths::logs());
     app.connect_outside(known, outside_search);
     app.start(is_quiet);
