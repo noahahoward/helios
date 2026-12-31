@@ -1222,6 +1222,21 @@ mod tests {
         assert_eq!((b.ask(task).pop(), b.did()), (Some(Phase::Done("A list.".into())), vec![]));
     }
 
+    /// Whoever looks for the cause of a strange talk sees every step of it.
+    #[test]
+    fn the_journal_tells_the_whole_way() {
+        let (will, done) = (claims("I'll open it now.", "will"), claims("Mail is open.", "done"));
+        let mut b = Bench::new("journal", &[&will, OPEN, &done]);
+        let folder = Place::new("journal-logs");
+        b.answers.settings.set(&helios_core::settings::KEEP_TALKS, &true).unwrap();
+        b.answers.journal = Journal::new(b.answers.settings.clone()).into_folder(folder.0.clone());
+        b.last("open mail");
+        let text = fs::read_to_string(folder.0.join("talks.txt")).unwrap();
+        let lines = ["open mail", "I'll open it now.", "the answer was given back, claims Some(Will)", "open_app Mail: done", "Done(\"Mail is open.\")"];
+        let places: Vec<_> = lines.iter().map(|line| text.find(line)).collect();
+        assert!(places.iter().all(Option::is_some) && places.is_sorted(), "{places:?}\n{text}");
+    }
+
     #[test]
     fn a_stop_ends_a_further_turn_too() {
         let b = Bench::new("turn-stop", &[&claims("I'll open it.", "will"), OPEN]);
