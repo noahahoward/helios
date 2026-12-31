@@ -10,5 +10,5 @@ mod reply;
 pub use commands::{Command, command, wrong_words};
 pub use control::{News, Order, Scene, State, VoiceControl};
 pub use ear::Ear;
-pub use echo::{Echo, Rest};
+pub use echo::Echo;
 pub use reply::{Reply, SPOKEN_REPLIES, SpokenReplies, readable, sentences, speaks};

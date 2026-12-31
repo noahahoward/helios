@@ -1,6 +1,6 @@
 //! Decides when somebody speaks to Helios, what is done with it, and when Helios speaks itself. It has no way to say yes to
 //! anything: an approval is given on the screen, never by voice, because nobody knows whose voice it was.
-use crate::{Command, Ear, Echo, command, commands::plain, echo::Rest};
+use crate::{Command, Ear, Echo, command, commands::plain};
 use helios_core::{Arbiter, ErrorCode, Hold, Problem, Result, tunables::*};
 use helios_platform::{Clip, Listener, Mic, Sound, Speaker, Words};
 use std::{
@@ -42,15 +42,14 @@ pub enum Scene {
     Approval,
 }
 
-/// What the interface has to do now, before it hands over the next news. Text is what the user said, unchanged, without
-/// what Helios said itself.
+/// What the interface has to do now, before it hands over the next news. Text is what the user said, unchanged.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Order {
     Command(Command),
     NewTask(String),
     Answer(String),
     AddToTask(String),
-    /// Show "Please say that again.": what was heard is mixed with what Helios said itself.
+    /// Show "Please say that again." Somebody spoke while Helios did, so nobody knows whose words they are. Helios is silent now.
     SayAgain,
     /// Show "Please confirm on the screen."
     ConfirmOnScreen,
@@ -298,7 +297,7 @@ impl VoiceControl {
         let tell = self.tell.clone();
         self.listener.begin(self.number, Arc::new(move |number, words| tell(News(Inner::Words(number, words)))))?;
         let began = now.checked_sub(self.ear.voiced()).unwrap_or(now);
-        // Either all of it is compared with what Helios said, or none of its sound is from then.
+        // Either it counts as spoken while Helios did, or none of its sound is from then.
         let is_near = self.echo.is_near(began);
         for (end, clip) in self.before.drain(..) {
             if is_near || !self.echo.is_near(end.checked_sub(clip.lasts()).unwrap_or(end)) {
@@ -320,11 +319,8 @@ impl VoiceControl {
     fn notice_somebody(&mut self, now: Instant) {
         let lasts = self.ear.voiced() >= INTERRUPT && self.microphone == Microphone::Open { echo_is_removed: true };
         let Some(one) = self.utterances.last_mut().filter(|one| !one.is_somebody) else { return };
-        let is_other = match self.echo.without(&one.words, one.began) {
-            Rest::Nothing => false,
-            Rest::Words(words) => plain(&words).len() > 1 || command(&words).is_some(),
-            Rest::Mixed => true,
-        };
+        // One odd word can be misheard.
+        let is_other = stops(&one.words) && !self.echo.is_sentence(&one.words) || plain(&one.words).len() > 1 && !self.echo.is_echo(&one.words, one.began);
         if !self.echo.is_near(one.began) || is_other || one.words.is_empty() && lasts && one.ended.is_none() {
             one.is_somebody = true;
             self.fall_silent(now);
@@ -351,27 +347,35 @@ impl VoiceControl {
     /// The utterance is complete.
     fn settle(&mut self, at: usize, now: Instant) -> Option<Order> {
         let one = self.utterances.remove(at);
-        let text = match self.echo.without(one.words.trim(), one.began) {
-            Rest::Nothing => return None,
-            Rest::Words(text) => Some(text),
-            Rest::Mixed => None,
-        };
+        let text = one.words.trim();
+        if plain(text).is_empty() {
+            return None;
+        }
+        let is_near = self.echo.is_near(one.began);
+        let is_own = if stops(text) { self.echo.is_sentence(text) } else { self.echo.is_echo(text, one.began) };
+        if is_near && is_own && !one.is_somebody {
+            return None;
+        }
         self.fall_silent(now);
         self.last_use = now;
         // Too short to be noticed while Helios spoke, but it was somebody. Nothing may begin before the order is carried out.
         self.arbiter.hold(Hold::Voice);
         self.holds = true;
-        let Some(text) = text else { return Some(Order::SayAgain) };
-        let command = command(&text);
-        // "Go on" sounds like a yes. Somebody who wants to stop always can.
-        if one.saw_approval && !matches!(command, Some(Command::Stop | Command::Pause)) {
-            return Some(Order::ConfirmOnScreen);
+        let command = command(text);
+        if !stops(text) {
+            // "Go on" sounds like a yes. Somebody who wants to stop always can.
+            if one.saw_approval {
+                return Some(Order::ConfirmOnScreen);
+            }
+            if is_near {
+                return Some(Order::SayAgain);
+            }
         }
         Some(match (command, self.scene) {
             (Some(command), _) => Order::Command(command),
-            (None, Scene::Question) => Order::Answer(text),
-            (None, Scene::Working) => Order::AddToTask(text),
-            (None, _) => Order::NewTask(text),
+            (None, Scene::Question) => Order::Answer(text.into()),
+            (None, Scene::Working) => Order::AddToTask(text.into()),
+            (None, _) => Order::NewTask(text.into()),
         })
     }
 
@@ -458,6 +462,11 @@ impl VoiceControl {
         self.speak_on(now);
         None
     }
+}
+
+/// These only make Helios do less.
+fn stops(text: &str) -> bool {
+    matches!(command(text), Some(Command::Stop | Command::Pause))
 }
 
 /// Never leaves the microphone open or Helios waiting.
