@@ -491,9 +491,14 @@ impl Model {
     pub fn tell_aside(&mut self, problem: Problem) {
         if self.activity.phase == Phase::Idle {
             self.show(Phase::Failed(problem));
-        } else {
+        } else if self.activity.phase != Phase::Failed(problem.clone()) {
             self.activity.aside = Some(problem);
         }
+    }
+
+    /// It works again.
+    pub fn forget_aside(&mut self) {
+        self.activity.aside = None;
     }
 
     // Voice

@@ -401,7 +401,8 @@ fn the_bar_and_dialogs_end_voice() {
     b.desk.take_log();
     b.app.bar_window.invoke_talk();
     b.check();
-    assert!(b.voice.is_open() && !b.app.bar_is_open.get() && b.desk.take_log().contains(&"back to Safari".into()));
+    assert!(b.voice.is_open() && !b.app.bar_is_open.get());
+    assert_eq!(b.desk.take_log(), ["back to Safari", "hover"], "and no window of Helios comes in between");
     b.app.ask(|_| assert!(!b.voice.is_open()));
     b.app.ask(|_| {
         b.app.toggle_voice();
@@ -473,7 +474,15 @@ fn a_broken_microphone_hides_nothing() {
     b.end.send(Phase::Done("There it is.".into())).unwrap();
     b.until("the answer", |b| b.status() == "There it is.");
     b.app.toggle_voice();
+    assert_eq!(b.app.status.get_aside(), "", "it works again");
     b.voice.tell(Mic::Failed(Problem::new(ErrorCode::NoMicrophone)));
     b.hear();
     assert_eq!((b.status().as_str(), b.app.status.get_aside().as_str()), ("There it is.", "No microphone found."));
+    let b = Bench::known("voice-broken-twice").allowed();
+    for _ in 0..2 {
+        b.app.toggle_voice();
+        b.voice.tell(Mic::Failed(Problem::new(ErrorCode::NoMicrophone)));
+        b.hear();
+        assert_eq!((b.status().as_str(), b.app.status.get_aside().as_str()), ("No microphone found.", ""), "said once is enough");
+    }
 }

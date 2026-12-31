@@ -10,6 +10,13 @@ use helios_screens::{OrbWindow, VoiceSign};
 use helios_voice::{Command as Said, News, Order, SPOKEN_REPLIES, Scene, SpokenReplies, State, VoiceControl, speaks};
 use std::sync::mpsc;
 
+/// The window of the orb in points. Before it was shown once, nobody can ask it.
+const ORB: (f64, f64) = (420.0, 116.0);
+
+fn orb_place(area: Rect) -> Rect {
+    Rect::new(area.x + area.width - ORB.0, area.y + area.height - ORB.1, ORB.0, ORB.1)
+}
+
 pub struct VoiceParts {
     pub sound: Arc<dyn Sound>,
     pub listener: Box<dyn Listener>,
@@ -89,12 +96,15 @@ impl App {
             self.show_main(Some(2)); // it says what for, and only its button makes the system ask
             return;
         }
+        // The app from before the bar gets the keyboard back only in a moment, and no window of Helios may come in between.
+        let is_elsewhere = self.bar_is_open.get() && self.front.borrow().is_some();
         self.close_bar(false);
         voice.problem.take();
+        self.model.borrow_mut().forget_aside();
         voice.note.take();
         voice.began.set(now);
         voice.stops.set(self.model.borrow().arbiter.stops());
-        if !self.show_orb(voice) {
+        if !self.show_orb(voice, is_elsewhere) {
             return;
         }
         let started = voice.control.borrow_mut().start(now);
@@ -226,7 +236,7 @@ impl App {
         let Some(voice) = &self.voice else { return };
         let may = speaks(self.settings.get(&SPOKEN_REPLIES), what, was_spoken) && !self.model.borrow().arbiter.is_locked();
         // Whoever types or answers a dialog needs the Escape key and quiet.
-        if may && !self.bar_is_open.get() && !self.asks.get() && self.show_orb(voice) {
+        if may && !self.bar_is_open.get() && !self.asks.get() && self.show_orb(voice, false) {
             voice.control.borrow_mut().say(words, Instant::now());
             self.refresh_voice();
         }
@@ -239,7 +249,8 @@ impl App {
     // The orb
 
     /// Before anything can be heard. False if it cannot be shown; then nothing may be heard.
-    fn show_orb(&self, voice: &Voice) -> bool {
+    /// `is_elsewhere` if the keyboard is just going back to another app.
+    fn show_orb(&self, voice: &Voice, is_elsewhere: bool) -> bool {
         if voice.orb.window().is_visible() {
             return true;
         }
@@ -248,7 +259,7 @@ impl App {
         voice.orb.global::<Theme>().set_still(self.desk.reduces_motion());
         // A window that appears takes the keyboard from the other windows of Helios. It has to go back at once.
         let has_card = self.card_shown.get().is_some() && self.desk.has_keyboard(&self.card_window.window().window_handle());
-        let typing_in = self.window_with_keyboard();
+        let typing_in = self.window_with_keyboard().filter(|_| !is_elsewhere);
         if voice.orb.show().is_err() {
             return false;
         }
@@ -261,6 +272,9 @@ impl App {
         });
         self.when_ready(&voice.orb, move |app, orb| {
             app.desk.hover(&orb.window().window_handle());
+            if let Some(voice) = &app.voice {
+                app.place_orb(voice);
+            }
             if has_card {
                 app.raise_card();
             } else if let Some(name) = typing_in {
@@ -272,9 +286,8 @@ impl App {
 
     pub(super) fn place_orb(&self, voice: &Voice) {
         let Some(area) = self.area_with_mouse() else { return };
-        let size = frame(voice.orb.window());
-        let (left, top) = (area.x + area.width - size.width, area.y + area.height - size.height);
-        voice.orb.window().set_position(LogicalPosition::new(left as f32, top as f32));
+        let place = orb_place(area);
+        voice.orb.window().set_position(LogicalPosition::new(place.x as f32, place.y as f32));
     }
 
     fn draw_orb(&self, voice: &Voice) {
@@ -300,7 +313,7 @@ impl App {
         let is_on = voice.state() != State::Off;
         self.model.borrow_mut().set_voice(is_on);
         if is_on {
-            if !self.show_orb(voice) {
+            if !self.show_orb(voice, false) {
                 voice.control.borrow_mut().end(Instant::now());
                 return self.refresh_voice();
             }
@@ -361,5 +374,20 @@ impl App {
             Corner::BottomLeft => &HOT_CORNERS,
             Corner::BottomRight => &VOICE_CORNER,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Also the first time, when the window does not know its size yet. Otherwise the microphone would be open and the orb outside.
+    #[test]
+    fn all_of_the_orb_is_on_the_display() {
+        for area in [Rect::new(0.0, 25.0, 1000.0, 700.0), Rect::new(-1440.0, 100.0, 1440.0, 800.0)] {
+            let place = orb_place(area);
+            assert!(place.x >= area.x && place.y >= area.y);
+            assert_eq!((place.x + place.width, place.y + place.height), (area.x + area.width, area.y + area.height));
+        }
     }
 }
