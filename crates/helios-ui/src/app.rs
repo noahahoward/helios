@@ -1072,6 +1072,7 @@ impl App {
                 on_use => |app, row| app.with_model(row, Shelf::choose);
                 on_remove => |app, row| app.with_model(row, Shelf::remove);
                 on_think => |app, row| app.with_model(row, Shelf::think);
+                on_dismiss_suggestion => |app| { if let Some(shelf) = &app.shelf { shelf.stop_suggesting() } };
                 on_set_name => |app, name| { app.keep(&USER_NAME, name.to_string()); app.refresh_account() };
                 on_set_answers => |app, index| app.set_answers(index);
                 on_set_keeps_talks => |app, on| app.set_keeps_talks(on);
@@ -1514,6 +1515,9 @@ impl App {
             welcome.set_has_model(rows.iter().any(|row| matches!(row.standing, helios_screens::Standing::On | helios_screens::Standing::Coming)));
         }
         let Some(main) = &windows.main else { return };
+        let suggestion = shelf.suggestion();
+        main.set_suggestion(suggestion.map_or(-1, |row| row as i32));
+        main.set_suggestion_name(suggestion.and_then(|row| rows.get(row)).map(|row| row.name.clone()).unwrap_or_default());
         main.set_counts(list([0, 1, 2].map(|group| rows.iter().filter(|row| row.group == group).count() as i32)));
         main.set_models(list(rows));
         main.set_has_model(self.has_model());

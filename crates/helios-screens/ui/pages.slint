@@ -126,7 +126,13 @@ export component ModelsView inherits Rectangle {
     callback off;
     callback remove(int);
     callback think(int);
-    ScrollView {
+    // The row of a stronger model worth a look, or -1. And the one the user asked to see.
+    in property <int> suggestion: -1;
+    in property <string> suggestion-name;
+    callback dismiss-suggestion;
+    property <int> wanted: -1;
+    property <int> asked;
+    scroll := ScrollView {
         VerticalLayout {
             padding: 32px;
             padding-top: 28px;
@@ -134,6 +140,13 @@ export component ModelsView inherits Rectangle {
             Title { text: "Models"; }
             Rectangle { height: 6px; }
             Label { text: "The model is the part of Helios that thinks. " + (Advanced.model.on ? "Right now it is not on this computer." : "It runs on this computer, and one is enough."); color: Theme.quiet; }
+            if root.suggestion >= 0 && !Advanced.model.on: HorizontalLayout {
+                padding-top: 14px;
+                spacing: 8px;
+                Quiet { text: "This computer has room for " + root.suggestion-name + ", which may do better with tasks of several steps."; vertical-alignment: center; horizontal-stretch: 1; }
+                VerticalLayout { alignment: center; Push { text: "Show"; accessible-label: "Show " + root.suggestion-name; clicked => { root.wanted = root.suggestion; root.asked += 1; } } }
+                VerticalLayout { alignment: center; IconPush { name: "Do not suggest a stronger model again"; icon: @image-url("icons/close.svg"); icon-size: 12px; clicked => { root.dismiss-suggestion(); } } }
+            }
             if Advanced.model.on: VerticalLayout {
                 padding-top: 20px;
                 Group {
@@ -161,7 +174,15 @@ export component ModelsView inherits Rectangle {
                     VerticalLayout {
                         for model[i] in root.models: VerticalLayout {
                             if model.group == group: VerticalLayout {
+                                // Counts up each time the user asks to see this one.
+                                property <int> called: root.wanted == i ? root.asked : 0;
+                                changed called => {
+                                    if self.called > 0 {
+                                        scroll.content-y = -max(0px, min(self.absolute-position.y - scroll.absolute-position.y - scroll.content-y - 40px, scroll.content-height - scroll.visible-height));
+                                    }
+                                }
                                 if i > 0 && root.models[i - 1].group == group: Rule { }
+                                if root.wanted == i: Rectangle { height: 3px; background: Theme.sun; }
                                 ModelLine {
                                     model: model;
                                     offers-thinking: true;
@@ -475,6 +496,9 @@ export component MainView inherits Rectangle {
     callback off;
     callback think(int);
     callback remove(int);
+    in property <int> suggestion: -1;
+    in property <string> suggestion-name;
+    callback dismiss-suggestion;
     callback new-task;
     callback settings;
     callback act(int);
@@ -500,7 +524,7 @@ export component MainView inherits Rectangle {
         Rectangle {
             horizontal-stretch: 1;
             if root.page == 0: TasksView { requests: root.requests; shortcut: root.shortcut; has-model: root.has-model; show-models => { root.page = 1; } new-task => { root.new-task(); } }
-            if root.page == 1: ModelsView { models: root.models; counts: root.counts; download(i) => { root.download(i); } pause(i) => { root.pause(i); } use(i) => { root.use(i); } off => { root.off(); } remove(i) => { root.remove(i); } think(i) => { root.think(i); } }
+            if root.page == 1: ModelsView { models: root.models; counts: root.counts; suggestion: root.suggestion; suggestion-name: root.suggestion-name; dismiss-suggestion => { root.dismiss-suggestion(); } download(i) => { root.download(i); } pause(i) => { root.pause(i); } use(i) => { root.use(i); } off => { root.off(); } remove(i) => { root.remove(i); } think(i) => { root.think(i); } }
             if root.page == 3: AccountView { name: root.name; answers: root.answers; keeps-talks: root.keeps-talks; has-talks: root.has-talks; set-keeps-talks(on) => { root.set-keeps-talks(on); } show-talks => { root.show-talks(); } delete-talks => { root.delete-talks(); } instructions: root.instructions; notes: root.notes; problem: root.account-problem; set-notes(text) => { root.set-notes(text); } set-name(text) => { root.set-name(text); } set-answers(i) => { root.set-answers(i); } set-instructions(text) => { root.set-instructions(text); } }
             if root.page == 4: ActionsView { actions: root.actions; saves: root.saves-actions; problem: root.actions-problem; set-saves(on) => { root.set-saves-actions(on); } forget(i) => { root.forget-action(i); } forget-all => { root.forget-actions(); } }
             if root.page == 2: PermissionsView { rows: root.rows; apps: root.apps; has-app-list: root.has-app-list; note: root.note; act(i) => { root.act(i); } help(i) => { root.help(i); } allow(i) => { root.allow(i); } add-app => { root.add-app(); } }

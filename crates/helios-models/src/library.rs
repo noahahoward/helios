@@ -137,7 +137,18 @@ pub(crate) mod tests {
     }
     pub fn entry(name: &str, files: Vec<ModelFile>) -> Entry {
         let text = String::new;
-        Entry { name: name.into(), line: text(), maker: text(), sees: true, hears: false, licence: text(), first: false, architecture: text(), files }
+        Entry {
+            name: name.into(),
+            line: text(),
+            maker: text(),
+            sees: true,
+            hears: false,
+            licence: text(),
+            first: false,
+            stronger: false,
+            architecture: text(),
+            files,
+        }
     }
     pub fn put(path: &Path, content: &[u8]) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();

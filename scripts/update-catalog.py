@@ -38,6 +38,8 @@ MODELS = [
 
 # The first choice for its size, by the tests in docs/findings/models.md.
 FIRST = ["Qwen3.5 4B"]
+# The one Helios points to where a light model is on and there is room for this one.
+STRONGER = ["MiniCPM-o 5.5"]
 
 
 def ask(address):
@@ -67,7 +69,7 @@ def main():
         if architecture not in support["architectures"]:
             sys.exit(f"{name}: the engine does not know {architecture}")
         entries.append({"name": name, "line": line, "maker": maker, "sees": "sees" in can, "hears": "hears" in can, "licence": licence,
-                        "first": name in FIRST, "architecture": architecture, "files": files})
+                        "first": name in FIRST, "stronger": name in STRONGER, "architecture": architecture, "files": files})
     TARGET.write_text(json.dumps(entries, indent=1, ensure_ascii=False) + "\n")
     for entry in entries:
         print(f"{sum(f['bytes'] for f in entry['files']) / 1e9:6.1f} GB  {entry['name']}")

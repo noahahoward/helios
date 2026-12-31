@@ -37,6 +37,8 @@ pub struct Entry {
     pub licence: String,
     /// The first choice for its size.
     pub first: bool,
+    /// The one to move up to on a computer with room for it.
+    pub stronger: bool,
     pub architecture: String,
     pub files: Vec<ModelFile>,
 }
@@ -96,6 +98,7 @@ fn entry(json: &Json) -> Option<Entry> {
         hears: json.get("hears")?.as_bool()?,
         licence: text(json, "licence")?,
         first: json.get("first")?.as_bool()?,
+        stronger: json.get("stronger").and_then(Json::as_bool).unwrap_or(false),
         architecture: text(json, "architecture")?,
         files: files.iter().map(file).collect::<Option<_>>()?,
     })
@@ -154,6 +157,14 @@ mod tests {
         let best = |gb| recommended(&entries, mac(gb)).map(|entry| entry.name.as_str());
         assert!((1..4).contains(&size(8)), "{}", size(8));
         assert_eq!([16, 32, 128].map(best), [Some("Qwen3.5 4B"); 3]);
+    }
+
+    #[test]
+    fn one_larger_model_is_the_one_to_move_up_to() {
+        let entries = all();
+        let stronger: Vec<_> = entries.iter().filter(|entry| entry.stronger).collect();
+        assert_eq!(stronger.len(), 1);
+        assert!(stronger[0].sees && !stronger[0].is_light() && !stronger[0].first);
     }
 
     #[test]
