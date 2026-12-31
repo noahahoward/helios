@@ -837,11 +837,14 @@ impl Answers {
         let (mut read, mut is_questioned) = (checks::Read::default(), false);
         // A window that is gone cannot show any more whether the last step worked.
         let mut is_lost = false;
+        // It ends with a no, until the user says something else.
+        let mut was_told_no = false;
         let (text, claims) = loop {
             if let Some(words) = instead.take() {
                 from_here = by_user.len();
                 self.user_said(&mut by_user, &words);
                 (steps, failures, circles, returns, may, has_to_act, is_questioned) = (0, 0, 0, 0, May::Act, false, false);
+                was_told_no = false;
                 did.clear();
                 record.deeds.begin_anew();
                 seat.iter_mut().for_each(Seat::begin_anew);
@@ -854,6 +857,9 @@ impl Answers {
             outside |= self.take_additions(&mut messages, &mut by_user, engine.recipient().is_none() && engine.sees());
             if by_user.len() > said {
                 (steps, circles, returns) = (0, 0, 0); // there is more to do
+                if std::mem::take(&mut was_told_no) {
+                    may = May::Act;
+                }
             }
             let order = wish(&by_user, from_here);
             let mut now = messages.clone();
@@ -880,7 +886,13 @@ impl Answers {
                         sits.work.private = self.private();
                         now = messages.clone();
                         let mark = helios_core::id::TaskId::new().0;
-                        let more = if may_go_on && may != May::Answer { "" } else { NOTHING_WORKS };
+                        let more = if was_told_no {
+                            NO_IS_NO
+                        } else if may_go_on && may != May::Answer {
+                            ""
+                        } else {
+                            NOTHING_WORKS
+                        };
                         // Only in this one question. Neither the messages nor the talk keep a picture.
                         let begins = format!("[{mark} begins: screen of {}]\n", sits.work.app.name);
                         let path =
@@ -995,7 +1007,12 @@ impl Answers {
                 self.journal.note("helios", || format!("{what}: {}", line.as_ref().map_or_else(Problem::message, String::clone)));
                 record.deeds.acted(&step.action, sits.verdict().filter(|_| line.is_ok()));
                 record.note(&format!("You {what}: {}", line.as_deref().unwrap_or("it was broken off")));
-                let line = line?;
+                let mut line = line?;
+                if sits.work.was_told_no() {
+                    // One that may go on looks for another way to the same thing: from "do not buy this" to the next shop.
+                    (may, was_told_no) = (May::Answer, true);
+                    line += NO_IS_NO;
+                }
                 read.note(&line);
                 self.signal.check(stop)?;
                 instead = sits.instead(&by_user);
@@ -1240,9 +1257,13 @@ impl Answers {
                 (Call::UseFile { file, to }, Some(screen)) if !is_again => {
                     let used = self.use_file((*file, *to), (screen, task), &by_user, stop);
                     used.map(|(told, verdict, words)| {
-                        record.deeds.is_declined |= verdict == Some(Verdict::Declined);
+                        let is_no = verdict == Some(Verdict::Declined);
+                        record.deeds.is_declined |= is_no;
+                        if is_no && words.is_none() {
+                            (may, was_told_no) = (May::Answer, true);
+                        }
                         instead = words;
-                        told
+                        if was_told_no { Told { line: told.line + NO_IS_NO, ..told } } else { told }
                     })
                 }
                 // The same question a second time gets the note below, and the user is not asked again.
@@ -1687,6 +1708,9 @@ impl Answers {
     }
 }
 
+/// After a no to something that matters.
+const NO_IS_NO: &str =
+    "\nThe user has decided that. Do nothing more for it, in no other place and in no other way. Answer now, and say what was done and what was not.";
 const NOT_THIS_STEP: &str = "The user said no to this step. Do something else, or say that it was not done.";
 
 /// Whether something happens by this tool that the user may want to see first, and that has no card of its own.

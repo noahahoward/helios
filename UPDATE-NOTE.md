@@ -1,3 +1,3 @@
 <!-- Two plain sentences saying what THIS update is. They open the release notes on GitHub.
      Rewrite them on every push. Say what changed for the person using the app, not how it was done. -->
-Helios can learn your voice from eight sentences and then no longer listens to other people in the room, though anybody can still say "stop". You set it up under Settings, Voice, and it keeps no recording of you.
+When you say no on a card, Helios now stops trying and no longer looks for another way to the same thing. Everything else is as it was in 0.24.0.

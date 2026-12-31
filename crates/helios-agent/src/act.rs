@@ -129,6 +129,11 @@ impl Work {
             has_doubts: false,
         }
     }
+    /// The user has said no to something that matters, and nothing since then.
+    pub(crate) fn was_told_no(&self) -> bool {
+        self.refused.iter().any(|(_, _, said)| *said == self.by_user.len())
+    }
+
     /// What the user has written on a card. It belongs to what they have said.
     pub(crate) fn heard(&mut self, words: &str) {
         if !self.by_user.is_empty() && !self.by_user.ends_with('\n') {
