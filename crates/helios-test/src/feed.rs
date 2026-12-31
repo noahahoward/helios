@@ -15,6 +15,8 @@ struct State {
     hides: Option<Hides>,
     /// Parts of the screen with their brightness. Everything else is grey.
     painted: Vec<(Rect, u8)>,
+    /// Words that stand in the picture, how sure that is, and where on the screen.
+    written: Vec<(String, f32, Rect)>,
     refuses: Option<ErrorCode>,
     lost: Option<ErrorCode>,
     then: Option<Then>,
@@ -43,6 +45,9 @@ impl FakeFeed {
     }
     pub fn paint(&self, part: Rect, brightness: u8) {
         self.state().painted.push((part, brightness));
+    }
+    pub fn write(&self, words: &str, at: Rect) {
+        self.state().written.push((words.into(), 0.9, at));
     }
     /// Runs this just before somebody looks for the `number`th time.
     pub fn before_look(&self, number: usize, run: impl FnOnce() + Send + 'static) {
@@ -135,6 +140,9 @@ impl Feed for FakeFeed {
         Ok(Picture { rgba, width: width as u32, height: height as u32, captured })
     }
 
+    fn read_text(&self, picture: &Picture) -> Result<Vec<(String, f32, Rect)>> {
+        Ok(self.state().written.iter().filter(|(_, _, at)| at.overlap(&picture.captured).is_some()).cloned().collect())
+    }
     fn jpeg(&self, _: &Picture) -> Result<Vec<u8>> {
         Ok(b"\xff\xd8\xfffake".to_vec())
     }

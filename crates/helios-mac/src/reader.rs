@@ -8,7 +8,7 @@ use helios_platform::{
     vaults,
 };
 use objc2_app_kit::NSWorkspace;
-use objc2_core_foundation::{CFArray, CFBoolean, CFNumber, CFRetained, CFString, CFType, CFURL, CGPoint, CGSize};
+use objc2_core_foundation::{CFArray, CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType, CFURL, CGPoint, CGSize};
 use std::{
     any::Any,
     collections::{BTreeMap, VecDeque},
@@ -173,6 +173,42 @@ impl Ax {
         }
     }
 
+    /// The pages within this page, however deep. None if the app has no such search or did not answer, or if there may be more.
+    ///
+    /// The search is a plain name that browsers listen for, like the ones that wake them: a public function carries it, and an app
+    /// that does not know it says so. Measured in Chrome 159: it finds frames of other sites too, in 6 ms on a page for which a walk
+    /// through everything takes longer than 700.
+    fn frames(&self) -> Option<Vec<Ax>> {
+        let most = CFNumber::new_i32(MOST_FRAMES);
+        let words = ["AXSearchKey", "AXDirection", "AXResultsLimit"].map(name);
+        let values: [CFRetained<CFType>; 3] = [name("AXFrameSearchKey").into(), name("AXDirectionNext").into(), most.into()];
+        let with = CFDictionary::<CFString, CFType>::from_slices(&words.each_ref().map(|word| &**word), &values.each_ref().map(|value| &**value));
+        let mut found = std::ptr::null();
+        // SAFETY: valid objects that live longer than the call, and what comes back belongs to us.
+        let (status, found) = unsafe {
+            let status = AXUIElementCopyParameterizedAttributeValue(
+                raw(&self.0),
+                (&raw const *name("AXUIElementsForSearchPredicate")).cast(),
+                (&raw const *with).cast(),
+                &raw mut found,
+            );
+            (status, own(found))
+        };
+        if status != kAXErrorSuccess {
+            return None;
+        }
+        let found = found?;
+        found.downcast_ref::<CFArray>()?;
+        let found = list(found);
+        let count = found.len();
+        let frames: Vec<_> = found.into_iter().filter_map(|frame| ax(&Some(frame))).collect();
+        if frames.len() != count || count >= MOST_FRAMES as usize {
+            return None;
+        }
+        // A frame that is asked names itself as well.
+        Some(frames.into_iter().filter(|frame| frame != self).collect())
+    }
+
     fn count(&self, attribute: &str) -> Option<u32> {
         let mut count = 0;
         // SAFETY: valid objects, and `count` receives one number.
@@ -270,9 +306,13 @@ struct Part<T> {
     /// What stands in it, if it is a text field.
     value: String,
     parts: Vec<T>,
+    /// Of a page: all pages within it, if the browser could be asked for them. Then nothing else in it has to be looked through.
+    frames: Option<Vec<T>>,
     /// False if something of this could not be asked.
     is_whole: bool,
 }
+/// More frames than a page has, also one full of adverts.
+const MOST_FRAMES: i32 = 200;
 /// More things than a browser has around its pages, also with very many tabs.
 const MOST_LOOKED: usize = 3000;
 /// More windows than are looked at. An app with as many may have others.
@@ -315,7 +355,7 @@ fn around_pages<T>(window: T, look: impl Fn(&T) -> Option<Part<T>>) -> (Holds, V
             "AXWebArea" if vaults::is_vault(&part.address) => return (Holds::Yes, vec![]),
             "AXWebArea" => {
                 has_address |= !part.address.is_empty();
-                inside.extend(part.parts);
+                inside.extend(part.frames.unwrap_or(part.parts));
             }
             role => {
                 is_written |= matches!(role, "AXTextField" | "AXComboBox") && vaults::is_vault(&part.value);
@@ -336,8 +376,8 @@ fn around_pages<T>(window: T, look: impl Fn(&T) -> Option<Part<T>>) -> (Holds, V
 /// nearest to the first and the last of what stands beside it, is looked at first: what is laid over a page mostly stands after
 /// all that is in it.
 ///
-/// Unknown if something could not be asked or the time has passed, TooLong if there is more than `most`: neither is a no. macOS
-/// has no public way to ask a page for its frames alone, so they are walked to.
+/// Unknown if something could not be asked or the time has passed, TooLong if there is more than `most`: neither is a no. All this
+/// is only for browsers that cannot be asked for the frames alone, see `Ax::frames`.
 fn holds_framed<T>(inside: Vec<T>, most: usize, longest: Duration, look: impl Fn(&T) -> Option<Part<T>>) -> Holds {
     // By how far it is from the top and the ends, then by when it was met.
     let mut waiting = BTreeMap::new();
@@ -364,7 +404,7 @@ fn holds_framed<T>(inside: Vec<T>, most: usize, longest: Duration, look: impl Fn
         if part.role == "AXWebArea" && vaults::is_vault(&part.address) {
             return Holds::Yes;
         }
-        wait(&mut waiting, far + 1, part.parts);
+        wait(&mut waiting, far + 1, part.frames.unwrap_or(part.parts));
     }
     match () {
         () if is_unknown => Holds::Unknown,
@@ -446,6 +486,7 @@ fn part(node: &Ax) -> Option<Part<Ax>> {
     };
     let mut address = String::new();
     let mut value = String::new();
+    let frames = if role == "AXWebArea" { node.frames() } else { None };
     if role == "AXWebArea" {
         address = answer("AXURL").and_then(|url| Some(url.downcast_ref::<CFURL>()?.string().to_string())).unwrap_or_default();
     }
@@ -455,7 +496,7 @@ fn part(node: &Ax) -> Option<Part<Ax>> {
         value = text(&answer("AXValue")).unwrap_or_default();
     }
     let parts = children.map(list).unwrap_or_default().into_iter().filter_map(|child| ax(&Some(child))).collect();
-    Some(Part { role, address, value, parts, is_whole })
+    Some(Part { role, address, value, parts, frames, is_whole })
 }
 
 /// What was found in the pages of an app, so that not every frame of a picture looks through them again.
@@ -1242,8 +1283,17 @@ mod tests {
         looks: std::cell::Cell<usize>,
         /// Cannot be asked the first time.
         flaky: std::cell::Cell<Option<usize>>,
+        /// A browser that can be asked for its frames.
+        has_search: bool,
     }
     impl Pretend {
+        fn frames(&self, parts: &[usize]) -> Vec<usize> {
+            let below = |part: &usize| {
+                let (role, _, parts) = &self.things[*part];
+                (*role == "AXWebArea").then_some(*part).into_iter().chain(self.frames(parts)).collect::<Vec<_>>()
+            };
+            parts.iter().flat_map(below).collect()
+        }
         fn add(&mut self, role: &'static str, text: &'static str, parts: Vec<usize>) -> usize {
             self.things.push((role, text, parts));
             self.things.len() - 1
@@ -1270,6 +1320,7 @@ mod tests {
                 address: own("AXWebArea"),
                 value: own("AXTextField"),
                 parts: parts.clone(),
+                frames: (self.has_search && *role == "AXWebArea").then(|| self.frames(parts)),
                 is_whole: true,
             })
         }
@@ -1380,6 +1431,20 @@ mod tests {
         let search = |most| holds_framed(long.clone(), most, Duration::from_secs(60), |node| mac.look(node));
         assert_eq!(search(MOST_IN_PAGES), Holds::TooLong, "a count that is used up is not a no");
         assert_eq!(search(MOST_IN_PAGES_ANEW), Holds::No, "the longer look gets through it");
+    }
+
+    #[test]
+    fn a_browser_that_can_be_asked_for_its_frames_need_not_be_walked_through() {
+        let mut mac = Pretend { has_search: true, ..Pretend::default() };
+        let long = mac.rows(MOST_IN_PAGES_ANEW);
+        let window = mac.window("https://example.com/", "example.com", 1, long.clone());
+        assert_eq!(mac.vault(window, &[window]), Vault::No, "a long page keeps its picture");
+        assert!(mac.looks.get() < 30, "{}", mac.looks.get());
+        let menu = mac.add("AXWebArea", "chrome-extension://nngceckbapebfimnlniiiahkandclblb/overlay/menu.html", vec![]);
+        let inner = mac.add("AXGroup", "", vec![menu]);
+        let advert = mac.add("AXWebArea", "https://adverts.example/", vec![inner]);
+        let window = mac.window("https://example.com/", "example.com", 1, long.into_iter().chain([advert]).collect());
+        assert_eq!(mac.vault(window, &[window]), Vault::NoPicture, "also one in another frame");
     }
 
     #[test]

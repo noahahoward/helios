@@ -4,7 +4,13 @@
 //! the next turn. Without the permission nothing is captured. No frame leaves the memory of Helios and of the engine here.
 use crate::scene::Scene;
 use helios_core::{Arbiter, ErrorCode, Hold, NormalizedPoint, Point, Problem, Rect, StopSignal, stop::Subscription};
-use helios_platform::{Allowed, Feed, Permission, Permissions, Picture, Role, displays::point_in, feed::Hides, feed::same_around, picture::Fingerprint};
+use helios_platform::{
+    Allowed, Feed, Permission, Permissions, Picture, Role,
+    displays::point_in,
+    feed::Hides,
+    feed::{cut_out, same_around},
+    picture::Fingerprint,
+};
 use std::{
     sync::{
         Arc,
@@ -19,6 +25,12 @@ const TOO_OLD: Duration = Duration::from_secs(30);
 const TRY_AGAIN: Duration = Duration::from_secs(5);
 /// Two frames of a window closer than this, in points, are the same.
 const SAME_PLACE: f64 = 2.0;
+
+/// So much around a place is read, in points: to both sides, up and down.
+const READS: (f64, f64) = (260.0, 130.0);
+/// A button is larger than the word on it.
+const BESIDE: f64 = 14.0;
+const SURE: f32 = 0.5;
 
 const SHOWN: &str = "The picture shows this window as it is now.\n";
 const SHOWN_SCREEN: &str = "The picture shows the whole screen as it is now.\n";
@@ -100,6 +112,19 @@ impl View {
     /// Whether the same still lies around this place, `since` then or later. If nobody can say, it does not.
     pub fn still_shows(&self, at: Point, since: Instant) -> bool {
         self.feed.newest(since).is_ok_and(|now| same_around(&self.picture, &now, at))
+    }
+    /// The words drawn at this place, and the others around it. Nothing if none are read there for sure.
+    pub(crate) fn words_at(&self, at: Point) -> (Option<String>, Vec<String>) {
+        let Some(part) = cut_out(&self.picture, at, READS) else { return (None, vec![]) };
+        let mut lines = self.feed.read_text(&part).unwrap_or_default();
+        let is_there = |(_, sure, frame): &(String, f32, Rect)| {
+            let wide = Rect::new(frame.x - BESIDE, frame.y - BESIDE, frame.width + 2.0 * BESIDE, frame.height + 2.0 * BESIDE);
+            *sure >= SURE && wide.contains(at)
+        };
+        let here: Vec<_> = lines.extract_if(.., |line| is_there(line)).map(|(text, ..)| text).collect();
+        let beside = lines.into_iter().map(|(text, ..)| text).collect();
+        // Two of them, and nobody knows which one is meant.
+        if let [one] = &here[..] { (Some(one.clone()), beside) } else { (None, here.into_iter().chain(beside).collect()) }
     }
     /// Whether anything in the window looks different now. If nobody can say, it does not.
     pub fn has_changed(&self, at: Point) -> bool {

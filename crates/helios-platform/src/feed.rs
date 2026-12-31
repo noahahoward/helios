@@ -37,6 +37,10 @@ pub trait Feed: Send + Sync {
     fn newest(&self, since: Instant) -> Result<Picture>;
     /// The way models take it.
     fn jpeg(&self, picture: &Picture) -> Result<Vec<u8>>;
+    /// The lines of text in it: what stands there, how sure that is, and where on the screen.
+    fn read_text(&self, _picture: &Picture) -> Result<Vec<(String, f32, Rect)>> {
+        Ok(vec![])
+    }
     /// Ends it and forgets the last frame. Does not wait, from any thread.
     fn stop(&self);
 }
@@ -189,6 +193,21 @@ pub fn same_around(one: &Picture, other: &Picture, at: Point) -> bool {
     }
     let (Some(one), Some(other)) = (around(one, at), around(other, at)) else { return false };
     one.iter().zip(&other).filter(|(one, other)| one.abs_diff(**other) >= OTHER_BRIGHTNESS).count() < OTHER_CELLS
+}
+
+/// The part of a picture around this place, as far as it goes. None if the place is not in it.
+pub fn cut_out(picture: &Picture, at: Point, (wide, high): (f64, f64)) -> Option<Picture> {
+    let (width, height, seen) = (picture.width as usize, picture.height as usize, picture.captured);
+    if width == 0 || height == 0 || picture.rgba.len() != width * height * 4 || !seen.contains(at) {
+        return None;
+    }
+    let (across, down) = (seen.width / width as f64, seen.height / height as f64);
+    let pixel = |place: f64, start: f64, size: f64, most: usize| (((place - start) / size).max(0.0) as usize).min(most);
+    let (left, right) = (pixel(at.x - wide, seen.x, across, width), pixel(at.x + wide, seen.x, across, width));
+    let (top, bottom) = (pixel(at.y - high, seen.y, down, height), pixel(at.y + high, seen.y, down, height));
+    let rgba = (top..bottom).flat_map(|row| &picture.rgba[(row * width + left) * 4..(row * width + right) * 4]).copied().collect();
+    let captured = Rect::new(seen.x + left as f64 * across, seen.y + top as f64 * down, (right - left) as f64 * across, (bottom - top) as f64 * down);
+    (right > left && bottom > top).then(|| Picture { rgba, width: (right - left) as u32, height: (bottom - top) as u32, captured })
 }
 
 /// How bright the cells around it are. At the edge the same pixels count more than once.

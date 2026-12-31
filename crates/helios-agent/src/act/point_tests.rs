@@ -360,3 +360,26 @@ fn a_window_that_was_known_has_to_stay_known() {
 
 #[path = "elsewhere_tests.rs"]
 mod elsewhere;
+
+/// A game that draws everything itself: the page has only one thing without a name.
+#[test]
+fn presses_what_a_game_has_drawn_and_asks_about_everything_else() {
+    let board = |in_page: bool| {
+        let element = there(Role::Other, "", 0);
+        let frame = Rect::new(WINDOW.x + 100.0, WINDOW.y + 100.0, 600.0, 400.0);
+        Element { frame, visible: Some(frame), in_page, ..element }
+    };
+    let middle = |down: f64| Rect::new(WINDOW.x + 370.0, WINDOW.y + 290.0 + down, 60.0, 20.0);
+    for (is_page, words, beside, is_free) in
+        [(true, "EASY", "HARD", true), (true, "EASY", "Buy coins", false), (true, "Send", "", false), (false, "EASY", "HARD", false)]
+    {
+        let mut s = Sees::new(vec![board(is_page)]);
+        s.feed.write(words, middle(0.0));
+        s.feed.write(beside, middle(60.0));
+        let asked = Arc::new(std::sync::Mutex::new(0));
+        let count = asked.clone();
+        s.answers(Answer::No, move |_| *count.lock().unwrap() += 1);
+        s.click(MIDDLE);
+        assert_eq!((s.has_clicked(), *asked.lock().unwrap()), (is_free, usize::from(!is_free)), "{words} {beside} {is_page}");
+    }
+}

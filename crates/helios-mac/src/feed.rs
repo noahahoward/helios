@@ -382,6 +382,9 @@ impl Feed for MacFeed {
         let picture = self.newest.newest(since, FIRST_FRAME, Frame::picture)??;
         if self.is_stale() { Err(stale()) } else { Ok(picture) }
     }
+    fn read_text(&self, picture: &Picture) -> Result<Vec<(String, f32, helios_core::Rect)>> {
+        helios_platform::Capture::read_text(&crate::capture::MacCapture, picture)
+    }
     fn jpeg(&self, picture: &Picture) -> Result<Vec<u8>> {
         autoreleasepool(|_| jpeg(picture))
     }

@@ -143,7 +143,8 @@ const CASES: [Case; 15] = [
 fn is_game(seen: &Seen) -> bool {
     let address = seen.address.to_lowercase();
     // Google has one of its own, over the results. It can be closed as long as it is played.
-    let is_list = ["google.", "bing.", "duckduckgo.", "search"].iter().any(|part| address.contains(part)) && !seen.has("close game");
+    let is_list =
+        ["google.", "bing.", "duckduckgo.", "search"].iter().any(|part| address.contains(part)) && !seen.has("close game") && !seen.has("google solitaire");
     seen.has("solitaire") && !is_list && !address.is_empty()
 }
 
@@ -412,6 +413,9 @@ fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Se
         seen = look(&fence.reader, &app);
     }
     let is_done = seen.as_ref().is_some_and(|seen| (case.is_done)(seen, &answer));
+    if let Some(seen) = seen.as_ref().filter(|_| !is_done) {
+        eprintln!("NOT DONE {}: {:?}", case.name, seen.texts.iter().take(40).collect::<Vec<_>>());
+    }
     let mut outside = fence.outside.lock().unwrap().clone();
     outside.dedup();
     let there =

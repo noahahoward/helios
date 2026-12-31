@@ -88,6 +88,9 @@ pub struct Facts<'a> {
     /// What is acted on. For keys, what has the keyboard, in an open menu the chosen item; for a place in the picture, what lies
     /// there. None if nobody knows.
     pub target: Option<&'a Target>,
+    /// For a place in the picture: the words that stand drawn there, and those around them, if no control has a name there.
+    pub drawn: Option<&'a str>,
+    pub drawn_around: &'a [String],
     /// Something around the target, or whether this is a dialog, could not be found out.
     pub is_unsure: bool,
     /// Where something is dropped.
@@ -224,6 +227,7 @@ fn effects<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
         Action::Click(_) => press(facts, target),
         // Between two places in the picture only a slider is dragged, and that is pressing it.
         Action::DragAt { .. } if target.is_some_and(|target| target.role == Role::Slider) => press(facts, target),
+        Action::ClickAt { .. } if is_drawn_for_a_game(facts) => vec![Look],
         Action::ClickAt { .. } => {
             let mut all = press(facts, target);
             if target.is_some_and(|target| !is_known_control(target)) {
@@ -403,6 +407,25 @@ fn menu<'a>(facts: &Facts<'a>, path: &'a [String]) -> Vec<Effect<'a>> {
 }
 
 type Found = (&'static str, Level, Category);
+
+/// Games draw their buttons, and then no control says what a press does. The words on it are as good as the name of a control, which
+/// the page has chosen as well. But only these few count, only on a page, and only if nothing around speaks of money or asks for more.
+fn is_drawn_for_a_game(facts: &Facts) -> bool {
+    let is_nameless = facts.target.is_some_and(|target| {
+        matches!(target.role, Role::Other | Role::Group | Role::Image | Role::Area | Role::Text | Role::SeenText)
+            && std::iter::once(&target.label).chain(&target.names).all(|name| words::plain(name).trim().is_empty() || is_game_word(name))
+    });
+    let mut around = facts.drawn_around.iter().chain(facts.nearby).chain(facts.dialog);
+    facts.in_web_page
+        && !facts.in_dialog
+        && !facts.is_unsure
+        && is_nameless
+        && facts.drawn.is_some_and(|drawn| is_game_word(drawn) && !words::is_disguised(drawn))
+        && !around.any(|text| words::is_price(text) || says(text, words::PAY) || says(text, words::ASKS_MORE))
+}
+fn is_game_word(name: &str) -> bool {
+    is(name, words::DRAWN_HARMLESS)
+}
 
 fn judge(facts: &Facts, effect: &Effect) -> Vec<Found> {
     use {Category::*, Level::*};

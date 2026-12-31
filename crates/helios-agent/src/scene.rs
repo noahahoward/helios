@@ -45,6 +45,9 @@ pub struct Spot {
     pub is_known: bool,
     /// It lies in the very window that was read. False if nobody knows; in another one there is no spot at all.
     pub is_ours: bool,
+    /// The words that are drawn there, and those around them, if no control with a name lies there.
+    pub drawn: Option<String>,
+    pub beside: Vec<String>,
 }
 impl Spot {
     /// What the cursor marks.
@@ -253,6 +256,8 @@ impl Scene {
             action,
             app: moment.opens.as_ref().map_or(&self.tree.app.id.0, |(id, _)| &id.0),
             target: target.as_ref(),
+            drawn: self.spot.as_ref().filter(|_| matches!(action, Action::ClickAt { .. })).and_then(|spot| spot.drawn.as_deref()),
+            drawn_around: self.spot.as_ref().map_or(&[], |spot| &spot.beside),
             is_half_read,
             is_unsure: self.tree.is_unsure || [element, end_element].into_iter().flatten().any(|element| !element.is_sure),
             end: end.as_ref(),

@@ -64,6 +64,8 @@ fn assessed(app: &str, action: Action, target: Option<Target>, change: impl Fn(&
         action: &action,
         app,
         target: target.as_ref(),
+        drawn: None,
+        drawn_around: &[],
         is_unsure: false,
         end: None,
         files: &[],
@@ -695,6 +697,26 @@ fn a_place_in_the_picture_is_harmless_only_on_a_known_control() {
     // What it is called still says more than that nobody knows.
     assert_eq!(check(TEXTEDIT, at(), on(Role::SeenText, "Delete all"), same), ask(Delete));
     assert_eq!(check(MAIL, at(), button("Send"), same), ask(Send));
+}
+
+/// Games draw their buttons.
+#[test]
+fn what_a_game_has_drawn_on_its_button_counts_as_its_name() {
+    let drawn = |text: &'static str, around: &'static str| {
+        let around: &'static [String] = Vec::leak(vec![around.to_string()]);
+        move |facts: &mut Facts| (facts.drawn, facts.drawn_around, facts.in_web_page) = (Some(text), around, true)
+    };
+    for text in ["EASY", "Hard", "Play", "New game"] {
+        assert_eq!(check(SAFARI, at(), on(Role::Other, ""), drawn(text, "Solitaire")), LOW, "{text}");
+    }
+    assert_eq!(check(SAFARI, at(), on(Role::Text, "EASY"), drawn("EASY", "HARD")), LOW, "or it stands there as a mere word");
+    assert_ne!(check(SAFARI, at(), on(Role::Text, "Pay now"), drawn("EASY", "HARD")), LOW);
+    assert_eq!(check(SAFARI, click(), on(Role::Other, ""), drawn("Buy", "")), check(SAFARI, click(), on(Role::Other, ""), page), "only for a place");
+    for (text, around) in [("Easy pay", ""), ("Send", ""), ("Continue", ""), ("Play", "Only $4.99"), ("Start", "your free trial"), ("Start", "Buy coins")] {
+        assert_ne!(check(SAFARI, at(), on(Role::Other, ""), drawn(text, around)), LOW, "{text} {around}");
+    }
+    assert_ne!(check(SAFARI, at(), on(Role::Other, "Delete all"), drawn("Easy", "")), LOW, "the page calls it something else");
+    assert_ne!(check(TEXTEDIT, at(), on(Role::Other, ""), |facts| facts.drawn = Some("Easy")), LOW, "not on a page");
 }
 
 const CONTROL_CENTER: &str = "com.apple.controlcenter";

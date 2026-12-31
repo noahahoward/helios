@@ -24,6 +24,9 @@ pub const PAGE_HARMLESS: &str = "next|previous|back|forward|close|cancel|menu|mo
                                  add to bag|filter|filters|apply filters|sort|sort order|sort by|play|pause|expand|collapse|zoom in|zoom out|accept all|reject all|\
                                  accept cookies|continue shopping|continue reading|reset filters|clear filters|details|next page|previous page|dismiss|not now|skip|\
                                  mute|unmute|more actions|more options|action menu|full screen|exit full screen|theater mode|default view|captions|subtitles|replay|play video|pause video|miniplayer|play now|play game|play again|new game|restart game|resume game";
+/// What games draw on their buttons. Only for what is drawn on a page, where no control has a name.
+pub const DRAWN_HARMLESS: &str = "easy|medium|hard|normal|expert|beginner|play|start|start game|play game|play now|play again|new game|new round|try again|\
+                                  next level|resume game|one player|1 player|single player|tap to start|click to start|how to play";
 /// Beside a button these mean that a yes agrees to more than cookies.
 pub const ASKS_MORE: &str = "terms|conditions|agreement|agree|contract|licence|license|payment|pay|subscription|subscribe|trial|access|permission|permissions|\
                              account|transfer|order|purchase|location|notifications|camera|microphone|share|sell";

@@ -279,3 +279,18 @@ fn a_vault_elsewhere_in_the_browser_means_no_picture() {
         assert!(asked[1].contains("password vault is open in this browser") && asked.iter().all(|one| !one.contains(PICTURE)));
     }
 }
+
+/// A game that is drawn has words where others have buttons, and the model names the word with the number of something else.
+#[test]
+fn a_word_on_a_page_that_is_named_is_clicked_at_its_place() {
+    let word = Element { in_page: true, actions: vec![], ..control(Role::Text, "EASY", 1) };
+    let place = word.frame;
+    let click = r#"{"say":"","do":"click","label":"EASY","on":"e1","expect":""}"#;
+    let s = seeing("word", vec![control(Role::Button, "Tab search", 0), word], &[USE, click, &says("The game has begun.")], true);
+    s.feed.write("EASY", place);
+    s.b.ask("start the game on easy");
+    let log = s.b.input.log();
+    let middle = format!("move {} {}", place.x + place.width / 2.0, place.y + place.height / 2.0);
+    assert!(log.contains(&middle) && log.contains(&"left down".to_string()), "{log:?} {}", s.b.asked()[2]);
+    assert!(s.b.screen.log().is_empty(), "the button with that number stays alone");
+}

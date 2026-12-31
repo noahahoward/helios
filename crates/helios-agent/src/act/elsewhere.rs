@@ -292,7 +292,7 @@ impl Hand {
             has_vault: false,
             is_unsure: false,
         };
-        let spot = there.view.as_ref().map(|_| Spot { at: there.at, hit: there.hit.clone(), is_known: false, is_ours: true });
+        let spot = there.view.as_ref().map(|_| Spot { at: there.at, hit: there.hit.clone(), is_known: false, is_ours: true, drawn: None, beside: vec![] });
         Scene { view: there.view.clone(), spot, ..Scene::new(tree) }
     }
 

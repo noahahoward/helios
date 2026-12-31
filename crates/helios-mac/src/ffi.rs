@@ -239,6 +239,7 @@ unsafe extern "C" {
     pub fn AXUIElementGetPid(element: Ref, pid: *mut i32) -> i32;
     pub fn AXUIElementSetMessagingTimeout(element: Ref, seconds: f32) -> i32;
     pub fn AXUIElementCopyMultipleAttributeValues(element: Ref, names: Ref, options: u32, values: *mut Ref) -> i32;
+    pub fn AXUIElementCopyParameterizedAttributeValue(element: *const c_void, attribute: *const c_void, with: *const c_void, value: *mut *const c_void) -> i32;
     pub fn AXUIElementCopyAttributeValues(element: Ref, name: Ref, first: isize, most: isize, values: *mut Ref) -> i32;
     pub fn AXUIElementGetAttributeValueCount(element: Ref, name: Ref, count: *mut isize) -> i32;
     pub fn AXUIElementCopyActionNames(element: Ref, names: *mut Ref) -> i32;

@@ -286,6 +286,13 @@ fn aim(scene: &Scene, action: &Action, meant: Option<&str>) -> Aim {
     {
         return Aim::At(with(on));
     }
+    // "EASY" may be a mere word on the page, as in a game that is drawn. Then it is that place in the picture.
+    if fits.is_empty()
+        && matches!(action, Action::Click(_))
+        && let Some(place) = word_in_picture(scene, meant.trim())
+    {
+        return Aim::At(place);
+    }
     let label = clean(&element.label);
     let is_called = if label.trim().is_empty() { "has no name".to_string() } else { format!("is called \"{}\"", label.chars().take(60).collect::<String>()) };
     let name = |(id, other): &(&String, &Element)| format!("{id} \"{}\"", clean(&other.label).chars().take(60).collect::<String>());
@@ -296,6 +303,18 @@ fn aim(scene: &Scene, action: &Action, meant: Option<&str>) -> Aim {
     };
     let point = if scene.view.is_some() { " If you see it in the picture only, use click_at." } else { "" };
     Aim::Wrong(format!("not done: {on} {is_called}. {more}{point} Look at the list again, and write what stands on the control you choose."))
+}
+
+/// The place of the only text on a page that says just this.
+fn word_in_picture(scene: &Scene, word: &str) -> Option<Action> {
+    let seen = scene.view.as_ref()?.picture.captured;
+    let is_word = |element: &&Element| element.in_page && matches!(element.role, Role::Text | Role::Heading) && element.label.trim().eq_ignore_ascii_case(word);
+    let mut all = scene.tree.elements.iter().filter(is_word);
+    let (one, None) = (all.next()?, all.next()) else { return None };
+    let at = one.visible?;
+    let (x, y) = ((at.x + at.width / 2.0 - seen.x) / seen.width * 1000.0, (at.y + at.height / 2.0 - seen.y) / seen.height * 1000.0);
+    let is_inside = |place: &f64| (0.0..=1000.0).contains(place);
+    (is_inside(&x) && is_inside(&y)).then(|| Action::ClickAt { x: x.round() as u16, y: y.round() as u16 })
 }
 
 /// The words of a name that tell it from others.

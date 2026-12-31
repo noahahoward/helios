@@ -52,7 +52,10 @@ impl Hand {
             return Err("nothing of this window lies there.".into());
         }
         let spot = self.spot(scene, at)?;
-        scene.spot = Some(Spot { is_known: spot.is_known && !view.is_unlisted, ..spot });
+        // Games draw their buttons. What stands there is read on this computer, from the picture the model has seen.
+        let is_drawn = !spot.is_known && spot.hit.as_ref().is_some_and(|hit| hit.in_page && !is_known_control(&as_target(hit)));
+        let (drawn, beside) = if is_drawn { view.words_at(at) } else { (None, vec![]) };
+        scene.spot = Some(Spot { is_known: spot.is_known && !view.is_unlisted, drawn, beside, ..spot });
         looks_the_same(scene, Instant::now())
     }
 
@@ -70,7 +73,8 @@ impl Hand {
         }
         // What is in the list only now, the model has never seen there.
         let found = self.spot(now, spot.at)?;
-        now.spot = Some(Spot { is_known: found.is_known && spot.is_known, ..found });
+        // It looks as it did, or this ends below.
+        now.spot = Some(Spot { is_known: found.is_known && spot.is_known, drawn: spot.drawn.clone(), beside: spot.beside.clone(), ..found });
         now.view = Some(view.clone());
         looks_the_same(now, Instant::now())
     }
@@ -104,7 +108,7 @@ impl Hand {
         };
         let hit = hit.filter(|_| is_ours);
         let is_known = listed && hit.as_ref().is_some_and(|hit| is_known_control(&as_target(hit)));
-        Ok(Spot { at, hit, is_known, is_ours })
+        Ok(Spot { at, hit, is_known, is_ours, drawn: None, beside: vec![] })
     }
 
     /// The slow comparison comes first, because it waits for the newest frame. Whose window lies there, what is in it and whose app it
