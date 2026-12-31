@@ -1,7 +1,20 @@
-//! The part of Helios that moves: mouse, keys and, later, controllers and its own window.
+//! The part of Helios that moves: mouse, keys, its own browser window and the controllers that play in it.
 #![forbid(unsafe_code)]
+pub mod controller;
 pub mod fingers;
+pub mod gate;
+pub mod grid;
+pub mod own;
+pub mod parts;
+pub mod reading;
 pub mod takeover;
+pub mod window;
 
+pub use controller::{Controller, Job, Outcome};
 pub use fingers::Fingers;
+pub use gate::{Gate, Grant, Verb};
+pub use own::{Browser, OwnWindow, Shown, find_browser};
+pub use parts::Part;
+pub use reading::Reading;
 pub use takeover::Takeover;
+pub use window::{End, Leave, Window, WindowTarget, site};

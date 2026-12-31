@@ -120,6 +120,7 @@ unsafe extern "C" {}
 
 pub const _CS_DARWIN_USER_CACHE_DIR: i32 = 65538;
 pub const RUSAGE_INFO_V4: i32 = 4;
+pub const F_DUPFD_CLOEXEC: i32 = 67;
 
 /// `rusage_info_v4`: 16 bytes of identifier, then 35 numbers. The eighth of them is what the program holds in memory.
 #[repr(C)]
@@ -134,6 +135,8 @@ pub struct RUsageInfo {
 unsafe extern "C" {
     pub fn confstr(name: i32, buffer: *mut std::ffi::c_char, length: usize) -> usize;
     pub fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut c_void) -> i32;
+    pub fn fcntl(file: i32, command: i32, ...) -> i32;
+    pub fn dup2(from: i32, to: i32) -> i32;
 }
 
 pub const HOST_VM_INFO64: i32 = 4;

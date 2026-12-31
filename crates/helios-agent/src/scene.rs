@@ -156,6 +156,7 @@ impl Scene {
             clipboard: moment.clipboard.as_deref(),
             carries_private: moment.carries_private,
             default_button: self.tree.default_button.as_deref(),
+            default_names: &[],
             menu_is_open: self.tree.menu_is_open,
             nearby: &nearby,
             in_dialog: window.is_none_or(|window| window.is_dialog),
@@ -219,12 +220,13 @@ impl Scene {
         Some(field.value.clone().unwrap_or_default())
     }
 
-    /// What the place where something would be typed knows already: everything on the same page, otherwise only what stands in the
-    /// field itself.
+    /// What the place where something would be typed knows already: everything on the same page. What stands in the field itself is
+    /// not among it, because the task may have put it there.
     pub fn known_there(&self, target: &Element) -> String {
-        let is_same_page = |element: &&Element| target.in_page && !target.page.is_empty() && element.in_page && element.page == target.page;
+        let is_same_page =
+            |element: &&Element| !std::ptr::eq(*element, target) && target.in_page && !target.page.is_empty() && element.in_page && element.page == target.page;
         let page = self.tree.elements.iter().filter(is_same_page).flat_map(|element| [element.label.as_str(), element.value.as_deref().unwrap_or_default()]);
-        page.chain(target.value.as_deref()).collect::<Vec<_>>().join("\n")
+        page.collect::<Vec<_>>().join("\n")
     }
 
     /// Texts close to a control, among them perhaps a price.

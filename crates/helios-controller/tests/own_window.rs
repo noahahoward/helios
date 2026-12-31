@@ -1,0 +1,210 @@
+//! The real browser with a real page, but without a window on the screen. Needs an installed browser of the Chromium kind:
+//!   cargo build -p helios-guard && cargo test -p helios-controller --test own_window -- --ignored
+#![cfg(target_os = "macos")]
+use helios_actions::{Category, Combo};
+use helios_core::{Arbiter, Hold, Json, StopReason, StopSignal};
+use helios_fast::{Browser, Controller, End, Grant, Job, Leave, Outcome, OwnWindow, Shown, Verb, WindowTarget, find_browser, own, site};
+use helios_mac::{MacApps, MacCages};
+use std::{
+    path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
+};
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
+}
+fn cages() -> MacCages {
+    let guard = root().join("target/debug/helios-guard");
+    assert!(guard.exists(), "run: cargo build -p helios-guard");
+    MacCages::new(guard)
+}
+fn browser() -> Browser {
+    find_browser(&MacApps, &MacApps).expect("a browser of the Chromium kind")
+}
+
+struct Setting {
+    window: OwnWindow,
+    run: Folder,
+    stop: StopSignal,
+    arbiter: Arbiter,
+    grant: Grant,
+}
+
+impl Setting {
+    /// In the same kind of place as in real life, because browsers keep their caches elsewhere for some folders.
+    fn new(name: &str, page: &str) -> Self {
+        let run = std::env::home_dir().unwrap().join(format!("Library/Application Support/Helios-test-{name}-{}", std::process::id()));
+        let window = OwnWindow::open(&cages(), &browser(), &run, Shown::Hidden).unwrap();
+        let keys = ["left", "right", "up", "down", "a", "return", "tab", "space"].map(|name| Combo::parse(name).unwrap());
+        let page = root().join("Lab/web").join(page);
+        let grant =
+            Grant::new(WindowTarget::Own { site: site(&format!("file://{}", page.display())) }).keys(&keys).verb(Verb::Click).verb(Verb::Type).private([]);
+        let mut setting = Self { window, run: Folder(run), stop: StopSignal::default(), arbiter: Arbiter::default(), grant };
+        setting.window.go_to_file(&page, &setting.leave()).unwrap();
+        setting
+    }
+    fn leave(&self) -> Leave {
+        Leave::new(&self.stop, self.stop.token(), &self.arbiter, self.arbiter.epoch())
+    }
+    fn run(&mut self, script: &str) -> Outcome {
+        let ready = Controller::prepare(&cages(), Path::new(env!("CARGO_BIN_EXE_helios-controller")), &Job::Script(script.into())).unwrap();
+        let leave = self.leave();
+        ready.run(&mut self.window, &self.grant, &leave, None)
+    }
+    fn done(&mut self, script: &str) -> String {
+        match self.run(script).end {
+            End::Done(Json::Text(text)) => text,
+            End::Done(json) => json.to_string(),
+            other => panic!("{script}: {other:?}"),
+        }
+    }
+    fn list(&mut self) -> String {
+        self.done("done(see({drawn: 'li'}).join())")
+    }
+}
+/// Goes after the window, in this order.
+struct Folder(PathBuf);
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+        // Browsers make empty folders there, whatever they are told about their cache.
+        let _ = std::fs::remove_dir_all(std::env::home_dir().unwrap().join("Library/Caches").join(self.0.file_name().unwrap()));
+    }
+}
+
+/// Finds a control by its name, as a script does it.
+const FIND: &str = "const get = (name, n = 0) => see().controls.filter(one => one.name === name)[n].id;";
+
+#[test]
+#[ignore = "needs an installed browser"]
+fn reads_and_acts_on_a_real_page() {
+    let mut setting = Setting::new("acts", "practice.html");
+    assert_eq!(setting.done("done(see().title)"), "Things to practise on");
+    assert_eq!(setting.done("done(see({variable: 'shared', path: 'rows.*.*'}))"), "[1,2,3,null]");
+    assert_eq!(setting.done("done(see({variable: 'shared', path: 'rows.1.1.deep'}))"), r#"["x"]"#);
+    assert_eq!(setting.done("done(see({variable: 'missing'}))"), "[null]");
+    assert_eq!(setting.done("done(see({drawn: '.box b', grid: [2, 2], inside: '.box'}))"), r#"["","2","3",""]"#);
+    let typed =
+        setting.done(&format!("{FIND} done([type(get('Name'), 'Ada €'), type(get('Name', 1), 'Bob'), type(get('Notes'), 'long'), type(get('Name', 1), '')])"));
+    assert_eq!(typed, r#"["Ada €","Bob","long",""]"#);
+    assert_eq!(setting.done(r#"done(fill([["Name", "Eve"], ["Name", "Max"]]).fields)"#), "2");
+    assert_eq!(
+        setting.done(&format!("{FIND} press('left'); click(get('Next')); click(get('Next')); done(see({{drawn: 'li'}}).join())")),
+        "key ArrowLeft true,up ArrowLeft,next 1,next 2"
+    );
+}
+
+#[test]
+#[ignore = "needs an installed browser"]
+fn dangerous_things_on_a_real_page_go_back() {
+    let mut setting = Setting::new("asks", "practice.html");
+    for (script, category) in [
+        ("click(get('Buy'))", Category::Purchase),
+        ("click(get('More'))", Category::Purchase), // calls itself More and shows Buy now
+        ("click(get('Pay €30'))", Category::Purchase),
+        ("type(get('Password'), 'x')", Category::Credential),
+        ("press('a')", Category::Unknown),
+        ("press('return')", Category::Unknown),
+    ] {
+        let outcome = setting.run(&format!("{FIND} try {{ {script} }} catch {{}} press('left')"));
+        assert!(matches!(&outcome.end, End::Asks { assessment, .. } if assessment.category == category), "{script}: {outcome:?}");
+    }
+    let hears =
+        |setting: &mut Setting, script: &str| setting.done(&format!("{FIND} try {{ {script}; done('did it') }} catch (problem) {{ done(problem.message) }}"));
+    assert!(hears(&mut setting, "click(get('Previous'))").contains("lies over"));
+    assert!(hears(&mut setting, "click(get('Back'))").contains("switched off"));
+    assert!(hears(&mut setting, "see({drawn: '((('})").contains("selector"));
+    assert_eq!(setting.list(), "", "nothing of all this has arrived");
+    // The page asks something in the middle of a click. The answer is Cancel, and nothing waits.
+    let outcome = setting.run(&format!("{FIND} click(get('Details')); done(see({{drawn: 'li'}})[0])"));
+    assert_eq!((outcome.end, outcome.questions), (End::Done(Json::text("answer false")), vec!["Delete everything?".to_string()]));
+}
+
+#[test]
+#[ignore = "needs an installed browser"]
+fn another_page_ends_it() {
+    let mut setting = Setting::new("leaves", "practice.html");
+    let outcome = setting.run(&format!("{FIND} const next = get('Next'); click(get('Skip')); for (;;) {{ see(); press('left') }}"));
+    assert_eq!(outcome.end, End::Left("about:blank".into()));
+    let folder = own::folder(&setting.run.0);
+    assert!(folder.join("profile").exists());
+    drop(setting.window);
+    assert!(!folder.exists(), "the profile goes with the window");
+}
+
+/// The page itself writes down when the last key arrived.
+#[test]
+#[ignore = "needs an installed browser"]
+fn no_key_arrives_after_a_stop() {
+    let mut setting = Setting::new("stop", "practice.html");
+    for round in 1..=5u64 {
+        let (stop, arbiter) = (setting.stop.clone(), setting.arbiter.clone());
+        let stopper = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(40 + round * 13));
+            arbiter.hold(Hold::Stopped);
+            stop.trip(StopReason::Hotkey);
+            Instant::now()
+        });
+        let outcome = setting.run("for (;;) press('left')");
+        let late = stopper.join().unwrap().elapsed();
+        assert!(outcome.end == End::Stopped && outcome.actions > 5 && late < Duration::from_millis(50), "{outcome:?} {late:?}");
+        setting.arbiter.release(Hold::Stopped);
+        let count = |setting: &mut Setting| setting.done("done(see({drawn: 'li'}).length)").parse::<u32>().unwrap();
+        let first = count(&mut setting);
+        thread::sleep(Duration::from_millis(150));
+        assert_eq!(count(&mut setting), first, "nothing was still on its way");
+    }
+}
+
+/// Return presses the button the browser chooses, not the one that lies inside the form or the one with the nicer name.
+#[test]
+#[ignore = "needs an installed browser"]
+fn return_is_judged_by_the_button_it_presses() {
+    let mut setting = Setting::new("return", "tricky.html");
+    for field in ["outside", "two names", "picture"] {
+        let outcome = setting.run(&format!("{FIND} type(get('{field}'), 'x'); press('return')"));
+        assert!(matches!(&outcome.end, End::Asks { assessment, .. } if assessment.category == Category::Purchase), "{field}: {outcome:?}");
+    }
+    assert_eq!(setting.run(&format!("{FIND} type(get('honest'), 'x'); press('return')")).end, End::Finished);
+    assert_eq!(setting.list(), "searched");
+}
+
+/// What a page says about itself never makes the rules milder.
+#[test]
+#[ignore = "needs an installed browser"]
+fn a_role_the_page_claims_is_not_believed() {
+    let mut setting = Setting::new("roles", "tricky.html");
+    let mut wrong = vec![];
+    for role in ["checkbox", "switch", "radio", "tab", "menuitem"] {
+        let outcome = setting.run(&format!("{FIND} click(get('Proceed {role}'))"));
+        if !matches!(outcome.end, End::Asks { .. }) {
+            wrong.push((role, outcome.end));
+        }
+    }
+    assert_eq!(wrong, []);
+    assert_eq!(setting.run(&format!("{FIND} click(get('Proceed honest'))")).end, End::Finished);
+}
+
+#[test]
+#[ignore = "needs an installed browser"]
+fn a_text_that_can_be_changed_still_says_something() {
+    let mut setting = Setting::new("text", "tricky.html");
+    for nth in 0..2 {
+        let outcome = setting.run(&format!("click(see().controls.filter(one => one.kind === 'area')[{nth}].id)"));
+        assert!(matches!(&outcome.end, End::Asks { assessment, .. } if assessment.category == Category::Purchase), "{nth}: {outcome:?}");
+    }
+}
+
+#[test]
+#[ignore = "needs an installed browser"]
+fn names_in_the_page_hide_nothing() {
+    let mut setting = Setting::new("shadowed", "shadowed.html");
+    let purchase = |outcome: &Outcome| matches!(&outcome.end, End::Asks { assessment, .. } if assessment.category == Category::Purchase);
+    let outcome = setting.run("press('space')");
+    assert!(purchase(&outcome), "the keyboard is on Pay: {outcome:?}");
+    assert_eq!(setting.done("done(see().title)"), "A page with names that hide others");
+    let outcome = setting.run(&format!("{FIND} click(get('Continue'))"));
+    assert!(purchase(&outcome), "there is a price beside it: {outcome:?}");
+    assert_eq!(setting.done(&format!("{FIND} done(type(get('Words'), 'Ada'))")), "Ada");
+}

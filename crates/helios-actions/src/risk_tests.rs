@@ -63,6 +63,7 @@ fn check(app: &str, action: Action, target: Option<Target>, change: impl Fn(&mut
         save: None,
         clipboard: None,
         default_button: None,
+        default_names: &[],
         menu_is_open: false,
         nearby: &[],
         in_dialog: false,
@@ -434,6 +435,7 @@ fn asks_before_something_read_elsewhere_goes_out() {
         assert_eq!(check(SAFARI, way.clone(), field("Notes"), local), ask(Share), "in the browser, outside of a page: {way:?}");
         assert_eq!(check(TEXTEDIT, way.clone(), area("Text"), local), LOW, "it stays on this computer: {way:?}");
     }
+    assert_eq!(check(SAFARI, press("k"), field("Notes"), private), ask(Share), "a letter is a text too");
     assert_eq!(check(SAFARI, press("down"), field("Notes"), private), LOW, "this key carries nothing");
 }
 
@@ -594,4 +596,15 @@ fn everyday_things_do_not_ask() {
     assert_eq!(check(MAIL, click(), row("Ada · Please delete the old one"), same), LOW);
     let titled = Some(Target { around: "window/group".into(), ..area("text").unwrap() });
     assert_eq!(check(TEXTEDIT, write("x"), titled, same), LOW);
+}
+
+/// A page can call the button that return presses "Search" and write "Buy now" on it.
+#[test]
+fn return_is_judged_by_every_name_of_the_button() {
+    let into = || Some(Target { is_search: true, ..field("Search").unwrap() });
+    let judged = |other: &'static [String]| {
+        check(SAFARI, press("return"), into(), move |facts| (facts.in_web_page, facts.default_button, facts.default_names) = (true, Some("Search"), other))
+    };
+    assert_eq!(judged(&[]).0, Level::Low);
+    assert_eq!(judged(Vec::leak(vec!["Buy now".into()])), (Level::Ask, Category::Purchase));
 }

@@ -157,8 +157,9 @@ impl Answers {
             if !task.attachments.is_empty() {
                 talk.has_files = true;
                 for part in &question.parts {
-                    if let Part::Text(text) = part {
-                        talk.private.note(text);
+                    match part {
+                        Part::Text(text) => talk.private.note(text),
+                        _ => talk.private.note_unknown(),
                     }
                 }
             }

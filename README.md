@@ -34,8 +34,10 @@ Press **Download** on a model, press **Start**, and press ⌃Space anywhere to a
 
 ## Privacy
 
-- The models run on your Mac. The app itself contains no networking code.
-- The **Download** button is the only part that uses the internet. It asks huggingface.co for the model you picked and sends nothing about you.
+- The models run on your Mac. The app itself contains no networking code. Small separate programs go online, each only for its own job:
+  - **Download** asks huggingface.co for the model you picked and sends nothing about you.
+  - **Web search**, if you have installed it, sends the words of a search to search engines and reads the pages that fit.
+  - Under **Advanced** you can choose a model or a search on another server. Then what you ask goes there. Both are off until you switch them on.
 - What Helios sees and hears stays in memory. Screenshots, camera pictures and sound are never saved.
 - The list of your tasks stays on this Mac for 30 days. You can shorten that or switch it off.
 - No account, no analytics, no update checks.

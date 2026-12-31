@@ -22,7 +22,7 @@ const LAYERS: &[&[&str]] = &[
     &["helios-voice"],
     &["helios-screens"],
     &["helios-ui"],
-    &["helios", "helios-guard", "helios-download", "helios-search", "helios-connect", "helios-lab"],
+    &["helios", "helios-guard", "helios-download", "helios-search", "helios-connect", "helios-controller", "helios-lab"],
 ];
 /// What Helios is built for. Crates that only other systems need never get into it.
 const SYSTEMS: &[&str] = &["aarch64-apple-darwin", "x86_64-pc-windows-msvc"];

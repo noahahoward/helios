@@ -135,6 +135,33 @@ fn says_when_the_app_is_gone() {
     assert_eq!((problem.code, problem.message().as_str()), (ErrorCode::AppQuit, "Preview is no longer open."));
 }
 
+/// Every way of getting a private word into a page, one after the other.
+#[test]
+fn a_private_word_has_no_way_around() {
+    let field = |value: &str| Element {
+        in_page: true,
+        page: "https://a.example/".into(),
+        value: Some(value.into()),
+        states: vec![State::Focused],
+        ..control(Role::Field, "Comment", 0)
+    };
+    let check = |value: &str, action: Action, clipboard: Option<&str>| {
+        let mut b = Bench::new(vec![field(value)]);
+        b.work.private.note("Kowalski");
+        b.screen.world().clipboard = clipboard.map(String::from);
+        let scene = b.hand.read(&b.work.app).unwrap();
+        b.hand.judge(&b.work, &scene, &action).unwrap().category
+    };
+    use helios_actions::Category::{Nothing, Share};
+    assert_eq!(check("", write("e1", "Kowalski", true), None), Share);
+    assert_eq!(check("Kowal", write("e1", "ski", false), None), Share, "in two halves");
+    assert_eq!(check("Kowalski", write("e1", " and more", false), None), Share, "what stands there may come from the task");
+    assert_eq!(check("", press("k"), None), Share, "letter by letter");
+    assert_eq!(check("", press("cmd+v"), Some("another secret")), Share, "nobody knows where it was copied");
+    assert_eq!(check("", press("cmd+v"), Some("letter")), Nothing, "the user has said this word");
+    assert_eq!(check("", write("e1", "hello", true), None), Nothing);
+}
+
 #[test]
 fn never_claims_that_something_worked() {
     let mut b = Bench::new(vec![control(Role::Button, "Bold", 0)]);

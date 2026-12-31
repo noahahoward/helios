@@ -4,5 +4,16 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.1.0 — 2026-12-30
+Work in progress for people who want to read or build it. There is no app to download yet.
+- Helios is now written in Rust, for the Mac first.
+- Ask it something with Control-Space or from the bottom left corner. A model on your own computer answers.
+- Models page: download a light model, or be warned when one is too big for your computer.
+- It can work in your apps: read a window, click, type, scroll and drag. It asks before it sends, deletes, buys or installs, and
+  Escape stops it. So far this was tried in a practice app only, not yet with a model.
+- Search the web without an account, after one click on Install.
+- Talk to it: the orb in the bottom right corner. Not yet tried with a real microphone.
+- Under Advanced, and off until you switch it on: a model or a search on another server.
+
 ## 0.0.1 — 2026-12-30
 - The project's rules and licence.

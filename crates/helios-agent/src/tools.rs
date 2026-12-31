@@ -249,6 +249,17 @@ impl Private {
         word.chars().count() >= 5 || word.chars().any(char::is_numeric)
     }
 
+    /// Something nobody can read here, such as a picture: every word could stand in it.
+    pub fn unknown() -> Self {
+        Self { words: HashSet::new(), is_full: true }
+    }
+    pub fn note_unknown(&mut self) {
+        self.is_full = true;
+    }
+    pub fn is_empty(&self) -> bool {
+        self.words.is_empty() && !self.is_full
+    }
+
     pub fn note(&mut self, text: &str) {
         for word in words(text).filter(|word| Self::counts(word)) {
             if self.words.len() >= MOST_PRIVATE && !self.words.contains(&word) {

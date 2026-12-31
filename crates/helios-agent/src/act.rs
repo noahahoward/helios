@@ -143,9 +143,19 @@ impl Hand {
         let opens = if let Action::OpenApp(name) = action { self.installed(name) } else { None };
         let (id, name) = opens.as_ref().map_or((&scene.tree.app.id, &scene.tree.app.name), |(id, name, _)| (id, name));
         let clipboard = self.around.clipboard();
-        let carried = if let Action::Type { text, .. } = action { Some(text.as_str()) } else { clipboard.as_deref() };
         let there = target.map(|target| scene.known_there(target)).unwrap_or_default();
-        let carries_private = carried.is_some_and(|text| !work.private.words_in(text, &format!("{}\n{there}", work.by_user)).is_empty());
+        let known = format!("{}\n{there}", work.by_user);
+        let carries_private = match action {
+            // Together with what stands there already: a word in two halves is still the word.
+            Action::Type { text, replace, .. } => {
+                let old = target.and_then(|target| target.value.as_deref()).filter(|_| !replace).unwrap_or_default();
+                [text.clone(), format!("{old}{text}")].iter().any(|text| !work.private.words_in(text, &known).is_empty())
+            }
+            // A letter alone says nothing about the word it belongs to.
+            Action::Press { keys, .. } if keys.key.chars().count() == 1 && !keys.cmd && !keys.ctrl => !work.private.is_empty(),
+            // Nobody knows where a copied text comes from.
+            _ => clipboard.as_deref().is_some_and(|text| !Private::unknown().words_in(text, &known).is_empty()),
+        };
         Moment {
             carries_private,
             clipboard,
