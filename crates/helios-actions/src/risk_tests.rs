@@ -172,6 +172,10 @@ fn a_yes_to_a_question_that_deletes_asks() {
         assert_eq!(check(SAFARI, click(), button("Confirm"), on_page), ask(Delete), "a yes for the whole task is not enough: {text}");
     }
     assert_eq!(check(TEXTEDIT, click(), button("OK"), |facts| (facts.in_dialog, facts.dialog) = (true, question("Choose a colour."))), LOW);
+    let long = "Nothing to see here. ".repeat(20).chars().take(399).chain(['…']).collect::<String>();
+    let cut = |facts: &mut Facts| (facts.in_dialog, facts.dialog) = (true, question(&long));
+    assert_eq!(check(TEXTEDIT, click(), button("OK"), cut), ask(Unknown), "nobody has read the end of it");
+    assert_eq!(check(TEXTEDIT, click(), button("Cancel"), cut), LOW);
     assert_eq!(check(FINDER, press("delete"), on(Role::Cell, "a.txt"), same), ask(Delete), "in a list a file may be a cell");
 }
 

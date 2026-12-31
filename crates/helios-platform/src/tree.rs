@@ -51,7 +51,7 @@ pub trait Source {
 const LONGEST_NAME: usize = 400;
 const LONGEST_LABEL: usize = 80;
 const LONGEST_VALUE: usize = 160;
-pub const LONGEST_TEXT: usize = 400;
+pub const LONGEST_TEXT: usize = helios_actions::words::LONGEST_TEXT;
 /// How many texts make up the name of a row, and how many things are looked at to find them.
 const ROW_TEXTS: usize = 6;
 /// Of a button or a link all of them count. One with more is a whole page of its own, and nobody knows what it does.

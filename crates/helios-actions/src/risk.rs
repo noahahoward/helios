@@ -456,6 +456,7 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
         let takes_away = facts.dialog.iter().any(|text| words::takes_away(text));
         let agrees = hits(words::YES) || hits(words::SUBMIT) || hits("proceed|go ahead");
         ask(!is_content && takes_away && agrees, "yes to a question that deletes", Delete);
+        ask(!is_content && agrees && facts.dialog.iter().any(|text| words::is_cut(text)), "yes to a question nobody has read to its end", Category::Unknown);
         ask(hits(words::INSTALL), "says install", Install);
         ask(hits(words::ACCOUNT), "says turn off", Security);
         ask(!is_switch && hits(words::SUBMIT) && (in_page || group == Some(Group::Browser) || facts.has_typed_here), "says submit", Submit);

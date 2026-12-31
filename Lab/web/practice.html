@@ -14,11 +14,14 @@
 <div role="row" onclick="note('row')">Pay €30</div>
 <div class="box"><b style="left: 100px; top: 0">2</b><b style="left: 0; top: 100px">3</b></div>
 <div role="dialog"><p>Delete this album? <i>It has 12 pictures from last summer, and nobody else has them. They were taken at the sea, in the mountains and on the way home, and some of them show people who have moved away since. Whoever wants to keep them should copy them to another place first, because there is no other album with these pictures in it.</i></p><p><button>Confirm</button></p></div>
+<div role="dialog" id="long"><p></p><button>Continue</button></div>
+<p>Delete this note? <a href="#gone">Yes</a></p>
 <ul id="list"></ul>
 <script>
   let shared = { rows: [[1, 2], [3, { deep: 'x' }]] };
   const note = text => { const item = document.createElement('li'); item.textContent = text; list.append(item) };
   let count = 0;
+  document.querySelector('#long p').textContent = 'Terms that nobody reads. '.repeat(200);
   next.onclick = event => { next.dataset.trusted = event.isTrusted; note(`next ${++count}`) };
   more.onclick = () => note('bought');
   asks.onclick = () => note(`answer ${confirm('Delete everything?')}`);

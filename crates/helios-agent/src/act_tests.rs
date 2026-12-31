@@ -387,11 +387,28 @@ fn asks_before_ok_when_the_dialog_deletes() {
     }
 }
 
+/// The reading was broken off. What the dialog says further down may be what matters.
+#[test]
+fn a_dialog_that_was_not_read_to_its_end_asks() {
+    for is_whole in [true, false] {
+        let b = Bench::new(vec![control(Role::Button, "OK", 0)]);
+        b.screen.world().tree.window.as_mut().unwrap().is_dialog = true;
+        b.screen.world().tree.truncated = !is_whole;
+        let scene = b.hand.read(&b.work.app).unwrap();
+        assert_eq!(b.hand.judge(&b.work, &scene, &click("e1")).unwrap().level == Level::Low, is_whole);
+    }
+}
+
 /// "Yes for this task" must not cover a deletion that a page asks about.
 #[test]
 fn a_question_on_a_page_that_deletes_is_a_deletion() {
     let on_page = |role, name: &str, place| Element { in_page: true, page: "https://a.example/".into(), ..control(role, name, place) };
-    for (text, category) in [("Delete this album?", helios_actions::Category::Delete), ("Choose an album", helios_actions::Category::Submit)] {
+    let long = "This album was made last summer. ".repeat(30) + "Delete it?";
+    for (text, category) in [
+        ("Delete this album?", helios_actions::Category::Delete),
+        (&long, helios_actions::Category::Delete),
+        ("Choose an album", helios_actions::Category::Submit),
+    ] {
         let b = Bench::new(vec![on_page(Role::Button, "Confirm", 0), on_page(Role::Text, text, 9)]);
         let scene = b.hand.read(&b.work.app).unwrap();
         assert_eq!(b.hand.judge(&b.work, &scene, &click("e1")).unwrap().category, category, "{text}");

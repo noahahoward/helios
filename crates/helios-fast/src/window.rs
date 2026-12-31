@@ -116,7 +116,7 @@ pub struct Here {
     pub target: Option<Target>,
     pub nearby: Vec<String>,
     pub in_dialog: bool,
-    /// Everything it says, if it is one.
+    /// Everything it says, and what stands beside the target, because that may be a question too.
     pub dialog: Vec<String>,
     /// The button return presses there, and everything else it is called.
     pub default_button: Option<String>,

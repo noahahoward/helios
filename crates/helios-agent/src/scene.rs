@@ -13,9 +13,8 @@ use std::path::{Path, PathBuf};
 const OUTLINE: usize = 12_000;
 /// How far from a control a text still belongs to it, in points.
 const NEAR: f64 = 120.0;
-/// A question on a page may be this far from its buttons, and has no more words than this. An article has.
+/// A question on a page may be this far from its buttons.
 const ON_PAGE: f64 = 400.0;
-const QUESTION_WORDS: usize = 40;
 /// The name field in the save panel of macOS.
 const SAVE_NAME: &str = "saveAsNameTextField";
 
@@ -148,6 +147,8 @@ impl Scene {
         let place = self.place(action, end_element);
         let nearby = element.map(|element| self.nearby(element)).unwrap_or_default();
         let dialog = self.question(element);
+        // What a dialog says further down may be what matters.
+        let is_half_read = self.tree.truncated && self.tree.window.as_ref().is_none_or(|window| window.is_dialog);
         let window = self.tree.window.as_ref();
         let save = self.save_name();
         let page = element.map(|element| element.page.as_str());
@@ -156,7 +157,7 @@ impl Scene {
             action,
             app: moment.opens.as_ref().map_or(&self.tree.app.id.0, |(id, _)| &id.0),
             target: target.as_ref(),
-            is_unsure: self.tree.is_unsure || [element, end_element].into_iter().flatten().any(|element| !element.is_sure),
+            is_unsure: self.tree.is_unsure || is_half_read || [element, end_element].into_iter().flatten().any(|element| !element.is_sure),
             end: end.as_ref(),
             files: &files,
             place: place.as_ref().map(Found::as_file),
@@ -245,13 +246,13 @@ impl Scene {
         self.tree.elements.iter().filter(near).flat_map(words).filter(|text| !text.is_empty()).collect()
     }
 
-    /// What a yes would answer. On a page nobody can tell what is a dialog, so there it is every short text around the control that
-    /// speaks of taking something away.
+    /// What a yes would answer. On a page nobody can tell what is a dialog, so there it is every text around the control that speaks
+    /// of taking something away. A single word is the name of another button.
     fn question(&self, element: Option<&Element>) -> Vec<String> {
         let mut all = self.dialog();
         if let Some(element) = element.filter(|element| element.in_page) {
             let is_near = |other: &&Element| matches!(other.role, Role::Text | Role::Heading) && gap(element.frame, other.frame) <= ON_PAGE;
-            let asks = |text: &&String| (2..=QUESTION_WORDS).contains(&words::count(text)) && words::takes_away(text);
+            let asks = |text: &&String| words::count(text) > 1 && words::takes_away(text);
             let texts = self.tree.elements.iter().filter(is_near).flat_map(|other| std::iter::once(&other.label).chain(&other.value));
             all.extend(texts.filter(asks).cloned());
         }

@@ -42,6 +42,12 @@ pub fn takes_away(question: &str) -> bool {
     says(question, DELETE) || says(question, TAKES_AWAY)
 }
 
+/// Texts of a window are read up to this many letters. A longer one ends with an ellipsis, and nobody knows what comes after it.
+pub const LONGEST_TEXT: usize = 400;
+pub fn is_cut(text: &str) -> bool {
+    text.ends_with('…') && text.chars().count() >= LONGEST_TEXT
+}
+
 /// In small letters with single spaces, and one before and after, so that whole words can be found: "Sender" is not "send".
 pub fn plain(label: &str) -> String {
     let keep = |sign: char| if sign.is_alphanumeric() || sign == '\'' { sign } else { ' ' };
