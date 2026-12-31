@@ -11,7 +11,7 @@ use objc2::{
     rc::{Retained, autoreleasepool},
     runtime::{AnyObject, Bool},
 };
-use objc2_foundation::{NSCalendar, NSCalendarUnit, NSDate, NSDateComponents, NSError, NSString};
+use objc2_foundation::{NSCalendar, NSCalendarIdentifierGregorian, NSCalendarUnit, NSDate, NSDateComponents, NSError, NSString};
 
 #[link(name = "EventKit", kind = "framework")]
 unsafe extern "C" {
@@ -42,9 +42,17 @@ fn access_of(status: isize) -> Access {
     }
 }
 
+/// The calendar of `Moment`, whatever the user has set. EventKit takes no other for the parts of a date.
+fn gregorian() -> Retained<NSCalendar> {
+    // SAFETY: a constant of Foundation, which knows this calendar on every Mac.
+    let name = unsafe { NSCalendarIdentifierGregorian };
+    NSCalendar::calendarWithIdentifier(name).expect("the Gregorian calendar")
+}
+
 fn components(when: When) -> Retained<NSDateComponents> {
     let Moment { year, month, day, hour, minute, .. } = when.moment;
     let parts = NSDateComponents::new();
+    parts.setCalendar(Some(&gregorian()));
     parts.setYear(year as isize);
     parts.setMonth(month.into());
     parts.setDay(day.into());
@@ -62,9 +70,8 @@ fn when_of(parts: &NSDateComponents) -> Option<When> {
     let (year, month, day) = (i32::try_from(parts.year()).ok()?, small(parts.month())?, small(parts.day())?);
     let time = small(parts.hour()).zip(small(parts.minute()));
     let (hour, minute) = time.unwrap_or_default();
-    let weekday = NSCalendar::currentCalendar()
-        .dateFromComponents(parts)
-        .map_or(0, |date| NSCalendar::currentCalendar().component_fromDate(NSCalendarUnit::Weekday, &date) - 1);
+    let calendar = gregorian();
+    let weekday = calendar.dateFromComponents(parts).map_or(0, |date| calendar.component_fromDate(NSCalendarUnit::Weekday, &date) - 1);
     let weekday = small(weekday).unwrap_or(0);
     Some(When { moment: Moment { year, month, day, weekday, hour, minute }, has_time: time.is_some() })
 }
@@ -92,7 +99,7 @@ impl Diary for MacDiary {
     fn access(&self, kind: Kind) -> Access {
         // SAFETY: loading the framework needs a use of it, and the method takes and gives plain numbers.
         unsafe {
-            _ = EKEventStoreChangedNotification;
+            std::hint::black_box(EKEventStoreChangedNotification);
             let status: isize = msg_send![class!(EKEventStore), authorizationStatusForEntityType: entity(kind)];
             access_of(status)
         }
@@ -101,7 +108,7 @@ impl Diary for MacDiary {
     fn ask(&self, kind: Kind, done: Box<dyn Fn(bool) + Send + Sync>) {
         // SAFETY: both methods take a block of this kind. The store lives as long as the block, which holds it.
         unsafe {
-            _ = EKEventStoreChangedNotification;
+            std::hint::black_box(EKEventStoreChangedNotification);
             let store: Retained<AnyObject> = msg_send![class!(EKEventStore), new];
             let held = store.clone();
             let block = RcBlock::new(move |granted: Bool, _: *mut NSError| {
@@ -131,7 +138,7 @@ impl Diary for MacDiary {
                     let () = msg_send![&*reminder, setDueDateComponents: &*parts];
                     // A date alone rings nowhere. With a time there is to be a notice.
                     if due.has_time
-                        && let Some(date) = NSCalendar::currentCalendar().dateFromComponents(&parts)
+                        && let Some(date) = gregorian().dateFromComponents(&parts)
                     {
                         let alarm: Retained<AnyObject> = msg_send![class!(EKAlarm), alarmWithAbsoluteDate: &*date];
                         let () = msg_send![&*reminder, addAlarm: &*alarm];
@@ -167,7 +174,7 @@ impl Diary for MacDiary {
         let title = title_of(title)?;
         autoreleasepool(|_| {
             let store = store(Kind::Event)?;
-            let from = NSCalendar::currentCalendar().dateFromComponents(&components(start)).ok_or(DiaryProblem::NoTime)?;
+            let from = gregorian().dateFromComponents(&components(start)).ok_or(DiaryProblem::NoTime)?;
             let seconds = if start.has_time { f64::from(minutes.max(1)) * 60.0 } else { 0.0 };
             let to: Retained<NSDate> = from.dateByAddingTimeInterval(seconds);
             // SAFETY: the signatures are those of EKEvent and EKEventStore.
@@ -213,6 +220,7 @@ impl Diary for MacDiary {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use objc2::{runtime::AnyClass, sel};
 
     #[test]
     fn a_time_goes_into_parts_and_back() {
@@ -222,6 +230,31 @@ mod tests {
         let day = When { moment: Moment { hour: 0, minute: 0, ..moment }, has_time: false };
         assert_eq!(when_of(&components(day)), Some(day));
         assert_eq!(when_of(&NSDateComponents::new()), None);
+    }
+
+    /// Looks the classes up and what is called on them. Nothing is made and nothing is asked.
+    #[test]
+    fn the_system_has_what_is_called() {
+        // SAFETY: only reads a constant, so that the framework is loaded.
+        std::hint::black_box(unsafe { EKEventStoreChangedNotification });
+        let class = |name| AnyClass::get(name).expect("EventKit is there");
+        let store = class(c"EKEventStore");
+        for selector in [
+            sel!(requestFullAccessToEventsWithCompletion:),
+            sel!(requestFullAccessToRemindersWithCompletion:),
+            sel!(defaultCalendarForNewReminders),
+            sel!(defaultCalendarForNewEvents),
+            sel!(saveReminder:commit:error:),
+            sel!(saveEvent:span:error:),
+            sel!(calendarItemWithIdentifier:),
+            sel!(eventWithIdentifier:),
+        ] {
+            assert!(store.instance_method(selector).is_some(), "{selector:?}");
+        }
+        assert!(store.class_method(sel!(authorizationStatusForEntityType:)).is_some());
+        assert!(class(c"EKReminder").class_method(sel!(reminderWithEventStore:)).is_some());
+        assert!(class(c"EKEvent").class_method(sel!(eventWithEventStore:)).is_some());
+        assert!(class(c"EKAlarm").class_method(sel!(alarmWithAbsoluteDate:)).is_some());
     }
 
     #[test]

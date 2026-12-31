@@ -341,6 +341,9 @@ unsafe extern "C" {
     pub fn getrusage(who: i32, usage: *mut RUsage) -> i32;
 }
 
+/// For `open`: fails at a link, and does not wait for a pipe.
+pub const O_NOFOLLOW: i32 = 0x100;
+pub const O_NONBLOCK: i32 = 0x4;
 /// For `renamex_np`: fails if something has the new name.
 pub const RENAME_EXCL: u32 = 4;
 /// For `clonefile`: a link is copied as a link.

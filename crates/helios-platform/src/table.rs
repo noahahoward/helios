@@ -18,32 +18,37 @@ pub struct Table {
     pub rows: Vec<Vec<String>>,
 }
 
-/// A spreadsheet takes a text that begins like this for a sum to work out, and the text of a file may be anybody's.
-fn harmless(cell: &str) -> String {
-    let number = |rest: &str| rest.chars().all(|sign| sign.is_ascii_digit() || " .,%€$£".contains(sign));
-    let is_sum = match cell.chars().next() {
+/// A spreadsheet works out what begins like this as a sum, and the text of a file may be anybody's. A plain number stays.
+fn is_sum(cell: &str) -> bool {
+    let cell = cell.trim_start_matches(' ');
+    let number = |rest: &str| rest.chars().any(|sign| sign.is_ascii_digit()) && rest.chars().all(|sign| sign.is_ascii_digit() || " .,%€$£".contains(sign));
+    match cell.chars().next() {
         Some('=' | '@' | '\t' | '\r') => true,
         Some('+' | '-') => !number(&cell[1..]),
         _ => false,
-    };
-    if is_sum { format!("'{cell}") } else { cell.to_string() }
+    }
 }
 
-fn joined(rows: &[Vec<String>], between: char, end: &str) -> String {
-    let cell = |cell: &String| {
-        let cell = harmless(cell);
-        if cell.contains([between, '"', '\n', '\r']) { format!("\"{}\"", cell.replace('"', "\"\"")) } else { cell }
-    };
-    rows.iter().map(|row| row.iter().map(cell).collect::<Vec<_>>().join(&between.to_string())).collect::<Vec<_>>().join(end)
+/// With an apostrophe in front a spreadsheet takes it for text.
+fn harmless(cell: &str) -> String {
+    if is_sum(cell) { format!("'{cell}") } else { cell.to_string() }
 }
 
 impl Table {
-    /// To type or to paste into a spreadsheet: a tab between cells, a line break between rows, none at the end.
-    pub fn as_tabs(&self) -> String {
-        joined(&self.rows, '\t', "\n")
+    /// To type or to paste into a spreadsheet: a tab between cells, a line break between rows, none at the end. What would be
+    /// a formula there is made a plain text, unless formulas are wanted.
+    pub fn as_tabs(&self, formulas: bool) -> String {
+        let cell = |cell: &String| {
+            let cell = if formulas { cell.clone() } else { harmless(cell) };
+            if cell.contains(['\t', '"', '\n', '\r']) { format!("\"{}\"", cell.replace('"', "\"\"")) } else { cell }
+        };
+        self.rows.iter().map(|row| row.iter().map(cell).collect::<Vec<_>>().join("\t")).collect::<Vec<_>>().join("\n")
     }
+    /// Every cell in quotes, and never a formula. Programs in many countries part the cells at ";" and not at ",", so what
+    /// follows a ";" inside of a cell is looked at like the beginning of one.
     pub fn as_csv(&self) -> String {
-        joined(&self.rows, ',', "\r\n") + "\r\n"
+        let cell = |cell: &String| format!("\"{}\"", cell.split(';').map(harmless).collect::<Vec<_>>().join(";").replace('"', "\"\""));
+        self.rows.iter().map(|row| row.iter().map(cell).collect::<Vec<_>>().join(",") + "\r\n").collect()
     }
 }
 
@@ -195,11 +200,22 @@ mod tests {
         assert!(tables(&words[..2]).is_empty() && tables(&[]).is_empty());
     }
 
+    fn one_row(cells: &[&str]) -> Table {
+        Table { rows: vec![cells.iter().map(|cell| cell.to_string()).collect()] }
+    }
+
     #[test]
     fn text_for_a_spreadsheet() {
-        let row = |cells: &[&str]| cells.iter().map(|cell| cell.to_string()).collect();
-        let table = Table { rows: vec![row(&["a,b", "say \"x\""]), row(&["two\nlines", ""]), row(&["=1+1", "-4,50"])] };
-        assert_eq!(table.as_tabs(), "a,b\t\"say \"\"x\"\"\"\n\"two\nlines\"\t\n'=1+1\t-4,50");
-        assert_eq!(table.as_csv(), "\"a,b\",\"say \"\"x\"\"\"\r\n\"two\nlines\",\r\n'=1+1,\"-4,50\"\r\n");
+        let table = one_row(&["a,b", "say \"x\"", "two\nlines", ""]);
+        assert_eq!(table.as_tabs(false), "a,b\t\"say \"\"x\"\"\"\t\"two\nlines\"\t");
+        assert_eq!(table.as_csv(), "\"a,b\",\"say \"\"x\"\"\",\"two\nlines\",\"\"\r\n");
+    }
+
+    #[test]
+    fn a_cell_of_a_file_is_no_formula() {
+        let table = one_row(&["x;=1+1", "-5", "-5+1", "=HYPERLINK(\"a\")", "@a", "+4,50 €", " =1", "-"]);
+        assert_eq!(table.as_csv(), "\"x;'=1+1\",\"-5\",\"'-5+1\",\"'=HYPERLINK(\"\"a\"\")\",\"'@a\",\"+4,50 €\",\"' =1\",\"'-\"\r\n");
+        assert_eq!(table.as_tabs(false), "x;=1+1\t-5\t'-5+1\t\"'=HYPERLINK(\"\"a\"\")\"\t'@a\t+4,50 €\t' =1\t'-");
+        assert_eq!(one_row(&["=A1+1", "-5"]).as_tabs(true), "=A1+1\t-5");
     }
 }

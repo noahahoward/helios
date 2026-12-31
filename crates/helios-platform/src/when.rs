@@ -77,8 +77,9 @@ fn ordinal(word: &str) -> Option<u8> {
     (&word[digits.len()..] == ending && (1..=31).contains(&day)).then_some(day)
 }
 
-/// A time at the start of these words and how many of them it takes. Without "am" or "pm" only what cannot be both.
-fn clock(words: &[&str]) -> Option<(u8, u8, usize)> {
+/// A time at the start of these words and how many of them it takes. Without "am" or "pm" only what cannot be both, and an hour
+/// alone only after "at", because "friday 17" may mean the 17th.
+fn clock(words: &[&str], after_at: bool) -> Option<(u8, u8, usize)> {
     let first = *words.first()?;
     match first {
         "noon" | "midday" => return Some((12, 0, 1)),
@@ -107,8 +108,8 @@ fn clock(words: &[&str]) -> Option<(u8, u8, usize)> {
     let (hour, minute) = (digits(hour)?, minute.map_or(Some(0), digits)?);
     let hour = match half {
         Some(pm) if (1..=12).contains(&hour) => hour % 12 + if pm { 12 } else { 0 },
-        // "14:30" says it all, and so does "17". "9:30" may be in the evening.
-        None if hour >= 13 || (has_minutes && (hour == 0 || first.starts_with('0'))) => hour,
+        // "14:30" says it all, and so does "at 17". "9:30" may be in the evening.
+        None if (hour >= 13 && (has_minutes || after_at)) || (has_minutes && (hour == 0 || first.starts_with('0'))) => hour,
         _ => return None,
     };
     (hour < 24 && minute < 60).then_some((hour, minute, taken))
@@ -145,10 +146,21 @@ pub fn when(text: &str, now: Moment) -> Option<When> {
             ["tomorrow", ..] => (Some(later(today, 1)), 1),
             ["the", "day", "after", "tomorrow", ..] => (Some(later(today, 2)), 4),
             ["day", "after", "tomorrow", ..] => (Some(later(today, 2)), 3),
-            // "next" and "this" mean the coming one. Said on that very day nobody knows which week is meant.
-            ["next" | "this", name, ..] if weekday(name).is_some() => {
+            // "this" means the coming one. Said on that very day nobody knows which week is meant.
+            ["this", name, ..] if weekday(name).is_some() => {
                 let name = weekday(name)?;
                 (Some(until(later(today, 1), |day| day.weekday == name, 6).filter(|_| name != today.weekday)?), 2)
+            }
+            // "next" is only clear if the coming one is in the week after this one, and is not tomorrow. Some mean the one
+            // after the coming one.
+            ["next", name, ..] if weekday(name).is_some() => {
+                let name = weekday(name)?;
+                let ahead = (name + 7 - today.weekday) % 7;
+                let monday = (7 - today.weekday) % 7 + 1;
+                if ahead < 2 || ahead < monday {
+                    return None;
+                }
+                (Some(later(today, ahead.into())), 2)
             }
             [name, ..] if weekday(name).is_some() => {
                 let name = weekday(name)?;
@@ -176,7 +188,7 @@ pub fn when(text: &str, now: Moment) -> Option<When> {
         } else if matches!(rest[0], "at" | "on") && rest.len() > 1 {
             at += 1;
         } else {
-            let (hour, minute, taken) = clock(rest)?;
+            let (hour, minute, taken) = clock(rest, at > 0 && words[at - 1] == "at")?;
             if said.time.replace((hour, minute)).is_some() {
                 return None;
             }
@@ -241,6 +253,7 @@ mod tests {
             ("in a week", "2027-01-07"),
             ("today at noon", "2026-12-31 12:00"),
             ("at 14:30", "2026-12-31 14:30"),
+            ("friday at 17", "2027-01-01 17:00"),
             ("tomorrow at 12 am", "2027-01-01 00:00"),
             ("tomorrow 12:15 pm", "2027-01-01 12:15"),
             ("tomorrow at 09:30", "2027-01-01 09:30"),
@@ -268,6 +281,10 @@ mod tests {
             "13 pm",
             "tomorrow at 25:00",
             "next thursday",
+            "next friday",
+            "next sunday",
+            "friday 17",
+            "on 17",
             "thursday",
             "on the 31st",
             "on the 32nd",
@@ -287,6 +304,8 @@ mod tests {
     #[test]
     fn knows_the_calendar() {
         let january = Moment { year: 2027, month: 1, day: 31, weekday: 0, hour: 8, minute: 0 };
+        assert_eq!(said("next monday", january), None, "that is tomorrow");
+        assert_eq!(said("next tuesday", january).as_deref(), Some("2027-02-02"));
         assert_eq!(said("on the 30th", january), None, "February has none");
         assert_eq!(said("on the 3rd", january).as_deref(), Some("2027-02-03"));
         assert_eq!(said("29 february", Moment { year: 2028, ..january }).as_deref(), Some("2028-02-29"));

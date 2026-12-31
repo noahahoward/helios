@@ -87,6 +87,8 @@ pub enum NotDone {
     BadFolder(String),
     TooMuch,
     NotText,
+    /// A page that could do something by itself, with what of it is not allowed.
+    ActivePage(String),
     /// This file is not the one that was found any more.
     Changed(String),
     /// It would have to go to another disk. That is not one step, so it is not done.
@@ -107,6 +109,7 @@ impl std::fmt::Display for NotDone {
             NotDone::BadFolder(name) => write!(f, "\"{name}\" is not a folder that this can go into"),
             NotDone::TooMuch => f.write_str("that is more text than one file may hold"),
             NotDone::NotText => f.write_str("that is not a text"),
+            NotDone::ActivePage(what) => write!(f, "only a plain page is written, one without {what}. Addresses may stand in <a href> and in the text"),
             NotDone::Changed(name) => write!(f, "\"{name}\" has changed since it was found"),
             NotDone::OtherDisk(name) => write!(f, "\"{name}\" would have to go to another disk"),
             NotDone::Failed(why) => write!(f, "it did not work, and nothing was changed: {why}"),
@@ -333,16 +336,100 @@ pub fn new_names(name: &str, kind: TextKind) -> std::result::Result<impl Iterato
     Ok((1..1000).map(numbered).filter(|name| name.len() <= LONGEST_NAME))
 }
 
-/// What goes into the file. A page gets a rule in front that lets no script run and nothing be fetched, because a model may
+/// Elements that run, load, send or lead elsewhere. `svg` and `math` have rules of their own for all of that.
+const NOT_IN_A_PAGE: [&str; 13] = ["script", "iframe", "frame", "frameset", "object", "embed", "applet", "portal", "link", "base", "form", "svg", "math"];
+
+/// Whether a value or a style names an address that would be fetched or run.
+fn leads_away(value: &str) -> bool {
+    ["http:", "https:", "//", "javascript:", "vbscript:"].iter().any(|part| value.contains(part))
+}
+
+/// The attributes of the tag that goes on here, with their values, read the way a browser reads them.
+fn attributes(mut rest: &str) -> Vec<(&str, &str)> {
+    let space = |sign: char| sign.is_ascii_whitespace();
+    let mut all = vec![];
+    loop {
+        rest = rest.trim_start_matches(|sign| space(sign) || sign == '/');
+        let Some(first) = rest.chars().next().filter(|&sign| sign != '>') else { return all };
+        // The first sign belongs to the name whatever it is, also a "=".
+        let after = &rest[first.len_utf8()..];
+        let end = after.find(|sign| space(sign) || matches!(sign, '/' | '>' | '=')).map_or(rest.len(), |at| at + first.len_utf8());
+        let (name, after) = rest.split_at(end);
+        rest = after.trim_start_matches(space);
+        let mut value = "";
+        if let Some(after) = rest.strip_prefix('=') {
+            let after = after.trim_start_matches(space);
+            (value, rest) = match after.chars().next() {
+                Some(quote @ ('"' | '\'')) => after[1..].split_once(quote).unwrap_or((&after[1..], "")),
+                _ => after.split_at(after.find(|sign| space(sign) || sign == '>').unwrap_or(after.len())),
+            };
+        }
+        all.push((name, value));
+    }
+}
+
+/// What makes this more than a plain page. Nothing is taken out of it: it is written as it is or not at all.
+fn active_part(page: &str) -> Option<String> {
+    let page = page.to_ascii_lowercase();
+    // Every "<" may begin a tag, wherever it stands. No tag may hold another one, so none can hide behind quotes.
+    for (at, _) in page.match_indices('<') {
+        let rest = &page[at + 1..];
+        if !rest.starts_with(|sign: char| sign.is_ascii_alphabetic()) {
+            continue;
+        }
+        let end = rest.find(|sign: char| sign.is_ascii_whitespace() || matches!(sign, '/' | '>')).unwrap_or(rest.len());
+        let (tag, rest) = rest.split_at(end);
+        if NOT_IN_A_PAGE.contains(&tag) {
+            return Some(format!("<{tag}>"));
+        }
+        if tag.contains('<') {
+            return Some("a tag inside of a tag".into());
+        }
+        for (name, value) in attributes(rest) {
+            if name.starts_with("on") {
+                return Some(format!("the attribute {name}"));
+            }
+            if name == "http-equiv" {
+                return Some("http-equiv".into());
+            }
+            if name.contains('<') || value.contains('<') {
+                return Some("a \"<\" inside of a tag".into());
+            }
+            // Signs written as codes would hide an address.
+            if ["&#", "&colon", "&sol", "&bsol", "&tab", "&newline"].iter().any(|code| value.contains(code)) {
+                return Some(format!("signs written as codes in {name}"));
+            }
+            // As a browser takes an address: without breaks and tabs, and a backslash like a slash.
+            let address: String = value.chars().filter(|sign| !sign.is_control()).map(|sign| if sign == '\\' { '/' } else { sign }).collect();
+            let address = address.trim();
+            let is_link = tag == "a" && name == "href";
+            let is_bad = if is_link { ["javascript:", "vbscript:", "data:"].iter().any(|start| address.starts_with(start)) } else { leads_away(address) };
+            if is_bad {
+                return Some(format!("such an address in {name} of <{tag}>"));
+            }
+        }
+        if tag == "style" {
+            let style = &rest[..rest.find("</style").unwrap_or(rest.len())];
+            if leads_away(style) || style.contains("@import") || style.contains('\\') {
+                return Some("addresses, @import or backslashes in <style>".into());
+            }
+        }
+    }
+    None
+}
+
+/// What goes into the file. A page that could do something by itself is refused, and the others get a rule in front that lets no script run and nothing be fetched, because a model may
 /// have written it.
 pub fn new_content(text: &str, kind: TextKind) -> std::result::Result<String, NotDone> {
-    const RULE: &str =
-        "<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:\">";
+    const RULE: &str = "<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'\">";
     if text.contains('\0') {
         return Err(NotDone::NotText);
     }
     let all = match kind {
         TextKind::Html => {
+            if let Some(what) = active_part(text) {
+                return Err(NotDone::ActivePage(what));
+            }
             let body = text.trim_start_matches('\u{feff}').trim_start();
             // After the first line that says what it is, so that the page is still read the modern way.
             let after = body.get(..9).filter(|start| start.eq_ignore_ascii_case("<!doctype")).and_then(|_| body.find('>')).map_or(0, |end| end + 1);
@@ -439,6 +526,49 @@ mod tests {
     }
 
     #[test]
+    fn only_a_plain_page_is_written() {
+        for bad in [
+            "<script>x()</script>",
+            "<SCRIPT src=a.js>",
+            "<iframe srcdoc=x>",
+            "<object data=a>",
+            "<embed src=a>",
+            "<link rel=stylesheet href=a.css>",
+            "<base href=/x>",
+            "<form action=a>",
+            "<svg><a></a></svg>",
+            "<meta http-equiv=\"refresh\" content=\"0;url=a\">",
+            "<meta HTTP-EQUIV = refresh>",
+            "<img src=x onerror=a()>",
+            "<img/onload=a()>",
+            "<p title=\"a\"onclick='a()'>",
+            "<img src=\"https://x.example/a.png\">",
+            "<img src='//x.example/a.png'>",
+            "<img src=\"\\\\x.example\\a\">",
+            "<video poster=HTTP://x.example>",
+            "<a href=\"javascript:a()\">",
+            "<a href=\" java\nscript:a()\">",
+            "<a href=\"javascript&colon;a()\">",
+            "<a href=\"&#106;avascript:a()\">",
+            "<a href=\"data:text/html,x\">",
+            "<a href=a ping=https://x.example>",
+            "<div style=\"background:url(http://x.example)\">",
+            "<style>@import 'a.css';</style>",
+            "<style>p{background:url(//x.example/a)}</style>",
+            // A browser takes the title for text, so the picture after it is real.
+            "<title><a b=\"</title><img src=x onerror=a()>\">",
+            "<!--><img src=x onerror=a()>-->",
+        ] {
+            assert!(matches!(new_content(bad, TextKind::Html), Err(NotDone::ActivePage(_))), "{bad}");
+        }
+        let plain = "<!doctype html><title>Fish</title><style>h1 { color: red }</style><h1 class=\"on\">one = 1 // see https://x.example</h1>\
+            <ul><li><a href=\"https://x.example/?a=1&b=2\">https://x.example</a></li></ul><img src=\"data:image/png;base64,AAAA\" alt=fish>";
+        let page = new_content(plain, TextKind::Html).unwrap();
+        assert!(page.contains("form-action 'none'; base-uri 'none'") && page.ends_with("alt=fish>"), "{page}");
+        assert!(new_content("<script>", TextKind::Txt).is_ok(), "as a text it is only text");
+    }
+
+    #[test]
     fn a_new_text_has_a_harmless_name() {
         let names = |name, kind| new_names(name, kind).map(|names| names.take(2).collect::<Vec<_>>());
         assert_eq!(names("fish.HTML", TextKind::Html).unwrap(), ["fish.html", "fish 2.html"]);
@@ -449,7 +579,7 @@ mod tests {
         assert_eq!(new_content(&"x".repeat(MOST_TEXT), TextKind::Txt).map(|text| text.len()), Ok(MOST_TEXT));
         assert_eq!(new_content(&"x".repeat(MOST_TEXT + 1), TextKind::Txt), Err(NotDone::TooMuch));
         assert_eq!(new_content("a\0", TextKind::Md), Err(NotDone::NotText));
-        let page = new_content("<!DOCTYPE html>\n<h1>Fish</h1><script>x()</script>", TextKind::Html).unwrap();
+        let page = new_content("<!DOCTYPE html>\n<h1>Fish</h1>", TextKind::Html).unwrap();
         assert!(page.starts_with("<!DOCTYPE html><meta charset") && page.contains("default-src 'none'"), "{page}");
         assert!(new_content("<h1>ä</h1>", TextKind::Html).unwrap().starts_with("<meta charset"));
     }

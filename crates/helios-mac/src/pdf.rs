@@ -1,5 +1,5 @@
 //! The text of a PDF and where each word stands, through PDFKit of macOS.
-use crate::{files::read, text};
+use crate::ffi::{O_NOFOLLOW, O_NONBLOCK};
 use helios_core::{ErrorCode, Problem, Result};
 use helios_platform::{
     files::File,
@@ -7,7 +7,12 @@ use helios_platform::{
 };
 use objc2::{class, msg_send, rc::Retained, rc::autoreleasepool, runtime::AnyObject};
 use objc2_core_foundation::CGRect;
-use objc2_foundation::{NSRange, NSString, NSURL};
+use objc2_foundation::{NSData, NSRange, NSString};
+use std::{
+    fs,
+    io::Read,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
+};
 
 #[link(name = "PDFKit", kind = "framework")]
 unsafe extern "C" {
@@ -18,7 +23,7 @@ unsafe extern "C" {
 const MOST_PAGES: usize = 100;
 const MOST_WORDS: usize = 3_000;
 /// Larger files are not opened.
-const LARGEST: u64 = 200_000_000;
+const LARGEST: u64 = 100_000_000;
 /// `kPDFDisplayBoxCropBox`: what is seen of the page.
 const SEEN: isize = 1;
 
@@ -37,6 +42,27 @@ fn ranges(text: &str) -> Vec<(NSRange, &str)> {
         at += piece.encode_utf16().count();
     }
     found
+}
+
+/// What is in the file that was found. It is opened once, and everything is asked of what was opened, so that nothing put
+/// in its place meanwhile is read.
+fn content(file: &File, most: u64) -> Result<Vec<u8>> {
+    let problem = |code| Problem::about(code, file.name());
+    let opened = fs::OpenOptions::new().read(true).custom_flags(O_NOFOLLOW | O_NONBLOCK).open(&file.path).map_err(|why| {
+        // A link in its place makes the opening fail.
+        let is_there = fs::symlink_metadata(&file.path).is_ok();
+        problem(if why.kind() == std::io::ErrorKind::NotFound && !is_there { ErrorCode::FileNotFound } else { ErrorCode::TargetChanged })
+    })?;
+    let data = opened.metadata().map_err(|_| problem(ErrorCode::FileNotReadable))?;
+    if (data.dev(), data.ino()) != file.which {
+        return Err(problem(ErrorCode::TargetChanged));
+    }
+    if !data.is_file() || data.len() > most {
+        return Err(problem(ErrorCode::FileNotReadable));
+    }
+    let mut bytes = vec![];
+    opened.take(most + 1).read_to_end(&mut bytes).map_err(|_| problem(ErrorCode::FileNotReadable))?;
+    if bytes.len() as u64 > most { Err(problem(ErrorCode::FileNotReadable)) } else { Ok(bytes) }
 }
 
 /// # Safety
@@ -68,20 +94,14 @@ unsafe fn page(page: &AnyObject) -> PdfPage {
 impl Pdfs for MacPdfs {
     fn read(&self, file: &File) -> Result<Pdf> {
         let unreadable = || Problem::about(ErrorCode::FileNotReadable, file.name());
-        let now = read(&file.path).map_err(|_| Problem::about(ErrorCode::FileNotFound, file.name()))?;
-        if now.which != file.which {
-            return Err(Problem::about(ErrorCode::TargetChanged, file.name()));
-        }
-        if now.bytes > LARGEST || now.holds_more {
-            return Err(unreadable());
-        }
+        let bytes = content(file, LARGEST)?;
         autoreleasepool(|_| {
             // SAFETY: the signatures are those of PDFDocument. `init` gives nothing back for what is no PDF.
             unsafe {
-                _ = PDFDocumentDidUnlockNotification;
-                let url = NSURL::fileURLWithPath(&text(&file.path.to_string_lossy()));
+                std::hint::black_box(PDFDocumentDidUnlockNotification);
+                let data = NSData::with_bytes(&bytes);
                 let document: objc2::rc::Allocated<AnyObject> = msg_send![class!(PDFDocument), alloc];
-                let document: Option<Retained<AnyObject>> = msg_send![document, initWithURL: &*url];
+                let document: Option<Retained<AnyObject>> = msg_send![document, initWithData: &*data];
                 let document = document.ok_or_else(unreadable)?;
                 let locked: bool = msg_send![&*document, isLocked];
                 if locked {
@@ -104,8 +124,10 @@ impl Pdfs for MacPdfs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{files::read, text};
     use helios_platform::table::tables;
-    use std::{ffi::c_void, fs, os::unix::ffi::OsStrExt, path::Path};
+    use objc2_foundation::NSURL;
+    use std::{ffi::c_void, os::unix::ffi::OsStrExt, path::Path};
 
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
@@ -161,8 +183,34 @@ mod tests {
         assert!(pdf.pages[0].text.contains("Sales of the year") && pdf.pages[1].text.trim().is_empty(), "{:?}", pdf.pages);
         let found = tables(&pdf.pages[0].words);
         assert_eq!(found.len(), 1, "{:?}", pdf.pages[0].words);
-        assert_eq!(found[0].as_tabs(), "Item\tUnit price\tCount\nTea\t2.50\t120\nCoffee\t3.00\t85\nJuice\t4.10\t7");
+        assert_eq!(found[0].as_tabs(false), "Item\tUnit price\tCount\nTea\t2.50\t120\nCoffee\t3.00\t85\nJuice\t4.10\t7");
         assert_eq!(not.unwrap().map_err(|problem| problem.code), Err(ErrorCode::FileNotReadable));
+    }
+
+    #[test]
+    fn nothing_else_is_read_in_its_place() {
+        let folder = std::env::temp_dir().join(format!("helios-pdf-swap-{}", std::process::id()));
+        fs::create_dir_all(folder.join("folder.pdf")).unwrap();
+        let (path, moved, other) = (folder.join("a.pdf"), folder.join("moved.pdf"), folder.join("other.pdf"));
+        fs::write(&path, "mine").unwrap();
+        fs::write(&other, "other").unwrap();
+        let file = read(&path).unwrap();
+        let code = |file: &File, most| content(file, most).map_err(|problem| problem.code);
+        let mine = code(&file, 4);
+        let large = code(&file, 3);
+        let not_a_file = code(&read(&folder.join("folder.pdf")).unwrap(), 1000);
+        fs::rename(&path, &moved).unwrap();
+        let gone = code(&file, 100);
+        // A link, also one to the very same file.
+        std::os::unix::fs::symlink(&moved, &path).unwrap();
+        let linked = code(&file, 100);
+        fs::remove_file(&path).unwrap();
+        fs::rename(&other, &path).unwrap();
+        let swapped = code(&file, 100);
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(mine, Ok(b"mine".to_vec()));
+        assert_eq!((large, not_a_file), (Err(ErrorCode::FileNotReadable), Err(ErrorCode::FileNotReadable)));
+        assert_eq!((gone, linked, swapped), (Err(ErrorCode::FileNotFound), Err(ErrorCode::TargetChanged), Err(ErrorCode::TargetChanged)));
     }
 
     #[test]
