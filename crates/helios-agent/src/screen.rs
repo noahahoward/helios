@@ -61,6 +61,10 @@ pub(crate) struct Seat<'a> {
     pub sat_by_itself: bool,
     /// The app it has looked at last.
     looked_at: Option<u32>,
+    /// What the model has asked to see next: the lists of the Dock and the menu bar, or the window alone.
+    closer: Option<String>,
+    /// The last thing it did was to ask for that.
+    has_looked: bool,
 }
 impl Drop for Seat<'_> {
     fn drop(&mut self) {
@@ -74,7 +78,7 @@ impl Drop for Seat<'_> {
 pub(crate) fn lines(sees: bool) -> Vec<&'static str> {
     let one = || vec!["e1".to_string()];
     let any = vec!["e1".to_string(), "e2".to_string()];
-    Choices { pressable: one(), editable: one(), scrollable: one(), any, has_menu: true, can_look: false, can_point: sees, can_drag_at: false }.lines()
+    Choices { pressable: one(), editable: one(), scrollable: one(), any, has_menu: true, can_look: true, can_point: sees, can_drag_at: sees }.lines()
 }
 
 impl Screen {
@@ -118,6 +122,8 @@ impl Screen {
             pressed: None,
             sat_by_itself: false,
             looked_at: None,
+            closer: None,
+            has_looked: false,
         };
         if let Some(takeover) = &self.takeover {
             takeover.start();
@@ -215,11 +221,16 @@ impl Seat<'_> {
         }
         let since = Instant::now();
         let mut scene = self.screen.hand.read(&self.work.app)?;
+        let closer = self.closer.take();
+        if closer.as_deref() == Some("screen") {
+            scene.others = self.screen.hand.bars();
+        }
         if let Some(sight) = &mut self.sight {
             let hand = &self.screen.hand;
             // The display the window is on, or else the one with the pointer.
             let at = scene.tree.window.as_ref().map_or_else(|| hand.fingers.pointer(), |window| window.frame.center());
-            (scene.view, self.about_picture) = match hand.around.display_at(at) {
+            let display = hand.around.display_at(at).filter(|_| closer.as_deref() != Some("window"));
+            (scene.view, self.about_picture) = match display {
                 Some(display) => sight.see_screen(&scene, (display, hand.hides()), since, &hand.arbiter),
                 None => sight.see(&scene, since, &hand.arbiter),
             };
@@ -274,6 +285,17 @@ impl Seat<'_> {
         let mut hasher = DefaultHasher::new();
         (&words, format!("{:?}", step.action)).hash(&mut hasher);
         let key = hasher.finish();
+        if let Action::Look(at) = &step.action
+            && matches!(at.as_str(), "screen" | "window")
+        {
+            // Changes nothing. What came of the last action stays open, and looking for ever counts as failing.
+            if self.has_looked {
+                self.failures += SAME_AGAIN;
+            }
+            (self.has_looked, self.closer) = (true, Some(at.clone()));
+            return Ok("you see it now.".into());
+        }
+        self.has_looked = false;
         let is_wait = matches!(step.action, Action::Wait { .. });
         if !is_wait && self.tried.get(&key).is_some_and(|(times, has_worked)| *times > 2 || !has_worked) {
             self.failures += SAME_AGAIN;

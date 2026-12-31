@@ -780,6 +780,34 @@ impl ScreenReader for MacReader {
         false
     }
 
+    fn bars(&self, pids: &[u32]) -> Vec<(u32, Element)> {
+        let end = std::time::Instant::now() + std::time::Duration::from_millis(600);
+        let mut found = vec![];
+        for &pid in pids {
+            let Some(root) = Ax::app(pid) else { continue };
+            // The icons of the Dock stand in a list, the symbols of the menu bar in a bar of their own.
+            let lists = root.all("AXChildren", 4).into_iter().filter(|part| kind(part).as_deref() == Some("AXList"));
+            let extras = root.ask(["AXExtrasMenuBar"]).ok().and_then(|[extras]| ax(&extras));
+            for node in lists.chain(extras).flat_map(|holder| holder.all("AXChildren", 60)) {
+                if std::time::Instant::now() >= end {
+                    return found;
+                }
+                let alone = Limits { visited: 1, listed: 1, depth: 2, children: 30, total: std::time::Duration::from_millis(100) };
+                let element = tree::read(&Reading, vec![node.clone()], EVERYWHERE, context(&node), alone).0.pop();
+                found.extend(element.map(|element| (pid, element)));
+            }
+            // A panel that is open, such as the one of Control Center.
+            for window in root.all("AXWindows", 4) {
+                let total = end.saturating_duration_since(std::time::Instant::now());
+                let limits = Limits { visited: 300, listed: 40, depth: 12, children: 40, total };
+                let elements = tree::read(&Reading, vec![window.clone()], EVERYWHERE, context(&window), limits).0;
+                let is_control = |element: &Element| !element.role.is_content() && !matches!(element.role, Role::Group | Role::Image | Role::Other);
+                found.extend(elements.into_iter().filter(is_control).map(|element| (pid, element)));
+            }
+        }
+        found
+    }
+
     fn wake(&self, app: &App) -> bool {
         let Some(root) = Ax::app(app.pid).filter(|_| crate::apps::shows_pages_only_when_asked(app)) else { return false };
         // The first is for apps made with Electron, the second for browsers. Neither knows the name of the other.

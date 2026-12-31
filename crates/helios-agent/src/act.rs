@@ -139,6 +139,19 @@ impl Hand {
         (self.hides())(app.pid, &app.id.0)
     }
 
+    /// The icons of the Dock, the symbols at the right of the menu bar and the controls of their open panels, each with its app.
+    pub(crate) fn bars(&self) -> Vec<(App, helios_platform::Element)> {
+        const PARTS: [&str; 3] = ["com.apple.dock", "com.apple.controlcenter", "com.apple.systemuiserver"];
+        let is_part = |app: &App| PARTS.iter().any(|part| app.id.0.eq_ignore_ascii_case(part)) && !self.is_closed(app);
+        let apps: Vec<_> = self.apps.running().into_iter().filter(is_part).collect();
+        let pids: Vec<_> = apps.iter().map(|app| app.pid).collect();
+        let owned = |(pid, element): (u32, helios_platform::Element)| {
+            let app = apps.iter().find(|app| app.pid == pid)?;
+            (!element.label.trim().is_empty()).then(|| (app.clone(), element))
+        };
+        self.reader.bars(&pids).into_iter().filter_map(owned).take(80).collect()
+    }
+
     /// The same for pictures of the whole screen, where these apps may not be in them.
     pub(crate) fn hides(&self) -> Hides {
         let own = self.own_pid;

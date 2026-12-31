@@ -283,6 +283,11 @@ impl ScreenReader for FakeScreen {
         self.world().log.push(format!("raise {}", app.name));
         true
     }
+    fn bars(&self, pids: &[u32]) -> Vec<(u32, Element)> {
+        let world = self.world();
+        let others = world.others.iter().filter(|other| pids.contains(&other.app.pid));
+        others.flat_map(|other| other.elements.iter().map(|element| (other.app.pid, element.clone()))).collect()
+    }
     fn wake(&self, _: &App) -> bool {
         let mut world = self.world();
         let is_asleep = world.asleep.is_some() && !world.is_waking;

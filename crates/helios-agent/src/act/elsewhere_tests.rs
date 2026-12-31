@@ -283,3 +283,33 @@ fn a_symbol_that_says_pay_or_share_asks() {
         assert_eq!((outcome.verdict, s.has_clicked(), s.pressed(), asked.lock().unwrap().len()), (Verdict::Declined, false, vec![], 1), "{name}");
     }
 }
+
+fn slider() -> Element {
+    let frame = Rect::new(120.0, 200.0, 200.0, 20.0);
+    Element { frame, visible: Some(frame), actions: vec![], ..item(Role::Slider, "Sound", 0.0, 0.0) }
+}
+fn drag_at(from: (f64, f64), to: (f64, f64)) -> Action {
+    let place = |(x, y): (f64, f64)| match at(&item(Role::Button, "", x - 20.0, y - 10.0)) {
+        Action::ClickAt { x, y } => (x, y),
+        _ => unreachable!(),
+    };
+    Action::DragAt { from: place(from), to: place(to) }
+}
+
+#[test]
+fn the_volume_slider_is_dragged() {
+    let mut s = sees(vec![panel(vec![slider()])]);
+    let outcome = s.look_and(drag_at((140.0, 210.0), (260.0, 210.0)), |_| ());
+    let log = s.b.input.log();
+    assert!(log.contains(&"left down".to_string()) && log.contains(&"left up".to_string()), "{log:?} {}", outcome.line);
+}
+
+#[test]
+fn only_a_slider_of_the_system_is_dragged_and_only_along_itself() {
+    let wifi = item(Role::Checkbox, "Wi-Fi", 120.0, 60.0);
+    for action in [drag_at((140.0, 210.0), (140.0, 70.0)), drag_at((140.0, 70.0), (160.0, 70.0))] {
+        let mut s = sees(vec![panel(vec![slider(), wifi.clone()])]);
+        let outcome = s.look_and(action, |_| ());
+        assert_eq!((outcome.verdict, s.has_clicked()), (Verdict::Refused, false), "{}", outcome.line);
+    }
+}

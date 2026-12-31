@@ -579,6 +579,91 @@ fn places(lines: &[(String, f32, helios_core::Rect)], elements: &[helios_platfor
     (pairs.len(), pairs.iter().filter(|(frame, at)| frame.contains(*at)).count())
 }
 
+/// `helios --feed FILE screen`: the picture of the whole main display for five seconds, and what the Dock and the menu bar say
+/// about themselves. Only numbers, as below. Presses nothing.
+fn whole_screen(file: &str) -> Result<(), Box<dyn Error>> {
+    use helios_actions::{Group, Role};
+    use helios_mac::{MacFeed, MacSurroundings, busy};
+    use helios_platform::{Feed, ScreenReader, Surroundings};
+
+    let since = |start: Instant| start.elapsed().as_millis();
+    let around = MacSurroundings;
+    let display = around.display_at(Point { x: 1.0, y: 1.0 }).ok_or("no display")?;
+    let own = std::process::id();
+    let hides: helios_platform::feed::Hides = Arc::new(move |pid, id| pid == own || matches!(Group::of(id), Some(Group::Passwords | Group::SystemPrompt)));
+    let hidden = MacApps.running().iter().filter(|app| hides(app.pid, &app.id.0)).count();
+    let mut report = format!("display {} x {} points | {hidden} running apps are never shown\n", display.width, display.height);
+    let feed = MacFeed::default();
+    let start = Instant::now();
+    let begun = feed.watch_screen(display, hides.clone()).map(|()| since(start));
+    match begun.and_then(|begun| Ok((begun, feed.newest(start)?))) {
+        Err(problem) => report += &format!("no picture: {:?} {} after {} ms\n", problem.code, problem.detail, since(start)),
+        Ok((begun, picture)) => {
+            let first = since(start);
+            let (before, work) = (feed.counted(), busy());
+            std::thread::sleep(Duration::from_secs(5));
+            let (after, work) = (feed.counted(), busy().saturating_sub(work));
+            // Each also looks whether an app has come up that may not be seen.
+            let wait = |_| {
+                let start = Instant::now();
+                let is_there = feed.newest(start).is_ok();
+                (since(start), is_there)
+            };
+            let mut waits: Vec<_> = (0..11).map(wait).collect();
+            waits.sort_unstable();
+            let start = Instant::now();
+            let bytes = feed.jpeg(&picture).map_or(0, |bytes| bytes.len());
+            report += &format!(
+                "{} x {} pixels | begins after {begun} ms, first frame after {first} ms | in 5 s {} frames, {} times \"the same\", Helios itself worked {} ms | \
+                 newest frame: median {} ms, longest {} ms, {} of 11 | JPEG {bytes} bytes, {} ms\n",
+                picture.width,
+                picture.height,
+                after.0 - before.0,
+                after.1 - before.1,
+                work.as_millis(),
+                waits[5].0,
+                waits[10].0,
+                waits.iter().filter(|(_, ok)| *ok).count(),
+                since(start),
+            );
+        }
+    }
+    feed.stop();
+    let reader = helios_mac::MacReader::default();
+    let installed: Vec<_> = MacApps.installed().into_iter().filter_map(|(_, _, path)| path.canonicalize().ok()).collect();
+    for part in ["com.apple.dock", "com.apple.controlcenter", "com.apple.systemuiserver"] {
+        let Some(app) = MacApps.running().into_iter().find(|app| app.id.0.eq_ignore_ascii_case(part)) else { continue };
+        let start = Instant::now();
+        let elements: Vec<_> = reader.bars(&[app.pid]).into_iter().map(|(_, element)| element).collect();
+        let read = since(start);
+        let count = |fits: &dyn Fn(&helios_platform::Element) -> bool| elements.iter().filter(|element| fits(element)).count();
+        // What a click in the picture would find there.
+        let found = |element: &helios_platform::Element| {
+            let at = element.frame.center();
+            around.owner_at(at) == Some(app.pid) && reader.at(&app, at).ok().flatten().is_some_and(|hit| hit.role == element.role)
+        };
+        let apps = |element: &helios_platform::Element| element.file.as_ref().is_some_and(|file| file.extension().is_some_and(|end| end == "app"));
+        let listed = |element: &helios_platform::Element| {
+            apps(element) && element.file.as_ref().and_then(|file| file.canonicalize().ok()).is_some_and(|file| installed.contains(&file))
+        };
+        report += &format!(
+            "{part}: {} controls in {read} ms, {} with a name, {} are found again at their place | {} buttons, {} lists that open, {} symbols that \
+             always ask, {} sliders | {} stand for an app, {} of these are known as installed\n",
+            elements.len(),
+            count(&|element| !element.label.trim().is_empty()),
+            count(&found),
+            count(&|element| element.role == Role::Button),
+            count(&|element| element.role == Role::Popup),
+            count(&|element| element.role == Role::Symbol),
+            count(&|element| element.role == Role::Slider),
+            count(&apps),
+            count(&listed),
+        );
+    }
+    fs::write(file, report)?;
+    Ok(())
+}
+
 /// `helios --feed FILE APP…`: runs the picture of the front window of each of these running apps for five seconds, and writes only
 /// numbers about it into the file, never what is in it. Presses nothing and asks for no permission; at the very first start macOS
 /// itself may ask. Started with `open`, like `--read`.
@@ -590,6 +675,9 @@ pub fn feed() -> Result<(), Box<dyn Error>> {
     let reader = helios_mac::MacReader::default();
     let mut arguments = std::env::args().skip(2);
     let file = arguments.next().ok_or("helios --feed FILE APP…")?;
+    if std::env::args().nth(3).as_deref() == Some("screen") {
+        return whole_screen(&file);
+    }
     let limits = Limits { visited: 1500, listed: 220, depth: 30, children: 80, total: Duration::from_millis(600) };
     let since = |start: Instant| start.elapsed().as_millis();
     let mut report = String::new();

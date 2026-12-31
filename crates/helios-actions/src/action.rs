@@ -72,15 +72,22 @@ const DRAG: Row = ("drag", &[("from", "any-id"), ("to", "any-id")], "drag (from,
 const HOVER: Row = ("hover", &[("on", "any-id")], "hover (on) moves the pointer over an item");
 const MENU: Row = ("menu", &[("path", "path")], "menu (path) chooses from the menu bar, for example [\"View\",\"Zoom In\"]");
 const OPEN_PATH: Row = ("open_path", &[("path", "text-400")], "open_path (path) opens a file or folder");
-const LOOK: Row = ("look", &[("at", "look-id")], "look (at) gets a picture of \"window\", \"screen\" or one item");
+const LOOK: Row = (
+    "look",
+    &[("at", "look-id")],
+    "look (at) \"screen\" lists the Dock and the menu bar symbols with their ids; \"window\" shows the window closer for one turn",
+);
 const WAIT: Row = ("wait", &[("seconds", "to-30"), ("for", "text-60")], "wait (seconds, for) waits until this text appears");
 const CLICK_AT: Row = (
     "click_at",
     &[("x", "to-1000"), ("y", "to-1000")],
     "click_at (x, y) clicks a place in the picture. x runs from 0 at its left edge to 1000 at its right edge, y from 0 at the top to 1000 at the bottom",
 );
-const DRAG_AT: Row =
-    ("drag_at", &[("x", "to-1000"), ("y", "to-1000"), ("x2", "to-1000"), ("y2", "to-1000")], "drag_at (x, y, x2, y2) drags between two places in the picture");
+const DRAG_AT: Row = (
+    "drag_at",
+    &[("x", "to-1000"), ("y", "to-1000"), ("x2", "to-1000"), ("y2", "to-1000")],
+    "drag_at (x, y, x2, y2) drags a volume or brightness slider in the picture from one place on it to another",
+);
 
 const RULES: [(&str, &str); 12] = [
     ("flag", "\"true\" | \"false\""),

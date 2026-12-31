@@ -41,7 +41,7 @@ fn gets_the_newest_picture_with_every_turn_and_clicks_in_it() {
     assert!(
         asked[1].contains("The picture shows the whole screen as it is now")
             && asked[1].contains(r#"\\\"click_at\\\""#)
-            && !asked[1].contains(r#"\\\"drag_at\\\""#)
+            && asked[1].contains(r#"\\\"drag_at\\\""#)
     );
     let (before, after) = asked[1].split_once(PICTURE).unwrap();
     assert!(before.contains("begins: screen of TextEdit]") && after.contains("ends]"), "between the marks of what is only information");
@@ -129,4 +129,41 @@ fn a_place_that_was_refused_can_be_tried_again() {
     let asked = s.b.asked();
     assert!(asked[2].contains("the window has moved"), "{}", asked[2]);
     assert!(!asked[3].contains("tried exactly this"), "{}", asked[3]);
+}
+
+fn with_trash(s: &Sees) {
+    let frame = helios_core::Rect::new(100.0, 700.0, 40.0, 20.0);
+    let trash = Element { frame, visible: Some(frame), actions: vec![helios_platform::Action::Press], ..control(Role::Button, "Trash", 0) };
+    let app = App { pid: 20, id: helios_platform::AppId("com.apple.dock".into()), name: "Dock".into() };
+    let area = helios_core::Rect::new(0.0, 700.0, 1000.0, 100.0);
+    s.b.screen.world().others = vec![helios_test::Other { app, area, window: None, elements: vec![trash] }];
+}
+const LOOK_AT_SCREEN: &str = r#"{"say":"","do":"look","at":"screen","expect":""}"#;
+const LOOK_AT_WINDOW: &str = r#"{"say":"","do":"look","at":"window","expect":""}"#;
+
+/// Costs nothing until it is asked for, and then a model without eyes can press what is there.
+#[test]
+fn the_dock_is_listed_when_the_model_asks_for_it() {
+    for has_vision in [false, true] {
+        let press = r#"{"say":"","do":"click","on":"e3","expect":""}"#;
+        let s = seeing("bars", bold(), &[USE, LOOK_AT_SCREEN, press, &says("Open.")], has_vision);
+        with_trash(&s);
+        s.b.ask("open the trash");
+        let asked = s.b.asked();
+        assert!(!asked[1].contains("In the Dock"), "{}", asked[1]);
+        assert!(asked[2].contains("In the Dock") && asked[2].contains("Trash"), "{}", asked[2]);
+        assert!(s.b.screen.log().contains(&"press trash".to_string()), "{}", asked[3]);
+        assert!(!asked[3].contains("In the Dock:"), "only for one turn");
+        assert!(asked[3].contains("it was pressed"), "{}", asked[3]);
+    }
+}
+
+#[test]
+fn a_closer_look_shows_the_window_for_one_turn() {
+    let s = seeing("closer", bold(), &[USE, LOOK_AT_WINDOW, CLICK, &says("It is bold.")], true);
+    ticks(&s.b);
+    s.b.ask("make it bold");
+    let asked = s.b.asked();
+    let about = |asked: &String| (asked.contains("shows the whole screen as it is"), asked.contains("shows this window as it is"));
+    assert_eq!(asked[1..].iter().map(about).collect::<Vec<_>>(), [(true, false), (false, true), (true, false)]);
 }

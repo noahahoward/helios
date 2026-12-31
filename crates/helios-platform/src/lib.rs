@@ -155,6 +155,11 @@ pub trait ScreenReader: Send + Sync {
     fn raise(&self, _app: &App, _point: Point) -> bool {
         false
     }
+    /// What these apps of the system show at the edges of the screen: the icons of the Dock, the symbols of the menu bar, and the
+    /// controls of a panel they have open. Each with its process.
+    fn bars(&self, _pids: &[u32]) -> Vec<(u32, Element)> {
+        vec![]
+    }
     /// Browsers and apps made like them show what is in their pages only to whoever asks for it once. True if that was done just
     /// now: then it takes them a moment.
     fn wake(&self, app: &App) -> bool;

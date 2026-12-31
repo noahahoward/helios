@@ -25,6 +25,16 @@ pub(super) enum Where {
     Done(Box<Outcome>),
 }
 
+/// The ids an action names.
+fn named(action: &Action) -> Vec<&str> {
+    match action {
+        Action::Click(on) | Action::DoubleClick(on) | Action::RightClick(on) | Action::Hover(on) | Action::Look(on) => vec![on],
+        Action::Type { on, .. } | Action::Scroll { on, .. } => vec![on],
+        Action::Drag { from, to } => vec![from, to],
+        _ => vec![],
+    }
+}
+
 /// A control, or a place, outside of any window that is read.
 struct There {
     app: App,
@@ -39,8 +49,21 @@ impl Hand {
     pub(super) fn elsewhere(&self, work: &mut Work, scene: Scene, step: &Step, epoch: Epoch, stop: StopToken) -> Result<Where> {
         let here = |scene| Ok(Where::Here(Box::new(scene)));
         let done = |outcome| Ok(Where::Done(Box::new(outcome)));
+        if let Some((id, app, hit)) = named(&step.action).iter().find_map(|id| scene.other(id).map(|(app, hit)| (*id, app.clone(), hit.clone()))) {
+            if !matches!(&step.action, Action::Click(on) | Action::RightClick(on) if on == id) {
+                return done(refused(scene, "what is in the Dock and the menu bar can only be clicked."));
+            }
+            return done(self.press_listed(work, scene, app, hit, step, epoch, stop)?);
+        }
+        let screen = || scene.view.clone().filter(|view| view.is_screen && !view.is_old());
+        if let Action::DragAt { from, to } = step.action {
+            return match screen() {
+                Some(view) => done(self.drag_there(work, scene, view, from, to, step, epoch, stop)?),
+                None => here(scene),
+            };
+        }
         let Action::ClickAt { x, y } = step.action else { return here(scene) };
-        let Some(view) = scene.view.clone().filter(|view| view.is_screen && !view.is_old()) else { return here(scene) };
+        let Some(view) = screen() else { return here(scene) };
         let at = view.place(x, y);
         let owner = self.around.owner_at(at).and_then(|pid| self.apps.running().into_iter().find(|app| app.pid == pid));
         // It may be a question of the system.
@@ -86,6 +109,81 @@ impl Hand {
         }
         let window = self.window_of(&owner, at);
         done(self.press_there(work, scene, There { app: owner, at, hit, window, view: Some(view) }, step, epoch, stop)?)
+    }
+
+    /// A control the model has chosen from the list of the Dock and the menu bar.
+    #[allow(clippy::too_many_arguments)]
+    fn press_listed(&self, work: &mut Work, scene: Scene, app: App, hit: Element, step: &Step, epoch: Epoch, stop: StopToken) -> Result<Outcome> {
+        if let Some(opens) = self.opens_from_dock(&app, &hit) {
+            return match opens {
+                Ok(action) => self.act(work, scene, &Step { action, expect: step.expect.clone() }, epoch, stop),
+                Err(why) => Ok(refused(scene, why)),
+            };
+        }
+        // Where it stands in the list of its own.
+        let action = match step.action {
+            Action::RightClick(_) => Action::RightClick("e1".into()),
+            _ => Action::Click("e1".into()),
+        };
+        let at = hit.frame.center();
+        let window = self.window_of(&app, at);
+        let there = There { app, at, hit: Some(hit), window, view: None };
+        self.press_there(work, scene, there, &Step { action, expect: step.expect.clone() }, epoch, stop)
+    }
+
+    /// Only a slider of the system's own panels is dragged, and only along itself.
+    #[allow(clippy::too_many_arguments)]
+    fn drag_there(
+        &self,
+        work: &mut Work,
+        home: Scene,
+        view: Arc<View>,
+        from: (u16, u16),
+        to: (u16, u16),
+        step: &Step,
+        epoch: Epoch,
+        stop: StopToken,
+    ) -> Result<Outcome> {
+        const ONLY: &str = "only a slider of the system's own panels can be dragged, from one place on it to another.";
+        let (at, end) = (view.place(from.0, from.1), view.place(to.0, to.1));
+        let owner = self.around.owner_at(at).and_then(|pid| self.apps.running().into_iter().find(|app| app.pid == pid));
+        let Some(owner) = owner.filter(|app| Group::of(&app.id.0) == Some(Group::System) && !self.is_closed(app)) else {
+            return Ok(refused(home, ONLY));
+        };
+        let slider = |at: Point| self.reader.at(&owner, at).ok().flatten().filter(|hit| hit.role == Role::Slider);
+        let (Some(hit), Some(other)) = (slider(at), slider(end)) else { return Ok(refused(home, ONLY)) };
+        if self.around.owner_at(end) != Some(owner.pid) || !is_the_same(&hit, &other) || !super::is_at(&hit, &other) {
+            return Ok(refused(home, ONLY));
+        }
+        let window = self.window_of(&owner, at);
+        let there = There { app: owner, at, hit: Some(hit), window, view: Some(view) };
+        let scene = Self::there(&there);
+        if let Err(why) = point::looks_the_same(&scene, Instant::now()) {
+            return Ok(refused(home, why));
+        }
+        let assessment = self.judge(work, &scene, &step.action)?;
+        let mut epoch = epoch;
+        if assessment.level != Level::Low {
+            if let Some(outcome) = self.not_agreed(work, &scene, &step.action, assessment, stop)? {
+                return Ok(Outcome { scene: home, ..outcome });
+            }
+            epoch = self.arbiter.epoch();
+        }
+        if let Some(cursor) = &self.cursor {
+            cursor.show(Cursor::Clicking);
+        }
+        let front = self.apps.front().map(|front| front.pid);
+        if let Err(why) = self.is_still_there(&there, &scene, Instant::now()) {
+            return Ok(refused(home, why));
+        }
+        self.signal.check(stop)?;
+        let may_drop = || {
+            let now = self.reader.at(&there.app, end).ok().flatten();
+            self.around.owner_at(end) == Some(there.app.pid) && there.hit.as_ref().zip(now).is_some_and(|(one, two)| is_the_same(one, &two))
+        };
+        self.fingers.drag(at, end, self.puts_back(), epoch, &may_drop)?;
+        work.used.insert(there.app.id.clone());
+        self.after_there(work, &there, front, epoch, stop)
     }
 
     /// An icon in the Dock that stands for an app or a file opens it, by the rules for opening it. None if it only shows
@@ -191,8 +289,13 @@ impl Hand {
     /// Whether the same still lies there, and looks the same.
     fn is_still_there(&self, there: &There, scene: &Scene, since: Instant) -> std::result::Result<(), &'static str> {
         const CHANGED: &str = "the screen changed. Look at it again.";
-        let is_theirs = self.around.owner_at(there.at) == Some(there.app.pid);
-        let now = self.reader.at(&there.app, there.at).ok().flatten();
+        // Chosen from a list, it is asked itself. Its place may be out of sight, such as in a Dock that hides.
+        let is_listed = there.view.is_none();
+        let is_theirs = is_listed || self.around.owner_at(there.at) == Some(there.app.pid);
+        let now = match &there.hit {
+            Some(hit) if is_listed => self.reader.look_again(hit),
+            _ => self.reader.at(&there.app, there.at).ok().flatten(),
+        };
         let is_same = match (&there.hit, &now) {
             (Some(one), Some(other)) => is_the_same(one, other) && super::is_at(one, other) && super::stands_as_before(one, other),
             (None, None) => true,
@@ -200,7 +303,7 @@ impl Hand {
             (None, Some(_)) => !matches!(Group::of(&there.app.id.0), Some(Group::System)),
             (Some(_), None) => false,
         };
-        if !is_theirs || !is_same || self.window_of(&there.app, there.at).title != there.window.title {
+        if !is_theirs || !is_same || !is_listed && self.window_of(&there.app, there.at).title != there.window.title {
             return Err(CHANGED);
         }
         point::looks_the_same(scene, since).map_err(|_| CHANGED)
@@ -240,6 +343,8 @@ impl Hand {
         match (&there.hit, native.filter(|_| !slider)) {
             (Some(hit), Some(native)) if matches!(action, Action::ClickAt { .. } | Action::Click(_)) => self.reader.perform(hit, native)?,
             (Some(hit), _) if matches!(action, Action::RightClick(_)) => self.reader.perform(hit, Native::ShowMenu)?,
+            // Without a picture nobody would see where the pointer lands.
+            _ if there.view.is_none() => return Ok(refused(home, "it cannot be pressed from the list. Click it in the picture.")),
             _ => self.fingers.click(there.at, false, 1, self.puts_back(), epoch)?,
         }
         work.used.insert(there.app.id.clone());
@@ -277,7 +382,11 @@ impl Hand {
         if let Some(cursor) = &self.cursor {
             cursor.show(Cursor::Thinking);
         }
-        let (verdict, line) = news.unwrap_or((Verdict::NoEffect, "no change was seen".into()));
+        let unseen = match there.view {
+            Some(_) => (Verdict::NoEffect, "no change was seen"),
+            None => (Verdict::Unexpected, "it was pressed. What has opened is not in the list of the window: look (at) \"screen\""),
+        };
+        let (verdict, line) = news.unwrap_or((unseen.0, unseen.1.into()));
         Ok(Outcome { verdict, line, scene: self.read(&work.app)? })
     }
 }
