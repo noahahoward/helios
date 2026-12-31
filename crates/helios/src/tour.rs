@@ -397,10 +397,12 @@ fn numbers(shot: &dyn Fn() -> helios_platform::Shot, mut elements: Vec<helios_pl
     let print_time = since(start) / 2;
     let picture = &pictures[1];
     let (width, height) = (picture.width as usize, picture.height as usize);
-    // An edge that is all black would mean that the picture does not begin and end where it says.
+    // Rows and columns at the edges that are all black: top, bottom, left, right. A single one would mean that the picture does
+    // not begin and end where it says.
     let is_black = |x: usize, y: usize| picture.rgba[(y * width + x) * 4..][..3] == [0; 3];
-    let rows = [0, height - 1].map(|y| (0..width).all(|x| is_black(x, y)));
-    let columns = [0, width - 1].map(|x| (0..height).all(|y| is_black(x, y)));
+    let (row, column) = (|y: &usize| (0..width).all(|x| is_black(x, *y)), |x: &usize| (0..height).all(|y| is_black(*x, y)));
+    let (top, bottom) = ((0..height).take_while(row).count(), (0..height).rev().take_while(row).count());
+    let (left, right) = ((0..width).take_while(column).count(), (0..width).rev().take_while(column).count());
     let start = Instant::now();
     let bytes = jpeg(picture).map_or(0, |bytes| bytes.len());
     let jpeg_time = since(start);
@@ -411,11 +413,16 @@ fn numbers(shot: &dyn Fn() -> helios_platform::Shot, mut elements: Vec<helios_pl
     let ((_, first_read), (lines, second_read)) = (read(), read());
     let lines = lines.unwrap_or_default();
     let (count, sure, before) = (lines.len(), lines.iter().filter(|line| line.1 >= 0.4).count(), elements.len());
+    // Whether places in the picture are places on the screen: words that only one control has, and that lie on it.
+    let says = |line: &str| elements.iter().filter(|one| one.label == line || one.value.as_deref() == Some(line)).map(|one| one.frame).collect::<Vec<_>>();
+    let pairs: Vec<_> = lines.iter().filter_map(|(text, _, at)| if let [frame] = says(text)[..] { Some((frame, at.center())) } else { None }).collect();
+    let (same, on_it) = (pairs.len(), pairs.iter().filter(|(frame, at)| frame.contains(*at)).count());
     picture::add_seen(&mut elements, lines);
     format!(
         "{width} x {height} pixels of {} x {} points | picture: first {first} ms, median {} ms, longest {} ms | two in a row the same: {}, {print_time} ms \
-         each | black edges {rows:?} {columns:?} | JPEG {bytes} bytes, {jpeg_time} ms | {count} lines read, {sure} of them sure, first time {first_read} ms, \
-         then {second_read} ms | {before} controls, {} lines new to them",
+         each | black edges {top} {bottom} {left} {right} | JPEG {bytes} bytes, {jpeg_time} ms | {count} lines read, {sure} of them sure, first time {first_read} ms, \
+         then {second_read} ms | {before} controls, {same} lines with the words of one of them, \
+         {on_it} of these lie on it, {} lines new to them",
         picture.captured.width,
         picture.captured.height,
         times[5],

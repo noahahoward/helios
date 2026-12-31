@@ -186,7 +186,8 @@ fn take_if(is_allowed: bool, shot: Shot, max_pixels: u32) -> Result<Picture> {
                 let found = picture::find(app, window, &listed).ok_or_else(gone)?;
                 let others = windows.iter().map(|one| (title(one), place(one).1, place(one).2));
                 (display, seen) = content.display(with_menus(listed[found].frame, others))?;
-                // To macOS the desktop is a window of the Finder, as large as the display.
+                // To macOS the desktop is a window of the Finder, as large as the display. Asked for alone it gives a black picture,
+                // so whoever wants to see it takes the display.
                 let behind: Vec<_> = windows.iter().copied().filter(|one| place(one).1 < USUAL).collect();
                 let (apps, behind) = (NSArray::from_slice(&[theirs]), NSArray::from_slice(&behind));
                 // SAFETY: valid objects of the kinds the header names.
@@ -213,7 +214,13 @@ fn take_if(is_allowed: bool, shot: Shot, max_pixels: u32) -> Result<Picture> {
                 };
             }
         }
-        photograph(display, &filter, seen, max_pixels)
+        let picture = photograph(display, &filter, seen, max_pixels)?;
+        // macOS lists only apps with a window. If Helios opened its first one just now, it could be in this picture.
+        let shows_all = matches!(shot, Shot::Display(_) | Shot::Region(_, None));
+        if shows_all && own.is_empty() && !Content::now()?.own().is_empty() {
+            return take_if(true, shot, max_pixels);
+        }
+        Ok(picture)
     })
 }
 

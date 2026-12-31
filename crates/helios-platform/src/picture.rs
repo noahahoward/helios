@@ -71,18 +71,26 @@ pub struct Candidate {
 }
 
 /// Which of them is this window of the app. The accessibility interface of macOS gives no number, so there it is the title and
-/// the frame, and of several the closest. None if it is not there, or no longer where it was.
+/// the frame, and of several the closest. Browsers put their own name behind the title of the page, but only in one of the two
+/// places: if no title is the same, a single window at that place is enough whose title is a part of the other. None if it is
+/// not there, or no longer where it was.
 pub fn find(app: &App, window: &WindowRef, all: &[Candidate]) -> Option<usize> {
     let gap = |frame: &Rect| {
         let (one, other) = (frame, &window.frame);
         [one.x - other.x, one.y - other.y, one.width - other.width, one.height - other.height].map(f64::abs).into_iter().fold(0.0, f64::max)
     };
-    let is_it = |one: &Candidate| match window.number {
-        0 => one.title == window.title && gap(&one.frame) <= SAME,
-        number => one.number == number,
-    };
-    let ours = all.iter().enumerate().filter(|(_, one)| one.pid == app.pid && is_it(one));
-    ours.min_by(|(_, one), (_, other)| gap(&one.frame).total_cmp(&gap(&other.frame))).map(|(place, _)| place)
+    let ours = || all.iter().enumerate().filter(|(_, one)| one.pid == app.pid);
+    if window.number != 0 {
+        return ours().find(|(_, one)| one.number == window.number).map(|(place, _)| place);
+    }
+    let here = || ours().filter(|(_, one)| gap(&one.frame) <= SAME);
+    let same = here().filter(|(_, one)| one.title == window.title);
+    if let Some((place, _)) = same.min_by(|(_, one), (_, other)| gap(&one.frame).total_cmp(&gap(&other.frame))) {
+        return Some(place);
+    }
+    let is_part = |one: &str, other: &str| !one.is_empty() && other.contains(one);
+    let mut alike = here().filter(|(_, one)| is_part(&one.title, &window.title) || is_part(&window.title, &one.title));
+    alike.next().filter(|_| alike.next().is_none()).map(|(place, _)| place)
 }
 
 /// Less sure than this is a guess.
@@ -222,6 +230,23 @@ mod tests {
         assert_eq!((found(wanted(5, "Renamed")), found(wanted(1, "Notes"))), (Some(5), None), "a number is enough, but only in the same app");
         let larger = WindowRef { frame: Rect::new(100.0, 50.0, 800.0, 603.0), ..wanted(0, "Other") };
         assert_eq!(found(larger), None, "another size");
+    }
+
+    #[test]
+    fn a_browser_may_add_its_name() {
+        let app = App { pid: 7, id: AppId("a".into()), name: "A".into() };
+        let frame = Rect::new(0.0, 39.0, 800.0, 600.0);
+        let find = |wanted: &str, titles: &[(&str, f64)]| {
+            let all: Vec<_> =
+                titles.iter().map(|(title, x)| Candidate { number: 1, pid: 7, title: title.to_string(), frame: Rect { x: *x, ..frame } }).collect();
+            find(&app, &WindowRef { number: 0, title: wanted.into(), frame, is_dialog: false }, &all)
+        };
+        assert_eq!(find("New Tab - Browser", &[("Inbox", 0.0), ("New Tab", 0.0)]), Some(1));
+        assert_eq!(find("New Tab", &[("New Tab - Browser", 0.0)]), Some(0));
+        assert_eq!(find("Tab - Browser", &[("Tab", 0.0), ("Tab - Browser", 1.0)]), Some(1), "the same title is better");
+        assert_eq!(find("New Tab - Browser", &[("New Tab", 0.0), ("Tab", 0.0)]), None, "nobody knows which");
+        assert_eq!(find("New Tab - Browser", &[("New Tab", 3.0), ("", 0.0)]), None, "elsewhere, or without any title");
+        assert_eq!(find("", &[("New Tab", 0.0)]), None);
     }
 
     fn element(role: Role, label: &str, value: Option<&str>, frame: Rect) -> Element {
