@@ -460,6 +460,9 @@ struct Plays {
 }
 impl Drop for Plays {
     fn drop(&mut self) {
+        // A model that still loads would make its folder anew after it was removed.
+        let signal = StopSignal::default();
+        let _ = self.keeper.ready((&signal, signal.token()));
         self.keeper.end();
         let _ = fs::remove_dir_all(&self.folder);
     }
