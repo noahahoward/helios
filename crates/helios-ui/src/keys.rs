@@ -195,6 +195,21 @@ mod tests {
         assert!(is_allowed(Shortcut::Stop, stop()) && !is_allowed(Shortcut::Summon, stop()));
     }
 
+    #[test]
+    fn defaults_are_these() {
+        use crate::shelf::{ANYWAY, DICTATION, MAIN, NO_SUGGESTION, THINKING};
+        let settings = settings();
+        let [escape, space, p] = CODES;
+        let keys = [(&SUMMON, space, CONTROL), (&PAUSE, p, CONTROL | ALT), (&STOP, escape, 0)];
+        for (key, code, modifiers) in keys {
+            assert_eq!(settings.get(key), Keys { code, modifiers }, "{}", key.name);
+        }
+        for key in [&MAIN, &ANYWAY, &THINKING, &DICTATION] {
+            assert_eq!(settings.get(key), "", "{}", key.name);
+        }
+        assert!(!settings.get(&NO_SUGGESTION));
+    }
+
     /// Escape belongs to the app in front, except while Helios acts.
     #[test]
     fn arm_and_disarm() {

@@ -140,6 +140,11 @@ mod tests {
     use super::*;
 
     #[test]
+    fn spoken_requests_are_answered_aloud_by_default() {
+        assert_eq!((SPOKEN_REPLIES.fallback)(), SpokenReplies::Automatic);
+    }
+
+    #[test]
     fn what_is_spoken() {
         use {Reply::*, SpokenReplies::*};
         let table = [

@@ -24,12 +24,65 @@ fn main() {
     drop(shortcuts);
     MacShortcuts::new(main).take(Shortcut::Stop, rare, quiet()).expect("given back at the end");
 
+    two_at_once(main);
     keyboard(main);
     let displays = displays(main);
     assert!(displays.0.iter().filter(|d| d.is_main).count() == 1 && displays.0.iter().all(|d| d.bounds.width > 0.0 && d.scale >= 1.0), "{displays:?}");
     overlay(main, &displays);
     desk(main, &displays);
     println!("main thread: ok");
+}
+
+/// Two that hold shortcuts side by side each hear only their own, also after one of them is gone. The presses are made inside
+/// this program and reach no other.
+#[cfg(target_os = "macos")]
+fn two_at_once(main: objc2::MainThreadMarker) {
+    use helios_core::settings::Keys;
+    use helios_mac::MacShortcuts;
+    use helios_platform::{Shortcut, Shortcuts};
+    use std::sync::{Arc, Mutex};
+
+    let heard = Arc::new(Mutex::new(vec![]));
+    let hears = |who: &'static str| {
+        let heard = heard.clone();
+        Arc::new(move |down| heard.lock().unwrap().push((who, down)))
+    };
+    let (mut first, mut second) = (MacShortcuts::new(main), MacShortcuts::new(main));
+    first.take(Shortcut::Summon, Keys { code: 105, modifiers: 15 }, hears("first")).expect("free");
+    second.take(Shortcut::Summon, Keys { code: 107, modifiers: 15 }, hears("second")).expect("free");
+    press_every_shortcut();
+    let mut both = std::mem::take(&mut *heard.lock().unwrap());
+    both.sort();
+    assert_eq!(both, [("first", true), ("second", true)]);
+    drop(first);
+    press_every_shortcut();
+    assert_eq!(*heard.lock().unwrap(), [("second", true)]);
+}
+
+/// What macOS sends when a shortcut is pressed, for every number one of ours may have got.
+#[cfg(target_os = "macos")]
+fn press_every_shortcut() {
+    use std::{ffi::c_void, ptr};
+
+    #[link(name = "Carbon", kind = "framework")]
+    unsafe extern "C" {
+        fn GetEventDispatcherTarget() -> *const c_void;
+        fn CreateEvent(allocator: *const c_void, class: u32, kind: u32, time: f64, attributes: u32, event: *mut *const c_void) -> i32;
+        fn SetEventParameter(event: *const c_void, name: u32, kind: u32, size: usize, data: *const c_void) -> i32;
+        fn SendEventToEventTarget(event: *const c_void, target: *const c_void) -> i32;
+        fn ReleaseEvent(event: *const c_void);
+    }
+    let four = |letters: &[u8; 4]| u32::from_be_bytes(*letters);
+    for number in 1..=50u32 {
+        let (name, mut event) = ([four(b"HELI"), number], ptr::null());
+        // SAFETY: the event is made, filled with the eight bytes a hot key's name has, sent and released on the main thread.
+        unsafe {
+            assert_eq!(CreateEvent(ptr::null(), four(b"keyb"), 5, 0.0, 0, &mut event), 0);
+            assert_eq!(SetEventParameter(event, four(b"----"), four(b"hkid"), size_of_val(&name), name.as_ptr().cast()), 0);
+            SendEventToEventTarget(event, GetEventDispatcherTarget());
+            ReleaseEvent(event);
+        }
+    }
 }
 
 /// Every key a model may name exists on this keyboard, each only once.

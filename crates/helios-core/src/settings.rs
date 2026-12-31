@@ -207,6 +207,40 @@ mod tests {
         }
     }
 
+    /// What holds if nobody chose anything. A changed default has to be changed here as well, on purpose.
+    #[test]
+    fn defaults_are_these() {
+        let place = Place::new();
+        let s = Settings::open(&place.file());
+        let switches = [
+            (&OPEN_AT_LOGIN, false),
+            (&KEEP_IN_MENU_BAR, true),
+            (&HOT_CORNERS, true),
+            (&VOICE_CORNER, true),
+            (&PUSH_TO_TALK, true),
+            (&FULL_ACCESS, true),
+            (&KNOWS_HELIOS, false),
+            (&SAVE_ACTIONS, true),
+            (&KEEP_TALKS, false),
+            (&AUTO_UPDATE, false),
+            (&UPDATE_ASKED, false),
+            (&FULL_AUTONOMY, false),
+            (&POINTER_GOES_ALONG, true),
+        ];
+        for (key, wanted) in switches {
+            assert_eq!(s.get(key), wanted, "{}", key.name);
+        }
+        let texts = [&VOICE_LANGUAGES, &USER_NAME, &USER_NOTES, &USER_INSTRUCTIONS, &UPDATE_FAILED];
+        for key in texts {
+            assert_eq!(s.get(key), "", "{}", key.name);
+        }
+        assert_eq!(s.get(&SHORTCUT_OPENS), Opens::Typing);
+        assert_eq!(s.get(&USER_ANSWERS), AnswerLength::Short);
+        assert_eq!(s.get(&CURSOR_MOVEMENT), CursorMovement::Natural);
+        let all = include_str!("settings.rs").lines().filter(|line| line.starts_with("pub const ") && line.contains(": Key<")).count();
+        assert_eq!(switches.len() + texts.len() + 3, all, "a new setting belongs in this list");
+    }
+
     #[test]
     fn stores_and_reads() {
         let place = Place::new();

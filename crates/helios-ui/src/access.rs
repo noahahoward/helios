@@ -164,6 +164,24 @@ mod tests {
         assert_eq!(system.log(), Vec::<String>::new(), "looking must not ask");
     }
 
+    /// Looking at the permissions shows no dialog, and every look asks the system anew.
+    #[test]
+    fn looking_never_asks_and_no_answer_is_kept() {
+        let system = FakePermissions::default();
+        let mut access = access(&system);
+        for given in [true, false, true] {
+            system.set(|s| (s.screen, s.microphone, s.dictation, s.all) = (given, given, given, given));
+            access.refresh();
+            let wanted = if given { Allowed::All } else { Allowed::No };
+            assert_eq!((access.screen, access.voice, access.control), (wanted, wanted, wanted));
+            access.remember(id("mail"), "Mail".into());
+            assert!(access.apps().iter().all(|app| app.name == "Finder" || app.is_allowed == given));
+        }
+        access.set_writes_itself(true);
+        access.tick();
+        assert_eq!(system.log(), Vec::<String>::new());
+    }
+
     #[test]
     fn knows_which_apps_are_allowed() {
         let system = FakePermissions::default();
