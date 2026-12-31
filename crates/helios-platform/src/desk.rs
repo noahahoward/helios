@@ -92,6 +92,11 @@ pub trait Desk {
     fn chime(&self);
     fn show_about(&self);
     fn show_licences(&self);
+    /// Calls `then` once, on the main thread, as soon as it is known whether the system started Helios because somebody
+    /// logged in. A system that cannot tell says no at once.
+    fn when_launched(&self, then: Box<dyn FnOnce(bool)>) {
+        then(false)
+    }
     fn opens_at_login(&self) -> bool;
     fn open_at_login(&self, on: bool) -> Result<()>;
 }

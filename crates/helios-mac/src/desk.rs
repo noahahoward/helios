@@ -17,7 +17,7 @@ use objc2_app_kit::{
     NSScreen, NSSound, NSStatusWindowLevel, NSView, NSWindow, NSWindowCollectionBehavior, NSWorkspace,
 };
 use objc2_core_graphics::{CGEvent, CGEventField};
-use objc2_foundation::{NSBundle, NSError, NSNotification, NSNotificationCenter, NSNumber, NSURL};
+use objc2_foundation::{NSAppleEventManager, NSBundle, NSError, NSNotification, NSNotificationCenter, NSNumber, NSOperationQueue, NSURL};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
     cell::RefCell,
@@ -364,6 +364,30 @@ impl Desk for MacDesk {
         }
     }
 
+    /// macOS says it in the event with which it launches the app, and that event is at hand only while the launch is finished.
+    fn when_launched(&self, then: Box<dyn FnOnce(bool)>) {
+        if NSRunningApplication::currentApplication().isFinishedLaunching() {
+            return then(false);
+        }
+        let then = RefCell::new(Some(then));
+        let block = RcBlock::new(move |_: NonNull<NSNotification>| {
+            let (Some(then), at_login) = (then.take(), launched_at_login()) else { return };
+            // A moment later, because no window may be made while the system still tells of the launch.
+            let then = RefCell::new(Some(then));
+            let later = RcBlock::new(move || {
+                if let Some(then) = then.take() {
+                    then(at_login)
+                }
+            });
+            // SAFETY: the main queue runs it on the thread that made it.
+            unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&later) };
+        });
+        let name = text("NSApplicationDidFinishLaunchingNotification");
+        // SAFETY: without a queue the block runs where the news is sent, which is the main thread.
+        let token = unsafe { NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(Some(&name), None, None, &block) };
+        self.watching.borrow_mut().push(token);
+    }
+
     fn opens_at_login(&self) -> bool {
         // SAFETY: a property of the system's own object, a number.
         let status: isize = unsafe { msg_send![&*login_item(), status] };
@@ -377,6 +401,25 @@ impl Desk for MacDesk {
             unsafe { if on { msg_send![&*item, registerAndReturnError: _] } else { msg_send![&*item, unregisterAndReturnError: _] } };
         done.map_err(|error| Problem::new(ErrorCode::Unsupported).because(error.code()))
     }
+}
+
+const fn code(letters: &[u8; 4]) -> u32 {
+    u32::from_be_bytes(*letters)
+}
+
+/// Whether the event that launched the app says that it did so at login. `property` is what the event says about itself.
+fn is_login_launch(event: u32, property: u32) -> bool {
+    event == code(b"oapp") && property == code(b"lgit")
+}
+
+fn launched_at_login() -> bool {
+    let Some(event) = NSAppleEventManager::sharedAppleEventManager().currentAppleEvent() else { return false };
+    // SAFETY: both only read the event. Its numbers are four letters each, and `prdt` names what it says about itself.
+    let (id, property): (u32, u32) = unsafe {
+        let property: Option<Retained<AnyObject>> = msg_send![&*event, paramDescriptorForKeyword: code(b"prdt")];
+        (msg_send![&*event, eventID], property.map_or(0, |property| msg_send![&*property, enumCodeValue]))
+    };
+    is_login_launch(id, property)
 }
 
 /// This app in the system's list of things that open at login.
@@ -409,6 +452,15 @@ mod tests {
     use super::*;
     use objc2_core_foundation::CGPoint;
     use objc2_core_graphics::{CGEventType, CGMouseButton};
+
+    /// Only the event that opens the app, and only with the mark of a start at login.
+    #[test]
+    fn a_start_at_login_is_told_from_one_by_hand() {
+        assert!(is_login_launch(code(b"oapp"), code(b"lgit")));
+        assert!(!is_login_launch(code(b"oapp"), 0), "somebody opened it");
+        assert!(!is_login_launch(code(b"rapp"), code(b"lgit")), "opened again while it runs");
+        assert!(!launched_at_login(), "a test was not launched by anything");
+    }
 
     /// A press by Helios never arrives in one of its own windows, so it cannot allow itself anything. Nothing is posted here.
     #[test]

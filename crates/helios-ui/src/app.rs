@@ -303,7 +303,7 @@ impl App {
     }
 
     /// Call it once, when the windows can be made.
-    /// `quietly`: only the sun in the menu bar, as after an update.
+    /// `quietly`: only the sun in the menu bar, as after an update. A start at login is as quiet.
     pub fn start(&self, quietly: bool) {
         let me = self.me.clone();
         self.desk.listen(Rc::new(move |news| me.upgrade().is_some_and(|app| app.news(news))));
@@ -322,15 +322,25 @@ impl App {
         self.show_tray();
         if !self.settings.get(&KNOWS_HELIOS) {
             self.show_welcome()
-        } else if needs_no_window(quietly, self.settings.get(&KEEP_IN_MENU_BAR)) {
-            self.desk.show_in_dock(false)
+        } else if quietly {
+            self.come_up(true)
         } else {
-            self.show_main(None)
+            let me = self.me.clone();
+            self.desk.when_launched(Box::new(move |at_login| {
+                if let Some(app) = me.upgrade() {
+                    app.come_up(at_login);
+                }
+            }));
         }
         if let Some(problem) = problem {
             self.model.borrow_mut().tell(problem);
         }
         self.refresh();
+    }
+
+    /// The window, unless nobody has asked for one.
+    fn come_up(&self, quietly: bool) {
+        if needs_no_window(quietly, self.settings.get(&KEEP_IN_MENU_BAR)) { self.desk.show_in_dock(false) } else { self.show_main(None) }
     }
 
     // News
@@ -1916,6 +1926,22 @@ mod tests {
         b.app.windows.borrow_mut().open.clear();
         b.app.start(true);
         assert_eq!(b.open(), ["main"], "tests run without the sun");
+    }
+
+    /// Whoever only logs in has not asked for a window either.
+    #[test]
+    fn starts_at_login_without_a_window() {
+        let b = Bench::known("login");
+        b.desk.holds_launch.set(true);
+        b.app.windows.borrow_mut().open.clear();
+        b.app.start(false);
+        assert!(b.open().is_empty(), "the system says only when it has launched Helios how it did");
+        b.app.settings.set(&KEEP_IN_MENU_BAR, &true).unwrap();
+        b.desk.take_log();
+        b.desk.launched(true);
+        assert!(b.open().is_empty() && b.desk.take_log() == ["dock false"]);
+        b.app.come_up(false);
+        assert_eq!(b.open(), ["main"], "started by hand");
     }
 
     #[test]
