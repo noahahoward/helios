@@ -166,6 +166,11 @@ impl Hand {
         if vaults::shows_pages(&app.id.0) { self.reader.vault(app) } else { Vault::No }
     }
 
+    /// The same, asked anew, for a picture that has been made.
+    pub(crate) fn vault_now(&self, app: &App) -> Vault {
+        if vaults::shows_pages(&app.id.0) { self.reader.vault_now(app) } else { Vault::No }
+    }
+
     /// The icons of the Dock, the symbols at the right of the menu bar and the controls of their open panels, each with its app.
     pub(crate) fn bars(&self) -> Vec<(App, helios_platform::Element)> {
         const PARTS: [&str; 4] = ["com.apple.dock", "com.apple.MenuBarAgent", "com.apple.controlcenter", "com.apple.systemuiserver"];

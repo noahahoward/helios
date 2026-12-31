@@ -475,7 +475,7 @@ impl Seat<'_> {
             };
         }
         // Also after the picture: a tab may have been changed while it was made.
-        let vault = hand.vault(&self.work.app);
+        let vault = if scene.view.is_some() { hand.vault_now(&self.work.app) } else { hand.vault(&self.work.app) };
         if vault == Vault::InFront {
             return Err(Problem::new(ErrorCode::VaultInFront));
         }

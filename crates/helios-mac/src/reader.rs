@@ -277,8 +277,9 @@ const MOST_LOOKED: usize = 3000;
 /// More windows than are looked at. An app with as many may have others.
 const MOST_WINDOWS_ASKED: u32 = 64;
 /// How far into a page a frame is looked for. What an extension lays over a page stands near its top, and is met early.
-const MOST_IN_PAGES: usize = 1500;
-const LONGEST_IN_PAGES: Duration = Duration::from_millis(150);
+const MOST_IN_PAGES: usize = 600;
+/// An app that takes longer than this for so many questions is slow, and then nobody knows.
+const LONGEST_IN_PAGES: Duration = Duration::from_millis(300);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Holds {
@@ -328,7 +329,11 @@ fn around_pages<T>(window: T, look: impl Fn(&T) -> Option<Part<T>>) -> (Holds, V
 /// through to its end: it would never be done, and every long page would count as unknown. So what is nearest to the top, and
 /// nearest to the first and the last of what stands beside it, is looked at first: what is laid over a page mostly stands after
 /// all that is in it.
-fn holds_framed<T>(inside: Vec<T>, look: impl Fn(&T) -> Option<Part<T>>) -> bool {
+///
+/// Unknown if something could not be asked, or if the time has passed. Left open: a page with more things than are looked at
+/// counts as looked through, so a frame that stands deep in the middle of a long page can be missed. The walk that reads the
+/// window leaves such a frame out of the text and says that it was there.
+fn holds_framed<T>(inside: Vec<T>, longest: Duration, look: impl Fn(&T) -> Option<Part<T>>) -> Holds {
     // By how far it is from the top and the ends, then by when it was met.
     let mut waiting = BTreeMap::new();
     let mut met = 0_usize;
@@ -340,23 +345,27 @@ fn holds_framed<T>(inside: Vec<T>, look: impl Fn(&T) -> Option<Part<T>>) -> bool
         }
     };
     wait(&mut waiting, 0, inside);
-    let end = Instant::now() + LONGEST_IN_PAGES;
+    let (end, mut is_unknown) = (Instant::now() + longest, false);
     for _ in 0..MOST_IN_PAGES {
         let Some(((far, _), node)) = waiting.pop_first() else { break };
         if Instant::now() >= end {
-            break;
+            return Holds::Unknown;
         }
-        let Some(part) = look(&node) else { continue };
+        let Some(part) = look(&node) else {
+            is_unknown = true;
+            continue;
+        };
+        is_unknown |= !part.is_whole;
         if part.role == "AXWebArea" && vaults::is_vault(&part.address) {
-            return true;
+            return Holds::Yes;
         }
         wait(&mut waiting, far + 1, part.parts);
     }
-    false
+    if is_unknown { Holds::Unknown } else { Holds::No }
 }
 
 /// For one app, from its window in front and all of them. None: that question was not answered.
-fn vault_of<T: Clone>(front: Option<Option<T>>, windows: Option<Vec<T>>, framed: impl FnOnce(Vec<T>) -> bool, look: impl Fn(&T) -> Option<Part<T>>) -> Vault {
+fn vault_of<T: Clone>(front: Option<Option<T>>, windows: Option<Vec<T>>, framed: impl FnOnce(Vec<T>) -> Holds, look: impl Fn(&T) -> Option<Part<T>>) -> Vault {
     let Some(front) = front else { return Vault::Unknown };
     let (front, mut inside) = front.map_or((Holds::No, vec![]), |window| around_pages(window, &look));
     match front {
@@ -374,11 +383,19 @@ fn vault_of<T: Clone>(front: Option<Option<T>>, windows: Option<Vec<T>>, framed:
         }
         inside.extend(more);
     }
-    match () {
-        () if is_unknown => Vault::Unknown,
-        () if framed(inside) => Vault::NoPicture,
-        () => Vault::No,
+    if is_unknown {
+        return Vault::Unknown;
     }
+    match framed(inside) {
+        Holds::Yes => Vault::NoPicture,
+        Holds::Unknown => Vault::Unknown,
+        Holds::No => Vault::No,
+    }
+}
+
+/// What was found for this app, if it is still good. Never for whoever asks anew.
+fn still<V: Copy>(kept: Option<(u32, Instant, V)>, pid: u32, holds: Duration, is_anew: bool) -> Option<V> {
+    kept.filter(|(of, when, _)| !is_anew && *of == pid && when.elapsed() < holds).map(|(.., value)| value)
 }
 
 fn part(node: &Ax) -> Option<Part<Ax>> {
@@ -603,7 +620,7 @@ pub struct MacReader(Arc<Mutex<Option<Ax>>>, Arc<Mutex<Windows>>, Arc<Mutex<Know
 #[derive(Default)]
 struct Known {
     whole: Option<(u32, Instant, Vault)>,
-    framed: Option<(u32, Instant, bool)>,
+    framed: Option<(u32, Instant, Holds)>,
     /// The apps in whose window the last reading has left a frame out.
     skipped: Vec<u32>,
 }
@@ -687,6 +704,33 @@ fn is_same(one: Rect, other: Rect) -> bool {
 }
 
 impl MacReader {
+    fn ask_for_vault(&self, app: &App, is_anew: bool) -> Vault {
+        let mut known = self.known();
+        if let Some(vault) = still(known.whole, app.pid, VAULT_HOLDS, is_anew) {
+            return vault;
+        }
+        let Some(root) = Ax::app(app.pid) else { return Vault::Unknown };
+        let front = root.ask(["AXFocusedWindow", "AXMainWindow"]).ok().and_then(|[focused, main]| {
+            let is_answered = !is_broken(&focused) && !is_broken(&main);
+            is_answered.then(|| ax(&focused).or(ax(&main)))
+        });
+        let windows = root.try_all("AXWindows", MOST_WINDOWS_ASKED);
+        let kept = still(known.framed, app.pid, FRAMED_HOLDS, is_anew);
+        let framed = |inside| {
+            kept.unwrap_or_else(|| {
+                let found = holds_framed(inside, LONGEST_IN_PAGES, part);
+                known.framed = Some((app.pid, Instant::now(), found));
+                found
+            })
+        };
+        let mut vault = vault_of(front, windows, framed, part);
+        if vault == Vault::No && known.skipped.contains(&app.pid) {
+            vault = Vault::NoPicture;
+        }
+        known.whole = Some((app.pid, Instant::now(), vault));
+        vault
+    }
+
     fn known(&self) -> MutexGuard<'_, Known> {
         self.2.lock().unwrap_or_else(|broken| broken.into_inner())
     }
@@ -848,33 +892,11 @@ impl ScreenReader for MacReader {
     }
 
     fn vault(&self, app: &App) -> Vault {
-        let mut known = self.known();
-        if let Some((_, _, vault)) = known.whole.filter(|(pid, when, _)| *pid == app.pid && when.elapsed() < VAULT_HOLDS) {
-            return vault;
-        }
-        let Some(root) = Ax::app(app.pid) else { return Vault::Unknown };
-        let front = root.ask(["AXFocusedWindow", "AXMainWindow"]).ok().and_then(|[focused, main]| {
-            let is_answered = !is_broken(&focused) && !is_broken(&main);
-            is_answered.then(|| ax(&focused).or(ax(&main)))
-        });
-        let windows = root.try_all("AXWindows", MOST_WINDOWS_ASKED);
-        let kept = known.framed.filter(|(pid, when, _)| *pid == app.pid && when.elapsed() < FRAMED_HOLDS);
-        let framed = |inside| {
-            kept.map_or_else(
-                || {
-                    let found = holds_framed(inside, part);
-                    known.framed = Some((app.pid, Instant::now(), found));
-                    found
-                },
-                |(.., found)| found,
-            )
-        };
-        let mut vault = vault_of(front, windows, framed, part);
-        if vault == Vault::No && known.skipped.contains(&app.pid) {
-            vault = Vault::NoPicture;
-        }
-        known.whole = Some((app.pid, Instant::now(), vault));
-        vault
+        self.ask_for_vault(app, false)
+    }
+
+    fn vault_now(&self, app: &App) -> Vault {
+        self.ask_for_vault(app, true)
     }
 
     /// `Ok` also if the app did not answer in time: it may have done it, so the screen has to say.
@@ -1153,7 +1175,7 @@ mod tests {
         }
         fn vault(&self, front: usize, windows: &[usize]) -> Vault {
             let look = |node: &usize| self.look(node);
-            vault_of(Some(Some(front)), Some(windows.to_vec()), |inside| holds_framed(inside, look), look)
+            vault_of(Some(Some(front)), Some(windows.to_vec()), |inside| holds_framed(inside, Duration::from_secs(60), look), look)
         }
         /// Rows of a long page, each with a few things in it.
         fn rows(&mut self, count: usize) -> Vec<usize> {
@@ -1192,7 +1214,8 @@ mod tests {
         assert!(mac.looks.get() < 120, "only what is around the page: {}", mac.looks.get());
         mac.looks.set(0);
         assert_eq!(mac.vault(window, &[window]), Vault::No);
-        assert!(mac.looks.get() <= MOST_IN_PAGES + 400, "{}", mac.looks.get());
+        // A long look asks before and after the picture: together no more than one search of 1500 did.
+        assert!(mac.looks.get() <= MOST_IN_PAGES + 250, "{}", mac.looks.get());
     }
 
     #[test]
@@ -1202,7 +1225,7 @@ mod tests {
         let other = mac.window("https://example.org/", "example.org", 2, vec![]);
         assert_eq!(mac.vault(window, &[window, other]), Vault::No);
         let look = |node: &usize| mac.look(node);
-        let none = |_: Vec<usize>| false;
+        let none = |_: Vec<usize>| Holds::No;
         assert_eq!(vault_of(None, Some(vec![]), none, look), Vault::Unknown, "which window is in front");
         assert_eq!(vault_of(Some(Some(window)), None, none, look), Vault::Unknown, "which windows there are");
         assert_eq!(vault_of(Some(Some(window)), Some(vec![window; 64]), none, look), Vault::Unknown, "there may be more");
@@ -1230,6 +1253,28 @@ mod tests {
         let advert = mac.add("AXWebArea", "https://example.net/frame", vec![]);
         let window = mac.window("https://example.com/", "example.com", 2, vec![advert]);
         assert_eq!(mac.vault(window, &[window]), Vault::No);
+    }
+
+    #[test]
+    fn a_frame_search_that_could_not_ask_everything_is_not_a_no() {
+        let mut mac = Pretend::default();
+        let gone = mac.add("AXGroup", "", vec![]);
+        let window = mac.window("https://example.com/", "example.com", 1, vec![gone]);
+        mac.unreadable.push(gone);
+        assert_eq!((mac.holds(window), mac.vault(window, &[window])), (Holds::No, Vault::Unknown), "a thing that cannot be asked");
+        mac.unreadable.clear();
+        let slow = holds_framed(mac.rows(3), Duration::ZERO, |node| mac.look(node));
+        assert_eq!(slow, Holds::Unknown, "no time left");
+        let long = mac.rows(MOST_IN_PAGES);
+        assert_eq!(holds_framed(long, Duration::from_secs(60), |node| mac.look(node)), Holds::No, "a long page stays one that can be pictured");
+    }
+
+    #[test]
+    fn what_was_found_is_not_taken_again_by_whoever_asks_anew() {
+        let kept = Some((7, Instant::now(), Vault::No));
+        let minute = Duration::from_secs(60);
+        assert_eq!(still(kept, 7, minute, false), Some(Vault::No));
+        assert_eq!((still(kept, 7, minute, true), still(kept, 8, minute, false), still(kept, 7, Duration::ZERO, false)), (None, None, None));
     }
 
     #[test]

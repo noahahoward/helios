@@ -30,6 +30,8 @@ pub struct World {
     pub vaults: Vec<AppId>,
     /// Whether a window of the app of `tree` shows a password vault. In front, it cannot be read.
     pub vault: Vault,
+    /// What is found when it is asked anew, if the page has changed meanwhile.
+    pub vault_now: Option<Vault>,
     /// The permission to control apps is missing, as the reader notices it.
     pub is_forbidden: bool,
     pub clipboard: Option<String>,
@@ -127,6 +129,7 @@ impl FakeScreen {
             installed: vec![],
             vaults: vec![],
             vault: Vault::No,
+            vault_now: None,
             is_forbidden: false,
             clipboard: None,
             secret: false,
@@ -316,6 +319,13 @@ impl ScreenReader for FakeScreen {
     fn vault(&self, app: &App) -> Vault {
         let world = self.world();
         if app.pid == world.tree.app.pid { world.vault } else { Vault::No }
+    }
+    fn vault_now(&self, app: &App) -> Vault {
+        let changed = {
+            let world = self.world();
+            world.vault_now.filter(|_| app.pid == world.tree.app.pid)
+        };
+        changed.unwrap_or_else(|| self.vault(app))
     }
     fn wake(&self, _: &App) -> bool {
         let mut world = self.world();

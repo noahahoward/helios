@@ -181,6 +181,11 @@ pub trait ScreenReader: Send + Sync {
     fn vault(&self, _app: &App) -> Vault {
         Vault::No
     }
+    /// The same, asked anew. `vault` may answer with what it has just found, and a page can change within that time. A picture
+    /// that has been made is only used after this.
+    fn vault_now(&self, app: &App) -> Vault {
+        self.vault(app)
+    }
 }
 /// What else the safety rules have to know, asked anew before every action.
 pub trait Surroundings: Send + Sync {

@@ -113,6 +113,17 @@ fn waits_for_the_permission_to_see_only_the_first_time() {
     assert!(!waited(s.b.ask("is it bold?")), "nobody who does without pictures waits every time");
 }
 
+#[test]
+fn a_picture_is_dropped_if_the_page_has_changed_while_it_was_made() {
+    let s = seeing("changed", bold(), &[USE, &says("It is bold.")], true);
+    s.b.screen.world().tree.app.id = AppId("com.google.Chrome".into());
+    s.b.screen.world().vault_now = Some(helios_platform::Vault::Unknown);
+    s.b.ask("is it bold?");
+    assert!(s.feed.log().first().is_some_and(|line| line.starts_with("screen")), "it was made");
+    let asked = s.b.asked();
+    assert!(asked[1].contains("password vault is open in this browser") && !asked[1].contains(PICTURE));
+}
+
 /// Nobody here can say which words the model has read in the picture. So none of them may leave, as with an attached picture.
 #[test]
 fn words_from_the_picture_stay_here() {
