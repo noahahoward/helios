@@ -498,6 +498,7 @@ mod tests {
             default_button: None,
             menu_is_open: false,
             truncated: false,
+            has_vault: false,
             is_unsure: false,
         })
     }

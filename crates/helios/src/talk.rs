@@ -81,7 +81,7 @@ impl ScreenReader for Invented {
         let window = WindowRef { number: 0, title: "Anna".into(), frame: Rect::new(0.0, 0.0, 800.0, 600.0), is_dialog: false };
         let menu = vec!["File".into(), "Edit".into()];
         let (window, elements) = (Some(window), self.elements());
-        Ok(Tree { app: app.clone(), window, menu, elements, default_button: None, menu_is_open: false, truncated: false, is_unsure: false })
+        Ok(Tree { app: app.clone(), window, menu, elements, default_button: None, menu_is_open: false, truncated: false, is_unsure: false, has_vault: false })
     }
     fn recheck(&self, _: &Element) -> Recheck {
         Recheck::Same

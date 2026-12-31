@@ -208,13 +208,18 @@ fn a_name_in_the_dock_cannot_add_entries_of_its_own() {
 }
 
 #[test]
-fn a_vault_in_another_window_means_no_picture() {
-    let s = seeing("vault-behind", bold(), &[USE, CLICK, &says("It is bold.")], true);
-    ticks(&s.b);
-    s.b.screen.world().tree.app.id = AppId("com.google.Chrome".into());
-    s.b.screen.world().vault = helios_platform::Vault::Behind;
-    s.b.ask("make it bold");
-    assert!(s.feed.log().iter().all(|line| line == "stop"), "{:?}", s.feed.log());
-    let asked = s.b.asked();
-    assert!(asked[1].contains("password vault is open in another window") && asked.iter().all(|one| !one.contains(PICTURE)));
+fn a_vault_elsewhere_in_the_browser_means_no_picture() {
+    use helios_platform::Vault;
+    // The last one: the walk over the window has left a frame out, and nothing else has noticed it.
+    for (vault, is_skipped) in [(Vault::NoPicture, false), (Vault::Unknown, false), (Vault::No, true)] {
+        let s = seeing("vault-elsewhere", bold(), &[USE, CLICK, &says("It is bold.")], true);
+        ticks(&s.b);
+        s.b.screen.world().tree.app.id = AppId("com.google.Chrome".into());
+        s.b.screen.world().vault = vault;
+        s.b.screen.world().tree.has_vault = is_skipped;
+        s.b.ask("make it bold");
+        assert!(s.feed.log().iter().all(|line| line == "stop"), "{:?}", s.feed.log());
+        let asked = s.b.asked();
+        assert!(asked[1].contains("password vault is open in this browser") && asked.iter().all(|one| !one.contains(PICTURE)));
+    }
 }

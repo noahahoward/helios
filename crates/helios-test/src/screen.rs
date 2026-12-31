@@ -107,8 +107,17 @@ impl FakeScreen {
         let app = App { pid: 7, id: AppId(app.into()), name: name.into() };
         let window = WindowRef { number: 0, title: "Window".into(), frame: Rect::new(0.0, 0.0, 800.0, 600.0), is_dialog: false };
         let menu = vec!["File".into()];
-        let tree =
-            Tree { app: app.clone(), window: Some(window), menu, elements, default_button: None, menu_is_open: false, truncated: false, is_unsure: false };
+        let tree = Tree {
+            app: app.clone(),
+            window: Some(window),
+            menu,
+            elements,
+            default_button: None,
+            menu_is_open: false,
+            truncated: false,
+            is_unsure: false,
+            has_vault: false,
+        };
         let world = World {
             tree,
             others: vec![],

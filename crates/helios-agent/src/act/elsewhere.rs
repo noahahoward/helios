@@ -289,6 +289,7 @@ impl Hand {
             default_button: None,
             menu_is_open: false,
             truncated: false,
+            has_vault: false,
             is_unsure: false,
         };
         let spot = there.view.as_ref().map(|_| Spot { at: there.at, hit: there.hit.clone(), is_known: false, is_ours: true });

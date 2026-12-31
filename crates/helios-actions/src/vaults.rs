@@ -9,8 +9,17 @@ const HOSTS: [&str; 7] =
 /// Every account of 1Password has a host below one of these.
 const BELOW: [&str; 3] = [".1password.com", ".1password.eu", ".1password.ca"];
 /// Vaults that are one part of a site.
-const PARTS: [(&str, &str); 5] =
-    [("lastpass.com", "vault"), ("lastpass.eu", "vault"), ("keepersecurity.com", "vault"), ("keepersecurity.eu", "vault"), ("icloud.com", "passwords")];
+const PARTS: [(&str, &str); 9] = [
+    ("lastpass.com", "vault"),
+    ("lastpass.eu", "vault"),
+    ("keepersecurity.com", "vault"),
+    ("keepersecurity.eu", "vault"),
+    ("keepersecurity.com.au", "vault"),
+    ("keepersecurity.ca", "vault"),
+    ("keepersecurity.jp", "vault"),
+    ("govcloud.keepersecurity.us", "vault"),
+    ("icloud.com", "passwords"),
+];
 /// The extensions of 1Password, Bitwarden, LastPass, Dashlane, NordPass (two), Proton Pass and Keeper, and those of 1Password and
 /// Bitwarden for Edge. Firefox and Safari give every installation a name of its own, so theirs cannot be known.
 const EXTENSIONS: [&str; 10] = [
@@ -33,6 +42,10 @@ pub fn is_vault(address: &str) -> bool {
     // Words to search for are no address.
     if address.contains(char::is_whitespace) {
         return false;
+    }
+    // Firefox keeps its passwords on a page without a host.
+    if let Some(page) = address.strip_prefix("about:") {
+        return page.split(['?', '#']).next() == Some("logins");
     }
     let (scheme, rest) = address.split_once("://").unwrap_or(("", address));
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
@@ -93,6 +106,14 @@ mod tests {
             "brave://password-manager",
             "edge://wallet/passwords",
             "chrome://settings/passwords",
+            "about:logins",
+            "about:logins?filter=bank",
+            "About:Logins#%7Bone%7D",
+            "https://keepersecurity.eu/vault/",
+            "https://keepersecurity.com.au/vault/",
+            "https://keepersecurity.ca/vault/#detail",
+            "https://keepersecurity.jp/vault",
+            "https://govcloud.keepersecurity.us/vault/",
             "chrome-extension://nngceckbapebfimnlniiiahkandclblb/popup/index.html",
             "chrome-extension://aeblfdkhhhdcdjpifhhbdiojplfjncoa/popup.html",
         ] {
@@ -115,6 +136,11 @@ mod tests {
             "https://bitwarden.com/help",
             "https://proton.me/pass",
             "chrome://settings/",
+            "about:blank",
+            "about:loginsandmore",
+            "https://example.com/about:logins",
+            "https://keepersecurity.us/vault",
+            "https://keepersecurity.jp.evil.com/vault",
             "chrome-extension://abcdefghijklmnopabcdefghijklmnop/popup.html",
             "file://vault.bitwarden.com/",
             "lastpass.com/vault is what I search for",

@@ -45,14 +45,16 @@ pub struct WindowThere {
 }
 pub use helios_actions::{Role, vaults};
 
-/// Whether a password vault is the page in one of an app's windows.
+/// Whether a password vault is open in one of an app's windows. Only `No` lets a picture show the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Vault {
     #[default]
     No,
-    /// In a window that is not the one in front. It can be read, and no picture may show it.
-    Behind,
+    /// In a window that is not the one in front, or in a frame of a page. What is in front can be read, without that frame.
+    NoPicture,
     InFront,
+    /// Not everything could be asked.
+    Unknown,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum State {
@@ -122,6 +124,8 @@ pub struct Tree {
     pub truncated: bool,
     /// Whether it is a dialog, or whether a menu is open, could not be found out. The rules have to ask.
     pub is_unsure: bool,
+    /// A vault in a frame of a page was left out. No picture may show this window.
+    pub has_vault: bool,
 }
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
