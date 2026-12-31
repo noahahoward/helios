@@ -13,8 +13,8 @@ use helios_core::{
     log,
     session::Session,
     settings::{
-        AnswerLength, CURSOR_MOVEMENT, CursorMovement, FULL_ACCESS, HOT_CORNERS, KEEP_IN_MENU_BAR, KNOWS_HELIOS, OPEN_AT_LOGIN, Opens, POINTER_GOES_ALONG,
-        SHORTCUT_OPENS, USER_ANSWERS, USER_INSTRUCTIONS, USER_NAME, USER_NOTES,
+        AnswerLength, CURSOR_MOVEMENT, CursorMovement, FULL_ACCESS, HOT_CORNERS, KEEP_IN_MENU_BAR, KEEP_TALKS, KNOWS_HELIOS, OPEN_AT_LOGIN, Opens,
+        POINTER_GOES_ALONG, SHORTCUT_OPENS, USER_ANSWERS, USER_INSTRUCTIONS, USER_NAME, USER_NOTES,
     },
     tunables,
     watchdog::Watchdog,
@@ -31,6 +31,7 @@ use slint::{CloseRequestResponse, ComponentHandle, LogicalPosition, ModelRc, Tim
 use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::BTreeSet,
+    path::PathBuf,
     rc::{Rc, Weak},
     sync::{
         Arc, Mutex,
@@ -84,6 +85,7 @@ pub struct App {
     settings: Settings,
     shelf: Option<Shelf>,
     search: Option<Search>,
+    talks: OnceCell<PathBuf>,
     sources: OnceCell<outside::Sources>,
     model: RefCell<Model>,
     approvals: Approvals,
@@ -170,6 +172,10 @@ use update::Update;
 use voice::Voice;
 pub use voice::VoiceParts;
 
+fn needs_no_window(starts_quietly: bool, is_in_menu_bar: bool) -> bool {
+    starts_quietly && is_in_menu_bar
+}
+
 impl App {
     /// `runner` works on the tasks. It is made here, because it has to hear every stop and to ask for the user's yes.
     pub fn new(
@@ -224,6 +230,7 @@ impl App {
             shelf,
             search,
             sources: OnceCell::new(),
+            talks: OnceCell::new(),
             approvals: model.approvals.clone(),
             model: RefCell::new(model),
             bar: RefCell::default(),
@@ -292,7 +299,8 @@ impl App {
     }
 
     /// Call it once, when the windows can be made.
-    pub fn start(&self) {
+    /// `quietly`: only the sun in the menu bar, as after an update.
+    pub fn start(&self, quietly: bool) {
         let me = self.me.clone();
         self.desk.listen(Rc::new(move |news| me.upgrade().is_some_and(|app| app.news(news))));
         let session = Mutex::new(Session::new(self.model.borrow().arbiter.clone()));
@@ -308,10 +316,12 @@ impl App {
         self.connect_update();
         self.guide.borrow_mut().movement = self.settings.get(&CURSOR_MOVEMENT);
         self.show_tray();
-        if self.settings.get(&KNOWS_HELIOS) {
-            self.show_main(None)
-        } else {
+        if !self.settings.get(&KNOWS_HELIOS) {
             self.show_welcome()
+        } else if needs_no_window(quietly, self.settings.get(&KEEP_IN_MENU_BAR)) {
+            self.desk.show_in_dock(false)
+        } else {
+            self.show_main(None)
         }
         if let Some(problem) = problem {
             self.model.borrow_mut().tell(problem);
@@ -1048,6 +1058,9 @@ impl App {
                 on_remove => |app, row| app.with_model(row, Shelf::remove);
                 on_set_name => |app, name| { app.keep(&USER_NAME, name.to_string()); app.refresh_account() };
                 on_set_answers => |app, index| app.set_answers(index);
+                on_set_keeps_talks => |app, on| app.set_keeps_talks(on);
+                on_show_talks => |app| app.show_talks();
+                on_delete_talks => |app| app.delete_talks();
                 on_set_notes => |app, text| { app.keep(&USER_NOTES, text.to_string()); app.refresh_account() };
                 on_set_instructions => |app, text| { app.keep(&USER_INSTRUCTIONS, text.to_string()); app.refresh_account() };
                 on_off => |app| if let Some(shelf) = &app.shelf { shelf.switch_off() };
@@ -1161,6 +1174,7 @@ impl App {
             on_help => |app, row| app.help_permission(row);
             on_set_name => |app, name| app.keep(&USER_NAME, name.to_string());
             on_set_answers => |app, index| app.set_answers(index);
+            on_set_keeps_talks => |app, on| app.set_keeps_talks(on);
             on_download => |app, row| app.download_model(row);
             on_pause => |app, row| app.with_model(row, Shelf::pause);
             on_use => |app, row| app.with_model(row, Shelf::choose);
@@ -1168,6 +1182,7 @@ impl App {
         );
         window.set_name(self.settings.get(&USER_NAME).into());
         window.set_answers(self.settings.get(&USER_ANSWERS) as i32);
+        window.set_keeps_talks(self.settings.get(&KEEP_TALKS));
         self.windows.borrow_mut().welcome = Some(window.clone_strong());
         self.refresh_permissions();
         self.refresh_models();
@@ -1364,6 +1379,36 @@ impl App {
         self.refresh_account();
     }
 
+    /// Where conversations are saved if the user wants that.
+    pub fn keep_talks_in(&self, folder: PathBuf) {
+        let _ = self.talks.set(folder);
+        self.refresh_account();
+    }
+    fn talks(&self) -> Vec<PathBuf> {
+        self.talks.get().map(|folder| helios_agent::journal::files(folder)).unwrap_or_default()
+    }
+    fn set_keeps_talks(&self, on: bool) {
+        self.keep(&KEEP_TALKS, on);
+        if let Some(welcome) = &self.windows.borrow().welcome {
+            welcome.set_keeps_talks(on);
+        }
+        self.refresh_account();
+    }
+    fn show_talks(&self) {
+        if let Some(file) = self.talks().first() {
+            let _ = self.apps.open_file(file);
+        }
+    }
+    fn delete_talks(&self) {
+        let question = "Delete the saved conversations?";
+        if self.ask(|desk| desk.confirm(question, "They are gone for good. Whether new ones are saved stays as it is.", "Delete")) {
+            for file in self.talks() {
+                let _ = std::fs::remove_file(file); // if it is still there, the page goes on showing the buttons
+            }
+        }
+        self.refresh_account();
+    }
+
     fn refresh_account(&self) {
         let windows = self.windows.borrow();
         let Some(main) = &windows.main else { return };
@@ -1371,6 +1416,8 @@ impl App {
         let initial = name.trim().chars().next().map_or("Y".into(), |letter| letter.to_uppercase().to_string());
         main.set_initial(initial.into());
         main.set_answers(self.settings.get(&USER_ANSWERS) as i32);
+        main.set_keeps_talks(self.settings.get(&KEEP_TALKS));
+        main.set_has_talks(!self.talks().is_empty());
         main.set_account_problem(self.settings_problem.borrow().as_str().into());
     }
 
@@ -1771,7 +1818,7 @@ mod tests {
                 None => with_model.then(|| worker.clone() as Arc<dyn Runner>),
             })
             .unwrap();
-            app.start();
+            app.start(false);
             Self { app, desk, front, shortcuts, permissions, voice, worker, end, folder }
         }
         fn known(name: &str) -> Self {
@@ -1816,6 +1863,17 @@ mod tests {
         }
     }
 
+    /// After an update nobody has asked for a window. Without the sun in the menu bar there would be nothing to be seen of Helios.
+    #[test]
+    fn comes_back_without_a_window() {
+        assert!(needs_no_window(true, true));
+        assert!(!needs_no_window(true, false) && !needs_no_window(false, true));
+        let b = Bench::known("quiet");
+        b.app.windows.borrow_mut().open.clear();
+        b.app.start(true);
+        assert_eq!(b.open(), ["main"], "tests run without the sun");
+    }
+
     #[test]
     fn greets_only_once() {
         let b = Bench::new("greets", false, true);
@@ -1835,15 +1893,37 @@ mod tests {
             let welcome = windows.welcome.as_ref().unwrap();
             welcome.invoke_set_name("ada lovelace".into());
             welcome.invoke_set_answers(2);
+            assert!(!welcome.get_keeps_talks(), "nothing is saved before the user has said yes");
+            welcome.invoke_set_keeps_talks(true);
         }
         b.app.finish_welcome();
         let main = b.app.windows.borrow().main.as_ref().unwrap().clone_strong();
-        assert_eq!((main.get_name().as_str(), main.get_initial().as_str(), main.get_answers()), ("ada lovelace", "A", 2));
+        assert_eq!((main.get_name().as_str(), main.get_initial().as_str(), main.get_answers(), main.get_keeps_talks()), ("ada lovelace", "A", 2, true));
         main.invoke_set_instructions("Use metric units.".into());
         main.invoke_set_name("".into());
         let again = Settings::open(&b.folder.join("settings.json"));
         assert_eq!((again.get(&USER_INSTRUCTIONS).as_str(), again.get(&USER_ANSWERS)), ("Use metric units.", AnswerLength::Detailed));
         assert_eq!(main.get_initial(), "Y", "without a name it says You");
+    }
+
+    #[test]
+    fn saved_conversations_can_be_seen_and_deleted() {
+        let b = Bench::known("talks");
+        let folder = std::env::temp_dir().join(format!("helios-talks-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("talks.txt"), "hello").unwrap();
+        b.app.keep_talks_in(folder.clone());
+        let main = b.app.windows.borrow().main.as_ref().unwrap().clone_strong();
+        assert!(main.get_has_talks() && !main.get_keeps_talks());
+        main.invoke_set_keeps_talks(true);
+        assert!(b.app.settings.get(&KEEP_TALKS) && main.get_keeps_talks());
+        b.desk.answers.borrow_mut().push(false);
+        main.invoke_delete_talks();
+        assert!(folder.join("talks.txt").exists());
+        b.desk.answers.borrow_mut().push(true);
+        main.invoke_delete_talks();
+        assert!(!folder.join("talks.txt").exists() && !main.get_has_talks());
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

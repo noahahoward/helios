@@ -22,7 +22,24 @@ pub const YES: &str = "ok|yes|done|get|confirm|continue";
 /// Buttons on a web page that only show something else. Every other button there may do anything.
 pub const PAGE_HARMLESS: &str = "next|previous|back|forward|close|cancel|menu|more|show more|load more|see more|read more|show less|search|add to cart|add to basket|\
                                  add to bag|filter|filters|apply filters|sort|sort order|sort by|play|pause|expand|collapse|zoom in|zoom out|accept all|reject all|\
-                                 accept cookies|continue shopping|continue reading|reset filters|clear filters|details|next page|previous page|dismiss|not now|skip";
+                                 accept cookies|continue shopping|continue reading|reset filters|clear filters|details|next page|previous page|dismiss|not now|skip|\
+                                 mute|unmute|full screen|exit full screen|theater mode|default view|captions|subtitles|replay|play video|pause video|miniplayer";
+/// "Pause (k)" and "Pause keyboard shortcut k" are called "Pause". Only a real key counts, and nothing else in brackets.
+pub fn without_key(name: &str) -> &str {
+    let is_key = |hint: &str| {
+        let keys = hint.trim().split('+').map(str::trim);
+        let is_one = |key: &str| {
+            key.chars().count() == 1 && !key.starts_with(['$', '€', '£', '¥'])
+                || matches!(key.to_lowercase().as_str(), "shift" | "ctrl" | "alt" | "cmd" | "option" | "esc" | "space")
+        };
+        !hint.trim().is_empty() && keys.into_iter().all(is_one)
+    };
+    let in_brackets = name.trim().strip_suffix(')').and_then(|name| name.rsplit_once('('));
+    match in_brackets.or_else(|| name.split_once(" keyboard shortcut ")) {
+        Some((name, hint)) if is_key(hint) => name.trim(),
+        _ => name,
+    }
+}
 /// What Finder offers for a file and what opens nothing. What deletes or shares is found by its name.
 pub const FINDER_HARMLESS: &str = "copy|cut|duplicate|rename|get info|show inspector|quick look|new folder|new folder with selection|compress|make alias|select all|\
                                    undo|redo|show in enclosing folder|move to trash|move to bin|share|tags|close window|new finder window|new tab|find|settings|\

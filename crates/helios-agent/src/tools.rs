@@ -4,7 +4,7 @@ use helios_actions::{
     Choices,
     text::{Pieces, words},
 };
-use helios_core::{ErrorCode, Json, Problem, Result};
+use helios_core::{ErrorCode, Json, Point, Problem, Rect, Result};
 use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +19,49 @@ pub enum Tool {
     /// Works in an app: reads its window and acts in it.
     UseApp,
     Ask,
+    Pointer,
+}
+
+/// A part of the display, as people say it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spot {
+    Top,
+    Bottom,
+    Left,
+    Right,
+    Middle,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+impl Spot {
+    const ALL: [Spot; 9] = [Spot::Top, Spot::Bottom, Spot::Left, Spot::Right, Spot::Middle, Spot::TopLeft, Spot::TopRight, Spot::BottomLeft, Spot::BottomRight];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Spot::Top => "top",
+            Spot::Bottom => "bottom",
+            Spot::Left => "left",
+            Spot::Right => "right",
+            Spot::Middle => "middle",
+            Spot::TopLeft => "top left",
+            Spot::TopRight => "top right",
+            Spot::BottomLeft => "bottom left",
+            Spot::BottomRight => "bottom right",
+        }
+    }
+    /// Not quite at the edge: there are the corners that start something, and the pointer would hardly be seen.
+    pub fn on(self, display: Rect) -> Point {
+        const EDGE: f64 = 40.0;
+        let word = self.word();
+        let along = |low: &str, high: &str, from: f64, length: f64| match () {
+            () if word.contains(low) => from + EDGE,
+            () if word.contains(high) => from + length - EDGE,
+            () => from + length / 2.0,
+        };
+        Point { x: along("left", "right", display.x, display.width), y: along("top", "bottom", display.y, display.height) }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +75,7 @@ pub enum Call {
     Search(String),
     UseApp(String),
     Ask(String),
+    Pointer(Spot),
 }
 
 impl Call {
@@ -47,6 +91,7 @@ impl Call {
             Call::Search(query) => format!("search {query}"),
             Call::UseApp(name) => format!("You worked in {name}"),
             Call::Ask(question) => format!("You asked the user \"{question}\""),
+            Call::Pointer(to) => format!("move_pointer {}", to.word()),
         }
     }
 
@@ -61,6 +106,7 @@ impl Call {
             Call::Remember(text) => format!("remember \"{text}\""),
             Call::Search(query) => format!("look up \"{query}\" on the web"),
             Call::UseApp(name) => format!("work in {name}"),
+            Call::Pointer(to) => format!("move the pointer to the {}", to.word()),
         }
     }
 }
@@ -114,6 +160,7 @@ impl Tool {
             Tool::Search => "search",
             Tool::UseApp => "use_app",
             Tool::Ask => "ask",
+            Tool::Pointer => "move_pointer",
         }
     }
 
@@ -133,6 +180,9 @@ impl Tool {
             }
             Tool::Ask => {
                 "ask (question) only while you work in an app and cannot go on: the user has to choose between things you see there, or to type a password. Never to ask what they want"
+            }
+            Tool::Pointer => {
+                "move_pointer (to) moves the user's mouse pointer or cursor to a part of the screen: top, bottom, left, right, middle, top left and so on. To move it onto a button or a link, work in the app instead"
             }
             Tool::Timer => "timer (minutes, about) reminds the user later, only if the user asks for a reminder",
             Tool::Remember => "remember (text) keeps a fact for all later talks, only if the user asks for it",
@@ -154,6 +204,7 @@ impl Tool {
             Tool::Search => &[("query", "short")],
             Tool::UseApp => &[("name", "short")],
             Tool::Ask => &[("question", "long")],
+            Tool::Pointer => &[("to", "places")],
         }
     }
 }
@@ -172,6 +223,7 @@ pub fn grammar(tools: &[Tool], screen: Option<&Choices>) -> String {
     rules += &screen.map(Choices::rules).unwrap_or_default();
     rules += "short ::= \"\\\"\" char{1,120} \"\\\"\"\nlong ::= \"\\\"\" char{1,400} \"\\\"\"\nminutes ::= [1-9] [0-9]{0,3}\n";
     rules += &format!("claims ::= {}\n", Claim::ALL.map(|claim| format!("\"\\\"{}\\\"\"", claim.word())).join(" | "));
+    rules += &format!("places ::= {}\n", Spot::ALL.map(|spot| format!("\"\\\"{}\\\"\"", spot.word())).join(" | "));
     rules += "char ::= [^\"\\\\\\x7F\\x00-\\x1F] | [\\\\] ([\"\\\\bfnrt] | \"u\" [0-9a-fA-F]{4})\n";
     rules
 }
@@ -209,11 +261,32 @@ fn fits(json: &Json, tool: Tool) -> bool {
             ("do", _) => true,
             (_, Some((_, "short"))) => (1..=120).contains(&length),
             (_, Some((_, "long"))) => (1..=400).contains(&length),
+            (_, Some((_, "places"))) => value.as_str().is_some_and(|word| Spot::ALL.iter().any(|spot| spot.word() == word)),
             (_, Some((_, "claims"))) => *value == Json::Null || value.as_str().is_some_and(|word| Claim::read(word).is_some()),
             (_, Some(_)) => true,
             (_, None) => *value == Json::Null,
         }
     })
+}
+
+/// "Open Mail, please": the app that is meant, if that is all the user wants. A small model sometimes says that it cannot.
+pub fn opens(request: &str, find: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    let mut rest = request.trim().trim_end_matches(['.', '!', '?']).to_lowercase();
+    for (start, end) in [
+        ("please ", " please"),
+        ("hey helios ", " for me"),
+        ("helios ", " now"),
+        ("can you ", " app"),
+        ("could you ", " to the front"),
+        ("please ", " to the foreground"),
+    ] {
+        rest = rest.strip_prefix(start).unwrap_or(&rest).trim_start_matches(',').trim().to_string();
+        rest = rest.strip_suffix(end).unwrap_or(&rest).trim_end_matches(',').trim().to_string();
+    }
+    const VERBS: [&str; 10] = ["open up ", "open ", "launch ", "start ", "switch to ", "go to ", "bring up ", "bring ", "öffne ", "starte "];
+    let name = VERBS.iter().find_map(|verb| rest.strip_prefix(verb))?;
+    let name = name.strip_prefix("the ").or_else(|| name.strip_prefix("my ")).unwrap_or(name).trim();
+    find(name)
 }
 
 /// Only a complete reply in exactly this form counts. Nothing is repaired or guessed.
@@ -235,6 +308,10 @@ pub fn parse(text: &str, tools: &[Tool]) -> Result<Reply> {
         Tool::Search => Call::Search(word("query")?),
         Tool::UseApp => Call::UseApp(word("name")?),
         Tool::Ask => Call::Ask(word("question")?),
+        Tool::Pointer => {
+            let to = word("to")?;
+            Call::Pointer(Spot::ALL.into_iter().find(|spot| spot.word() == to).ok_or_else(|| bad("no such place"))?)
+        }
         Tool::Timer => {
             let minutes = json.get("minutes").and_then(Json::as_int).and_then(|minutes| u32::try_from(minutes).ok());
             let minutes = minutes.filter(|minutes| (1..=MOST_MINUTES).contains(minutes)).ok_or_else(|| bad("minutes"))?;
@@ -360,7 +437,8 @@ impl Private {
 mod tests {
     use super::*;
 
-    const ALL: [Tool; 9] = [Tool::Answer, Tool::Calculate, Tool::OpenApp, Tool::OpenPage, Tool::Timer, Tool::Remember, Tool::Search, Tool::UseApp, Tool::Ask];
+    const ALL: [Tool; 10] =
+        [Tool::Pointer, Tool::Answer, Tool::Calculate, Tool::OpenApp, Tool::OpenPage, Tool::Timer, Tool::Remember, Tool::Search, Tool::UseApp, Tool::Ask];
 
     #[test]
     fn reads_every_tool() {

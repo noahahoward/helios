@@ -1,0 +1,213 @@
+//! Lets a model that sees look at the window it works in: a running picture, of which it gets the newest frame with every turn.
+//! It runs only while a task works in an app. A stop, a pause and a locked screen end it on the spot, and it begins again with
+//! the next turn. Without the permission nothing is captured. No frame leaves the memory of Helios and of the engine here.
+use crate::scene::Scene;
+use helios_core::{Arbiter, ErrorCode, Hold, NormalizedPoint, Point, Problem, Rect, StopSignal, stop::Subscription};
+use helios_platform::{Allowed, Feed, Permission, Permissions, Picture, Role, displays::point_in, feed::same_around, picture::Fingerprint};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
+    time::{Duration, Instant},
+};
+
+/// Nobody clicks on a frame that is older. The slowest model that was measured needs about 10 seconds for a step.
+const TOO_OLD: Duration = Duration::from_secs(30);
+/// If the feed does not begin, it is not tried again with every single step: macOS may be asking the user something.
+const TRY_AGAIN: Duration = Duration::from_secs(5);
+/// Two frames of a window closer than this, in points, are the same.
+const SAME_PLACE: f64 = 2.0;
+
+const SHOWN: &str = "The picture shows this window as it is now.\n";
+const NOT_ALLOWED: &str = "There is no picture: the user has not allowed Helios to see windows (System Settings, Privacy & Security, Screen Recording). You \
+have only the list. If something is not in it, say that you cannot see it and why.\n";
+const NO_PICTURE: &str = "There is no picture this time. You have only the list. If something is not in it, say that you cannot see it.\n";
+const ENDED: &str = "There is no picture: the user has ended it. You have only the list. If something is not in it, say that you cannot see it.\n";
+
+pub struct Eyes {
+    feed: Arc<dyn Feed>,
+    permissions: Arc<dyn Permissions>,
+    /// macOS shows its question only once, and nobody wants to be asked with every task.
+    was_asked: AtomicBool,
+    _ends_with_a_stop: Subscription,
+}
+
+/// Voice only waits for the end of a sentence. Everything else means that Helios has nothing to look at.
+fn is_held(hold: Option<Hold>) -> bool {
+    hold.is_some_and(|hold| hold != Hold::Voice)
+}
+
+impl Eyes {
+    pub fn new(feed: Arc<dyn Feed>, permissions: Arc<dyn Permissions>, arbiter: &Arbiter, signal: &StopSignal) -> Self {
+        let (held, stopped) = (feed.clone(), feed.clone());
+        arbiter.on_change(move |hold| {
+            if is_held(hold) {
+                held.stop();
+            }
+        });
+        Self { feed, permissions, was_asked: AtomicBool::new(false), _ends_with_a_stop: signal.on_trip(move |_| stopped.stop()) }
+    }
+
+    /// For one task. The feed ends with it.
+    pub(crate) fn open(&self) -> Sight<'_> {
+        Sight { eyes: self, shows: None, is_over: false, not_before: None }
+    }
+}
+
+/// One frame, and everything that has to be known to click on it.
+pub struct View {
+    pub picture: Picture,
+    pub jpeg: Vec<u8>,
+    /// Where the window was.
+    pub window: Rect,
+    /// The window looked like this then, or a little later.
+    at: Instant,
+    feed: Arc<dyn Feed>,
+}
+
+impl View {
+    pub fn is_old(&self) -> bool {
+        self.at.elapsed() > TOO_OLD
+    }
+    /// The place on the screen, whatever display it is on and however many pixels a point has there.
+    pub fn place(&self, x: u16, y: u16) -> Point {
+        point_in(NormalizedPoint { x: x.into(), y: y.into() }, &self.picture.captured)
+    }
+    /// Whether the window is where it was when the picture was made.
+    pub fn is_at(&self, window: &Rect) -> bool {
+        is_same(&self.window, window)
+    }
+    /// Whether the same still lies around this place, `since` then or later. If nobody can say, it does not.
+    pub fn still_shows(&self, at: Point, since: Instant) -> bool {
+        self.feed.newest(since).is_ok_and(|now| same_around(&self.picture, &now, at))
+    }
+    /// Whether anything in the window looks different now. If nobody can say, it does not.
+    pub fn has_changed(&self, at: Point) -> bool {
+        self.feed.newest(Instant::now()).is_ok_and(|now| {
+            let prints = Fingerprint::of(&self.picture).zip(Fingerprint::of(&now));
+            now.captured == self.picture.captured && (!same_around(&self.picture, &now, at) || prints.is_some_and(|(one, other)| one.differs(&other)))
+        })
+    }
+    #[cfg(test)]
+    pub(crate) fn aged(mut self, by: Duration) -> Self {
+        self.at -= by;
+        self
+    }
+}
+
+pub(crate) fn is_same(one: &Rect, other: &Rect) -> bool {
+    [one.x - other.x, one.y - other.y, one.width - other.width, one.height - other.height].iter().all(|gap| gap.abs() <= SAME_PLACE)
+}
+
+/// What a feed was begun for. If any of it changes, the picture has other edges, and a new feed begins: so every frame belongs to
+/// exactly one part of the screen.
+struct Shows {
+    pid: u32,
+    window: Rect,
+    /// An open menu may hang out of its window.
+    menu: Option<Rect>,
+}
+
+impl Shows {
+    fn is_for(&self, other: &Self) -> bool {
+        let has_same_menu = match (&self.menu, &other.menu) {
+            (Some(one), Some(other)) => is_same(one, other),
+            (None, None) => true,
+            _ => false,
+        };
+        self.pid == other.pid && is_same(&self.window, &other.window) && has_same_menu
+    }
+}
+
+fn menu(scene: &Scene) -> Option<Rect> {
+    let items = scene.tree.elements.iter().filter(|element| scene.tree.menu_is_open && element.role == Role::MenuItem).filter_map(|element| element.visible);
+    items.reduce(|one, other| {
+        let (left, top) = (one.x.min(other.x), one.y.min(other.y));
+        Rect::new(left, top, (one.x + one.width).max(other.x + other.width) - left, (one.y + one.height).max(other.y + other.height) - top)
+    })
+}
+
+/// The eyes during one task.
+pub(crate) struct Sight<'a> {
+    eyes: &'a Eyes,
+    shows: Option<Shows>,
+    /// The user has ended the pictures while Helios worked. They do not come back in this task.
+    is_over: bool,
+    not_before: Option<Instant>,
+}
+
+impl Drop for Sight<'_> {
+    fn drop(&mut self) {
+        self.eyes.feed.stop();
+    }
+}
+
+impl Sight<'_> {
+    /// The window that was just read, as it is at `since` or later, and what to tell the model about it. Call it only for a window
+    /// that Helios may read.
+    pub fn see(&mut self, scene: &Scene, since: Instant, arbiter: &Arbiter) -> (Option<Arc<View>>, &'static str) {
+        match self.try_to_see(scene, since, arbiter) {
+            Ok(view) => (Some(Arc::new(view)), SHOWN),
+            Err(why) => {
+                self.eyes.feed.stop();
+                self.shows = None;
+                (None, why)
+            }
+        }
+    }
+
+    fn try_to_see(&mut self, scene: &Scene, since: Instant, arbiter: &Arbiter) -> Result<View, &'static str> {
+        let Eyes { feed, permissions, was_asked, .. } = self.eyes;
+        if self.is_over {
+            return Err(ENDED);
+        }
+        if permissions.state(Permission::Screen) != Allowed::All {
+            if !was_asked.swap(true, SeqCst) {
+                permissions.ask(Permission::Screen, None);
+            }
+            return Err(NOT_ALLOWED);
+        }
+        let window = scene.tree.window.as_ref().ok_or(NO_PICTURE)?;
+        // A second time if the feed has ended by itself since the last turn.
+        for _ in 0..2 {
+            let wanted = Shows { pid: scene.tree.app.pid, window: window.frame, menu: menu(scene) };
+            if self.shows.as_ref().is_none_or(|shows| !shows.is_for(&wanted)) {
+                if self.not_before.is_some_and(|then| Instant::now() < then) {
+                    return Err(NO_PICTURE);
+                }
+                self.shows = None;
+                feed.watch(&scene.tree.app, window).map_err(|problem| self.failed(&problem))?;
+                self.shows = Some(wanted);
+            }
+            let picture = feed.newest(since);
+            // Whoever has stopped or locked in the middle of the start has told a feed that did not run yet.
+            if is_held(arbiter.current()) {
+                return Err(NO_PICTURE);
+            }
+            match picture {
+                Ok(picture) => {
+                    let jpeg = feed.jpeg(&picture).map_err(|_| NO_PICTURE)?;
+                    return Ok(View { picture, jpeg, window: window.frame, at: since, feed: feed.clone() });
+                }
+                Err(problem) if problem.code == ErrorCode::ScreenNotAllowed => return Err(self.failed(&problem)),
+                Err(_) => self.shows = None,
+            }
+        }
+        self.not_before = Some(Instant::now() + TRY_AGAIN);
+        Err(NO_PICTURE)
+    }
+
+    fn failed(&mut self, problem: &Problem) -> &'static str {
+        self.is_over = problem.code == ErrorCode::ScreenNotAllowed;
+        // A window that has just moved or closed is there again with the next turn.
+        if problem.code != ErrorCode::TargetGone {
+            self.not_before = Some(Instant::now() + TRY_AGAIN);
+        }
+        if self.is_over { ENDED } else { NO_PICTURE }
+    }
+}
+
+#[cfg(test)]
+#[path = "eyes_tests.rs"]
+mod tests;

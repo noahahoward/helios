@@ -33,6 +33,7 @@ fn deed(call: &Call) -> Option<&'static str> {
         Call::OpenPage(_) => Some("opening the page"),
         Call::Timer { .. } => Some("the reminder"),
         Call::Remember(_) => Some("the note"),
+        Call::Pointer(_) => Some("moving the pointer"),
         Call::Answer(_) | Call::Calculate(_) | Call::Search(_) | Call::UseApp(_) | Call::Ask(_) => None,
     }
 }
@@ -164,6 +165,15 @@ const VERBS: [&str; 32] = [
     "type",
     "write",
 ];
+
+/// Whether the user has told Helios to do something of that kind: "please open it", but not "a line for my play".
+pub(crate) fn wants_a_deed(wish: &str) -> bool {
+    let wish = wish.to_lowercase();
+    let polite = |word: &&str| {
+        matches!(*word, "" | "can" | "could" | "would" | "will" | "you" | "please" | "hey" | "helios" | "now" | "then" | "ok" | "okay" | "and" | "just")
+    };
+    wish.split(|sign: char| !sign.is_alphabetic()).find(|word| !polite(word)).is_some_and(|word| VERBS.contains(&word))
+}
 
 /// Whether an English answer begins or ends with a promise, for models that do not notice that they give one. It is never enough
 /// to tell the user anything: the model is only asked once more. Words the user has used themselves are their text and no promise.
