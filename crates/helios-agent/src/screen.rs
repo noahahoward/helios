@@ -5,6 +5,7 @@ use crate::{
     NewTask, Phase, Question, Reply,
     act::{Hand, Verdict, Work, point},
     eyes::{Eyes, Sight},
+    habits::{Done, Trail},
     scene::Scene,
 };
 use helios_actions::{Action, Choices, Group, Step, text::clean};
@@ -61,6 +62,8 @@ pub(crate) struct Seat<'a> {
     pub sat_by_itself: bool,
     /// The app it has looked at last.
     looked_at: Option<u32>,
+    /// What it has done, for saving it.
+    pub trail: Trail,
 }
 impl Drop for Seat<'_> {
     fn drop(&mut self) {
@@ -118,6 +121,7 @@ impl Screen {
             pressed: None,
             sat_by_itself: false,
             looked_at: None,
+            trail: Trail::default(),
         };
         if let Some(takeover) = &self.takeover {
             takeover.start();
@@ -193,6 +197,9 @@ impl Seat<'_> {
     /// The window as it is now, in words for the model. All of it comes from the screen.
     pub fn look(&mut self, report: &dyn Fn(Phase), stop: StopToken) -> Result<String> {
         self.now = None;
+        if self.screen.hand.arbiter.current().is_some_and(|hold| hold != Hold::Voice) {
+            self.trail.take_over();
+        }
         self.wait(report)?;
         // Before reading: whatever happens from here on makes the picture old.
         let epoch = self.screen.hand.arbiter.epoch();
@@ -212,8 +219,19 @@ impl Seat<'_> {
         }
         let window = scene.tree.window.as_ref().map(|window| format!("window \"{}\"\n", clean(&window.title))).unwrap_or_default();
         let words = window + &scene.outline();
+        self.trail.seen(&scene.tree);
         self.now = Some((scene, words.clone(), epoch));
         Ok(words)
+    }
+
+    /// The window it has just looked at.
+    pub fn tree(&self) -> Option<&helios_platform::Tree> {
+        self.now.as_ref().map(|(scene, ..)| &scene.tree)
+    }
+
+    /// From the next look on with pictures, for a model that sees.
+    pub fn see_from_now(&mut self, sees: bool) {
+        self.sight = self.screen.eyes.as_ref().filter(|_| sees).map(Eyes::open);
     }
 
     /// The picture that belongs to it, as a JPEG, and a line about it. Both are empty if the model cannot see.
@@ -285,6 +303,8 @@ impl Seat<'_> {
             return Ok(UNDOES.into()); // whether the first press has worked is known already
         }
         self.pressed = None;
+        let target = presses.as_ref().or_else(|| scene.targets(&step.action).ok().and_then(|(element, _)| element));
+        let done = Done::before(&scene.tree, &step.action, target);
         let hand = &self.screen.hand;
         match hand.act(&mut self.work, scene, step, epoch, stop) {
             Ok(mut outcome) => {
@@ -299,6 +319,7 @@ impl Seat<'_> {
                     let tried = self.tried.entry(key).or_insert((0, has_worked));
                     *tried = (tried.0 + 1, has_worked);
                 }
+                self.trail.after(done, &outcome.verdict, &outcome.line);
                 let more = if outcome.verdict == Verdict::Confirmed { DONE_YET } else { "" };
                 self.last = Some(outcome.verdict);
                 Ok(outcome.line + more)
@@ -306,6 +327,7 @@ impl Seat<'_> {
             // A pause also ends an action. Only a stop ends the task.
             Err(problem) if problem.code == ErrorCode::Stopped => {
                 hand.signal.check(stop)?;
+                self.trail.take_over();
                 self.last = Some(Verdict::NoEffect);
                 Ok("The user has taken over for a while. Your last action may not be finished. Look at the screen as it is now.".into())
             }

@@ -74,6 +74,8 @@ pub struct Work {
     written: Pieces,
     /// The app had to be brought to the front, and nothing was done yet.
     came_up: Cell<bool>,
+    /// The user was asked about something in this task.
+    pub has_asked: bool,
 }
 
 impl Work {
@@ -88,6 +90,7 @@ impl Work {
             typed: HashSet::new(),
             written: Pieces::default(),
             came_up: Cell::new(false),
+            has_asked: false,
         }
     }
     /// The user has asked from this app, so nobody is surprised if something happens in it.
@@ -234,6 +237,7 @@ impl Hand {
             Level::Low => {}
             Level::Never => return Ok(refused(scene, never(first.category))),
             Level::Ask => {
+                work.has_asked = true;
                 match self.approvals.ask(self.request(work, &scene, action, first), stop) {
                     Answer::Once | Answer::ForTask => {}
                     Answer::No => return Ok(declined(scene, "the user said no to this")),

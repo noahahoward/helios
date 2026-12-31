@@ -96,7 +96,9 @@ impl Bench {
         };
         let eyes = eyes(&arbiter, &signal);
         let settings = Settings::open(&folder.join("settings.json"));
-        let answers = Arc::new(Answers::new(keeper, hands.clone(), signal.clone(), settings).with_screen(Screen { hand, takeover: None, eyes }));
+        let habits = crate::habits::Habits::open(&folder.join("actions.json"));
+        let answers = Answers::new(keeper, hands.clone(), signal.clone(), settings).with_screen(Screen { hand, takeover: None, eyes }).with_habits(habits);
+        let answers = Arc::new(answers);
         Self { answers, engine, screen, input, hands, signal, arbiter, approvals, folder }
     }
     fn ask(&self, words: &str) -> Vec<Phase> {
@@ -123,6 +125,8 @@ impl Drop for Bench {
     }
 }
 
+#[path = "habits_tests.rs"]
+mod habits;
 #[path = "picture_tests.rs"]
 mod pictures;
 

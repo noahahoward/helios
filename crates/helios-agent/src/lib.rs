@@ -11,6 +11,8 @@ mod deeds;
 #[cfg(unix)]
 pub mod eyes;
 #[cfg(unix)]
+pub mod habits;
+#[cfg(unix)]
 pub mod journal;
 pub mod scene;
 #[cfg(unix)]
@@ -24,6 +26,8 @@ pub use answers::{Answers, Hands};
 pub use approval::{Answer, Approvals, Asks, Card, Fact, Question, Reply, Request, Sign, Typed};
 #[cfg(unix)]
 pub use eyes::Eyes;
+#[cfg(unix)]
+pub use habits::{Habits, Saved};
 #[cfg(unix)]
 pub use screen::Screen;
 pub use task::{Attachment, AttachmentKind, Brain, NewTask, Phase, Runner, TaskOrigin};
