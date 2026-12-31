@@ -4,6 +4,13 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.11.1 — 2026-12-31
+Still in progress, and still no app to download.
+- "You are in control" no longer comes up right after Return or a click on Continue, although nobody has touched anything.
+- Everything that is to be done in an app begins with a look at its window, and Helios says nothing about your screen that it has not
+  just seen.
+- Talk that was not meant for Helios is not kept, not even if you save your conversations.
+
 ## 0.11.0 — 2026-12-31
 Still in progress, and still no app to download.
 - Told to press, play or look at something, Helios looks at the window before it says a word. It no longer answers "it is already

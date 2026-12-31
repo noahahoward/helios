@@ -72,7 +72,9 @@ impl Aside {
             let json = Json::parse(answer.text.trim().as_bytes()).ok()?;
             KINDS.iter().find(|(word, _)| json.get("heard").and_then(Json::as_str) == Some(*word)).map(|(_, heard)| *heard)
         });
-        self.journal.note("microphone", || format!("{words}\njudged: {}", heard.map_or("no answer".into(), |heard| format!("{heard:?}"))));
+        // What was not meant for Helios is not kept, not even here.
+        let kept = if heard == Some(Heard::Ignore) { "(something that was not for Helios)" } else { words };
+        self.journal.note("microphone", || format!("{kept}\njudged: {}", heard.map_or("no answer".into(), |heard| format!("{heard:?}"))));
         heard
     }
 }
