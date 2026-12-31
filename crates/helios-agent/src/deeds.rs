@@ -1,0 +1,274 @@
+//! What was really done in a task, and whether an answer fits to it. The model says what its answer claims; whether that is so is
+//! decided by what the tools and the screen have shown.
+use crate::{
+    act::Verdict,
+    tools::{Call, Claim},
+};
+use helios_actions::Action;
+
+/// Everything the program has seen of its own work in one task.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Deeds {
+    /// Something was changed, and that was seen.
+    pub has_changed: bool,
+    pub has_timer: bool,
+    /// Something was tried, and nobody could see whether it worked.
+    may_have_changed: bool,
+    /// Another app has come to the front. Nothing was done in it by that.
+    has_gone: bool,
+    /// It has looked into a window. Whoever does only that has written and pressed nothing.
+    has_looked: bool,
+    /// It has calculated something or looked it up.
+    has_found: bool,
+    /// The user has said no to something, and nothing came of anything after that.
+    pub is_declined: bool,
+    /// What the user was told and what then failed.
+    broken: Vec<&'static str>,
+}
+
+/// Tools that change something, as the user would call it. The others only help to find an answer.
+fn deed(call: &Call) -> Option<&'static str> {
+    match call {
+        Call::OpenApp(_) => Some("opening the app"),
+        Call::OpenPage(_) => Some("opening the page"),
+        Call::Timer { .. } => Some("the reminder"),
+        Call::Remember(_) => Some("the note"),
+        Call::Answer(_) | Call::Calculate(_) | Call::Search(_) | Call::UseApp(_) | Call::Ask(_) => None,
+    }
+}
+
+impl Deeds {
+    /// What was done in several tasks together.
+    pub fn of_all<'a>(all: impl Iterator<Item = &'a Deeds>) -> Self {
+        all.fold(Self::default(), |sum, one| Self { has_changed: sum.has_changed || one.has_changed, has_timer: sum.has_timer || one.has_timer, ..sum })
+    }
+
+    /// `was_told`: the user has heard that it is being done.
+    pub fn used(&mut self, call: &Call, is_done: bool, was_told: bool) {
+        let Some(deed) = deed(call) else {
+            self.has_looked |= is_done && matches!(call, Call::UseApp(_));
+            self.has_found |= is_done && matches!(call, Call::Calculate(_) | Call::Search(_));
+            return;
+        };
+        if is_done {
+            self.has_changed = true;
+            self.has_timer |= matches!(call, Call::Timer { .. });
+        }
+        // A second try that works makes good for the first.
+        if is_done || was_told {
+            self.broken.retain(|broken| *broken != deed);
+        }
+        if !is_done && was_told {
+            self.broken.push(deed);
+        }
+    }
+
+    /// It went to another app. `is_all`: the user wanted nothing else, as in "open Mail".
+    pub fn went(&mut self, is_all: bool) {
+        self.has_gone = true;
+        self.has_changed |= is_all;
+        self.broken.retain(|broken| Some(*broken) != deed(&Call::OpenApp(String::new())));
+    }
+
+    pub fn acted(&mut self, action: &Action, verdict: Option<&Verdict>) {
+        let only_looks = matches!(action, Action::Look(_) | Action::Wait { .. } | Action::Hover(_) | Action::Scroll { .. });
+        match verdict {
+            Some(Verdict::Declined) => self.is_declined = true,
+            Some(Verdict::Refused) | None => {}
+            Some(_) if only_looks => self.has_looked = true,
+            Some(Verdict::Confirmed) => (self.has_changed, self.is_declined) = (true, false),
+            Some(Verdict::Unexpected | Verdict::NoEffect) => self.may_have_changed = true,
+        }
+    }
+
+    /// Whether an answer that claims this may stand. A model that does not say what it claims cannot be checked.
+    pub fn bear_out(&self, claim: Option<Claim>) -> bool {
+        match claim {
+            None | Some(Claim::NotDone) => true,
+            Some(Claim::Nothing) => self.broken.is_empty(),
+            // "I have looked it up" is true as well, but not of a window: there it could just as well say that it has written.
+            Some(Claim::Done) => (self.has_changed || self.has_found && !self.has_looked) && !self.is_declined && self.broken.is_empty(),
+            // Only a reminder still comes when the answer is given.
+            Some(Claim::Will) => self.has_timer && self.broken.is_empty(),
+        }
+    }
+
+    /// It claims a deed that was tried and could not be seen. That may be so.
+    pub fn may_bear_out(&self, claim: Option<Claim>) -> bool {
+        claim == Some(Claim::Done) && self.may_have_changed && !self.has_changed && !self.is_declined && self.broken.is_empty()
+    }
+
+    /// Something was not done, whatever the answer claims.
+    pub fn has_gaps(&self) -> bool {
+        self.is_declined || !self.broken.is_empty()
+    }
+
+    pub fn nothing_was_tried(&self) -> bool {
+        !self.has_changed && !self.may_have_changed
+    }
+
+    /// What the user is told below an answer that does not fit. It has to be true even if only the claim was wrong.
+    pub fn notice(&self, claim: Option<Claim>, did_before: bool) -> String {
+        if !self.broken.is_empty() {
+            format!("Not done: {}.", self.broken.join(", "))
+        } else if self.is_declined && claim == Some(Claim::Done) {
+            "What you said no to was not done.".into()
+        } else if self.has_changed {
+            "Nothing more was done.".into()
+        } else if self.may_have_changed {
+            "Helios could not see that anything has changed.".into()
+        } else if self.has_gone {
+            "Helios opened the app and changed nothing in it.".into()
+        } else if self.has_looked {
+            "Helios only looked. Nothing was changed.".into()
+        } else if did_before {
+            "Nothing new was done.".into()
+        } else {
+            "Nothing was done.".into()
+        }
+    }
+}
+
+/// What Helios could do. "I'll be here" and "let me know" are no promises.
+const VERBS: [&str; 32] = [
+    "add",
+    "calculate",
+    "change",
+    "check",
+    "click",
+    "close",
+    "create",
+    "do",
+    "fill",
+    "find",
+    "get",
+    "go",
+    "look",
+    "make",
+    "move",
+    "note",
+    "open",
+    "play",
+    "press",
+    "put",
+    "read",
+    "remind",
+    "remember",
+    "save",
+    "scroll",
+    "search",
+    "select",
+    "send",
+    "set",
+    "start",
+    "type",
+    "write",
+];
+
+/// Whether an English answer begins or ends with a promise, for models that do not notice that they give one. It is never enough
+/// to tell the user anything: the model is only asked once more. Words the user has used themselves are their text and no promise.
+pub(crate) fn sounds_like_a_promise(text: &str, by_user: &str) -> bool {
+    let plain = |text: &str| text.to_lowercase().replace('’', "'").replace("i'll ", "i will ").replace("i'm ", "i am ");
+    let (text, by_user) = (plain(text), plain(by_user));
+    let mut sentences = text.split(['.', '!', '?', '\n', ':']).map(str::trim).filter(|sentence| !sentence.is_empty());
+    let first = sentences.next();
+    let promises = |sentence: &str| {
+        ["i will ", "i am going to ", "let me "].into_iter().any(|start| {
+            let Some(rest) = sentence.strip_prefix("okay, ").or_else(|| sentence.strip_prefix("sure, ")).unwrap_or(sentence).strip_prefix(start) else {
+                return false;
+            };
+            let verb = rest.split(|sign: char| !sign.is_alphabetic()).find(|word| !matches!(*word, "now" | "just" | "quickly" | "then"));
+            verb.is_some_and(|verb| VERBS.contains(&verb)) && !by_user.contains(start)
+        })
+    };
+    first.is_some_and(promises) || sentences.next_back().is_some_and(promises)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn open() -> Call {
+        Call::OpenApp("Mail".into())
+    }
+    fn timer() -> Call {
+        Call::Timer { minutes: 5, about: "tea".into() }
+    }
+
+    #[test]
+    fn a_claim_needs_a_deed() {
+        let mut deeds = Deeds::default();
+        let fits = |deeds: &Deeds| [Claim::Nothing, Claim::Done, Claim::Will, Claim::NotDone].map(|claim| deeds.bear_out(Some(claim)));
+        assert_eq!(fits(&deeds), [true, false, false, true]);
+        deeds.used(&Call::Search("sun".into()), true, true);
+        assert_eq!(fits(&deeds), [true, true, false, true], "it has looked it up");
+        deeds.used(&Call::UseApp("Mail".into()), true, true);
+        assert_eq!((fits(&deeds), deeds.notice(Some(Claim::Done), false).as_str()), ([true, false, false, true], "Helios only looked. Nothing was changed."));
+        deeds.used(&open(), true, true);
+        assert_eq!(fits(&deeds), [true, true, false, true], "an open app does not write anything later");
+        deeds.used(&timer(), true, false);
+        assert_eq!(fits(&deeds), [true, true, true, true], "a reminder does come later");
+        assert!(Deeds::default().bear_out(None), "who does not say what they claim is not checked");
+    }
+
+    #[test]
+    fn what_was_announced_and_failed_has_to_be_told() {
+        let mut deeds = Deeds::default();
+        deeds.used(&open(), false, false);
+        assert!(deeds.bear_out(Some(Claim::Nothing)), "nobody was told anything");
+        deeds.used(&open(), false, true);
+        deeds.used(&timer(), true, true);
+        assert!(!deeds.bear_out(Some(Claim::Nothing)) && !deeds.bear_out(Some(Claim::Done)) && deeds.bear_out(Some(Claim::NotDone)));
+        assert_eq!(deeds.notice(Some(Claim::Done), false), "Not done: opening the app.");
+        deeds.used(&open(), true, true);
+        assert!(deeds.bear_out(Some(Claim::Done)), "the second try has worked");
+    }
+
+    #[test]
+    fn looking_and_waiting_change_nothing() {
+        let mut deeds = Deeds::default();
+        for action in [Action::Hover("e1".into()), Action::Wait { seconds: 1, text: String::new() }, Action::Look("window".into())] {
+            deeds.acted(&action, Some(&Verdict::Confirmed));
+        }
+        assert!(deeds.nothing_was_tried() && !deeds.bear_out(Some(Claim::Done)));
+        deeds.acted(&Action::Click("e1".into()), Some(&Verdict::Refused));
+        assert!(deeds.nothing_was_tried());
+        deeds.acted(&Action::Click("e1".into()), Some(&Verdict::NoEffect));
+        assert!(!deeds.bear_out(Some(Claim::Done)) && deeds.may_bear_out(Some(Claim::Done)));
+        deeds.acted(&Action::Click("e1".into()), Some(&Verdict::Confirmed));
+        assert!(deeds.bear_out(Some(Claim::Done)));
+        deeds.acted(&Action::Click("e2".into()), Some(&Verdict::Declined));
+        assert!(!deeds.bear_out(Some(Claim::Done)) && !deeds.may_bear_out(Some(Claim::Done)), "the no came last");
+        deeds.acted(&Action::Scroll { on: "e1".into(), to: helios_actions::Side::Down, pages: 1 }, Some(&Verdict::Confirmed));
+        assert!(!deeds.bear_out(Some(Claim::Done)));
+        deeds.acted(&Action::Click("e2".into()), Some(&Verdict::Confirmed));
+        assert!(deeds.bear_out(Some(Claim::Done)), "then it was corrected and allowed");
+    }
+
+    #[test]
+    fn hears_a_promise_and_not_every_i_will() {
+        for promise in [
+            "I'll open it now.",
+            "Sure, I’ll do that.",
+            "Okay. I am going to write it",
+            "Let me check that for you.",
+            "I will now set it up.",
+            "On it! I'll look.",
+        ] {
+            assert!(sounds_like_a_promise(promise, "please"), "{promise}");
+        }
+        for harmless in [
+            "I'll be here.",
+            "I can do that if you like.",
+            "Let me know if you need anything.",
+            "Let me tell you a story. He said that he will open the door. The end.",
+            "You said \"I'll open it\".",
+            "First open the lid. Then look inside.",
+            "Hello!",
+            "",
+        ] {
+            assert!(!sounds_like_a_promise(harmless, "please"), "{harmless}");
+        }
+        assert!(!sounds_like_a_promise("I'll look at it tomorrow.", "write to Ben that I will look at it tomorrow"), "the user's own words");
+    }
+}

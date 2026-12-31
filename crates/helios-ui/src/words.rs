@@ -24,7 +24,7 @@ pub fn line(phase: &Phase) -> Line {
         Phase::Paused => Glow::Paused,
         Phase::Stopping | Phase::Stopped => Glow::Stopped,
         Phase::Done(_) => Glow::Done,
-        Phase::Unconfirmed(_) => Glow::Unsure,
+        Phase::Unconfirmed(_) | Phase::NotDone(_) => Glow::Unsure,
         Phase::Reminder(_) => Glow::Rising,
         Phase::Failed(_) => Glow::Failed,
     };
@@ -41,13 +41,14 @@ pub fn cursor(phase: &Phase) -> Option<Cursor> {
         Phase::WaitingForUser => Cursor::Approval,
         Phase::Helper(_) => Cursor::Delegating,
         Phase::Done(_) | Phase::Unconfirmed(_) => Cursor::Done,
+        Phase::NotDone(_) => Cursor::Failed,
         Phase::Failed(_) => Cursor::Failed,
         Phase::Saying(_) | Phase::Answering(_) => return None,
     })
 }
 
 pub fn needs_room(phase: &Phase) -> bool {
-    matches!(phase, Phase::Done(answer) | Phase::Unconfirmed(answer) | Phase::Answering(answer) if answer.chars().count() > SHORT_ANSWER)
+    matches!(phase, Phase::Done(answer) | Phase::Unconfirmed(answer) | Phase::NotDone(answer) | Phase::Answering(answer) if answer.chars().count() > SHORT_ANSWER)
 }
 
 /// The button of a problem, but only if this version can do what it says.
@@ -56,7 +57,7 @@ pub fn button(phase: &Phase, misses_search: bool) -> Option<(String, ErrorAction
     let missing = Problem::new(ErrorCode::SearchNotInstalled);
     let problem = match phase {
         Phase::Failed(problem) => problem,
-        Phase::Done(_) if misses_search => &missing,
+        Phase::Done(_) | Phase::NotDone(_) if misses_search => &missing,
         _ => return None,
     };
     if voice_fix(problem).is_some() {
@@ -281,7 +282,10 @@ mod tests {
     fn the_sun_says_what_is_going_on() {
         let glow = |phase| line(&phase).glow;
         assert_eq!([glow(Phase::Thinking), glow(Phase::Paused), glow(Phase::Stopped)], [Glow::Working, Glow::Paused, Glow::Stopped]);
-        assert_eq!([glow(Phase::Done(String::new())), glow(Phase::Unconfirmed(String::new()))], [Glow::Done, Glow::Unsure]);
+        assert_eq!(
+            [glow(Phase::Done(String::new())), glow(Phase::Unconfirmed(String::new())), glow(Phase::NotDone(String::new()))],
+            [Glow::Done, Glow::Unsure, Glow::Unsure]
+        );
         assert_eq!(glow(Phase::Failed(Problem::new(ErrorCode::Stuck))), Glow::Failed);
     }
 

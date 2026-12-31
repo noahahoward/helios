@@ -77,7 +77,8 @@ pub(crate) fn lines(sees: bool) -> Vec<&'static str> {
 
 impl Screen {
     /// Begins to work in the app with this name. The app from which the user asked needs nothing opened. `find` knows the real
-    /// names of all others. Without a seat it was not to be, and the line says why. A model that `sees` gets the picture as well.
+    /// names of all others. Without a seat it was not to be, and the line says why. The verdict is about opening the app, if that was
+    /// tried. A model that `sees` gets the picture as well.
     pub(crate) fn sit(
         &self,
         name: &str,
@@ -86,7 +87,7 @@ impl Screen {
         by_user: &str,
         sees: bool,
         stop: StopToken,
-    ) -> Result<(Option<Seat<'_>>, String)> {
+    ) -> Result<(Option<Seat<'_>>, String, Option<Verdict>)> {
         let front = || self.hand.apps.front().filter(|app| app.pid != self.hand.own_pid);
         let start = task.starting_app.clone().or_else(front);
         let is_meant = |app: &App| app.name.to_lowercase() == name.trim().to_lowercase();
@@ -117,19 +118,23 @@ impl Screen {
             takeover.start();
         }
         if is_here {
-            return Ok((Some(seat), format!("You work in {} now.", seat_name(&start))));
+            return Ok((Some(seat), format!("You work in {} now.", seat_name(&start)), None));
         }
-        let line = match seat.go_to(name, find, stop) {
+        let (line, verdict) = match seat.go_to(name, find, stop) {
             // Often a field or a button is meant, and not an app.
             Err(problem) if problem.code == ErrorCode::AppNotFound && start.is_some() => {
                 let here = seat_name(&start);
-                return Ok((None, format!("{} If \"{name}\" is something in {here}, the app in front, call use_app with the name {here}.", problem.message())));
+                return Ok((
+                    None,
+                    format!("{} If \"{name}\" is something in {here}, the app in front, call use_app with the name {here}.", problem.message()),
+                    None,
+                ));
             }
             line => line?,
         };
-        let has_come = seat.last == Some(Verdict::Confirmed);
+        let has_come = verdict == Some(Verdict::Confirmed);
         seat.last = None;
-        Ok((has_come.then_some(seat), line))
+        Ok((has_come.then_some(seat), line, verdict))
     }
 }
 
@@ -138,24 +143,24 @@ fn seat_name(app: &Option<App>) -> String {
 }
 
 impl Seat<'_> {
-    /// To another app, by the same way and the same rules as every action.
-    pub fn go_to(&mut self, name: &str, find: &dyn Fn(&str) -> Option<String>, stop: StopToken) -> Result<String> {
+    /// To another app, by the same way and the same rules as every action. With what came of it, if it was tried.
+    pub fn go_to(&mut self, name: &str, find: &dyn Fn(&str) -> Option<String>, stop: StopToken) -> Result<(String, Option<Verdict>)> {
         let is_front = self.screen.hand.apps.front().is_some_and(|front| front.pid == self.work.app.pid);
         // If something else lies over it, it has to be opened once more to be seen.
         if is_front && self.work.app.name.to_lowercase() == name.trim().to_lowercase() {
             // It costs a step and counts as a failure, or a model could go on like this for ever.
             (self.steps, self.failures) = (self.steps + 1, self.failures + SAME_AGAIN);
-            return Ok(format!(
-                "You work in {} already, and see its window. Choose an action there. If the user has what they wanted, answer.",
-                self.work.app.name
-            ));
+            let line =
+                format!("You work in {} already, and see its window. Choose an action there. If the user has what they wanted, answer.", self.work.app.name);
+            return Ok((line, None));
         }
         let real = find(name).ok_or_else(|| Problem::about(ErrorCode::AppNotFound, name))?;
         self.wait(&|_| ())?;
         let app = self.work.app.clone();
         let empty = Tree { app, window: None, menu: vec![], elements: vec![], default_button: None, menu_is_open: false, truncated: false, is_unsure: false };
         self.now = Some((Scene::new(empty), String::new(), self.screen.hand.arbiter.epoch()));
-        self.act(&Step { action: Action::OpenApp(real), expect: String::new() }, stop)
+        let line = self.act(&Step { action: Action::OpenApp(real), expect: String::new() }, stop)?;
+        Ok((line, self.last.clone()))
     }
 
     /// Until nothing holds Helios any more.
@@ -312,6 +317,10 @@ impl Seat<'_> {
         goes_on
     }
 
+    /// What came of the last thing it did.
+    pub fn verdict(&self) -> Option<&Verdict> {
+        self.last.as_ref()
+    }
     /// The last thing it did has shown as expected, or the user did not want it. If not, nobody may simply say that it is done.
     pub fn is_settled(&self) -> bool {
         matches!(self.last, None | Some(Verdict::Confirmed | Verdict::Declined))
