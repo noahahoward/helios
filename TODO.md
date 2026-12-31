@@ -20,6 +20,7 @@ what has changed for the user goes into `CHANGELOG.md`.
 - [ ] Other people talking near the microphone: better listening gets about one word in ten wrong then. A filter that knows the voice of
       the user would help.
 - [ ] Ask a browser for its page already when the bar opens over it. The first look at one takes about two seconds.
+- [ ] Two wishes in one sentence: Qwen3.5 4B often does only the first ("open the page and remind me").
 - [ ] An answer that claims more than was done (one of two things) is not noticed.
 - [ ] Measure how often small models are wrong about what their answer claims, and whether the list of English words is still needed.
 - [ ] Qwen3.5 2B looks into the app in front too often (19 of 26 everyday sentences right, the others 22 to 26).

@@ -159,7 +159,10 @@ impl Input for Invented {
     fn pointer(&self) -> Point {
         Point::new(1.0, 1.0)
     }
-    fn move_to(&self, _: Point) -> Result<()> {
+    fn move_to(&self, to: Point) -> Result<()> {
+        if (to.x, to.y) == (500.0, 760.0) || (to.x, to.y) == (40.0, 40.0) {
+            self.note(format!("pointer at {} {}", to.x, to.y));
+        }
         Ok(())
     }
     fn press(&self, what: Held, down: bool) -> Result<()> {
