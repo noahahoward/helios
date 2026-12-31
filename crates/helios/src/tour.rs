@@ -344,3 +344,90 @@ pub fn read() -> Result<(), Box<dyn Error>> {
     fs::write(file, report)?;
     Ok(())
 }
+
+/// `helios --hear FILE`: the voice of the system speaks ten sentences into memory and the dictation of the system writes them down,
+/// through the same parts as in the app. Opens no microphone, plays nothing and never asks for a permission. The file gets
+/// numbers only. Start it with `open`, so that the permission of Helios counts and not that of the terminal.
+pub fn hear() -> Result<(), Box<dyn Error>> {
+    use helios_mac::{MacListener, MacSpeaker, run_main_loop};
+    use helios_platform::{Clip, Listener, Permission, Permissions, Speaker};
+    use helios_voice::wrong_words;
+    use std::sync::mpsc::{Receiver, channel};
+
+    const SENTENCES: [&str; 10] = [
+        "Open the report about the new kitchen.",
+        "Which of these letters came from the bank?",
+        "Make a folder for the pictures of our holiday.",
+        "Write to my sister that the train is late.",
+        "Close every window except the calendar.",
+        "Please read me the last message again.",
+        "Move the old invoices into the archive.",
+        "How much space is left on this computer?",
+        "Play something quiet while I am cooking.",
+        "Remind me tomorrow morning to water the plants.",
+    ];
+    /// The system answers on the main thread, so its loop has to run meanwhile.
+    fn wait<T>(told: &Receiver<T>) -> Option<T> {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(20) {
+            run_main_loop(Duration::from_millis(2));
+            if let Ok(answer) = told.try_recv() {
+                return Some(answer);
+            }
+        }
+        None
+    }
+
+    let file = std::env::args().nth(2).ok_or("helios --hear FILE")?;
+    let (speaker, listener) = (MacSpeaker::default(), MacListener::new("en-US"));
+    let ready = listener.ready();
+    let state = |code: Option<&'static str>| code.unwrap_or("yes");
+    let mut report = format!(
+        "microphone and dictation allowed: {:?}\nworks without the internet: {:?}\nready: {}\n",
+        MacPermissions.state(Permission::Microphone),
+        listener.works_here(),
+        state(ready.as_ref().err().map(|problem| problem.code.word()))
+    );
+    let (mut wrong, mut total, mut times) = (0, 0, vec![]);
+    for (number, sentence) in (1u32..).zip(SENTENCES) {
+        let (tell, told) = channel();
+        let start = Instant::now();
+        speaker.speak(sentence, Box::new(move |clip| _ = tell.send(clip)));
+        let clip = wait(&told).ok_or("the voice did not answer")??;
+        report += &format!("{number}: {} ms of speech made in {} ms", clip.lasts().as_millis(), start.elapsed().as_millis());
+        if ready.is_ok() {
+            let (tell, told) = channel();
+            listener.begin(number, Arc::new(move |_, words| _ = tell.send(words)))?;
+            // As fast as from a microphone, with the pause after which an utterance is over.
+            let pause = helios_core::tunables::UTTERANCE_PAUSE.as_secs_f64();
+            let silence = vec![0.0; (f64::from(clip.rate) * pause) as usize];
+            for piece in [clip.samples, silence].concat().chunks(clip.rate as usize / 10) {
+                let piece = Clip { rate: clip.rate, samples: piece.to_vec() };
+                listener.hear(&piece);
+                run_main_loop(piece.lasts());
+            }
+            let end = Instant::now();
+            listener.finish();
+            let heard = loop {
+                match wait(&told) {
+                    Some(Ok(words)) if !words.is_final => {}
+                    Some(Ok(words)) => break Ok(words.text),
+                    Some(Err(problem)) => break Err(problem.code.word()),
+                    None => break Err("no answer"),
+                }
+            };
+            let time = end.elapsed().as_millis();
+            let (bad, all) = wrong_words(sentence, heard.as_deref().unwrap_or_default());
+            (wrong, total) = (wrong + bad, total + all);
+            times.push(time);
+            report += &format!(", {bad} of {all} words wrong, final after {time} ms, {}", state(heard.err()));
+        }
+        report += "\n";
+    }
+    times.sort();
+    if let (Some(middle), Some(longest)) = (times.get(times.len() / 2), times.last()) {
+        report += &format!("all: {wrong} of {total} words wrong, final after {middle} ms, longest {longest} ms\n");
+    }
+    fs::write(file, report)?;
+    Ok(())
+}

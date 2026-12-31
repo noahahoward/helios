@@ -45,7 +45,8 @@ impl Permissions for MacPermissions {
             Permission::Control if trusted(Target::Any, false) => Allowed::Some,
             // SAFETY: only looks, shows nothing.
             Permission::Screen if unsafe { CGPreflightScreenCaptureAccess() } => Allowed::All,
-            // Microphone and camera come together with voice.
+            Permission::Microphone => crate::listen::allowed(),
+            // The camera comes later.
             _ => Allowed::No,
         }
     }
@@ -61,6 +62,7 @@ impl Permissions for MacPermissions {
             (Permission::Control, None) => _ = trusted(Target::Any, true),
             // SAFETY: shows macOS's own dialog.
             (Permission::Screen, _) => _ = unsafe { CGRequestScreenCaptureAccess() },
+            (Permission::Microphone, _) => crate::listen::ask(),
             _ => {}
         }
     }

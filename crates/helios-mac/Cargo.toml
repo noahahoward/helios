@@ -9,12 +9,14 @@ publish.workspace = true
 block2 = "0.6"
 helios-core = { path = "../helios-core" }
 helios-platform = { path = "../helios-platform" }
-objc2 = "0.6"
+objc2 = { version = "0.6", features = ["exception"] }
 objc2-app-kit = "0.3"
+objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "AVAudioApplication", "AVAudioBuffer", "AVAudioEngine", "AVAudioFormat", "AVAudioIONode", "AVAudioMixerNode", "AVAudioNode", "AVAudioPlayerNode", "AVAudioTime", "AVAudioTypes", "AVSpeechSynthesis"] }
 objc2-core-foundation = "0.3"
 objc2-core-graphics = "0.3"
 objc2-foundation = "0.3"
 objc2-quartz-core = "0.3"
+objc2-speech = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-avf-audio", "SFErrors", "SFSpeechRecognitionMetadata", "SFSpeechRecognitionRequest", "SFSpeechRecognitionResult", "SFSpeechRecognitionTask", "SFSpeechRecognitionTaskHint", "SFSpeechRecognizer", "SFTranscription"] }
 raw-window-handle = "0.6"
 
 # Not the lints of the workspace, because they forbid unsafe code (see xtask).
@@ -25,4 +27,8 @@ all = "warn"
 
 [[test]]
 name = "main_thread"
+harness = false
+
+[[test]]
+name = "voice"
 harness = false
