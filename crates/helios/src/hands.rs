@@ -367,6 +367,12 @@ impl ScreenReader for Only {
     fn read(&self, app: &OtherApp, limits: Limits) -> helios_core::Result<Tree> {
         self.allow(app).and_then(|()| self.reader.read(app, limits))
     }
+    fn vault(&self, app: &OtherApp) -> helios_platform::Vault {
+        self.reader.vault(app)
+    }
+    fn vault_now(&self, app: &OtherApp) -> helios_platform::Vault {
+        self.reader.vault_now(app)
+    }
     fn recheck(&self, element: &Element) -> Recheck {
         self.reader.recheck(element)
     }
