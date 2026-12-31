@@ -4,7 +4,7 @@ use helios_agent::{
     act::{Hand, Leads},
 };
 use helios_core::{Arbiter, Settings, StopSignal, paths};
-use helios_engine::{Engines, Keeper};
+use helios_engine::{Dictation, Engines, Keeper};
 use helios_fast::{Fingers, Takeover};
 use helios_mac::{
     Keychain, MacApps, MacCages, MacComputer, MacDesk, MacFeed, MacInput, MacListener, MacOverlay, MacPermissions, MacReader, MacSession, MacShortcuts,
@@ -34,7 +34,23 @@ fn updater() -> Option<helios_ui::update::Updater> {
     helios_ui::update::Updater::new(app.into(), paths::logs().join("update.log"), env!("CARGO_PKG_VERSION"))
 }
 
-pub fn system() -> Result<System, &'static str> {
+/// The dictation of macOS listens until the user has fetched the model that does it better.
+pub fn voice(settings: &Settings) -> VoiceParts {
+    let cages = Arc::new(MacCages::new(helper("helios-guard")));
+    let kept = settings.clone();
+    let fits = move |model: &helios_engine::Model| shelf::fits(&MacComputer, &kept, model).map(|_| shelf::DICTATION_CONTEXT);
+    let keeper = Keeper::new(cages.clone(), helper("llama-server"), paths::run().join("ear"), fits);
+    let fetch = Arc::new(CagedFetch { cages, program: helper("helios-download") });
+    let dictation = Shelf::dictation(Library::usual(), keeper.clone(), Arc::new(MacComputer), fetch, settings.clone());
+    VoiceParts {
+        sound: Arc::new(MacSound::default()),
+        listener: Box::new(Dictation::new(keeper, Box::new(MacListener::default()))),
+        speaker: Box::new(MacSpeaker::default()),
+        dictation: Some(dictation),
+    }
+}
+
+pub fn system(settings: &Settings) -> Result<System, &'static str> {
     let main = objc2::MainThreadMarker::new().ok_or("Helios has to start on the main thread")?;
     Ok(System {
         desk: Rc::new(MacDesk::new(main)),
@@ -45,7 +61,7 @@ pub fn system() -> Result<System, &'static str> {
         shortcuts: Box::new(MacShortcuts::new(main)),
         files: Some((AppId("com.apple.finder".into()), "Finder".into())),
         // Making them opens nothing and asks for nothing.
-        voice: Some(VoiceParts { sound: Arc::new(MacSound::default()), listener: Box::new(MacListener::default()), speaker: Box::new(MacSpeaker::default()) }),
+        voice: Some(voice(settings)),
         updater: updater(),
     })
 }

@@ -22,6 +22,11 @@ pub const MAIN: Key<String> = Key { name: "models.main", fallback: String::new }
 /// Models the user wants although they are too big for this computer, one on each line.
 pub const ANYWAY: Key<String> = Key { name: "models.anyway", fallback: String::new };
 
+/// The model that writes down speech, if one is switched on.
+pub const DICTATION: Key<String> = Key { name: "models.dictation", fallback: String::new };
+/// The longest thing somebody says at once has about 1100 tokens, with its text.
+pub const DICTATION_CONTEXT: u64 = 4096;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Standing {
     /// Not here.
@@ -54,6 +59,8 @@ struct Coming {
 
 struct Shared {
     entries: Vec<Entry>,
+    /// Where the name of the one that is switched on is kept.
+    chosen: &'static Key<String>,
     library: Library,
     keeper: Keeper,
     computer: Arc<dyn Computer>,
@@ -69,11 +76,17 @@ pub struct Shelf(Arc<Shared>);
 
 impl Shelf {
     pub fn new(library: Library, keeper: Keeper, computer: Arc<dyn Computer>, fetch: Arc<dyn Fetch>, settings: Settings) -> Self {
-        Self::with(catalog::all(), library, keeper, computer, fetch, settings, Duration::from_secs(1))
+        Self::with((catalog::all(), &MAIN), library, keeper, computer, fetch, settings, Duration::from_secs(1))
+    }
+
+    /// Only the one model for dictation that suits this computer.
+    pub fn dictation(library: Library, keeper: Keeper, computer: Arc<dyn Computer>, fetch: Arc<dyn Fetch>, settings: Settings) -> Self {
+        let entry = catalog::dictation(computer.memory());
+        Self::with((vec![entry], &DICTATION), library, keeper, computer, fetch, settings, Duration::from_secs(1))
     }
 
     fn with(
-        entries: Vec<Entry>,
+        (entries, chosen): (Vec<Entry>, &'static Key<String>),
         library: Library,
         keeper: Keeper,
         computer: Arc<dyn Computer>,
@@ -81,8 +94,18 @@ impl Shelf {
         settings: Settings,
         pause: Duration,
     ) -> Self {
-        let shelf =
-            Self(Arc::new(Shared { entries, library, keeper, computer, fetch, settings, coming: Mutex::default(), wake: Mutex::new(Box::new(|| {})), pause }));
+        let shelf = Self(Arc::new(Shared {
+            entries,
+            chosen,
+            library,
+            keeper,
+            computer,
+            fetch,
+            settings,
+            coming: Mutex::default(),
+            wake: Mutex::new(Box::new(|| {})),
+            pause,
+        }));
         shelf.put_on();
         shelf
     }
@@ -104,7 +127,7 @@ impl Shelf {
     pub fn rows(&self) -> Vec<Row> {
         let machine = self.0.computer.memory();
         let recommended = catalog::recommended(&self.0.entries, machine).map(|entry| entry.name.clone());
-        let on = self.0.settings.get(&MAIN);
+        let on = self.0.settings.get(self.0.chosen);
         let coming = self.coming();
         let row = |entry: &Entry| {
             let (installed, job) = (self.0.library.installed(entry), coming.get(&entry.name));
@@ -201,7 +224,7 @@ impl Shelf {
     }
 
     pub fn choose(&self, name: &str) {
-        let _ = self.0.settings.set(&MAIN, &name.to_string());
+        let _ = self.0.settings.set(self.0.chosen, &name.to_string());
         self.put_on();
         self.wake();
     }
@@ -211,11 +234,15 @@ impl Shelf {
     }
 
     fn put_on(&self) {
-        let name = self.0.settings.get(&MAIN);
+        let name = self.0.settings.get(self.0.chosen);
         let model = self.entry(&name).and_then(|entry| {
             let installed = self.0.library.installed(entry)?;
             let header = Header::read(&installed.weights).unwrap_or_default();
-            Some(Model { name, repairs: launch::repairs(&header, &entry.name), weights: installed.weights, vision: installed.vision })
+            let mut repairs = launch::repairs(&header, &entry.name);
+            if entry.hears && !entry.sees {
+                repairs.extend(["--cache-ram".into(), "0".into()]); // nothing that was said comes twice
+            }
+            Some(Model { name, repairs, weights: installed.weights, vision: installed.vision })
         });
         self.0.keeper.choose(model);
     }
@@ -365,7 +392,15 @@ mod tests {
             let library = Library { own: folder.join("own"), shared: None };
             let keeper = Keeper::new(Arc::new(NoCages), "/engine".into(), folder.join("run"), |_| Ok(1));
             let settings = Settings::open(&folder.join("settings.json"));
-            Shelf::with(vec![entry("small"), entry("light"), entry("large")], library, keeper, Arc::new(Small), net, settings, Duration::from_millis(1))
+            Shelf::with(
+                (vec![entry("small"), entry("light"), entry("large")], &MAIN),
+                library,
+                keeper,
+                Arc::new(Small),
+                net,
+                settings,
+                Duration::from_millis(1),
+            )
         }
         fn standing(&self, name: &str) -> Standing {
             self.shelf.rows().into_iter().find(|row| row.entry.name == name).unwrap().standing
@@ -453,7 +488,7 @@ mod tests {
         let net = Arc::new(Net::default());
         *net.problem.lock().unwrap() = Some(ErrorCode::NoInternet);
         let entries = vec![claimed("small", 2), claimed("light", 6), claimed("large", 40)];
-        let shelf = Shelf::with(entries, library, keeper, Arc::new(Small), net, settings.clone(), Duration::from_millis(1));
+        let shelf = Shelf::with((entries, &MAIN), library, keeper, Arc::new(Small), net, settings.clone(), Duration::from_millis(1));
         let seen: Vec<_> = shelf.rows().iter().map(|row| (matches!(row.fit, Fit::TooBig { .. }), row.is_recommended)).collect();
         assert_eq!(seen, [(false, false), (false, true), (true, false)]);
         assert!(shelf.warning("small").is_none() && shelf.warning("light").is_none());

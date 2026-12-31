@@ -1,11 +1,15 @@
 //! How phases and permissions look and read.
-use crate::Access;
+use crate::{
+    Access,
+    shelf::{self, Row, Standing},
+};
 use helios_agent::Phase;
 use helios_core::{
     ErrorCode, Problem,
     error::ErrorAction,
     tunables::{SHORT_ANSWER, VOICE_WORDS},
 };
+use helios_models::Progress;
 use helios_platform::{Allowed, Cursor, Permission, SystemPage};
 use helios_screens::{Glow, Line, OrbFace, PermissionRow, Sign, VoiceSign};
 use helios_voice::{SpokenReplies, State};
@@ -206,6 +210,25 @@ pub fn permission(what: Permission, access: &Access, all_wanted: bool) -> Permis
     }
 }
 
+/// What is said about the model that listens, and what its button does.
+pub fn dictation(row: &Row) -> (String, &'static str) {
+    let size = shelf::size(row.entry.bytes());
+    if let Some(problem) = &row.problem {
+        return (problem.message(), "Try again");
+    }
+    let done = |progress: &Progress| format!("{:.1} of {size}", progress.done as f64 / 1e9);
+    match &row.standing {
+        Standing::Away => (
+            format!("Understands you much better than the dictation of this computer, also with noise and other people talking. It runs only here. {size}."),
+            "Download",
+        ),
+        Standing::Coming(progress) => (done(progress), "Pause"),
+        Standing::Paused(progress) => (done(progress), "Go on"),
+        Standing::Here => ("It is on this computer, but switched off.".into(), "Switch on"),
+        Standing::On => (format!("{} listens to you, on this computer only.", row.entry.name), "Remove"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,5 +325,28 @@ mod tests {
         for all_wanted in [true, false] {
             assert!(!permission(Permission::Microphone, &access, all_wanted).good, "without dictation it is no use");
         }
+    }
+
+    #[test]
+    fn one_button_for_better_listening() {
+        let machine = helios_platform::Memory { physical: 64 << 30, used: 0, graphics: 48 << 30 };
+        let row = |standing, problem| Row {
+            entry: helios_models::catalog::dictation(machine),
+            standing,
+            fit: helios_models::Fit::Fits,
+            is_recommended: false,
+            is_ours: true,
+            problem,
+        };
+        let part = Progress { done: 800_000_000, total: 2_520_744_608 };
+        let button = |standing| dictation(&row(standing, None)).1;
+        assert_eq!(
+            [button(Standing::Away), button(Standing::Coming(part)), button(Standing::Paused(part)), button(Standing::On)],
+            ["Download", "Pause", "Go on", "Remove"]
+        );
+        assert!(dictation(&row(Standing::Away, None)).0.ends_with("It runs only here. 2.5 GB."));
+        assert_eq!(dictation(&row(Standing::Coming(part), None)).0, "0.8 of 2.5 GB");
+        let failed = dictation(&row(Standing::Paused(part), Some(Problem::new(ErrorCode::NoInternet))));
+        assert!(failed.0.contains("internet") && failed.1 == "Try again");
     }
 }

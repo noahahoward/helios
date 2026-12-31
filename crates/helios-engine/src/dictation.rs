@@ -1,0 +1,272 @@
+//! Turns speech into text with a small model on this computer. It is loaded while somebody talks to Helios and goes soon after.
+//! Until there is one, the dictation of the system does the work.
+use crate::{Keeper, Message, Part, Speaker};
+use helios_core::{Result, StopReason, StopSignal, StopToken, tunables::MODEL_UNUSED};
+use helios_platform::{Clip, Listener, Words};
+use std::{
+    cell::RefCell,
+    sync::{
+        Arc,
+        mpsc::{Receiver, RecvTimeoutError, Sender, channel},
+    },
+    thread,
+    time::Duration,
+};
+
+/// So much new speech is worth another look while somebody is still talking.
+const NEWS: Duration = Duration::from_millis(500);
+/// Tokens. A minute of quick speech has about 300.
+const LONGEST: u32 = 600;
+/// Nobody can say more things than this before the first was written down.
+const MOST_ENDING: usize = 8;
+
+type Tell = Arc<dyn Fn(u32, Result<Words>) + Send + Sync>;
+
+struct Utterance {
+    clips: Sender<Clip>,
+    stop: StopSignal,
+}
+
+pub struct Dictation {
+    keeper: Keeper,
+    system: Box<dyn Listener>,
+    running: RefCell<Option<Utterance>>,
+    /// They got no more sound and still owe their final words.
+    ending: RefCell<Vec<StopSignal>>,
+}
+
+impl Dictation {
+    /// `keeper` has the model as soon as it was downloaded. Without one, `system` listens.
+    pub fn new(keeper: Keeper, system: Box<dyn Listener>) -> Self {
+        Self { keeper, system, running: RefCell::default(), ending: RefCell::default() }
+    }
+
+    fn has_model(&self) -> bool {
+        self.keeper.model().is_some()
+    }
+}
+
+/// A WAV file in memory, 16 bits, one channel. The engine brings it to the rate the model wants.
+fn wav(rate: u32, samples: &[f32]) -> Vec<u8> {
+    let length = u32::try_from(samples.len() * 2).unwrap_or(u32::MAX - 36);
+    let mut bytes = Vec::with_capacity(44 + samples.len() * 2);
+    bytes.extend(b"RIFF");
+    bytes.extend((36 + length).to_le_bytes());
+    bytes.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+    bytes.extend(rate.to_le_bytes());
+    bytes.extend((rate * 2).to_le_bytes());
+    bytes.extend(b"\x02\0\x10\0data");
+    bytes.extend(length.to_le_bytes());
+    // What is no number counts as silence.
+    bytes.extend(samples.iter().flat_map(|sample| ((sample.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()));
+    bytes
+}
+
+/// Some models write down the language first.
+fn only_words(text: &str) -> &str {
+    text.rsplit("<asr_text>").next().unwrap_or_default().trim()
+}
+
+/// Everything that was said so far is written down anew each time: what comes later often makes clear what came before.
+fn write_down(keeper: &Keeper, number: u32, clips: &Receiver<Clip>, (stop, token): (&StopSignal, StopToken), tell: &Tell) {
+    let (mut rate, mut samples, mut looked_at) = (0, vec![], 0);
+    let ask = |rate: u32, samples: &[f32]| {
+        let sound = Message { speaker: Speaker::User, parts: vec![Part::Wav(wav(rate, samples))] };
+        keeper.ask(&[sound], LONGEST, None, (stop, token), &mut |_| ()).map(|answer| only_words(&answer.text).to_string())
+    };
+    let mut is_over = false;
+    while !is_over {
+        // Everything that has come meanwhile, and at least one.
+        let mut next = clips.recv_timeout(Duration::from_secs(5));
+        loop {
+            match next {
+                Ok(clip) => {
+                    rate = clip.rate;
+                    samples.extend(clip.samples);
+                }
+                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => {
+                    is_over = true;
+                    break;
+                }
+            }
+            next = clips.recv_timeout(Duration::ZERO);
+        }
+        if stop.check(token).is_err() {
+            return;
+        }
+        let news = Duration::from_secs_f64((samples.len() - looked_at) as f64 / f64::from(rate.max(1)));
+        if !is_over && news < NEWS {
+            continue;
+        }
+        looked_at = samples.len();
+        let text = if samples.is_empty() { Ok(String::new()) } else { ask(rate, &samples) };
+        if stop.check(token).is_err() {
+            return;
+        }
+        match text {
+            Ok(text) => tell(number, Ok(Words { number, text, is_final: is_over })),
+            Err(problem) => return tell(number, Err(problem)),
+        }
+    }
+}
+
+impl Listener for Dictation {
+    /// Somebody is about to speak, so the model begins to load.
+    fn ready(&self) -> Result<()> {
+        if !self.has_model() {
+            return self.system.ready();
+        }
+        self.keeper.open();
+        self.keeper.close(MODEL_UNUSED);
+        Ok(())
+    }
+
+    fn begin(&self, number: u32, tell: Tell) -> Result<()> {
+        self.finish();
+        if !self.has_model() {
+            return self.system.begin(number, tell);
+        }
+        let (clips, heard) = channel();
+        let (keeper, stop) = (self.keeper.clone(), StopSignal::default());
+        let token = stop.token(); // not in the thread: a cancel may come before that runs
+        *self.running.borrow_mut() = Some(Utterance { clips, stop: stop.clone() });
+        thread::spawn(move || {
+            keeper.open();
+            write_down(&keeper, number, &heard, (&stop, token), &tell);
+            keeper.close(MODEL_UNUSED);
+        });
+        Ok(())
+    }
+
+    fn hear(&self, clip: &Clip) {
+        match &*self.running.borrow() {
+            Some(running) => _ = running.clips.send(clip.clone()),
+            None => self.system.hear(clip),
+        }
+    }
+
+    fn finish(&self) {
+        let Some(running) = self.running.borrow_mut().take() else { return self.system.finish() };
+        let mut ending = self.ending.borrow_mut();
+        ending.truncate(MOST_ENDING - 1);
+        ending.insert(0, running.stop); // the clips end here, and the final words follow
+    }
+
+    fn cancel(&self) {
+        self.system.cancel();
+        let running = self.running.borrow_mut().take().map(|running| running.stop);
+        for stop in self.ending.take().into_iter().chain(running) {
+            stop.trip(StopReason::Voice);
+        }
+    }
+}
+
+impl Drop for Dictation {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Model;
+    use helios_core::ErrorCode;
+    use helios_test::{FakeVoice, ScriptedEngine};
+    use std::sync::mpsc;
+
+    struct Bench {
+        dictation: Dictation,
+        engine: ScriptedEngine,
+        voice: FakeVoice,
+        folder: std::path::PathBuf,
+        tell: Tell,
+        told: mpsc::Receiver<(u32, Result<Words>)>,
+    }
+    impl Bench {
+        fn new(name: &str, script: &[&str], with_model: bool) -> Self {
+            let folder = std::env::temp_dir().join(format!("hd-{name}-{}", std::process::id()));
+            let (engine, voice) = (ScriptedEngine::new(script), FakeVoice::default());
+            let keeper = Keeper::new(Arc::new(engine.clone()), "/engine".into(), folder.clone(), |_| Ok(4096));
+            if with_model {
+                keeper.choose(Some(Model { name: "Ear".into(), weights: "/w".into(), vision: None, repairs: vec![] }));
+            }
+            let (send, told) = mpsc::channel();
+            let tell: Tell = Arc::new(move |number, words| _ = send.send((number, words)));
+            Self { dictation: Dictation::new(keeper, Box::new(voice.clone())), engine, voice, folder, tell, told }
+        }
+        fn next(&self) -> Words {
+            self.told.recv_timeout(Duration::from_secs(5)).unwrap().1.unwrap_or_else(|problem| panic!("{:?}", problem.code))
+        }
+    }
+    impl Drop for Bench {
+        fn drop(&mut self) {
+            self.dictation.keeper.end();
+            let _ = std::fs::remove_dir_all(&self.folder);
+        }
+    }
+    fn speech(ms: usize) -> Clip {
+        Clip { rate: 16_000, samples: vec![0.25; 16 * ms] }
+    }
+
+    #[test]
+    fn a_wav_file_is_what_it_says() {
+        let file = wav(48_000, &[0.0, 1.0, -2.0, f32::NAN]);
+        assert_eq!((&file[..4], &file[8..16], file.len()), (&b"RIFF"[..], &b"WAVEfmt "[..], 52));
+        assert_eq!((u32::from_le_bytes(file[24..28].try_into().unwrap()), u32::from_le_bytes(file[40..44].try_into().unwrap())), (48_000, 8));
+        assert_eq!(file[44..], [0, 0, 255, 127, 1, 128, 0, 0]);
+        assert_eq!(only_words("language English<asr_text>Open it. "), "Open it.");
+        assert_eq!(only_words("Open it."), "Open it.");
+    }
+
+    #[test]
+    fn writes_down_what_was_said_and_corrects_itself() {
+        let b = Bench::new("says", &["Open the", "Open the report."], true);
+        b.dictation.ready().unwrap();
+        b.dictation.begin(3, b.tell.clone()).unwrap();
+        b.dictation.hear(&speech(600));
+        let first = b.next();
+        assert_eq!((first.number, first.text.as_str(), first.is_final), (3, "Open the", false));
+        b.dictation.hear(&speech(100));
+        b.dictation.finish();
+        let last = b.next();
+        assert_eq!((last.number, last.text.as_str(), last.is_final), (3, "Open the report.", true));
+        let asked = b.engine.asked.lock().unwrap();
+        assert!(asked[1].contains("input_audio") && asked[1].len() > asked[0].len(), "all of it again");
+    }
+
+    #[test]
+    fn nothing_comes_after_a_cancel() {
+        let b = Bench::new("cancel", &["Open the report."], true);
+        b.dictation.begin(1, b.tell.clone()).unwrap();
+        b.dictation.hear(&speech(100));
+        b.dictation.cancel();
+        assert!(b.told.recv_timeout(Duration::from_millis(200)).is_err());
+        b.dictation.begin(2, b.tell.clone()).unwrap();
+        b.dictation.finish();
+        let none = b.next();
+        assert_eq!((none.number, none.text.as_str(), none.is_final), (2, "", true), "nobody has said anything");
+    }
+
+    #[test]
+    fn the_system_listens_until_there_is_a_model() {
+        let b = Bench::new("system", &[], false);
+        b.voice.refuse(Some(ErrorCode::SpeechNotAllowed));
+        assert_eq!(b.dictation.ready().unwrap_err().code, ErrorCode::SpeechNotAllowed);
+        b.voice.refuse(None);
+        b.dictation.begin(1, b.tell.clone()).unwrap();
+        b.voice.understands("hello", true);
+        assert_eq!(b.next().text, "hello");
+    }
+
+    #[test]
+    fn a_dead_engine_is_a_problem_and_no_silence() {
+        let b = Bench::new("dead", &[], true);
+        b.engine.fails.store(1, std::sync::atomic::Ordering::SeqCst);
+        b.dictation.begin(1, b.tell.clone()).unwrap();
+        b.dictation.hear(&speech(100));
+        b.dictation.finish();
+        assert!(b.told.recv_timeout(Duration::from_secs(5)).unwrap().1.is_err());
+    }
+}

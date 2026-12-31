@@ -516,6 +516,9 @@ impl App {
         if let Some(shelf) = &self.shelf {
             shelf.end();
         }
+        if let Some(dictation) = self.voice.as_ref().and_then(|voice| voice.dictation.as_ref()) {
+            dictation.end();
+        }
         if let Some(search) = &self.search {
             search.end();
         }
@@ -1750,7 +1753,12 @@ mod tests {
                 session: Box::new(NoSession),
                 shortcuts: Box::new(shortcuts.clone()),
                 files: None,
-                voice: Some(VoiceParts { sound: Arc::new(voice.clone()), listener: Box::new(voice.clone()), speaker: Box::new(voice.clone()) }),
+                voice: Some(VoiceParts {
+                    sound: Arc::new(voice.clone()),
+                    listener: Box::new(voice.clone()),
+                    speaker: Box::new(voice.clone()),
+                    dictation: None,
+                }),
                 updater: UPDATER.take(),
             };
             let (shelf, runner) = make(&folder, &settings);
