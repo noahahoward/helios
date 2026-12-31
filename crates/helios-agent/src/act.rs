@@ -235,6 +235,8 @@ impl Hand {
         }
         let first = self.judge(work, &scene, action)?;
         let mut epoch = epoch;
+        // A yes for the whole task was not about what stands there in one moment.
+        let mut is_for_task = false;
         match first.level {
             Level::Low => {}
             Level::Never => return Ok(refused(scene, never(first.category))),
@@ -243,7 +245,8 @@ impl Hand {
             }
             Level::Ask => {
                 match self.approvals.ask(self.request(work, &scene, action, first), stop) {
-                    Answer::Once | Answer::ForTask => {}
+                    Answer::Once => {}
+                    Answer::ForTask => is_for_task = true,
                     Answer::No => {
                         work.refused.push((work.app.id.clone(), first.category, work.by_user.len()));
                         return Ok(declined(scene, "the user said no to this"));
@@ -279,9 +282,14 @@ impl Hand {
             let Some(action) = moved(&scene, &now, action) else { return Ok(refused(now, "the screen changed. Look at it again.")) };
             let second = self.judge(work, &now, &action)?;
             // The user has said yes to what stood on the screen then, and not to what stands there now.
-            let is_agreed = first.level != Level::Ask || now.agreed(&action) == scene.agreed(&step.action);
+            let is_agreed = first.level != Level::Ask || is_for_task || now.agreed(&action) == scene.agreed(&step.action);
             if (second.level, second.category) != (first.level, first.category) || !is_agreed {
-                return Ok(refused(now, "the screen changed. Look at it again."));
+                let why = if is_agreed {
+                    "what this does has changed meanwhile. Look at it again."
+                } else {
+                    "what the user agreed to looks different now. Look at it again."
+                };
+                return Ok(refused(now, why));
             }
             // A slow app may have taken the text of the first round only now.
             let value = |scene: &Scene, action: &Action| scene.targets(action).ok().and_then(|(element, _)| element?.value.clone());

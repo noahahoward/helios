@@ -178,6 +178,12 @@ fn key(keys: &Combo) -> &str {
         other => other,
     }
 }
+/// Keys of a video page that only play, pause, wind, mute or change the picture. On other pages the same letters may delete a mail.
+fn plays_with(letter: &str, page: Option<&str>) -> bool {
+    let host = page.and_then(|page| page.strip_prefix("https://")).map(|rest| rest.split(['/', '?', '#']).next().unwrap_or_default());
+    matches!(host, Some("www.youtube.com" | "youtube.com" | "m.youtube.com" | "music.youtube.com"))
+        && matches!(letter, "k" | "j" | "l" | "m" | "f" | "t" | "c" | "i")
+}
 fn is_one_of(keys: &Combo, list: &str) -> bool {
     list.split_whitespace().any(|combo| keys.is(combo))
 }
@@ -366,6 +372,7 @@ fn on_key<'a>(facts: &Facts<'a>, keys: &'a Combo) -> Vec<Effect<'a>> {
         {
             vec![Write]
         }
+        letter if is_plain && !keys.shift && !in_text && facts.in_web_page && plays_with(letter, facts.page_address) => vec![Look],
         _ if is_one_of(keys, SAFE_COMBOS) => vec![Look],
         "r" if keys.cmd && Group::of(facts.app) == Some(Group::Browser) => vec![Look],
         _ => vec![Anything],

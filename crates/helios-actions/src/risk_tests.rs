@@ -715,3 +715,23 @@ fn money_is_seen_behind_every_other_reason() {
         assert!(assessment.level == Level::Ask && !assessment.may_cost, "{what}: {assessment:?}");
     }
 }
+
+/// "Pause my video" asked for a yes, because k is an unknown letter on a page.
+#[test]
+fn the_keys_of_a_video_page_need_no_yes() {
+    let on = |address: &'static str| move |facts: &mut Facts| (facts.in_web_page, facts.page_address) = (true, Some(address));
+    let video = on("https://www.youtube.com/watch?v=abc");
+    for key in ["k", "m", "f", "j", "l"] {
+        assert_eq!(check(SAFARI, press(key), None, video), LOW, "{key}");
+    }
+    for (key, page) in [
+        ("k", on("https://mail.example.com/")),
+        ("k", on("https://www.youtube.com.evil.example/")),
+        ("k", on("https://evil.example/www.youtube.com/")),
+        ("k", on("http://www.youtube.com/")),
+        ("n", video),
+        ("shift+k", video),
+    ] {
+        assert_ne!(check(SAFARI, press(key), None, page), LOW, "{key}");
+    }
+}

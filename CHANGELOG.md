@@ -4,6 +4,12 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.13.1 — 2026-12-31
+Still in progress, and still no app to download.
+- Pausing a YouTube video needs no yes, whether Helios clicks the button or presses the key for it.
+- A yes for the whole task holds, also if something on the page moves meanwhile.
+- "Pause my video", asked from another app, goes straight to the browser.
+
 ## 0.13.0 — 2026-12-31
 Still in progress, and still no app to download.
 - You can talk to Helios while it works. It answers questions at once and goes on, takes new directions, or drops the task for another.

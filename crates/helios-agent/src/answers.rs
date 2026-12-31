@@ -11,7 +11,7 @@ use crate::{
     sums,
     tools::{self, Call, Claim, Loud, Private, Reply, Tool},
 };
-use helios_actions::text::words;
+use helios_actions::{Group, text::words};
 use helios_core::{
     ErrorCode, Problem, Settings, StopSignal, StopToken,
     settings::{AnswerLength, USER_ANSWERS, USER_INSTRUCTIONS, USER_NAME, USER_NOTES},
@@ -324,7 +324,14 @@ impl Answers {
         // Who is told to press something looks first. A small model would rather say that it is done already.
         let order = wish(&by_user, said_before);
         let find = |name: &str| self.hands.find_app(name);
-        let is_for = || looks::named_for_it(&order, &find).or_else(|| looks::apps_for(&order).iter().find_map(|name| find(name)));
+        let plays = |app: &App| Group::of(&app.id.0) == Some(Group::Browser) || matches!(app.name.as_str(), "QuickTime Player" | "TV" | "VLC" | "IINA");
+        // Whoever asks from an app that plays nothing means the browser that runs.
+        let is_elsewhere = looks::is_about_a_video(&order) && !task.starting_app.as_ref().is_some_and(plays);
+        let plays_there = || apps.filter(|_| is_elsewhere).and_then(|screen| screen.hand.apps.running().into_iter().find(plays)).map(|app| app.name);
+        let is_for = || {
+            let named = looks::named_for_it(&order, &find).or_else(plays_there);
+            named.or_else(|| looks::apps_for(&order).iter().find_map(|name| find(name)))
+        };
         if let (Some(screen), Some(app)) = (apps, is_for())
             && task.starting_app.as_ref().is_none_or(|here| here.name != app)
             && (looks::needs_look(&order, false) || !looks::apps_for(&order).is_empty())

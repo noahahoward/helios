@@ -125,6 +125,14 @@ pub(crate) fn apps_for(wish: &str) -> &'static [&'static str] {
     }
 }
 
+/// "Pause my video", asked from an app that plays none: the browser that runs is meant.
+pub(crate) fn is_about_a_video(wish: &str) -> bool {
+    const PLAYS: [&str; 9] = ["play", "pause", "skip", "resume", "stop", "mute", "unmute", "rewind", "continue"];
+    let wish = wish.to_lowercase();
+    orders(&wish).iter().any(|order| PLAYS.contains(&order.as_str()))
+        && words(&wish).any(|word| matches!(word, "video" | "vid" | "videos" | "youtube" | "movie" | "film" | "episode" | "clip"))
+}
+
 /// The app the user has named for it, as in "in WhatsApp" or "with Spotify".
 pub(crate) fn named_for_it(wish: &str, find: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     let all: Vec<_> = words(wish).collect();
@@ -194,6 +202,12 @@ mod tests {
         ] {
             assert!(!needs_look(wish, false), "{wish}");
         }
+    }
+
+    #[test]
+    fn knows_when_a_video_is_meant() {
+        assert!(["pause my video", "skip vid", "can you play the youtube video again"].iter().all(|wish| is_about_a_video(wish)));
+        assert!(["what is this video about", "play some music", "pause", "make a video"].iter().all(|wish| !is_about_a_video(wish)));
     }
 
     #[test]
