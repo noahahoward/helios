@@ -970,3 +970,13 @@ fn dangerous_words_of_other_languages_get_their_own_kind() {
     each("Einreichen", |facts| (facts.is_english, facts.in_web_page, facts.nearby) = (false, true, leak(["29,99 €".to_string()])), ask(Category::Purchase));
     assert_eq!(check(MAIL, click(), button("Senden"), abroad), ask(Category::Send));
 }
+
+/// The question is not understood, so a yes to it is never good for a whole task.
+#[test]
+fn a_foreign_submit_beside_a_question_is_not_known() {
+    let question = |facts: &mut Facts| {
+        abroad_page(facts);
+        facts.dialog = leak(["Möchten Sie Ihr Konto wirklich endgültig löschen?".to_string()]);
+    };
+    each("Einreichen|Soumettre", question, ask(Category::Unknown));
+}

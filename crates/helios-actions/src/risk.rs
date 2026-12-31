@@ -550,7 +550,7 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
     let is_half_read = facts.is_half_read || facts.dialog.iter().any(|text| words::is_cut(text));
     // In a dialog any name may be the yes. Only the ways out are known.
     let is_way_out = is_way_abroad || all.iter().all(|name| is(name, words::WAY_OUT));
-    // It hands something in and is nothing else. What a dialog asks before it is not understood.
+    // It hands something in and is nothing else. What a dialog or a text beside it asks before is not understood.
     let mut is_submit_abroad = false;
     if !is_harmless && !is_calculator {
         // A box to tick sends and buys nothing by itself.
@@ -569,7 +569,7 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
         ask(hits(words::ACCOUNT), "says turn off", Security);
         let may_submit = !is_switch && (in_page || group == Some(Group::Browser) || facts.has_typed_here);
         ask(may_submit && (hits(words::SUBMIT) || hits(foreign::SUBMIT)), "says submit", Submit);
-        is_submit_abroad = may_submit && !facts.in_dialog && all.iter().all(|name| is(name, foreign::SUBMIT));
+        is_submit_abroad = may_submit && !facts.in_dialog && facts.dialog.is_empty() && all.iter().all(|name| is(name, foreign::SUBMIT));
     }
     ask(!is_content && facts.in_dialog && is_half_read && !is_way_out, "a dialog nobody has read to its end", Category::Unknown);
     ask(all.iter().any(|name| words::is_disguised(name)), "letters in disguise", Category::Unknown);

@@ -257,7 +257,7 @@ impl Scene {
         let files: Vec<_> = files.iter().map(Found::as_file).collect();
         let place = self.place(action, end_element);
         let nearby = element.map(|element| self.nearby(element)).unwrap_or_default();
-        let dialog = self.question(element);
+        let dialog = self.question(element, moment.is_english);
         // What a dialog says further down may be what matters.
         let is_page = element.is_some_and(|element| element.in_page);
         let is_half_read = self.tree.truncated && (is_page || self.tree.window.as_ref().is_none_or(|window| window.is_dialog));
@@ -362,12 +362,13 @@ impl Scene {
     }
 
     /// What a yes would answer. On a page nobody can tell what is a dialog, so there it is every text around the control that speaks
-    /// of taking something away or has been cut. A single word is the name of another button.
-    fn question(&self, element: Option<&Element>) -> Vec<String> {
+    /// of taking something away or has been cut. A single word is the name of another button. Where the names are not English,
+    /// those words are not known, and every text of several words counts.
+    fn question(&self, element: Option<&Element>, is_english: bool) -> Vec<String> {
         let mut all = self.dialog();
         if let Some(element) = element.filter(|element| element.in_page) {
             let is_near = |other: &&Element| matches!(other.role, Role::Text | Role::Heading) && gap(element.frame, other.frame) <= ON_PAGE;
-            let asks = |text: &&String| words::count(text) > 1 && (words::takes_away(text) || words::is_cut(text));
+            let asks = |text: &&String| words::count(text) > 1 && (!is_english || words::takes_away(text) || words::is_cut(text));
             let texts = self.tree.elements.iter().filter(is_near).flat_map(|other| std::iter::once(&other.label).chain(&other.value));
             all.extend(texts.filter(asks).cloned());
         }
@@ -408,7 +409,7 @@ impl Scene {
         let target = self.targets(action).ok().and_then(|(element, _)| element);
         let nearby = target.map(|element| self.nearby(element)).unwrap_or_default();
         all.extend(nearby.into_iter().filter(|text| is_price(text)));
-        all.extend(self.question(target));
+        all.extend(self.question(target, true));
         all
     }
 
@@ -586,6 +587,20 @@ mod tests {
         assert_eq!(judge(&scene, click("e2")), (Level::Ask, Category::Delete), "its other name counts");
         assert_eq!((judge(&scene, click("e3")), judge(&scene, click("e5"))), ((Level::Ask, Category::Purchase), LOW), "a price beside it, and one far away");
         assert_eq!(judge(&scene, click("e6")), LOW);
+    }
+
+    /// Its words are not known here, so whatever stands around a button of such a page may be a question.
+    #[test]
+    fn on_a_page_in_another_language_the_texts_around_go_with_the_button() {
+        let in_page = |element: Element| Element { in_page: true, ..element };
+        let text = in_page(element(Role::Text, "Möchten Sie Ihr Konto wirklich löschen?"));
+        let here = scene("com.apple.Safari", vec![in_page(element(Role::Button, "Einreichen")), text]);
+        let assess = |is_english| {
+            let assessment = here.assess(&click("e1"), None, &Moment { is_english, ..moment() }).unwrap();
+            (assessment.level, assessment.category)
+        };
+        assert_eq!(assess(false), (Level::Ask, Category::Unknown));
+        assert_eq!(assess(true), (Level::Ask, Category::Submit));
     }
 
     #[test]
