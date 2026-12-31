@@ -168,7 +168,8 @@ pub(crate) struct Sight {
 }
 
 impl Sight {
-    /// Helios' own windows are in none of them, and in the picture of a window neither is anything of other apps.
+    /// Helios' own windows are in none of them, and in the picture of a window neither is anything of other apps. A window that asks
+    /// not to be captured is in none either.
     pub(crate) fn of(content: &Content, shot: &Shot, max_pixels: u32) -> Result<Self> {
         let own = content.own();
         let may_see = |app: &App| {
@@ -176,7 +177,10 @@ impl Sight {
             let is_own = own.iter().any(|own| unsafe { own.processID() } == app.pid as i32);
             if is_own { Err(Problem::about(ErrorCode::BlockedByRule, "its own windows stay out of pictures")) } else { content.app(app) }
         };
-        let (nothing, everybody) = (NSArray::new(), SCContentFilter::alloc());
+        let everybody = SCContentFilter::alloc();
+        let private = private_windows(None).ok_or_else(|| unsupported("nobody can say which windows there are"))?;
+        // SAFETY: only reads.
+        let is_private = |one: &SCWindow| private.contains(&unsafe { one.windowID() });
         let (display, seen, filter);
         match shot {
             Shot::Window(app, window) => {
@@ -192,19 +196,24 @@ impl Sight {
                     windows.iter().map(|one| Candidate { number: place(one).0.into(), pid: app.pid, title: title(one), frame: place(one).2 }).collect();
                 let found = picture::find(app, window, &listed).ok_or_else(gone)?;
                 let others = windows.iter().map(|one| (title(one), place(one).1, place(one).2));
+                if is_private(windows[found]) {
+                    return Err(Problem::about(ErrorCode::BlockedByRule, "a window that asks not to be captured"));
+                }
                 (display, seen) = content.display(with_menus(listed[found].frame, others))?;
                 // To macOS the desktop is a window of the Finder, as large as the display. Asked for alone it gives a black picture,
                 // so whoever wants to see it takes the display.
-                let behind: Vec<_> = windows.iter().copied().filter(|one| place(one).1 < USUAL).collect();
+                let behind: Vec<_> = windows.iter().copied().filter(|one| place(one).1 < USUAL || is_private(one)).collect();
                 let (apps, behind) = (NSArray::from_slice(&[theirs]), NSArray::from_slice(&behind));
                 // SAFETY: valid objects of the kinds the header names.
                 filter = unsafe { SCContentFilter::initWithDisplay_includingApplications_exceptingWindows(everybody, display, &apps, &behind) };
             }
             Shot::Region(wanted, Some(app)) => {
                 let apps = NSArray::from_slice(&[may_see(app)?]);
+                let out: Vec<_> = content.windows.iter().map(|one| &**one).filter(|one| is_private(one)).collect();
                 (display, seen) = content.display(*wanted)?;
                 // SAFETY: as above.
-                filter = unsafe { SCContentFilter::initWithDisplay_includingApplications_exceptingWindows(everybody, display, &apps, &nothing) };
+                filter =
+                    unsafe { SCContentFilter::initWithDisplay_includingApplications_exceptingWindows(everybody, display, &apps, &NSArray::from_slice(&out)) };
             }
             Shot::Region(_, None) | Shot::Display(_) => {
                 // SAFETY: only reads.
@@ -214,11 +223,8 @@ impl Sight {
                     Shot::Display(id) => bounds(*id).ok_or_else(gone)?,
                     Shot::Window(..) => unreachable!("handled above"),
                 };
-                (display, seen) = content.display(wanted)?;
-                // SAFETY: as above.
-                filter = unsafe {
-                    SCContentFilter::initWithDisplay_excludingApplications_exceptingWindows(everybody, display, &NSArray::from_slice(&own), &nothing)
-                };
+                let hides: Hides = std::sync::Arc::new(|_, _| false);
+                return Self::screen(content, wanted, &hides, max_pixels).map(|(sight, _)| sight);
             }
         }
         Ok(Self { how: how(display, &filter, seen, max_pixels), filter, seen })
@@ -298,6 +304,12 @@ fn windows_there() -> Option<Vec<OnScreen>> {
         })
     };
     windows.iter().map(read).collect()
+}
+
+/// The windows that ask not to be captured, those of one app or all.
+pub(crate) fn private_windows(pid: Option<i32>) -> Option<Vec<u32>> {
+    let is_meant = |window: &OnScreen| window.is_private && pid.is_none_or(|pid| pid == window.pid);
+    autoreleasepool(|_| Some(windows_there()?.into_iter().filter(is_meant).map(|window| window.number).collect()))
 }
 
 /// Whether an app that may not be seen has a window on screen which the pictures do not leave out. If nobody can say which

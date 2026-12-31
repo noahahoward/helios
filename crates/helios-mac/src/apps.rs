@@ -6,10 +6,11 @@ use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication, NSWork
 use objc2_foundation::{NSBundle, NSURL};
 use std::{
     collections::BTreeMap,
+    io,
     path::{Path, PathBuf},
     sync::Mutex,
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// Which apps run and which are installed.
@@ -52,14 +53,35 @@ pub(crate) fn shows_pages_only_when_asked(app: &App) -> bool {
     .unwrap_or(false)
 }
 
-/// Whoever fills in passwords for other apps brings an extension for it, and says so in there.
-fn hands_out_passwords(app: &Path) -> bool {
-    let point = |extension: PathBuf| {
-        let about = std::fs::read(extension.join("Contents/Info.plist")).ok()?;
-        Some(about.windows(PASSWORDS.len()).any(|part| part == PASSWORDS))
+/// Whoever fills in passwords for other apps brings an extension for it, and says so in there. A problem if something is there
+/// and cannot be read.
+fn hands_out_passwords(app: &Path) -> io::Result<bool> {
+    // What is not there says nothing.
+    fn there<T>(read: io::Result<T>) -> io::Result<Option<T>> {
+        match read {
+            Err(problem) if matches!(problem.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => Ok(None),
+            read => read.map(Some),
+        }
+    }
+    let list = |folder: PathBuf| -> io::Result<Vec<PathBuf>> {
+        there(folder.read_dir())?.into_iter().flatten().map(|entry| entry.map(|entry| entry.path())).collect()
     };
-    let folders = ["Contents/PlugIns", "Contents/Extensions"].into_iter().filter_map(|folder| app.join(folder).read_dir().ok());
-    folders.flatten().flatten().any(|entry| point(entry.path()).unwrap_or(false))
+    // Apps made for the iPhone lie in a wrapping and have no folder "Contents".
+    let mut apps = vec![app.to_path_buf()];
+    apps.extend(list(app.join("Wrapper"))?.into_iter().filter(|part| part.extension().is_some_and(|kind| kind == "app")));
+    for app in apps {
+        for folder in ["Contents/PlugIns", "Contents/Extensions", "PlugIns", "Extensions"] {
+            for extension in list(app.join(folder))? {
+                for about in ["Contents/Info.plist", "Info.plist"] {
+                    let about = there(std::fs::read(extension.join(about)))?.unwrap_or_default();
+                    if about.windows(PASSWORDS.len()).any(|part| part == PASSWORDS) {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+    }
+    Ok(false)
 }
 /// Stands as it is in both forms of such a file, the written one and the packed one.
 const PASSWORDS: &[u8] = b"com.apple.authentication-services-credential-provider";
@@ -157,13 +179,22 @@ impl Apps for MacApps {
     }
 
     fn keeps_passwords(&self, app: &App) -> bool {
-        static KNOWN: Mutex<BTreeMap<PathBuf, bool>> = Mutex::new(BTreeMap::new());
+        /// Until the app is replaced by another version of itself.
+        static KNOWN: Mutex<BTreeMap<(PathBuf, Option<SystemTime>), bool>> = Mutex::new(BTreeMap::new());
         let place = autoreleasepool(|_| Some(PathBuf::from(running(app).ok()?.bundleURL()?.path()?.to_string())));
-        // A helper lies inside the app it belongs to.
+        // A helper lies inside the app it belongs to. What belongs to no app at all, such as a tool of the system, has no extensions.
         let whole = place.and_then(|place| place.ancestors().filter(|part| part.extension().is_some_and(|kind| kind == "app")).last().map(PathBuf::from));
         let Some(whole) = whole else { return false };
+        let changed = [whole.join("Contents"), whole.clone()].iter().find_map(|part| part.metadata().ok()?.modified().ok());
+        let key = (whole, changed);
         let mut known = KNOWN.lock().unwrap_or_else(|broken| broken.into_inner());
-        *known.entry(whole).or_insert_with_key(|whole| hands_out_passwords(whole))
+        if let Some(answer) = known.get(&key) {
+            return *answer;
+        }
+        match hands_out_passwords(&key.0) {
+            Ok(answer) => *known.entry(key).or_insert(answer),
+            Err(_) => true, // nobody can say, so it stays hidden, and the next time it is looked at again
+        }
     }
 }
 
@@ -182,10 +213,19 @@ mod tests {
             app
         };
         let fills = "com.apple.authentication-services-credential-provider-ui";
-        assert!(hands_out_passwords(&app("Vault.app", "Contents/PlugIns/Fill.appex/Contents", fills)));
-        assert!(hands_out_passwords(&app("Other.app", "Contents/Extensions/Fill.appex/Contents", fills)));
-        assert!(!hands_out_passwords(&app("Notes.app", "Contents/PlugIns/Share.appex/Contents", "com.apple.share-services")));
-        assert!(!hands_out_passwords(&folder.join("Nowhere.app")));
+        assert!(hands_out_passwords(&app("Vault.app", "Contents/PlugIns/Fill.appex/Contents", fills)).unwrap());
+        assert!(hands_out_passwords(&app("Other.app", "Contents/Extensions/Fill.appex/Contents", fills)).unwrap());
+        app("Phone.app", "Wrapper/Vault.app/PlugIns/Fill.appex", fills);
+        assert!(hands_out_passwords(&folder.join("Phone.app")).unwrap(), "made for the iPhone");
+        let notes = app("Notes.app", "Contents/PlugIns/Share.appex/Contents", "com.apple.share-services");
+        assert!(!hands_out_passwords(&notes).unwrap());
+        assert!(!hands_out_passwords(&folder.join("Nowhere.app")).unwrap());
+        // What is there and cannot be read may be anything.
+        let locked = notes.join("Contents/PlugIns");
+        let may = |mode| fs::set_permissions(&locked, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+        may(0o000);
+        assert!(hands_out_passwords(&notes).is_err());
+        may(0o755);
         fs::remove_dir_all(folder).unwrap();
     }
 }

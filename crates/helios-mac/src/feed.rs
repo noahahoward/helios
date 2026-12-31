@@ -5,7 +5,7 @@
 //! Every window, and every place of it, gets a stream of its own. So a frame always belongs to the part of the screen its stream
 //! was made for, whatever moves meanwhile.
 use crate::{
-    capture::{Content, LeftOut, Sight, has_new, jpeg, unsupported},
+    capture::{Content, LeftOut, Sight, has_new, jpeg, private_windows, unsupported},
     ffi::*,
 };
 use block2::RcBlock;
@@ -213,6 +213,8 @@ pub struct MacFeed {
     running: Mutex<Option<Running>>,
     /// Set while the whole of a display is shown.
     screen: Mutex<Option<Screen>>,
+    /// Set while one window is shown: its app, and which of the app's windows asked not to be captured when it began.
+    private: Mutex<Option<(i32, Vec<u32>)>>,
     count: Arc<Count>,
 }
 
@@ -230,10 +232,17 @@ impl MacFeed {
         self.screen.lock().unwrap_or_else(|broken| broken.into_inner())
     }
 
+    fn private(&self) -> MutexGuard<'_, Option<(i32, Vec<u32>)>> {
+        self.private.lock().unwrap_or_else(|broken| broken.into_inner())
+    }
+
     /// An app that may not be seen has come up since the pictures began. Then they end at once.
     fn is_stale(&self) -> bool {
         let screen = self.screen().clone();
-        let is_stale = screen.is_some_and(|screen| has_new(&screen.left_out, &screen.hides));
+        let private = self.private().clone();
+        // If nobody can say which windows there are, one of them may be new.
+        let has_new_private = |(pid, known): (i32, Vec<u32>)| private_windows(Some(pid)).is_none_or(|now| now.iter().any(|window| !known.contains(window)));
+        let is_stale = screen.is_some_and(|screen| has_new(&screen.left_out, &screen.hides)) || private.is_some_and(has_new_private);
         if is_stale {
             self.stop();
         }
@@ -334,7 +343,13 @@ impl Feed for MacFeed {
     fn watch(&self, app: &App, window: &WindowRef) -> Result<()> {
         // SAFETY: only looks, shows nothing.
         let make = |content: &Content| Sight::of(content, &Shot::Window(app.clone(), window.clone()), FRAME_PIXELS);
-        self.watch_if(unsafe { CGPreflightScreenCaptureAccess() }, &make)
+        let is_allowed = unsafe { CGPreflightScreenCaptureAccess() };
+        // Before the pictures begin, so that whatever changes meanwhile counts as new.
+        let pid = i32::try_from(app.pid).map_err(|_| Problem::about(ErrorCode::AppNotFound, &app.name))?;
+        let known = private_windows(Some(pid)).ok_or_else(|| unsupported("nobody can say which windows there are"))?;
+        self.watch_if(is_allowed, &make)?;
+        *self.private() = Some((pid, known));
+        Ok(())
     }
     fn watch_screen(&self, display: Rect, hides: Hides) -> Result<()> {
         let is_shown = self.screen().as_ref().is_some_and(|screen| screen.display == display);
@@ -369,6 +384,7 @@ impl Feed for MacFeed {
     }
     fn stop(&self) {
         self.screen().take();
+        self.private().take();
         self.newest.stop();
         let old = self.running().take();
         drop(old);
