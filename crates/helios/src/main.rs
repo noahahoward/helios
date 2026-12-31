@@ -73,6 +73,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let system = parts::system(&settings)?;
     let app = helios_ui::App::new(system, settings, Some(shelf), Some(search), answers)?;
+    app.keep_talks_in(paths::logs());
     app.connect_outside(known, outside_search);
     app.start();
     slint::run_event_loop_until_quit()?;

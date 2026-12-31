@@ -4,6 +4,11 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.10.0 — 2026-12-31
+Still in progress, and still no app to download.
+- You decide whether Helios saves your conversations: what you say, what it answers and what it does, in a file on your computer. It
+  asks on the first pages and is off until you switch it on. Under your name you can look at them and delete them.
+
 ## 0.9.0 — 2026-12-31
 Still in progress, and still no app to download.
 - When Helios says it will do something, it does it, or tells you plainly that it was not done. It no longer calls something done when it
