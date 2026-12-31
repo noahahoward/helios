@@ -26,9 +26,10 @@ const LAYERS: &[&[&str]] = &[
 ];
 /// What Helios is built for. Crates that only other systems need never get into it.
 const SYSTEMS: &[&str] = &["aarch64-apple-darwin", "x86_64-pc-windows-msvc"];
-/// Stand-ins for tests, and this program.
-const TOOLS: &[&str] = &["helios-test", "xtask"];
-const MAY_USE_UNSAFE: &[&str] = &["helios-mac", "helios-windows"];
+/// Stand-ins for tests, the app Helios is tried out on, and this program.
+const TOOLS: &[&str] = &["helios-test", "helios-fixture", "xtask"];
+/// The practice app is not part of Helios. It needs the real controls of the system, and those are reached only this way.
+const MAY_USE_UNSAFE: &[&str] = &["helios-mac", "helios-windows", "helios-fixture"];
 const MAY_GO_ONLINE: &[&str] = &["helios-download", "helios-search", "helios-connect"];
 /// Holds only what a build step generated. That needs unsafe code, so nothing may be written there by hand.
 const GENERATED: &str = "helios-screens";

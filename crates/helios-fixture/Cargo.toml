@@ -1,0 +1,23 @@
+[package]
+name = "helios-fixture"
+description = "The app Helios is tried out on. Never shipped."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+helios-core = { path = "../helios-core" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = "0.3"
+objc2-core-graphics = "0.3"
+objc2-foundation = "0.3"
+
+# Not the lints of the workspace, because they forbid unsafe code (see xtask).
+[lints.rust]
+unused_must_use = "deny"
+[lints.clippy]
+all = "warn"

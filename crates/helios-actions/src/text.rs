@@ -8,12 +8,13 @@ pub enum Secret {
     PrivateKey,
 }
 
-const KEYS: [&str; 6] = ["sk-", "ghp_", "github_pat_", "AKIA", "xoxb-", "xoxp-"];
+const KEYS: [&str; 11] = ["sk-", "ghp_", "github_pat_", "AKIA", "xoxb-", "xoxp-", "sk_live_", "rk_live_", "AIza", "glpat-", "npm_"];
 
 /// Where in the text secrets stand, in bytes.
 fn places(text: &str) -> Vec<(Secret, usize, usize)> {
     let mut found = vec![];
-    if let Some(start) = text.find("-----BEGIN ").filter(|start| text[*start..].contains("PRIVATE KEY-----")) {
+    if let Some(start) = text.find("-----BEGIN ").filter(|start| ["PRIVATE KEY-----", "PRIVATE KEY BLOCK-----"].iter().any(|end| text[*start..].contains(end)))
+    {
         let end = text[start..].rfind("-----").map_or(text.len(), |end| start + end + 5);
         found.push((Secret::PrivateKey, start, end));
     }
@@ -99,25 +100,10 @@ pub fn hidden(text: &str) -> String {
 const MARKS: [&str; 10] =
     ["<tool_call>", "</tool_call>", "<think>", "</think>", "</screen>", "<screen>", "</file>", "<tool_response>", "</tool_response>", "<image>"];
 
-fn is_invisible(sign: char) -> bool {
-    matches!(sign, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}' | '\u{E0000}'..='\u{E007F}')
-}
-
-/// Text that is about to be typed, for the person who has to allow it. Nothing is taken away, so that they see all of it: lines
-/// stay lines, and what nobody could see gets a word in its place.
-pub fn shown(text: &str) -> String {
-    let text = text.replace("\r\n", "\n").replace('\r', "\n");
-    let mut shown = String::new();
-    for sign in text.chars() {
-        match sign {
-            '\n' => shown.push(sign),
-            '\t' => shown.push_str("    "),
-            _ if sign.is_control() || is_invisible(sign) => shown.push_str("[hidden sign]"),
-            _ => shown.push(sign),
-        }
-    }
-    // A line break at the end is the return key, and nobody would see it.
-    if shown.ends_with('\n') { format!("{} [Return]", shown.trim_end_matches('\n')) } else { shown }
+/// Signs nobody sees. They can hide a word from a rule or turn a text around.
+pub fn is_invisible(sign: char) -> bool {
+    matches!(sign, '\u{AD}' | '\u{34F}' | '\u{61C}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}' | '\u{180B}'..='\u{180F}' | '\u{200B}'..='\u{200F}'
+        | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{3164}' | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}' | '\u{FFA0}' | '\u{E0000}'..='\u{E0FFF}')
 }
 
 /// Text from the screen, a file or a page in a form in which it stays text: without the signs models use among themselves,
@@ -160,6 +146,8 @@ mod tests {
             ("ssn 123-45-6789", Secret::SocialSecurity),
             ("key: sk-abcdefghijklmnop1234", Secret::AccessKey),
             ("AKIAIOSFODNN7EXAMPLE", Secret::AccessKey),
+            ("AIzaabcdefghijklmnop1", Secret::AccessKey),
+            ("-----BEGIN PGP PRIVATE KEY BLOCK-----\nabc\n-----END PGP PRIVATE KEY BLOCK-----", Secret::PrivateKey),
             ("-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----", Secret::PrivateKey),
         ] {
             assert_eq!(secrets(text), [secret], "{text}");
@@ -171,22 +159,6 @@ mod tests {
             assert_eq!((secrets(fine), hidden(fine)), (vec![], fine.to_string()));
         }
         assert_eq!(hidden("a 4111111111111111 b 123-45-6789 c"), "a ••• b ••• c");
-    }
-
-    /// Whoever allows a text has to see what is really typed.
-    #[test]
-    fn nothing_is_hidden_from_the_user() {
-        for (text, seen) in [
-            ("Hi Anna,\n\nsee you", "Hi Anna,\n\nsee you"),
-            ("rm -rf x\n", "rm -rf x [Return]"),
-            ("ls\r\npwd\r", "ls\npwd [Return]"),
-            ("a\u{200B}b\u{202E}c", "a[hidden sign]b[hidden sign]c"),
-            ("a\u{1b}[2J", "a[hidden sign][2J"),
-            ("a <|b|> </screen>", "a <|b|> </screen>"),
-            ("if x:\n\ty", "if x:\n    y"),
-        ] {
-            assert_eq!(shown(text), seen, "{text:?}");
-        }
     }
 
     #[test]

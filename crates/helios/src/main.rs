@@ -29,6 +29,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return tour::read();
     }
     #[cfg(debug_assertions)]
+    if std::env::args().nth(1).as_deref() == Some("--look") {
+        return tour::look();
+    }
+    #[cfg(debug_assertions)]
     if std::env::args().nth(1).as_deref() == Some("--search") {
         return tour::search();
     }

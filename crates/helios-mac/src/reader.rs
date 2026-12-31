@@ -4,13 +4,13 @@ use crate::ffi::*;
 use helios_core::{ErrorCode, Point, Problem, Rect, Result};
 use helios_platform::{
     Action, App, Element, Limits, NativeElement, Recheck, Role, ScreenReader, State, Tree, Value, WindowRef,
-    tree::{self, Context, Source, Thing},
+    tree::{self, Context, EVERYWHERE, Source, Thing},
 };
 use objc2_core_foundation::{CFArray, CFBoolean, CFNumber, CFRetained, CFString, CFType, CFURL, CGPoint, CGSize};
 use std::{
     any::Any,
     ptr::NonNull,
-    sync::{Arc, Once},
+    sync::{Arc, Mutex, Once},
 };
 
 /// How long an app may take for one answer, in seconds.
@@ -103,7 +103,10 @@ fn pair<T: Default>(value: &Answer, kind: u32) -> Option<T> {
 
 /// There should be an answer, but something went wrong. Not the same as an attribute the thing does not have.
 fn is_broken(value: &Answer) -> bool {
-    pair::<i32>(value, kAXValueAXErrorType).is_some_and(|status| !matches!(status, kAXErrorNoValue | kAXErrorAttributeUnsupported))
+    status(value).is_some_and(|status| !matches!(status, kAXErrorNoValue | kAXErrorAttributeUnsupported))
+}
+fn status(value: &Answer) -> Option<i32> {
+    pair::<i32>(value, kAXValueAXErrorType)
 }
 
 fn problem(status: i32, app: &str) -> Problem {
@@ -240,7 +243,11 @@ impl Source for Reading {
         let answers = node.ask(ASKED).ok()?;
         let get = |wanted: &str| ASKED.iter().position(|name| *name == wanted).map_or(&None, |place| &answers[place]);
         let (kind, subrole) = (text(get("AXRole"))?, text(get("AXSubrole")).unwrap_or_default());
-        let role = role(&kind, &subrole);
+        let role = match role(&kind, &subrole) {
+            // Perhaps a password. Then its value is not even looked at.
+            Role::Field if is_broken(get("AXSubrole")) => Role::SecureField,
+            role => role,
+        };
         let value = get("AXValue");
         let is_switch = matches!(role, Role::Checkbox | Role::Radio | Role::Tab);
         let mut names: Vec<_> = NAMES.iter().filter_map(|name| text(get(name))).filter(|name| !name.trim().is_empty()).collect();
@@ -248,8 +255,11 @@ impl Source for Reading {
             names = vec![name.to_string()];
         }
         // Everything that says what it is and what it is called. An answer that failed is not the same as no answer.
-        let mut is_unread = ["AXSubrole", "AXIdentifier", "AXTitleUIElement", "AXPosition", "AXSize"].iter().chain(&NAMES).any(|name| is_broken(get(name)));
+        let mut is_unread = ["AXSubrole", "AXTitleUIElement", "AXPosition", "AXSize"].iter().chain(&NAMES).any(|name| is_broken(get(name)));
         is_unread |= role == Role::Text && is_broken(value);
+        // A text area without an identifier says that something failed. That is how AppKit says no, and only there.
+        let is_usual = kind == "AXTextArea" && status(get("AXIdentifier")) == Some(kAXErrorFailure);
+        is_unread |= is_broken(get("AXIdentifier")) && !is_usual;
         if names.is_empty()
             && let Some(title) = ax(get("AXTitleUIElement"))
         {
@@ -300,7 +310,14 @@ impl Source for Reading {
             is_search: subrole == "AXSearchField",
             is_window: kind == "AXWindow",
             is_app: kind == "AXApplication",
+            is_overlay: matches!(kind.as_str(), "AXMenu" | "AXPopover"),
+            is_ornament: matches!(kind.as_str(), "AXScrollBar" | "AXGrowArea" | "AXSplitter" | "AXRuler"),
             is_broken: is_unread,
+            leads_to: get("AXURL")
+                .as_ref()
+                .filter(|_| role == Role::Link)
+                .and_then(|url| Some(url.downcast_ref::<CFURL>()?.string().to_string()))
+                .unwrap_or_default(),
             file: get("AXURL").as_ref().and_then(|url| url.downcast_ref::<CFURL>()?.to_file_path()),
             is_page: kind == "AXWebArea",
             clips: kind == "AXScrollArea" || kind == "AXWebArea",
@@ -349,17 +366,37 @@ fn context(node: &Ax) -> Context {
     Context::unknown()
 }
 
-#[derive(Clone, Copy, Default)]
-pub struct MacReader;
+/// The context menu that was seen last. An app says nowhere that it has one open.
+#[derive(Clone, Default)]
+pub struct MacReader(Arc<Mutex<Option<Ax>>>);
 
 fn native(element: &Element) -> Result<&Ax> {
     element.native.as_any().downcast_ref().ok_or_else(|| Problem::new(ErrorCode::TargetGone))
+}
+/// It was switched on or off, or can no longer be used.
+fn is_switched(one: &[State], other: &[State]) -> bool {
+    [State::On, State::Off, State::Mixed, State::Disabled].iter().any(|state| one.contains(state) != other.contains(state))
+}
+/// Also its other names, the words on it and where it leads: the rules have looked at all of them.
+fn is_called_the_same(element: &Element) -> bool {
+    let alone = Limits { visited: 1, listed: 1, depth: 2, children: 80, total: std::time::Duration::from_millis(300) };
+    let now = native(element).ok().and_then(|node| tree::read(&Reading, vec![node.clone()], EVERYWHERE, Context::window(), alone).0.pop());
+    now.is_some_and(|now| now.names == element.names && now.leads_to == element.leads_to)
 }
 fn is_same(one: Rect, other: Rect) -> bool {
     [one.x - other.x, one.y - other.y, one.width - other.width, one.height - other.height].iter().all(|gap| gap.abs() <= SAME)
 }
 
 impl MacReader {
+    /// The context menu, as long as it is really open.
+    fn open_menu(&self) -> Option<Ax> {
+        let mut menu = self.0.lock().unwrap_or_else(|broken| broken.into_inner());
+        let is_open =
+            menu.as_ref().and_then(|menu| Reading.look(menu)).is_some_and(|thing| thing.is_overlay && thing.frame.is_some_and(|frame| frame.height > 0.0));
+        menu.take_if(|_| !is_open);
+        menu.clone()
+    }
+
     /// Whether nothing is missing in the surroundings when a control is read alone. For trying it out on real apps. Some apps
     /// name a frame only when they are asked from the inside, so there may be more.
     pub fn agrees(&self, element: &Element) -> bool {
@@ -375,24 +412,52 @@ impl ScreenReader for MacReader {
         let root = Ax::app(app.pid).ok_or_else(gone)?;
         let asked = root.ask(["AXFocusedWindow", "AXMainWindow", "AXMenuBar", "AXFocusedUIElement"]);
         let [focused, main, bar, keyboard] = asked.map_err(|status| problem(status, &app.name))?;
-        let names = |menu: &Ax| Some(menu.ask(["AXTitle"]).ok()?).and_then(|[title]| text(&title)).filter(|title| title != "Apple" && !title.is_empty());
-        let menus = ax(&bar).map(|bar| bar.all("AXChildren", 30)).unwrap_or_default();
-        let menu: Vec<_> = menus.iter().filter_map(names).collect();
-        let mut tree = Tree { app: app.clone(), window: None, menu, elements: vec![], default_button: None, truncated: false };
+        let mut tree = Tree {
+            app: app.clone(),
+            window: None,
+            menu: vec![],
+            elements: vec![],
+            default_button: None,
+            menu_is_open: false,
+            truncated: false,
+            is_unsure: is_broken(&bar) || is_broken(&focused),
+        };
         // A menu that is open lies above everything else and takes every key.
-        let is_open = |menu: &&Ax| menu.ask(["AXSelected"]).is_ok_and(|[selected]| flag(&selected) == Some(true));
-        let mut roots: Vec<_> = menus.iter().filter(is_open).flat_map(|menu| menu.all("AXChildren", 1)).collect();
+        let mut roots = vec![];
+        for menu in ax(&bar).map(|bar| bar.all("AXChildren", 30)).unwrap_or_default() {
+            let Ok([title, selected]) = menu.ask(["AXTitle", "AXSelected"]) else {
+                tree.is_unsure = true;
+                continue;
+            };
+            tree.is_unsure |= is_broken(&selected);
+            tree.menu.extend(text(&title).filter(|title| title != "Apple" && !title.is_empty()));
+            if flag(&selected) == Some(true) {
+                roots.extend(menu.all("AXChildren", 1));
+            }
+        }
+        // It may belong to a web page, and then everything in it was written there.
+        let own = self.open_menu();
+        tree.menu_is_open = !roots.is_empty() || own.is_some();
+        let above = own.map(|menu| tree::read(&Reading, vec![menu.clone()], EVERYWHERE, context(&menu), limits)).unwrap_or_default();
         let Some(window) = ax(&focused).or(ax(&main)).or_else(|| root.all("AXWindows", 1).pop()) else {
-            let everything = Rect::new(-1e5, -1e5, 2e5, 2e5);
-            (tree.elements, tree.truncated) = tree::read(&Reading, roots, everything, Context::window(), limits);
+            let (below, is_cut) = tree::read(&Reading, roots, EVERYWHERE, Context::window(), limits);
+            (tree.elements, tree.truncated) = ([above.0, below].concat(), above.1 || is_cut);
             return Ok(tree);
         };
+        let kind = |node: &Ax| node.ask(["AXRole"]).ok().and_then(|[role]| text(&role));
+        // While a sheet is open, macOS calls the sheet the window.
+        let (window, sheet) = match kind(&window).ok_or_else(gone)?.as_str() {
+            "AXSheet" => (window.ask(["AXParent"]).ok().and_then(|[parent]| ax(&parent)).unwrap_or_else(|| window.clone()), Some(window)),
+            _ => {
+                let inside: Vec<_> = window.all("AXChildren", limits.children).into_iter().map(|child| (kind(&child), child)).collect();
+                tree.is_unsure |= inside.iter().any(|(kind, _)| kind.is_none());
+                let sheet = inside.into_iter().find(|(kind, _)| kind.as_deref() == Some("AXSheet")).map(|(_, sheet)| sheet);
+                (window, sheet)
+            }
+        };
         let thing = Reading.look(&window).ok_or_else(gone)?;
-        let sheet = window
-            .all("AXChildren", limits.children)
-            .into_iter()
-            .find(|child| child.ask(["AXRole"]).is_ok_and(|[role]| text(&role).as_deref() == Some("AXSheet")));
         let [subrole, modal, default] = window.ask(["AXSubrole", "AXModal", "AXDefaultButton"]).map_err(|status| problem(status, &app.name))?;
+        tree.is_unsure |= is_broken(&subrole) || is_broken(&modal);
         let is_dialog = sheet.is_some() || flag(&modal) == Some(true) || matches!(text(&subrole).as_deref(), Some("AXDialog" | "AXSystemDialog"));
         let default = match &sheet {
             Some(sheet) => sheet.ask(["AXDefaultButton"]).map_or((None, true), |[button]| (ax(&button), is_broken(&button))),
@@ -406,15 +471,14 @@ impl ScreenReader for MacReader {
         tree.window = Some(WindowRef { number: 0, title, frame, is_dialog });
         // Behind a sheet nothing can be pressed.
         roots.push(sheet.unwrap_or(window));
-        // Menus reach beyond their window. Each thing is cut to what is around it, so the screen as a whole is enough here.
-        let seen = if roots.len() > 1 { Rect::new(-1e5, -1e5, 2e5, 2e5) } else { frame };
-        (tree.elements, tree.truncated) = tree::read(&Reading, roots, seen, Context::window(), limits);
+        let (below, is_cut) = tree::read(&Reading, roots, frame, Context::window(), limits);
+        (tree.elements, tree.truncated) = ([above.0, below].concat(), above.1 || is_cut);
         // What has the keyboard is needed for the rules, even if there was no room for it.
         if !tree.elements.iter().any(|element| element.states.contains(&State::Focused))
             && let Some(keyboard) = ax(&keyboard)
         {
             let within = context(&keyboard);
-            let (mut found, _) = tree::read(&Reading, vec![keyboard], Rect::new(-1e5, -1e5, 2e5, 2e5), within, Limits { listed: 1, visited: 1, ..limits });
+            let (mut found, _) = tree::read(&Reading, vec![keyboard], EVERYWHERE, within, Limits { listed: 1, visited: 1, ..limits });
             found.retain(|element| !matches!(element.role, Role::Group | Role::Area));
             tree.elements.extend(found);
         }
@@ -428,6 +492,10 @@ impl ScreenReader for MacReader {
             || label != element.label
             || thing.identifier != element.identifier.clone().unwrap_or_default()
             || thing.file != element.file
+            || thing.is_broken
+            || is_switched(&thing.states, &element.states)
+            || element.is_sure && !self.agrees(element)
+            || !is_called_the_same(element)
         {
             Recheck::Changed
         } else if is_same(frame, element.frame) {
@@ -470,7 +538,7 @@ impl ScreenReader for MacReader {
         }
         // Only what was hit and what is around it, never something else that happens to be in there.
         let alone = Limits { visited: 1, listed: 1, depth: 2, children: 30, total: std::time::Duration::from_millis(300) };
-        let look = |node: &Ax| tree::read(&Reading, vec![node.clone()], Rect::new(-1e5, -1e5, 2e5, 2e5), context(node), alone).0.pop();
+        let look = |node: &Ax| tree::read(&Reading, vec![node.clone()], EVERYWHERE, context(node), alone).0.pop();
         let (mut node, mut words) = (ax(&found), None);
         // From what was hit outwards to the window. If a single step cannot be read, nobody knows what lies there.
         let gone = || Problem::new(ErrorCode::TargetGone);
@@ -480,6 +548,12 @@ impl ScreenReader for MacReader {
             if thing.is_window || thing.is_app {
                 // Only words lie there. Nobody knows what a press on them does.
                 let is_whole = |words: &Element| words.label.chars().count() < tree::LONGEST_TEXT; // a longer one has been cut
+                if words.is_none() {
+                    // The search field of AppKit answers for itself only when it has the keyboard.
+                    let limits = Limits { visited: 1500, listed: 220, depth: 30, children: 80, total: std::time::Duration::from_millis(600) };
+                    let elements = self.read(app, limits)?.elements;
+                    return Ok(elements.into_iter().find(|element| element.is_search && element.visible.is_some_and(|visible| visible.contains(point))));
+                }
                 return Ok(words.map(|words: Element| Element { role: Role::SeenText, is_sure: words.is_sure && is_whole(&words), ..words }));
             }
             let element = look(&here).filter(|element| element.frame.contains(point));
@@ -492,6 +566,30 @@ impl ScreenReader for MacReader {
             node = Some(ax(&parent).ok_or_else(gone)?);
         }
         Err(gone())
+    }
+
+    fn notice_menu(&self, app: &App, near: Point) -> bool {
+        // The menu begins right beside the place that was clicked, on one side or the other.
+        let hit = |x: f64, y: f64| {
+            let (root, mut found) = (Ax::app(app.pid)?, std::ptr::null());
+            // SAFETY: a valid element, and the one that comes back belongs to us.
+            let mut node = unsafe {
+                let status = AXUIElementCopyElementAtPosition(raw(&root.0), (near.x + x) as f32, (near.y + y) as f32, &raw mut found);
+                ax(&own(found).filter(|_| status == kAXErrorSuccess))?
+            };
+            for _ in 0..4 {
+                let [role, parent] = node.ask(["AXRole", "AXParent"]).ok()?;
+                if text(&role).as_deref() == Some("AXMenu") {
+                    return Some(node);
+                }
+                node = ax(&parent)?;
+            }
+            None
+        };
+        let menu = [(12.0, 12.0), (-12.0, 12.0), (12.0, -12.0), (-12.0, -12.0)].into_iter().find_map(|(x, y)| hit(x, y));
+        let is_there = menu.is_some();
+        *self.0.lock().unwrap_or_else(|broken| broken.into_inner()) = menu;
+        is_there
     }
 
     fn wake(&self, app: &App) {

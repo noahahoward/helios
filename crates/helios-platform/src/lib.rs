@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 pub mod desk;
 pub mod displays;
+pub mod picture;
 pub mod tree;
 
 pub use desk::{Choice, Desk, DeskNews};
@@ -48,6 +49,8 @@ pub trait NativeElement: Send + Sync {
 pub struct Element {
     pub role: Role,
     pub label: String,
+    /// Everything else it is called, and the words on its face. The rules look at all of them.
+    pub names: Vec<String>,
     pub value: Option<String>,
     pub frame: Rect,
     pub visible: Option<Rect>,
@@ -66,6 +69,8 @@ pub struct Element {
     pub around: String,
     /// The file it stands for, as the system says and not as it is written there.
     pub file: Option<PathBuf>,
+    /// Where a link leads. Empty if it is none, or if nobody knows.
+    pub leads_to: String,
     pub native: Arc<dyn NativeElement>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -86,7 +91,11 @@ pub struct Tree {
     pub elements: Vec<Element>,
     /// Empty if there is one whose name nobody can find out.
     pub default_button: Option<String>,
+    /// A menu is open. It takes every key, and its items are among the controls.
+    pub menu_is_open: bool,
     pub truncated: bool,
+    /// Whether it is a dialog, or whether a menu is open, could not be found out. The rules have to ask.
+    pub is_unsure: bool,
 }
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
@@ -114,6 +123,8 @@ pub trait ScreenReader: Send + Sync {
     fn recheck(&self, element: &Element) -> Recheck;
     fn perform(&self, element: &Element, action: Action) -> Result<()>;
     fn set(&self, element: &Element, value: Value) -> Result<()>;
+    /// After a right click: remembers the menu that has opened there, so that `read` finds it. False if there is none.
+    fn notice_menu(&self, app: &App, near: Point) -> bool;
     /// The control of this app that lies there.
     fn at(&self, app: &App, point: Point) -> Result<Option<Element>>;
     /// Electron and Chromium build their tree only when asked. Takes about 2 seconds, so call it as soon as a task names the app.

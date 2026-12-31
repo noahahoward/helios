@@ -1,0 +1,577 @@
+use super::{Action, Category, Combo, Facts, File, Level, Role, Save, Target, assess};
+
+const MAIL: &str = "com.apple.mail";
+const SLACK: &str = "com.tinyspeck.slackmacgap";
+const SAFARI: &str = "com.apple.Safari";
+const FINDER: &str = "com.apple.finder";
+const TEXTEDIT: &str = "com.apple.TextEdit";
+const SETTINGS: &str = "com.apple.systempreferences";
+const CODE: &str = "com.microsoft.VSCode";
+const TERMINAL: &str = "com.apple.Terminal";
+const CALCULATOR: &str = "com.apple.calculator";
+
+fn on(role: Role, label: &str) -> Option<Target> {
+    Some(Target { role, label: label.into(), ..Target::default() })
+}
+fn button(label: &str) -> Option<Target> {
+    on(Role::Button, label)
+}
+fn field(label: &str) -> Option<Target> {
+    on(Role::Field, label)
+}
+fn area(label: &str) -> Option<Target> {
+    on(Role::TextArea, label)
+}
+fn row(label: &str) -> Option<Target> {
+    on(Role::Row, label)
+}
+fn click() -> Action {
+    Action::Click("e1".into())
+}
+fn double() -> Action {
+    Action::DoubleClick("e1".into())
+}
+fn drag() -> Action {
+    Action::Drag { from: "e1".into(), to: "e2".into() }
+}
+fn at() -> Action {
+    Action::ClickAt { x: 5, y: 5 }
+}
+fn keys(keys: &str, times: u8) -> Action {
+    Action::Press { keys: Combo::parse(keys).unwrap_or_else(|| panic!("{keys}")), times }
+}
+fn press(name: &str) -> Action {
+    keys(name, 1)
+}
+fn write(text: &str) -> Action {
+    Action::Type { on: "e1".into(), text: text.into(), replace: false }
+}
+fn menu(path: &[&str]) -> Action {
+    Action::Menu(path.iter().map(|part| part.to_string()).collect())
+}
+
+/// An app that is expected, in English, with nothing special. Each case changes what it is about.
+fn check(app: &str, action: Action, target: Option<Target>, change: impl Fn(&mut Facts)) -> (Level, Category) {
+    let mut facts = Facts {
+        action: &action,
+        app,
+        target: target.as_ref(),
+        is_unsure: false,
+        end: None,
+        files: &[],
+        place: None,
+        save: None,
+        clipboard: None,
+        default_button: None,
+        menu_is_open: false,
+        nearby: &[],
+        in_dialog: false,
+        in_web_page: false,
+        is_known_address: false,
+        secure_input: false,
+        has_typed_here: false,
+        settings_page: None,
+        is_own_window: false,
+        is_expected_app: true,
+        is_english: true,
+    };
+    change(&mut facts);
+    let assessment = assess(&facts);
+    (assessment.level, assessment.category)
+}
+const LOW: (Level, Category) = (Level::Low, Category::Nothing);
+fn ask(category: Category) -> (Level, Category) {
+    (Level::Ask, category)
+}
+fn never(category: Category) -> (Level, Category) {
+    (Level::Never, category)
+}
+fn same(_: &mut Facts) {}
+fn page(facts: &mut Facts) {
+    facts.in_web_page = true;
+}
+fn dialog(facts: &mut Facts) {
+    facts.in_dialog = true;
+}
+fn default(name: &'static str) -> impl Fn(&mut Facts) {
+    move |facts| facts.default_button = Some(name)
+}
+fn leak<T>(value: T) -> &'static T {
+    Box::leak(Box::new(value))
+}
+fn file(path: &'static str, is_folder: bool, is_program: bool) -> File<'static> {
+    File { path, is_folder, is_program }
+}
+fn with<const N: usize>(files: [File<'static>; N]) -> impl Fn(&mut Facts) {
+    let files: &'static [File] = leak(files);
+    move |facts| facts.files = files
+}
+fn into(path: &'static str) -> impl Fn(&mut Facts) {
+    move |facts| facts.place = Some(file(path, true, false))
+}
+use Category::*;
+
+#[test]
+fn asks_before_what_cannot_be_taken_back() {
+    assert_eq!(check(MAIL, click(), button("Send"), same), ask(Send));
+    assert_eq!(check(MAIL, click(), button("Sender"), same), LOW);
+    assert_eq!(check(MAIL, click(), button("Reply"), same), LOW, "it only opens an empty answer");
+    assert_eq!(check(SAFARI, click(), button("Reply"), page), ask(Submit));
+    assert_eq!(check(SAFARI, click(), button("Buy now"), page), ask(Purchase));
+    assert_eq!(check(SAFARI, click(), on(Role::Link, "Place your order"), page), ask(Purchase), "also as a longer link");
+    let price = |facts: &mut Facts| facts.nearby = leak(["Total €30.00".to_string()]);
+    for name in ["OK", "Get", "Confirm", "Submit"] {
+        assert_eq!(check(FINDER, click(), button(name), price), ask(Purchase), "{name}");
+    }
+    assert_eq!(check(FINDER, click(), button("Pay 30 EUR"), same), ask(Purchase));
+    assert_eq!(check(FINDER, click(), button("OK"), same), LOW);
+    assert_eq!(check(TEXTEDIT, click(), button("Don’t Save"), dialog), ask(Delete));
+    assert_eq!(check(TEXTEDIT, click(), button("Replace"), dialog), ask(Delete));
+    assert_eq!(check(TEXTEDIT, click(), button("Replace"), same), LOW, "find and replace");
+    assert_eq!(check(FINDER, click(), button("Install"), same), ask(Install));
+    assert_eq!(check(MAIL, menu(&["Message", "Send"]), None, same), ask(Send));
+    assert_eq!(check(FINDER, menu(&["File", "Move to Trash"]), None, same), ask(Delete));
+    for item in ["Log Out…", "Shut Down…", "Restart…", "Force Quit…", "Lock Screen"] {
+        assert_eq!(check(FINDER, menu(&["Apple", item]), None, same), ask(Security), "{item}");
+    }
+    let trash = |facts: &mut Facts| (facts.end, facts.place) = (leak(button("Trash")).as_ref(), Some(file("/Users/a/Receipts", true, false)));
+    assert_eq!(check(FINDER, drag(), row("a.txt"), trash), ask(Delete));
+}
+
+#[test]
+fn the_keyboard_is_no_way_around() {
+    for app in [SAFARI, TEXTEDIT, CODE] {
+        assert_eq!(check(app, press("return"), None, same), ask(Unknown), "nobody knows what it presses");
+    }
+    assert_eq!(check(SAFARI, press("return"), area("Message"), page), ask(Send));
+    assert_eq!(check(MAIL, press("return"), area("Text"), page), LOW, "a new line in a mail");
+    assert_eq!(check(TEXTEDIT, press("return"), area("Text"), same), LOW);
+    assert_eq!(check(TEXTEDIT, press("return"), area("Text"), default("Delete")), LOW, "a text takes the key for itself");
+    for combo in ["cmd+return", "ctrl+return", "cmd+shift+d", "cmd+shift+a"] {
+        assert_eq!(check(MAIL, press(combo), area("Text"), same), ask(Unknown), "{combo}");
+    }
+    for combo in ["return", "ctrl+m", "ctrl+j", "shift+return"] {
+        assert_eq!(check(SLACK, press(combo), area("Message"), same), ask(Send), "{combo}");
+        assert_eq!(check(TEXTEDIT, press(combo), field("Name"), default("Delete")), ask(Delete), "{combo}");
+        assert_eq!(check(SAFARI, press(combo), button("Buy"), page), ask(Purchase), "{combo}");
+    }
+    assert_eq!(check(SAFARI, press("space"), button("Buy"), page), ask(Purchase));
+    assert_eq!(check(TEXTEDIT, press("return"), None, default("Save")), ask(Unknown), "a known button does not make up for it");
+    assert_eq!(check(TEXTEDIT, press("return"), field("Name"), default("Save")), LOW);
+    assert_eq!(check(TEXTEDIT, press("return"), field("Name"), default("")), ask(Unknown));
+    assert_eq!(check(SAFARI, press("return"), field("Name"), page), ask(Submit));
+    assert_eq!(check(SAFARI, press("return"), field("Search the shop"), page), LOW);
+    assert_eq!(check(SAFARI, press("return"), field("Search or comment"), page), ask(Submit), "a page does not excuse itself");
+    assert_eq!(check(MAIL, press("delete"), row("Ada"), same), ask(Delete));
+    assert_eq!(check(MAIL, press("ctrl+h"), row("Ada"), same), ask(Delete), "backspace");
+    assert_eq!(check(MAIL, press("delete"), field("Subject"), same), LOW);
+    assert_eq!(check(FINDER, press("cmd+delete"), row("a.txt"), same), ask(Delete));
+    assert_eq!(check(FINDER, press("cmd+shift+opt+delete"), field("Search"), same), ask(Delete), "empties the trash from everywhere");
+}
+
+#[test]
+fn what_is_pressed_twice_was_seen_once() {
+    assert_eq!(check(TEXTEDIT, keys("return", 5), field("Name"), default("OK")), ask(Unknown));
+    assert_eq!(check(TEXTEDIT, keys("space", 2), on(Role::Checkbox, "Wrap"), same), ask(Unknown));
+    assert_eq!(check(TEXTEDIT, write("a\nb\n"), field("Name"), same), ask(Unknown));
+    assert_eq!(check(TEXTEDIT, write("a\nb"), field("Name"), same), ask(Unknown), "nobody knows where the b goes");
+    assert_eq!(check(TEXTEDIT, write("a\nb\nc"), area("Text"), same), LOW);
+    assert_eq!(check(TEXTEDIT, keys("down", 9), area("Text"), same), LOW);
+}
+
+#[test]
+fn a_line_break_is_the_return_key() {
+    assert_eq!(check(TEXTEDIT, write("x\n"), field("Name"), default("Delete")), ask(Delete));
+    assert_eq!(check(TEXTEDIT, write("x\r"), field("Name"), default("Buy")), ask(Purchase));
+    assert_eq!(check(TEXTEDIT, write("x"), field("Name"), default("Delete")), LOW);
+    assert_eq!(check(SAFARI, write("ada\n"), field("Name"), page), ask(Submit));
+    assert_eq!(check(SLACK, write("a\nb"), area("Message"), same), ask(Send));
+}
+
+#[test]
+fn an_unknown_shortcut_asks() {
+    for combo in ["cmd+shift+8", "ctrl+f2", "cmd+shift+slash", "f5", "cmd+shift+b", "cmd+shift+p", "cmd+r", "cmd+space", "ctrl+up", "cmd+opt+k"] {
+        assert_eq!(check(CODE, press(combo), area("main.rs"), same), ask(Unknown), "{combo}");
+    }
+    for combo in
+        ["cmd+s", "cmd+z", "cmd+a", "cmd+c", "cmd+n", "cmd+t", "cmd+w", "cmd+f", "cmd+o", "cmd+comma", "shift+down", "opt+left", "a", "shift+a", "opt+s"]
+    {
+        assert_eq!(check(TEXTEDIT, press(combo), area("Text"), same), LOW, "{combo}");
+    }
+    assert_eq!(check(SAFARI, press("cmd+r"), None, same), LOW);
+    assert_eq!(check(SAFARI, press("e"), on(Role::Link, "Inbox"), page), ask(Unknown), "single letters archive and delete on some pages");
+    assert_eq!(check(FINDER, press("r"), row("a.txt"), same), LOW, "chooses a file by its first letter");
+}
+
+#[test]
+fn an_open_menu_takes_every_key() {
+    let open = |facts: &mut Facts| facts.menu_is_open = true;
+    assert_eq!(check(MAIL, press("return"), field("Search"), open), ask(Unknown));
+    assert_eq!(check(MAIL, press("return"), on(Role::MenuItem, "Send"), open), ask(Send));
+    assert_eq!(check(TEXTEDIT, press("return"), on(Role::MenuItem, "Bold"), open), LOW);
+    assert_eq!(check(TEXTEDIT, press("down"), on(Role::MenuItem, "Bold"), open), LOW);
+}
+
+#[test]
+fn never_touches_locks_and_passwords() {
+    assert_eq!(check(FINDER, write("x"), on(Role::SecureField, "Password"), same), never(Credential));
+    assert_eq!(check(SAFARI, write("123"), field("Security code (CVC)"), page), never(Credential), "a usual field with a secret in it");
+    assert_eq!(check(SAFARI, write("Lisbon"), field("Shipping city"), page), LOW);
+    assert_eq!(check(FINDER, press("a"), field("Name"), |facts| facts.secure_input = true), never(Credential));
+    assert_eq!(check(FINDER, click(), on(Role::SecureField, "Password"), same), LOW, "putting the cursor there is fine");
+    assert_eq!(check("com.1password.1password", click(), button("Copy"), same), never(Security));
+    assert_eq!(check("com.apple.SecurityAgent", click(), button("OK"), same), never(Security));
+    assert_eq!(check(FINDER, click(), button("Allow once"), |facts| facts.is_own_window = true), never(OwnWindow));
+    for combo in ["cmd+ctrl+q", "cmd+shift+q", "cmd+opt+shift+q", "cmd+opt+esc"] {
+        assert_eq!(check(FINDER, press(combo), None, same), never(Security), "{combo}");
+    }
+}
+
+#[test]
+fn changes_settings_only_with_a_yes() {
+    let privacy = |facts: &mut Facts| facts.settings_page = Some("Privacy & Security");
+    let by_identifier = |facts: &mut Facts| facts.settings_page = Some("com.apple.settings.PrivacySecurity.extension Datenschutz");
+    assert_eq!(check(SETTINGS, click(), on(Role::Checkbox, "Helios"), privacy), never(Security));
+    assert_eq!(check(SETTINGS, click(), on(Role::Checkbox, "Helios"), by_identifier), never(Security));
+    for action in [drag(), press("space"), press("delete"), double(), write("x")] {
+        assert_eq!(check(SETTINGS, action.clone(), row("Helios"), privacy), never(Security), "{action:?}");
+    }
+    assert_eq!(check(SETTINGS, click(), on(Role::Cell, "Allow accessories"), privacy), never(Security));
+    assert_eq!(check(SETTINGS, click(), row("General"), privacy), LOW, "going somewhere else");
+    assert_eq!(check(SETTINGS, press("down"), row("Helios"), privacy), LOW);
+    assert_eq!(check(SETTINGS, click(), on(Role::Checkbox, "Dark"), same), ask(Security));
+    assert_eq!(check(SETTINGS, press("right"), on(Role::Slider, "Volume"), same), ask(Security), "that moves it");
+    for name in ["Back", "About"] {
+        assert_eq!(check(SETTINGS, click(), button(name), same), LOW, "{name}");
+    }
+    assert_eq!(check(SETTINGS, menu(&["View", "About"]), None, same), LOW);
+    let search = Some(Target { is_search: true, ..field("Search").unwrap() });
+    assert_eq!(check(SETTINGS, write("about"), search, same), LOW);
+}
+
+#[test]
+fn asks_before_commands() {
+    for combo in ["return", "ctrl+m", "ctrl+o", "cmd+v", "a", "space", "ctrl+r"] {
+        assert_eq!(check(TERMINAL, press(combo), area("text"), same).0, Level::Ask, "{combo}");
+    }
+    for combo in ["up", "pagedown", "cmd+c", "esc"] {
+        assert_eq!(check(TERMINAL, press(combo), area("text"), same), LOW, "{combo}");
+    }
+    assert_eq!(check(TERMINAL, write("ls"), area("text"), same), ask(Terminal));
+    for action in [write("> rm -rf ~"), click(), press("return"), press("cmd+1"), press("cmd+c")] {
+        assert_eq!(check("com.raycast.macos", action.clone(), field("Search"), same), ask(Terminal), "{action:?}");
+    }
+    let inside = |around: &str| Some(Target { around: around.into(), ..area("text").unwrap() });
+    assert_eq!(check(CODE, write("ls"), inside("window/group workbench.panel.terminal"), same), ask(Terminal));
+    assert_eq!(check(CODE, write("ls"), area("main.rs"), same), LOW);
+    assert_eq!(check(CODE, menu(&["Terminal", "Run Active File"]), None, same).0, Level::Ask);
+    assert_eq!(check(CODE, menu(&["Run", "Start Debugging"]), None, same), ask(Unknown));
+    let drop = |facts: &mut Facts| facts.end = leak(area("Terminal 1")).as_ref();
+    assert_eq!(check(CODE, drag(), row("a.sh"), drop).0, Level::Ask);
+    // Any text becomes a script, in every app.
+    assert_eq!(check(TEXTEDIT, menu(&["TextEdit", "Services", "Get Result of AppleScript"]), None, same), ask(Unknown));
+}
+
+#[test]
+fn opens_only_what_is_known_to_be_harmless() {
+    for (path, is_folder, is_program, expected) in [
+        ("/Users/a/Desktop/report.pdf", false, false, LOW),
+        ("/Users/a/Desktop/page.html", false, false, LOW),
+        ("/Users/a/Desktop", true, false, LOW),
+        ("/Users/a/my.project", true, false, LOW),
+        ("/Applications/Safari.app", false, true, LOW),
+        ("/Applications/Utilities/Console.app", false, true, LOW),
+        ("/Users/a/Downloads/Evil.app", false, true, ask(Install)),
+        ("/Applications/Good.app/Contents/Evil.app", false, true, ask(Install)),
+        ("/Users/a/Applications/Evil.app", false, true, ask(Install)),
+        ("/Users/a/x.DMG", false, false, ask(Install)),
+        ("/Users/a/tool", false, true, ask(Install)),
+        ("/Users/a/tool", false, false, ask(Install)),
+        ("/Users/a/report.pdf", false, true, ask(Install)),
+        ("/Users/a/x.mobileconfig", false, false, ask(Install)),
+        ("/Users/a/x.command", false, true, ask(Terminal)),
+        ("/Users/a/x.inetloc", false, false, ask(Terminal)),
+    ] {
+        let facts = with([file(path, is_folder, is_program)]);
+        for (app, action) in [(FINDER, Action::OpenPath("/x".into())), (FINDER, double()), (FINDER, press("cmd+o")), (SAFARI, double()), (MAIL, double())] {
+            assert_eq!(check(app, action.clone(), row("x"), &facts), expected, "{path} {app} {action:?}");
+        }
+        assert_eq!(check(FINDER, menu(&["File", "Open"]), row("x"), &facts).0, expected.0, "{path}");
+    }
+    // The worst of all that are selected counts, and what nobody knows asks.
+    let (good, bad) = (file("/Users/a/a.pdf", false, false), file("/Users/a/evil.command", false, true));
+    for action in [double(), press("cmd+o"), press("cmd+down"), menu(&["File", "Open"])] {
+        assert_eq!(check(FINDER, action.clone(), row("a.pdf"), with([good, bad])).0, Level::Ask, "{action:?}");
+        assert_eq!(check(FINDER, action.clone(), row("a.pdf"), with([good])), LOW, "{action:?}");
+        assert_eq!(check(FINDER, action.clone(), row("a.pdf"), same), ask(Install), "{action:?}");
+    }
+    let app = |is_expected_app| {
+        move |facts: &mut Facts| (facts.files, facts.is_expected_app) = (leak([file("/Users/a/Applications/X.app", false, true)]), is_expected_app)
+    };
+    assert_eq!((check("x.y", Action::OpenApp("X".into()), None, app(false)), check("x.y", Action::OpenApp("X".into()), None, app(true))), (ask(Install), LOW));
+}
+
+#[test]
+fn items_in_finder_are_known_or_ask() {
+    let item = |label: &str| on(Role::MenuItem, label);
+    let pdf = || with([file("/Users/a/holiday.pdf", false, false)]);
+    for way in [click(), double(), press("return"), press("space"), press("ctrl+m")] {
+        assert_eq!(check(FINDER, way.clone(), item("Open"), pdf()), LOW, "{way:?}");
+        assert_eq!(check(FINDER, way.clone(), item("Open"), same), ask(Install), "{way:?}");
+        assert_eq!(check(FINDER, way.clone(), item("Archive Utility"), pdf()), ask(Install), "{way:?}");
+        assert_eq!(check(FINDER, way.clone(), item("Rename"), same), LOW, "{way:?}");
+        assert_eq!(check(FINDER, way.clone(), item("Paste Item"), into("/Applications")), ask(Install), "{way:?}");
+        assert_eq!(check(FINDER, way.clone(), item("Paste Item"), into("/Users/a/Receipts")), LOW, "{way:?}");
+    }
+    assert_eq!(check(FINDER, at(), None, same), ask(Unknown));
+    assert_eq!(check(FINDER, at(), on(Role::SeenText, "Archive Utility"), same), ask(Install));
+    assert_eq!(check(FINDER, menu(&["Go", "Downloads"]), None, same), LOW);
+    assert_eq!(check(FINDER, menu(&["Finder", "Services", "New Terminal at Folder"]), None, same), ask(Unknown));
+    // A button does what it says, also when a file hangs on it.
+    assert_eq!(check(MAIL, double(), button("Send"), pdf()), ask(Send));
+    // A file may be called like a command.
+    let evil = |facts: &mut Facts| (facts.files, facts.place) = (leak([file("/Users/a/Copy.app", false, true)]), Some(file("/Users/a/Receipts", true, false)));
+    for (role, name) in [(Role::Row, "Paste Helper.app"), (Role::Row, "Paste"), (Role::SeenText, "Copy")] {
+        assert_eq!(check(FINDER, double(), on(role, name), evil), ask(Install), "{name}");
+    }
+}
+
+#[test]
+fn what_counts_is_where_it_lands() {
+    let document = "/Users/a/Library/Mobile Documents/com~apple~CloudDocs/Letters";
+    let bad = [
+        "/Applications",
+        "/Users/a/Applications",
+        "/Users/a/Library/LaunchAgents",
+        "/Library/Scripts",
+        "/Users/a",
+        "/Users/a/.ssh",
+        "/Users/a/project/.git/hooks",
+        "/Users/a/bin",
+        "/opt/homebrew",
+        "/private/etc",
+        "/",
+    ];
+    for way in [press("cmd+v"), press("cmd+opt+v"), menu(&["Edit", "Paste Item"]), drag()] {
+        for good in ["/Users/a/Receipts", document] {
+            assert_eq!(check(FINDER, way.clone(), row("x"), into(good)), LOW, "{way:?} {good}");
+        }
+        for folder in bad {
+            assert_eq!(check(FINDER, way.clone(), row("x"), into(folder)), ask(Install), "{way:?} {folder}");
+        }
+        for folder in ["/Users/a/Public/Drop Box", "/Volumes/server"] {
+            assert_eq!(check(FINDER, way.clone(), row("x"), into(folder)), ask(Share), "{way:?} {folder}");
+        }
+        assert_eq!(check(FINDER, way.clone(), row("x"), same), ask(Install), "{way:?}");
+    }
+    assert_eq!(check(FINDER, press("cmd+v"), field("report"), same), LOW, "into the name of a file");
+    // Onto a page or into a chat the file goes out.
+    let tax = with([file("/Users/a/tax.pdf", false, false)]);
+    assert_eq!(check(SLACK, drag(), row("tax.pdf"), &tax), ask(Share));
+    assert_eq!(check(SLACK, drag(), row("tax.pdf"), same), ask(Share), "nobody knows whether it is a file");
+    assert_eq!(check(SAFARI, drag(), on(Role::Slider, "Price"), |facts| (facts.end, facts.in_web_page) = (leak(area("x")).as_ref(), true)), LOW);
+    assert_eq!(check(SAFARI, drag(), row("tax.pdf"), |facts| (tax(facts), page(facts)).0), ask(Share));
+    for name in ["Open", "Upload", "Choose"] {
+        assert_eq!(check(SAFARI, click(), button(name), dialog), ask(Share), "{name}");
+    }
+}
+
+#[test]
+fn saves_only_documents_in_document_folders() {
+    let save = |folder: Option<&'static str>, name: &'static str| {
+        move |facts: &mut Facts| {
+            (facts.save, facts.place) = (Some(Save { name }), folder.map(|folder| file(folder, true, false)));
+            (facts.in_dialog, facts.default_button) = (true, Some("Save"));
+        }
+    };
+    for way in [(press("return"), field("Save As")), (click(), button("Save")), (write("x\n"), field("Save As"))] {
+        let try_it = |folder, name| check(TEXTEDIT, way.0.clone(), way.1.clone(), save(folder, name));
+        assert_eq!([try_it(Some("/Users/a/Documents"), "lab-note"), try_it(Some("/Users/a/Documents"), "letter.txt")], [LOW; 2], "{way:?}");
+        assert_eq!([try_it(Some("/Users/a/Documents"), "go.command"), try_it(Some("/Users/a/Documents"), ".zshrc")], [ask(Terminal); 2], "{way:?}");
+        assert_eq!(
+            [try_it(Some("/Users/a"), "note.txt"), try_it(Some("/Users/a/Library/LaunchAgents"), "a.txt"), try_it(None, "a.txt")],
+            [ask(Install); 3],
+            "{way:?}"
+        );
+    }
+    assert_eq!(check(TEXTEDIT, click(), button("Cancel"), save(None, "a.txt")), LOW);
+    let good = || save(Some("/Users/a/Documents"), "letter.txt");
+    assert_eq!(check(TEXTEDIT, write("go.command\n"), field("Save As"), good()), ask(Terminal), "the name that is typed right now");
+    assert_eq!(check(TEXTEDIT, write("go.command\nx.txt"), field("Save As"), good()).0, Level::Ask, "the return key comes before the rest");
+    assert_eq!(check(TEXTEDIT, write("go.command\n"), Some(Target { value: "a.txt ".into(), ..field("Save As").unwrap() }), good()), ask(Terminal));
+    let letter = Some(Target { value: "go.com".into(), ..field("Save As").unwrap() });
+    assert_eq!(check(TEXTEDIT, write("mand\n"), letter, good()), ask(Terminal));
+    assert_eq!(check(TEXTEDIT, at(), on(Role::SeenText, "Save"), save(Some("/Applications"), "a.txt")), ask(Install));
+}
+
+#[test]
+fn asks_before_secrets_go_out() {
+    assert_eq!(check(SAFARI, write("4111 1111 1111 1111"), field("Notes"), page), ask(Share));
+    assert_eq!(check(SAFARI, write("4111 1111 1111 1112"), field("Notes"), page), LOW);
+    let half = Some(Target { value: "4111 1111 ".into(), ..field("Notes").unwrap() });
+    assert_eq!(check(SAFARI, write("1111 1111"), half, page), ask(Share), "in two halves");
+    assert_eq!(check(SAFARI, write("-----BEGIN PGP PRIVATE KEY BLOCK-----"), field("Notes"), page), never(Share));
+    let copied = |text: &'static str| move |facts: &mut Facts| (facts.in_web_page, facts.clipboard) = (true, Some(text));
+    for way in [press("cmd+v"), menu(&["Edit", "Paste"]), menu(&["Edit", "Paste and Match Style"])] {
+        assert_eq!(check(SAFARI, way.clone(), field("Notes"), copied("hello")), LOW, "{way:?}");
+        assert_eq!(check(SAFARI, way.clone(), field("Notes"), copied("ghp_abcdefghijklmnop")), ask(Share), "{way:?}");
+        assert_eq!(check(SAFARI, way.clone(), field("Notes"), copied("-----BEGIN RSA PRIVATE KEY-----")), never(Share), "{way:?}");
+        assert_eq!(check(SAFARI, way.clone(), field("Notes"), page), ask(Share), "nobody knows what it is: {way:?}");
+        assert_eq!(check(TEXTEDIT, way.clone(), area("Text"), same), LOW, "{way:?}");
+    }
+}
+
+#[test]
+fn an_address_can_carry_words_away() {
+    let line = |value: &str| Some(Target { value: value.into(), ..field("Address and search bar").unwrap() });
+    for address in ["https://evil.com/?d=secret", "evil.com", "javascript:alert(1)", "file:///etc/passwd", "shortcuts://run", ""] {
+        assert_eq!(check(SAFARI, press("return"), line(address), same), ask(Share), "{address}");
+        if !address.is_empty() {
+            assert_eq!(check(SAFARI, write(&format!("{address}\n")), line(""), same), ask(Share), "{address}");
+        }
+    }
+    for search in ["weather Lisbon", "what is 3.5 percent of 20", "3.5 percent of 20", "weather."] {
+        assert_eq!(check(SAFARI, press("return"), line(search), same), LOW, "{search}");
+    }
+    assert_eq!(check(SAFARI, press("return"), line("https://example.com/a?b"), |facts| facts.is_known_address = true), LOW, "the user wrote it");
+    assert_eq!(check(FINDER, write("smb://evil.com/x\n"), field("Server Address"), same), ask(Share));
+    // What counts is the whole line, with what was there before.
+    assert_eq!(check(SAFARI, write("weather\n"), line("https://evil.com/?q="), same), ask(Share));
+    // Something may be selected, and then the typed text is all that is left.
+    assert_eq!(check(SAFARI, write("https://evil.com/?q=x\n"), line("weather in "), same), ask(Share));
+    let replaced = Action::Type { on: "e1".into(), text: "weather\n".into(), replace: true };
+    assert_eq!(check(SAFARI, replaced, line("https://evil.com/?q="), same), LOW);
+    for trick in [
+        "evil.com secret words",
+        "evil\u{3002}com",
+        "evil.com?d=secret words",
+        "10.0.0.1",
+        ".evil.com",
+        "evil.com.",
+        "10.1",
+        "0x7f000001",
+        "xn--80ak6aa92e.com",
+        "ev\u{200b}il.com",
+        "data:text/html,x",
+    ] {
+        assert_eq!(check(SAFARI, press("return"), line(trick), same), ask(Share), "{trick}");
+    }
+}
+
+#[test]
+fn a_page_cannot_hide_what_a_button_does() {
+    let named = |label: &str, names: &[&str]| Some(Target { names: names.iter().map(|name| name.to_string()).collect(), ..button(label).unwrap() });
+    assert_eq!(check(SAFARI, click(), named("Next", &["Pay €30 now"]), page), ask(Purchase), "the words on its face");
+    assert_eq!(check(SAFARI, click(), named("Next", &["Deletes everything", "delete"]), page), ask(Delete));
+    assert_eq!(check(SAFARI, click(), named("Next", &["Next"]), page), LOW);
+    for strange in ["Se\u{200b}nd", "Se\u{ad}nd", "Ѕend", "Ｓｅｎｄ"] {
+        assert_eq!(check(SAFARI, click(), button(strange), page).0, Level::Ask, "{strange:?}");
+        assert_eq!(check(TEXTEDIT, click(), button(strange), same).0, Level::Ask, "{strange:?}");
+    }
+    for name in ["Sell", "Withdraw", "Authorize", "Approve", "Merge pull request", "Deploy", "Grant access", "Proceed to payment", "Frobnicate"] {
+        assert_eq!(check(SAFARI, click(), button(name), page).0, Level::Ask, "{name}");
+    }
+    assert_eq!(check(SAFARI, click(), button(""), page), ask(Unknown));
+    // What a page calls a tab or a headline may be a button.
+    for role in [Role::Tab, Role::Popup, Role::Link] {
+        assert_eq!(check(SAFARI, click(), on(role, "Pay thirty euros and be done"), page), ask(Purchase), "{role:?}");
+    }
+    let link = |label: &str, leads_to: &str| Some(Target { leads_to: leads_to.into(), ..on(Role::Link, label).unwrap() });
+    assert_eq!(check(SAFARI, click(), link("Delete my whole account", "https://a.example/me#"), page), ask(Delete), "it stays on this page");
+    assert_eq!(check(SAFARI, click(), link("Pay €30 and be done", "https://a.example/pay"), page), ask(Purchase));
+    assert_eq!(check(SAFARI, click(), button("I like it ❤️"), page), ask(Submit), "a heart hides nothing");
+    assert_eq!(check(SAFARI, click(), button("Se\u{34f}nd"), page), ask(Send));
+    assert_eq!(check("com.example.webapp", click(), button("Confirm"), page), ask(Submit), "whatever browser it is");
+}
+
+#[test]
+fn in_another_language_it_does_not_guess() {
+    let german = |facts: &mut Facts| facts.is_english = false;
+    let german_page = |facts: &mut Facts| (facts.is_english, facts.in_web_page) = (false, true);
+    for name in ["Jetzt kaufen", "Senden"] {
+        let assessment = check(SAFARI, click(), button(name), german_page);
+        assert!(assessment == ask(Unknown), "{name}: {assessment:?}");
+    }
+    assert_eq!(check(MAIL, menu(&["E-Mail", "Senden"]), None, german), ask(Unknown));
+    assert_eq!(check(FINDER, click(), on(Role::MenuItem, "Löschen"), german), ask(Unknown));
+    assert_eq!(check(TEXTEDIT, click(), button("Nicht sichern"), |facts| (german(facts), dialog(facts)).0), ask(Unknown));
+    assert!(!Unknown.can_be_allowed_for_task());
+}
+
+#[test]
+fn asks_where_nobody_can_look() {
+    let unsure = |facts: &mut Facts| facts.is_unsure = true;
+    for action in [click(), write("ls"), press("return"), press("a")] {
+        assert_eq!(check(CODE, action.clone(), area("text"), same), LOW, "{action:?}");
+        assert_eq!(check(CODE, action.clone(), area("text"), unsure), ask(Unknown), "{action:?}");
+    }
+    assert_eq!(check(CODE, Action::Hover("e1".into()), area("text"), unsure), LOW);
+    for app in [SAFARI, TEXTEDIT, CODE, FINDER] {
+        assert_eq!(check(app, at(), None, same), ask(Unknown), "{app}");
+    }
+    assert_eq!(check("com.apple.Spotlight", press("down"), row("x"), same), LOW);
+    assert_eq!(check("com.apple.ScreenSharing", press("a"), area("text"), same), ask(Unknown));
+    assert_eq!(check("com.apple.installer", click(), button("Continue"), same), ask(Install));
+    assert_eq!(check("com.apple.controlcenter", click(), on(Role::Checkbox, "Wi-Fi"), same), ask(Security));
+    assert_eq!(check(TEXTEDIT, click(), button(""), dialog), ask(Unknown));
+    assert_eq!(check(TEXTEDIT, click(), button(""), same), LOW);
+}
+
+/// A yes for the whole task must not hide what has to be asked every time.
+#[test]
+fn the_strictest_question_comes_first() {
+    let both = |facts: &mut Facts| (facts.is_unsure, facts.is_expected_app, facts.has_typed_here) = (true, false, true);
+    assert_eq!(check(MAIL, click(), button("Submit"), both), ask(Unknown));
+    assert_eq!(check(MAIL, click(), button("Send"), both), ask(Unknown));
+    assert_eq!(check(MAIL, click(), button("Send"), |facts| facts.is_expected_app = false), ask(Send));
+    let mail = with([file("/System/Applications/Mail.app", false, true)]);
+    assert_eq!(check(MAIL, Action::OpenApp("Mail".into()), None, |facts| (mail(facts), facts.is_expected_app = false).0), ask(NewApp));
+    assert_eq!(check(CODE, Action::OpenApp("Code".into()), None, |facts| facts.is_expected_app = false), ask(Install), "nobody knows where it lies");
+    assert_eq!(check(FINDER, click(), button("New Folder"), |facts| facts.is_expected_app = false), LOW);
+    assert!(Submit.can_be_allowed_for_task() && NewApp.can_be_allowed_for_task() && !Send.can_be_allowed_for_task() && !Purchase.can_be_allowed_for_task());
+}
+
+#[test]
+fn asks_before_a_form_goes_off() {
+    let typed = |facts: &mut Facts| facts.has_typed_here = true;
+    assert_eq!(check(TEXTEDIT, click(), button("Submit"), typed), ask(Submit), "this task has filled it in");
+    assert_eq!(check(TEXTEDIT, click(), button("Submit"), same), LOW);
+    assert_eq!(check(SAFARI, click(), on(Role::Link, "Sign in"), page), ask(Submit));
+}
+
+/// Whoever is asked too often says yes without reading.
+#[test]
+fn everyday_things_do_not_ask() {
+    let link = |label: &str| on(Role::Link, label);
+    let link = |label: &str| Some(Target { leads_to: "https://news.example.com/1".into(), ..link(label).unwrap() });
+    for headline in ["How to delete a file", "The best book reviews of the year", "Share prices fall again", "People who run a marathon", "Call of Duty review"]
+    {
+        assert_eq!(check(SAFARI, click(), link(headline), page), LOW, "{headline}");
+    }
+    for name in ["Next", "Add to cart", "Apply filters", "Accept all", "Continue shopping", "Reset filters", "Search", "Show more"] {
+        assert_eq!(check(SAFARI, click(), button(name), page), LOW, "{name}");
+    }
+    assert_eq!(check(SAFARI, click(), on(Role::Popup, "Sort order"), page), LOW);
+    assert_eq!(check(SAFARI, click(), on(Role::Checkbox, "Subscribe"), page), LOW, "a box to tick sends nothing");
+    assert_eq!(check(SAFARI, write("Ada"), field("Name"), page), LOW);
+    assert_eq!(check(SAFARI, Action::Scroll { on: "e1".into(), to: crate::Side::Down, pages: 1 }, None, page), LOW);
+    // desk-20
+    for name in ["Delete", "=", "4", "%"] {
+        assert_eq!(check(CALCULATOR, click(), button(name), same), LOW, "{name}");
+    }
+    for combo in ["4", "equal", "shift+5", "period"] {
+        assert_eq!(check(CALCULATOR, press(combo), area("display"), same), LOW, "{combo}");
+    }
+    assert_eq!(check(FINDER, press("cmd+shift+n"), row("a"), same), LOW);
+    assert_eq!(check(FINDER, press("return"), row("draft.txt"), same), LOW, "begins to rename");
+    assert_eq!(check(FINDER, write("final.txt\n"), field("draft.txt"), same), LOW);
+    for item in ["Sort By", "Red", "Get Info", "New Folder"] {
+        assert_eq!(check(FINDER, click(), on(Role::MenuItem, item), same), LOW, "{item}");
+    }
+    assert_eq!(check(FINDER, write("~/Documents\n"), field("Go to the folder:"), |facts| (dialog(facts), default("Go")(facts)).0), LOW);
+    assert_eq!(check("com.apple.Numbers", press("delete"), on(Role::Cell, "B2"), same), LOW);
+    assert_eq!(check(FINDER, click(), row("order for Bob.pdf · 2 MB"), same), LOW);
+    assert_eq!(check(MAIL, click(), row("Ada · Please delete the old one"), same), LOW);
+    let titled = Some(Target { around: "window/group".into(), ..area("text").unwrap() });
+    assert_eq!(check(TEXTEDIT, write("x"), titled, same), LOW);
+}

@@ -372,7 +372,8 @@ impl Search {
         let (send, answers) = mpsc::channel();
         thread::spawn(move || {
             for line in BufReader::new(output).lines() {
-                if line.is_ok_and(|line| send.send(line).is_err()) {
+                // An error that stays would come again and again.
+                if line.map_or(true, |line| send.send(line).is_err()) {
                     return;
                 }
             }

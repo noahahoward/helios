@@ -1,18 +1,21 @@
 //! What a model may ask for on the screen, in which form, and which of it needs the user's yes. Nothing here acts.
 #![forbid(unsafe_code)]
 pub mod action;
+pub mod files;
 pub mod groups;
 pub mod keys;
 pub mod risk;
 pub mod text;
+pub mod words;
 
 pub use action::{Action, Choices, Side, Step};
+pub use files::File;
 pub use groups::Group;
 pub use keys::Combo;
-pub use risk::{Assessment, Category, Facts, File, Level, Target, assess};
+pub use risk::{Assessment, Category, Facts, Level, Save, Target, assess};
 
 /// What a control is, on every system.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Role {
     Button,
     Link,
@@ -38,6 +41,7 @@ pub enum Role {
     Group,
     /// Text that was recognised in a picture.
     SeenText,
+    #[default]
     Other,
 }
 

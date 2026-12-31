@@ -20,6 +20,9 @@ Rust crates of the new version, each with the crates it needs (exact versions in
 | raw-window-handle | MIT, Apache-2.0 or Zlib | Reaches the system window behind a Slint window |
 | slint, slint-build | GPL-3.0 (also offered under other licences) | The windows, the same on macOS and Windows |
 | objc2, objc2-app-kit, objc2-core-foundation, objc2-core-graphics, objc2-foundation, objc2-quartz-core, block2 | MIT, Zlib or Apache-2.0 | macOS from Rust |
+| objc2-screen-capture-kit | MIT, Zlib or Apache-2.0 | Pictures of windows and displays, taken by macOS |
+| objc2-vision | MIT, Zlib or Apache-2.0 | Reads the words in a picture, on the Mac itself |
+| objc2-image-io | MIT, Zlib or Apache-2.0 | Pictures as JPEG for the models, without a picture library of our own |
 
 Planned: [llama.cpp-omni](https://github.com/tc-mb/llama.cpp-omni) (MIT) for the optional voice of MiniCPM-o.
 

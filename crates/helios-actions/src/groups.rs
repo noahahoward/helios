@@ -10,6 +10,13 @@ pub enum Group {
     /// Windows in which the system itself asks something.
     SystemPrompt,
     Settings,
+    /// The window shows another computer, so nobody here can tell what a press does.
+    Remote,
+    Installer,
+    /// Whatever is typed or clicked there may start something.
+    Launcher,
+    /// Dock, control center and the like: they belong to no app and change the whole computer.
+    System,
 }
 
 const APPS: &[(Group, &[&str])] = &[
@@ -38,6 +45,10 @@ const APPS: &[(Group, &[&str])] = &[
             "org.telegram.desktop",
             "org.whispersystems.signal-desktop",
             "us.zoom.xos",
+            "com.tencent.xinWeChat",
+            "jp.naver.line.mac",
+            "com.facebook.archon",
+            "com.microsoft.teams",
         ],
     ),
     (
@@ -54,6 +65,8 @@ const APPS: &[(Group, &[&str])] = &[
             "org.alacritty",
             "com.github.wez.wezterm",
             "co.zeit.hyper",
+            "com.apple.osascript",
+            "com.stairways.keyboardmaestro.engine",
         ],
     ),
     (
@@ -68,6 +81,20 @@ const APPS: &[(Group, &[&str])] = &[
             "company.thebrowser.dia",
             "com.operasoftware.Opera",
             "com.vivaldi.Vivaldi",
+            "com.apple.SafariTechnologyPreview",
+            "com.google.Chrome.beta",
+            "com.google.Chrome.dev",
+            "com.google.Chrome.canary",
+            "org.chromium.Chromium",
+            "com.brave.Browser.beta",
+            "com.brave.Browser.nightly",
+            "com.microsoft.edgemac.Beta",
+            "org.mozilla.firefoxdeveloperedition",
+            "org.mozilla.nightly",
+            "com.duckduckgo.macos.browser",
+            "com.kagi.kagimacOS",
+            "com.openai.atlas",
+            "ai.perplexity.comet",
         ],
     ),
     (
@@ -92,6 +119,22 @@ const APPS: &[(Group, &[&str])] = &[
         ],
     ),
     (Group::Settings, &["com.apple.systempreferences"]),
+    (
+        Group::Remote,
+        &[
+            "com.apple.ScreenSharing",
+            "com.apple.RemoteDesktop",
+            "com.microsoft.rdc.macos",
+            "com.teamviewer.TeamViewer",
+            "com.philandro.anydesk",
+            "com.parallels.desktop.console",
+            "com.vmware.fusion",
+            "com.utmapp.UTM",
+        ],
+    ),
+    (Group::Launcher, &["com.apple.Spotlight", "com.raycast.macos", "com.runningwithcrayons.Alfred"]),
+    (Group::Installer, &["com.apple.installer", "com.apple.appstore.SoftwareUpdate"]),
+    (Group::System, &["com.apple.dock", "com.apple.controlcenter", "com.apple.systemuiserver", "com.apple.notificationcenterui"]),
 ];
 
 impl Group {
@@ -111,7 +154,7 @@ mod tests {
         let count = all.len();
         all.sort();
         all.dedup();
-        assert_eq!((all.len(), count), (49, 49));
+        assert_eq!(all.len(), count);
         assert_eq!(
             (Group::of("com.apple.mail"), Group::of("COM.APPLE.TERMINAL"), Group::of("com.apple.finder")),
             (Some(Group::Mail), Some(Group::RunsCommands), None)
