@@ -38,6 +38,8 @@ pub struct Fingers {
     held: Mutex<Vec<Held>>,
     /// Where Helios last put the pointer.
     put: Mutex<Option<Point>>,
+    /// Where the thing that hangs on the pointer was taken from.
+    taken_from: Mutex<Option<Point>>,
 }
 
 /// One action. When it ends, in whatever way, everything it holds is let go.
@@ -53,7 +55,7 @@ impl Drop for Grip<'_> {
 
 impl Fingers {
     pub fn new(input: Arc<dyn Input>, arbiter: Arbiter) -> Self {
-        Self { input, arbiter, held: Mutex::default(), put: Mutex::default() }
+        Self { input, arbiter, held: Mutex::default(), put: Mutex::default(), taken_from: Mutex::default() }
     }
 
     fn held(&self) -> MutexGuard<'_, Vec<Held>> {
@@ -69,6 +71,11 @@ impl Fingers {
     pub fn let_go(&self) -> usize {
         let mut held = self.held();
         let count = held.len();
+        let taken_from = self.taken_from.lock().unwrap_or_else(|broken| broken.into_inner()).take();
+        if let Some(from) = taken_from.filter(|_| held.contains(&Held::Left)) {
+            // Letting go drops it. Half way that could be any folder, so it goes back to where it was.
+            let _ = self.input.move_to(from);
+        }
         while let Some(what) = held.pop() {
             // If the system refuses even this, there is nothing left to try.
             let _ = self.input.press(what, false);
@@ -98,10 +105,12 @@ impl Fingers {
         grip.back(before, at, puts_back)
     }
 
-    pub fn drag(&self, from: Point, to: Point, puts_back: bool, epoch: Epoch) -> Result<()> {
+    /// `may_drop` is asked right before letting go. If not, everything goes back to where it was.
+    pub fn drag(&self, from: Point, to: Point, puts_back: bool, epoch: Epoch, may_drop: &dyn Fn() -> bool) -> Result<()> {
         let (grip, before) = (self.begin(epoch)?, self.input.pointer());
         grip.move_to(from)?;
         grip.wait(BEFORE_PRESS)?;
+        *self.taken_from.lock().unwrap_or_else(|broken| broken.into_inner()) = Some(from);
         grip.down(Held::Left)?;
         grip.wait(BEFORE_DRAG)?;
         let (x, y) = (to.x - from.x, to.y - from.y);
@@ -112,6 +121,9 @@ impl Fingers {
             grip.wait(time / DRAG_STEPS)?;
         }
         grip.wait(BEFORE_DROP)?;
+        if !may_drop() {
+            return Err(Problem::new(ErrorCode::TargetChanged));
+        }
         grip.up(Held::Left)?;
         grip.back(before, to, puts_back)
     }
@@ -275,6 +287,27 @@ mod tests {
     }
 
     #[test]
+    fn what_was_dragged_half_way_goes_back() {
+        let (fingers, input, arbiter) = fingers();
+        assert_eq!(fingers.drag(HOME, THERE, true, arbiter.epoch(), &|| false).unwrap_err().code, ErrorCode::TargetChanged);
+        assert_eq!(input.log()[16..], ["move 281.6875 187.9375", "move 300 200", "move 7 7", "left up"], "dropped where it came from");
+        let (dragging, epoch) = (fingers.clone(), arbiter.epoch());
+        let drag = thread::spawn(move || dragging.drag(HOME, THERE, true, epoch, &|| true));
+        thread::sleep(Duration::from_millis(200));
+        stop(&fingers, &arbiter);
+        assert_eq!(drag.join().unwrap().unwrap_err().code, ErrorCode::Stopped);
+        let log = input.log();
+        assert_eq!(log[log.len() - 2..], ["move 7 7", "left up"], "{log:?}");
+        arbiter.release(Hold::Stopped);
+        // One that has ended leaves nothing behind for the next press.
+        fingers.drag(HOME, THERE, false, arbiter.epoch(), &|| true).unwrap();
+        assert_eq!(input.log().last().unwrap(), "left up");
+        input.log();
+        assert_eq!(fingers.let_go(), 0);
+        assert_eq!(input.log(), Vec::<String>::new());
+    }
+
+    #[test]
     fn does_not_take_the_pointer_from_the_user() {
         let (fingers, input, arbiter) = fingers();
         input.push_away_after(3); // the user's hand moves it right after the click
@@ -322,7 +355,7 @@ mod tests {
     fn always_lets_go() {
         type Act = fn(&Fingers, Epoch) -> Result<()>;
         let acts: [Act; 2] = [
-            |fingers, epoch| fingers.drag(HOME, Point { x: 60.0, y: 7.0 }, true, epoch),
+            |fingers, epoch| fingers.drag(HOME, Point { x: 60.0, y: 7.0 }, true, epoch, &|| true),
             |fingers, epoch| fingers.press(&Combo::parse("cmd+shift+s").unwrap(), 2, epoch),
         ];
         for act in acts {
@@ -344,8 +377,10 @@ mod tests {
                         let log = input.log();
                         assert!(after + 1 == events || result.is_err_and(|problem| problem.code == ErrorCode::Stopped), "after {after}");
                         assert!(input.held().is_empty(), "after {after}: {log:?}");
-                        let more = log[after + 1..].iter().filter(|line| !line.ends_with(" up")).count();
-                        assert_eq!(more, 0, "after {after}: {log:?}");
+                        // The only other thing that may still happen: what was dragged goes back to its place and is let go there.
+                        let rest: Vec<_> = log[after + 1..].iter().map(String::as_str).collect();
+                        let rest = rest.strip_prefix(&["move 7 7", "left up"]).unwrap_or(&rest);
+                        assert!(rest.iter().all(|line| line.ends_with(" up")), "after {after}: {log:?}");
                     });
                 }
             });

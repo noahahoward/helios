@@ -199,10 +199,11 @@ const TASKS: [Task; 18] = [
         t.expect("shell", "\"\"")
     }),
     ("stop while dragging", |t| {
-        let scene = t.scene()?;
+        let (scene, items) = (t.scene()?, t.state("items").to_string());
         let (from, to) = (t.id(&scene, Role::Row, "Item 6")?, t.id(&scene, Role::Row, "Item 1")?);
         t.stopped(scene, Action::Drag { from, to }, Duration::from_millis(250))?;
-        Ok(())
+        thread::sleep(Duration::from_millis(500)); // a drop would be told a little later
+        t.expect("items", &items)
     }),
     ("stop while typing", |t| {
         t.on(Role::TextArea, "Notes", Action::Click)?;

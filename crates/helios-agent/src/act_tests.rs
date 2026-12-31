@@ -224,7 +224,7 @@ fn waits_until_the_window_has_come_up() {
     (b.screen.world().front, b.screen.world().covered) = (other.clone(), 3);
     b.act(click("e1")).unwrap();
     assert!(b.input.log().contains(&"left down".to_string()), "it was pressed once the window was there");
-    // What is there afterwards has to be what was meant.
+    // One that stands somewhere else afterwards is pressed there.
     let mut b = Bench::new(vec![control(Role::Image, "Map", 0)]);
     b.screen.world().front = other;
     b.screen.on_press("front", |world| {
@@ -232,8 +232,8 @@ fn waits_until_the_window_has_come_up() {
         map.frame.y += 200.0;
         map.visible = Some(map.frame);
     });
-    assert_eq!(b.act(click("e1")).unwrap().verdict, Verdict::Refused);
-    assert_eq!(b.input.log(), Vec::<String>::new());
+    b.act(click("e1")).unwrap();
+    assert_eq!(b.input.log(), ["move 70 230", "left down", "left up"]);
 }
 
 #[test]
@@ -251,6 +251,31 @@ fn a_control_that_became_another_while_coming_up_is_not_pressed() {
         b.screen.on_press("front", move |world| change(world.find("Map").unwrap()));
         assert_eq!((b.act(click("e1")).unwrap().verdict, b.input.log()), (Verdict::Refused, vec![]));
     }
+}
+
+#[test]
+fn the_window_is_judged_again_after_coming_up() {
+    let mut b = Bench::new(vec![control(Role::Image, "Map", 0)]);
+    b.screen.world().front = App { pid: 50, id: AppId("other".into()), name: "Other".into() };
+    b.screen.on_press("front", |world| world.tree.window.as_mut().unwrap().is_dialog = true);
+    assert_eq!((b.act(click("e1")).unwrap().verdict, b.input.log()), (Verdict::Refused, vec![]));
+}
+
+#[test]
+fn drops_only_where_it_was_meant_to() {
+    let rows = || vec![control(Role::Row, "One", 0), control(Role::Row, "Two", 1), control(Role::Row, "Three", 2)];
+    let drag = || Action::Drag { from: "e1".into(), to: "e3".into() };
+    // Something of the same app comes up while it is on its way.
+    let mut b = Bench::new(rows());
+    let screen = b.screen.clone();
+    b.input.then_after(5, move || {
+        let mut folder = control(Role::Button, "Trash", 0);
+        folder.frame = helios_core::Rect::new(0.0, 0.0, 700.0, 500.0);
+        screen.world().tree.elements.insert(0, folder);
+    });
+    assert_eq!(b.act(drag()).unwrap().verdict, Verdict::Refused);
+    let log = b.input.log();
+    assert_eq!(log[log.len() - 2..], ["move 70 30", "left up"], "it is back where it was");
 }
 
 #[test]
