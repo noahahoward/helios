@@ -8,6 +8,8 @@ pub struct Launch<'a> {
     pub key: &'a Path,
     /// Tokens the model can keep in mind.
     pub context: u64,
+    /// A second slot, for short questions while a long one runs.
+    pub beside: bool,
     /// Repairs for files that would otherwise be understood wrongly, without any message.
     pub repairs: Vec<String>,
 }
@@ -20,7 +22,11 @@ pub fn arguments(launch: &Launch) -> Vec<String> {
     }
     words.extend(["--alias".into(), "main".into(), "--host".into(), path(launch.socket), "--api-key-file".into(), path(launch.key)]);
     words.extend(["--ctx-size".into(), launch.context.to_string()]);
-    let fixed = "--offline --no-ui --parallel 1 --no-kv-unified --gpu-layers all --batch-size 2048 --ubatch-size 2048 --fit off \
+    // With two slots the memory for conversations is one pool, so the first one can still use all of it. Without that it would
+    // be cut in half. An idle slot stays where it is, so that the long conversation is not moved out and back for every short one.
+    let slots = if launch.beside { "--parallel 2 --kv-unified --no-cache-idle-slots" } else { "--parallel 1 --no-kv-unified" };
+    words.extend(slots.split_whitespace().map(String::from));
+    let fixed = "--offline --no-ui --gpu-layers all --batch-size 2048 --ubatch-size 2048 --fit off \
                  --ctx-checkpoints 8 --checkpoint-min-step 1024 --cache-ram 2048 --no-chat-input-special --reasoning-format deepseek \
                  --reasoning-budget 0 --image-max-tokens 1600 --log-verbosity 2 --timeout 600";
     words.extend(fixed.split_whitespace().map(String::from));
@@ -52,6 +58,7 @@ mod tests {
             socket: path("/r/main/engine.sock"),
             key: path("/r/main.key"),
             context: 32_768,
+            beside: false,
             repairs: vec![],
         };
         let words = arguments(&launch);
@@ -61,8 +68,11 @@ mod tests {
             [Some("/m/w x.gguf"), Some("/m/v.gguf"), Some("/r/main/engine.sock"), Some("32768")]
         );
         assert!(words.contains(&"--offline".into()) && words.contains(&"--no-chat-input-special".into()));
-        let blind = arguments(&Launch { vision: None, ..launch });
+        assert_eq!(after("--parallel"), Some("1"));
+        let blind = arguments(&Launch { vision: None, beside: true, ..launch });
         assert!(!blind.contains(&"--mmproj".into()));
+        assert!(blind.windows(2).any(|pair| pair == ["--parallel", "2"]) && blind.contains(&"--kv-unified".into()));
+        assert!(!blind.contains(&"--no-kv-unified".into()), "the second slot would halve the first");
     }
 
     #[test]

@@ -2,6 +2,8 @@
 use super::*;
 use helios_actions::Category;
 use helios_agent::{Answer, Reply, TaskOrigin};
+use helios_core::StopSignal;
+use helios_engine::{Keeper, Model};
 use helios_platform::Mic;
 use helios_screens::{OrbFace, VoiceSign};
 use helios_voice::{SPOKEN_REPLIES, SpokenReplies};
@@ -710,4 +712,86 @@ fn a_broken_microphone_hides_nothing() {
         b.hear();
         assert_eq!((b.status().as_str(), b.app.status.get_aside().as_str()), ("No microphone found.", ""), "said once is enough");
     }
+}
+
+// Whether what was said is meant for Helios
+
+/// A model that judges, loaded, whose second slot says these things one after the other.
+struct Judge {
+    engine: helios_test::ScriptedEngine,
+    keeper: Keeper,
+    folder: std::path::PathBuf,
+}
+impl Drop for Judge {
+    fn drop(&mut self) {
+        self.keeper.end();
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+impl Judge {
+    fn of(b: &Bench, name: &str, says: &[&str]) -> Self {
+        let engine = helios_test::ScriptedEngine::default();
+        engine.beside.lock().unwrap().extend(says.iter().map(|text| text.to_string()));
+        let folder = std::env::temp_dir().join(format!("hv-{name}-{}", std::process::id()));
+        let keeper = Keeper::new(Arc::new(engine.clone()), "/engine".into(), folder.clone(), |_| Ok(16_384)).with_beside();
+        keeper.choose(Some(Model { name: "Holo".into(), weights: "/w".into(), vision: None, repairs: vec![] }));
+        keeper.open();
+        let signal = StopSignal::default();
+        keeper.ready((&signal, signal.token())).unwrap();
+        b.app.set_aside(helios_agent::aside::Aside::new(keeper.clone(), b.app.settings.clone()));
+        Self { engine, keeper, folder }
+    }
+    fn asked(&self) -> usize {
+        self.engine.asked.lock().unwrap().len()
+    }
+}
+
+#[test]
+fn a_mumble_is_dropped_without_a_word() {
+    let b = Bench::working("voice-mumble").talking();
+    let judge = Judge::of(&b, "mumble", &[r#"{"heard":"ignore"}"#]);
+    b.says("hmm where did I put that");
+    b.until("judged", |b| judge.asked() == 1 && b.hold().is_none());
+    b.hear();
+    assert_eq!((b.seen().len(), b.orb(), b.app.status.window().is_visible()), (1, (OrbFace::Thinking, String::new()), true));
+}
+
+#[test]
+fn a_request_goes_and_an_unfinished_one_waits() {
+    let b = Bench::known("voice-judged").talking();
+    let judge = Judge::of(&b, "judged", &[r#"{"heard":"wait"}"#, r#"{"heard":"go"}"#]);
+    b.says("open the");
+    b.until("judged", |b| judge.asked() == 1 && b.hold().is_none());
+    assert_eq!((b.seen().len(), b.orb().1.as_str()), (0, "open the"), "it keeps listening");
+    b.says("browser");
+    b.until("it runs", |b| b.seen().last() == Some(&("run", "open the browser".into())));
+}
+
+/// Nothing about it says that the model is missing. The words count.
+#[test]
+fn without_an_answer_from_the_model_the_words_count() {
+    let b = Bench::known("voice-unjudged").talking();
+    let judge = Judge::of(&b, "unjudged", &["nonsense"]);
+    b.says("open the browser");
+    b.until("it runs", |b| b.seen().len() == 1);
+    judge.keeper.end();
+    b.says("and the mail");
+    assert_eq!(b.seen().last(), Some(&("add", "and the mail".into())), "at once");
+}
+
+#[test]
+fn the_answer_to_a_question_in_words_is_not_judged() {
+    let b = Bench::known("voice-asked-back").talking();
+    let judge = Judge::of(&b, "asked-back", &[r#"{"heard":"go"}"#]);
+    b.says("open it");
+    b.until("it runs", |b| b.seen().len() == 1);
+    b.end.send(Phase::Done("Which one do you mean?".into())).unwrap();
+    b.until("the question", |b| b.status() == "Which one do you mean?");
+    while b.voice.is_playing() {
+        b.played();
+    }
+    sleep(NO_ECHO);
+    b.says("the blue one");
+    b.until("it runs", |b| b.seen().last() == Some(&("run", "the blue one".into())));
+    assert_eq!(judge.asked(), 1);
 }

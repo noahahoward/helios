@@ -701,3 +701,170 @@ fn the_orb_follows_the_loudness() {
     rig.control.end(rig.now);
     assert_eq!(rig.control.loudness(), 0.0);
 }
+
+// Whether what was said is finished and meant for Helios
+
+fn judging() -> Rig {
+    let mut rig = Rig::new(true);
+    rig.control.set_can_judge(true);
+    rig
+}
+fn judge(number: u32, words: &str) -> Vec<Order> {
+    vec![Order::Judge { number, words: words.into() }]
+}
+impl Rig {
+    fn judged(&mut self, number: u32, judged: Judged) -> Vec<Order> {
+        self.control.judged(number, judged, self.now).into_iter().collect()
+    }
+    /// Nobody says anything for this long.
+    fn silence(&mut self, time: Duration) -> Vec<Order> {
+        self.sound(QUIET, time.as_millis() as u32);
+        std::mem::take(&mut self.orders)
+    }
+}
+
+#[test]
+fn what_is_said_is_judged_before_anything_is_done_with_it() {
+    let mut rig = judging();
+    assert_eq!(rig.says(1, "open the report"), judge(1, "open the report"));
+    rig.rest();
+    assert_eq!((rig.hold(), rig.control.judging()), (Some(Hold::Voice), Some(1)), "nothing begins while it is judged");
+    assert_eq!(rig.control.state(), State::Hearing("open the report".into()));
+    assert_eq!(rig.judged(1, Judged::Go), task("open the report"));
+    rig.rest();
+    assert_eq!((rig.hold(), rig.control.judging(), rig.control.state()), (None, None, State::Listening));
+    assert_eq!(rig.judged(1, Judged::Go), [], "only once");
+}
+
+#[test]
+fn what_is_not_for_helios_is_dropped() {
+    let mut rig = judging();
+    rig.control.set_scene(Scene::Working);
+    rig.says(1, "no mom I already ate");
+    assert_eq!(rig.judged(1, Judged::Ignore), []);
+    assert_eq!((rig.hold(), rig.control.state()), (None, State::Working), "the task goes on at once");
+    assert_eq!(rig.silence(UNFINISHED_WAIT * 2), []);
+}
+
+#[test]
+fn what_is_not_finished_waits_for_the_rest() {
+    let mut rig = judging();
+    rig.says(1, "open the");
+    assert_eq!(rig.judged(1, Judged::Wait), []);
+    assert_eq!((rig.hold(), rig.control.state()), (None, State::Hearing("open the".into())));
+    assert_eq!(rig.silence(Duration::from_secs(1)), []);
+    assert_eq!(rig.says(2, "uh"), [], "a filler is no word to go on with, and no end either");
+    assert_eq!(rig.says(3, "browser"), judge(2, "open the browser"));
+    assert_eq!(rig.judged(2, Judged::Go), task("open the browser"));
+}
+
+#[test]
+fn what_waits_goes_after_a_while_of_silence() {
+    let mut rig = judging();
+    rig.says(1, "open the");
+    rig.judged(1, Judged::Wait);
+    assert_eq!(rig.silence(UNFINISHED_WAIT - Duration::from_millis(100)), []);
+    // Not while somebody speaks.
+    rig.sound(VOICE, 400);
+    assert_eq!(std::mem::take(&mut rig.orders), []);
+    rig.sound(QUIET, 720);
+    rig.words(2, "", true);
+    assert_eq!(rig.silence(Duration::from_millis(200)), task("open the"), "a cough changes nothing");
+    assert_eq!(rig.silence(UNFINISHED_WAIT), []);
+}
+
+#[test]
+fn a_judgement_that_takes_too_long_counts_as_go() {
+    let mut rig = judging();
+    rig.says(1, "open the report");
+    assert_eq!(rig.silence(JUDGE_LIMIT - Duration::from_millis(100)), []);
+    assert_eq!(rig.silence(Duration::from_millis(200)), task("open the report"));
+    assert_eq!(rig.control.judging(), None);
+    assert_eq!(rig.judged(1, Judged::Ignore), [], "too late");
+}
+
+#[test]
+fn words_that_come_while_it_judges_are_judged_together() {
+    let mut rig = judging();
+    rig.says(1, "open the report");
+    assert_eq!(rig.says(2, "from last week"), judge(2, "open the report from last week"));
+    assert_eq!(rig.judged(1, Judged::Ignore), [], "of the old words");
+    assert_eq!(rig.judged(2, Judged::Go), task("open the report from last week"));
+}
+
+/// Whatever is held is forgotten: after "stop" nothing that was said before may begin.
+#[test]
+fn a_stop_never_waits_and_forgets_what_waits() {
+    for (word, order) in [("stop", Command::Stop), ("never mind", Command::Stop)] {
+        for waits in [false, true] {
+            let mut rig = judging();
+            rig.says(1, "delete the");
+            if waits {
+                rig.judged(1, Judged::Wait);
+            }
+            assert_eq!(rig.says(2, word), [Order::Command(order)]);
+            assert_eq!((rig.control.judging(), rig.judged(1, Judged::Go)), (None, vec![]));
+            assert_eq!(rig.silence(UNFINISHED_WAIT * 2), [], "{word} {waits}");
+        }
+    }
+    for end in ["quiet", "end"] {
+        let mut rig = judging();
+        rig.says(1, "delete the");
+        rig.judged(1, Judged::Wait);
+        match end {
+            "quiet" => rig.control.quiet(rig.now),
+            _ => rig.control.end(rig.now),
+        }
+        rig.control.tick(rig.now + UNFINISHED_WAIT * 2);
+        assert_eq!((rig.judged(1, Judged::Go), rig.control.state() == State::Hearing("delete the".into())), (vec![], false), "{end}");
+    }
+}
+
+#[test]
+fn other_commands_never_wait() {
+    let mut rig = judging();
+    for (number, word, command) in [(1, "pause", Command::Pause), (2, "continue", Command::Continue)] {
+        assert_eq!(rig.says(number, word), [Order::Command(command)]);
+    }
+}
+
+#[test]
+fn an_answer_is_never_judged() {
+    let mut rig = judging();
+    rig.control.set_scene(Scene::Question);
+    assert_eq!(rig.says(1, "hmm"), [Order::Answer("hmm".into())]);
+    // What was not finished when Helios asked belongs to the answer.
+    rig.control.set_scene(Scene::Working);
+    rig.says(2, "the one in the");
+    rig.judged(1, Judged::Wait);
+    rig.control.set_scene(Scene::Question);
+    assert_eq!(rig.says(3, "drawer"), [Order::Answer("the one in the drawer".into())]);
+}
+
+#[test]
+fn only_fillers_need_no_model() {
+    for can_judge in [false, true] {
+        let mut rig = Rig::new(true);
+        rig.control.set_can_judge(can_judge);
+        for (number, words) in [(1, "Uh."), (2, "um, hmm"), (3, "Mm-hmm.")] {
+            assert_eq!(rig.says(number, words), [], "{words}");
+            rig.rest();
+            assert_eq!((rig.hold(), rig.control.state()), (None, State::Listening));
+        }
+    }
+}
+
+/// A mumble must not cost the user the rest of what Helios was saying.
+#[test]
+fn helios_says_the_rest_after_something_that_was_not_for_it() {
+    let mut rig = judging();
+    rig.say("First this. Then that.");
+    rig.sound(VOICE, 1_500);
+    rig.sound(QUIET, 720);
+    rig.words(2, "where did I put my keys", true);
+    assert_eq!(std::mem::take(&mut rig.orders), judge(1, "where did I put my keys"));
+    rig.log();
+    rig.judged(1, Judged::Ignore);
+    assert!(rig.log().iter().any(|line| line.starts_with("make ")), "it goes on");
+    assert_eq!(rig.control.state(), State::Speaking);
+}

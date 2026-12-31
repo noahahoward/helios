@@ -186,6 +186,12 @@ impl App {
             let order = voice.control.borrow_mut().take(news, now);
             self.carry_out(voice, order);
         }
+        // What the model made of something heard.
+        while let Some((number, judged)) = self.beside.get().and_then(Beside::take) {
+            self.follow(voice);
+            let order = voice.control.borrow_mut().judged(number, judged, now);
+            self.carry_out(voice, order);
+        }
         self.refresh_voice();
     }
 
@@ -201,9 +207,12 @@ impl App {
     /// Tells voice what Helios is busy with, and ends it behind a locked screen, where nobody sees the orb. A stop
     /// ends only what is being said.
     fn follow(&self, voice: &Voice) {
-        let (stops, is_locked, is_running) = {
+        let (stops, is_locked, is_running, asked_back) = {
             let model = self.model.borrow();
-            (model.arbiter.stops(), model.arbiter.is_locked(), model.is_running())
+            // A question in words: what is said next is its answer.
+            let asked_back =
+                matches!(&model.activity().phase, Phase::Done(text) | Phase::Unconfirmed(text) | Phase::NotDone(text) if text.trim_end().ends_with('?'));
+            (model.arbiter.stops(), model.arbiter.is_locked(), model.is_running(), asked_back && !model.is_running())
         };
         let mut control = voice.control.borrow_mut();
         let was_stopped = voice.stops.replace(stops) != stops;
@@ -212,6 +221,7 @@ impl App {
         } else if was_stopped {
             control.quiet(Instant::now());
         }
+        control.set_can_judge(!asked_back && self.beside.get().is_some_and(Beside::is_ready));
         // The card itself and not what the windows know of it: it counts from the moment in which it is there.
         control.set_scene(match self.approvals.card().map(|card| matches!(card.asks, Asks::Question(_))) {
             Some(true) => Scene::Question,
@@ -238,6 +248,11 @@ impl App {
             Order::Command(Said::Stop) => self.end_voice(),
             Order::Command(Said::Pause) => self.model.borrow_mut().pause(),
             Order::Command(Said::Continue) => self.model.borrow_mut().resume(),
+            Order::Judge { number, words } => {
+                if let Some(beside) = self.beside.get() {
+                    beside.judge(number, words);
+                }
+            }
             Order::Command(Said::Helper) => note(&Problem::new(ErrorCode::NoHelper).message()),
             Order::NewTask(words) => {
                 let task = self.spoken(words);
@@ -400,6 +415,7 @@ impl App {
         let heard = if let State::Hearing(words) = voice.state() { words } else { String::new() };
         self.open_bar();
         if self.bar_is_open.get() && !heard.trim().is_empty() {
+            voice.control.borrow_mut().forget(); // it is in the bar now
             // After what stands in the bar from the last time.
             let draft = self.bar.borrow().text.trim().to_string();
             self.bar_window.set_words(format!("{draft} {} ", heard.trim()).trim_start().into());
@@ -411,6 +427,10 @@ impl App {
     pub(super) fn refresh_voice(&self) {
         let Some(voice) = &self.voice else { return };
         self.follow(voice);
+        let judging = voice.control.borrow().judging();
+        if let Some(beside) = self.beside.get() {
+            beside.keep_only(judging);
+        }
         let is_on = voice.state() != State::Off;
         self.model.borrow_mut().set_voice(is_on);
         if is_on {
