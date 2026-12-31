@@ -358,6 +358,24 @@ fn an_address_is_a_page_and_no_app() {
     assert_eq!(b.did(), Vec::<String>::new());
 }
 
+/// These are names of files and apps, and at the same time somebody else's address on the web.
+#[test]
+fn a_file_or_an_app_is_no_page() {
+    for name in ["notes.md", "report.zip", "setup.sh", "Slack.app", "my.report.zip"] {
+        let b = Bench::new("file", bold(), &[&format!(r#"{{"say":"","do":"use_app","name":"{name}"}}"#), &says("I do not find it.")]);
+        b.last(&format!("open {name}"));
+        assert_eq!(b.did(), Vec::<String>::new(), "{name}");
+    }
+    for name in ["www.report.zip", "https://slack.app", "shop.example.app", "wikipedia.org"] {
+        let b = Bench::new("page", bold(), &[&format!(r#"{{"say":"","do":"use_app","name":"{name}"}}"#), &says("It is open.")]);
+        b.last(&format!("open {name}"));
+        assert_eq!(b.did().len(), 1, "{name}");
+    }
+    let b = Bench::new("two", bold(), &[r#"{"say":"","do":"use_app","name":"browser"}"#, &says("Which one?")]);
+    b.last("compare example.com and example.org in the browser");
+    assert_eq!(b.did(), Vec::<String>::new(), "nobody has said which one");
+}
+
 /// "Go to wikipedia.org please": the model looked for an app called browser and then claimed that the page was open.
 #[test]
 fn the_browser_means_the_address_the_user_has_named() {

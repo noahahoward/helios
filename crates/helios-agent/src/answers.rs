@@ -52,6 +52,9 @@ const TOOLS: &str = "Reply with one JSON object. say: a few words the user hears
 answer. do: one tool, with its own fields:";
 const ALREADY: &str = "You have done exactly this already, and it was not done again. Use what you have and answer now, or do something else.";
 const NO_SEARCH: &str = "Web search is not installed. Answer with what you know. If that is not enough or may be out of date, say so.";
+/// Endings of files that are also endings of addresses.
+const FILE_ENDINGS: [&str; 19] =
+    ["zip", "md", "sh", "py", "rs", "pl", "mov", "ps", "cc", "so", "bz", "gz", "java", "pub", "rip", "doc", "pages", "numbers", "key"];
 /// How many tools one question may use. Then the model has to answer with what it has.
 const MOST_STEPS: usize = 6;
 /// And how many searches.
@@ -290,8 +293,8 @@ impl Answers {
                 Call::UseApp(name) | Call::OpenApp(name) if name.to_lowercase().contains("browser") && self.hands.find_app(&name).is_none() => {
                     let wish = wish(&by_user, said_before);
                     let ends = |sign: char| matches!(sign, '.' | ',' | '!' | '?' | ';' | ':' | '"' | '\'' | '(' | ')');
-                    let page = wish.split_whitespace().map(|word| word.trim_matches(ends)).find(|word| self.is_page(word));
-                    page.map_or(Call::UseApp(name), |page| Call::OpenPage(page_address(page)))
+                    let page = wish.split_whitespace().map(|word| word.trim_matches(ends)).filter(|word| self.is_page(word)).collect::<Vec<_>>();
+                    if let [page] = page[..] { Call::OpenPage(page_address(page)) } else { Call::UseApp(name) }
                 }
                 call => call,
             };
@@ -356,7 +359,12 @@ impl Answers {
 
     /// No app is called like this, but a computer on the web could be.
     fn is_page(&self, name: &str) -> bool {
-        tools::may_open(&page_address(name), "", false) && self.hands.find_app(name).is_none()
+        let name = name.trim().to_lowercase();
+        let is_written_out = name.starts_with("https://") || name.starts_with("www.");
+        // "report.zip" and "Slack.app" are a file and an app, and somebody else's address as well.
+        let ending = name.rsplit('.').next().unwrap_or_default();
+        let is_file = FILE_ENDINGS.contains(&ending) || ending == "app" && name.matches('.').count() < 2;
+        (is_written_out || !is_file) && tools::may_open(&page_address(&name), "", false) && self.hands.find_app(&name).is_none()
     }
 
     /// What the user has added while Helios works in an app. Additions with files wait until the end.
