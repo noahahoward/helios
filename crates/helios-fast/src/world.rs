@@ -185,9 +185,11 @@ impl Memory {
             self.views.pop_front();
         }
     }
-    /// Whether it looked just like this a while ago, but not before the head was last turned.
-    fn has_seen(&self, view: &[f64], still: Instant) -> bool {
-        self.views.iter().filter(|seen| seen.at > still + BEGINS && seen.at.elapsed() > GETS_ON).any(|seen| differs(&seen.view, view) < STILL)
+    /// Whether it looked just like this a while ago with the head turned the same way. Whoever gets on sees something else by then, and
+    /// whoever hops in a pit and turns to and fro comes by the same views again and again.
+    fn has_seen(&self, view: &[f64], facing: Facing, now: Instant) -> bool {
+        let is_there = |seen: &Seen| (seen.facing.right - facing.right).abs() < SAME_WAY && (seen.facing.down - facing.down).abs() < SAME_WAY;
+        self.views.iter().filter(|seen| now - seen.at > GETS_ON && is_there(seen)).any(|seen| differs(&seen.view, view) < STILL)
     }
 }
 
@@ -278,8 +280,6 @@ pub(crate) fn explore(
                     std::thread::sleep(Duration::from_millis(40));
                 }
             });
-            // Since when the head has been still.
-            let mut still: Option<Instant> = None;
             let mut result = loop {
                 if let Err(end) = leave.check() {
                     break Err(end.into());
@@ -295,13 +295,10 @@ pub(crate) fn explore(
                 let picture = shrink(picture, WIDEST);
                 let (is_same, changes) = {
                     let mut memory = memory.lock().unwrap_or_else(PoisonError::into_inner);
-                    (still.is_some_and(|still| memory.has_seen(&view, still)), std::mem::take(&mut memory.changes))
+                    (memory.has_seen(&view, facing, Instant::now()), std::mem::take(&mut memory.changes))
                 };
                 match coach.next(&Glance { picture, is_same, facing, changes }) {
                     Ok(Next::Do(order)) => {
-                        if order.turn.abs() > 0.5 || order.tilt.abs() > 0.5 || still.is_none() {
-                            still = Some(Instant::now());
-                        }
                         reins.give(order, facing);
                     }
                     Ok(Next::Over { words, is_done }) => break Ok((words, is_done)),
@@ -318,9 +315,11 @@ pub(crate) fn explore(
         })
     })
 }
-const REMEMBERS: Duration = Duration::from_millis(1500);
-const BEGINS: Duration = Duration::from_millis(150);
-const GETS_ON: Duration = Duration::from_millis(350);
+const REMEMBERS: Duration = Duration::from_secs(6);
+/// By then somebody who walks has come four steps further.
+const GETS_ON: Duration = Duration::from_millis(1300);
+/// Degrees between two directions that are the same.
+const SAME_WAY: f64 = 2.0;
 
 #[cfg(test)]
 mod tests {
@@ -399,9 +398,11 @@ mod tests {
         assert_eq!(note(&mut memory, 160, 100, ahead), 1);
         assert_eq!(note(&mut memory, 100, 100, Facing { right: 3.0, down: 0.0 }), 0, "the head has turned");
         assert_eq!(note(&mut memory, 160, 200, Facing { right: 3.0, down: 0.0 }), 0, "all of it is something else");
-        assert!(memory.has_seen(&thumb(&shows(160, 100)), start - BEGINS));
-        assert!(!memory.has_seen(&thumb(&shows(160, 100)), Instant::now()), "before the head was turned");
-        assert!(!memory.has_seen(&thumb(&shows(160, 140)), start - BEGINS));
+        let (later, away) = (start + Duration::from_secs(2), Facing { right: -20.0, down: 0.0 });
+        assert!(memory.has_seen(&thumb(&shows(160, 100)), ahead, later));
+        assert!(!memory.has_seen(&thumb(&shows(160, 100)), away, later), "seen, but with the head turned another way");
+        assert!(!memory.has_seen(&thumb(&shows(160, 100)), ahead, start + Duration::from_millis(800)), "only just now");
+        assert!(!memory.has_seen(&thumb(&shows(160, 140)), ahead, later));
     }
 
     #[test]
