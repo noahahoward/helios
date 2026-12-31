@@ -69,3 +69,18 @@ fn a_button_that_nobody_has_looked_at_is_not_pressed() {
     let outcome = b.act(press("return")).unwrap();
     assert_eq!((outcome.verdict, b.input.log()), (Verdict::Refused, vec![]), "{}", outcome.line);
 }
+
+/// A yes is for the button that stood there. Return would press another one by now.
+#[test]
+fn a_yes_is_not_for_the_button_that_came_after_it() {
+    for (asks_always, was, is) in [(true, "Bold", "Go live"), (true, "Go on air", "Go live"), (false, "Delete draft", "Delete everything")] {
+        let mut b = Bench::new(vec![control(Role::Button, is, 0), focused(control(Role::Checkbox, "Remember", 9))]);
+        b.hand.approvals.ask_always_if(move || asks_always);
+        b.screen.world().tree.window.as_mut().unwrap().is_dialog = true;
+        b.screen.world().tree.default_button = Some(was.into());
+        let titles = b.answers(Answer::Once);
+        b.screen.before_read(2, |world| world.tree.default_button = Some(is.into()));
+        let outcome = b.act(press("return")).unwrap();
+        assert_eq!((titles.lock().unwrap().len(), outcome.verdict, b.input.log()), (1, Verdict::Refused, vec![]), "{was}: {}", outcome.line);
+    }
+}

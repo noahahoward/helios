@@ -531,10 +531,8 @@ impl Hand {
                 };
                 return Ok(refused(now, why));
             }
-            // The key would press another button by now, one that nobody has looked at.
-            if let Some(looked_at) = &looked_at
-                && self.worth_a_look(work, &now, &action)?.is_some_and(|(names, _)| names.iter().any(|name| !looked_at.contains(name)))
-            {
+            // The key would press another button by now, one that nobody has looked at or said yes to.
+            if self.worth_a_look(work, &now, &action)?.is_some_and(|(names, _)| names.iter().any(|name| !looked_at.contains(name))) {
                 return Ok(refused(now, "the screen changed. Look at it again."));
             }
             // Every tab has the same address field.
@@ -655,16 +653,16 @@ impl Hand {
         if let Action::Menu(path) = action { self.reader.menu_item(&scene.tree.app, path) } else { Ok(None) }
     }
 
-    /// The rules first, and then, for what they know nothing bad of, the second look. With the names it was taken at. No names if there
-    /// was no reason for one: the user is asked anyway, or about nothing at all.
-    fn weigh(&self, work: &mut Work, scene: &Scene, action: &Action, has_doubts: &HasDoubts) -> Result<(Assessment, Option<Vec<String>>)> {
+    /// The rules first, and then, for what they know nothing bad of, the second look. With the names of what would be pressed, except
+    /// where everybody knows that it is harmless. Whatever was decided here, also by the user, was decided about these names only.
+    fn weigh(&self, work: &mut Work, scene: &Scene, action: &Action, has_doubts: &HasDoubts) -> Result<(Assessment, Vec<String>)> {
         let first = self.judge(work, scene, action)?;
+        let Some((names, around)) = self.worth_a_look(work, scene, action)? else { return Ok((first, vec![])) };
         if first.level != Level::Low || self.approvals.is_free() {
-            return Ok((first, None));
+            return Ok((first, names));
         }
-        let Some((names, around)) = self.worth_a_look(work, scene, action)? else { return Ok((first, Some(vec![]))) };
         work.has_doubts = has_doubts(&scene.tree.app.name, &names.join(" / "), &around);
-        Ok((self.judge(work, scene, action)?, Some(names)))
+        Ok((self.judge(work, scene, action)?, names))
     }
 
     fn worth_a_look(&self, work: &Work, scene: &Scene, action: &Action) -> Result<Option<(Vec<String>, String)>> {
