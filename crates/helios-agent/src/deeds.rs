@@ -12,6 +12,10 @@ pub(crate) struct Deeds {
     /// Something was changed, and that was seen.
     pub has_changed: bool,
     pub has_timer: bool,
+    /// Something was opened or done in an app, a note was taken, the volume was changed.
+    pub has_opened: bool,
+    pub has_noted: bool,
+    pub has_volume: bool,
     /// Something was tried, and nobody could see whether it worked.
     may_have_changed: bool,
     /// Another app has come to the front. Nothing was done in it by that.
@@ -55,6 +59,9 @@ impl Deeds {
         if is_done {
             self.has_changed = true;
             self.has_timer |= matches!(call, Call::Timer { .. });
+            self.has_opened |= matches!(call, Call::OpenApp(_) | Call::OpenPage(_));
+            self.has_noted |= matches!(call, Call::Remember(_));
+            self.has_volume |= matches!(call, Call::Volume(_));
         }
         // A second try that works makes good for the first.
         if is_done || was_told {
@@ -67,7 +74,7 @@ impl Deeds {
 
     /// It went to another app. `is_all`: the user wanted nothing else, as in "open Mail".
     pub fn went(&mut self, is_all: bool) {
-        self.has_gone = true;
+        (self.has_gone, self.has_opened) = (true, true);
         self.has_changed |= is_all;
         self.broken.retain(|broken| Some(*broken) != deed(&Call::OpenApp(String::new())));
     }
@@ -78,7 +85,7 @@ impl Deeds {
             Some(Verdict::Declined) => self.is_declined = true,
             Some(Verdict::Refused) | None => {}
             Some(_) if only_looks => self.has_looked = true,
-            Some(Verdict::Confirmed) => (self.has_changed, self.is_declined) = (true, false),
+            Some(Verdict::Confirmed) => (self.has_changed, self.has_opened, self.is_declined) = (true, true, false),
             Some(Verdict::Unexpected | Verdict::NoEffect) => self.may_have_changed = true,
         }
     }

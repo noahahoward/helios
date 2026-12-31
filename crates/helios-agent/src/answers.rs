@@ -4,7 +4,7 @@ use crate::coach;
 use crate::{
     Attachment, AttachmentKind, NewTask, Phase, Question, Runner, TaskOrigin,
     act::Verdict,
-    approval,
+    approval, checks,
     deeds::{self, Deeds},
     habits::{Around, End, Habits},
     journal::Journal,
@@ -572,6 +572,8 @@ impl Answers {
             say_more(&mut messages, &here(app));
         }
         let mut seen = None;
+        // What was read, for the figures in the answer, and whether it was given back for those or for a wish left out.
+        let (mut read, mut is_questioned) = (checks::Read::default(), false);
         // A window that is gone cannot show any more whether the last step worked.
         let mut is_lost = false;
         let (text, claims) = loop {
@@ -587,6 +589,7 @@ impl Answers {
                         // From here on everything counts as something from outside, before the model has read a word of it.
                         outside = true;
                         self.has_seen(&window);
+                        read.page(&window);
                         seen = Some((sits.work.app.name.clone(), window.clone()));
                         let (picture, about) = sits.picture();
                         if picture.is_some() {
@@ -697,6 +700,7 @@ impl Answers {
                 record.deeds.acted(&step.action, sits.verdict().filter(|_| line.is_ok()));
                 note(&mut record.happened, &format!("You {what}: {}", line.as_deref().unwrap_or("it was broken off")));
                 let line = line?;
+                read.note(&line);
                 self.signal.check(stop)?;
                 by_user = sits.work.by_user.clone();
                 messages.push(Message::new(Speaker::Model, reply.text));
@@ -781,6 +785,18 @@ impl Answers {
                     report(Phase::Thinking);
                     continue;
                 }
+                if !is_questioned {
+                    self.note_earlier(&mut read, &question, &by_user);
+                    let honest = claims == Some(Claim::NotDone);
+                    if let Some(why) = checks::doubt(&read, bare(&text), &wish(&by_user, said_before), &record.deeds, &tools, honest) {
+                        is_questioned = true;
+                        messages.push(Message::new(Speaker::Model, reply.text));
+                        messages.push(Message::new(Speaker::User, why + if may == May::Answer { TOO_LATE } else { "" }));
+                        self.journal.note("helios", || "the answer was given back, for a figure or a wish left out".into());
+                        report(Phase::Thinking);
+                        continue;
+                    }
+                }
                 break (bare(&text).to_string(), claims);
             }
             // Thinking does nothing, so it needs no yes and counts as no deed.
@@ -817,6 +833,7 @@ impl Answers {
                 }
                 call => call,
             };
+            let is_sum = matches!(call, Call::Calculate(_));
             let (is_search, is_question, is_app) = (matches!(call, Call::Search(_)), matches!(call, Call::Ask(_)), matches!(call, Call::UseApp(_)));
             // Small models like to do the same thing again and again. Once is enough.
             let earlier = did.iter().find(|(earlier, _)| *earlier == call).map(|(_, was_done)| *was_done);
@@ -879,10 +896,16 @@ impl Answers {
                 did.push((call, is_done));
             }
             self.signal.check(stop)?;
+            let call_kind = (is_search, is_sum);
             questions += usize::from(is_question);
             circles = if is_again || is_declined || done.is_err() || is_app && seat.is_none() { circles + 1 } else { 0 };
             let result = match done {
                 Ok(Told { line: result, .. }) => {
+                    match call_kind {
+                        (true, _) => read.page(&result),
+                        (_, true) => read.sum(&result),
+                        _ => read.note(&result),
+                    }
                     if is_search && !is_again {
                         searches += 1;
                         outside = true;
@@ -931,7 +954,7 @@ impl Answers {
             () => Phase::NotDone(format!("{text}\n\n{}", deeds.notice(claims, before.has_changed))),
         };
         // Saved only if it went straight: every step confirmed, the answer borne out, and nothing added or used besides.
-        let is_straight = returns == 0 && !was_replayed && results.is_none() && by_user.len() == said_before + task.request.len() + 1;
+        let is_straight = returns == 0 && !is_questioned && !was_replayed && results.is_none() && by_user.len() == said_before + task.request.len() + 1;
         if let (Some(habits), Some(trail), Phase::Done(_), Some(Claim::Done)) = (habits, trail, &end, claims)
             && is_straight
             && did.iter().all(|(call, _)| matches!(call, Call::UseApp(_)))
@@ -944,6 +967,20 @@ impl Answers {
         }
         self.keep(question, record, (said, claims), seen);
         Ok(end)
+    }
+
+    /// What was read before this task, or came with it: earlier turns, the question with its time and files, and the user.
+    fn note_earlier(&self, read: &mut checks::Read, question: &Message, by_user: &str) {
+        let talk = lock(&self.talk);
+        let earlier = talk.turns.iter().flat_map(|turn| turn.window.iter().chain([&turn.question]));
+        for part in earlier.chain([question]).flat_map(|message| &message.parts) {
+            if let Part::Text(text) = part {
+                read.note(text);
+            }
+        }
+        talk.turns.iter().for_each(|turn| read.note(&turn.answer));
+        read.note(by_user);
+        read.note(&self.settings.get(&USER_NOTES));
     }
 
     /// Asks the model that thinks. What the other one is told then, and whether that is a plan. Only a stop is a problem.
@@ -1606,7 +1643,7 @@ mod tests {
         let rest = claims("Mail is open. I set the timer next.", "will");
         let b = Bench::new("half", &[OPEN, &rest, timer, &claims("Both done.", "done")]);
         assert_eq!((b.last("open mail and remind me of tea in 5 minutes"), b.did().len()), (Phase::Done("Both done.".into()), 2));
-        let b = Bench::new("half-never", &[OPEN, &rest, &rest, &rest]);
+        let b = Bench::new("half-never", &[OPEN, &rest, &rest, &rest, &rest]);
         assert!(matches!(b.last("open mail and remind me"), Phase::NotDone(text) if text.ends_with("Nothing more was done.")));
     }
 
@@ -1798,7 +1835,7 @@ mod tests {
     #[test]
     fn files_and_notes_stay_out_of_a_search() {
         let secret = r#"{"say":"","do":"search","query":"Kowalski salary 5200"}"#;
-        let b = Bench::new("private", &[secret, r#"{"say":"","do":"search","query":"average salary Lisbon"}"#, &says("About 1500.")]);
+        let b = Bench::new("private", &[secret, r#"{"say":"","do":"search","query":"average salary Lisbon"}"#, &says("About 1500."), &says("About 1500.")]);
         let file = Place::new("private-file");
         let task = NewTask {
             attachments: vec![file.file("a.txt", AttachmentKind::File, b"Kowalski earns 5200")],
