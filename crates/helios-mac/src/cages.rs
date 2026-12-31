@@ -1,13 +1,25 @@
 //! Locks programs in before they start. A model file comes from the internet and is read by a large C++ program, so Helios
 //! assumes that a bad file can take that program over, and gives it nothing to take: no network, none of the user's files, no
 //! other programs, one folder of its own. The program that downloads gets the network and no files at all.
-use crate::ffi::{_CS_DARWIN_USER_CACHE_DIR, RUSAGE_INFO_V4, RUsageInfo, confstr, proc_pid_rusage};
+//!
+//! The browser is the one exception. Browsers of the Chromium kind lock every page into a cage of their own, and macOS does not
+//! allow a cage inside a cage: started behind `sandbox-exec` their pages crash at once ("sandbox initialization failed", tried
+//! with Brave 159 and rules that allow everything). Switching off their cages to get ours would be the worse trade. So the
+//! browser runs as the user started it, and what Helios adds is this: an empty profile that is not the user's, no port, no
+//! access to the keychain, and a guard that ends it and removes the profile whatever happens to Helios.
+use crate::ffi::{_CS_DARWIN_USER_CACHE_DIR, F_DUPFD_CLOEXEC, RUSAGE_INFO_V4, RUsageInfo, confstr, dup2, fcntl, proc_pid_rusage};
 use helios_core::{ErrorCode, Json, Problem, Result};
 use helios_platform::{Cage, Cages, Child};
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, BufRead, BufReader, Read, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    io::{self, BufRead, BufReader, PipeReader, PipeWriter, Read, Write},
+    os::{
+        fd::{AsRawFd, OwnedFd, RawFd},
+        unix::{
+            fs::{DirBuilderExt, OpenOptionsExt},
+            process::CommandExt,
+        },
+    },
     path::{Path, PathBuf},
     process::{self, Command, Stdio},
     thread,
@@ -33,6 +45,9 @@ struct MacChild {
     child: process::Child,
     /// The locked-in program behind the guard, or the child itself.
     inner: u32,
+    /// Only for the browser: its pipe and its folder.
+    pipe: (Option<PipeWriter>, Option<PipeReader>),
+    folder: Option<PathBuf>,
 }
 
 fn quoted(path: &Path) -> String {
@@ -171,6 +186,61 @@ fn search_rules(program: &Path, readable: &[PathBuf], own: &Path) -> String {
 "#
 }
 
+/// For a script a model wrote. It gets its input and output, and what every program needs to start.
+fn controller_rules(program: &Path) -> String {
+    let (program, private) = (quoted(&real(program)), private_places());
+    format!(
+        r#"(version 1)
+(allow default)
+(deny network*)
+(deny file-write*)
+(allow file-write-data (literal "/dev/null"))
+(deny file-link)
+(deny file-clone)
+(deny file-read-data {private} (subpath "/private/etc") (subpath "/private/var") (subpath "/Library") (subpath "/Applications"))
+(allow file-read-data (literal {program}))
+(deny process-fork)
+(deny process-exec*)
+(allow process-exec* (literal {program}))
+(deny lsopen)
+(deny appleevent-send)
+(deny signal (target others))
+(deny ipc-posix*)
+(deny sysctl-write)
+(deny iokit-open*)
+(deny mach-lookup)
+"#
+    )
+}
+
+/// All the browser is told. The profile and the pipe are ours; whoever starts it may only choose how the window looks.
+fn browser_words(own: &Path, extra: &[String]) -> Option<Vec<String>> {
+    const MAY_BE_CHOSEN: [&str; 3] = ["--window-size=", "--window-position=", "--headless=new"];
+    let is_fine = |word: &String| MAY_BE_CHOSEN.iter().any(|start| word.starts_with(start)) && !word.contains(char::is_whitespace);
+    let folder = |name: &str, folder: &str| format!("--{name}={}", own.join(folder).display());
+    let ours = "--remote-debugging-pipe --no-startup-window --no-first-run --no-default-browser-check --use-mock-keychain --password-store=basic \
+                --disable-extensions --disable-sync --disable-background-networking --disable-component-update --disable-breakpad \
+                --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling";
+    // Without a folder of its own the cache would go to the user's caches.
+    let folders = [folder("user-data-dir", "profile"), folder("disk-cache-dir", "cache")];
+    extra.iter().all(is_fine).then(|| ours.split_whitespace().map(String::from).chain(folders).chain(extra.iter().cloned()).collect())
+}
+
+/// Where a Chromium browser expects its private pipe: it reads at 3 and writes at 4.
+fn at_three_and_four(command: &mut Command, reads: OwnedFd, writes: OwnedFd) {
+    // SAFETY: between fork and exec only fcntl and dup2 are called, which are allowed there. Both ends belong to this closure and
+    // stay open until then. They are moved out of the way first, in case one of them is 3 or 4 itself.
+    unsafe {
+        command.pre_exec(move || {
+            let away = |end: &OwnedFd| Some(fcntl(end.as_raw_fd(), F_DUPFD_CLOEXEC, 10)).filter(|end| *end >= 0).ok_or_else(io::Error::last_os_error);
+            let put = |end: RawFd, at: RawFd| if dup2(end, at) == at { Ok(()) } else { Err(io::Error::last_os_error()) };
+            let (reads, writes) = (away(&reads)?, away(&writes)?);
+            put(reads, 3)?;
+            put(writes, 4)
+        });
+    }
+}
+
 /// An empty folder for this user only. Whatever was there before is removed, a link without following it.
 fn fresh(folder: &Path) -> io::Result<()> {
     match fs::symlink_metadata(folder) {
@@ -196,6 +266,7 @@ impl Cages for MacCages {
     fn start(&self, cage: Cage, program: &Path, arguments: &[String], readable: &[PathBuf], own: &Path) -> Result<Box<dyn Child>> {
         let missing = |problem: io::Error| Problem::new(ErrorCode::EngineMissing).because(problem.kind());
         let mut command;
+        let (mut pipe, mut folder) = ((None, None), None);
         match cage {
             Cage::Engine => {
                 fresh(own).and_then(|()| fs::create_dir(own.join("tmp"))).map_err(missing)?;
@@ -224,11 +295,28 @@ impl Cages for MacCages {
                 command.current_dir(own).env_clear().env("HOME", own).env("TMPDIR", own.join("tmp"));
                 command.env("PATH", "/usr/bin:/bin").env("LANG", "en_US.UTF-8");
             }
-            Cage::Connect | Cage::Controller => return Err(Problem::new(ErrorCode::Unsupported)),
+            Cage::Controller => {
+                command = Command::new(LOCK);
+                command.arg("-p").arg(controller_rules(program)).arg(program).args(arguments).stderr(Stdio::null());
+                command.current_dir("/").env_clear();
+            }
+            Cage::Browser => {
+                let failed = |problem: io::Error| Problem::new(ErrorCode::AppDidNotOpen).because(problem.kind());
+                let words = browser_words(own, arguments).ok_or_else(|| Problem::new(ErrorCode::BlockedByRule).because("a word for the browser"))?;
+                fresh(own).map_err(failed)?;
+                let ((its_input, input), (output, its_output)) = (io::pipe().map_err(failed)?, io::pipe().map_err(failed)?);
+                command = Command::new(&self.guard);
+                command.arg("--remove").arg(own).arg(program).args(words).stderr(Stdio::null()).current_dir("/");
+                at_three_and_four(&mut command, its_input.into(), its_output.into());
+                pipe = (Some(input), Some(output));
+                folder = Some(own.to_path_buf());
+            }
+            Cage::Connect => return Err(Problem::new(ErrorCode::Unsupported)),
         }
         let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().map_err(missing)?;
+        drop(command); // and with it the browser's ends of the pipe
         let mut inner = child.id();
-        if cage == Cage::Engine {
+        if matches!(cage, Cage::Engine | Cage::Browser) {
             let mut line = String::new();
             let read = child.stdout.as_mut().map(|output| BufReader::with_capacity(1, output).read_line(&mut line));
             let Some(pid) = read.and_then(|_| line.trim().parse().ok()) else {
@@ -238,7 +326,7 @@ impl Cages for MacCages {
             };
             inner = pid;
         }
-        Ok(Box::new(MacChild { child, inner }))
+        Ok(Box::new(MacChild { child, inner, pipe, folder }))
     }
 }
 
@@ -247,14 +335,21 @@ impl Child for MacChild {
         self.inner
     }
     fn input(&mut self) -> Option<Box<dyn Write + Send>> {
+        if self.folder.is_some() {
+            return self.pipe.0.take().map(|input| Box::new(input) as _);
+        }
         self.child.stdin.take().map(|input| Box::new(input) as _)
     }
     fn output(&mut self) -> Option<Box<dyn Read + Send>> {
+        if self.folder.is_some() {
+            return self.pipe.1.take().map(|output| Box::new(output) as _);
+        }
         self.child.stdout.take().map(|output| Box::new(output) as _)
     }
     fn end(&mut self, grace: Duration) {
         drop(self.child.stdin.take()); // the guard ends the engine when this end is closed
-        let end = Instant::now() + grace;
+        // The guard needs a moment more to remove the profile.
+        let end = Instant::now() + if self.folder.is_some() { grace.max(Duration::from_secs(3)) } else { grace };
         while self.is_running() && Instant::now() < end {
             thread::sleep(Duration::from_millis(5));
         }
@@ -262,6 +357,9 @@ impl Child for MacChild {
             let _ = self.child.kill();
         }
         let _ = self.child.wait();
+        if let Some(folder) = &self.folder {
+            let _ = fs::remove_dir_all(folder);
+        }
     }
     fn is_running(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))

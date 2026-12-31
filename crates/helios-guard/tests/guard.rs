@@ -66,3 +66,26 @@ fn ends_the_engine_when_helios_is_killed() {
     helios.wait().unwrap();
     assert!(gone_within(&engine, Duration::from_secs(2)));
 }
+
+/// Whether the program ends by itself or Helios lets go, and also while something still writes into the folder.
+#[test]
+fn removes_the_folder_afterwards() {
+    for (script, lets_go) in [("exit 3", false), ("(for i in 1 2 3 4 5; do sleep 0.05; echo x > \"$0/late$i\"; done) & sleep 60", true)] {
+        let folder = std::env::temp_dir().join(format!("helios-guard-test-{}-{lets_go}", std::process::id()));
+        std::fs::create_dir_all(folder.join("in/side")).unwrap();
+        let path = folder.to_str().unwrap();
+        let mut guard = guard(&["--remove", path, "/bin/sh", "-c", script, path]);
+        engine_of(&mut guard);
+        assert!(folder.exists());
+        let held = guard.stdin.take();
+        if lets_go {
+            sleep(Duration::from_millis(20));
+            drop(held);
+            guard.wait().unwrap();
+        } else {
+            assert_eq!(guard.wait().unwrap().code(), Some(3));
+        }
+        sleep(Duration::from_millis(400));
+        assert!(!folder.exists(), "{script}");
+    }
+}

@@ -253,7 +253,15 @@ pub enum Cage {
     Build,
     Search,
     Connect,
+    /// Runs a script a model wrote. Nothing but its input and output.
     Controller,
+    /// A browser of the user with an empty profile in `own`, which goes with it. Input and output are its private pipe.
+    Browser,
+}
+/// Which browser the user normally opens pages with, and the program inside an app.
+pub trait Browsers: Send + Sync {
+    fn usual(&self) -> Option<AppId>;
+    fn program(&self, app: &Path) -> Option<PathBuf>;
 }
 /// Starts a program locked into its cage. Dropping the child ends it and everything it started.
 pub trait Cages: Send + Sync {

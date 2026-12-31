@@ -1,6 +1,6 @@
 use crate::text;
 use helios_core::{ErrorCode, Problem, Result};
-use helios_platform::{App, AppId, Apps};
+use helios_platform::{App, AppId, Apps, Browsers};
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication, NSWorkspace, NSWorkspaceOpenConfiguration};
 use objc2_foundation::{NSBundle, NSURL};
@@ -37,6 +37,19 @@ impl MacApps {
             thread::sleep(Duration::from_millis(5));
         }
         true
+    }
+}
+
+impl Browsers for MacApps {
+    fn usual(&self) -> Option<AppId> {
+        autoreleasepool(|_| {
+            let page = NSURL::URLWithString(&text("https://example.com"))?;
+            let app = NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(&page)?;
+            NSBundle::bundleWithURL(&app)?.bundleIdentifier().map(|id| AppId(id.to_string()))
+        })
+    }
+    fn program(&self, app: &Path) -> Option<PathBuf> {
+        autoreleasepool(|_| NSBundle::bundleWithPath(&text(&app.to_string_lossy()))?.executablePath().map(|path| path.to_string().into()))
     }
 }
 

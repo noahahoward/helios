@@ -177,3 +177,78 @@ fn the_search_sees_only_the_web() {
     let expected = ["model yes", "secret no", "own yes", "outside no", "rules no", "port no", "program no", "web yes", "plain no"];
     assert_eq!(tries(Cage::Search, "search"), expected);
 }
+
+/// A script a model wrote gets nothing at all, not even what a test hands to the others.
+#[test]
+fn a_controller_has_nothing() {
+    let mut expected: Vec<_> = ["model", "secret", "own", "outside", "rules", "port", "program", "web", "plain"].map(|what| format!("{what} no")).to_vec();
+    assert_eq!(tries(Cage::Controller, "controller"), expected);
+    // The same words outside a cage, or the lines above would prove nothing.
+    expected.clear();
+    let output = Command::new("/bin/bash").args(["-c", "shopt -s execfail; try() { if eval \"$2\" 2>/dev/null; then echo \"$1 yes\"; fi; }; try read 'read -r x < /etc/hosts'"]).output();
+    assert_eq!(output.unwrap().stdout, b"read yes\n");
+}
+
+/// Stands in for the browser: says what it was given, answers through its pipe, writes into its profile.
+const BROWSER: &str = r#"#!/bin/bash
+for word in "$@"; do case "$word" in --user-data-dir=*) mkdir -p "${word#*=}"; echo x > "${word#*=}/file";; esac; done
+printf '%s\n' "$@" >&4
+echo END >&4
+while read -r line <&3; do echo "heard $line" >&4; done
+"#;
+
+fn browser(place: &Place, extra: &[&str]) -> helios_platform::Result<Box<dyn helios_platform::Child>> {
+    use std::os::unix::fs::PermissionsExt;
+    let program = place.0.join("browser.sh");
+    fs::write(&program, BROWSER).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    let extra: Vec<_> = extra.iter().map(|word| word.to_string()).collect();
+    cages().start(Cage::Browser, &program, &extra, &[], &place.0.join("run/browser"))
+}
+
+#[test]
+fn the_browser_gets_an_empty_profile_and_no_port() {
+    use std::io::{BufRead, BufReader, Write};
+    let place = Place::new("browser");
+    let own = place.0.join("run/browser");
+    fs::create_dir_all(own.join("profile")).unwrap();
+    fs::write(own.join("profile/old"), "left by a crash").unwrap();
+    let mut child = browser(&place, &["--window-size=700,900"]).unwrap();
+    let (mut input, output) = (child.input().unwrap(), child.output().unwrap());
+    let mut lines = BufReader::new(output).lines().map(Result::unwrap);
+    let words: Vec<_> = lines.by_ref().take_while(|line| line != "END").collect();
+    assert!(words.contains(&"--remote-debugging-pipe".into()) && words.contains(&format!("--user-data-dir={}", own.join("profile").display())), "{words:?}");
+    assert!(words.contains(&"--window-size=700,900".into()) && !words.iter().any(|word| word.contains("port")), "{words:?}");
+    assert!(own.join("profile/file").exists() && !own.join("profile/old").exists());
+    input.write_all(b"hello\n").unwrap();
+    assert_eq!(lines.next().unwrap(), "heard hello");
+    let pid = child.id();
+    assert!(is_there(pid));
+    drop(child);
+    assert!(!is_there(pid) && !own.exists(), "the profile goes with the browser");
+}
+
+#[test]
+fn nobody_can_ask_for_a_port_or_another_profile() {
+    let place = Place::new("browser-words");
+    for word in ["--remote-debugging-port=9222", "--user-data-dir=/tmp/x", "--load-extension=/tmp/x", "--headless=new --remote-debugging-port=1", "https://example.com"] {
+        assert!(browser(&place, &[word]).is_err_and(|problem| problem.code == helios_core::ErrorCode::BlockedByRule), "{word}");
+    }
+}
+
+/// The browser crashes, and Helios has not noticed yet.
+#[test]
+fn a_dead_browser_leaves_no_profile() {
+    let place = Place::new("browser-dead");
+    let mut child = browser(&place, &[]).unwrap();
+    let own = place.0.join("run/browser");
+    let mut said = [0; 4];
+    child.output().unwrap().read_exact(&mut said).unwrap();
+    assert!(own.exists());
+    Command::new("/bin/kill").args(["-KILL", &child.id().to_string()]).status().unwrap();
+    let end = Instant::now() + Duration::from_secs(3);
+    while own.exists() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!own.exists());
+}

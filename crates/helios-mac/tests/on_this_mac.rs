@@ -17,6 +17,14 @@ fn knows_the_apps() {
     assert_eq!(MacApps.open_file(std::path::Path::new("/no/such/file.txt")).unwrap_err().code, helios_core::ErrorCode::FileNotFound);
 }
 
+#[test]
+fn knows_the_usual_browser() {
+    let usual = MacApps.usual().expect("a Mac always has a browser");
+    assert!(usual.0.contains('.'), "{}", usual.0);
+    assert_eq!(MacApps.program("/System/Applications/TextEdit.app".as_ref()).unwrap(), std::path::Path::new("/System/Applications/TextEdit.app/Contents/MacOS/TextEdit"));
+    assert_eq!(MacApps.program("/no/such.app".as_ref()), None);
+}
+
 /// A test program has no permission, or all of them if the terminal has. Either way the answers have to fit together.
 #[test]
 fn permissions_answer_without_a_dialog() {
