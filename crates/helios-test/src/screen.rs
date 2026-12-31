@@ -34,6 +34,9 @@ pub struct World {
     pub is_busy: bool,
     /// Takes the keyboard whenever something else should get it.
     pub thief: Option<String>,
+    /// A browser that shows its page only after it was asked, and then so many readings later.
+    pub asleep: Option<(usize, Vec<Element>)>,
+    pub is_waking: bool,
     pub log: Vec<String>,
     /// What happens when a control with this name is pressed.
     pub on_press: Vec<(String, Change)>,
@@ -99,6 +102,8 @@ impl FakeScreen {
             on_its_way: None,
             is_busy: false,
             thief: None,
+            asleep: None,
+            is_waking: false,
             log: vec![],
             on_press: vec![],
             before_read: vec![],
@@ -164,6 +169,13 @@ impl ScreenReader for FakeScreen {
         for (_, mut change) in now {
             change(&mut world);
         }
+        if world.is_waking {
+            match world.asleep.take() {
+                Some((0, page)) => world.tree.elements.extend(page),
+                Some((left, page)) => world.asleep = Some((left - 1, page)),
+                None => {}
+            }
+        }
         if app.pid != world.tree.app.pid { Err(Problem::about(ErrorCode::AppNotFound, &app.name)) } else { Ok(world.tree.clone()) }
     }
     fn recheck(&self, element: &Element) -> Recheck {
@@ -218,7 +230,12 @@ impl ScreenReader for FakeScreen {
         }
         Ok(world.tree.elements.iter().find(|element| element.frame.contains(point)).cloned())
     }
-    fn wake(&self, _: &App) {}
+    fn wake(&self, _: &App) -> bool {
+        let mut world = self.world();
+        let is_asleep = world.asleep.is_some() && !world.is_waking;
+        world.is_waking |= is_asleep;
+        is_asleep
+    }
 }
 
 impl Apps for FakeScreen {

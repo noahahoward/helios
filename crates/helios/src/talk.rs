@@ -103,7 +103,9 @@ impl ScreenReader for Invented {
     fn at(&self, _: &App, _: Point) -> Result<Option<Element>> {
         Ok(None)
     }
-    fn wake(&self, _: &App) {}
+    fn wake(&self, _: &App) -> bool {
+        false
+    }
 }
 impl Apps for Invented {
     fn front(&self) -> Option<App> {

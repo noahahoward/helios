@@ -48,6 +48,11 @@ fn line(name: &str, fields: &[(&'static str, Value)], at: SystemTime) -> String 
     line + "\n"
 }
 
+/// The time as it stands in a log.
+pub fn now() -> String {
+    utc(SystemTime::now())
+}
+
 /// 1970-01-01T00:00:00.000Z
 fn utc(at: SystemTime) -> String {
     let since = at.duration_since(UNIX_EPOCH).unwrap_or_default();

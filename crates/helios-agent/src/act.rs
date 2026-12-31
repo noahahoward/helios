@@ -26,6 +26,8 @@ const LIMITS: Limits = Limits { visited: 1500, listed: 220, depth: 30, children:
 const LOOKS: [u64; 7] = [40, 100, 200, 350, 600, 1000, 1500];
 /// How long a window may take to come up once its app is in front.
 const COMES_UP: Duration = Duration::from_millis(600);
+/// How long a browser may take to show its page after it was asked for it the first time. It was 2 seconds when measured.
+const WAKES_UP: Duration = Duration::from_millis(3500);
 /// How long an app may take to show a text it has accepted.
 const SHOWS_TEXT: Duration = Duration::from_millis(500);
 const GETS_KEYBOARD: Duration = Duration::from_millis(300);
@@ -139,6 +141,19 @@ impl Hand {
             // What macOS says about an app that has quit is of no use to anybody.
             if self.apps.running().iter().any(|running| running.pid == app.pid) { problem } else { Problem::about(ErrorCode::AppQuit, &app.name) }
         })
+    }
+
+    /// Before the first look at an app. A browser shows what is in its page only after it was asked for it.
+    pub fn wake(&self, app: &App, stop: StopToken) -> Result<()> {
+        if self.is_closed(app) || !self.reader.wake(app) {
+            return Ok(());
+        }
+        let end = Instant::now() + WAKES_UP;
+        while Instant::now() < end && !self.reader.read(app, LIMITS).is_ok_and(|tree| tree.elements.iter().any(|element| element.in_page)) {
+            self.signal.check(stop)?;
+            thread::sleep(Duration::from_millis(100));
+        }
+        Ok(())
     }
 
     fn moment(&self, work: &Work, scene: &Scene, action: &Action) -> Moment {

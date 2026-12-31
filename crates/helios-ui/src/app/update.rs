@@ -198,12 +198,13 @@ impl App {
         }
         self.place_update();
         let typing_in = self.window_with_keyboard();
+        let front = self.apps.front().map(|app| app.pid);
         let _ = window.show();
         self.when_ready(window, move |app, window| {
             app.desk.float(&window.window().window_handle());
             app.place_update();
             if let Some(name) = typing_in {
-                app.bring_back(name);
+                app.bring_back(name, front);
             }
         });
     }
