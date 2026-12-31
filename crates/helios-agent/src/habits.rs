@@ -950,7 +950,8 @@ impl Habits {
             let pressed = seat.tree().and_then(|tree| tree.elements.get(place.checked_sub(1)?).cloned());
             let before = seat.tree().map(heading).unwrap_or_default();
             let what = seat.describe(&action.action);
-            let line = seat.act(&action, stop)?;
+            // It was learned from the user's own yes, or from what needed none.
+            let line = seat.act(&action, stop, &|_, _, _| false)?;
             let verdict = seat.verdict().cloned();
             done.push((action.action, verdict.clone(), format!("You {what}: {line}")));
             match verdict {

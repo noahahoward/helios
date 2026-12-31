@@ -982,16 +982,16 @@ impl Answers {
                     report(Phase::Saying(say));
                 }
                 let what = sits.describe(&step.action);
-                if let Engine::Here(keeper) = &engine
-                    && keeper.has_beside()
-                    && let Some((app, label, around)) = sits.is_worth_a_look(&step.action)
-                {
-                    let control = doubt::Control { app: &app, label: &label, around: &around };
-                    sits.work.has_doubts = doubt::has_doubts(keeper, &control, (&self.signal, stop));
-                    self.journal.note("helios", || format!("a second look at \"{label}\": {}", if sits.work.has_doubts { "asks" } else { "fine" }));
-                }
-                let line = sits.act(&step, stop);
-                sits.work.has_doubts = false;
+                let has_doubts = |app: &str, label: &str, around: &str| {
+                    let Engine::Here(keeper) = &engine else { return false };
+                    if !keeper.has_beside() {
+                        return false;
+                    }
+                    let doubts = doubt::has_doubts(keeper, &doubt::Control { app, label, around }, (&self.signal, stop));
+                    self.journal.note("helios", || format!("a second look at \"{label}\": {}", if doubts { "asks" } else { "fine" }));
+                    doubts
+                };
+                let line = sits.act(&step, stop, &has_doubts);
                 self.journal.note("helios", || format!("{what}: {}", line.as_ref().map_or_else(Problem::message, String::clone)));
                 record.deeds.acted(&step.action, sits.verdict().filter(|_| line.is_ok()));
                 record.note(&format!("You {what}: {}", line.as_deref().unwrap_or("it was broken off")));

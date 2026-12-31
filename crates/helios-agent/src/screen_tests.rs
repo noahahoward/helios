@@ -1837,6 +1837,30 @@ fn the_model_can_add_a_question_and_never_lift_one() {
     };
     assert_eq!(run("doubt-high", "Empty Recently Deleted", "tidy up", "high"), (1, 0, 0), "asked, and not pressed");
     assert_eq!(run("doubt-low", "Shuffle Album", "tidy up", "low"), (0, 1, 0), "no doubts");
-    assert_eq!(run("doubt-said", "Shuffle Album", "shuffle the album", "high"), (0, 1, 1), "the user has named it: nobody looks a second time");
+    assert_eq!(run("doubt-said", "Leave the group", "do not leave the group", "high"), (1, 0, 0), "a word of the user is no yes");
     assert_eq!(run("doubt-rules", "Send", "tidy up", "low"), (1, 0, 1), "what the rules ask about is asked, and the model is not even heard");
+}
+
+/// The model says e1 and means the name on e2. What is looked at a second time is what will be pressed.
+#[test]
+fn the_second_look_is_at_what_is_really_pressed() {
+    let press = r#"{"say":"","do":"click","on":"e1","label":"Partition Disk","expect":""}"#;
+    let all = vec![control(Role::Button, "Shuffle Album", 0), Element { names: vec!["Erase the volume".into()], ..control(Role::Button, "Partition Disk", 1) }];
+    let b = Bench::new("doubt-aim", all, &[USE, press, &claims("I did not.", "not done")]);
+    let seat_app = b.screen.world().tree.app.clone();
+    let task = NewTask { starting_app: Some(seat_app), ..NewTask::new("x") };
+    let screen = b.answers.screen.as_ref().unwrap();
+    let mut seat = screen.sit("TextEdit", &|_| None, &task, "x", false, b.signal.token()).unwrap().seat.unwrap();
+    seat.look(&|_| (), b.signal.token()).unwrap();
+    seat.meant = Some("Partition Disk".into());
+    let looked = Mutex::new(vec![]);
+    all_cards(&b, vec![crate::Answer::No]);
+    let step = helios_actions::Step { action: helios_actions::Action::Click("e1".into()), expect: String::new() };
+    seat.act(&step, b.signal.token(), &|_, names, _| {
+        lock(&looked).push(names.to_string());
+        true
+    })
+    .unwrap();
+    // "Erase" is a word the rules know, so nobody has to look twice; without it the model is told every name.
+    assert!(b.screen.log().is_empty() && lock(&looked).iter().all(|names| names.contains("Partition Disk")), "{:?}", lock(&looked));
 }
