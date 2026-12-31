@@ -4,7 +4,7 @@
 use helios_agent::{Answer, Answers, Approvals, NewTask, Phase, Runner, approval::Asks};
 use helios_core::{Arbiter, ErrorCode, Point, Problem, Settings, StopSignal, settings::KEEP_TALKS, tunables};
 use helios_mac::{MacApps, MacReader};
-use helios_platform::{App as OtherApp, AppId, Apps, Element, Limits, Recheck, Role, ScreenReader, Tree, Value, WindowMark, WindowThere};
+use helios_platform::{App as OtherApp, AppId, Apps, Element, Limits, Recheck, Rect, Role, ScreenReader, Tree, Value, Vault, WindowMark, WindowThere};
 use std::{
     error::Error,
     fs,
@@ -206,6 +206,16 @@ impl ScreenReader for Fence {
     }
     fn wake(&self, app: &OtherApp) -> bool {
         self.allow(app).is_ok() && self.reader.wake(app)
+    }
+    // These look at addresses only, and without them the trial would measure something faster than the real thing.
+    fn vault(&self, app: &OtherApp) -> Vault {
+        self.reader.vault(app)
+    }
+    fn vault_now(&self, app: &OtherApp) -> Vault {
+        self.reader.vault_now(app)
+    }
+    fn shown_on(&self, display: Rect) -> Option<Vec<u32>> {
+        self.reader.shown_on(display)
     }
 }
 impl Apps for Fence {

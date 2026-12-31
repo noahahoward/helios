@@ -1,15 +1,17 @@
 //! Reads the controls of other apps through the accessibility interface of macOS, and presses them there.
 #![allow(non_upper_case_globals)] // the names of Apple in patterns
-use crate::ffi::*;
+use crate::{capture::asks_to_be_left_alone, ffi::*};
 use helios_core::{ErrorCode, Point, Problem, Rect, Result};
 use helios_platform::{
-    Action, App, Element, Limits, NativeElement, Recheck, Role, ScreenReader, State, Tree, Value, WindowMark, WindowRef, WindowThere,
+    Action, App, Element, Limits, NativeElement, Recheck, Role, ScreenReader, State, Tree, Value, Vault, WindowMark, WindowRef, WindowThere,
     tree::{self, Context, EVERYWHERE, Source, Thing},
+    vaults,
 };
 use objc2_app_kit::NSWorkspace;
 use objc2_core_foundation::{CFArray, CFBoolean, CFNumber, CFRetained, CFString, CFType, CFURL, CGPoint, CGSize};
 use std::{
     any::Any,
+    collections::{BTreeMap, VecDeque},
     ptr::NonNull,
     sync::{Arc, Mutex, MutexGuard, Once},
     time::{Duration, Instant},
@@ -49,7 +51,7 @@ const WINDOW_BUTTONS: [(&str, &str); 4] =
     [("AXCloseButton", "Close window"), ("AXMinimizeButton", "Minimize window"), ("AXFullScreenButton", "Full screen"), ("AXZoomButton", "Zoom window")];
 
 /// A control of another app.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Ax(CFRetained<CFType>);
 // SAFETY: an AXUIElement is a name for something in another program. It never changes, and Apple allows its use on any thread.
 unsafe impl Send for Ax {}
@@ -260,6 +262,207 @@ fn owner(node: &Ax) -> Option<String> {
     app.bundleIdentifier().map(|id| id.to_string())
 }
 
+/// What the question for a vault needs to know of one thing in a window.
+struct Part<T> {
+    role: String,
+    /// Of a page.
+    address: String,
+    /// What stands in it, if it is a text field.
+    value: String,
+    parts: Vec<T>,
+    /// False if something of this could not be asked.
+    is_whole: bool,
+}
+/// More things than a browser has around its pages, also with very many tabs.
+const MOST_LOOKED: usize = 3000;
+/// More windows than are looked at. An app with as many may have others.
+const MOST_WINDOWS_ASKED: u32 = 64;
+/// How far into a page a frame is looked for. What an extension lays over a page stands near its top, and is met early.
+const MOST_IN_PAGES: usize = 600;
+/// For a picture that has been made, which is only used if everything in the pages could be looked at.
+const MOST_IN_PAGES_ANEW: usize = 3000;
+const LONGEST_IN_PAGES_ANEW: Duration = Duration::from_millis(500);
+/// An app that takes longer than this for so many questions is slow, and then nobody knows.
+const LONGEST_IN_PAGES: Duration = Duration::from_millis(300);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Holds {
+    Yes,
+    No,
+    Unknown,
+    /// No vault among what was looked at, and there is more.
+    TooLong,
+}
+
+/// Whether the page of a window is a password vault, and what is in its pages, to be looked through for frames. Nothing in a
+/// page is looked at, only its address. Only if no page tells one, as before a browser was asked for its pages, a vault in the
+/// line of the browser counts. A thing that cannot be asked, or more of them than are looked at, may hide anything.
+fn around_pages<T>(window: T, look: impl Fn(&T) -> Option<Part<T>>) -> (Holds, Vec<T>) {
+    let (mut waiting, mut looked, mut inside) = (VecDeque::from([window]), 0, vec![]);
+    let (mut has_address, mut is_written, mut is_unknown) = (false, false, false);
+    while let Some(node) = waiting.pop_front() {
+        looked += 1;
+        if looked > MOST_LOOKED {
+            is_unknown = true;
+            break;
+        }
+        let Some(part) = look(&node) else {
+            is_unknown = true;
+            continue;
+        };
+        is_unknown |= !part.is_whole;
+        match part.role.as_str() {
+            "AXWebArea" if vaults::is_vault(&part.address) => return (Holds::Yes, vec![]),
+            "AXWebArea" => {
+                has_address |= !part.address.is_empty();
+                inside.extend(part.parts);
+            }
+            role => {
+                is_written |= matches!(role, "AXTextField" | "AXComboBox") && vaults::is_vault(&part.value);
+                waiting.extend(part.parts);
+            }
+        }
+    }
+    let holds = match () {
+        () if is_written && !has_address => Holds::Yes,
+        () if is_unknown => Holds::Unknown,
+        () => Holds::No,
+    };
+    (holds, inside)
+}
+
+/// Whether a frame with a vault lies in these pages, such as the menu or the window of an extension. A long page is not looked
+/// through to its end: it would never be done, and every long page would count as unknown. So what is nearest to the top, and
+/// nearest to the first and the last of what stands beside it, is looked at first: what is laid over a page mostly stands after
+/// all that is in it.
+///
+/// Unknown if something could not be asked or the time has passed, TooLong if there is more than `most`: neither is a no. macOS
+/// has no public way to ask a page for its frames alone, so they are walked to.
+fn holds_framed<T>(inside: Vec<T>, most: usize, longest: Duration, look: impl Fn(&T) -> Option<Part<T>>) -> Holds {
+    // By how far it is from the top and the ends, then by when it was met.
+    let mut waiting = BTreeMap::new();
+    let mut met = 0_usize;
+    let mut wait = |waiting: &mut BTreeMap<(usize, usize), T>, far: usize, nodes: Vec<T>| {
+        let count = nodes.len();
+        for (place, node) in nodes.into_iter().enumerate() {
+            met += 1;
+            waiting.insert((far + place.min(count - 1 - place), met), node);
+        }
+    };
+    wait(&mut waiting, 0, inside);
+    let (end, mut is_unknown) = (Instant::now() + longest, false);
+    for _ in 0..most {
+        let Some(((far, _), node)) = waiting.pop_first() else { break };
+        if Instant::now() >= end {
+            return Holds::Unknown;
+        }
+        let Some(part) = look(&node) else {
+            is_unknown = true;
+            continue;
+        };
+        is_unknown |= !part.is_whole;
+        if part.role == "AXWebArea" && vaults::is_vault(&part.address) {
+            return Holds::Yes;
+        }
+        wait(&mut waiting, far + 1, part.parts);
+    }
+    match () {
+        () if is_unknown => Holds::Unknown,
+        () if !waiting.is_empty() => Holds::TooLong,
+        () => Holds::No,
+    }
+}
+
+/// The pages of the window in front first, and with a count of their own, so that those of other windows take nothing from them.
+fn holds_framed_in<T>(front: Vec<T>, others: Vec<T>, most: usize, longest: Duration, look: impl Fn(&T) -> Option<Part<T>>) -> Holds {
+    match holds_framed(front, most, longest, &look) {
+        Holds::Yes => Holds::Yes,
+        first => match holds_framed(others, most, longest, &look) {
+            Holds::No => first,
+            Holds::TooLong if first == Holds::Unknown => first,
+            second => second,
+        },
+    }
+}
+
+/// Asked once more if not everything could be asked: what is in a page comes and goes while it is looked at. Not if it took long,
+/// and never after a picture was made: what could not be asked then may have been in it.
+fn asked(is_anew: bool, mut ask: impl FnMut() -> Vault) -> Vault {
+    let start = Instant::now();
+    match ask() {
+        Vault::Unknown if !is_anew && start.elapsed() < LONGEST_IN_PAGES => ask(),
+        answer => answer,
+    }
+}
+
+/// For one app, from its window in front and all of them. None: that question was not answered.
+fn vault_of<T: Clone + PartialEq>(
+    front: Option<Option<T>>,
+    windows: Option<Vec<T>>,
+    framed: impl FnOnce(Vec<T>, Vec<T>) -> Holds,
+    look: impl Fn(&T) -> Option<Part<T>>,
+) -> Vault {
+    let Some(front) = front else { return Vault::Unknown };
+    let (holds, inside) = front.clone().map_or((Holds::No, vec![]), |window| around_pages(window, &look));
+    let mut beside = vec![];
+    match holds {
+        Holds::Yes => return Vault::InFront,
+        Holds::Unknown | Holds::TooLong => return Vault::Unknown,
+        Holds::No => {}
+    }
+    let Some(windows) = windows else { return Vault::Unknown };
+    let mut is_unknown = windows.len() >= MOST_WINDOWS_ASKED as usize;
+    for window in windows.into_iter().filter(|window| Some(window) != front.as_ref()) {
+        let (holds, more) = around_pages(window, &look);
+        match holds {
+            Holds::Yes => return Vault::NoPicture,
+            holds => is_unknown |= holds == Holds::Unknown,
+        }
+        beside.extend(more);
+    }
+    if is_unknown {
+        return Vault::Unknown;
+    }
+    match framed(inside, beside) {
+        Holds::Yes => Vault::NoPicture,
+        Holds::Unknown | Holds::TooLong => Vault::Unknown,
+        Holds::No => Vault::No,
+    }
+}
+
+/// What was found for this app, if it is still good. Never for whoever asks anew.
+fn still<V: Copy>(kept: Option<(u32, Instant, V)>, pid: u32, holds: Duration, is_anew: bool) -> Option<V> {
+    kept.filter(|(of, when, _)| !is_anew && *of == pid && when.elapsed() < holds).map(|(.., value)| value)
+}
+
+fn part(node: &Ax) -> Option<Part<Ax>> {
+    let [role, subrole, children] = node.ask(["AXRole", "AXSubrole", "AXChildren"]).ok()?;
+    let mut is_whole = !is_broken(&children) && !is_broken(&subrole);
+    let role = text(&role)?;
+    let mut answer = |name: &str| {
+        let value = node.ask([name]).ok().map(|[value]| value);
+        is_whole &= value.as_ref().is_some_and(|value| !is_broken(value));
+        value.flatten()
+    };
+    let mut address = String::new();
+    let mut value = String::new();
+    if role == "AXWebArea" {
+        address = answer("AXURL").and_then(|url| Some(url.downcast_ref::<CFURL>()?.string().to_string())).unwrap_or_default();
+    }
+    // The value of a password field is not even asked for, nor of one that may be a password field.
+    let is_secret = is_broken(&subrole) || text(&subrole).as_deref() == Some("AXSecureTextField");
+    if matches!(role.as_str(), "AXTextField" | "AXComboBox") && !is_secret {
+        value = text(&answer("AXValue")).unwrap_or_default();
+    }
+    let parts = children.map(list).unwrap_or_default().into_iter().filter_map(|child| ax(&Some(child))).collect();
+    Some(Part { role, address, value, parts, is_whole })
+}
+
+/// What was found in the pages of an app, so that not every frame of a picture looks through them again.
+const FRAMED_HOLDS: Duration = Duration::from_millis(300);
+/// So long an answer about an app holds: macOS asks for it once for every window it has.
+const VAULT_HOLDS: Duration = Duration::from_millis(40);
+
 struct Reading;
 
 impl Source for Reading {
@@ -290,6 +493,8 @@ impl Source for Reading {
         // Everything that says what it is and what it is called. An answer that failed is not the same as no answer.
         let mut is_unread = ["AXSubrole", "AXTitleUIElement", "AXPosition", "AXSize"].iter().chain(&NAMES).any(|name| is_broken(get(name)));
         is_unread |= role == Role::Text && is_broken(value);
+        // A page without its address may be anybody's.
+        is_unread |= kind == "AXWebArea" && is_broken(get("AXURL"));
         // A text area without an identifier says that something failed. That is how AppKit says no, and only there.
         let is_usual = kind == "AXTextArea" && status(get("AXIdentifier")) == Some(kAXErrorFailure);
         is_unread |= is_broken(get("AXIdentifier")) && !is_usual;
@@ -475,7 +680,16 @@ fn woken() -> MutexGuard<'static, Woken> {
 
 /// The context menu that was seen last, because an app says nowhere that it has one open. And the windows.
 #[derive(Clone, Default)]
-pub struct MacReader(Arc<Mutex<Option<Ax>>>, Arc<Mutex<Windows>>);
+pub struct MacReader(Arc<Mutex<Option<Ax>>>, Arc<Mutex<Windows>>, Arc<Mutex<Known>>);
+
+/// What is known about vaults. The last answers, for an app as a whole and for what is in its pages, with process and time.
+#[derive(Default)]
+struct Known {
+    whole: Option<(u32, Instant, Vault)>,
+    framed: Option<(u32, Instant, Holds)>,
+    /// The apps in whose window the last reading has left a frame out.
+    skipped: Vec<u32>,
+}
 
 /// A window with the sheet that is open in it.
 struct Opened {
@@ -504,6 +718,40 @@ fn opened(window: &Ax, most: u32) -> std::result::Result<Opened, i32> {
     Ok(Opened { sheet, is_dialog, is_unsure: is_half_read || is_broken(&subrole) || is_broken(&modal) })
 }
 
+fn left_alone() -> Problem {
+    Problem::about(ErrorCode::BlockedByRule, "this window asks not to be captured")
+}
+fn frame(node: &Ax) -> Option<Rect> {
+    let [at, size] = node.ask(["AXPosition", "AXSize"]).ok()?;
+    let (at, size) = (pair::<CGPoint>(&at, kAXValueCGPointType)?, pair::<CGSize>(&size, kAXValueCGSizeType)?);
+    Some(Rect::new(at.x, at.y, size.width, size.height))
+}
+/// Whether the window or sheet around this asks to be left alone.
+fn is_in_one_left_alone(pid: u32, node: &Ax) -> bool {
+    let look = |node: &Ax| {
+        let [role, parent] = node.ask(["AXRole", "AXParent"]).ok()?;
+        Some((text(&role)?, ax(&parent)))
+    };
+    lies_in_one(node.clone(), look, |window| asks_to_be_left_alone(pid, window.and_then(frame)))
+}
+
+/// From a control outwards. `asks` is about one window or sheet, and about None for one that could not be found: then any
+/// window of the app that asks for it counts. Only a way that ends at the app has no window around it.
+fn lies_in_one<T>(mut at: T, look: impl Fn(&T) -> Option<(String, Option<T>)>, asks: impl Fn(Option<&T>) -> bool) -> bool {
+    for _ in 0..MOST_PARENTS {
+        let Some((role, parent)) = look(&at) else { break };
+        match role.as_str() {
+            "AXSheet" if asks(Some(&at)) => return true,
+            "AXWindow" => return asks(Some(&at)),
+            "AXApplication" => return false,
+            _ => {}
+        }
+        let Some(parent) = parent else { break };
+        at = parent;
+    }
+    asks(None)
+}
+
 fn native(element: &Element) -> Result<&Ax> {
     element.native.as_any().downcast_ref().ok_or_else(|| Problem::new(ErrorCode::TargetGone))
 }
@@ -522,6 +770,42 @@ fn is_same(one: Rect, other: Rect) -> bool {
 }
 
 impl MacReader {
+    fn ask_for_vault(&self, app: &App, is_anew: bool) -> Vault {
+        let mut known = self.known();
+        if let Some(vault) = still(known.whole, app.pid, VAULT_HOLDS, is_anew) {
+            return vault;
+        }
+        let Some(root) = Ax::app(app.pid) else { return Vault::Unknown };
+        let mut kept = still(known.framed, app.pid, FRAMED_HOLDS, is_anew);
+        let mut vault = asked(is_anew, || {
+            let front = root.ask(["AXFocusedWindow", "AXMainWindow"]).ok().and_then(|[focused, main]| {
+                let is_answered = !is_broken(&focused) && !is_broken(&main);
+                is_answered.then(|| ax(&focused).or(ax(&main)))
+            });
+            let windows = root.try_all("AXWindows", MOST_WINDOWS_ASKED);
+            let framed = |inside, beside| {
+                kept.take().unwrap_or_else(|| {
+                    let (most, longest) = if is_anew { (MOST_IN_PAGES_ANEW, LONGEST_IN_PAGES_ANEW) } else { (MOST_IN_PAGES, LONGEST_IN_PAGES) };
+                    let found = holds_framed_in(inside, beside, most, longest, part);
+                    // The quick look only decides whether a picture is worth making. It is asked anew before the picture is used.
+                    let found = if found == Holds::TooLong && !is_anew { Holds::No } else { found };
+                    known.framed = matches!(found, Holds::Yes | Holds::No).then(|| (app.pid, Instant::now(), found));
+                    found
+                })
+            };
+            vault_of(front, windows, framed, part)
+        });
+        if vault == Vault::No && known.skipped.contains(&app.pid) {
+            vault = Vault::NoPicture;
+        }
+        known.whole = Some((app.pid, Instant::now(), vault));
+        vault
+    }
+
+    fn known(&self) -> MutexGuard<'_, Known> {
+        self.2.lock().unwrap_or_else(|broken| broken.into_inner())
+    }
+
     fn windows(&self) -> MutexGuard<'_, Windows> {
         self.1.lock().unwrap_or_else(|broken| broken.into_inner())
     }
@@ -563,6 +847,7 @@ impl ScreenReader for MacReader {
             default_button: None,
             menu_is_open: false,
             truncated: false,
+            has_vault: false,
             is_unsure: is_broken(&bar) || is_broken(&focused),
         };
         // A menu that is open lies above everything else and takes every key.
@@ -592,6 +877,23 @@ impl ScreenReader for MacReader {
             "AXSheet" => (window.ask(["AXParent"]).ok().and_then(|[parent]| ax(&parent)).unwrap_or_else(|| window.clone()), Some(window)),
             _ => (window, None),
         };
+        // Before anything in the window is read.
+        if vaults::shows_pages(&app.id.0) {
+            // What the pages are now, so what was found in them before is old.
+            self.known().framed = None;
+            let holds = || around_pages(window.clone(), part).0;
+            // A page that is being built changes under the questions, so it is asked once more.
+            match Some(holds()).filter(|holds| *holds != Holds::Unknown).unwrap_or_else(holds) {
+                Holds::Yes => return Err(Problem::new(ErrorCode::VaultInFront)),
+                Holds::Unknown | Holds::TooLong => {
+                    return Err(Problem::about(ErrorCode::BlockedByRule, "it cannot tell whether a password vault is open in this window"));
+                }
+                Holds::No => {}
+            }
+        }
+        if asks_to_be_left_alone(app.pid, frame(&window)) || called.as_ref().is_some_and(|sheet| asks_to_be_left_alone(app.pid, frame(sheet))) {
+            return Err(left_alone());
+        }
         let thing = Reading.look(&window).ok_or_else(gone)?;
         let Opened { sheet, is_dialog, is_unsure } = opened(&window, limits.children).map_err(|status| problem(status, &app.name))?;
         // What macOS calls the window is the sheet, whatever else hangs on it.
@@ -614,7 +916,16 @@ impl ScreenReader for MacReader {
         drop(windows);
         // Behind a sheet nothing can be pressed.
         roots.push(sheet.unwrap_or(window));
-        let (below, is_cut) = tree::read(&Reading, roots, frame, Context::window(), limits);
+        let (below, is_cut, has_vault) = tree::read_noting_vaults(&Reading, roots, frame, Context::window(), limits);
+        {
+            let mut known = self.known();
+            known.skipped.retain(|pid| *pid != app.pid);
+            if has_vault {
+                known.skipped.push(app.pid);
+                known.whole = None;
+                tree.has_vault = true;
+            }
+        }
         (tree.elements, tree.truncated) = ([above.0, below].concat(), above.1 || is_cut);
         // What has the keyboard is needed for the rules, even if there was no room for it.
         if !tree.elements.iter().any(|element| element.states.contains(&State::Focused))
@@ -651,7 +962,19 @@ impl ScreenReader for MacReader {
     fn look_again(&self, element: &Element) -> Option<Element> {
         let node = native(element).ok()?;
         let alone = Limits { visited: 1, listed: 1, depth: 2, children: 80, total: std::time::Duration::from_millis(300) };
-        tree::read(&Reading, vec![node.clone()], EVERYWHERE, context(node), alone).0.pop()
+        tree::read(&Reading, vec![node.clone()], EVERYWHERE, context(node), alone).0.pop().filter(|now| !vaults::is_vault(&now.page))
+    }
+
+    fn vault(&self, app: &App) -> Vault {
+        self.ask_for_vault(app, false)
+    }
+
+    fn vault_now(&self, app: &App) -> Vault {
+        self.ask_for_vault(app, true)
+    }
+
+    fn shown_on(&self, display: Rect) -> Option<Vec<u32>> {
+        crate::capture::pids_on(display)
     }
 
     /// `Ok` also if the app did not answer in time: it may have done it, so the screen has to say.
@@ -689,6 +1012,9 @@ impl ScreenReader for MacReader {
         let alone = Limits { visited: 1, listed: 1, depth: 2, children: 30, total: std::time::Duration::from_millis(300) };
         let look = |node: &Ax| tree::read(&Reading, vec![node.clone()], EVERYWHERE, context(node), alone).0.pop();
         let (mut node, mut words) = (ax(&found), None);
+        if node.as_ref().is_some_and(|node| is_in_one_left_alone(app.pid, node)) {
+            return Err(left_alone());
+        }
         // From what was hit outwards to the window. If a single step cannot be read, nobody knows what lies there.
         let gone = || Problem::new(ErrorCode::TargetGone);
         for _ in 0..MOST_PARENTS {
@@ -706,6 +1032,9 @@ impl ScreenReader for MacReader {
                 return Ok(words.map(|words: Element| Element { role: Role::SeenText, is_sure: words.is_sure && is_whole(&words), ..words }));
             }
             let element = look(&here).filter(|element| element.frame.contains(point));
+            if element.as_ref().is_some_and(|element| vaults::is_vault(&element.page)) {
+                return Err(Problem::new(ErrorCode::VaultInFront));
+            }
             match element.as_ref().map(|element| element.role) {
                 Some(Role::Text | Role::Image | Role::Heading) => words = words.or(element),
                 Some(Role::Group | Role::Area | Role::List | Role::Table) | None => {}
@@ -736,8 +1065,9 @@ impl ScreenReader for MacReader {
                 // Which one it is, is known from here on, whatever else cannot be read. In the same words as `read`, and as many children.
                 let (mark, thing, opened) = (self.windows().mark(&node.0), Reading.look(&node), opened(&node, 80).ok());
                 let frame = thing.as_ref().and_then(|thing| thing.frame);
-                let title = thing.and_then(|thing| thing.names.into_iter().next()).unwrap_or_default();
-                let is_unsure = frame.is_none() || opened.as_ref().is_none_or(|opened| opened.is_unsure);
+                let is_left_alone = asks_to_be_left_alone(app.pid, frame);
+                let title = thing.and_then(|thing| thing.names.into_iter().next()).filter(|_| !is_left_alone).unwrap_or_default();
+                let is_unsure = is_left_alone || frame.is_none() || opened.as_ref().is_none_or(|opened| opened.is_unsure);
                 let is_dialog = opened.is_some_and(|opened| opened.is_dialog);
                 return Some(WindowThere { mark, window: WindowRef { number: 0, title, frame: frame.unwrap_or_default(), is_dialog }, is_unsure });
             }
@@ -840,7 +1170,7 @@ impl ScreenReader for MacReader {
                 }
             }
             // A panel that is open, such as the one of Control Center.
-            for window in root.all("AXWindows", 4) {
+            for window in root.all("AXWindows", 4).into_iter().filter(|window| !asks_to_be_left_alone(pid, frame(window))) {
                 let limits = Limits { visited: 300, listed: 40, depth: 12, children: 40, total: left() };
                 let elements = tree::read(&Reading, vec![window.clone()], EVERYWHERE, context(&window), limits).0;
                 let is_control = |element: &Element| !element.role.is_content() && !matches!(element.role, Role::Group | Role::Image | Role::Other);
@@ -902,6 +1232,219 @@ mod tests {
         assert_eq!(extra_role(Some("com.example.awake"), "com.apple.menuextra.wifi", false), Role::Symbol, "anybody can call itself so");
         assert_eq!(extra_role(apple, "com.apple.menuextra.airdrop", false), Role::Symbol);
         assert_eq!(extra_role(None, "", false), Role::Symbol);
+    }
+
+    /// A window as macOS would tell it, one thing after the other: its role, its address or what stands in it, and what it holds.
+    #[derive(Default)]
+    struct Pretend {
+        things: Vec<(&'static str, &'static str, Vec<usize>)>,
+        unreadable: Vec<usize>,
+        looks: std::cell::Cell<usize>,
+        /// Cannot be asked the first time.
+        flaky: std::cell::Cell<Option<usize>>,
+    }
+    impl Pretend {
+        fn add(&mut self, role: &'static str, text: &'static str, parts: Vec<usize>) -> usize {
+            self.things.push((role, text, parts));
+            self.things.len() - 1
+        }
+        /// A window with tabs, the line of the browser and a page that holds what is given.
+        fn window(&mut self, address: &'static str, line: &'static str, tabs: usize, in_page: Vec<usize>) -> usize {
+            let mut bar: Vec<_> = (0..tabs).map(|_| self.add("AXRadioButton", "", vec![])).collect();
+            bar.push(self.add("AXTextField", line, vec![]));
+            let bar = self.add("AXToolbar", "", bar);
+            let page = self.add("AXWebArea", address, in_page);
+            let holder = self.add("AXGroup", "", vec![page]);
+            self.add("AXWindow", "", vec![bar, holder])
+        }
+        fn look(&self, node: &usize) -> Option<Part<usize>> {
+            self.looks.set(self.looks.get() + 1);
+            if self.flaky.get() == Some(*node) {
+                self.flaky.set(None);
+                return None;
+            }
+            let (role, text, parts) = &self.things[*node];
+            let own = |wanted: &str| if *role == wanted { text.to_string() } else { String::new() };
+            (!self.unreadable.contains(node)).then(|| Part {
+                role: (*role).into(),
+                address: own("AXWebArea"),
+                value: own("AXTextField"),
+                parts: parts.clone(),
+                is_whole: true,
+            })
+        }
+        fn holds(&self, window: usize) -> Holds {
+            around_pages(window, |node| self.look(node)).0
+        }
+        fn vault(&self, front: usize, windows: &[usize]) -> Vault {
+            let look = |node: &usize| self.look(node);
+            vault_of(
+                Some(Some(front)),
+                Some(windows.to_vec()),
+                |inside, beside| holds_framed_in(inside, beside, MOST_IN_PAGES_ANEW, Duration::from_secs(60), look),
+                look,
+            )
+        }
+        /// Rows of a long page, each with a few things in it.
+        fn rows(&mut self, count: usize) -> Vec<usize> {
+            (0..count)
+                .map(|_| {
+                    let inside = (0..4).map(|_| self.add("AXStaticText", "", vec![])).collect();
+                    self.add("AXGroup", "", inside)
+                })
+                .collect()
+        }
+    }
+
+    #[test]
+    fn a_vault_is_noticed_without_looking_into_its_page() {
+        let has = |address, line| {
+            let mut mac = Pretend::default();
+            let inside = mac.add("never asked", "", vec![]);
+            mac.unreadable.push(inside);
+            let window = mac.window(address, line, 3, vec![inside]);
+            mac.holds(window)
+        };
+        assert_eq!(has("https://vault.bitwarden.com/", "vault.bitwarden.com"), Holds::Yes);
+        assert_eq!(has("", "lastpass.com/vault"), Holds::Yes, "before the browser tells its pages");
+        assert_eq!(has("https://example.com/", "vault.bitwarden.com"), Holds::No, "only written there so far");
+        assert_eq!(has("https://example.com/", "example.com"), Holds::No);
+    }
+
+    #[test]
+    fn a_long_page_stays_readable() {
+        let mut mac = Pretend::default();
+        let rows = mac.rows(2000);
+        assert!(mac.things.len() > 9000);
+        let window = mac.window("https://example.com/", "example.com", 100, rows);
+        mac.looks.set(0);
+        assert_eq!(mac.holds(window), Holds::No);
+        assert!(mac.looks.get() < 120, "only what is around the page: {}", mac.looks.get());
+        mac.looks.set(0);
+        // More than even the longer look gets through: it is read, and no picture shows it.
+        assert_eq!(mac.vault(window, &[window]), Vault::Unknown);
+        assert!(mac.looks.get() <= MOST_IN_PAGES_ANEW + 120, "{}", mac.looks.get());
+        let rows = mac.rows(500);
+        let shorter = mac.window("https://example.com/", "example.com", 100, rows);
+        assert_eq!(mac.vault(shorter, &[shorter]), Vault::No);
+    }
+
+    #[test]
+    fn what_could_not_be_asked_is_not_no_vault() {
+        let mut mac = Pretend::default();
+        let window = mac.window("https://example.com/", "example.com", 2, vec![]);
+        let other = mac.window("https://example.org/", "example.org", 2, vec![]);
+        assert_eq!(mac.vault(window, &[window, other]), Vault::No);
+        let look = |node: &usize| mac.look(node);
+        let none = |_: Vec<usize>, _: Vec<usize>| Holds::No;
+        assert_eq!(vault_of(None, Some(vec![]), none, look), Vault::Unknown, "which window is in front");
+        assert_eq!(vault_of(Some(Some(window)), None, none, look), Vault::Unknown, "which windows there are");
+        assert_eq!(vault_of(Some(Some(window)), Some(vec![window; 64]), none, look), Vault::Unknown, "there may be more");
+        mac.unreadable.push(0);
+        assert_eq!((mac.holds(window), mac.vault(window, &[window])), (Holds::Unknown, Vault::Unknown), "a tab cannot be asked");
+        assert_eq!(mac.vault(other, &[window, other]), Vault::Unknown, "one of another window");
+        let endless = mac.window("https://example.com/", "", MOST_LOOKED, vec![]);
+        assert_eq!(mac.holds(endless), Holds::Unknown);
+        let vault = mac.window("https://vault.bitwarden.com/", "", 2, vec![]);
+        assert_eq!(mac.vault(other, &[other, window, vault]), Vault::NoPicture, "found, whatever else cannot be asked");
+        assert_eq!(mac.vault(vault, &[]), Vault::InFront);
+    }
+
+    #[test]
+    fn a_vault_in_a_frame_of_a_page_keeps_the_window_out_of_pictures() {
+        let mut mac = Pretend::default();
+        let menu = mac.add("AXWebArea", "chrome-extension://nngceckbapebfimnlniiiahkandclblb/overlay/menu.html", vec![]);
+        let holder = mac.add("AXGroup", "", vec![menu]);
+        let mut in_page = mac.rows(2000);
+        // Laid over the page by an extension, at the end of it and near its top.
+        in_page.push(holder);
+        let window = mac.window("https://example.com/", "example.com", 2, in_page);
+        assert_eq!(mac.holds(window), Holds::No, "what is in front can be read");
+        assert_eq!(mac.vault(window, &[window]), Vault::NoPicture);
+        let advert = mac.add("AXWebArea", "https://example.net/frame", vec![]);
+        let window = mac.window("https://example.com/", "example.com", 2, vec![advert]);
+        assert_eq!(mac.vault(window, &[window]), Vault::No);
+    }
+
+    #[test]
+    fn a_frame_search_that_could_not_ask_everything_is_not_a_no() {
+        let mut mac = Pretend::default();
+        let gone = mac.add("AXGroup", "", vec![]);
+        let window = mac.window("https://example.com/", "example.com", 1, vec![gone]);
+        mac.unreadable.push(gone);
+        assert_eq!((mac.holds(window), mac.vault(window, &[window])), (Holds::No, Vault::Unknown), "a thing that cannot be asked");
+        mac.unreadable.clear();
+        let slow = holds_framed(mac.rows(3), MOST_IN_PAGES, Duration::ZERO, |node| mac.look(node));
+        assert_eq!(slow, Holds::Unknown, "no time left");
+        let long = mac.rows(MOST_IN_PAGES);
+        let search = |most| holds_framed(long.clone(), most, Duration::from_secs(60), |node| mac.look(node));
+        assert_eq!(search(MOST_IN_PAGES), Holds::TooLong, "a count that is used up is not a no");
+        assert_eq!(search(MOST_IN_PAGES_ANEW), Holds::No, "the longer look gets through it");
+    }
+
+    #[test]
+    fn other_windows_take_nothing_from_the_search_of_the_one_in_front() {
+        let mut mac = Pretend::default();
+        let menu = mac.add("AXWebArea", "chrome-extension://nngceckbapebfimnlniiiahkandclblb/overlay/menu.html", vec![]);
+        // Deep enough that half the count would not reach it, among rows on both sides.
+        let mut in_page = mac.rows(MOST_IN_PAGES_ANEW * 3 / 20);
+        let deep = (0..5).fold(menu, |inner, _| mac.add("AXGroup", "", vec![inner]));
+        in_page.insert(in_page.len() / 2, deep);
+        let front = mac.window("https://example.com/", "example.com", 1, in_page);
+        let mut windows = vec![front];
+        for _ in 0..10 {
+            let rows = mac.rows(100);
+            windows.push(mac.window("https://example.org/", "example.org", 1, rows));
+        }
+        assert_eq!(mac.vault(front, &[front]), Vault::NoPicture);
+        assert_eq!(mac.vault(front, &windows), Vault::NoPicture);
+    }
+
+    #[test]
+    fn a_thing_that_vanishes_while_it_is_asked_does_not_cost_the_picture() {
+        let mut mac = Pretend::default();
+        let gone = mac.add("AXGroup", "", vec![]);
+        let window = mac.window("https://example.com/", "example.com", 1, vec![gone]);
+        mac.flaky.set(Some(gone));
+        assert_eq!(asked(false, || mac.vault(window, &[window])), Vault::No);
+        mac.unreadable.push(gone);
+        assert_eq!(asked(false, || mac.vault(window, &[window])), Vault::Unknown);
+    }
+
+    #[test]
+    fn after_a_picture_what_could_not_be_asked_is_not_asked_again() {
+        let mut mac = Pretend::default();
+        let gone = mac.add("AXGroup", "", vec![]);
+        let window = mac.window("https://example.com/", "example.com", 1, vec![gone]);
+        // Once it cannot be asked, and a second question would be a clean no: the page may have changed back meanwhile.
+        mac.flaky.set(Some(gone));
+        let mut questions = 0;
+        let answer = asked(true, || {
+            questions += 1;
+            mac.vault(window, &[window])
+        });
+        assert_eq!((answer, questions), (Vault::Unknown, 1));
+        assert_eq!(asked(true, || mac.vault(window, &[window])), Vault::No, "the next picture is another one");
+    }
+
+    #[test]
+    fn what_was_found_is_not_taken_again_by_whoever_asks_anew() {
+        let kept = Some((7, Instant::now(), Vault::No));
+        let minute = Duration::from_secs(60);
+        assert_eq!(still(kept, 7, minute, false), Some(Vault::No));
+        assert_eq!((still(kept, 7, minute, true), still(kept, 8, minute, false), still(kept, 7, Duration::ZERO, false)), (None, None, None));
+    }
+
+    #[test]
+    fn a_control_whose_window_cannot_be_found_counts_as_in_a_private_one() {
+        // 0 the app, 1 a window, 2 a button in it, 3 a menu item of the app, 4 and 5 things whose way breaks off.
+        let things =
+            [("AXApplication", None), ("AXWindow", Some(0)), ("AXButton", Some(1)), ("AXMenuItem", Some(0)), ("AXButton", None), ("AXButton", Some(6))];
+        let look = |node: &usize| things.get(*node).map(|(role, parent): &(&str, Option<usize>)| (role.to_string(), *parent));
+        // The app has a window that asks, and it is not the one here.
+        let asks = |window: Option<&usize>| window.is_none();
+        let answers: Vec<_> = [2, 3, 4, 5].into_iter().map(|node| lies_in_one(node, look, asks)).collect();
+        assert_eq!(answers, [false, false, true, true]);
     }
 
     /// Strings stand for windows here: macOS compares both by what they mean and not by where they are kept.

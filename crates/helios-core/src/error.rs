@@ -85,6 +85,7 @@ pub enum ErrorCode {
     TargetGone,
     SecureField,
     BlockedByRule,
+    VaultInFront,
     UserDeclined,
     AppNotFound,
     AppDidNotOpen,
@@ -162,6 +163,7 @@ impl ErrorCode {
         ErrorCode::TargetGone,
         ErrorCode::SecureField,
         ErrorCode::BlockedByRule,
+        ErrorCode::VaultInFront,
         ErrorCode::UserDeclined,
         ErrorCode::AppNotFound,
         ErrorCode::AppDidNotOpen,
@@ -240,6 +242,7 @@ impl ErrorCode {
             ErrorCode::TargetGone => "target_gone",
             ErrorCode::SecureField => "secure_field",
             ErrorCode::BlockedByRule => "blocked_by_rule",
+            ErrorCode::VaultInFront => "vault_in_front",
             ErrorCode::UserDeclined => "user_declined",
             ErrorCode::AppNotFound => "app_not_found",
             ErrorCode::AppDidNotOpen => "app_did_not_open",
@@ -340,6 +343,9 @@ impl Problem {
             ErrorCode::TargetGone => "The screen changed before Helios could act.".into(),
             ErrorCode::SecureField => "Helios does not type passwords. Please do this part.".into(),
             ErrorCode::BlockedByRule => format!("Helios may not do this: {}.", self.the("a safety rule forbids it")),
+            ErrorCode::VaultInFront => {
+                "The page in front is a password vault, so Helios neither reads it nor takes a picture of it. Change the tab, then ask again.".into()
+            }
             ErrorCode::UserDeclined => "You said no to this step.".into(),
             ErrorCode::AppNotFound => format!("There is no app called {} on this computer.", self.the("that")),
             ErrorCode::AppDidNotOpen => format!("{} did not open.", self.the("The app")),

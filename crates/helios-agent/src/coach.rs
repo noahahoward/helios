@@ -217,10 +217,8 @@ const CHECKED_SCHEMA: &str = r#"{"type":"object","properties":{"see":{"type":"st
 /// So many times it does something before it is asked whether that was enough.
 const CHECKS: usize = 3;
 
-/// The model as the one who says what to do.
-pub(crate) struct Thinks<'a> {
-    pub engine: &'a Engine,
-    pub stop: (&'a StopSignal, StopToken),
+/// Everything around it, as it comes from the one who began the game.
+pub(crate) struct Around<'a> {
     /// The way models take a picture.
     pub jpeg: &'a dyn Fn(&Picture) -> Result<Vec<u8>, Problem>,
     /// What the user has said since the last time.
@@ -228,9 +226,16 @@ pub(crate) struct Thinks<'a> {
     /// What is shown to the user, and what goes into the journal.
     pub tell: &'a dyn Fn(&str),
     pub note: &'a dyn Fn(&str),
+}
+
+/// The model as the one who says what to do.
+pub(crate) struct Thinks<'a> {
+    engine: &'a Engine,
+    stop: (&'a StopSignal, StopToken),
+    around: Around<'a>,
     hint: &'static str,
     /// What the user wants. The last one counts most.
-    pub wishes: Vec<String>,
+    wishes: Vec<String>,
     did: VecDeque<String>,
     sure: usize,
     bad: usize,
@@ -248,20 +253,11 @@ pub(crate) struct Thinks<'a> {
 }
 
 impl<'a> Thinks<'a> {
-    pub fn new(
-        engine: &'a Engine,
-        stop: (&'a StopSignal, StopToken),
-        jpeg: &'a dyn Fn(&Picture) -> Result<Vec<u8>, Problem>,
-        (more, tell, note): (&'a dyn Fn() -> Vec<String>, &'a dyn Fn(&str), &'a dyn Fn(&str)),
-        (wish, hint): (&str, &'static str),
-    ) -> Self {
+    pub fn new(engine: &'a Engine, stop: (&'a StopSignal, StopToken), around: Around<'a>, (wish, hint): (&str, &'static str)) -> Self {
         Self {
             engine,
             stop,
-            jpeg,
-            more,
-            tell,
-            note,
+            around,
             hint,
             wishes: vec![wish.into()],
             did: VecDeque::new(),
@@ -318,7 +314,7 @@ impl Thinks<'_> {
         let messages = [Message::new(Speaker::System, CHECK), Message { speaker: Speaker::User, parts }];
         let form = Form { start: START.into(), rules: CHECKED.into(), schema: CHECKED_SCHEMA.into() };
         let reply = self.engine.ask(&messages, LONGEST_REPLY, &form, self.stop, &mut |_| ())?;
-        (self.note)(&format!("(is it done?) {}", reply.text));
+        (self.around.note)(&format!("(is it done?) {}", reply.text));
         let json = Json::parse(reply.text.trim().as_bytes()).ok();
         let is_done = json.as_ref().and_then(|json| json.get("done")) == Some(&Json::Bool(true));
         Ok(json.as_ref().filter(|_| is_done).and_then(|json| json.get("see")).and_then(Json::as_str).map(String::from))
@@ -330,7 +326,7 @@ impl Thinks<'_> {
         let messages = [Message::new(Speaker::System, format!("{rules}\n{}", self.hint)), Message { speaker: Speaker::User, parts }];
         let form = Form { start: start.into(), rules: form.into(), schema: schema.into() };
         let reply = self.engine.ask(&messages, LONGEST_REPLY, &form, self.stop, &mut |_| ())?.text;
-        (self.note)(&reply);
+        (self.around.note)(&reply);
         Ok(reply)
     }
 
@@ -343,7 +339,7 @@ impl Thinks<'_> {
 
     /// A tower or a hole, from beginning to end.
     fn work(&mut self, job: Job, glance: &Glance) -> Result<Next, Problem> {
-        let picture = (self.jpeg)(&glance.picture)?;
+        let picture = (self.around.jpeg)(&glance.picture)?;
         let level = |to: f64| to - glance.facing.down;
         let (order, takes, what) = match job {
             Job::Tower { thing, high } => {
@@ -361,11 +357,11 @@ impl Thinks<'_> {
                 let number = |name: &str| get(name).and_then(Json::as_int).filter(|number| (0..=1000).contains(number)).unwrap_or(500) as f64;
                 if get("good") == Some(&Json::Bool(true)) || times >= PLACES {
                     (self.before, self.stage) = (Some(picture), Stage::Works(Instant::now()));
-                    (self.tell)(&format!("I am making {what}."));
+                    (self.around.tell)(&format!("I am making {what}."));
                     return Ok(Next::Do(order));
                 }
                 self.stage = Stage::Seeks(times + 1);
-                (self.tell)("I am looking for a good place.");
+                (self.around.tell)("I am looking for a good place.");
                 let (turn, tilt) = degrees((number("x"), number("y")), (glance.picture.width.into(), glance.picture.height.into()));
                 let go = Move { see: String::new(), does: Do::Go, turn, tilt, thing: None };
                 Ok(Next::Do(self.pilot.order(&go, glance.is_same, glance.facing.down)))
@@ -399,8 +395,8 @@ const TICK: Duration = Duration::from_millis(200);
 
 impl Coach for Thinks<'_> {
     fn next(&mut self, glance: &Glance) -> Result<Next, Problem> {
-        for said in (self.more)() {
-            (self.note)(&format!("the user says: {said}"));
+        for said in (self.around.more)() {
+            (self.around.note)(&format!("the user says: {said}"));
             self.wishes.push(said);
             self.did.clear();
             (self.sure, self.before, self.handled, self.changes, self.job) = (0, None, 0, 0, None);
@@ -419,7 +415,7 @@ impl Coach for Thinks<'_> {
         self.vain = if glance.is_same && self.last.is_some() { self.vain + 1 } else { 0 };
         let form = form(self.last.filter(|last| self.vain > 1 && *last != Do::Go), job == Job::Explore);
         let size = (glance.picture.width.into(), glance.picture.height.into());
-        let picture = (self.jpeg)(&glance.picture)?;
+        let picture = (self.around.jpeg)(&glance.picture)?;
         self.changes += if self.handled > 0 { glance.changes } else { 0 };
         // Without a change nobody needs to be asked, and whoever is asked too often says yes some time.
         if self.changes > 1 && self.handled >= CHECKS {
@@ -430,14 +426,14 @@ impl Coach for Thinks<'_> {
         }
         let messages = self.asks(picture.clone());
         let reply = self.engine.ask(&messages, LONGEST_REPLY, &form, self.stop, &mut |_| ())?;
-        (self.note)(&reply.text);
+        (self.around.note)(&reply.text);
         let Some(next) = read(&reply.text, size).filter(|_| !reply.is_cut_off) else {
             self.bad += 1;
             // It stands still and gets another picture.
             return if self.bad < BAD_REPLIES { Ok(Next::Do(Order::default())) } else { Err(Problem::about(ErrorCode::BadReply, self.engine.name())) };
         };
         self.bad = 0;
-        (self.tell)(&next.see);
+        (self.around.tell)(&next.see);
         if next.does == Do::Done {
             self.sure += 1;
             if self.sure >= SURE {

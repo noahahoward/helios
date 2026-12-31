@@ -4,6 +4,7 @@
 use crate::{
     NewTask, Phase, Question, Reply,
     act::{Hand, Verdict, Work, point},
+    allowance::how_to_give,
     eyes::{Eyes, Sight},
     habits::{Done, Trail},
     scene::Scene,
@@ -11,7 +12,7 @@ use crate::{
 use helios_actions::{Action, Choices, Group, Step, text::clean};
 use helios_core::{Epoch, ErrorCode, Hold, Problem, Result, StopToken, id::TaskId};
 use helios_fast::Takeover;
-use helios_platform::{App, Element, Role, State, Tree};
+use helios_platform::{Allowed, App, Element, Permission, Permissions, Role, State, Tree, Vault};
 use std::{
     collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
@@ -36,6 +37,9 @@ another one. The title of a thing opens it.";
 const WRITES_OVER: &str = "not done: this is the address of the browser, and going somewhere else would take away the page that is open. If you meant a field \
 of the page, choose that one. To look something up, press cmd+t first and write into the address of the new tab.";
 const TAB_IS_THERE: &str = "not done: this is a new tab already. Write where to go, or what to search for, into its address field, and press return.";
+const VAULT_OPEN: &str = "There is no picture: a password vault is open in this browser, or may be. You have only the list. If something is not in it, say that \
+you cannot see it and why.\n";
+const NOT_ALLOWED_THEN: &str = "not done, or not all of it: the permission to use this app was missing for a moment. Look at the screen as it is now.";
 const AGAIN: &str = "not done: you have tried exactly this on exactly this screen. Do something else, or ask the user.";
 
 /// What it takes to work in apps.
@@ -375,7 +379,17 @@ impl Seat<'_> {
         let real = find(name).ok_or_else(|| Problem::about(ErrorCode::AppNotFound, name))?;
         self.wait(&|_| ())?;
         let app = self.work.app.clone();
-        let empty = Tree { app, window: None, menu: vec![], elements: vec![], default_button: None, menu_is_open: false, truncated: false, is_unsure: false };
+        let empty = Tree {
+            app,
+            window: None,
+            menu: vec![],
+            elements: vec![],
+            default_button: None,
+            menu_is_open: false,
+            truncated: false,
+            is_unsure: false,
+            has_vault: false,
+        };
         self.now = Some((Scene::new(empty), String::new(), self.screen.hand.arbiter.epoch()));
         let line = self.act(&Step { action: Action::OpenApp(real), expect: String::new() }, stop)?;
         Ok((line, self.last.clone()))
@@ -388,6 +402,26 @@ impl Seat<'_> {
             report(Phase::Paused);
         }
         arbiter.wait_until_clear()
+    }
+
+    /// Says what is missing and waits for it. False if it has not come.
+    fn wait_for(&self, what: Permission, report: &dyn Fn(Phase), stop: StopToken) -> Result<bool> {
+        let (hand, app) = (&self.screen.hand, &self.work.app);
+        // Whoever gives it uses the mouse and the keyboard, and takes nothing over by that.
+        if let Some(takeover) = &self.screen.takeover {
+            takeover.stop();
+        }
+        hand.allowance.permissions.ask(what, (what == Permission::Control).then_some(&app.id));
+        report(Phase::Helper(how_to_give(what, &app.name)));
+        let is_there = |permissions: &dyn Permissions| match what {
+            Permission::Screen => permissions.state(what) == Allowed::All,
+            _ => permissions.may_control(&app.id),
+        };
+        let has_come = hand.allowance.wait(is_there, &hand.signal, stop);
+        if let Some(takeover) = &self.screen.takeover {
+            takeover.start();
+        }
+        has_come
     }
 
     /// The window as it is now, in words for the model. All of it comes from the screen.
@@ -405,6 +439,10 @@ impl Seat<'_> {
         if let Some(cursor) = &self.screen.hand.cursor {
             cursor.show(helios_platform::Cursor::Observing);
         }
+        let may_control = self.screen.hand.allowance.permissions.may_control(&self.work.app.id);
+        if !may_control && !self.wait_for(Permission::Control, report, stop)? {
+            return Err(Problem::about(ErrorCode::ControlNotAllowed, &self.work.app.name));
+        }
         if self.looked_at.replace(self.work.app.pid) != Some(self.work.app.pid) {
             self.screen.hand.wake(&self.work.app, stop)?;
         }
@@ -420,15 +458,39 @@ impl Seat<'_> {
             scene.others = self.screen.hand.bars();
         }
         scene.ids = self.numbers.of(&scene);
-        if let Some(sight) = &mut self.sight {
-            let hand = &self.screen.hand;
+        if self.sight.as_mut().is_some_and(Sight::is_waiting_for_permission) {
+            self.wait_for(Permission::Screen, report, stop)?; // without it, it goes on with the list
+        }
+        let hand = &self.screen.hand;
+        // The other browsers in a picture of the whole screen.
+        let mut beside = vec![];
+        if let Some(sight) = &mut self.sight
+            && hand.vault(&self.work.app) == Vault::No
+            && !scene.tree.has_vault
+        {
             // The display the window is on, or else the one with the pointer.
             let at = scene.tree.window.as_ref().map_or_else(|| hand.fingers.pointer(), |window| window.frame.center());
             let display = hand.around.display_at(at).filter(|_| closer.as_deref() != Some("window"));
             (scene.view, self.about_picture) = match display {
-                Some(display) => sight.see_screen(&scene, (display, hand.hides()), since, &hand.arbiter),
+                Some(display) => {
+                    beside = hand.shown_browsers(display, self.work.app.pid);
+                    sight.see_screen(&scene, (display, hand.hides()), since, &hand.arbiter)
+                }
                 None => sight.see(&scene, since, &hand.arbiter),
             };
+        }
+        // Also after the picture: a tab may have been changed while it was made.
+        let vault = if scene.view.is_some() { hand.vault_now(&self.work.app) } else { hand.vault(&self.work.app) };
+        if vault == Vault::InFront {
+            return Err(Problem::new(ErrorCode::VaultInFront));
+        }
+        // Each of them asked anew, now that the picture is made. The window alone does not show them.
+        let is_beside = scene.view.as_ref().is_some_and(|view| view.is_screen) && beside.iter().any(|app| hand.vault_now(app) != Vault::No);
+        if (vault != Vault::No || scene.tree.has_vault || is_beside)
+            && let Some(sight) = &mut self.sight
+        {
+            sight.close();
+            (scene.view, self.about_picture) = (None, VAULT_OPEN);
         }
         let window = scene.tree.window.as_ref().map(|window| format!("window \"{}\"\n", clean(&window.title))).unwrap_or_default();
         let mut words = window + &scene.outline();
@@ -688,7 +750,17 @@ impl Seat<'_> {
                 self.last = Some(Verdict::NoEffect);
                 Ok("The user has taken over for a while. Your last action may not be finished. Look at the screen as it is now.".into())
             }
-            Err(problem) if matches!(problem.code, ErrorCode::ControlNotAllowed | ErrorCode::SessionLocked | ErrorCode::InputBlocked) => Err(problem),
+            // It is never done again by itself. The next look waits for the permission.
+            Err(problem) if problem.code == ErrorCode::ControlNotAllowed && !hand.allowance.permissions.may_control(&self.work.app.id) => {
+                self.is_own_tab = false;
+                self.last = Some(if matches!(step.action, Action::OpenApp(_)) { Verdict::Confirmed } else { Verdict::NoEffect });
+                Ok(NOT_ALLOWED_THEN.into())
+            }
+            Err(problem)
+                if matches!(problem.code, ErrorCode::ControlNotAllowed | ErrorCode::SessionLocked | ErrorCode::InputBlocked | ErrorCode::VaultInFront) =>
+            {
+                Err(problem)
+            }
             Err(problem) => {
                 self.failures += 1;
                 self.last = Some(Verdict::Refused);

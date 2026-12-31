@@ -43,7 +43,19 @@ pub struct WindowThere {
     /// Where it is, or whether it asks something, could not be read. Then only the mark counts.
     pub is_unsure: bool,
 }
-pub use helios_actions::Role;
+pub use helios_actions::{Role, vaults};
+
+/// Whether a password vault is open in one of an app's windows. Only `No` lets a picture show the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Vault {
+    #[default]
+    No,
+    /// In a window that is not the one in front, or in a frame of a page. What is in front can be read, without that frame.
+    NoPicture,
+    InFront,
+    /// Not everything could be asked.
+    Unknown,
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum State {
     Disabled,
@@ -112,6 +124,8 @@ pub struct Tree {
     pub truncated: bool,
     /// Whether it is a dialog, or whether a menu is open, could not be found out. The rules have to ask.
     pub is_unsure: bool,
+    /// A vault in a frame of a page was left out. No picture may show this window.
+    pub has_vault: bool,
 }
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
@@ -165,6 +179,19 @@ pub trait ScreenReader: Send + Sync {
     fn wake(&self, app: &App) -> bool;
     /// Lets every app that was woken and not read for this long stop again. What somebody else woke stays as it is.
     fn rest(&self, _unused_for: std::time::Duration) {}
+    /// Looks at the addresses of the pages only, never at what is in them.
+    fn vault(&self, _app: &App) -> Vault {
+        Vault::No
+    }
+    /// The same, asked anew. `vault` may answer with what it has just found, and a page can change within that time. A picture
+    /// that has been made is only used after this.
+    fn vault_now(&self, app: &App) -> Vault {
+        self.vault(app)
+    }
+    /// The processes with a window on this display. None if nobody can say.
+    fn shown_on(&self, _display: Rect) -> Option<Vec<u32>> {
+        None
+    }
 }
 /// What else the safety rules have to know, asked anew before every action.
 pub trait Surroundings: Send + Sync {

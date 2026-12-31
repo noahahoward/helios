@@ -111,6 +111,8 @@ struct Walk<'a, S: Source> {
     is_cut: bool,
     /// Something that belongs to the name put together last could not be read.
     is_blurred: bool,
+    /// A frame with a password vault was met.
+    has_vault: bool,
     found: Vec<Element>,
     /// Web pages are read last. A long one would leave no room for the tabs and buttons of the browser around it.
     pages: Vec<(S::Node, Place)>,
@@ -168,7 +170,8 @@ fn is_closed(role: Role) -> bool {
 pub fn again<S: Source>(source: &S, node: &S::Node) -> Option<(Thing, String)> {
     let total = std::time::Duration::from_millis(500);
     let limits = Limits { visited: 1, listed: 1, depth: 1, children: ROW_LOOKS, total };
-    let mut walk = Walk { source, limits, end: Instant::now() + total, visited: 0, is_cut: false, is_blurred: false, found: vec![], pages: vec![] };
+    let mut walk =
+        Walk { source, limits, end: Instant::now() + total, visited: 0, is_cut: false, is_blurred: false, has_vault: false, found: vec![], pages: vec![] };
     let mut thing = source.look(node)?;
     let inside = source.inside(node, &thing, limits.children).map(|(inside, _)| inside);
     let label = walk.label(&thing, inside.as_deref());
@@ -205,7 +208,23 @@ pub fn unseen(thing: Thing, label: String) -> Element {
 
 /// Reads from the first root to the last. The second value is true if not everything could be read.
 pub fn read<S: Source>(source: &S, roots: Vec<S::Node>, seen: Rect, within: Context, limits: Limits) -> (Vec<Element>, bool) {
-    let mut walk = Walk { source, limits, end: Instant::now() + limits.total, visited: 0, is_cut: false, is_blurred: false, found: vec![], pages: vec![] };
+    let (found, is_cut, _) = read_noting_vaults(source, roots, seen, within, limits);
+    (found, is_cut)
+}
+
+/// As `read`. The third value is true if a frame with a password vault was left out.
+pub fn read_noting_vaults<S: Source>(source: &S, roots: Vec<S::Node>, seen: Rect, within: Context, limits: Limits) -> (Vec<Element>, bool, bool) {
+    let mut walk = Walk {
+        source,
+        limits,
+        end: Instant::now() + limits.total,
+        visited: 0,
+        is_cut: false,
+        is_blurred: false,
+        has_vault: false,
+        found: vec![],
+        pages: vec![],
+    };
     let place = Place { depth: 0, indent: 0, seen, within, said: None, is_put_off: false };
     for root in roots {
         walk.visit(&root, place.clone());
@@ -213,7 +232,7 @@ pub fn read<S: Source>(source: &S, roots: Vec<S::Node>, seen: Rect, within: Cont
     for (page, place) in std::mem::take(&mut walk.pages) {
         walk.visit(&page, Place { is_put_off: true, ..place });
     }
-    (walk.found, walk.is_cut)
+    (walk.found, walk.is_cut, walk.has_vault)
 }
 
 impl<S: Source> Walk<'_, S> {
@@ -238,6 +257,12 @@ impl<S: Source> Walk<'_, S> {
         }
         if thing.is_page && !place.is_put_off {
             return self.pages.push((node.clone(), place));
+        }
+        // A vault inside a page, such as the menu an extension lays over a field. Nothing in it is looked at, nor in a page whose
+        // address could not be read.
+        if thing.is_page && (helios_actions::vaults::is_vault(&thing.leads_to) || thing.is_broken && thing.leads_to.is_empty()) {
+            self.has_vault = true;
+            return;
         }
         if thing.is_overlay {
             place.seen = EVERYWHERE;
@@ -673,6 +698,24 @@ mod tests {
         assert!(is_cut && found.len() == 20);
         assert_eq!((found[0].label.as_str(), found[0].in_page), ("New Tab", false));
         assert!(found[1..].iter().all(|element| element.in_page));
+    }
+
+    #[test]
+    fn nothing_in_a_vault_is_read() {
+        let page = |address: &str| {
+            let entry = fake(Role::Button, "Copy password of bank", vec![]);
+            with(fake(Role::Area, "", vec![entry]), |area| (area.is_page, area.leads_to) = (true, address.into()))
+        };
+        let window = |address| fake(Role::Group, "", vec![fake(Role::Button, "New Tab", vec![]), page(address)]);
+        assert_eq!(lines(&window("chrome-extension://nngceckbapebfimnlniiiahkandclblb/overlay/menu.html")), "e1 button \"New Tab\"\n");
+        assert!(lines(&window("https://example.com/")).contains("bank"));
+        let has_vault = |address| {
+            let (pretend, root) = (Pretend::default(), window(address));
+            read_noting_vaults(&(&pretend, std::marker::PhantomData), vec![&root], WINDOW, Context::window(), LIMITS).2
+        };
+        assert!(has_vault("about:logins") && !has_vault("https://example.com/"));
+        let unread = with(page(""), |area| area.is_broken = true);
+        assert_eq!(lines(&fake(Role::Group, "", vec![unread])), "", "its address could not be read");
     }
 
     #[test]

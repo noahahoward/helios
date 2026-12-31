@@ -42,6 +42,11 @@ impl Bench {
             signal,
             goes_along: Arc::new(|| true),
             own_pid: 1,
+            allowance: {
+                let permissions = helios_test::FakePermissions::default();
+                permissions.set(|granted| granted.all = true);
+                crate::Allowance::new(Arc::new(permissions))
+            },
         };
         let app = screen.world().tree.app.clone();
         Self { screen, input, hand: Arc::new(hand), work: Work::new(TaskId::new(), "write a letter", app), is_answered }

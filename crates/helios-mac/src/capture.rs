@@ -16,7 +16,7 @@ use objc2_app_kit::NSRunningApplication;
 use objc2_core_foundation::{CFData, CFDictionary, CFMutableData, CFNumber, CFRetained, CFString, CFType, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGContext, CGDataProvider, CGImage, CGImageAlphaInfo,
-    CGWindowListCopyWindowInfo, CGWindowListOption, kCGColorSpaceSRGB, kCGWindowNumber, kCGWindowOwnerPID, kCGWindowSharingState,
+    CGWindowListCopyWindowInfo, CGWindowListOption, kCGColorSpaceSRGB, kCGWindowBounds, kCGWindowNumber, kCGWindowOwnerPID, kCGWindowSharingState,
 };
 use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSError, NSNumber, NSObject, NSString};
 use objc2_image_io::{CGImageDestination, kCGImageDestinationLossyCompressionQuality};
@@ -285,22 +285,43 @@ struct OnScreen {
     number: u32,
     /// Its app has told macOS that nobody may take a picture of it.
     is_private: bool,
+    frame: Rect,
 }
 
 /// Every window that is on screen now. None if macOS does not say, or leaves out whose it is.
 fn windows_there() -> Option<Vec<OnScreen>> {
-    let windows = CGWindowListCopyWindowInfo(CGWindowListOption::OptionOnScreenOnly, 0)?;
+    listed(CGWindowListOption::OptionOnScreenOnly)
+}
+
+/// The processes with a window on screen that lies on this display. None if macOS does not say.
+pub(crate) fn pids_on(display: Rect) -> Option<Vec<u32>> {
+    autoreleasepool(|_| {
+        let windows = windows_there()?;
+        Some(windows.iter().filter(|window| window.frame.overlap(&display).is_some()).filter_map(|window| u32::try_from(window.pid).ok()).collect())
+    })
+}
+
+fn listed(which: CGWindowListOption) -> Option<Vec<OnScreen>> {
+    let windows = CGWindowListCopyWindowInfo(which, 0)?;
     // SAFETY: a list of dictionaries with names for keys, as the header says. It is read the way Foundation reads it.
     let windows: &NSArray<NSDictionary<NSString, NSObject>> = unsafe { &*CFRetained::as_ptr(&windows).as_ptr().cast() };
     // SAFETY: names that live as long as the program.
-    let [pid, number, sharing]: [&NSString; 3] =
-        unsafe { [kCGWindowOwnerPID, kCGWindowNumber, kCGWindowSharingState].map(|key| &*std::ptr::from_ref(key).cast()) };
+    let [pid, number, sharing, bounds]: [&NSString; 4] =
+        unsafe { [kCGWindowOwnerPID, kCGWindowNumber, kCGWindowSharingState, kCGWindowBounds].map(|key| &*std::ptr::from_ref(key).cast()) };
     let read = |window: Retained<NSDictionary<NSString, NSObject>>| {
         let get = |key: &NSString| window.objectForKey(key)?.downcast::<NSNumber>().ok();
+        let place = window.objectForKey(bounds).and_then(|place| place.downcast::<NSDictionary>().ok());
+        let side = |name: &str| place.as_ref()?.objectForKey(&NSString::from_str(name))?.downcast::<NSNumber>().ok().map(|side| side.doubleValue());
         Some(OnScreen {
             pid: get(pid)?.intValue(),
             number: get(number)?.unsignedIntValue(),
             is_private: get(sharing).is_some_and(|state| state.intValue() == 0),
+            frame: Rect::new(
+                side("X").unwrap_or_default(),
+                side("Y").unwrap_or_default(),
+                side("Width").unwrap_or_default(),
+                side("Height").unwrap_or_default(),
+            ),
         })
     };
     windows.iter().map(read).collect()
@@ -310,6 +331,28 @@ fn windows_there() -> Option<Vec<OnScreen>> {
 pub(crate) fn private_windows(pid: Option<i32>) -> Option<Vec<u32>> {
     let is_meant = |window: &OnScreen| window.is_private && pid.is_none_or(|pid| pid == window.pid);
     autoreleasepool(|_| Some(windows_there()?.into_iter().filter(is_meant).map(|window| window.number).collect()))
+}
+
+/// Whether the text of the window of this app at this place has to be left alone, because it or one that cannot be told apart
+/// from it asks not to be captured. Windows that are not on screen count too: a window can be read while it is put away.
+pub(crate) fn asks_to_be_left_alone(pid: u32, frame: Option<Rect>) -> bool {
+    autoreleasepool(|_| {
+        let Some(windows) = listed(CGWindowListOption::OptionAll) else { return true };
+        let of_app: Vec<_> = windows.iter().filter(|window| u32::try_from(window.pid) == Ok(pid)).map(|window| (window.frame, window.is_private)).collect();
+        is_kept_out(frame, &of_app)
+    })
+}
+
+/// macOS does not say which window of the list is the one that is read, so it is found by its place. An app without any window
+/// that asks to be left alone is read as ever. Otherwise the place has to be that of an ordinary window and of no other kind.
+fn is_kept_out(frame: Option<Rect>, of_app: &[(Rect, bool)]) -> bool {
+    if of_app.iter().all(|(_, is_private)| !is_private) {
+        return false;
+    }
+    let Some(frame) = frame else { return true };
+    let is_there = |one: Rect| [one.x - frame.x, one.y - frame.y, one.width - frame.width, one.height - frame.height].iter().all(|gap| gap.abs() <= 2.0);
+    let there: Vec<_> = of_app.iter().filter(|(one, _)| is_there(*one)).collect();
+    there.is_empty() || there.iter().any(|(_, is_private)| *is_private)
 }
 
 /// Whether an app that may not be seen has a window on screen which the pictures do not leave out. If nobody can say which
@@ -534,6 +577,17 @@ mod tests {
     fn takes_nothing_without_the_permission() {
         let shot = Shot::Region(Rect::new(0.0, 0.0, 10.0, 10.0), None);
         assert_eq!(take_if(false, shot, 100).err().map(|problem| problem.code), Some(ErrorCode::ScreenNotAllowed));
+    }
+
+    #[test]
+    fn a_window_that_asks_not_to_be_captured_is_not_read_either() {
+        let (one, other) = (Rect::new(0.0, 0.0, 800.0, 600.0), Rect::new(100.0, 50.0, 400.0, 300.0));
+        assert!(!is_kept_out(Some(one), &[(one, false), (other, false)]));
+        assert!(is_kept_out(Some(one), &[(one, true), (other, false)]));
+        assert!(!is_kept_out(Some(other), &[(one, true), (other, false)]), "the other window of the same app");
+        assert!(is_kept_out(Some(one), &[(one, false), (one, true)]), "nobody can tell them apart");
+        assert!(is_kept_out(Some(Rect::new(5.0, 5.0, 10.0, 10.0)), &[(one, true)]), "nobody knows which it is");
+        assert!(is_kept_out(None, &[(one, true)]) && !is_kept_out(None, &[(one, false)]));
     }
 
     #[test]

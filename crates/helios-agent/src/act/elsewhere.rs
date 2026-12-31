@@ -69,7 +69,7 @@ impl Hand {
         let owner = self.around.owner_at(at).and_then(|pid| self.apps.running().into_iter().find(|app| app.pid == pid));
         // It may be a question of the system.
         let Some(owner) = owner else { return done(refused(scene, "it cannot be found out what lies there.")) };
-        if self.is_closed(&owner) {
+        if self.is_closed(&owner) || self.vault(&owner) != helios_platform::Vault::No {
             return done(refused(scene, "what lies there is not for Helios to see or touch. Ask the user to do it."));
         }
         let is_bar = Group::of(&owner.id.0) == Some(Group::System);
@@ -289,6 +289,7 @@ impl Hand {
             default_button: None,
             menu_is_open: false,
             truncated: false,
+            has_vault: false,
             is_unsure: false,
         };
         let spot = there.view.as_ref().map(|_| Spot { at: there.at, hit: there.hit.clone(), is_known: false, is_ours: true });

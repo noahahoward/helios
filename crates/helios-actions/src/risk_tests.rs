@@ -864,3 +864,17 @@ fn a_question_about_cookies_needs_no_yes() {
     assert_ne!(check(SAFARI, click(), button("Accept"), beside(&[])), LOW, "nobody knows what");
     assert_eq!(check(SAFARI, click(), button("PLAY NOW"), beside(&[])), LOW);
 }
+
+#[test]
+fn nothing_is_typed_or_pressed_in_a_vault() {
+    let on_a = |address: &'static str| {
+        move |facts: &mut Facts| {
+            facts.in_web_page = true;
+            facts.page_address = Some(address);
+        }
+    };
+    for (action, target) in [(write("hello"), field("Search vault")), (click(), button("Copy")), (keys("cmd+c", 1), field("Name"))] {
+        assert_eq!(check("com.google.Chrome", action.clone(), target.clone(), on_a("https://vault.bitwarden.com/#/vault")), never(Category::Security));
+        assert_ne!(check("com.google.Chrome", action, target, on_a("https://vault.bitwarden.com.evil.com/")).0, Level::Never);
+    }
+}

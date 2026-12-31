@@ -1,7 +1,8 @@
 //! A screen with one window that does what the test says, also at the worst moment.
 use helios_core::{ErrorCode, Point, Problem, Rect, Result};
 use helios_platform::{
-    Action, App, AppId, Apps, Element, Limits, NativeElement, Recheck, Role, ScreenReader, State, Surroundings, Tree, Value, WindowMark, WindowRef, WindowThere,
+    Action, App, AppId, Apps, Element, Limits, NativeElement, Recheck, Role, ScreenReader, State, Surroundings, Tree, Value, Vault, WindowMark, WindowRef,
+    WindowThere,
 };
 use std::{
     path::{Path, PathBuf},
@@ -27,6 +28,16 @@ pub struct World {
     pub installed: Vec<(AppId, String, PathBuf)>,
     /// Apps that hand out passwords, as the system knows it.
     pub vaults: Vec<AppId>,
+    /// Whether a window of the app of `tree` shows a password vault. In front, it cannot be read.
+    pub vault: Vault,
+    /// What is found when it is asked anew, if the page has changed meanwhile.
+    pub vault_now: Option<Vault>,
+    /// The same for other apps than that of `tree`, by their process.
+    pub vaults_beside: Vec<(u32, Vault)>,
+    /// The processes with a window on the display. None: nobody can say.
+    pub on_display: Option<Vec<u32>>,
+    /// The permission to control apps is missing, as the reader notices it.
+    pub is_forbidden: bool,
     pub clipboard: Option<String>,
     pub secret: bool,
     /// Who gets a click. None: the app in front.
@@ -104,14 +115,28 @@ impl FakeScreen {
         let app = App { pid: 7, id: AppId(app.into()), name: name.into() };
         let window = WindowRef { number: 0, title: "Window".into(), frame: Rect::new(0.0, 0.0, 800.0, 600.0), is_dialog: false };
         let menu = vec!["File".into()];
-        let tree =
-            Tree { app: app.clone(), window: Some(window), menu, elements, default_button: None, menu_is_open: false, truncated: false, is_unsure: false };
+        let tree = Tree {
+            app: app.clone(),
+            window: Some(window),
+            menu,
+            elements,
+            default_button: None,
+            menu_is_open: false,
+            truncated: false,
+            is_unsure: false,
+            has_vault: false,
+        };
         let world = World {
             tree,
             others: vec![],
             front: app,
             installed: vec![],
             vaults: vec![],
+            vault: Vault::No,
+            vault_now: None,
+            vaults_beside: vec![],
+            on_display: None,
+            is_forbidden: false,
             clipboard: None,
             secret: false,
             owner: None,
@@ -204,7 +229,13 @@ impl ScreenReader for FakeScreen {
                 None => {}
             }
         }
+        if world.is_forbidden {
+            return Err(Problem::about(ErrorCode::ControlNotAllowed, &app.name));
+        }
         if app.pid == world.tree.app.pid {
+            if world.vault == Vault::InFront {
+                return Err(Problem::new(ErrorCode::VaultInFront));
+            }
             return Ok(world.tree.clone());
         }
         let other = world.other(app.pid).ok_or_else(|| Problem::about(ErrorCode::AppNotFound, &app.name))?;
@@ -293,6 +324,21 @@ impl ScreenReader for FakeScreen {
     }
     fn rest(&self, unused_for: std::time::Duration) {
         self.world().log.push(format!("rest {}", unused_for.as_secs()));
+    }
+    fn vault(&self, app: &App) -> Vault {
+        let world = self.world();
+        if app.pid == world.tree.app.pid { world.vault } else { Vault::No }
+    }
+    fn shown_on(&self, _: Rect) -> Option<Vec<u32>> {
+        self.world().on_display.clone()
+    }
+    fn vault_now(&self, app: &App) -> Vault {
+        let changed = {
+            let world = self.world();
+            let beside = world.vaults_beside.iter().find(|(pid, _)| *pid == app.pid).map(|(_, vault)| *vault);
+            beside.or(world.vault_now.filter(|_| app.pid == world.tree.app.pid))
+        };
+        changed.unwrap_or_else(|| self.vault(app))
     }
     fn wake(&self, _: &App) -> bool {
         let mut world = self.world();

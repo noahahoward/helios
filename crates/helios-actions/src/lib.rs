@@ -6,6 +6,7 @@ pub mod groups;
 pub mod keys;
 pub mod risk;
 pub mod text;
+pub mod vaults;
 pub mod words;
 
 pub use action::{Action, Choices, Side, Step};

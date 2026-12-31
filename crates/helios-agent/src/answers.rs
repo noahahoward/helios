@@ -336,7 +336,12 @@ impl Answers {
             let (jpeg, tell) = (|picture: &_| arcade.jpeg(picture), |how: &str| report(Phase::Saying(how.into())));
             let more = || self.said_meanwhile();
             let write = |line: &str| self.journal.note(&engine.name(), || line.into());
-            let mut thinks = coach::Thinks::new(&engine, (&self.signal, stop), &jpeg, (&more, &tell, &write), (&task.request, wish.hint()));
+            let mut thinks = coach::Thinks::new(
+                &engine,
+                (&self.signal, stop),
+                coach::Around { jpeg: &jpeg, more: &more, tell: &tell, note: &write },
+                (&task.request, wish.hint()),
+            );
             if wish.needs_coach() {
                 // What it says about the game it has read there, and what is read somewhere is no word of the user.
                 self.has_seen("");
@@ -601,7 +606,9 @@ impl Answers {
                         }
                         choices = sits.choices().filter(|_| may_go_on && may != May::Answer);
                     }
-                    Err(problem) if matches!(problem.code, ErrorCode::Stopped | ErrorCode::ControlNotAllowed | ErrorCode::SessionLocked) => {
+                    Err(problem)
+                        if matches!(problem.code, ErrorCode::Stopped | ErrorCode::ControlNotAllowed | ErrorCode::SessionLocked | ErrorCode::VaultInFront) =>
+                    {
                         return Err(problem);
                     }
                     Err(problem) => {
@@ -889,7 +896,9 @@ impl Answers {
                     searches = MOST_SEARCHES;
                     NO_SEARCH.into()
                 }
-                Err(problem) if matches!(problem.code, ErrorCode::ControlNotAllowed | ErrorCode::SessionLocked) => return Err(problem),
+                Err(problem) if matches!(problem.code, ErrorCode::ControlNotAllowed | ErrorCode::SessionLocked | ErrorCode::VaultInFront) => {
+                    return Err(problem);
+                }
                 Err(problem) => {
                     searches += usize::from(is_search);
                     format!("It did not work: {}", problem.message())

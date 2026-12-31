@@ -470,7 +470,7 @@ fn keep_picture(eyes: &dyn Eyes, number: usize) {
     let Some(folder) = std::env::var_os("HELIOS_KEEP_TURNS").map(PathBuf::from) else { return };
     let Ok(picture) = eyes.newest(Instant::now()) else { return };
     let mut file = format!("P6\n{} {}\n255\n", picture.width, picture.height).into_bytes();
-    file.extend(picture.rgba.chunks_exact(4).flat_map(|pixel| [pixel[0], pixel[1], pixel[2]]));
+    file.extend(picture.rgba.as_chunks::<4>().0.iter().flat_map(|pixel| [pixel[0], pixel[1], pixel[2]]));
     let _ = std::fs::write(folder.join(format!("lost-{number}.ppm")), file);
 }
 

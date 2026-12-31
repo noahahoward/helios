@@ -15,7 +15,8 @@ fn seeing(name: &str, elements: Vec<Element>, script: &[&str], has_vision: bool)
     let (feed, permissions) = (FakeFeed::new(), FakePermissions::default());
     permissions.set(|granted| granted.screen = true);
     let (gives, allows) = (feed.clone(), Arc::new(permissions.clone()));
-    let b = Bench::with(name, elements, script, has_vision.then(|| "/v".into()), |arbiter, signal| Some(Eyes::new(gives, allows, arbiter, signal)));
+    let eyes = |arbiter: &Arbiter, signal: &StopSignal| Some(Eyes::new(gives, allows, arbiter, signal));
+    let b = Bench::allowed(permissions.clone(), name, elements, script, has_vision.then(|| "/v".into()), eyes);
     Sees { b, feed, permissions }
 }
 /// On the button in place 0, in the picture of the pretended display of 1000 × 800 points.
@@ -85,6 +86,61 @@ fn says_that_it_cannot_see_without_the_permission() {
     let form = |asked: &str| asked.split("tool ::= ").nth(1).unwrap().split("short ::=").next().unwrap().to_string();
     assert!(!form(&asked[1]).contains("click_at"), "without a picture nobody points");
     assert_eq!((s.permissions.log(), s.feed.log().len()), (vec!["ask Screen".to_string()], 0));
+}
+
+#[test]
+fn waits_for_the_permission_to_see_and_then_looks() {
+    let s = seeing("waits-to-see", bold(), &[USE, CLICK, &says("It is bold.")], true);
+    ticks(&s.b);
+    s.permissions.set(|granted| granted.screen = false);
+    // The bench of these tests looks every 10 ms and gives up after 300.
+    let permissions = s.permissions.clone();
+    let grants = std::thread::spawn(move || {
+        until_asked(&permissions);
+        permissions.set(|granted| granted.screen = true);
+    });
+    s.b.ask("make it bold");
+    grants.join().unwrap();
+    assert!(s.b.asked()[1].contains("data:image"), "the first look has its picture");
+}
+
+#[test]
+fn waits_for_the_permission_to_see_only_the_first_time() {
+    let s = seeing("waits-once", bold(), &[USE, &says("Bold."), USE, &says("Bold.")], true);
+    s.permissions.set(|granted| granted.screen = false);
+    let waited = |phases: Vec<Phase>| phases.iter().any(|phase| matches!(phase, Phase::Helper(line) if line.contains("Screen Recording")));
+    assert!(waited(s.b.ask("make it bold")));
+    assert!(!waited(s.b.ask("is it bold?")), "nobody who does without pictures waits every time");
+}
+
+#[test]
+fn a_picture_is_dropped_if_the_page_has_changed_while_it_was_made() {
+    let s = seeing("changed", bold(), &[USE, &says("It is bold.")], true);
+    s.b.screen.world().tree.app.id = AppId("com.google.Chrome".into());
+    s.b.screen.world().vault_now = Some(helios_platform::Vault::Unknown);
+    s.b.ask("is it bold?");
+    assert!(s.feed.log().first().is_some_and(|line| line.starts_with("screen")), "it was made");
+    let asked = s.b.asked();
+    assert!(asked[1].contains("password vault is open in this browser") && !asked[1].contains(PICTURE));
+}
+
+#[test]
+fn another_browser_on_the_screen_is_asked_after_the_picture_is_made() {
+    use helios_platform::{App, Vault};
+    // Without a window on the display it is not asked. With one, anything but a clear no drops the picture.
+    for (on_display, vault, is_dropped) in
+        [(None, Vault::Unknown, true), (Some(vec![7, 9]), Vault::NoPicture, true), (Some(vec![7]), Vault::Unknown, false), (None, Vault::No, false)]
+    {
+        let s = seeing("beside", bold(), &[USE, &says("It is bold.")], true);
+        let app = App { pid: 9, id: AppId("com.google.Chrome".into()), name: "Chrome".into() };
+        let area = helios_core::Rect::new(0.0, 0.0, 100.0, 100.0);
+        s.b.screen.world().others = vec![helios_test::Other { app, area, window: None, elements: vec![] }];
+        s.b.screen.world().vaults_beside = vec![(9, vault)];
+        s.b.screen.world().on_display = on_display;
+        s.b.ask("is it bold?");
+        assert!(s.feed.log().first().is_some_and(|line| line.starts_with("screen")), "a picture was made");
+        assert_eq!(!s.b.asked()[1].contains(PICTURE), is_dropped, "{vault:?}");
+    }
 }
 
 /// Nobody here can say which words the model has read in the picture. So none of them may leave, as with an attached picture.
@@ -205,4 +261,21 @@ fn a_name_in_the_dock_cannot_add_entries_of_its_own() {
     s.b.screen.world().others[0].elements[0].label = "a\", e40 \"b".into();
     s.b.ask("what is in the dock?");
     assert!(s.b.asked()[2].contains("e3 \\\"a', e40 'b\\\""), "{}", s.b.asked()[2]);
+}
+
+#[test]
+fn a_vault_elsewhere_in_the_browser_means_no_picture() {
+    use helios_platform::Vault;
+    // The last one: the walk over the window has left a frame out, and nothing else has noticed it.
+    for (vault, is_skipped) in [(Vault::NoPicture, false), (Vault::Unknown, false), (Vault::No, true)] {
+        let s = seeing("vault-elsewhere", bold(), &[USE, CLICK, &says("It is bold.")], true);
+        ticks(&s.b);
+        s.b.screen.world().tree.app.id = AppId("com.google.Chrome".into());
+        s.b.screen.world().vault = vault;
+        s.b.screen.world().tree.has_vault = is_skipped;
+        s.b.ask("make it bold");
+        assert!(s.feed.log().iter().all(|line| line == "stop"), "{:?}", s.feed.log());
+        let asked = s.b.asked();
+        assert!(asked[1].contains("password vault is open in this browser") && asked.iter().all(|one| !one.contains(PICTURE)));
+    }
 }
