@@ -30,7 +30,7 @@ fn read(path: &Path) -> io::Result<File> {
     let made = data.created().or_else(|_| data.modified())?;
     // What looks like one file to the user, such as a document of Pages, may be a folder.
     let is_folder = data.is_dir() && path.extension().is_none();
-    Ok(File { path: path.into(), is_folder, bytes: data.len(), made, changed: data.modified()?, which: (data.dev(), data.ino()) })
+    Ok(File { path: path.into(), is_folder, holds_more: data.is_dir(), bytes: data.len(), made, changed: data.modified()?, which: (data.dev(), data.ino()) })
 }
 
 /// Where the system puts pictures and recordings of the screen, if the user has chosen a folder.
@@ -194,6 +194,16 @@ mod tests {
         let found = find(&wanted, 10, &home, Some(home.join("Pictures/Screenshots")), &|_, _| vec![old.clone(), hidden.clone()]);
         assert_eq!(names(&found), ["Screen Recording 2026-12-31 at 11.43.58.mov", "Screen Recording 2026-12-30.mov", "Screen Recording 2026-11-24.mov"]);
         assert!(found.closed.is_empty());
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_folder_with_an_ending_is_still_a_folder() {
+        let home = home("ending");
+        fs::create_dir_all(home.join("Documents/Work 2026.backup/all")).unwrap();
+        let file = read(&home.join("Documents/Work 2026.backup")).unwrap();
+        assert!(file.holds_more && !file.is_folder);
+        assert!(!read(&put(&home, "Documents/a.pdf", 5)).unwrap().holds_more);
         fs::remove_dir_all(home).unwrap();
     }
 

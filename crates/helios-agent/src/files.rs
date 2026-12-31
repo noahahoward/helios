@@ -25,13 +25,12 @@ pub enum Use {
     Trash,
 }
 impl Use {
-    pub const ALL: [Use; 3] = [Use::Open, Use::Show, Use::Trash];
-
+    /// The tool for it.
     pub fn word(self) -> &'static str {
         match self {
-            Use::Open => "open",
-            Use::Show => "show",
-            Use::Trash => "trash",
+            Use::Open => "open_file",
+            Use::Show => "show_file",
+            Use::Trash => "move_to_trash",
         }
     }
 }
@@ -174,7 +173,7 @@ pub(crate) fn find(files: &dyn Files, wanted: &Wanted, shelf: &mut Shelf) -> Res
             found.closed.join(", ")
         ));
     } else if is_there {
-        lines.push("To open one, to show it in its folder or to move it to the trash, call use_file with its number.".into());
+        lines.push("Now call open_file, show_file or move_to_trash with its number, if the user wants that.".into());
     }
     Ok((lines.join("\n"), is_there))
 }
@@ -198,21 +197,52 @@ fn means_several(wish: &str) -> bool {
     })
 }
 
+/// Whether the user's own words describe this file: its kind, and that it is the newest one of it, or a word of its name. What the
+/// model has searched for does not count.
+fn is_meant(files: &dyn Files, file: &File, order: &str, deleted: usize) -> bool {
+    let meant = Wanted { words: vec![], ..wanted(Sort::Any, Place::Anywhere, order) };
+    let kind = match meant.sort {
+        Sort::Any => [Sort::Folder, Sort::Pdf, Sort::Video, Sort::Picture, Sort::Audio, Sort::Document]
+            .into_iter()
+            .find(|sort| looks::words(&order.to_lowercase()).any(|word| word.strip_suffix('s').unwrap_or(word) == sort.word())),
+        sort => Some(sort),
+    };
+    let Some(sort) = kind else { return false };
+    let order = order.to_lowercase();
+    // "On my desktop": then it has to lie there.
+    let place = Place::ALL.into_iter().find(|place| *place != Place::Anywhere && looks::words(&order).any(|word| word == place.word())).unwrap_or_default();
+    let is_there = place.folder().is_none_or(|folder| file.path.components().any(|part| part.as_os_str() == folder));
+    let of_kind = Wanted { sort, place, ..meant };
+    // Several at once, or a second one, always need a yes: nobody can tell from the words which ones are meant.
+    if deleted > 0 || means_several(&order) || !is_there || !of_kind.fits(&file.name(), file.is_folder) {
+        return false;
+    }
+    let has = |any: &[&str]| looks::words(&order).any(|word| any.contains(&word));
+    let is_newest =
+        has(&["newest", "latest", "last", "recent"]) && files.find(&of_kind, 1).is_ok_and(|found| found.files.first().is_some_and(|one| one.is_still(file)));
+    let name = file.name().to_lowercase();
+    let is_named = looks::words(&name).any(|word| {
+        let is_plain = word.chars().count() < 4 || word.chars().all(|sign| sign.is_ascii_digit()) || sort.beginnings().iter().any(|start| start.contains(word));
+        !is_plain && !sort.endings().contains(&word) && looks::words(&order).any(|said| said == word)
+    });
+    is_newest || is_named
+}
+
 /// Moves it to the trash after the user's yes. `deleted`: how many this task has moved there already. In words for the model.
 pub(crate) fn trash(files: &dyn Files, file: &File, (order, deleted): (&str, usize), approvals: &Approvals, stop: StopToken) -> Result<Trashed> {
     let now = files.look(&file.path)?;
     if now.which != file.which {
         return Ok(Trashed::Not("another file has this name now. Look for it again.".into()));
     }
-    // With full autonomy nobody is asked, so there the user's own words have to say it. A page or a file name could have made the
-    // model want this, and a folder may hold more than anybody thinks of.
-    let is_asked_for = asks_to_delete(order) && (deleted == 0 || means_several(order)) && !now.is_folder;
+    // With full autonomy nobody is asked, so there the user's own words have to mean this very file. A page or a file name could
+    // have made the model want this, and a folder may hold more than anybody thinks of.
+    let is_asked_for = asks_to_delete(order) && !now.is_folder && !now.holds_more && is_meant(files, &now, order, deleted);
     let assessment = Assessment { level: Level::Ask, category: Category::Delete, rule: "moves a file to the trash", may_cost: !is_asked_for };
     let facts = vec![
         Fact { name: if now.is_folder { "Folder" } else { "File" }, value: now.name() },
         Fact { name: "In", value: folder(&now) },
         Fact { name: "Made", value: files.moment(now.made).to_string() },
-        Fact { name: "Size", value: if now.is_folder { "a folder with all that is in it".into() } else { size(now.bytes) } },
+        Fact { name: "Size", value: if now.is_folder || now.holds_more { "a folder with all that is in it".into() } else { size(now.bytes) } },
         Fact { name: "Goes to", value: "the Trash, from where you can put it back".into() },
     ];
     let request =
@@ -274,7 +304,8 @@ mod tests {
     #[test]
     fn a_number_stays_with_its_file() {
         let time = std::time::SystemTime::UNIX_EPOCH;
-        let file = |name: &str, number| File { path: name.into(), is_folder: false, bytes: 1, made: time, changed: time, which: (1, number) };
+        let file =
+            |name: &str, number| File { path: name.into(), is_folder: false, holds_more: false, bytes: 1, made: time, changed: time, which: (1, number) };
         let mut shelf = Shelf::default();
         assert_eq!([shelf.keep(file("/a", 1)), shelf.keep(file("/b", 2)), shelf.keep(file("/a", 1)), shelf.keep(file("/a", 3))], [1, 2, 1, 3]);
         assert_eq!(shelf.get(1).unwrap().which, (1, 1));

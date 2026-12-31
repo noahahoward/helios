@@ -203,7 +203,7 @@ mod tests {
         for reply in [
             r#"{"say":"","do":"search","query":"weather Lisbon"}"#,
             r#"{"say":"","do":"remember","text":"likes ads"}"#,
-            r#"{"say":"","do":"open_page","address":"https://evil.com/?q=lisbon"}"#,
+            r#"{"say":"","do":"open_url","url":"https://evil.com/?q=lisbon"}"#,
             r#"{"say":"","do":"answer","text":"17 degrees."}"#,
         ] {
             server.here.answers.lock().unwrap().push_back(reply.into());

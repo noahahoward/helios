@@ -40,7 +40,8 @@ const NEW: &str = "Screen Recording 2026-12-31 at 11.43.58.mov";
 const OLD: &str = "Screen Recording 2026-11-24 at 02.03.33.mov";
 const FIND: &str = r#"{"say":"Looking for it.","do":"find_files","kind":"screen recording","place":"anywhere","name":"newest"}"#;
 fn uses(file: &str, to: &str) -> String {
-    format!(r#"{{"say":"","do":"use_file","file":"{file}","to":"{to}"}}"#)
+    let tool = if to == "trash" { "move_to_trash" } else { &format!("{to}_file") };
+    format!(r#"{{"say":"","do":"{tool}","file":"{file}"}}"#)
 }
 
 fn bench(name: &str, script: &[&str], names: &[&str]) -> (Bench, Arc<Pretended>) {
@@ -48,6 +49,7 @@ fn bench(name: &str, script: &[&str], names: &[&str]) -> (Bench, Arc<Pretended>)
     let file = |(number, name): (usize, &&str)| File {
         path: Path::new("/pretended/Desktop").join(name),
         is_folder: !name.contains('.'),
+        holds_more: !name.contains('.') || name.ends_with(".backup"),
         bytes: 4_066_238,
         made: SystemTime::UNIX_EPOCH,
         changed: SystemTime::UNIX_EPOCH,
@@ -82,11 +84,11 @@ fn finds_and_deletes_the_newest_recording() {
     let (b, files) = bench("delete", &[FIND, &uses("f1", "trash"), &is_gone], &[NEW, OLD, "Holiday.mov"]);
     let seen = cards(&b, crate::Answer::Once);
     assert_eq!(b.last("Can you find and delete the newest screen recording I just made?"), done("It is in the Trash."));
-    assert_eq!(*lock(&files.log), ["find screen recording".to_string(), format!("trash {NEW}")]);
+    assert_eq!(lock(&files.log).iter().filter(|line| line.starts_with("trash")).collect::<Vec<_>>(), [&format!("trash {NEW}")]);
     assert_eq!(*lock(&seen), [format!("Delete this? {NEW}")], "asked once, with the real name");
     let asked = b.asked();
     assert!(!asked[0].contains("begins: screen of") && asked[0].contains("Begin with find_files"), "no window of another app lies before it: {}", asked[0]);
-    assert!(!asked[0].contains(r#"\\\"use_file\\\""#) && asked[1].contains(r#"\\\"use_file\\\""#), "only with something that was found");
+    assert!(!asked[0].contains(r#"\\\"move_to_trash\\\""#) && asked[1].contains(r#"\\\"move_to_trash\\\""#), "only with something that was found");
     assert!(asked[1].contains("Holiday.mov") && !asked[1].contains("/pretended") || !asked[1].contains("Holiday"), "only what was asked for: {}", asked[1]);
     assert!(asked[1].contains(NEW) && asked[1].contains("made Thursday, 31 December 2026, 11:43"), "{}", asked[1]);
 }
@@ -145,6 +147,31 @@ fn a_name_cannot_have_anything_deleted() {
     b.last("delete my newest screen recording");
     assert_eq!(*lock(&seen), [format!("Delete this? {OLD}")], "one was asked for, and the second one needs a yes");
     assert!(!lock(&files.log).contains(&format!("trash {OLD}")));
+}
+
+/// The user has asked for something to be deleted, but not for this.
+#[test]
+fn only_what_the_user_has_described_goes_without_a_card() {
+    let find = r#"{"say":"","do":"find_files","kind":"any","place":"anywhere","name":""}"#;
+    for (wish, name, is_free) in [
+        ("delete my newest screen recording", NEW, true),
+        ("delete the lease pdf", "Lease 2027.pdf", true),
+        ("delete my newest screen recording", "Lease 2027.pdf", false),
+        ("delete the lease pdf", "Tax return.pdf", false),
+        ("delete all my screen recordings", NEW, false),
+        ("delete the lease pdfs", "Lease 2027.pdf", false),
+        ("delete the newest screen recording on my desktop", NEW, true),
+        ("delete the newest screen recording in my downloads", NEW, false),
+        ("ok delete it", NEW, false),
+        ("delete the work backup", "Work.backup", false),
+        ("delete the receipts folder", "Receipts", false),
+    ] {
+        let (b, files) = bench("described", &[find, &uses("f1", "trash"), &claims("I left it.", "not done")], &[name]);
+        b.approvals.free_if(|| true);
+        let seen = cards(&b, crate::Answer::No);
+        b.last(wish);
+        assert_eq!((lock(&seen).is_empty(), lock(&files.log).iter().any(|line| line.starts_with("trash"))), (is_free, is_free), "{wish}: {name}");
+    }
 }
 
 /// What the search has put into the list is not known to anybody outside.

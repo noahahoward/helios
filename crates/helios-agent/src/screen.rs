@@ -192,7 +192,7 @@ impl Screen {
             // Often a field or a button is meant, and not an app.
             Err(problem) if problem.code == ErrorCode::AppNotFound && start.is_some() => {
                 let here = seat_name(&start);
-                let line = format!("{} If \"{name}\" is something in {here}, the app in front, call use_app with the name {here}.", problem.message());
+                let line = format!("{} If \"{name}\" is something in {here}, the app in front, call open_app with the name {here}.", problem.message());
                 return Ok(Sits { seat: None, line, verdict: None, instead: None });
             }
             line => line?,
@@ -231,7 +231,7 @@ impl Screen {
         let line = match (&outcome.verdict, front()) {
             (Verdict::Refused | Verdict::Declined, _) | (_, None) => outcome.line,
             (_, Some(front)) => {
-                format!("It is opened. {} is in front now. To read it or to work in it, call use_app with the name {}.", front.name, front.name)
+                format!("It is opened. {} is in front now. To read it or to work in it, call open_app with the name {}.", front.name, front.name)
             }
         };
         Ok(Sits { seat: None, line, verdict: Some(outcome.verdict), instead })

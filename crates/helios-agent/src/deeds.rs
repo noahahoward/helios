@@ -214,6 +214,29 @@ pub(crate) fn wants_a_deed(wish: &str) -> bool {
     crate::looks::orders(wish).iter().any(|order| VERBS.contains(&order.as_str()))
 }
 
+/// Whether an English answer says at its beginning that something has been done: "Done.", "I have opened it". For models that do not
+/// say so where they are asked for it.
+pub(crate) fn sounds_done(text: &str) -> bool {
+    const DONE: [&str; 18] = [
+        "opened", "deleted", "moved", "removed", "started", "closed", "muted", "set", "turned", "lowered", "raised", "sent", "saved", "played", "launched",
+        "switched", "trashed", "changed",
+    ];
+    let text = text.trim().to_lowercase().replace('’', "'").replace("i've ", "i have ");
+    let first = text.split(['.', '!', '?', '\n']).next().unwrap_or_default();
+    let mut words = first.split_whitespace();
+    match (words.next(), words.next(), words.next()) {
+        (Some("done"), None, _) => true,
+        (Some("i"), Some("have"), Some(verb)) | (Some("i"), Some(verb), _) => DONE.contains(&verb),
+        _ => false,
+    }
+}
+
+/// "Would you like me to open it?", when that was what the user had said.
+pub(crate) fn asks_back(text: &str) -> bool {
+    let text = text.trim().to_lowercase();
+    text.ends_with('?') && ["would you like me to", "do you want me to", "shall i ", "should i "].iter().any(|start| text.contains(start))
+}
+
 /// Whether an English answer says at its beginning that Helios cannot do it. The model is only asked once more, so it may be wrong.
 pub(crate) fn sounds_unable(text: &str) -> bool {
     let text = text.to_lowercase().replace('’', "'");

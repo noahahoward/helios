@@ -32,8 +32,10 @@ pub enum Tool {
     Play,
     /// Looks for files of the user.
     FindFiles,
-    /// Opens, shows or trashes one that was found.
-    UseFile,
+    /// With one that was found.
+    OpenFile,
+    ShowFile,
+    TrashFile,
     /// Asks a stronger model for a plan.
     Think,
 }
@@ -152,18 +154,18 @@ impl Call {
             Call::Answer(text) => format!("answer {text}"),
             Call::Calculate(what) => format!("calculate {what}"),
             Call::OpenApp(name) => format!("open_app {name}"),
-            Call::OpenPage(address) => format!("open_page {address}"),
-            Call::Timer { minutes, about } => format!("timer {minutes} minutes: {about}"),
+            Call::OpenPage(address) => format!("open_url {address}"),
+            Call::Timer { minutes, about } => format!("set_reminder {minutes} minutes: {about}"),
             Call::Remember(text) => format!("remember {text}"),
             Call::Search(query) => format!("search {query}"),
             Call::UseApp(name) => format!("You worked in {name}"),
             Call::Ask(question) => format!("You asked the user \"{question}\""),
             Call::Pointer(to) => format!("move_pointer {}", to.word()),
-            Call::Volume(to) => format!("volume {}", to.word()),
-            Call::Arrange { app, to } => format!("arrange {app}: {}", to.word()),
+            Call::Volume(to) => format!("set_volume {}", to.word()),
+            Call::Arrange { app, to } => format!("move_window {app}: {}", to.word()),
             Call::Play(game) => format!("play {game}"),
             Call::FindFiles { sort, place, name } => format!("find_files {} {} {name}", sort.word(), place.word()).trim_end().into(),
-            Call::UseFile { file, to } => format!("use_file f{file}: {}", to.word()),
+            Call::UseFile { file, to } => format!("{} f{file}", to.word()),
             Call::Think(question) => format!("think {question}"),
         }
     }
@@ -235,18 +237,21 @@ impl Tool {
             Tool::Answer => "answer",
             Tool::Calculate => "calculate",
             Tool::OpenApp => "open_app",
-            Tool::OpenPage => "open_page",
-            Tool::Timer => "timer",
+            Tool::OpenPage => "open_url",
+            Tool::Timer => "set_reminder",
             Tool::Remember => "remember",
             Tool::Search => "search",
-            Tool::UseApp => "use_app",
+            // Asked without any list, every model writes "open_app" for both, so there is never more than one of the two.
+            Tool::UseApp => "open_app",
             Tool::Ask => "ask",
             Tool::Pointer => "move_pointer",
-            Tool::Volume => "volume",
-            Tool::Arrange => "arrange",
+            Tool::Volume => "set_volume",
+            Tool::Arrange => "move_window",
             Tool::Play => "play_game",
             Tool::FindFiles => "find_files",
-            Tool::UseFile => "use_file",
+            Tool::OpenFile => "open_file",
+            Tool::ShowFile => "show_file",
+            Tool::TrashFile => "move_to_trash",
             Tool::Think => "think",
         }
     }
@@ -259,18 +264,16 @@ impl Tool {
             }
             Tool::Calculate => "calculate (expression) for every calculation, for example \"18% of 2450\"",
             Tool::OpenApp => "open_app (name) opens an app or brings it to the front, only if the user wants the app. You cannot see what is in it",
-            Tool::OpenPage => {
-                "open_page (address) opens a web page for the user, beginning with https://, only if the user wants to see it. You cannot read it"
-            }
+            Tool::OpenPage => "open_url (url) opens a web page for the user, beginning with https://, only if the user wants to see it. You cannot read it",
             Tool::UseApp => {
-                "use_app (name) shows you the window of an app and lets you work in it: read, click, type. Only if the user wants to know or have done something there. name is the name of an app, never of a field, a button or a menu: for those use the app in front"
+                "open_app (name) opens an app or brings it to the front, shows you its window and lets you work in it: read, click, type. Only if the user wants that app, or to know or have done something there. name is the name of an app, never of a field, a button or a menu: for those use the app in front"
             }
             Tool::Ask => {
                 "ask (question) only while you work in an app and cannot go on: the user has to choose between things you see there, or to type a password. Never to ask what they want"
             }
-            Tool::Volume => "volume (to) changes how loud the whole computer is. to: up, down, mute, unmute, or a number from 0 to 100",
+            Tool::Volume => "set_volume (level) changes how loud the whole computer is. level: up, down, mute, unmute, or a number from 0 to 100",
             Tool::Arrange => {
-                "arrange (app, to) moves and resizes the window of an app: fill for the whole screen, left half, right half and so on. Only if the user wants a window somewhere or larger"
+                "move_window (app, position) moves and resizes the window of an app: fill for the whole screen, left half, right half and so on. Only if the user wants a window somewhere or larger"
             }
             Tool::Play => {
                 "play_game (game) plays 2048, Tetris or Minecraft for the user, by itself and in a window of its own. You need no tab and no page for it. Only for these three games"
@@ -278,16 +281,16 @@ impl Tool {
             Tool::FindFiles => {
                 "find_files (kind, place, name) finds files on this computer, the newest first: screen recordings, screenshots, documents and so on. Use it whenever the user speaks of a file, also to open or delete it. You need no app for it. name is a part of its name, or empty if the user has not said one. You cannot know a path without it"
             }
-            Tool::UseFile => {
-                "use_file (file, to) does something with one file that find_files has found: open, show it in its folder, or trash. file is its number, such as f1. If the user wants it deleted, use trash: Helios asks the user itself"
-            }
+            Tool::OpenFile => "open_file (file) opens a file that find_files has found. file is its number, such as f1",
+            Tool::ShowFile => "show_file (file) shows such a file in its folder",
+            Tool::TrashFile => "move_to_trash (file) deletes such a file. Helios asks the user itself, so do not ask",
             Tool::Pointer => {
                 "move_pointer (to) moves the user's mouse pointer or cursor to a part of the screen: top, bottom, left, right, middle, top left and so on. To move it onto a button or a link, work in the app instead"
             }
             Tool::Think => {
                 "think (question) asks a stronger and slower model for a plan or an answer. Only for a hard job: many steps, careful analysis, or when what you try does not work. question says what you need to know"
             }
-            Tool::Timer => "timer (minutes, about) reminds the user later, only if the user asks for a reminder",
+            Tool::Timer => "set_reminder (minutes, message) reminds the user later, only if the user asks for a reminder",
             Tool::Remember => "remember (text) keeps a fact for all later talks, only if the user asks for it",
             Tool::Search => {
                 "search (query) looks something up on the web and gives you what the pages say: weather, news, prices, opening times, everything recent, and what you do not know for sure. Then name the page the answer comes from"
@@ -301,18 +304,18 @@ impl Tool {
             Tool::Answer => &[("text", "\"\\\"\" char+ \"\\\"\""), ("claims", "claims")],
             Tool::Calculate => &[("expression", "short")],
             Tool::OpenApp => &[("name", "short")],
-            Tool::OpenPage => &[("address", "long")],
-            Tool::Timer => &[("minutes", "minutes"), ("about", "short")],
+            Tool::OpenPage => &[("url", "long")],
+            Tool::Timer => &[("minutes", "minutes"), ("message", "short")],
             Tool::Remember => &[("text", "long")],
             Tool::Search => &[("query", "short")],
             Tool::UseApp => &[("name", "short")],
             Tool::Ask => &[("question", "long")],
             Tool::Pointer => &[("to", "places")],
-            Tool::Volume => &[("to", "volumes")],
-            Tool::Arrange => &[("app", "short"), ("to", "areas")],
+            Tool::Volume => &[("level", "volumes")],
+            Tool::Arrange => &[("app", "short"), ("position", "areas")],
             Tool::Play => &[("game", "games")],
             Tool::FindFiles => &[("kind", "kinds"), ("place", "folders"), ("name", "part")],
-            Tool::UseFile => &[("file", "files"), ("to", "uses")],
+            Tool::OpenFile | Tool::ShowFile | Tool::TrashFile => &[("file", "files")],
             Tool::Think => &[("question", "long")],
         }
     }
@@ -337,7 +340,6 @@ pub fn grammar(tools: &[Tool], screen: Option<&Choices>, files: &[usize]) -> Str
     rules += &format!("games ::= {}\n", helios_fast::games::names().map(|name| format!("\"\\\"{name}\\\"\"")).join(" | "));
     rules += &format!("kinds ::= {}\n", Sort::ALL.map(|sort| format!("\"\\\"{}\\\"\"", sort.word())).join(" | "));
     rules += &format!("folders ::= {}\n", Place::ALL.map(|place| format!("\"\\\"{}\\\"\"", place.word())).join(" | "));
-    rules += &format!("uses ::= {}\n", Use::ALL.map(|one| format!("\"\\\"{}\\\"\"", one.word())).join(" | "));
     rules += "part ::= \"\\\"\" char{0,60} \"\\\"\"\n";
     if !files.is_empty() {
         rules += &format!("files ::= {}\n", files.iter().map(|number| format!("\"\\\"f{number}\\\"\"")).collect::<Vec<_>>().join(" | "));
@@ -389,7 +391,6 @@ fn fits(json: &Json, tool: Tool) -> bool {
             (_, Some((_, "games"))) => value.as_str().is_some_and(|word| helios_fast::games::names().contains(&word)),
             (_, Some((_, "kinds"))) => value.as_str().is_some_and(|word| Sort::ALL.iter().any(|sort| sort.word() == word)),
             (_, Some((_, "folders"))) => value.as_str().is_some_and(|word| Place::ALL.iter().any(|place| place.word() == word)),
-            (_, Some((_, "uses"))) => value.as_str().is_some_and(|word| Use::ALL.iter().any(|one| one.word() == word)),
             (_, Some((_, "files"))) => value.as_str().is_some_and(|word| file_number(word).is_some()),
             (_, Some((_, "part"))) => length <= 60,
             (_, Some((_, "volumes"))) => value.as_str().is_some_and(|word| Loud::read(word).is_some()),
@@ -453,19 +454,19 @@ pub fn parse(text: &str, tools: &[Tool]) -> Result<Reply> {
         Tool::Answer => Call::Answer(word("text")?),
         Tool::Calculate => Call::Calculate(word("expression")?),
         Tool::OpenApp => Call::OpenApp(word("name")?),
-        Tool::OpenPage => Call::OpenPage(word("address")?),
+        Tool::OpenPage => Call::OpenPage(word("url")?),
         Tool::Remember => Call::Remember(word("text")?),
         Tool::Search => Call::Search(word("query")?),
         Tool::UseApp => Call::UseApp(word("name")?),
         Tool::Ask => Call::Ask(word("question")?),
-        Tool::Volume => Call::Volume(Loud::read(&word("to")?).ok_or_else(|| bad("no such volume"))?),
+        Tool::Volume => Call::Volume(Loud::read(&word("level")?).ok_or_else(|| bad("no such volume"))?),
         Tool::Pointer => {
             let to = word("to")?;
             Call::Pointer(Spot::ALL.into_iter().find(|spot| spot.word() == to).ok_or_else(|| bad("no such place"))?)
         }
         Tool::Think => Call::Think(word("question")?),
         Tool::Arrange => {
-            let to = word("to")?;
+            let to = word("position")?;
             Call::Arrange { app: word("app")?, to: Area::ALL.into_iter().find(|area| area.word() == to).ok_or_else(|| bad("no such place"))? }
         }
         Tool::Play => {
@@ -480,17 +481,18 @@ pub fn parse(text: &str, tools: &[Tool]) -> Result<Reply> {
                 name: word("name")?,
             }
         }
-        Tool::UseFile => {
-            let to = word("to")?;
-            Call::UseFile {
-                file: file_number(&word("file")?).ok_or_else(|| bad("no such file"))?,
-                to: Use::ALL.into_iter().find(|one| one.word() == to).ok_or_else(|| bad("no such use"))?,
-            }
+        Tool::OpenFile | Tool::ShowFile | Tool::TrashFile => {
+            let to = match tool {
+                Tool::OpenFile => Use::Open,
+                Tool::ShowFile => Use::Show,
+                _ => Use::Trash,
+            };
+            Call::UseFile { file: file_number(&word("file")?).ok_or_else(|| bad("no such file"))?, to }
         }
         Tool::Timer => {
             let minutes = json.get("minutes").and_then(Json::as_int).and_then(|minutes| u32::try_from(minutes).ok());
             let minutes = minutes.filter(|minutes| (1..=MOST_MINUTES).contains(minutes)).ok_or_else(|| bad("minutes"))?;
-            Call::Timer { minutes, about: word("about")? }
+            Call::Timer { minutes, about: word("message")? }
         }
     };
     let claims = json.get("claims").and_then(Json::as_str).and_then(Claim::read);
@@ -612,7 +614,10 @@ impl Private {
 mod tests {
     use super::*;
 
-    const ALL: [Tool; 14] = [
+    const ALL: [Tool; 17] = [
+        Tool::OpenFile,
+        Tool::ShowFile,
+        Tool::TrashFile,
         Tool::Arrange,
         Tool::Play,
         Tool::Volume,
@@ -635,10 +640,16 @@ mod tests {
         assert_eq!(call(r#""answer","text":"It is \"441\".""#), Ok(Call::Answer("It is \"441\".".into())));
         assert_eq!(call(r#""calculate","expression":"1+1""#), Ok(Call::Calculate("1+1".into())));
         assert_eq!(call(r#""open_app","name":"Mail""#), Ok(Call::OpenApp("Mail".into())));
-        assert_eq!(call(r#""timer","minutes":10,"about":"pizza""#), Ok(Call::Timer { minutes: 10, about: "pizza".into() }));
+        assert_eq!(call(r#""set_reminder","minutes":10,"message":"pizza""#), Ok(Call::Timer { minutes: 10, about: "pizza".into() }));
         assert_eq!(call(r#""remember","text":"locker 212""#), Ok(Call::Remember("locker 212".into())));
         assert_eq!(call(r#""search","query":"weather""#), Ok(Call::Search("weather".into())));
-        assert_eq!(call(r#""use_app","name":"Mail""#), Ok(Call::UseApp("Mail".into())));
+        // The same name, and never both: which one it is depends on whether Helios can work in apps.
+        let apps = parse(r#"{"say":"","do":"open_app","name":"Mail"}"#, &[Tool::Answer, Tool::UseApp]).map(|reply| reply.call);
+        assert_eq!(apps, Ok(Call::UseApp("Mail".into())));
+        assert_eq!(call(r#""move_window","app":"Mail","position":"left half""#), Ok(Call::Arrange { app: "Mail".into(), to: Area::Left }));
+        assert_eq!(call(r#""set_volume","level":"20""#), Ok(Call::Volume(Loud::To(20))));
+        assert_eq!(call(r#""move_to_trash","file":"f3""#), Ok(Call::UseFile { file: 3, to: Use::Trash }));
+        assert!(call(r#""move_to_trash","file":"/etc/hosts""#).is_err(), "never a path");
         assert_eq!(call(r#""ask","question":"Which one?""#), Ok(Call::Ask("Which one?".into())));
         assert_eq!(call(r#""think","question":"How?""#), Ok(Call::Think("How?".into())));
     }
@@ -650,8 +661,8 @@ mod tests {
             "hello",
             "{}",
             r#"{"say":"x","do":"delete_all"}"#,
-            r#"{"say":"x","do":"timer","minutes":0,"about":"x"}"#,
-            r#"{"say":"x","do":"timer","minutes":99999,"about":"x"}"#,
+            r#"{"say":"x","do":"set_reminder","minutes":0,"message":"x"}"#,
+            r#"{"say":"x","do":"set_reminder","minutes":99999,"message":"x"}"#,
             r#"{"say":"x","do":"open_app"}"#,
             r#"{"do":"answer","text":"x"}"#,
             r#"{"say":"x","do":"answer","text":"x"} and more"#,
@@ -667,7 +678,7 @@ mod tests {
         let rules = grammar(&[Tool::Answer, Tool::Timer], None, &[]);
         assert!(
             rules.contains(
-                r#"tool ::= "\"answer\"" ",\"text\":" "\"" char+ "\"" ",\"claims\":" claims | "\"timer\"" ",\"minutes\":" minutes ",\"about\":" short"#
+                r#"tool ::= "\"answer\"" ",\"text\":" "\"" char+ "\"" ",\"claims\":" claims | "\"set_reminder\"" ",\"minutes\":" minutes ",\"message\":" short"#
             ),
             "{rules}"
         );
@@ -701,7 +712,7 @@ mod tests {
             r#"{"say":"","do":"answer","text":"x","query":"y"}"#,
             r#"{"say":"","do":"answer","text":"x","run":"y"}"#,
             r#"{"say":"","do":"answer","text":null}"#,
-            r#"{"say":"","do":"timer","minutes":"5","about":"x"}"#,
+            r#"{"say":"","do":"set_reminder","minutes":"5","message":"x"}"#,
             r#"{"say":"","do":["answer"],"text":"x"}"#,
             r#"```json {"say":"","do":"answer","text":"x"} ```"#,
             r#"[{"say":"","do":"answer","text":"x"}]"#,
@@ -715,11 +726,11 @@ mod tests {
         let json = Json::parse(schema(&[Tool::Answer, Tool::Timer, Tool::Remember]).as_bytes()).unwrap();
         let names = |json: &Json| if let Json::Object(members) = json { members.iter().map(|(name, _)| name.clone()).collect() } else { vec![] };
         let fields = names(json.get("properties").unwrap());
-        assert_eq!(fields, ["say", "do", "text", "claims", "minutes", "about"], "text stands directly behind do, so an answer can be read while it grows");
+        assert_eq!(fields, ["say", "do", "text", "claims", "minutes", "message"], "text stands directly behind do, so an answer can be read while it grows");
         let required: Vec<_> = json.get("required").and_then(Json::as_list).unwrap().iter().filter_map(Json::as_str).collect();
         assert_eq!((required, json.get("additionalProperties")), (fields.iter().map(String::as_str).collect(), Some(&Json::Bool(false))));
         let text = json.to_string();
-        assert!(text.contains(r#""enum":["answer","timer","remember"]"#) && text.contains(r#""minutes":{"type":["integer","null"]}"#), "{text}");
+        assert!(text.contains(r#""enum":["answer","set_reminder","remember"]"#) && text.contains(r#""minutes":{"type":["integer","null"]}"#), "{text}");
         assert!(text.contains(r#""claims":{"type":["string","null"],"enum":["nothing","done","will","not done",null]}"#), "{text}");
     }
 

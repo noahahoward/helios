@@ -267,7 +267,7 @@ impl Desk {
             let path = folder.join(name);
             fs::write(&path, "").ok()?;
             let made = now - Duration::from_secs(minutes * 60);
-            Some(helios_platform::files::File { path, is_folder: false, bytes: 4_066_238, made, changed: made, which: (1, number as u64) })
+            Some(helios_platform::files::File { path, is_folder: false, holds_more: false, bytes: 4_066_238, made, changed: made, which: (1, number as u64) })
         };
         Self(Arc::new(Mutex::new((names.iter().enumerate().filter_map(file).collect(), vec![]))))
     }

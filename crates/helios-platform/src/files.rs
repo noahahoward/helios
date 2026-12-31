@@ -167,7 +167,10 @@ pub fn is_the_users(below_home: &Path) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct File {
     pub path: PathBuf,
+    /// It looks like a folder to the user.
     pub is_folder: bool,
+    /// It really is one on the disk, also if it looks like one file, as some documents and projects do.
+    pub holds_more: bool,
     pub bytes: u64,
     pub made: SystemTime,
     pub changed: SystemTime,
@@ -239,7 +242,7 @@ mod tests {
     #[test]
     fn another_file_with_the_same_name_is_another_file() {
         let time = SystemTime::UNIX_EPOCH;
-        let file = File { path: "/a/b.mov".into(), is_folder: false, bytes: 7, made: time, changed: time, which: (1, 2) };
+        let file = File { path: "/a/b.mov".into(), is_folder: false, holds_more: false, bytes: 7, made: time, changed: time, which: (1, 2) };
         assert!(file.is_still(&file.clone()) && file.name() == "b.mov");
         assert!(!file.is_still(&File { which: (1, 3), ..file.clone() }) && !file.is_still(&File { bytes: 8, ..file.clone() }));
     }

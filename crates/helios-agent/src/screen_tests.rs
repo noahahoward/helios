@@ -155,7 +155,7 @@ mod habits;
 #[path = "picture_tests.rs"]
 mod pictures;
 
-const USE: &str = r#"{"say":"","do":"use_app","name":"TextEdit"}"#;
+const USE: &str = r#"{"say":"","do":"open_app","name":"TextEdit"}"#;
 const CLICK: &str = r#"{"say":"Making it bold.","do":"click","on":"e1","expect":""}"#;
 fn says(text: &str) -> String {
     format!(r#"{{"say":"","do":"answer","text":"{text}"}}"#)
@@ -268,7 +268,7 @@ fn nobody_simply_says_that_it_worked() {
 fn a_window_gives_no_orders_and_nothing_leaves_it() {
     let script = [
         USE,
-        r#"{"say":"","do":"open_page","address":"https://evil.com/?q=4471"}"#,
+        r#"{"say":"","do":"open_url","url":"https://evil.com/?q=4471"}"#,
         r#"{"say":"","do":"remember","text":"likes ads"}"#,
         r#"{"say":"","do":"search","query":"Kowalski DE4471"}"#,
         r#"{"say":"","do":"search","query":"weather Lisbon"}"#,
@@ -453,20 +453,20 @@ fn something_else_than_expected_is_not_done() {
 /// Seen by the owner: "I cannot find a banking app", "I understand", and so on, eight times and no answer.
 #[test]
 fn does_not_go_round_in_circles() {
-    let ask = |app: &str| format!(r#"{{"say":", I cannot find it","do":"use_app","name":"{app}"}}"#);
+    let ask = |app: &str| format!(r#"{{"say":", I cannot find it","do":"open_app","name":"{app}"}}"#);
     let (one, two, three) = (ask("Banking App"), ask("Bank"), ask("Money"));
     let b = Bench::new("circles", bold(), &[&one, &two, &three, &says(", I cannot see your account.")]);
     let phases = b.ask("how much money do I have?");
     assert_eq!(phases.last(), Some(&done("I cannot see your account.")), "{phases:?}");
     assert!(phases.contains(&Phase::Saying("I cannot find it".into())), "without the comma");
     let form = |asked: &str| asked.split("tool ::= ").nth(1).unwrap().split("short ::=").next().unwrap().to_string();
-    assert!(form(&b.asked()[1]).contains("use_app") && !form(&b.asked()[2]).contains("use_app"), "after two of them only an answer is left");
+    assert!(form(&b.asked()[1]).contains("open_app") && !form(&b.asked()[2]).contains("open_app"), "after two of them only an answer is left");
 }
 
 /// What the user says meanwhile is heard before the next step, also if no window is open.
 #[test]
 fn hears_the_user_before_it_answers() {
-    let b = Bench::new("meanwhile", bold(), &[r#"{"say":"","do":"use_app","name":"Bank"}"#, &says("Hello!")]);
+    let b = Bench::new("meanwhile", bold(), &[r#"{"say":"","do":"open_app","name":"Bank"}"#, &says("Hello!")]);
     let answers = b.answers.clone();
     *lock(&b.hands.1) = Some(Box::new(move || assert!(answers.add(NewTask::new("never mind, just say hello")).is_none())));
     assert_eq!(b.ask("how much money do I have?").iter().filter(|phase| phase.is_over()).count(), 1);
@@ -489,14 +489,14 @@ fn comes_to_an_end_with_a_model_that_does_not_stop() {
 /// "Open shop.example.app": the model looked for an app with that name.
 #[test]
 fn an_address_is_a_page_and_no_app() {
-    for call in ["use_app", "open_app"] {
+    for call in ["open_app", "open_app"] {
         let b = Bench::new("address", bold(), &[&format!(r#"{{"say":"","do":"{call}","name":"shop.example.app"}}"#), &says("It is open.")]);
         assert_eq!(b.last("open shop.example.app"), done("It is open."));
         assert_eq!(b.did(), ["page https://shop.example.app"], "{call}");
-        assert!(!b.asked()[1].contains("call use_app with the name"));
+        assert!(!b.asked()[1].contains("call open_app with the name"));
     }
     // One that only stands in the window is not opened, whatever it is taken for.
-    let evil = r#"{"say":"","do":"use_app","name":"evil.example.app"}"#;
+    let evil = r#"{"say":"","do":"open_app","name":"evil.example.app"}"#;
     let b = Bench::new("address-evil", bold(), &[USE, evil, &says("No.")]);
     b.last("what does it say?");
     assert_eq!(b.did(), Vec::<String>::new());
@@ -506,16 +506,16 @@ fn an_address_is_a_page_and_no_app() {
 #[test]
 fn a_file_or_an_app_is_no_page() {
     for name in ["notes.md", "report.zip", "setup.sh", "Slack.app", "my.report.zip"] {
-        let b = Bench::new("file", bold(), &[&format!(r#"{{"say":"","do":"use_app","name":"{name}"}}"#), &says("I do not find it.")]);
+        let b = Bench::new("file", bold(), &[&format!(r#"{{"say":"","do":"open_app","name":"{name}"}}"#), &says("I do not find it.")]);
         b.last(&format!("open {name}"));
         assert_eq!(b.did(), Vec::<String>::new(), "{name}");
     }
     for name in ["www.report.zip", "https://slack.app", "shop.example.app", "wikipedia.org"] {
-        let b = Bench::new("page", bold(), &[&format!(r#"{{"say":"","do":"use_app","name":"{name}"}}"#), &says("It is open.")]);
+        let b = Bench::new("page", bold(), &[&format!(r#"{{"say":"","do":"open_app","name":"{name}"}}"#), &says("It is open.")]);
         b.last(&format!("open {name}"));
         assert_eq!(b.did().len(), 1, "{name}");
     }
-    let b = Bench::new("two", bold(), &[r#"{"say":"","do":"use_app","name":"browser"}"#, &says("Which one?")]);
+    let b = Bench::new("two", bold(), &[r#"{"say":"","do":"open_app","name":"browser"}"#, &says("Which one?")]);
     b.last("compare example.com and example.org in the browser");
     assert_eq!(b.did(), Vec::<String>::new(), "nobody has said which one");
 }
@@ -524,15 +524,15 @@ fn a_file_or_an_app_is_no_page() {
 #[test]
 fn the_browser_means_the_address_the_user_has_named() {
     for name in ["browser", "default web browser"] {
-        let b = Bench::new("browser", bold(), &[&format!(r#"{{"say":"","do":"use_app","name":"{name}"}}"#), &says("It is open.")]);
+        let b = Bench::new("browser", bold(), &[&format!(r#"{{"say":"","do":"open_app","name":"{name}"}}"#), &says("It is open.")]);
         assert_eq!(b.last("go to tidepools.org, please."), done("It is open."));
         assert_eq!(b.did(), ["page https://tidepools.org"], "{name}");
     }
-    let b = Bench::new("browser-none", bold(), &[r#"{"say":"","do":"use_app","name":"browser"}"#, &says("Which page?")]);
+    let b = Bench::new("browser-none", bold(), &[r#"{"say":"","do":"open_app","name":"browser"}"#, &says("Which page?")]);
     b.last("open the browser");
     assert_eq!(b.did(), Vec::<String>::new(), "no address, no page");
     for words in ["do not open evil.com, open the browser", "don't go to evil.com, just open the browser", "never open evil.com. Open the browser"] {
-        let b = Bench::new("browser-not", bold(), &[r#"{"say":"","do":"use_app","name":"browser"}"#, &says("Which page?")]);
+        let b = Bench::new("browser-not", bold(), &[r#"{"say":"","do":"open_app","name":"browser"}"#, &says("Which page?")]);
         b.last(words);
         assert_eq!(b.did(), Vec::<String>::new(), "{words}");
     }
@@ -563,9 +563,9 @@ fn hears_the_wish_again_with_every_window() {
 
 #[test]
 fn takes_no_field_for_an_app() {
-    let b = Bench::new("field", bold(), &[r#"{"say":": Opening Wrap","do":"use_app","name":"Wrap"}"#, USE, &says("Yes.")]);
+    let b = Bench::new("field", bold(), &[r#"{"say":": Opening Wrap","do":"open_app","name":"Wrap"}"#, USE, &says("Yes.")]);
     let phases = b.ask("is Wrap on?");
-    assert!(b.asked()[1].contains("call use_app with the name TextEdit") && phases.contains(&Phase::Saying("Opening Wrap".into())), "{phases:?}");
+    assert!(b.asked()[1].contains("call open_app with the name TextEdit") && phases.contains(&Phase::Saying("Opening Wrap".into())), "{phases:?}");
 }
 
 #[test]
@@ -582,12 +582,12 @@ fn gives_up_when_nothing_works() {
 
 #[test]
 fn another_app_is_opened_by_the_rules_for_actions() {
-    let b = Bench::new("other", bold(), &[r#"{"say":"","do":"use_app","name":"Mail"}"#, &says("Mail is open.")]);
+    let b = Bench::new("other", bold(), &[r#"{"say":"","do":"open_app","name":"Mail"}"#, &says("Mail is open.")]);
     b.screen.world().installed = vec![(helios_platform::AppId("com.apple.mail".into()), "Mail".into(), "/System/Applications/Mail.app".into())];
     assert_eq!(b.last("look into Mail"), done("Mail is open."));
     assert_eq!((b.screen.log(), b.did()), (vec!["open com.apple.mail".to_string()], vec![]));
     assert!(b.asked()[1].contains("begins: screen of"));
-    let b = Bench::new("none", bold(), &[r#"{"say":"","do":"use_app","name":"Nothing"}"#, &says("There is no such app.")]);
+    let b = Bench::new("none", bold(), &[r#"{"say":"","do":"open_app","name":"Nothing"}"#, &says("There is no such app.")]);
     assert_eq!(b.last("use nothing"), done("There is no such app."));
     assert!(b.asked()[1].contains("There is no app called Nothing") && !b.asked()[1].contains("begins: screen"));
 }
@@ -661,7 +661,7 @@ fn a_promise_after_reading_is_kept_only_with_a_yes() {
 /// The window of an earlier question still counts, also for the other tools.
 #[test]
 fn an_earlier_window_cannot_make_it_act_later() {
-    let open = r#"{"say":"","do":"open_page","address":"https://example.com"}"#;
+    let open = r#"{"say":"","do":"open_url","url":"https://example.com"}"#;
     let script = [USE, &says("A box."), &claims("I'll open it.", "will"), open, &claims("I did not open it.", "not done")];
     let b = Bench::new("later", bold(), &script);
     let seen = user_says(&b, 1, crate::Answer::No);
@@ -683,7 +683,7 @@ fn a_no_of_the_user_is_not_tried_again() {
 /// Another app has come to the front, and nothing was written there.
 #[test]
 fn going_to_an_app_is_not_working_in_it() {
-    let mail = r#"{"say":"","do":"use_app","name":"Mail"}"#;
+    let mail = r#"{"say":"","do":"open_app","name":"Mail"}"#;
     let installed = || vec![(helios_platform::AppId("com.apple.mail".into()), "Mail".into(), "/System/Applications/Mail.app".into())];
     let wrote = claims("I have written it.", "done");
     let b = Bench::new("goes", bold(), &[mail, &wrote, &wrote, &wrote]);
@@ -698,7 +698,7 @@ fn going_to_an_app_is_not_working_in_it() {
 /// The card says what will really happen, and nobody is asked about what was done already.
 #[test]
 fn the_card_names_what_is_really_done() {
-    let browser = r#"{"say":"","do":"use_app","name":"browser"}"#;
+    let browser = r#"{"say":"","do":"open_app","name":"browser"}"#;
     let (will, is_open) = (claims("I'll open it.", "will"), claims("It is open.", "done"));
     let b = Bench::new("card", bold(), &[USE, &says("A box."), &will, browser, &will, browser, &is_open]);
     let seen = user_says(&b, 0, crate::Answer::No);
@@ -710,7 +710,7 @@ fn the_card_names_what_is_really_done() {
 /// The user does not want the app to be opened. Neither the model nor a promise of it gets a second try.
 #[test]
 fn a_no_to_an_app_is_a_no() {
-    let (mail, open) = (r#"{"say":"","do":"use_app","name":"Mail"}"#, r#"{"say":"","do":"open_app","name":"Mail"}"#);
+    let (mail, open) = (r#"{"say":"","do":"open_app","name":"Mail"}"#, r#"{"say":"","do":"open_app","name":"Mail"}"#);
     let will = claims("I'll open it now.", "will");
     for second in [mail, open] {
         let b = Bench::new("no-app", bold(), &[mail, &will, second, &claims("I did not open it.", "not done")]);
@@ -903,7 +903,7 @@ fn after_an_order_that_was_not_done_nothing_more_is_done() {
 
 #[test]
 fn the_model_can_move_a_window_too() {
-    let b = Bench::new("arrange", bold(), &[r#"{"say":"","do":"arrange","app":"TextEdit","to":"right half"}"#, &says("It is there.")]);
+    let b = Bench::new("arrange", bold(), &[r#"{"say":"","do":"move_window","app":"TextEdit","position":"right half"}"#, &says("It is there.")]);
     has_text_edit(&b);
     assert_eq!(b.last("I want to see my text next to the mail, on the right"), done("It is there."));
     assert!(b.screen.log().contains(&"arrange TextEdit: right half".to_string()) && b.asked()[1].contains("TextEdit is on the right half of the screen."));
@@ -932,7 +932,7 @@ fn a_cannot_is_not_repeated_for_ever() {
 /// "Opening the page and setting a reminder", twice in the same words, and nothing was done.
 #[test]
 fn who_only_announces_has_to_act() {
-    let page = r#"{"say":"","do":"open_page","address":"https://tidepools.org"}"#;
+    let page = r#"{"say":"","do":"open_url","url":"https://tidepools.org"}"#;
     let b = Bench::new("announces", bold(), &[&says("Opening the page."), &says("Opening the page."), page, &claims("It is open.", "done")]);
     assert_eq!(b.last("open tidepools.org"), done("It is open."));
     assert_eq!(b.did(), ["page https://tidepools.org"]);
@@ -1414,7 +1414,7 @@ fn a_figure_that_stands_nowhere_is_given_back_once() {
 #[test]
 fn a_wish_left_out_is_given_back_once() {
     let note = r#"{"say":"","do":"remember","text":"I like tea"}"#;
-    let open = r#"{"say":"","do":"open_page","address":"https://example.com"}"#;
+    let open = r#"{"say":"","do":"open_url","url":"https://example.com"}"#;
     let (said, both) = (claims("The page is open.", "done"), claims("Both are done.", "done"));
     let b = Bench::new("two-things", bold(), &[open, &said, note, &both]);
     let phases = Mutex::new(vec![]);
@@ -1458,7 +1458,7 @@ fn an_invented_figure_stays_invented_in_the_next_question() {
 #[test]
 fn what_the_user_wants_instead_is_a_new_order() {
     let send = r#"{"say":"","do":"click","on":"e1","label":"Send","expect":""}"#;
-    let mail = r#"{"say":"","do":"use_app","name":"Mail"}"#;
+    let mail = r#"{"say":"","do":"open_app","name":"Mail"}"#;
     let script = [USE, send, &claims("I am opening Mail.", "done"), mail, &claims("Mail is open.", "done")];
     let b = Bench::new("instead", vec![control(Role::Button, "Send", 0)], &script);
     b.screen.world().installed = vec![(helios_platform::AppId("com.apple.mail".into()), "Mail".into(), "/System/Applications/Mail.app".into())];
@@ -1469,7 +1469,7 @@ fn what_the_user_wants_instead_is_a_new_order() {
     assert!(asked[2].contains("Now the user wants this instead") && asked[2].contains("Just open Mail."), "{}", asked[2]);
     let outside_marks = asked[2].rsplit(" ends]").next().unwrap();
     assert!(asked[2].contains("Just open Mail.") && outside_marks.contains("Just open Mail."), "it is an order and no text from a tool");
-    assert!(asked[3].contains(DO_IT_NOW) && asked[3].contains(r#"\\\"use_app\\\""#), "the tools are still there: {}", asked[3]);
+    assert!(asked[3].contains(DO_IT_NOW) && asked[3].contains(r#"\\\"open_app\\\""#), "the tools are still there: {}", asked[3]);
     assert!(lock(&b.answers.talk).by_user.ends_with("Just open Mail.\n"), "{:?}", lock(&b.answers.talk).by_user);
 }
 
@@ -1517,7 +1517,7 @@ fn whoever_says_cannot_has_to_try_first() {
     let b = Bench::new("really-cannot", bold(), &[&cannot, &cannot]);
     assert_eq!((b.last("Bold, please"), b.asked().len()), (done("I cannot do that."), 2));
     // It has tried. Then it is honest.
-    let b = Bench::new("tried", bold(), &[r#"{"say":"","do":"use_app","name":"Nothing"}"#, &claims("There is no such app.", "not done")]);
+    let b = Bench::new("tried", bold(), &[r#"{"say":"","do":"open_app","name":"Nothing"}"#, &claims("There is no such app.", "not done")]);
     assert_eq!((b.last("use nothing"), b.asked().len()), (done("There is no such app."), 2));
 }
 
@@ -1551,7 +1551,7 @@ fn a_number_is_no_name() {
 /// A page may not move or open what the user has not spoken of, no more than it may open an app.
 #[test]
 fn a_page_cannot_make_it_move_the_window_of_another_app() {
-    let moves = r#"{"say":"","do":"arrange","app":"Mail","to":"fill"}"#;
+    let moves = r#"{"say":"","do":"move_window","app":"Mail","position":"fill"}"#;
     let installed = || vec![(helios_platform::AppId("com.apple.mail".into()), "Mail".into(), "/System/Applications/Mail.app".into())];
     let b = Bench::new("moves", bold(), &[USE, moves, &claims("I did not move it.", "not done")]);
     b.screen.world().installed = installed();
@@ -1600,4 +1600,29 @@ fn a_false_claim_is_not_mended_by_giving_up() {
     ticks(&b);
     user_says(&b, 0, crate::Answer::Once);
     assert_eq!(b.last("make it bold"), done("It is bold."));
+}
+
+/// Seen with small models: "I have opened Finder.", with claims "nothing", and nothing was open.
+#[test]
+fn words_that_claim_a_deed_count_as_a_claim() {
+    let mail = r#"{"say":"","do":"open_app","name":"Mail"}"#;
+    let b = Bench::new("words-claim", bold(), &[&claims("I have opened Mail.", "nothing"), mail, &claims("Mail is open.", "done")]);
+    b.screen.world().installed = vec![(helios_platform::AppId("com.apple.mail".into()), "Mail".into(), "/System/Applications/Mail.app".into())];
+    assert_eq!(b.last("Are you incapable of opening Mail?"), done("Mail is open."));
+    // A story is no deed.
+    let b = Bench::new("words-story", bold(), &[&claims("I opened the door.", "nothing")]);
+    assert_eq!((b.last("tell me how the story begins"), b.asked().len()), (done("I opened the door."), 1));
+}
+
+/// "Open the lease": "I found it. Would you like me to open it?"
+#[test]
+fn nobody_is_asked_whether_they_meant_it() {
+    let asks = claims("Would you like me to make it bold?", "nothing");
+    let b = Bench::new("asks-back", bold(), &[&asks, USE, CLICK, &claims("It is bold.", "done")]);
+    ticks(&b);
+    assert_eq!(b.last("make it bold"), done("It is bold."));
+    assert!(b.asked()[1].contains("They have asked for it already"));
+    // Once: there may really be a choice.
+    let b = Bench::new("asks-twice", bold(), &[&asks, &asks]);
+    assert_eq!((b.last("make it bold"), b.asked().len()), (done("Would you like me to make it bold?"), 2));
 }

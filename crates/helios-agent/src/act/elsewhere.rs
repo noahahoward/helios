@@ -204,7 +204,7 @@ impl Hand {
         let wanted = real(path);
         if wanted.extension().is_some_and(|ending| ending == "app") {
             let found = self.apps.installed().into_iter().find(|(_, _, installed)| real(installed) == wanted);
-            let other = || format!("open \"{}\" with use_app.", helios_actions::text::clean(&hit.label));
+            let other = || format!("open \"{}\" with open_app.", helios_actions::text::clean(&hit.label));
             return Some(found.map(|(_, name, _)| Action::OpenApp(name)).ok_or_else(other));
         }
         // A folder with an ending may be a program or a package.
@@ -237,7 +237,7 @@ impl Hand {
             return Err(Problem::new(ErrorCode::Stopped));
         }
         if !self.reader.raise(&app, at) {
-            return Ok(refused(scene, "that window cannot be brought forward. Use use_app."));
+            return Ok(refused(scene, "that window cannot be brought forward. Use open_app."));
         }
         self.apps.activate(&app)?;
         thread::sleep(COMES_UP.min(Duration::from_millis(150)));
