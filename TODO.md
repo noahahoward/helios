@@ -7,6 +7,11 @@ what has changed for the user goes into `CHANGELOG.md`.
 
 - [ ] Merge into `main`, so that updates begin to arrive: Helios follows only that branch. The install line in the README works for everybody
       from then on.
+- [ ] A net of what belongs together, learned from what has worked: 2048 is played in the browser because it is not installed here, a video is
+      paused with the space bar, "my notes" means this one app. Only from steps that were seen to work and from corrections by the user,
+      never from the text of a page. The model gets the two or three that fit the request, not all of them. The user can see and delete
+      them, and they never stand for a yes. First version: which app or site a thing belongs to. Measure it: the same kinds of wishes a
+      second time, with the net and without it.
 - [ ] Autonomy in three levels in place of one switch. Low: a card before every click, key and text. Medium, as it is now: the rules decide what
       needs a yes, and the model may also ask for one, but never lift one. High: today's full autonomy.
 - [ ] A button in the settings for uninstalling, as Anode has one. So far it is a command.

@@ -173,7 +173,9 @@ pub(crate) fn find(files: &dyn Files, wanted: &Wanted, shelf: &mut Shelf) -> Res
             found.closed.join(", ")
         ));
     } else if is_there {
-        lines.push("Now call open_file, show_file or move_to_trash with its number, if the user wants that.".into());
+        lines.push(
+            "If the user has said to open, show or delete it, do that now: open_file, show_file or move_to_trash with its number. Do not ask first.".into(),
+        );
     }
     Ok((lines.join("\n"), is_there))
 }
