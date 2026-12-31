@@ -149,7 +149,7 @@ impl Hand {
 
     /// The icons of the Dock, the symbols at the right of the menu bar and the controls of their open panels, each with its app.
     pub(crate) fn bars(&self) -> Vec<(App, helios_platform::Element)> {
-        const PARTS: [&str; 3] = ["com.apple.dock", "com.apple.controlcenter", "com.apple.systemuiserver"];
+        const PARTS: [&str; 4] = ["com.apple.dock", "com.apple.MenuBarAgent", "com.apple.controlcenter", "com.apple.systemuiserver"];
         let is_part = |app: &App| PARTS.iter().any(|part| app.id.0.eq_ignore_ascii_case(part)) && !self.is_closed(app);
         let apps: Vec<_> = self.apps.running().into_iter().filter(is_part).collect();
         let pids: Vec<_> = apps.iter().map(|app| app.pid).collect();
@@ -333,7 +333,9 @@ impl Hand {
             let Some(action) = moved(&scene, &now, action) else { return Ok(refused(now, "the screen changed. Look at it again.")) };
             let second = self.judge(work, &now, &action)?;
             // The user has said yes to what stood on the screen then, and not to what stands there now.
-            let is_agreed = first.level != Level::Ask || is_for_task || now.agreed(&action) == scene.agreed(&step.action);
+            // One for the whole task was for this kind of thing, in this app and on this site. The page may be another one by now.
+            let is_same_scope = || self.request(work, &scene, &step.action, first).covers(&self.request(work, &now, &action, second));
+            let is_agreed = first.level != Level::Ask || is_for_task && is_same_scope() || now.agreed(&action) == scene.agreed(&step.action);
             if (second.level, second.category) != (first.level, first.category) || !is_agreed {
                 let why = if is_agreed {
                     "what this does has changed meanwhile. Look at it again."

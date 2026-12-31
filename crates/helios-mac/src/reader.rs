@@ -245,7 +245,7 @@ const PANELS: [&str; 5] =
 /// A symbol at the right of the menu bar counts as a list that opens only if that is sure: it has a menu, or it is one of
 /// Apple's few. `owner` is the app it belongs to.
 fn extra_role(owner: Option<&str>, identifier: &str, has_menu: bool) -> Role {
-    let is_system = matches!(owner, Some("com.apple.controlcenter" | "com.apple.systemuiserver"));
+    let is_system = matches!(owner, Some("com.apple.controlcenter" | "com.apple.systemuiserver" | "com.apple.MenuBarAgent"));
     if has_menu || is_system && PANELS.contains(&identifier) { Role::Popup } else { Role::Symbol }
 }
 
@@ -791,7 +791,10 @@ impl ScreenReader for MacReader {
             let lists = root.all("AXChildren", 4).into_iter().filter(|part| kind(part).as_deref() == Some("AXList"));
             let extras = root.ask(["AXExtrasMenuBar"]).ok().and_then(|[extras]| ax(&extras));
             for holder in lists.chain(extras) {
-                let nodes = holder.all("AXChildren", 60);
+                // Since macOS 27 each symbol lies in a wrapping of its own.
+                let is_wrapping = |node: &Ax| kind(node).as_deref() == Some("AXGroup");
+                let inside = |node: Ax| if is_wrapping(&node) { node.all("AXChildren", 4) } else { vec![node] };
+                let nodes: Vec<_> = holder.all("AXChildren", 60).into_iter().flat_map(inside).collect();
                 // All of one holder have the same around them.
                 let Some(within) = nodes.first().map(context) else { continue };
                 for node in nodes {
@@ -811,7 +814,16 @@ impl ScreenReader for MacReader {
                 found.extend(elements.into_iter().filter(is_control).map(|element| (pid, element)));
             }
         }
-        found
+        // The program that draws the menu bar shows its symbols a second time, as a window of its own.
+        let mut once: Vec<(u32, Element)> = vec![];
+        for (pid, element) in found {
+            let is_there =
+                |(other, one): &(u32, Element)| *other == pid && one.role == element.role && one.label == element.label && one.frame == element.frame;
+            if !once.iter().any(is_there) {
+                once.push((pid, element));
+            }
+        }
+        once
     }
 
     fn wake(&self, app: &App) -> bool {
@@ -833,6 +845,7 @@ mod tests {
     fn only_a_symbol_that_surely_just_opens_counts_as_a_list() {
         let apple = Some("com.apple.controlcenter");
         assert_eq!(extra_role(apple, "com.apple.menuextra.wifi", false), Role::Popup);
+        assert_eq!(extra_role(Some("com.apple.MenuBarAgent"), "com.apple.menuextra.sound", false), Role::Popup, "since macOS 27");
         assert_eq!(extra_role(Some("com.example.awake"), "", true), Role::Popup, "it has a menu");
         assert_eq!(extra_role(Some("com.example.awake"), "com.apple.menuextra.wifi", false), Role::Symbol, "anybody can call itself so");
         assert_eq!(extra_role(apple, "com.apple.menuextra.airdrop", false), Role::Symbol);

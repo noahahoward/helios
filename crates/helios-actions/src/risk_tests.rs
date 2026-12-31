@@ -709,6 +709,7 @@ fn the_parts_of_the_system() {
         (CONTROL_CENTER, at(), on(Role::Popup, "Sound")),
         (CONTROL_CENTER, at(), on(Role::Popup, "Wi‑Fi, connected, 3 bars")),
         ("com.apple.systemuiserver", click(), on(Role::Popup, "Siri")),
+        ("com.apple.MenuBarAgent", click(), on(Role::Popup, "Sound")),
         (CONTROL_CENTER, at(), on(Role::Slider, "Sound")),
         (CONTROL_CENTER, drag_at.clone(), on(Role::Slider, "Display")),
         (DOCK, at(), button("Trash")),
@@ -727,6 +728,7 @@ fn the_parts_of_the_system() {
         (DOCK, at(), on(Role::MenuItem, "Empty Trash")),
         (DOCK, at(), on(Role::MenuItem, "Quit")),
         ("com.apple.notificationcenterui", at(), button("Reply")),
+        ("com.apple.MenuBarAgent", at(), on(Role::Symbol, "Screen Mirroring")),
     ] {
         let name = target.clone().map(|target| target.label).unwrap_or_default();
         assert_eq!(check(app, action, target, |_| ()).0, Ask, "{app} {name}");

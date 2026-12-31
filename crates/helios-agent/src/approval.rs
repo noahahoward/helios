@@ -81,6 +81,11 @@ impl Request {
         (self.category().can_be_allowed_for_task() && is_known).then(|| Scope { category: self.category(), app: self.app.clone(), host })
     }
 
+    /// Whether a yes to this one for the whole task covers the other as well.
+    pub(crate) fn covers(&self, other: &Self) -> bool {
+        self.scope().is_some_and(|scope| other.scope() == Some(scope))
+    }
+
     /// The button that allows it for the whole task, if there may be one.
     pub fn for_task(&self) -> Option<String> {
         Some(match self.scope()?.host {

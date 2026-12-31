@@ -631,7 +631,7 @@ fn whole_screen(file: &str) -> Result<(), Box<dyn Error>> {
     feed.stop();
     let reader = helios_mac::MacReader::default();
     let installed: Vec<_> = MacApps.installed().into_iter().filter_map(|(_, _, path)| path.canonicalize().ok()).collect();
-    const PARTS: [&str; 3] = ["com.apple.dock", "com.apple.controlcenter", "com.apple.systemuiserver"];
+    const PARTS: [&str; 4] = ["com.apple.dock", "com.apple.MenuBarAgent", "com.apple.controlcenter", "com.apple.systemuiserver"];
     // All at once, as for a model.
     let running = MacApps.running();
     let apps: Vec<_> = PARTS.iter().filter_map(|part| running.iter().find(|app| app.id.0.eq_ignore_ascii_case(part))).collect();

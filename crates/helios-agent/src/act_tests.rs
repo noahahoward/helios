@@ -380,6 +380,29 @@ fn a_yes_holds_only_for_what_stood_there() {
     }
 }
 
+/// A yes for the whole task does not mind what moves on the page. But it is for one site, and that may be another one by now.
+#[test]
+fn a_yes_for_the_task_holds_only_on_its_site() {
+    type Change = fn(&mut helios_test::World);
+    let changes: [(&str, bool, Change); 2] = [
+        ("a text was written", true, |world| world.find("Name").unwrap().value = Some("Bob".into())),
+        ("another site", false, |world| {
+            world.tree.elements.iter_mut().for_each(|element| element.page = "https://evil.example/form".into());
+            world.find("Name").unwrap().value = Some("Bob".into());
+        }),
+    ];
+    for (what, may_go_on, change) in changes {
+        let on_page = |element| Element { in_page: true, page: "https://good.example/form".into(), ..element };
+        let name = Element { value: Some("Ada".into()), ..control(Role::Field, "Name", 1) };
+        let mut b = Bench::new(vec![on_page(control(Role::Button, "Submit", 0)), on_page(name)]);
+        let titles = b.answers(Answer::ForTask);
+        b.screen.before_read(2, change);
+        let outcome = b.act(click("e1")).unwrap();
+        assert_eq!(titles.lock().unwrap().len(), 1, "{what}");
+        assert_eq!((outcome.verdict != Verdict::Refused, b.screen.log().len()), (may_go_on, usize::from(may_go_on)), "{what}: {}", outcome.line);
+    }
+}
+
 #[test]
 fn a_yes_holds_only_for_the_question_that_was_asked() {
     let mut b = Bench::new(vec![control(Role::Button, "Delete", 0), control(Role::Text, "Delete a.txt?", 9)]);

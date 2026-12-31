@@ -9,6 +9,7 @@ Still in progress, and still no app to download.
 - Helios sees the whole screen now and not only one window, and can click in the Dock, the menu bar and other windows.
 - It can move the volume and brightness sliders in Control Center, and asks before anything there that changes your Mac.
 - Password managers and the questions of the system never appear in what it sees.
+- A yes for the whole task is checked against the site once more right before Helios acts.
 
 ## 0.14.1 — 2026-12-31
 Still in progress, and still no app to download.

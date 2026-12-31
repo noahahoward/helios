@@ -155,7 +155,7 @@ const APPS: &[(Group, &[&str])] = &[
     ),
     (Group::Launcher, &["com.apple.Spotlight", "com.raycast.macos", "com.runningwithcrayons.Alfred"]),
     (Group::Installer, &["com.apple.installer", "com.apple.appstore.SoftwareUpdate"]),
-    (Group::System, &["com.apple.dock", "com.apple.controlcenter", "com.apple.systemuiserver", "com.apple.notificationcenterui"]),
+    (Group::System, &["com.apple.dock", "com.apple.MenuBarAgent", "com.apple.controlcenter", "com.apple.systemuiserver", "com.apple.notificationcenterui"]),
 ];
 
 impl Group {
