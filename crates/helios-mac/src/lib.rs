@@ -4,6 +4,7 @@
 
 mod apps;
 mod cages;
+mod caller;
 mod camera;
 mod capture;
 mod changes;
@@ -33,6 +34,7 @@ mod volume;
 
 pub use apps::{MacApps, show_the_first};
 pub use cages::MacCages;
+pub use caller::other_end;
 pub use camera::MacCamera;
 #[cfg(debug_assertions)]
 pub use capture::png;

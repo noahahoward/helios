@@ -98,6 +98,8 @@ pub struct Key<T> {
     pub fallback: fn() -> T,
 }
 
+/// Whether other agents on this computer may use the tools of Helios (`helios-mcp`).
+pub const OTHER_AGENTS: Key<bool> = Key { name: "agents.outside", fallback: || false };
 pub const OPEN_AT_LOGIN: Key<bool> = Key { name: "general.openAtLogin", fallback: || false };
 pub const KEEP_IN_MENU_BAR: Key<bool> = Key { name: "general.menuBar", fallback: || true };
 pub const SHORTCUT_OPENS: Key<Opens> = Key { name: "general.shortcutOpens", fallback: || Opens::Typing };

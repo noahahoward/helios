@@ -17,6 +17,7 @@ const LAYERS: &[&[&str]] = &[
     &["helios-core", "helios-voiceprint"],
     &["helios-actions"],
     &["helios-platform"],
+    &["helios-mcp"],
     &["helios-mac", "helios-windows"],
     &["helios-models"],
     &["helios-engine"],

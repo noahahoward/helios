@@ -1736,6 +1736,7 @@ dependencies = [
  "helios-engine",
  "helios-fast",
  "helios-mac",
+ "helios-mcp",
  "helios-models",
  "helios-platform",
  "helios-ui",
@@ -1865,6 +1866,14 @@ dependencies = [
  "objc2-speech",
  "objc2-vision",
  "raw-window-handle",
+]
+
+[[package]]
+name = "helios-mcp"
+version = "0.24.2"
+dependencies = [
+ "helios-core",
+ "helios-platform",
 ]
 
 [[package]]

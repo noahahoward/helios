@@ -97,6 +97,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return tour::hear();
     }
 
+    // What another agent starts to use the tools of Helios. It only passes messages on to the Helios that runs.
+    if std::env::args().nth(1).as_deref() == Some("--mcp") {
+        helios_mcp::relay_stdio(&helios_mcp::socket(&paths::run()), &helios_mcp::tools(&helios_fast::games::names()));
+        return Ok(());
+    }
     if std::env::args().nth(1).as_deref() == Some("--leave-login") {
         helios_mac::leave_login();
         return Ok(());

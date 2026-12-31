@@ -11,6 +11,7 @@ helios-agent = { path = "../helios-agent" }
 helios-core = { path = "../helios-core" }
 helios-fast = { path = "../helios-fast" }
 helios-engine = { path = "../helios-engine" }
+helios-mcp = { path = "../helios-mcp" }
 helios-models = { path = "../helios-models" }
 helios-platform = { path = "../helios-platform" }
 helios-ui = { path = "../helios-ui" }
