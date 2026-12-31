@@ -4,6 +4,12 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.1.1 — 2026-12-30
+Still in progress, and still no app to download.
+- Helios stays in the app it works in when you go to another one.
+- It asks before words it has read somewhere else go into a web page, also when they are typed in pieces.
+- In its own browser window it does not press a button that hides something else.
+
 ## 0.1.0 — 2026-12-30
 Work in progress for people who want to read or build it. There is no app to download yet.
 - Helios is now written in Rust, for the Mac first.
