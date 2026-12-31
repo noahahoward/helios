@@ -448,6 +448,10 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
     // Every single name has to be harmless. One that says something else means that the page hides something.
     let is_harmless = in_page && all.iter().all(|name| is(name, words::PAGE_HARMLESS));
     let is_calculator = facts.app.eq_ignore_ascii_case("com.apple.calculator");
+    let is_half_read = facts.is_half_read || facts.dialog.iter().any(|text| words::is_cut(text));
+    // In a dialog any name may be the yes. Only the ways out are known.
+    let is_way_out = all.iter().all(|name| is(name, words::WAY_OUT));
+    ask(!is_content && facts.in_dialog && is_half_read && !is_way_out, "a dialog nobody has read to its end", Category::Unknown);
     if !is_harmless && !is_calculator {
         // A box to tick sends and buys nothing by itself.
         ask(!is_switch && hits(words::SEND) || is_switch && hits("share"), "says send", Send);
@@ -458,11 +462,7 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
         let takes_away = facts.dialog.iter().any(|text| words::takes_away(text));
         let agrees = hits(words::YES) || hits(words::SUBMIT) || hits("proceed|go ahead");
         ask(!is_content && takes_away && agrees, "yes to a question that deletes", Delete);
-        ask(
-            !is_content && agrees && (facts.is_half_read || facts.dialog.iter().any(|text| words::is_cut(text))),
-            "yes to a question nobody has read to its end",
-            Category::Unknown,
-        );
+        ask(!is_content && agrees && is_half_read, "yes to a question nobody has read to its end", Category::Unknown);
         ask(hits(words::INSTALL), "says install", Install);
         ask(hits(words::ACCOUNT), "says turn off", Security);
         ask(!is_switch && hits(words::SUBMIT) && (in_page || group == Some(Group::Browser) || facts.has_typed_here), "says submit", Submit);

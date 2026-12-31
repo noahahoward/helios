@@ -180,6 +180,12 @@ fn a_yes_to_a_question_that_deletes_asks() {
     let half_read = |facts: &mut Facts| (page(facts), facts.is_half_read = true).0;
     assert_eq!(check(SAFARI, click(), on(Role::Link, "Yes"), half_read), ask(Unknown));
     assert_eq!(check(SAFARI, click(), button("Next"), half_read), LOW);
+    // In a real dialog only the way out needs no question.
+    let half_read = |facts: &mut Facts| (facts.in_dialog, facts.is_half_read) = (true, true);
+    for (name, wanted) in [("Move", ask(Unknown)), ("Next", ask(Unknown)), ("Cancel", LOW), ("Close", LOW)] {
+        assert_eq!(check(TEXTEDIT, click(), button(name), half_read), wanted, "{name}");
+        assert_eq!(check(SAFARI, click(), button(name), |facts| (page(facts), half_read(facts)).0), wanted, "{name} on a page");
+    }
     assert_eq!(check(FINDER, press("delete"), on(Role::Cell, "a.txt"), same), ask(Delete), "in a list a file may be a cell");
 }
 

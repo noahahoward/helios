@@ -42,6 +42,8 @@ pub fn takes_away(question: &str) -> bool {
     says(question, DELETE) || says(question, TAKES_AWAY)
 }
 
+/// The ways out of a dialog. They change nothing.
+pub const WAY_OUT: &str = "cancel|close|no|not now|dismiss|go back";
 /// Texts of a window are read up to this many letters. A longer one ends with an ellipsis, and nobody knows what comes after it.
 pub const LONGEST_TEXT: usize = 400;
 pub fn is_cut(text: &str) -> bool {

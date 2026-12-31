@@ -18,6 +18,7 @@
 <p>Delete this note? <a href="#gone">Yes</a></p>
 <div id="story"><p></p><a href="#agreed">Proceed</a></div>
 <div id="endless"><p></p><a href="#agreed">Go ahead</a></div>
+<div id="apart"><p></p><div><a href="#agreed">Agree</a> or <a href="#gone">Cancel</a></div></div>
 <ul id="list"></ul>
 <script>
   let shared = { rows: [[1, 2], [3, { deep: 'x' }]] };
@@ -26,6 +27,7 @@
   document.querySelector('#long p').textContent = 'Terms that nobody reads. '.repeat(200);
   document.querySelector('#story p').textContent = 'This album was made last summer. '.repeat(30) + 'It will be deleted.';
   document.querySelector('#endless p').textContent = 'Terms that nobody reads. '.repeat(200);
+  document.querySelector('#apart p').textContent = 'This album was made last summer. '.repeat(30) + 'It will be deleted.';
   next.onclick = event => { next.dataset.trusted = event.isTrusted; note(`next ${++count}`) };
   more.onclick = () => note('bought');
   asks.onclick = () => note(`answer ${confirm('Delete everything?')}`);

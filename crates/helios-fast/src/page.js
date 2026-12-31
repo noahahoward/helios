@@ -4,8 +4,8 @@ globalThis.helios = (doc => {
   const CONTROLS = 'a[href],button,input:not([type=hidden]),textarea,select,summary,[contenteditable=""],[contenteditable=true],[onclick],' +
     '[role=button],[role=link],[role=tab],[role=checkbox],[role=switch],[role=radio],[role=menuitem],[role=option],[role=textbox],[role=searchbox]';
 
-  // So much of what a dialog says is read. If there is more, the rules ask.
-  const DIALOG = 'dialog,[role=dialog],[role=alertdialog],[aria-modal=true]', LONGEST = 4000;
+  // Fewer letters than WORDS between controls are no question yet, like "or". So much of what a dialog says is read. If there is more, the rules ask.
+  const DIALOG = 'dialog,[role=dialog],[role=alertdialog],[aria-modal=true]', LONGEST = 4000, WORDS = 40;
 
   // A field called "innerText" takes the place of form.innerText, without any JavaScript. So everything is read the way the
   // browser defines it, and never as a property of the thing itself.
@@ -66,9 +66,11 @@ globalThis.helios = (doc => {
   };
   const describe = el => {
     const [label = '', ...others] = names(el), up = parents(el), button = defaultButton(el), dialog = closest(el, DIALOG);
-    // What the dialog says, and the first text around the control that says more than its own name.
-    const read = one => one ? plain(face(one), LONGEST + 1) : '', own = plain(face(el));
-    const texts = [read(dialog), read(up.find(one => plain(face(one)) !== own))];
+    // What the dialog says, and all around the control up to the first text that is more than the names of other controls: a
+    // question may stand apart from its buttons.
+    const read = one => one ? plain(face(one), LONGEST + 1) : '', letters = one => plain(face(one), Infinity).length;
+    const speaks = one => letters(one) - all(one, CONTROLS).reduce((sum, control) => sum + letters(control), 0) > WORDS;
+    const last = up.findIndex(speaks), texts = [read(dialog), ...up.slice(0, last < 0 ? up.length : last + 1).map(read)];
     let near = '';
     for (const one of up) { const text = plain(face(one), 400); if (text.length > 300) break; near = text; }
     return {
