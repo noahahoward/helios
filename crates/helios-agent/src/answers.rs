@@ -478,6 +478,7 @@ impl Answers {
         };
         if let (Some(screen), Some(app), Some(find)) = (apps, &task.starting_app, &results) {
             seat = self.sit_here(screen, app, task, &by_user, sees, stop)?;
+            seat.iter_mut().for_each(|seat| seat.is_own_tab = true);
             let line = format!(
                 "Helios has just opened the results for \"{}\" on {} in {}. Do not search for it again. Click the title of the result that fits best, then do what else the user wants.",
                 find.what, find.site, app.name

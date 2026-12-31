@@ -282,6 +282,9 @@ impl Source for Reading {
         if let Some((_, name)) = WINDOW_BUTTONS.iter().find(|(known, _)| *known == subrole) {
             names = vec![name.to_string()];
         }
+        if role == Role::Tab {
+            names.iter_mut().for_each(|name| *name = tree::steady_name(name).to_string());
+        }
         // Everything that says what it is and what it is called. An answer that failed is not the same as no answer.
         let mut is_unread = ["AXSubrole", "AXTitleUIElement", "AXPosition", "AXSize"].iter().chain(&NAMES).any(|name| is_broken(get(name)));
         is_unread |= role == Role::Text && is_broken(value);

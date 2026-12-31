@@ -147,6 +147,14 @@ pub fn body(messages: &[Message], limit: u32, form: Option<(&Form, Way)>, slot: 
     object(members).to_string()
 }
 
+/// A request whose whole reply has to follow these rules, beginning with `root`.
+pub fn ruled(messages: &[Message], limit: u32, rules: &str) -> String {
+    let mut members = start(limit, false);
+    members.push(("grammar", Json::text(rules)));
+    members.push(("messages", Json::List(messages.iter().map(said).collect())));
+    object(members).to_string()
+}
+
 /// Adds one event to the answer. True if text was added.
 pub fn take(event: &str, answer: &mut Answer) -> Result<bool> {
     let strange = || Problem::new(ErrorCode::EngineRefused).because("unknown event");

@@ -29,6 +29,7 @@ what has changed for the user goes into `CHANGELOG.md`.
 - [ ] Answers sometimes invent facts about a page, such as a rating nobody gave.
 - [ ] "Play" and the name of a game: search for it and start it, also with the smallest model.
 - [ ] The model's own ears and voice (MiniCPM-o 5.5), which need a second engine.
+- [ ] Choose the language you speak in the settings. Until then it is the one of the Mac.
 - [ ] Started at login, Helios opens its window. It should come up as quietly as after an update.
 - [ ] The whole screen: try the Dock, Control Center and a question with a panel open on a real Mac.
 - [ ] List the menu bar symbols of other apps as well, and check the names of more password managers.

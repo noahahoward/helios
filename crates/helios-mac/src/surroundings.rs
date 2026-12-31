@@ -56,6 +56,11 @@ impl Surroundings for MacSurroundings {
     }
 }
 
+/// The languages the user has set for this Mac, the first one first, like "en-US".
+pub fn languages() -> Vec<String> {
+    autoreleasepool(|_| NSLocale::preferredLanguages().iter().map(|language| language.to_string()).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

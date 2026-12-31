@@ -44,7 +44,7 @@ pub fn voice(settings: &Settings) -> VoiceParts {
     let dictation = Shelf::dictation(Library::usual(), keeper.clone(), Arc::new(MacComputer), fetch, settings.clone());
     VoiceParts {
         sound: Arc::new(MacSound::default()),
-        listener: Box::new(Dictation::new(keeper, Box::new(MacListener::default()))),
+        listener: Box::new(Dictation::new(keeper, Box::new(MacListener::default()), &helios_mac::languages())),
         speaker: Box::new(MacSpeaker::default()),
         dictation: Some(dictation),
     }

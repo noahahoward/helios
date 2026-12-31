@@ -4,6 +4,15 @@ use crate::{Action, Element, Limits, NativeElement, Role, State};
 use helios_core::Rect;
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
+/// The name of a tab without the memory it takes: "News - Memory usage - 48 MB". That number changes all the time, and every
+/// comparison would take it for another tab. Only a real number goes, so that nothing can be hidden behind these words.
+pub fn steady_name(name: &str) -> &str {
+    let Some((rest, usage)) = name.rsplit_once(" - Memory usage - ") else { return name };
+    let is_number = |text: &str| !text.is_empty() && text.chars().all(|sign| sign.is_ascii_digit() || matches!(sign, '.' | ','));
+    let is_usage = usage.trim().split_once([' ', '\u{a0}', '\u{202f}']).is_some_and(|(number, unit)| is_number(number) && matches!(unit, "KB" | "MB" | "GB"));
+    if is_usage { rest } else { name }
+}
+
 /// One thing on the screen, as the system describes it. Empty words are fine.
 #[derive(Clone)]
 pub struct Thing {
@@ -536,6 +545,15 @@ mod tests {
         }
         fn inside(&self, node: &&'a Fake, _: &Thing, most: u32) -> Option<(Vec<&'a Fake>, u32)> {
             (node.hidden != u32::MAX).then(|| (node.inside.iter().take(most as usize).collect(), node.hidden))
+        }
+    }
+
+    #[test]
+    fn the_memory_of_a_tab_is_no_part_of_its_name() {
+        assert_eq!(steady_name("News - Audio playing - Memory usage - 1.2 GB"), "News - Audio playing");
+        assert_eq!(steady_name("News - Memory usage - 487\u{a0}MB"), "News");
+        for name in ["News", "How to - Memory usage - Pay now", "a - Memory usage - 48 MB now", " - Memory usage - "] {
+            assert_eq!(steady_name(name), name);
         }
     }
 

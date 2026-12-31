@@ -4,6 +4,14 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.15.1 — 2026-12-31
+Still in progress, and still no app to download.
+- Better listening writes only in the languages you have set on your Mac. No more foreign letters when you pause.
+- When nobody speaks, it writes nothing.
+- Helios no longer goes somewhere else in the tab you have open. It opens a new one, unless you say "in this tab".
+- In Brave a tab counts as the same one although the memory it takes, which stands in its name, has changed.
+- A remark on a question forbids a button only if it is about that button.
+
 ## 0.15.0 — 2026-12-31
 Still in progress, and still no app to download.
 - Helios sees the whole screen now and not only one window, and can click in the Dock, the menu bar and other windows.

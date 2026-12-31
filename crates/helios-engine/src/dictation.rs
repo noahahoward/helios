@@ -30,6 +30,8 @@ struct Utterance {
 pub struct Dictation {
     keeper: Keeper,
     system: Box<dyn Listener>,
+    /// What a reply of the model may be. None if it knows none of the user's languages, and then it guesses.
+    rules: Option<String>,
     running: RefCell<Option<Utterance>>,
     /// They got no more sound and still owe their final words.
     ending: RefCell<Vec<StopSignal>>,
@@ -37,8 +39,9 @@ pub struct Dictation {
 
 impl Dictation {
     /// `keeper` has the model as soon as it was downloaded. Without one, `system` listens.
-    pub fn new(keeper: Keeper, system: Box<dyn Listener>) -> Self {
-        Self { keeper, system, running: RefCell::default(), ending: RefCell::default() }
+    /// `languages` are those of the user, like "en-US". The model writes in no other.
+    pub fn new(keeper: Keeper, system: Box<dyn Listener>, languages: &[String]) -> Self {
+        Self { keeper, system, rules: rules(languages), running: RefCell::default(), ending: RefCell::default() }
     }
 
     fn has_model(&self) -> bool {
@@ -68,11 +71,65 @@ fn only_words(text: &str) -> &str {
 }
 
 /// Everything that was said so far is written down anew each time: what comes later often makes clear what came before.
-fn write_down(keeper: &Keeper, number: u32, clips: &Receiver<Clip>, (stop, token): (&StopSignal, StopToken), tell: &Tell) {
+/// The languages the model knows, by their codes and as it calls them.
+const LANGUAGES: [(&str, &str); 31] = [
+    ("ar", "Arabic"),
+    ("cs", "Czech"),
+    ("da", "Danish"),
+    ("de", "German"),
+    ("el", "Greek"),
+    ("en", "English"),
+    ("es", "Spanish"),
+    ("fa", "Persian"),
+    ("fi", "Finnish"),
+    ("fil", "Filipino"),
+    ("fr", "French"),
+    ("hi", "Hindi"),
+    ("hu", "Hungarian"),
+    ("id", "Indonesian"),
+    ("it", "Italian"),
+    ("ja", "Japanese"),
+    ("ko", "Korean"),
+    ("mk", "Macedonian"),
+    ("ms", "Malay"),
+    ("nl", "Dutch"),
+    ("pl", "Polish"),
+    ("pt", "Portuguese"),
+    ("ro", "Romanian"),
+    ("ru", "Russian"),
+    ("sv", "Swedish"),
+    ("th", "Thai"),
+    ("tl", "Filipino"),
+    ("tr", "Turkish"),
+    ("vi", "Vietnamese"),
+    ("yue", "Cantonese"),
+    ("zh", "Chinese"),
+];
+
+/// Left alone, the model guesses the language anew for every piece, and writes a Chinese "um" when nobody speaks. So it may only
+/// choose between the user's languages and nothing. Without that nothing it would invent words for silence.
+fn rules(languages: &[String]) -> Option<String> {
+    let mut names: Vec<_> = languages
+        .iter()
+        .filter_map(|language| {
+            let code = language.split(['-', '_']).next()?.to_lowercase();
+            LANGUAGES.iter().find(|(known, _)| *known == code).map(|(_, name)| format!("\"{name}\""))
+        })
+        .collect();
+    names.sort();
+    names.dedup();
+    (!names.is_empty()).then(|| format!("root ::= \"language \" (({}) \"<asr_text>\" .* | \"None<asr_text>\")\n", names.join(" | ")))
+}
+
+fn write_down(keeper: &Keeper, rules: Option<&str>, number: u32, clips: &Receiver<Clip>, (stop, token): (&StopSignal, StopToken), tell: &Tell) {
     let (mut rate, mut samples, mut looked_at) = (0, vec![], 0);
     let ask = |rate: u32, samples: &[f32]| {
         let sound = Message { speaker: Speaker::User, parts: vec![Part::Wav(wav(rate, samples))] };
-        keeper.ask(&[sound], LONGEST, None, (stop, token), &mut |_| ()).map(|answer| only_words(&answer.text).to_string())
+        let answer = match rules {
+            Some(rules) => keeper.ask_by_rules(&[sound], LONGEST, rules, (stop, token)),
+            None => keeper.ask(&[sound], LONGEST, None, (stop, token), &mut |_| ()),
+        };
+        answer.map(|answer| only_words(&answer.text).to_string())
     };
     let mut is_over = false;
     while !is_over {
@@ -128,12 +185,12 @@ impl Listener for Dictation {
             return self.system.begin(number, tell);
         }
         let (clips, heard) = channel();
-        let (keeper, stop) = (self.keeper.clone(), StopSignal::default());
+        let (keeper, rules, stop) = (self.keeper.clone(), self.rules.clone(), StopSignal::default());
         let token = stop.token(); // not in the thread: a cancel may come before that runs
         *self.running.borrow_mut() = Some(Utterance { clips, stop: stop.clone() });
         thread::spawn(move || {
             keeper.open();
-            write_down(&keeper, number, &heard, (&stop, token), &tell);
+            write_down(&keeper, rules.as_deref(), number, &heard, (&stop, token), &tell);
             keeper.close(MODEL_UNUSED);
         });
         Ok(())
@@ -194,7 +251,7 @@ mod tests {
             }
             let (send, told) = mpsc::channel();
             let tell: Tell = Arc::new(move |number, words| _ = send.send((number, words)));
-            Self { dictation: Dictation::new(keeper, Box::new(voice.clone())), engine, voice, folder, tell, told }
+            Self { dictation: Dictation::new(keeper, Box::new(voice.clone()), &["en-US".into()]), engine, voice, folder, tell, told }
         }
         fn next(&self) -> Words {
             self.told.recv_timeout(Duration::from_secs(5)).unwrap().1.unwrap_or_else(|problem| panic!("{:?}", problem.code))
@@ -234,6 +291,18 @@ mod tests {
         assert_eq!((last.number, last.text.as_str(), last.is_final), (3, "Open the report.", true));
         let asked = b.engine.asked.lock().unwrap();
         assert!(asked[1].contains("input_audio") && asked[1].len() > asked[0].len(), "all of it again");
+        assert!(asked.iter().all(|asked| asked.contains("English") && asked.contains("None<asr_text>") && !asked.contains("Chinese")), "{}", asked[1].len());
+    }
+
+    /// "嗯。" stood there whenever nobody spoke.
+    #[test]
+    fn it_writes_only_in_the_languages_of_the_user() {
+        let rules = |all: &[&str]| rules(&all.iter().map(|one| one.to_string()).collect::<Vec<_>>());
+        assert_eq!(rules(&["en-US"]).unwrap(), "root ::= \"language \" ((\"English\") \"<asr_text>\" .* | \"None<asr_text>\")\n");
+        assert!(rules(&["en-US", "de-DE", "en-GB"]).unwrap().contains(r#"(("English" | "German") "<asr_text>""#));
+        assert!(rules(&["zh-Hans-US"]).unwrap().contains("Chinese"));
+        assert!(rules(&["xx-US"]).is_none() && rules(&[]).is_none(), "then it guesses, as before");
+        assert_eq!(only_words("language None<asr_text>"), "");
     }
 
     #[test]

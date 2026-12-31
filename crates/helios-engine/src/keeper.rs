@@ -271,6 +271,15 @@ impl Keeper {
         answer
     }
 
+    /// Asks for a reply that follows these rules as a whole. Whether the model would write like that by itself is not tried out.
+    pub fn ask_by_rules(&self, messages: &[Message], limit: u32, rules: &str, stop: (&StopSignal, StopToken)) -> Result<Answer> {
+        self.open();
+        let answer = self.ready(stop).and_then(|()| self.talk(chat::ruled(messages, limit, rules), limit, None, stop, &mut |_| ()));
+        self.close(helios_core::tunables::MODEL_IDLE);
+        stop.0.check(stop.1)?;
+        answer
+    }
+
     /// Asks the model to think before it answers, in its own words and in no form.
     pub fn think(&self, messages: &[Message], limit: u32, stop: (&StopSignal, StopToken)) -> Result<Answer> {
         self.open();

@@ -44,7 +44,7 @@ pub use session::MacSession;
 pub use shortcuts::MacShortcuts;
 pub use sound::MacSound;
 pub use speak::{MacSpeaker, run_main_loop};
-pub use surroundings::MacSurroundings;
+pub use surroundings::{MacSurroundings, languages};
 
 use objc2_foundation::NSString;
 

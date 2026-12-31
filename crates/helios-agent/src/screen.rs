@@ -11,7 +11,7 @@ use crate::{
 use helios_actions::{Action, Choices, Group, Step, text::clean};
 use helios_core::{Epoch, ErrorCode, Hold, Problem, Result, StopToken, id::TaskId};
 use helios_fast::Takeover;
-use helios_platform::{App, Element, State, Tree};
+use helios_platform::{App, Element, Role, State, Tree};
 use std::{
     collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
@@ -32,6 +32,9 @@ they wanted, answer now.";
 /// "More actions", four times in a row, to play the video beside it.
 const WRONG_ONE: &str = "not done: you have pressed this twice, and it did not do what you expected, or the user does not want it. It is the wrong control. Choose \
 another one. The title of a thing opens it.";
+/// The answer to a quiz went into the address field, and the game was gone.
+const WRITES_OVER: &str = "not done: this is the address of the browser, and going somewhere else would take away the page that is open. If you meant a field \
+of the page, choose that one. To look something up, press cmd+t first and write into the address of the new tab.";
 const TAB_IS_THERE: &str = "not done: this is a new tab already. Write where to go, or what to search for, into its address field, and press return.";
 const AGAIN: &str = "not done: you have tried exactly this on exactly this screen. Do something else, or ask the user.";
 
@@ -64,8 +67,8 @@ pub(crate) struct Seat<'a> {
     pressed: Option<(Element, usize)>,
     /// How often a control was pressed without what was expected, by its name, and how much the user had said by then.
     in_vain: HashMap<String, (usize, usize)>,
-    /// It has opened a new tab in this task.
-    has_new_tab: bool,
+    /// The tab in front is one that this task has opened, so nothing of the user's is lost when it goes elsewhere.
+    pub is_own_tab: bool,
     /// The model has not asked for this app.
     pub sat_by_itself: bool,
     /// The app it has looked at last.
@@ -132,7 +135,7 @@ impl Screen {
             about_picture: "",
             pressed: None,
             in_vain: HashMap::new(),
-            has_new_tab: false,
+            is_own_tab: false,
             sat_by_itself: false,
             looked_at: None,
             trail: Trail::default(),
@@ -181,6 +184,21 @@ pub(crate) fn hint(app: &App) -> &'static str {
         }
         _ => "",
     }
+}
+
+/// Whether the user wants the page in front to go: "go to example.com in this tab".
+fn may_replace(by_user: &str) -> bool {
+    let last = by_user.trim().lines().last().unwrap_or_default().to_lowercase();
+    ["this tab", "same tab", "current tab", "in here"].iter().any(|words| last.contains(words))
+}
+
+/// Whether these words name the control: at least half of what is written on it, and every word of a short one.
+pub(crate) fn speaks_of(words: &str, label: &str) -> bool {
+    let bare =
+        |text: &str| text.to_lowercase().split(|sign: char| !sign.is_alphanumeric()).filter(|word| !word.is_empty()).map(String::from).collect::<Vec<_>>();
+    let (said, name) = (bare(words), bare(label));
+    let known = name.iter().filter(|word| said.contains(word)).count();
+    known > 0 && if name.len() < 3 { known == name.len() } else { known * 2 >= name.len() }
 }
 
 /// Whether what is written into an address is to be opened. Not if writing it is all that was asked for.
@@ -392,11 +410,32 @@ impl Seat<'_> {
                 _ => presses.as_ref().is_some_and(|element| !element.in_page && element.label.eq_ignore_ascii_case("new tab")),
             };
         let is_empty_tab = scene.tree.window.as_ref().is_some_and(|window| window.title.starts_with("New Tab"));
-        if opens_tab && is_empty_tab && self.has_new_tab && !self.work.by_user.to_lowercase().contains("tabs") {
+        if opens_tab && is_empty_tab && self.is_own_tab && !self.work.by_user.to_lowercase().contains("tabs") {
             self.failures += 1;
             self.last = Some(Verdict::Refused);
             return Ok(TAB_IS_THERE.into());
         }
+        // The page in front is the user's: a half-written form, a game. Nothing goes over it unless they say so.
+        let writes_over = match &step.action {
+            Action::Type { on, .. } if is_browser && !is_empty_tab && !self.is_own_tab => scene.element(on).is_some_and(|field| {
+                let is_address = !field.in_page && field.role == Role::Field && crate::act::leads_somewhere(&self.work.app, field);
+                is_address && field.value.as_deref().is_some_and(|value| !value.trim().is_empty())
+            }),
+            _ => false,
+        };
+        if writes_over && !may_replace(&self.work.by_user) {
+            self.failures += 1;
+            self.last = Some(Verdict::Refused);
+            return Ok(WRITES_OVER.into());
+        }
+        let changes_tab = is_browser
+            && match &step.action {
+                Action::Press { keys, .. } => {
+                    ["ctrl+tab", "ctrl+shift+tab", "cmd+w", "cmd+shift+t"].iter().any(|combo| keys.is(combo)) || keys.cmd && keys.key.parse::<u8>().is_ok()
+                }
+                _ => presses.as_ref().is_some_and(|element| !element.in_page && element.role == Role::Tab),
+            };
+        let label = presses.as_ref().map(|element| element.label.clone()).unwrap_or_default();
         self.pressed = None;
         let target = presses.as_ref().or_else(|| scene.targets(&step.action).ok().and_then(|(element, _)| element));
         let done = Done::before(&scene.tree, &step.action, target);
@@ -413,14 +452,17 @@ impl Seat<'_> {
                 }
                 let has_worked = matches!(outcome.verdict, Verdict::Confirmed | Verdict::Unexpected);
                 self.failures = if has_worked { 0 } else { self.failures + 1 };
-                self.has_new_tab |= opens_tab && has_worked;
+                // Also if nobody could see that it has worked: whose tab is in front is not known then.
+                self.is_own_tab = opens_tab && has_worked || self.is_own_tab && !changes_tab;
                 if let Some(name) = name {
                     let now = self.work.by_user.len();
                     let was = self.in_vain.get(&name).filter(|(_, then)| *then == said).map_or(0, |(times, _)| *times);
                     match outcome.verdict {
                         Verdict::Unexpected | Verdict::NoEffect => _ = self.in_vain.insert(name, (was + 1, now)),
-                        // The user has said what to do instead of this.
-                        Verdict::Declined if now > said => _ = self.in_vain.insert(name, (2, now)),
+                        // "Don't go into more actions". A remark about something else forbids nothing.
+                        Verdict::Declined if self.work.by_user.get(said..).is_some_and(|more| speaks_of(more, &label)) => {
+                            _ = self.in_vain.insert(name, (2, now))
+                        }
                         _ => {}
                     }
                 }

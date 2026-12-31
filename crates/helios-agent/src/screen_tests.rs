@@ -1033,3 +1033,47 @@ fn the_note_below_an_answer_is_not_kept_as_its_words() {
     assert!(last.contains(&note), "it is told what Helios has said: {last}");
     assert!(!last.contains(&format!("It is bold.\\n\\n{note}")) && !last.contains(&format!("It is bold.\\\\n\\\\n{note}")), "{last}");
 }
+
+/// The answer to a quiz went into the address of the browser, return was pressed, and the game was gone.
+#[test]
+fn the_page_that_is_open_is_not_replaced() {
+    let game = || {
+        let address = Element { value: Some("example.com/quiz".into()), ..control(Role::Field, "Address and search bar", 0) };
+        let answer = Element { in_page: true, page: "https://example.com/quiz".into(), value: Some(String::new()), ..control(Role::Field, "Your answer", 1) };
+        vec![address, answer, control(Role::Button, "New Tab", 2), control(Role::Tab, "Quiz", 3)]
+    };
+    let write = r#"{"say":"","do":"type","on":"e1","text":"rare ores","replace":true,"expect":""}"#;
+    let click = |on: &str| format!(r#"{{"say":"","do":"click","on":"{on}","expect":""}}"#);
+    let titled = |title: &'static str| move |world: &mut helios_test::World| world.tree.window.as_mut().unwrap().title = title.into();
+    let kept = |b: &Bench| b.screen.world().tree.elements[0].value.as_deref() == Some("example.com/quiz");
+
+    let b = browser("over", "Quiz - Brave", game(), &[write, &says("I cannot.")]);
+    b.last("play the game");
+    assert!(b.asked()[1].contains("would take away the page that is open") && kept(&b), "{}", b.asked()[1]);
+    // In a tab of its own it may go anywhere.
+    let b = browser("over-own", "Quiz - Brave", game(), &[&click("e3"), write, &says("Here it is.")]);
+    b.screen.on_press("New Tab", titled("Rare ores - Brave"));
+    b.last("play the game, and look up rare ores");
+    assert!(!b.asked()[2].contains("take away the page") && !kept(&b), "{}", b.asked()[2]);
+    // But not once it is back in the tab of the user.
+    let b = browser("over-back", "Quiz - Brave", game(), &[&click("e3"), &click("e4"), write, &says("I cannot.")]);
+    b.screen.on_press("New Tab", titled("Rare ores - Brave"));
+    b.screen.on_press("Quiz", titled("Quiz - Brave"));
+    b.last("play the game, and look up rare ores");
+    let told: Vec<_> = b.asked().iter().map(|one| one.rsplit("begins: result]").next().unwrap_or_default().chars().take(230).collect::<String>()).collect();
+    assert!(told[3].contains("take away the page") && kept(&b), "{told:#?} {:?}", b.screen.log());
+    // Whoever asks for it gets it.
+    let b = browser("over-asked", "Quiz - Brave", game(), &[write, &says("Here it is.")]);
+    b.last("look up rare ores in this tab");
+    assert!(!kept(&b), "{:?} {}", b.screen.log(), b.asked()[1].split("result]").nth(1).unwrap_or_default());
+}
+
+/// "Do research", said on the card for "Dig deeper", forbade that button for the rest of the task.
+#[test]
+fn only_words_about_a_button_forbid_it() {
+    use crate::screen::speaks_of;
+    assert!(speaks_of("dont go into more actions. press the text of the video", "More actions"));
+    assert!(speaks_of("not the submit button", "Submit") && speaks_of("don't dig deeper", "Dig deeper Enter"));
+    assert!(!speaks_of("the goal is to be as rare as possible. Do research.", "Dig deeper Enter"));
+    assert!(!speaks_of("choose more", "More actions") && !speaks_of("no", ""));
+}
