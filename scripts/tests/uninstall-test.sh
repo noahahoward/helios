@@ -51,7 +51,7 @@ only_theirs=8
 
 fresh; before=$(all)
 out=$(remove --list --all); check "a list changes nothing" "$? $(all | cksum) $(cat "$work/asked" 2>/dev/null)" "0 $(cksum <<< "$before") "
-check "and names all of it" "$(grep -c "Library\|\.helios\|Applications\|cache/\|temp/" <<< "$out")" 24
+check "and names all of it" "$(grep -c "Library\|\.helios\|Applications\|cache/\|temp/" <<< "$out")" 25
 out=$(remove <<< n); check "no means no" "$? $(all | cksum) $(grep -c 'Nothing was removed' <<< "$out")" "0 $(cksum <<< "$before") 1"
 out=$(remove < /dev/null); check "nobody there means no" "$? $(all | cksum)" "0 $(cksum <<< "$before")"
 
@@ -62,7 +62,7 @@ check "the keys, the permissions and the login list are asked for" "$(sort "$wor
   "app 0.19.0 --leave-login;defaults delete $id;security delete-generic-password -s $id -a outside.model;security delete-generic-password -s $id -a outside.search;tccutil reset All $id;"
 
 fresh; out=$(remove <<< $'y\nn\nn'); check "data and models stay if that is wanted" "$? $(ls "$support" | tr '\n' ' ')" "0 Artifacts Models actions.json history.jsonl logs net.json settings.json something new "
-fresh; out=$(remove --yes); check "without questions they stay too" "$? $(ls "$support" | wc -l | tr -d ' ') $(grep -c 'put this folder into the Trash' <<< "$out")" "0 7 1"
+fresh; out=$(remove --yes); check "without questions they stay too" "$? $(ls "$support" | wc -l | tr -d ' ') $(grep -c 'put this folder into the Trash' <<< "$out")" "0 8 1"
 fresh; out=$(remove --yes --models); check "only the models" "$? $(ls "$support" | grep -c Models) $([ -e "$support/history.jsonl" ] && echo history)" "0 0 history"
 fresh; out=$(remove --yes --data); check "only the data" "$? $(ls "$support")" "0 Models"
 out=$(remove --yes --all); check "the rest later" "$? $(all | wc -l | tr -d ' ')" "0 $only_theirs"
