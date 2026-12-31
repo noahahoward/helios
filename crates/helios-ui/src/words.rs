@@ -34,7 +34,7 @@ pub fn cursor(phase: &Phase) -> Option<Cursor> {
         Phase::Starting(_) | Phase::Thinking => Cursor::Thinking,
         Phase::Reading(_) | Phase::Checking => Cursor::Observing,
         Phase::Paused => Cursor::Paused,
-        Phase::WaitingForUser => Cursor::Waiting,
+        Phase::WaitingForUser => Cursor::Approval,
         Phase::Helper(_) => Cursor::Delegating,
         Phase::Done(_) | Phase::Unconfirmed(_) => Cursor::Done,
         Phase::Failed(_) => Cursor::Failed,

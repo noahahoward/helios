@@ -80,7 +80,7 @@ impl Bench {
             approvals: approvals.clone(),
             arbiter: arbiter.clone(),
             signal: signal.clone(),
-            puts_back: false,
+            goes_along: Arc::new(|| true),
             own_pid: 1,
         };
         let settings = Settings::open(&folder.join("settings.json"));

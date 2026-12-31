@@ -1,6 +1,7 @@
 //! Moves the mouse and presses keys, the same way on every system. Whatever happens in between, nothing stays pressed.
+use crate::takeover::{FAR, Pull, SETTLES};
 use helios_actions::{Combo, Side};
-use helios_core::{Arbiter, Epoch, ErrorCode, Point, Problem, Result};
+use helios_core::{Arbiter, Epoch, ErrorCode, Glide, Hold, Point, Problem, Result};
 use helios_platform::{Held, Input};
 use std::{
     sync::{Arc, Mutex, MutexGuard},
@@ -28,6 +29,12 @@ const DRAG_SHORTEST: f64 = 0.25;
 const DRAG_LONGEST: f64 = 0.6;
 const WHEEL_STEPS: i32 = 8;
 const BETWEEN_WHEELS: Duration = ms(9);
+/// One step of a glide. The eye sees no steps, and a fast display shows every one.
+const GLIDE_STEP: Duration = ms(8);
+/// So many movements of the mouse so early in a glide mean that the hand has not come to rest since its last click.
+const STILL_MOVES: u32 = 4;
+const EARLY: Duration = ms(50);
+const RESTS: Duration = ms(60);
 /// If the pointer is farther away than this from where Helios put it, the user has moved it.
 const SAME_PLACE: f64 = 2.0;
 
@@ -67,6 +74,10 @@ impl Fingers {
         *self.put.lock().unwrap_or_else(|broken| broken.into_inner())
     }
 
+    pub fn pointer(&self) -> Point {
+        self.input.pointer()
+    }
+
     /// Lets go of everything, the last first. From any thread, at any time; a stop calls it. How many there were.
     pub fn let_go(&self) -> usize {
         let mut held = self.held();
@@ -74,6 +85,7 @@ impl Fingers {
         let taken_from = self.taken_from.lock().unwrap_or_else(|broken| broken.into_inner()).take();
         if let Some(from) = taken_from.filter(|_| held.contains(&Held::Left)) {
             // Letting go drops it. Half way that could be any folder, so it goes back to where it was.
+            *self.put.lock().unwrap_or_else(|broken| broken.into_inner()) = Some(from);
             let _ = self.input.move_to(from);
         }
         while let Some(what) = held.pop() {
@@ -115,17 +127,45 @@ impl Fingers {
         grip.wait(BEFORE_DRAG)?;
         let (x, y) = (to.x - from.x, to.y - from.y);
         let time = Duration::from_secs_f64((x.hypot(y) / DRAG_SPEED).clamp(DRAG_SHORTEST, DRAG_LONGEST));
+        let (mut pull, mut last) = (Pull::new(self.input.user_events().moves), from);
         for step in 1..=DRAG_STEPS {
+            grip.leaves_it_to_a_hand(&mut pull, last)?;
             let part = f64::from(step) / f64::from(DRAG_STEPS);
-            grip.move_to(Point { x: from.x + x * part, y: from.y + y * part })?;
+            last = Point { x: from.x + x * part, y: from.y + y * part };
+            grip.move_to(last)?;
             grip.wait(time / DRAG_STEPS)?;
         }
         grip.wait(BEFORE_DROP)?;
+        grip.leaves_it_to_a_hand(&mut pull, last)?;
+        if !grip.is_near(SAME_PLACE) {
+            grip.move_to(to)?; // the desk was bumped
+        }
         if !may_drop() {
             return Err(Problem::new(ErrorCode::TargetChanged));
         }
         grip.up(Held::Left)?;
         grip.back(before, to, puts_back)
+    }
+
+    /// Leads the pointer there in so many seconds, the way a hand would. Nothing is pressed. If the user's hand still moves, for
+    /// example away from the button it has just clicked, this waits for it. If it does not come to rest, it has taken over.
+    pub fn glide(&self, to: Point, seconds: f64, epoch: Epoch) -> Result<()> {
+        let (grip, end) = (self.begin(epoch)?, Instant::now() + SETTLES);
+        while !grip.glides(to, seconds)? {
+            let mut before = self.input.user_events().moves;
+            loop {
+                grip.wait(RESTS)?;
+                if Instant::now() > end {
+                    return grip.gives_way();
+                }
+                let now = self.input.user_events().moves;
+                if now == before {
+                    break;
+                }
+                before = now;
+            }
+        }
+        Ok(())
     }
 
     pub fn hover(&self, at: Point, epoch: Epoch) -> Result<()> {
@@ -148,6 +188,9 @@ impl Fingers {
                 Side::Right => (-part, 0),
             };
             grip.check()?;
+            if !grip.is_near(FAR) {
+                return grip.gives_way(); // it would turn something else
+            }
             self.input.wheel(x, y)?;
             grip.wait(BETWEEN_WHEELS)?;
         }
@@ -226,7 +269,7 @@ impl Grip<'_> {
         let mut held = self.fingers.held();
         self.check()?;
         // What lies under the pointer was looked at before. If the user's hand has moved it since, something else lies there.
-        if matches!(what, Held::Left | Held::Right) && !self.is_where_it_was_put() {
+        if matches!(what, Held::Left | Held::Right) && !self.is_near(SAME_PLACE) {
             return Err(Problem::new(ErrorCode::Stopped));
         }
         held.push(what); // before the press: if that fails halfway, letting go once too often does no harm
@@ -236,8 +279,9 @@ impl Grip<'_> {
     fn up(&self, what: Held) -> Result<()> {
         let mut held = self.fingers.held();
         self.check()?; // if not, a stop has let go already
-        held.retain(|other| *other != what);
-        self.fingers.input.press(what, false)
+        self.fingers.input.press(what, false)?;
+        held.retain(|other| *other != what); // only now: what could not be let go is tried once more in the end
+        Ok(())
     }
 
     fn text(&self, letter: char) -> Result<()> {
@@ -246,15 +290,50 @@ impl Grip<'_> {
         self.fingers.input.text(letter)
     }
 
-    fn is_where_it_was_put(&self) -> bool {
+    /// Whether the pointer is still where Helios has put it.
+    fn is_near(&self, points: f64) -> bool {
         let pointer = self.fingers.input.pointer();
-        self.fingers.put().is_some_and(|put| (pointer.x - put.x).hypot(pointer.y - put.y) <= SAME_PLACE)
+        self.fingers.put().is_some_and(|put| (pointer.x - put.x).hypot(pointer.y - put.y) <= points)
+    }
+
+    /// The user has the mouse now. Not under the lock, because whoever holds Helios also lets go.
+    fn gives_way<T>(&self) -> Result<T> {
+        self.fingers.arbiter.hold(Hold::User);
+        Err(Problem::new(ErrorCode::Stopped))
+    }
+
+    /// `last` is where the step before has left the pointer.
+    fn leaves_it_to_a_hand(&self, pull: &mut Pull, last: Point) -> Result<()> {
+        let input = &self.fingers.input;
+        if pull.is_hand(input.user_events().moves, input.pointer(), last, Instant::now()) { self.gives_way() } else { Ok(()) }
+    }
+
+    /// One glide from where the pointer is. False if the hand has not come to rest yet.
+    fn glides(&self, to: Point, seconds: f64) -> Result<bool> {
+        let input = &self.fingers.input;
+        let (from, first, start) = (input.pointer(), input.user_events().moves, Instant::now());
+        let glide = Glide { from, to, start: 0.0, seconds: if from == to { 0.0 } else { seconds } };
+        let (mut pull, mut last) = (Pull::new(first), from);
+        loop {
+            let time = start.elapsed();
+            if time < EARLY && input.user_events().moves.wrapping_sub(first) >= STILL_MOVES {
+                return Ok(false);
+            }
+            self.leaves_it_to_a_hand(&mut pull, last)?;
+            let at = (time + GLIDE_STEP).as_secs_f64();
+            last = glide.position(at);
+            self.move_to(last)?;
+            if glide.is_over(at) {
+                return Ok(true);
+            }
+            self.wait(GLIDE_STEP)?;
+        }
     }
 
     /// The pointer goes back to where the user had it, unless they have taken it meanwhile.
     fn back(&self, before: Point, now: Point, is_wanted: bool) -> Result<()> {
         debug_assert_eq!(self.fingers.put(), Some(now));
-        if is_wanted && self.is_where_it_was_put() { self.move_to(before) } else { Ok(()) }
+        if is_wanted && self.is_near(SAME_PLACE) { self.move_to(before) } else { Ok(()) }
     }
 }
 
@@ -291,6 +370,7 @@ mod tests {
         let (fingers, input, arbiter) = fingers();
         assert_eq!(fingers.drag(HOME, THERE, true, arbiter.epoch(), &|| false).unwrap_err().code, ErrorCode::TargetChanged);
         assert_eq!(input.log()[16..], ["move 281.6875 187.9375", "move 300 200", "move 7 7", "left up"], "dropped where it came from");
+        assert_eq!(fingers.put(), Some(HOME), "or it would look as if the user had moved it back");
         let (dragging, epoch) = (fingers.clone(), arbiter.epoch());
         let drag = thread::spawn(move || dragging.drag(HOME, THERE, true, epoch, &|| true));
         thread::sleep(Duration::from_millis(200));
@@ -313,6 +393,62 @@ mod tests {
         input.push_away_after(3); // the user's hand moves it right after the click
         fingers.click(THERE, false, 1, true, arbiter.epoch()).unwrap();
         assert_eq!(input.log().last().unwrap(), "left up");
+    }
+
+    /// Steps along the way, and at the end the pointer is exactly there.
+    #[test]
+    fn glides_to_the_very_point() {
+        let (fingers, input, arbiter) = fingers();
+        fingers.glide(THERE, 0.15, arbiter.epoch()).unwrap();
+        let log = input.log();
+        assert!((8..=25).contains(&log.len()) && log.last().unwrap() == "move 300 200", "{log:?}");
+        assert_eq!((fingers.put(), fingers.pointer()), (Some(THERE), THERE));
+        fingers.glide(HOME, 0.0, arbiter.epoch()).unwrap();
+        assert_eq!(input.log(), ["move 7 7"], "without movement it is there at once");
+        fingers.glide(HOME, 0.3, arbiter.epoch()).unwrap();
+        assert!(input.log().len() <= 1, "it is there already");
+    }
+
+    #[test]
+    fn a_glide_ends_with_a_stop() {
+        let (fingers, input, arbiter) = fingers();
+        let stopper = arbiter.clone();
+        input.then_after(3, move || stopper.hold(Hold::Stopped));
+        assert_eq!(fingers.glide(THERE, 0.15, arbiter.epoch()).unwrap_err().code, ErrorCode::Stopped);
+        assert_eq!(input.log().len(), 3, "not one more step");
+    }
+
+    /// The hand pulls the other way while Helios moves the pointer. It wins at once.
+    #[test]
+    fn a_hand_wins_against_a_glide_and_a_drag() {
+        let (one, input, arbiter) = fingers();
+        input.pulls(12, 100, 9.0);
+        assert_eq!(one.glide(THERE, 0.4, arbiter.epoch()).unwrap_err().code, ErrorCode::Stopped);
+        assert_eq!((arbiter.current(), input.log().len() < 20), (Some(Hold::User), true));
+        let (one, input, arbiter) = fingers();
+        input.pulls(4, 100, 9.0);
+        assert_eq!(one.drag(HOME, THERE, true, arbiter.epoch(), &|| true).unwrap_err().code, ErrorCode::Stopped);
+        let log = input.log();
+        assert_eq!((arbiter.current(), input.held().len(), &log[log.len() - 2..]), (Some(Hold::User), 0, &["move 7 7".to_string(), "left up".into()][..]));
+        assert!(log.len() < 12, "{log:?}");
+    }
+
+    /// The hand that has just pressed "Allow" still moves. Helios waits for it.
+    #[test]
+    fn a_glide_waits_for_a_hand_that_comes_to_rest() {
+        let (fingers, input, arbiter) = fingers();
+        input.pulls(1, 4, 9.0);
+        fingers.glide(THERE, 0.15, arbiter.epoch()).unwrap();
+        assert_eq!((arbiter.current(), fingers.pointer()), (None, THERE));
+    }
+
+    /// The wheel turns whatever lies under the pointer.
+    #[test]
+    fn does_not_scroll_somewhere_else() {
+        let (fingers, input, arbiter) = fingers();
+        input.push_away_after(2); // after the move and the first turn
+        assert_eq!(fingers.scroll(THERE, Side::Down, 400.0, true, arbiter.epoch()).unwrap_err().code, ErrorCode::Stopped);
+        assert_eq!(input.log().len(), 2);
     }
 
     #[test]

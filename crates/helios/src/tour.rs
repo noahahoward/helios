@@ -163,6 +163,7 @@ fn with(folder: &Path, steps: fn(&Rc<Tour>) -> Vec<Step>) -> Result<(), Box<dyn 
     let main = objc2::MainThreadMarker::new().ok_or("not the main thread")?;
     log::start(folder);
     let settings = Settings::open(&folder.join("settings.json"));
+    settings.set(&helios_core::settings::POINTER_GOES_ALONG, &false)?; // a look around moves nobody's pointer
     let before = MacApps.front();
     let desk = Rc::new(MacDesk::new(main));
     let system = System {
@@ -224,7 +225,7 @@ fn steps(_: &Rc<Tour>) -> Vec<Step> {
             300,
             Box::new(|t| {
                 let button = Rect::new(500.0, 400.0, 120.0, 32.0);
-                t.app.guide(|guide, _, now| guide.travel(button.center(), Some(button), now));
+                t.app.guide(|guide, mouse, now| _ = guide.travel(button.center(), Some(button), mouse, now));
             }),
         ),
         (300, Box::new(|t| t.picture("6-status"))),

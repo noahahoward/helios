@@ -13,8 +13,8 @@ use helios_core::{
     log,
     session::Session,
     settings::{
-        AnswerLength, CURSOR_MOVEMENT, CursorMovement, FULL_ACCESS, HOT_CORNERS, KEEP_IN_MENU_BAR, KNOWS_HELIOS, OPEN_AT_LOGIN, Opens, SHORTCUT_OPENS,
-        USER_ANSWERS, USER_INSTRUCTIONS, USER_NAME, USER_NOTES,
+        AnswerLength, CURSOR_MOVEMENT, CursorMovement, FULL_ACCESS, HOT_CORNERS, KEEP_IN_MENU_BAR, KNOWS_HELIOS, OPEN_AT_LOGIN, Opens, POINTER_GOES_ALONG,
+        SHORTCUT_OPENS, USER_ANSWERS, USER_INSTRUCTIONS, USER_NAME, USER_NOTES,
     },
     tunables,
     watchdog::Watchdog,
@@ -89,8 +89,6 @@ pub struct App {
     access: RefCell<Access>,
     corners: RefCell<Corners>,
     guide: RefCell<Guide<Box<dyn Overlay>>>,
-    /// Whoever waits for the cursor to arrive.
-    arrivals: RefCell<Vec<std::sync::mpsc::SyncSender<()>>>,
     session: RefCell<Box<dyn SessionNews>>,
     watchdog: Watchdog,
     bar_window: BarWindow,
@@ -219,7 +217,6 @@ impl App {
             access: RefCell::new(Access::new(system.permissions, system.files)),
             corners: RefCell::default(),
             guide: RefCell::new(guide),
-            arrivals: RefCell::default(),
             session: RefCell::new(system.session),
             watchdog,
             bar_window,
@@ -322,30 +319,22 @@ impl App {
     fn lead(&self) {
         let leads = self.model.try_borrow_mut().map_or(vec![], |mut model| model.take_leads());
         for lead in leads {
+            // In a pause the pointer is the user's. A task that has not noticed yet must not bring the colour back.
+            if self.model.try_borrow().is_ok_and(|model| model.arbiter.current().is_some_and(|hold| hold != Hold::Voice)) {
+                continue;
+            }
             match lead {
-                Lead::To(to, around, arrived) => {
-                    self.guide(|guide, mouse, now| {
-                        if guide.position().is_none() {
-                            guide.show(Cursor::Moving, mouse, now);
-                        }
-                        guide.travel(to, Some(around), now);
-                    });
-                    self.arrivals.borrow_mut().push(arrived);
-                    self.tell_arrival();
-                }
+                Lead::To(to, around, tell) => self.guide(|guide, mouse, now| {
+                    if guide.position().is_none() {
+                        guide.show(Cursor::Moving, mouse, now);
+                    }
+                    let _ = tell.try_send(guide.travel(to, Some(around), mouse, now));
+                }),
                 Lead::Show(what) => self.guide(|guide, mouse, now| {
                     if !guide.freezer().is_frozen() {
                         guide.show(what, mouse, now);
                     }
                 }),
-            }
-        }
-    }
-
-    fn tell_arrival(&self) {
-        if !self.guide.borrow().is_travelling() {
-            for arrived in self.arrivals.borrow_mut().drain(..) {
-                let _ = arrived.try_send(());
             }
         }
     }
@@ -906,16 +895,16 @@ impl App {
         }
     }
 
-    /// Moves the cursor on until it has arrived.
+    /// Moves the cursor on until it has arrived, or keeps the ring around the pointer for as long as it is seen.
     pub fn guide(&self, lead: impl FnOnce(&mut Guide<Box<dyn Overlay>>, Point, f64)) {
         let mut guide = self.guide.borrow_mut();
         guide.reduce_motion = self.desk.reduces_motion();
+        guide.set_goes_along(self.settings.get(&POINTER_GOES_ALONG));
         lead(&mut guide, self.desk.mouse(), self.now());
         let me = self.me.clone();
         self.gliding.start(TimerMode::Repeated, FRAME, move || {
             let Some(app) = me.upgrade() else { return };
-            let more = app.guide.borrow_mut().tick(app.now());
-            app.tell_arrival();
+            let more = app.guide.borrow_mut().tick(app.desk.mouse(), app.now());
             if !more {
                 app.gliding.stop();
             }
@@ -1052,6 +1041,7 @@ impl App {
                 on_set_corner => |app, on| { app.keep(&HOT_CORNERS, on); app.watch_corners() };
                 on_set_opens => |app, index| app.keep(&SHORTCUT_OPENS, if index == 1 { Opens::Voice } else { Opens::Typing });
                 on_set_cursor => |app, index| app.set_cursor(index);
+                on_set_goes_along => |app, on| app.keep(&POINTER_GOES_ALONG, on);
                 on_record => |app, row| app.start_recording(row);
                 on_install_search => |app| if let Some(search) = &app.search { search.install() };
                 on_cancel_search => |app| if let Some(search) = &app.search { search.cancel() };
@@ -1217,6 +1207,7 @@ impl App {
         window.set_menu_bar(self.settings.get(&KEEP_IN_MENU_BAR));
         window.set_corner(self.settings.get(&HOT_CORNERS));
         window.set_opens(i32::from(self.settings.get(&SHORTCUT_OPENS) == Opens::Voice));
+        window.set_goes_along(self.settings.get(&POINTER_GOES_ALONG));
         window.set_cursor(match self.settings.get(&CURSOR_MOVEMENT) {
             CursorMovement::Natural => 0,
             CursorMovement::Fast => 1,
@@ -2029,30 +2020,51 @@ mod tests {
         assert!(row(&b).allowed);
     }
 
-    /// The task waits until the cursor has arrived, and a stop does not leave it waiting.
+    /// The task hears at once how long the way takes. A pause and a stop give the pointer back to the user, without the ring.
     #[test]
     fn a_task_leads_the_cursor() {
         let b = Bench::known("leads");
         b.ask("first", false);
         b.until("it runs", |b| b.seen().len() == 1);
         let (cursor, button) = (b.app.model.borrow().given().cursor, Rect::new(300.0, 200.0, 80.0, 20.0));
-        let go = move || {
+        let to = Point::new(340.0, 210.0);
+        let go = || {
             let cursor = cursor.clone();
-            std::thread::spawn(move || {
-                let start = std::time::Instant::now();
-                cursor.lead(Point::new(340.0, 210.0), button);
-                start.elapsed()
-            })
+            let way = std::thread::spawn(move || cursor.lead(to, button));
+            b.until("it has heard", |_| way.is_finished());
+            way.join().unwrap()
         };
-        let way = go();
-        b.until("arrived", |b| b.app.cursor() == Some(Point::new(340.0, 210.0)) && way.is_finished());
+        assert!(go() > tunables::GLIDE_SHORTEST);
+        b.desk.mouse_at.set(to); // the task has moved it
+        b.until("arrived", |b| b.app.cursor() == Some(to) && !b.app.guide.borrow().is_travelling());
+        b.desk.mouse_at.set(Point::new(350.0, 220.0));
+        b.until("it stays with the pointer", |b| b.app.cursor() == Some(Point::new(350.0, 220.0)));
+        b.app.command(Command::Pause);
+        b.until("the pointer is the user's", |b| b.app.cursor().is_none());
+        go();
+        cursor.show(Cursor::Thinking);
+        b.turn();
+        assert_eq!(b.app.cursor(), None, "a task that has not noticed the pause");
+        b.app.command(Command::Resume);
+        b.until("it goes on", |b| b.app.model.borrow().activity().phase != Phase::Paused);
+        go();
+        assert!(b.app.cursor().is_some());
         b.app.command(Command::Stop);
-        b.until("it is gone", |b| b.app.cursor().is_none() || b.app.guide.borrow().freezer().is_frozen());
-        let way = go();
-        b.until("nobody waits for a cursor that stands still", |_| way.is_finished());
-        assert!(way.join().unwrap() < Duration::from_millis(400));
+        b.until("it is gone", |b| b.app.cursor().is_none());
         b.end.send(Phase::Stopped).unwrap();
-        b.until("hidden in the end", |b| b.app.cursor().is_none());
+        b.until("it has ended", |b| !b.app.model.borrow().is_running());
+        assert_eq!(b.app.cursor(), None);
+    }
+
+    #[test]
+    fn the_pointer_can_be_told_to_stay() {
+        let b = Bench::known("goes-along");
+        b.app.show_settings();
+        let settings = b.app.windows.borrow().settings.as_ref().unwrap().clone_strong();
+        assert!(settings.get_goes_along(), "until the user says no");
+        settings.invoke_set_goes_along(false);
+        b.app.refresh_settings();
+        assert!(!b.app.settings.get(&POINTER_GOES_ALONG) && !settings.get_goes_along());
     }
 
     #[test]

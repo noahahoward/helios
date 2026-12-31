@@ -74,10 +74,16 @@ fn overlay(main: objc2::MainThreadMarker, displays: &helios_platform::Displays) 
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/pictures");
     fs::create_dir_all(&folder).unwrap();
     let mut seen = vec![];
-    for state in states {
+    for (state, with_pointer) in states.into_iter().flat_map(|state| [(state, false), (state, true)]) {
+        overlay.with_pointer(with_pointer);
         overlay.show(state);
         let (side, pixels) = overlay.picture();
         assert!(pixels.chunks(4).any(|p| p[3] == 255), "{state:?} shows nothing");
+        // Around the real pointer nothing may cover what it points at.
+        let alpha = |x: usize, y: usize| pixels[(y * side + x) * 4 + 3];
+        let (middle, inside) = (side / 2, 12);
+        let is_clear = (middle - inside..middle + inside).all(|y| (middle - inside..middle + inside).all(|x| alpha(x, y) < 40));
+        assert_eq!(is_clear, with_pointer, "{state:?}");
         assert!(pixels[3] == 0, "clear around the cursor");
         assert!(
             !seen.contains(&pixels) || matches!(state, Cursor::Moving | Cursor::Clicking | Cursor::Observing | Cursor::Receiving),
@@ -85,7 +91,7 @@ fn overlay(main: objc2::MainThreadMarker, displays: &helios_platform::Displays) 
         );
         let mut file = format!("P7\nWIDTH {side}\nHEIGHT {side}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n").into_bytes();
         file.extend(&pixels);
-        fs::write(folder.join(format!("cursor-{state:?}.pam").to_lowercase()), file).unwrap();
+        fs::write(folder.join(format!("cursor-{state:?}{}.pam", if with_pointer { "-real" } else { "" }).to_lowercase()), file).unwrap();
         seen.push(pixels);
     }
     overlay.show(Cursor::Hidden);

@@ -4,6 +4,9 @@ globalThis.helios = (doc => {
   const CONTROLS = 'a[href],button,input:not([type=hidden]),textarea,select,summary,[contenteditable=""],[contenteditable=true],[onclick],' +
     '[role=button],[role=link],[role=tab],[role=checkbox],[role=switch],[role=radio],[role=menuitem],[role=option],[role=textbox],[role=searchbox]';
 
+  // So much of what a dialog says is read. If there is more, the rules ask.
+  const DIALOG = 'dialog,[role=dialog],[role=alertdialog],[aria-modal=true]', LONGEST = 4000;
+
   // A field called "innerText" takes the place of form.innerText, without any JavaScript. So everything is read the way the
   // browser defines it, and never as a property of the thing itself.
   const get = (type, name) => { const read = Object.getOwnPropertyDescriptor(type.prototype, name).get; return one => read.call(one) };
@@ -62,7 +65,8 @@ globalThis.helios = (doc => {
     return form && all(rootOf(el), 'button,input').find(one => ['submit', 'image'].includes(one.type) && one.form === form);
   };
   const describe = el => {
-    const [label = '', ...others] = names(el), up = parents(el), button = defaultButton(el);
+    const [label = '', ...others] = names(el), up = parents(el), button = defaultButton(el), dialog = closest(el, DIALOG);
+    const says = dialog ? plain(face(dialog), LONGEST + 1) : '';
     let near = '';
     for (const one of up) { const text = plain(face(one), 400); if (text.length > 300) break; near = text; }
     return {
@@ -70,7 +74,7 @@ globalThis.helios = (doc => {
       around: up.map(one => plain(attribute(one, 'role') + ' ' + attribute(one, 'aria-label'), 100)).filter(Boolean).join(' '),
       search: isOne(el, HTMLInputElement) && (el.type === 'search' || attribute(el, 'role') === 'searchbox' || !!closest(el, '[role=search],search')),
       link: closest(el, 'a[href]')?.href ?? '', button: button ? names(button) : null,
-      dialog: !!closest(el, 'dialog,[role=dialog],[role=alertdialog],[aria-modal=true]'), disabled: matches(el, ':disabled,[aria-disabled=true]'),
+      dialog: !!dialog, says, cut: says.length > LONGEST, disabled: matches(el, ':disabled,[aria-disabled=true]'),
       // What a press on it, or return in it, would press.
       pressed: [el, button].filter(Boolean).map(idOf),
     };

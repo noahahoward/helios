@@ -95,10 +95,10 @@ impl Work {
     }
 }
 
-/// The cursor of Helios, which shows the user where something is about to happen. It is only for looking at.
+/// What shows the user where something is about to happen. It is only for looking at.
 pub trait Leads: Send + Sync {
-    /// Glides there and marks what is meant. Returns when it has arrived, or soon after a stop.
-    fn lead(&self, to: Point, around: Rect);
+    /// Marks what is meant and sets off. Says at once how many seconds the way there takes, and does not wait for it.
+    fn lead(&self, to: Point, around: Rect) -> f64;
     fn show(&self, what: Cursor);
 }
 
@@ -111,8 +111,9 @@ pub struct Hand {
     pub approvals: Approvals,
     pub arbiter: Arbiter,
     pub signal: StopSignal,
-    /// The pointer goes back to where the user had it.
-    pub puts_back: bool,
+    /// Whether the pointer of the user goes along to where Helios acts. If not, it is only borrowed for a click and goes back.
+    /// Asked before every action, so that a change in the settings counts at once.
+    pub goes_along: Arc<dyn Fn() -> bool + Send + Sync>,
     pub own_pid: u32,
 }
 
@@ -218,7 +219,7 @@ impl Hand {
                 epoch = self.arbiter.epoch(); // the user has just been here, and everything is read anew below
             }
         }
-        self.show_where(&scene, action);
+        self.show_where(&scene, action, epoch, stop)?;
         // Now what is there in this very moment. A second time if the app had to be brought to the front for it.
         let mut has_come_up = false;
         let (now, action, front) = loop {
@@ -243,7 +244,10 @@ impl Hand {
             work.came_up.set(false);
             match self.carry_out(work, &now, &action, epoch, stop) {
                 Ok(()) => break (now, action, front),
-                Err(_) if work.came_up.get() && !has_come_up => has_come_up = true,
+                Err(_) if work.came_up.get() && !has_come_up => {
+                    has_come_up = true;
+                    self.show_where(&now, &action, epoch, stop)?; // it was covered before
+                }
                 Err(problem) if matches!(problem.code, ErrorCode::Stopped | ErrorCode::ControlNotAllowed | ErrorCode::SessionLocked) => return Err(problem),
                 Err(problem) => return Ok(refused(now, problem.message())),
             }
@@ -251,7 +255,7 @@ impl Hand {
         if let (Some(cursor), Action::Drag { .. }, Ok((_, Some(end)))) = (&self.cursor, &action, now.targets(&action))
             && let Some(at) = Scene::middle(end)
         {
-            cursor.lead(at, end.visible.unwrap_or(end.frame));
+            let _ = cursor.lead(at, end.visible.unwrap_or(end.frame)); // the pointer is there already
         }
         let before = Seen::of(&now);
         work.used.insert(work.app.id.clone());
@@ -270,16 +274,29 @@ impl Hand {
     }
 
     /// Before the last look at the window, so that nothing has time to change between that look and the press.
-    fn show_where(&self, scene: &Scene, action: &Action) {
-        let Some(cursor) = &self.cursor else { return };
-        if let Ok((Some(element), _)) = scene.targets(action)
+    /// A stop or the hand of the user ends the action on the way there.
+    fn show_where(&self, scene: &Scene, action: &Action, epoch: Epoch, stop: StopToken) -> Result<()> {
+        let Some(cursor) = &self.cursor else { return Ok(()) };
+        // Keys and the menu bar have no place of their own.
+        let element = if matches!(action, Action::Press { .. } | Action::Menu(_)) { None } else { scene.targets(action).ok().and_then(|(element, _)| element) };
+        if let Some(element) = element
             && let Some(at) = Scene::middle(element)
         {
             // Behind another window it would point at something else.
             if self.around.owner_at(at) != Some(scene.tree.app.pid) {
-                return;
+                return Ok(());
             }
-            cursor.lead(at, element.visible.unwrap_or(element.frame));
+            let seconds = cursor.lead(at, element.visible.unwrap_or(element.frame));
+            if (self.goes_along)() {
+                // On its way through an open menu it would open others.
+                self.fingers.glide(at, if scene.tree.menu_is_open { 0.0 } else { seconds }, epoch)?;
+            } else {
+                let end = Instant::now() + Duration::from_secs_f64(seconds);
+                while Instant::now() < end && self.arbiter.epoch() == epoch {
+                    self.signal.check(stop)?;
+                    thread::sleep(Duration::from_millis(5));
+                }
+            }
         }
         cursor.show(match action {
             Action::Type { .. } | Action::Press { .. } => Cursor::Typing,
@@ -287,6 +304,11 @@ impl Hand {
             Action::Look(_) => Cursor::Observing,
             _ => Cursor::Clicking,
         });
+        Ok(())
+    }
+
+    fn puts_back(&self) -> bool {
+        !(self.goes_along)()
     }
 
     fn judge(&self, work: &Work, scene: &Scene, action: &Action) -> Result<Assessment> {
@@ -410,7 +432,7 @@ impl Hand {
                 // A page is what can be seen. The list itself may be a hundred times as long.
                 let seen = element.visible.unwrap_or(element.frame);
                 let size = if matches!(to, helios_actions::Side::Up | helios_actions::Side::Down) { seen.height } else { seen.width };
-                self.fingers.scroll(at, *to, size * 0.8 * f64::from(*pages), self.puts_back, epoch)
+                self.fingers.scroll(at, *to, size * 0.8 * f64::from(*pages), self.puts_back(), epoch)
             }
             Action::Drag { .. } => {
                 let (element, end) = (element.ok_or_else(gone)?, end.ok_or_else(gone)?);
@@ -424,7 +446,7 @@ impl Hand {
                 if !may_drop() {
                     return Err(Problem::new(ErrorCode::TargetChanged));
                 }
-                self.fingers.drag(from, to, self.puts_back, epoch, &may_drop)
+                self.fingers.drag(from, to, self.puts_back(), epoch, &may_drop)
             }
             Action::Hover(_) => {
                 let at = self.place(work, element.ok_or_else(gone)?)?;
@@ -496,7 +518,7 @@ impl Hand {
 
     fn click(&self, work: &Work, element: &Element, right: bool, times: u8, epoch: Epoch) -> Result<()> {
         let at = self.place(work, element)?;
-        self.fingers.click(at, right, times, self.puts_back, epoch)
+        self.fingers.click(at, right, times, self.puts_back(), epoch)
     }
 
     /// Puts the text in as a whole if the app takes it that way, otherwise types it. Without `replace` it comes after what is there.

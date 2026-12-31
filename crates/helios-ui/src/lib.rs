@@ -17,7 +17,7 @@ pub use access::{Access, KnownApp};
 pub use app::{App, System, VoiceParts};
 pub use bar::{Bar, FollowUp};
 pub use corners::{Corner, Corners};
-pub use guide::{Freeze, Glide, Guide};
+pub use guide::{Freeze, Guide};
 #[cfg(unix)]
 pub use hands::AppHands;
 pub use keys::ShortcutKeys;

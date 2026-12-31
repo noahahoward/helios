@@ -105,7 +105,7 @@ pub struct Facts<'a> {
     pub menu_is_open: bool,
     /// Texts close to the target.
     pub nearby: &'a [String],
-    /// Everything a dialog says, wherever in it. Empty if this is none.
+    /// Everything a dialog says, wherever in it. On a page also what may be one, because nobody can tell. Empty if there is none.
     pub dialog: &'a [String],
     pub in_dialog: bool,
     pub in_web_page: bool,
@@ -453,7 +453,7 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
         ask(!is_content && has_price && (hits(words::YES) || hits(words::SUBMIT)), "yes to a price", Purchase);
         ask(hits(words::DELETE) || facts.in_dialog && hits("replace"), "says delete", Delete);
         // "OK" says nothing. What it means stands in the question.
-        let takes_away = facts.in_dialog && facts.dialog.iter().any(|text| says(text, words::DELETE) || says(text, words::TAKES_AWAY));
+        let takes_away = facts.dialog.iter().any(|text| words::takes_away(text));
         let agrees = hits(words::YES) || hits(words::SUBMIT) || hits("proceed|go ahead");
         ask(!is_content && takes_away && agrees, "yes to a question that deletes", Delete);
         ask(hits(words::INSTALL), "says install", Install);

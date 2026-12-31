@@ -5,7 +5,7 @@ use helios_core::{Point, Rect};
 use helios_platform::{Cursor, Overlay, edge_strips};
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained, runtime::AnyObject};
 use objc2_app_kit::{
-    NSBackingStoreType, NSColor, NSColorSpace, NSPanel, NSScreen, NSStatusWindowLevel, NSView, NSWindowAnimationBehavior, NSWindowCollectionBehavior,
+    NSBackingStoreType, NSColor, NSPanel, NSPopUpMenuWindowLevel, NSScreen, NSStatusWindowLevel, NSView, NSWindowAnimationBehavior, NSWindowCollectionBehavior,
     NSWindowStyleMask, NSWorkspace,
 };
 use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
@@ -18,6 +18,12 @@ use objc2_quartz_core::{
 
 const SIDE: f64 = 120.0;
 const MIDDLE: f64 = SIDE / 2.0;
+/// From the tip of the real pointer to the ring around it.
+const RIM: f64 = 18.0;
+/// The signs of the states stand beside the arrow. With the real pointer they move out, so that they do not touch the ring.
+const SIGNS_OUT: f64 = 5.0;
+/// Pixels per point on a good display. Without this, macOS would draw the layers coarse and enlarge them.
+const SHARP: f64 = 2.0;
 /// Points between the control and the ring around it.
 const GAP: f64 = 4.0;
 
@@ -30,6 +36,7 @@ pub struct MacOverlay {
     look: Look,
     line: Retained<CAShapeLayer>,
     state: Cursor,
+    with_pointer: bool,
 }
 
 /// Where the windows are. For tests.
@@ -54,13 +61,15 @@ impl MacOverlay {
         let line = CAShapeLayer::new();
         line.setFillColor(None);
         line.setLineWidth(2.5);
+        line.setContentsScale(SHARP);
         let cursor = panel(main, SIDE, SIDE, Some(&look.all));
         let ring = panel(main, 1.0, 1.0, Some(&line));
         let edges = (0..4).map(|_| panel(main, 1.0, 1.0, None)).collect::<Vec<_>>();
         for edge in &edges {
             edge.setAlphaValue(0.85);
         }
-        Self { main, visible, cursor, ring, edges, look, line, state: Cursor::Hidden }
+        cursor.setLevel(NSPopUpMenuWindowLevel + 1); // it also has to be seen over an open menu
+        Self { main, visible, cursor, ring, edges, look, line, state: Cursor::Hidden, with_pointer: false }
     }
 
     fn front(&self, panel: &NSPanel) {
@@ -111,7 +120,7 @@ impl Overlay for MacOverlay {
     fn show(&mut self, state: Cursor) {
         self.state = state;
         let still = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion() || !self.visible;
-        self.look.apply(state, still);
+        self.look.apply(state, still, self.with_pointer);
         if state == Cursor::Hidden {
             self.cursor.orderOut(None);
             return;
@@ -121,6 +130,11 @@ impl Overlay for MacOverlay {
             edge.setBackgroundColor(Some(&color));
         }
         self.front(&self.cursor);
+    }
+
+    fn with_pointer(&mut self, on: bool) {
+        self.with_pointer = on;
+        self.show(self.state);
     }
 
     fn place(&mut self, at: Point) {
@@ -208,14 +222,13 @@ fn color(state: Cursor) -> Retained<NSColor> {
         Cursor::Paused => NSColor::systemGrayColor(),
         Cursor::Done => NSColor::systemGreenColor(),
         Cursor::Failed => NSColor::systemRedColor(),
-        _ => accent(NSColor::controlAccentColor()),
+        _ => blue(),
     }
 }
 
-/// The user's accent colour. Graphite is no colour, and grey means paused, so then it is blue.
-fn accent(system: Retained<NSColor>) -> Retained<NSColor> {
-    let colorful = system.colorUsingColorSpace(&NSColorSpace::sRGBColorSpace()).is_some_and(|color| color.saturationComponent() >= 0.15);
-    if colorful { system } else { NSColor::systemBlueColor() }
+/// Always this one, whatever the accent colour of the system is: blue means that Helios has the pointer.
+fn blue() -> Retained<NSColor> {
+    NSColor::colorWithSRGBRed_green_blue_alpha(10.0 / 255.0, 132.0 / 255.0, 1.0, 1.0)
 }
 
 /// Changes layers without the fading macOS adds by itself.
@@ -226,10 +239,14 @@ fn at_once(change: impl FnOnce()) {
     CATransaction::commit();
 }
 
-/// The cursor, an arrow with its tip in the middle of the window, and what the states add to it.
+/// The cursor with its tip in the middle of the window, and what the states add to it. Either an arrow of its own, or a glowing
+/// ring around the real pointer: macOS draws that one above every window, and its shape changes.
 struct Look {
     all: Retained<CALayer>,
     arrow: Retained<CAShapeLayer>,
+    /// White under the ring, so that it is seen on blue as well.
+    under: Retained<CAShapeLayer>,
+    rim: Retained<CAShapeLayer>,
     ring: Retained<CAShapeLayer>,
     dot: Retained<CAShapeLayer>,
     caret: Retained<CALayer>,
@@ -264,14 +281,16 @@ fn circle(x: f64, y: f64, size: f64) -> CFRetained<CGPath> {
 impl Look {
     fn new() -> Self {
         let bounds = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(SIDE, SIDE));
-        let [arrow, ring, dot, sign] = std::array::from_fn(|_| {
+        let [arrow, under, rim, ring, dot, sign] = std::array::from_fn(|_| {
             let layer = CAShapeLayer::new();
             layer.setFrame(bounds);
+            layer.setContentsScale(SHARP);
             layer
         });
         let (all, caret) = (CALayer::new(), CALayer::new());
         all.setFrame(bounds);
-        for layer in [&ring as &CALayer, &arrow, &dot, &caret, &sign] {
+        caret.setContentsScale(SHARP);
+        for layer in [&ring as &CALayer, &under, &rim, &arrow, &dot, &caret, &sign] {
             all.addSublayer(layer);
         }
         // y points up here.
@@ -282,11 +301,21 @@ impl Look {
         arrow.setShadowOpacity(0.35);
         arrow.setShadowRadius(2.5);
         arrow.setShadowOffset(CGSize::new(0.0, -1.0));
+        let around = circle(-RIM, -RIM, 2.0 * RIM);
+        for (layer, width) in [(&under, 5.0), (&rim, 3.0)] {
+            layer.setFillColor(None); // what lies under the pointer stays readable
+            layer.setPath(Some(&around));
+            layer.setLineWidth(width);
+        }
+        under.setStrokeColor(Some(&NSColor::colorWithWhite_alpha(1.0, 0.9).CGColor()));
+        // The glow is the shadow of the ring, in its own colour.
+        rim.setShadowOpacity(1.0);
+        rim.setShadowRadius(7.0);
+        rim.setShadowOffset(CGSize::new(0.0, 0.0));
         ring.setFillColor(None);
         ring.setLineWidth(2.5);
         ring.setPath(Some(&circle(-22.0, -22.0, 44.0)));
         dot.setPath(Some(&circle(18.0, -14.0, 9.0)));
-        caret.setFrame(CGRect::new(CGPoint::new(MIDDLE + 21.0, MIDDLE - 20.0), CGSize::new(2.5, 17.0)));
         caret.setCornerRadius(1.2);
         sign.setFillColor(None);
         sign.setLineWidth(4.0);
@@ -296,20 +325,30 @@ impl Look {
             sign.setLineCap(kCALineCapRound);
             sign.setLineJoin(kCALineJoinRound);
         }
-        let look = Self { all, arrow, ring, dot, caret, sign };
-        look.apply(Cursor::Hidden, true);
+        let look = Self { all, arrow, under, rim, ring, dot, caret, sign };
+        look.apply(Cursor::Hidden, true, false);
         look
     }
 
-    fn apply(&self, state: Cursor, still: bool) {
+    fn apply(&self, state: Cursor, still: bool, with_pointer: bool) {
         let color = color(state).CGColor();
         let shown = |yes: bool| if yes { 1.0 } else { 0.0 };
         at_once(|| {
-            for layer in [&self.arrow as &CALayer, &self.ring, &self.dot, &self.caret, &self.sign] {
+            for layer in [&self.arrow as &CALayer, &self.under, &self.rim, &self.ring, &self.dot, &self.caret, &self.sign] {
                 layer.removeAllAnimations();
             }
+            let out = if with_pointer { SIGNS_OUT } else { 0.0 };
+            for layer in [&self.dot, &self.sign] {
+                layer.setFrame(CGRect::new(CGPoint::new(out, -out), CGSize::new(SIDE, SIDE)));
+            }
+            self.caret.setFrame(CGRect::new(CGPoint::new(MIDDLE + 21.0 + out, MIDDLE - 20.0 - out), CGSize::new(2.5, 17.0)));
             self.arrow.setFillColor(Some(&color));
-            self.arrow.setOpacity(shown(state != Cursor::Hidden));
+            self.arrow.setOpacity(shown(state != Cursor::Hidden && !with_pointer));
+            self.rim.setStrokeColor(Some(&color));
+            self.rim.setShadowColor(Some(&color));
+            for layer in [&self.under, &self.rim] {
+                layer.setOpacity(shown(state != Cursor::Hidden && with_pointer));
+            }
             self.ring.setStrokeColor(Some(&color));
             self.ring.setOpacity(0.0);
             self.dot.setFillColor(Some(&color));
@@ -325,6 +364,7 @@ impl Look {
             return;
         }
         match state {
+            Cursor::Thinking if with_pointer => change(&self.rim, "shadowOpacity", (1.0, 0.3), 0.9, Repeat::BackAndForth, 0.0),
             Cursor::Thinking => change(&self.arrow, "opacity", (1.0, 0.45), 0.8, Repeat::BackAndForth, 0.0),
             Cursor::Observing => {
                 change(&self.ring, "transform.scale", (0.5, 1.15), 0.7, Repeat::Once, 0.0);
@@ -370,18 +410,4 @@ fn change(layer: &CALayer, what: &str, (from, to): (f64, f64), seconds: f64, rep
         animation.setBeginTime(CACurrentMediaTime() + after);
     }
     layer.addAnimation_forKey(&animation, Some(&crate::text(what)));
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// With the graphite accent colour, "working" would look like "paused".
-    #[test]
-    fn working_never_looks_like_paused() {
-        let blue = NSColor::systemBlueColor();
-        assert_eq!(accent(NSColor::colorWithSRGBRed_green_blue_alpha(0.55, 0.55, 0.58, 1.0)), blue);
-        assert_eq!(accent(NSColor::colorWithWhite_alpha(0.55, 1.0)), blue);
-        assert_eq!(accent(NSColor::systemGreenColor()), NSColor::systemGreenColor());
-    }
 }

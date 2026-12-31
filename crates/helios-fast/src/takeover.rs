@@ -14,12 +14,12 @@ use std::{
 
 const LOOK: Duration = Duration::from_millis(33);
 /// A bumped desk moves the mouse a little. Only this far, in points, with this many movements in this time, is it a hand.
-const FAR: f64 = 24.0;
+pub(crate) const FAR: f64 = 24.0;
 const MOVES: u32 = 6;
 const MOVES_WITHIN: Duration = Duration::from_millis(200);
 /// A hand that has not moved for this long rests.
 const RESTS: Duration = Duration::from_millis(150);
-const SETTLES: Duration = Duration::from_millis(1500);
+pub(crate) const SETTLES: Duration = Duration::from_millis(1500);
 
 /// Decides from what is counted. Knows nothing of threads and systems.
 struct Watch {
@@ -73,6 +73,35 @@ impl Watch {
         let is_away = (pointer.x - self.home.x).hypot(pointer.y - self.home.y) > FAR;
         let is_moving = self.moves.iter().map(|(_, count)| count).sum::<u32>() >= MOVES;
         oldest > 0 || seen.buttons != last.buttons || seen.wheel != last.wheel || is_away && is_moving
+    }
+}
+
+/// Notices a hand while Helios itself moves the pointer. Every step puts the pointer back on its way, so `Watch` never sees it far
+/// from where it belongs. This adds up what the hand did between the steps.
+pub(crate) struct Pull {
+    moves: u32,
+    /// When, how many movements of the mouse, and how far they brought the pointer from the step before.
+    pulls: VecDeque<(Instant, u32, f64, f64)>,
+}
+
+impl Pull {
+    /// `moves` is what the mouse has done until the first step.
+    pub(crate) fn new(moves: u32) -> Self {
+        Self { moves, pulls: VecDeque::new() }
+    }
+
+    /// `put` is where the step before has left the pointer. True: a hand has it, so no further step may follow.
+    pub(crate) fn is_hand(&mut self, moves: u32, pointer: Point, put: Point, now: Instant) -> bool {
+        let new = moves.wrapping_sub(std::mem::replace(&mut self.moves, moves));
+        // Without a movement of the mouse, it is only the system that is late with our own step.
+        if new > 0 {
+            self.pulls.push_back((now, new, pointer.x - put.x, pointer.y - put.y));
+        }
+        while self.pulls.front().is_some_and(|pull| now.duration_since(pull.0) > MOVES_WITHIN) {
+            self.pulls.pop_front();
+        }
+        let (count, x, y) = self.pulls.iter().fold((0, 0.0, 0.0), |sum, pull| (sum.0 + pull.1, sum.1 + pull.2, sum.2 + pull.3));
+        count >= MOVES && x.hypot(y) > FAR
     }
 }
 
@@ -193,6 +222,26 @@ mod tests {
         assert_eq!(rested(&[(moves(30), 0, 10.0), NOTHING]), None, "not far");
         assert_eq!(rested(&[(moves(3), 0, 30.0), (moves(3), 0, 60.0)]), Some(7));
         assert_eq!(rested(&[(moves(1), 0, 60.0); 5]), None, "five in 200 ms");
+    }
+
+    /// One step of a glide every 8 ms. Says at which step the hand was noticed.
+    fn pulls(steps: &[(u32, f64)]) -> Option<usize> {
+        let (mut moves, start) = (0, Instant::now());
+        let mut pull = Pull::new(moves);
+        steps.iter().enumerate().position(|(number, (new, away))| {
+            moves += new;
+            let put = Point { x: PUT.x + 20.0 * number as f64, y: PUT.y };
+            pull.is_hand(moves, Point { x: put.x, y: put.y + away }, put, start + Duration::from_millis(8) * number as u32)
+        })
+    }
+
+    #[test]
+    fn a_hand_is_noticed_while_the_pointer_glides() {
+        assert_eq!(pulls(&[(1, 5.0); 10]), Some(5), "never far from one step, but always the same way");
+        assert_eq!(pulls(&[(0, 20.0); 60]), None, "its own steps, read late");
+        assert_eq!(pulls(&[(1, 2.0); 10]), None, "not far");
+        assert_eq!(pulls(&[(1, 9.0), (1, -9.0)].repeat(10)), None, "a shaking desk");
+        assert_eq!(pulls(&[(1, 30.0); 5]), None, "a few movements");
     }
 
     #[test]

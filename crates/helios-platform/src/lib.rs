@@ -261,6 +261,8 @@ pub trait Overlay {
     fn place(&mut self, at: Point);
     fn ring(&mut self, around: Option<Rect>);
     fn edges(&mut self, display: Option<u32>);
+    /// The real pointer stands in the middle of the cursor, so none is drawn there, only what surrounds it.
+    fn with_pointer(&mut self, on: bool);
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Cage {
@@ -311,6 +313,9 @@ impl<T: Overlay + ?Sized> Overlay for Box<T> {
     }
     fn edges(&mut self, display: Option<u32>) {
         (**self).edges(display);
+    }
+    fn with_pointer(&mut self, on: bool) {
+        (**self).with_pointer(on);
     }
 }
 /// Bytes, as the system counts them right now.

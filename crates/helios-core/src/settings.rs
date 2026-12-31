@@ -94,6 +94,8 @@ pub const USER_NOTES: Key<String> = Key { name: "user.notes", fallback: String::
 pub const USER_INSTRUCTIONS: Key<String> = Key { name: "user.instructions", fallback: String::new };
 pub const KNOWS_HELIOS: Key<bool> = Key { name: "general.knowsHelios", fallback: || false };
 pub const CURSOR_MOVEMENT: Key<CursorMovement> = Key { name: "agent.cursor", fallback: || CursorMovement::Natural };
+/// The pointer of the user glides to where Helios acts. If not, Helios shows a cursor of its own and only borrows the pointer.
+pub const POINTER_GOES_ALONG: Key<bool> = Key { name: "agent.pointerGoesAlong", fallback: || true };
 
 type Listener = Arc<dyn Fn(&'static str) + Send + Sync>;
 

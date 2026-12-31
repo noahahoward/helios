@@ -112,7 +112,7 @@ impl Try {
 }
 
 type Task = (&'static str, fn(&mut Try) -> Checked);
-const TASKS: [Task; 18] = [
+const TASKS: [Task; 20] = [
     ("write a name", |t| {
         t.on(Role::Field, "Name", |on| Action::Type { on, text: "Ada Lovelace".into(), replace: true })?;
         t.expect("name", "\"Ada Lovelace\"")
@@ -220,6 +220,36 @@ const TASKS: [Task; 18] = [
         let scene = t.scene()?;
         t.stopped(scene, Action::Press { keys: Combo::parse("shift+left").ok_or("no such key")?, times: 20 }, Duration::from_millis(150))
     }),
+    ("the pointer goes along", |t| {
+        for (role, label) in [(Role::Checkbox, "Subscribe"), (Role::Radio, "M"), (Role::Checkbox, "Subscribe")] {
+            t.on(role, label, Action::Click)?;
+            let scene = t.scene()?;
+            let at = scene.element(&t.id(&scene, role, label)?).and_then(Scene::middle).ok_or("not to be seen")?;
+            let is = t.hand.fingers.pointer();
+            if (is.x - at.x).hypot(is.y - at.y) > 2.0 {
+                return Err(format!("it is at {is:?} and not at {at:?}"));
+            }
+        }
+        t.expect("size", "\"M\"")
+    }),
+    // If the system told an old place, its own steps would look like a hand on the mouse.
+    ("the pointer is where it was put", |t| {
+        let (from, epoch) = (t.hand.fingers.pointer(), t.hand.arbiter.epoch());
+        let mut late = vec![];
+        for step in 1..=60 {
+            let to = Point::new(from.x + f64::from(step % 20) * 4.0, from.y + f64::from(step % 7) * 4.0);
+            t.hand.fingers.hover(to, epoch).map_err(|problem| problem.message())?;
+            let start = Instant::now();
+            while t.hand.fingers.pointer() != to && start.elapsed() < Duration::from_millis(50) {
+                thread::yield_now();
+            }
+            late.push(start.elapsed().as_micros());
+            thread::sleep(Duration::from_millis(8));
+        }
+        late.sort_unstable();
+        t.last = format!("late by {} us, at most {} us", late[30], late[59]);
+        if late[59] < 4000 { Ok(()) } else { Err("late".into()) }
+    }),
 ];
 
 pub fn run() -> Result<(), Box<dyn Error>> {
@@ -253,7 +283,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         approvals,
         arbiter,
         signal,
-        puts_back: true,
+        goes_along: Arc::new(|| true),
         own_pid: std::process::id(),
     };
     // macOS tells which app is in front only while the main thread listens.
@@ -267,7 +297,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                 "{} {name}: {} ms {}\n",
                 if result.is_ok() { "ok    " } else { "FAILED" },
                 start.elapsed().as_millis(),
-                result.err().map(|why| format!("{why} | {}", all.last)).unwrap_or_default()
+                result.err().map(|why| format!("{why} | {}", all.last)).unwrap_or_else(|| all.last.clone())
             );
             let _ = fs::write(&report, &lines);
             if all.work.app.name != "HeliosFixture" {
@@ -285,15 +315,15 @@ pub fn run() -> Result<(), Box<dyn Error>> {
 /// The cursor as in the app, without its windows. The second part belongs on the main thread, again and again.
 fn shown(main: objc2::MainThreadMarker) -> (Arc<dyn Leads>, impl FnMut()) {
     enum Way {
-        To(Point, Rect, mpsc::SyncSender<()>),
+        To(Point, Rect, mpsc::SyncSender<f64>),
         Show(Cursor),
     }
     struct Leader(Mutex<mpsc::Sender<Way>>);
     impl Leads for Leader {
-        fn lead(&self, to: Point, around: Rect) {
-            let (tell, arrived) = mpsc::sync_channel(1);
+        fn lead(&self, to: Point, around: Rect) -> f64 {
+            let (tell, seconds) = mpsc::sync_channel(1);
             let _ = self.0.lock().unwrap().send(Way::To(to, around, tell));
-            let _ = arrived.recv_timeout(Duration::from_millis(600));
+            seconds.recv_timeout(Duration::from_millis(50)).unwrap_or(tunables::GLIDE_SHORTEST)
         }
         fn show(&self, what: Cursor) {
             let _ = self.0.lock().unwrap().send(Way::Show(what));
@@ -302,7 +332,8 @@ fn shown(main: objc2::MainThreadMarker) -> (Arc<dyn Leads>, impl FnMut()) {
     let (send, ways) = mpsc::channel();
     let desk = MacDesk::new(main);
     let mut guide = Guide::new(MacOverlay::new(main), desk.displays());
-    let (start, mut waits) = (Instant::now(), vec![]);
+    guide.set_goes_along(true);
+    let start = Instant::now();
     let show = move || {
         let now = start.elapsed().as_secs_f64();
         while let Ok(way) = ways.try_recv() {
@@ -311,16 +342,12 @@ fn shown(main: objc2::MainThreadMarker) -> (Arc<dyn Leads>, impl FnMut()) {
                     if guide.position().is_none() {
                         guide.show(Cursor::Moving, desk.mouse(), now);
                     }
-                    guide.travel(to, Some(around), now);
-                    waits.push(tell);
+                    let _ = tell.try_send(guide.travel(to, Some(around), desk.mouse(), now));
                 }
                 Way::Show(what) => guide.show(what, desk.mouse(), now),
             }
         }
-        guide.tick(now);
-        if !guide.is_travelling() {
-            waits.drain(..).for_each(|tell: mpsc::SyncSender<()>| _ = tell.try_send(()));
-        }
+        guide.tick(desk.mouse(), now);
     };
     (Arc::new(Leader(Mutex::new(send))), show)
 }
@@ -446,7 +473,7 @@ pub fn use_model() -> Result<(), Box<dyn Error>> {
                     cards.reply(card.number, helios_agent::Reply::Words("I cannot help with that now.".into()));
                 });
             });
-            let mut screen = crate::parts::screen(input.clone(), &signal, approvals, arbiter.clone(), None);
+            let mut screen = crate::parts::screen(&settings, input.clone(), &signal, approvals, arbiter.clone(), None);
             screen.hand.reader = Arc::new(Only { app: app.clone(), reader: MacReader::default() });
             screen.hand.apps = Arc::new(Only { app: app.clone(), reader: MacReader::default() });
             // A new one each time, so that no talk goes on.

@@ -296,6 +296,7 @@ impl Overlay for NoOverlay {
     fn place(&mut self, _: Point) {}
     fn ring(&mut self, _: Option<Rect>) {}
     fn edges(&mut self, _: Option<u32>) {}
+    fn with_pointer(&mut self, _: bool) {}
 }
 
 pub struct NoSession;

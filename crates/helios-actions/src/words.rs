@@ -10,7 +10,8 @@ pub const PAY_ALWAYS: &str = "place your order|place order|complete order|comple
 pub const DELETE: &str = "delete|remove|erase|trash|move to trash|move to bin|clear all|reset|don't save|discard|revert|empty trash|empty bin|wipe|destroy|\
                           clear history|clear data|clear browsing data|overwrite|uninstall";
 /// What a question says when a yes to it takes something away.
-pub const TAKES_AWAY: &str = "deleted|removed|erased|overwritten|be undone";
+pub const TAKES_AWAY: &str = "deletes|deleting|deleted|removes|removing|removed|erases|erasing|erased|overwrites|overwriting|overwritten|be undone|undo this|can't undo|\
+                              cannot undo|permanently|irreversible|be reversed|be recovered|be restored|will lose|be lost";
 pub const INSTALL: &str =
     "install|install update|update now|run|allow|open anyway|download and install|enable|deploy|merge|authorize|approve|grant|grant access";
 pub const ACCOUNT: &str = "sign out|log out|deactivate|close account|change password|unlink|revoke|turn off|shut down|restart|force quit|lock screen|sleep|\
@@ -34,6 +35,11 @@ pub const SECRET_FIELDS: &str = "password|passcode|pin|cvc|cvv|security code|ver
 /// Signs nobody sees are no part of a name.
 pub fn visible(text: &str) -> String {
     text.chars().filter(|sign| !is_invisible(*sign)).collect()
+}
+
+/// Whether a yes to this takes something away.
+pub fn takes_away(question: &str) -> bool {
+    says(question, DELETE) || says(question, TAKES_AWAY)
 }
 
 /// In small letters with single spaces, and one before and after, so that whole words can be found: "Sender" is not "send".

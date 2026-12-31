@@ -152,7 +152,15 @@ fn a_yes_to_a_question_that_deletes_asks() {
     }
     assert_eq!(check("com.apple.DiskUtility", click(), button("Format"), same).1, check("com.apple.DiskUtility", click(), button("Bold"), same).1);
     let question = |text: &str| -> &'static [String] { leak(vec![text.to_string()]) };
-    for text in ["Delete 5 items?", "The files will be deleted.", "This can’t be undone.", "Are you sure you want to erase it?"] {
+    for text in [
+        "Delete 5 items?",
+        "The files will be deleted.",
+        "This can’t be undone.",
+        "Are you sure you want to erase it?",
+        "You cannot undo this.",
+        "Removing it is irreversible.",
+        "Your changes will be lost.",
+    ] {
         let asked = move |facts: &mut Facts| (facts.in_dialog, facts.dialog) = (true, question(text));
         for name in ["OK", "Yes", "Continue", "Confirm", "Proceed", "Go Ahead"] {
             assert_eq!(check(TEXTEDIT, click(), button(name), asked), ask(Delete), "{name}: {text}");
@@ -160,7 +168,8 @@ fn a_yes_to_a_question_that_deletes_asks() {
         let by_key = move |facts: &mut Facts| (asked(facts), facts.default_button = Some("OK")).0;
         assert_eq!(check(TEXTEDIT, press("return"), on(Role::Checkbox, "Again"), by_key), ask(Delete), "{text}");
         assert_eq!(check(TEXTEDIT, click(), button("Cancel"), asked), LOW, "{text}");
-        assert_eq!(check(TEXTEDIT, click(), button("OK"), |facts| facts.dialog = question(text)), LOW, "no dialog: {text}");
+        let on_page = move |facts: &mut Facts| (page(facts), facts.dialog = question(text)).0;
+        assert_eq!(check(SAFARI, click(), button("Confirm"), on_page), ask(Delete), "a yes for the whole task is not enough: {text}");
     }
     assert_eq!(check(TEXTEDIT, click(), button("OK"), |facts| (facts.in_dialog, facts.dialog) = (true, question("Choose a colour."))), LOW);
     assert_eq!(check(FINDER, press("delete"), on(Role::Cell, "a.txt"), same), ask(Delete), "in a list a file may be a cell");

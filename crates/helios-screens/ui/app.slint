@@ -220,6 +220,8 @@ export component SettingsWindow inherits Framed {
     callback set-open-at-login <=> view.set-open-at-login;
     callback set-menu-bar <=> view.set-menu-bar;
     callback set-cursor <=> view.set-cursor;
+    in property <bool> goes-along <=> view.goes-along;
+    callback set-goes-along <=> view.set-goes-along;
     in property <bool> corner <=> view.corner;
     callback set-corner <=> view.set-corner;
     in property <int> opens <=> view.opens;

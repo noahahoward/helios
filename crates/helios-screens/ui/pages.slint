@@ -481,6 +481,7 @@ export component SettingsView inherits Rectangle {
     in property <bool> menu-bar;
     in property <string> menu-bar-name;
     in property <int> cursor;
+    in property <bool> goes-along;
     in property <bool> corner;
     in property <[KeyRow]> keys;
     in property <string> problem;
@@ -491,6 +492,7 @@ export component SettingsView inherits Rectangle {
     callback set-open-at-login(bool);
     callback set-menu-bar(bool);
     callback set-cursor(int);
+    callback set-goes-along(bool);
     callback record(int);
     in property <SearchState> search;
     // Bytes that have arrived, from 0 to 1, and in words.
@@ -542,6 +544,8 @@ export component SettingsView inherits Rectangle {
             Group {
                 VerticalLayout {
                     Setting { name: "Cursor movement"; Segments { name: "Cursor movement"; choices: ["Natural", "Fast", "Instant"]; chosen: root.cursor; choose(i) => { root.set-cursor(i); } } }
+                    Rule { }
+                    Setting { name: "Your pointer goes along"; detail: "It moves to where Helios acts, in a blue ring. Move the mouse and it is yours again."; Toggle { name: "Your pointer goes along"; on: root.goes-along; toggled(on) => { root.set-goes-along(on); } } }
                     Rule { }
                     Setting { name: root.menu-bar-name; Toggle { name: root.menu-bar-name; on: root.menu-bar; toggled(on) => { root.set-menu-bar(on); } } }
                     Rule { }

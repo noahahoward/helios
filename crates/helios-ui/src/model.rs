@@ -64,19 +64,19 @@ enum News {
 
 /// Where the cursor of Helios goes, and what it shows.
 pub enum Lead {
-    /// Says when it has arrived.
-    To(Point, Rect, mpsc::SyncSender<()>),
+    /// Says at once how many seconds the way takes.
+    To(Point, Rect, mpsc::SyncSender<f64>),
     Show(Cursor),
 }
 
-/// Leads the cursor from the thread of the task. The main thread moves it.
+/// Tells the main thread where the task goes.
 struct Leader(Mailbox);
 impl Leads for Leader {
-    fn lead(&self, to: Point, around: Rect) {
-        let (tell, arrived) = mpsc::sync_channel(1);
+    fn lead(&self, to: Point, around: Rect) -> f64 {
+        let (tell, seconds) = mpsc::sync_channel(1);
         self.0.leave(News::Lead(Lead::To(to, around, tell)));
         // If the main thread has other things to do, the task does not wait for something that is only to be looked at.
-        let _ = arrived.recv_timeout(Duration::from_secs_f64(tunables::GLIDE_LONGEST) + Duration::from_millis(150));
+        seconds.recv_timeout(Duration::from_millis(50)).unwrap_or(tunables::GLIDE_SHORTEST)
     }
     fn show(&self, what: Cursor) {
         self.0.leave(News::Lead(Lead::Show(what)));

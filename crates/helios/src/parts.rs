@@ -85,7 +85,14 @@ fn watches(approvals: Approvals) -> impl Fn() -> bool + Send + Sync {
 }
 
 /// What it takes to work in apps.
-pub fn screen(input: Arc<MacInput>, signal: &StopSignal, approvals: Approvals, arbiter: Arbiter, cursor: Option<Arc<dyn Leads>>) -> Screen {
+pub fn screen(
+    settings: &Settings,
+    input: Arc<MacInput>,
+    signal: &StopSignal,
+    approvals: Approvals,
+    arbiter: Arbiter,
+    cursor: Option<Arc<dyn Leads>>,
+) -> Screen {
     let fingers = Arc::new(Fingers::new(input.clone(), arbiter.clone()));
     // Whatever holds Helios also takes its hands off the keys, on the thread that holds it.
     let held = fingers.clone();
@@ -95,6 +102,7 @@ pub fn screen(input: Arc<MacInput>, signal: &StopSignal, approvals: Approvals, a
         }
     });
     let takeover = Takeover::new(input, fingers.clone(), arbiter.clone(), watches(approvals.clone()));
+    let settings = settings.clone();
     let hand = Hand {
         cursor,
         reader: Arc::new(MacReader::default()),
@@ -104,7 +112,7 @@ pub fn screen(input: Arc<MacInput>, signal: &StopSignal, approvals: Approvals, a
         approvals,
         arbiter,
         signal: signal.clone(),
-        puts_back: true,
+        goes_along: Arc::new(move || settings.get(&helios_core::settings::POINTER_GOES_ALONG)),
         own_pid: std::process::id(),
     };
     Screen { hand, takeover: Some(takeover) }

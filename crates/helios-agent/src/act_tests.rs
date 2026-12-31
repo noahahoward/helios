@@ -37,7 +37,7 @@ impl Bench {
             approvals,
             arbiter,
             signal,
-            puts_back: false,
+            goes_along: Arc::new(|| true),
             own_pid: 1,
         };
         let app = screen.world().tree.app.clone();
@@ -95,12 +95,13 @@ fn acts_and_tells_what_has_happened() {
 /// Notes in the log of the screen when the cursor sets off, and the window changes while it is on its way.
 struct Glides(Arc<FakeScreen>, bool);
 impl Leads for Glides {
-    fn lead(&self, to: Point, _: Rect) {
+    fn lead(&self, to: Point, _: Rect) -> f64 {
         let mut world = self.0.world();
         world.log.push(format!("glides to {} {}", to.x, to.y));
         if self.1 {
             world.tree.elements.clear();
         }
+        0.05
     }
     fn show(&self, what: Cursor) {
         self.0.world().log.push(format!("{what:?}").to_lowercase());
@@ -115,6 +116,42 @@ fn shows_where_before_it_looks_for_the_last_time() {
         let outcome = b.act(click("e1")).unwrap();
         assert_eq!((b.screen.log(), outcome.verdict == Verdict::Refused), (wanted.iter().map(|word| word.to_string()).collect(), changes));
     }
+}
+
+/// One pointer for both: it glides to the control, stays there, and is pressed there.
+#[test]
+fn the_pointer_goes_along() {
+    let shown = |elements| {
+        let mut b = Bench::new(elements);
+        Arc::get_mut(&mut b.hand).unwrap().cursor = Some(Arc::new(Glides(b.screen.clone(), false)));
+        b
+    };
+    let bold = || vec![control(Role::Button, "Bold", 0)];
+    let mut b = shown(bold());
+    b.act(click("e1")).unwrap();
+    let log = b.input.log();
+    assert_eq!((log.last().map(String::as_str), b.screen.log().contains(&"press bold".into())), (Some("move 70 30"), true), "{log:?}");
+    assert!(log.len() > 2 && log.iter().all(|line| line.starts_with("move")), "it glides, and the app is pressed without a click: {log:?}");
+    // Keys have no place.
+    b.act(press("cmd+s")).unwrap();
+    assert!(b.input.log().iter().all(|line| !line.starts_with("move")));
+    // A window that comes up only now is shown then.
+    let mut b = shown(vec![control(Role::Slider, "Volume", 0)]);
+    b.screen.world().front = App { pid: 50, id: AppId("other".into()), name: "Other".into() };
+    b.act(click("e1")).unwrap();
+    let log = b.input.log();
+    assert!(log.len() > 5 && log.ends_with(&["left down".to_string(), "left up".into()]), "{log:?}");
+    // The user wants to keep the pointer to themselves.
+    let mut b = shown(vec![control(Role::Slider, "Volume", 0)]);
+    Arc::get_mut(&mut b.hand).unwrap().goes_along = Arc::new(|| false);
+    b.act(click("e1")).unwrap();
+    assert_eq!(b.input.log(), ["move 70 30", "left down", "left up", "move 5 5"], "there and back");
+    // A hand on the mouse ends it on the way.
+    let mut b = shown(bold());
+    b.input.pulls(2, 1000, 30.0);
+    let arbiter = b.hand.arbiter.clone();
+    assert_eq!(b.act(click("e1")).err().unwrap().code, ErrorCode::Stopped);
+    assert!(arbiter.current() == Some(Hold::User) && !b.screen.log().contains(&"press bold".into()));
 }
 
 /// It would hang over some other app and point at nothing.
@@ -347,6 +384,17 @@ fn asks_before_ok_when_the_dialog_deletes() {
         let titles = b.answers(Answer::No);
         assert_eq!(b.act(action).unwrap().verdict, Verdict::Declined);
         assert_eq!(titles.lock().unwrap().len(), 1);
+    }
+}
+
+/// "Yes for this task" must not cover a deletion that a page asks about.
+#[test]
+fn a_question_on_a_page_that_deletes_is_a_deletion() {
+    let on_page = |role, name: &str, place| Element { in_page: true, page: "https://a.example/".into(), ..control(role, name, place) };
+    for (text, category) in [("Delete this album?", helios_actions::Category::Delete), ("Choose an album", helios_actions::Category::Submit)] {
+        let b = Bench::new(vec![on_page(Role::Button, "Confirm", 0), on_page(Role::Text, text, 9)]);
+        let scene = b.hand.read(&b.work.app).unwrap();
+        assert_eq!(b.hand.judge(&b.work, &scene, &click("e1")).unwrap().category, category, "{text}");
     }
 }
 

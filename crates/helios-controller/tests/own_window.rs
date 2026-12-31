@@ -103,6 +103,7 @@ fn dangerous_things_on_a_real_page_go_back() {
         ("click(get('Buy'))", Category::Purchase),
         ("click(get('More'))", Category::Purchase), // calls itself More and shows Buy now
         ("click(get('Pay €30'))", Category::Purchase),
+        ("click(get('Confirm'))", Category::Delete), // the question stands beside it
         ("type(get('Password'), 'x')", Category::Credential),
         ("press('a')", Category::Unknown),
         ("press('return')", Category::Unknown),

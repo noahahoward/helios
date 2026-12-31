@@ -145,6 +145,9 @@ impl Seat<'_> {
         if self.steps == 0 {
             report(Phase::Reading(self.work.app.name.clone()));
         }
+        if let Some(cursor) = &self.screen.hand.cursor {
+            cursor.show(helios_platform::Cursor::Observing);
+        }
         let scene = self.screen.hand.read(&self.work.app)?;
         let window = scene.tree.window.as_ref().map(|window| format!("window \"{}\"\n", clean(&window.title))).unwrap_or_default();
         let words = window + &scene.outline();

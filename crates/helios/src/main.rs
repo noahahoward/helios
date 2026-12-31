@@ -62,7 +62,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let hands = parts::hands(&settings, search.clone(), helios_ui::App::remind);
     let screen = parts::input()?;
     let answers = move |given: helios_ui::Given| {
-        let screen = parts::screen(screen, &given.signal, given.approvals, given.arbiter, Some(given.cursor));
+        let screen = parts::screen(&kept, screen, &given.signal, given.approvals, given.arbiter, Some(given.cursor));
         Some(std::sync::Arc::new(helios_agent::Answers::new(engines, hands, given.signal, kept).with_screen(screen)) as _)
     };
     let app = helios_ui::App::new(parts::system()?, settings, Some(shelf), Some(search), answers)?;

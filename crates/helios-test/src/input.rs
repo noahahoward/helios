@@ -13,6 +13,8 @@ struct State {
     count: usize,
     push_away: Option<usize>,
     user: UserEvents,
+    /// From this event on the user pulls the pointer this far after every step, for so many steps.
+    pull: Option<(usize, usize, f64)>,
     then: Option<(usize, Box<dyn FnOnce() + Send>)>,
 }
 
@@ -37,6 +39,10 @@ impl FakeInput {
     pub fn push_away_after(&self, events: usize) {
         self.state().push_away = Some(events);
     }
+    /// From this event on, for so many events, the user's hand pulls the mouse down by so much after each of them.
+    pub fn pulls(&self, from: usize, events: usize, by: f64) {
+        self.state().pull = Some((from, events, by));
+    }
     /// The user's own hand did this much more.
     pub fn user_does(&self, more: UserEvents) {
         let user = &mut self.state().user;
@@ -57,6 +63,10 @@ impl FakeInput {
             state.pointer = Point { x: 999.0, y: 999.0 };
         }
         let count = state.count;
+        if let Some((_, _, by)) = state.pull.filter(|(from, events, _)| (*from..from + events).contains(&count)) {
+            state.pointer.y += by;
+            state.user.moves += 2;
+        }
         let then = state.then.take_if(|(events, _)| *events == count);
         drop(state);
         if let Some((_, run)) = then {

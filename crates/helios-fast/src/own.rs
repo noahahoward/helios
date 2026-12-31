@@ -392,11 +392,12 @@ fn here(seen: &Json, target: Option<&Json>) -> Here {
         address: text(seen, "address"),
         nearby: near.into_iter().collect(),
         in_dialog: target.is_some_and(|target| is(target, "dialog")),
+        dialog: target.map(|target| text(target, "says")).filter(|says| !says.is_empty()).into_iter().collect(),
         // Without any name it is a button nobody could read, and the rules ask.
         default_button: button.map(|_| called.next().unwrap_or_default()),
         default_names: called.collect(),
         is_english: is(seen, "english"),
-        is_unsure: seen.get("unsure") != Some(&Json::Bool(false)),
+        is_unsure: seen.get("unsure") != Some(&Json::Bool(false)) || target.is_some_and(|target| is(target, "cut")),
         target: target.map(|target| Target {
             role: role(&text(target, "kind")),
             label: text(target, "label"),
