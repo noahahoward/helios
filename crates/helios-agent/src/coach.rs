@@ -1,13 +1,14 @@
 //! Plays in a world that is seen through somebody's eyes. The model looks at a picture about once a second and says what to do
 //! next, in a small form that knows nothing but moving, looking, hitting and placing. The body does it (`helios_fast::steer`).
 //! What the user says meanwhile counts from the next picture on.
+use helios_core::Point;
 use helios_core::{ErrorCode, Json, Problem, StopSignal, StopToken};
 use helios_engine::{Engine, Form, Message, Part, Speaker};
 use helios_fast::{
     steer::{Hands, LONGEST, Order, Walk},
     world::{Coach, Glance, Next},
 };
-use helios_platform::Picture;
+use helios_platform::{Picture, feed::cut_out};
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},
@@ -84,6 +85,8 @@ struct Move {
     /// From the middle of the picture to the place, in degrees.
     turn: f64,
     tilt: f64,
+    /// The place in the picture, in thousandths.
+    at: (f64, f64),
     thing: Option<usize>,
 }
 
@@ -101,9 +104,10 @@ fn read(reply: &str, size: (f64, f64)) -> Option<Move> {
     let text = |name: &str| json.get(name).and_then(Json::as_str);
     let number = |name: &str, most: i64| json.get(name).and_then(Json::as_int).filter(|number| (0..=most).contains(number));
     let does = DOES.iter().find(|(name, _)| Some(*name) == text("do"))?.1;
-    let (turn, tilt) = degrees((number("x", 1000)? as f64, number("y", 1000)? as f64), size);
+    let at = (number("x", 1000)? as f64, number("y", 1000)? as f64);
+    let (turn, tilt) = degrees(at, size);
     let see = text("see")?.chars().filter(|sign| !sign.is_control()).take(90).collect::<String>().trim_matches([',', ':', ' ']).to_string();
-    Some(Move { see, does, turn, tilt, thing: usize::try_from(number("block", 9)?).ok().filter(|thing| *thing > 0) })
+    Some(Move { see, does, turn, tilt, at, thing: usize::try_from(number("block", 9)?).ok().filter(|thing| *thing > 0) })
 }
 
 /// Turns what the model means into movements.
@@ -220,6 +224,11 @@ enum Stage {
 
 const CHECK: &str = "You check whether what the user wants in a game has been done. The first picture shows the game before, the second one how it is now. \
 Compare them. Say what has changed in at most 12 words, and whether the wish is fulfilled now. If the user wants something that goes on, like exploring, it is not.";
+const AIMED: &str = "The picture is a close-up of what a player was just hitting in a game. See: what is in the very middle, in at most 12 words. Done: true only if \
+that is the very thing the user wants to have broken or hit. In this game wood of a tree is brown with dark stripes from top to bottom, leaves are green, earth is \
+brown without stripes and may have grass on top, sand is pale. If the user wants wood or a trunk, then leaves, earth and sand are not it. If you are not sure, false.";
+const GONE: &str = "The picture is a close-up of the place where a player has just hit something in a game. See: what is in the very middle now, in at most 12 words. \
+Done: true if the thing the user wants to have broken is no longer in the very middle, false if it still stands there.";
 const CHECKED: &str = r#"root ::= words "\",\"done\":" ("true" | "false") "}"
 words ::= [A-Za-z0-9] [^"\\\x00-\x1f]{0,89}
 "#;
@@ -237,6 +246,13 @@ pub(crate) struct Around<'a> {
     /// What is shown to the user, and what goes into the journal.
     pub tell: &'a dyn Fn(&str),
     pub note: &'a dyn Fn(&str),
+}
+
+/// What lies around this place, with a third of the picture to each side.
+fn close_up(picture: &Picture, (x, y): (f64, f64)) -> Option<Picture> {
+    let seen = picture.captured;
+    let at = Point { x: seen.x + (x / 1000.0).min(0.999) * seen.width, y: seen.y + (y / 1000.0).min(0.999) * seen.height };
+    cut_out(picture, at, (seen.width * 0.13, seen.height * 0.2))
 }
 
 /// The model as the one who says what to do.
@@ -258,6 +274,8 @@ pub(crate) struct Thinks<'a> {
     before: Option<Vec<u8>>,
     handled: usize,
     changes: usize,
+    /// A close-up of what it was hitting last.
+    aimed: Option<Vec<u8>>,
     /// None until the wish has been sorted.
     job: Option<Job>,
     stage: Stage,
@@ -285,6 +303,7 @@ impl<'a> Thinks<'a> {
             before: None,
             handled: 0,
             changes: 0,
+            aimed: None,
             job: None,
             stage: Stage::Seeks(0),
             looked: 0.0,
@@ -347,6 +366,23 @@ impl Thinks<'_> {
 }
 
 impl Thinks<'_> {
+    /// Whether what it has just broken is what the user wants. In the whole picture small models take leaves and earth for the trunk, so
+    /// they get two close-ups: what it aimed at, and what is under the cross-hairs now. None if it was something else.
+    fn has_broken(&self, now: &Picture) -> Result<Option<String>, Problem> {
+        let (Some(aimed), Some(now)) = (self.aimed.clone(), close_up(now, (500.0, 500.0))) else { return Ok(None) };
+        let wish = self.wishes.join("\nThen: ");
+        let mut see = None;
+        for (rules, picture) in [(AIMED, aimed), (GONE, (self.around.jpeg)(&now)?)] {
+            let parts = vec![Part::Jpeg(picture), Part::Text(format!("THE USER WANTS\n{wish}"))];
+            let json = Json::parse(self.fill(rules, (CHECKED, CHECKED_SCHEMA, START), parts)?.trim().as_bytes()).ok();
+            if json.as_ref().and_then(|json| json.get("done")) != Some(&Json::Bool(true)) {
+                return Ok(None);
+            }
+            see = see.or_else(|| json.as_ref().and_then(|json| json.get("see")).and_then(Json::as_str).map(String::from));
+        }
+        Ok(see.map(|see| format!("Done. It was this: {}.", see.trim_end_matches('.'))))
+    }
+
     fn fill(&self, rules: &str, (form, schema, start): (&str, &str, &str), parts: Vec<Part>) -> Result<String, Problem> {
         let messages = [Message::new(Speaker::System, format!("{rules}\n{}", self.hint)), Message { speaker: Speaker::User, parts }];
         let form = Form { start: start.into(), rules: form.into(), schema: schema.into() };
@@ -392,7 +428,7 @@ impl Thinks<'_> {
                 self.stage = Stage::Seeks(times + 1);
                 (self.around.tell)("I am looking for a good place.");
                 let (turn, tilt) = degrees((number("x"), number("y")), (glance.picture.width.into(), glance.picture.height.into()));
-                let go = Move { see: String::new(), does: Do::Go, turn, tilt, thing: None };
+                let go = Move { see: String::new(), does: Do::Go, turn, tilt, at: (500.0, 500.0), thing: None };
                 Ok(Next::Do(self.pilot.order(&go, glance.is_same, glance.facing.down)))
             }
             // Where nothing changes under the cross-hairs, nothing holds: it stands in water, or on something that cannot be broken.
@@ -401,7 +437,7 @@ impl Thinks<'_> {
                 self.stage = Stage::Seeks(self.sought + 5);
                 self.sought += 5;
                 // Away from here, not back to the same place.
-                let away = Move { see: String::new(), does: Do::Go, turn: 90.0, tilt: 0.0, thing: None };
+                let away = Move { see: String::new(), does: Do::Go, turn: 90.0, tilt: 0.0, at: (500.0, 500.0), thing: None };
                 Ok(Next::Do(self.pilot.order(&away, false, glance.facing.down)))
             }
             Stage::Works(left, last) if !left.is_zero() => {
@@ -457,7 +493,7 @@ impl Coach for Thinks<'_> {
             && self.last == Some(Do::Hit)
             && let Some(did) = self.did.back_mut()
         {
-            did.push_str(" (something in the middle of the picture has changed: it broke)");
+            did.push_str(" (something in the middle of the picture has changed)");
         }
         self.vain = if glance.is_same && self.last.is_some() { self.vain + 1 } else { 0 };
         let form = form(self.last.filter(|last| self.vain > 1 && *last != Do::Go), job == Job::Explore);
@@ -465,7 +501,12 @@ impl Coach for Thinks<'_> {
         let picture = (self.around.jpeg)(&glance.picture)?;
         self.changes += if self.handled > 0 { glance.changes } else { 0 };
         // Without a change nobody needs to be asked, and whoever is asked too often says yes some time.
-        if self.changes > 1 && self.handled >= CHECKS {
+        if self.changes > 1 && self.aimed.is_some() {
+            self.changes = 0;
+            if let Some(words) = self.has_broken(&glance.picture)? {
+                return Ok(Next::Over { words, is_done: true });
+            }
+        } else if self.changes > 1 && self.handled >= CHECKS {
             (self.handled, self.changes) = (1, 0);
             if let Some(done) = self.check(&picture)? {
                 return Ok(Next::Over { words: done, is_done: true });
@@ -498,7 +539,9 @@ impl Coach for Thinks<'_> {
         if matches!(next.does, Do::Hit | Do::Place | Do::Climb) {
             self.handled += 1;
             self.before.get_or_insert(picture);
+            self.aimed = close_up(&glance.picture, next.at).filter(|_| next.does == Do::Hit).map(|part| (self.around.jpeg)(&part)).transpose()?;
         } else {
+            self.aimed = None;
             (self.handled, self.changes, self.before) = (0, 0, None); // somewhere else everything looks different
         }
         Ok(Next::Do(self.pilot.order(&next, glance.is_same, glance.facing.down)))
@@ -547,7 +590,7 @@ mod tests {
     }
 
     fn does(does: Do, turn: f64, tilt: f64) -> Move {
-        Move { see: String::new(), does, turn, tilt, thing: None }
+        Move { see: String::new(), does, turn, tilt, at: (500.0, 500.0), thing: None }
     }
 
     #[test]
