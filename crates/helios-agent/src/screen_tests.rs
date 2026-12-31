@@ -312,6 +312,23 @@ fn asks_before_it_sends_and_takes_no_for_an_answer() {
     assert_eq!(b.screen.log(), Vec::<String>::new());
 }
 
+/// Something has changed, but not what was expected. The model has seen that and is not asked twice, but the user hears that it is
+/// not sure.
+#[test]
+fn something_else_than_expected_is_not_done() {
+    let expects = |what: &str| format!(r#"{{"say":"","do":"click","on":"e1","expect":"{what}"}}"#);
+    let b = Bench::new("else", bold(), &[USE, &expects("Saved"), &says("It is saved.")]);
+    ticks(&b);
+    assert_eq!(b.last("save it"), Phase::Unconfirmed("It is saved.".into()));
+    // A small model writes down more than the words on the screen. What it puts in quotes has to be there.
+    let b = Bench::new("quotes", bold(), &[USE, &expects("e2 checkbox 'Wrap' is on"), &says("It is on.")]);
+    ticks(&b);
+    assert_eq!(b.last("wrap the lines"), done("It is on."));
+    let b = Bench::new("quotes-not", bold(), &[USE, &expects("the window 'Saved' and 'Wrap'"), &says("It is saved.")]);
+    ticks(&b);
+    assert_eq!(b.last("save it"), Phase::Unconfirmed("It is saved.".into()), "one of both is not there");
+}
+
 /// Seen with a real model: it said "it is done" again and again and called for the same app each time.
 #[test]
 fn comes_to_an_end_with_a_model_that_does_not_stop() {

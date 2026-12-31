@@ -706,6 +706,16 @@ impl Seen {
     }
 }
 
+impl Seen {
+    /// Small models write "field 'Name' = 'Ada'" and not only the words on the screen. All they put in quotes has to be there, and
+    /// something with it has to be new, or it would prove nothing.
+    fn shows_quoted(&self, expect: &str, before: &Seen) -> bool {
+        let quoted: Vec<_> = expect.split(['\'', '"', '“', '”', '‘', '’']).skip(1).step_by(2).map(str::trim).filter(|part| !part.is_empty()).collect();
+        let is_new = |part: &&str| self.lines.iter().any(|line| !before.lines.contains(line) && line.to_lowercase().contains(&part.to_lowercase()));
+        !quoted.is_empty() && quoted.iter().all(|part| self.has(part)) && quoted.iter().any(is_new)
+    }
+}
+
 /// What has changed, in one line for the model. The words come from the screen and are cleaned.
 fn told(scene: Scene, before: &Seen, now: &Seen, action: &Action, expect: &str) -> Outcome {
     let name = |line: &String| line.split('"').nth(1).unwrap_or_default().to_string();
@@ -719,7 +729,7 @@ fn told(scene: Scene, before: &Seen, now: &Seen, action: &Action, expect: &str) 
         "something has gone from the screen".into()
     };
     let news = helios_actions::text::clean(&news);
-    let is_as_expected = expect.trim().is_empty() || now.has(expect.trim()) || matches!(action, Action::Wait { .. });
+    let is_as_expected = expect.trim().is_empty() || now.has(expect.trim()) || now.shows_quoted(expect, before) || matches!(action, Action::Wait { .. });
     let (verdict, line) = if is_as_expected {
         (Verdict::Confirmed, format!("confirmed: {news}"))
     } else {

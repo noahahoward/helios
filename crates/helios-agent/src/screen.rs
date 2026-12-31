@@ -212,12 +212,12 @@ impl Seat<'_> {
         goes_on
     }
 
-    /// The last thing it did has shown, or the user did not want it. If not, nobody may simply say that it is done.
+    /// The last thing it did has shown as expected, or the user did not want it. If not, nobody may simply say that it is done.
     pub fn is_settled(&self) -> bool {
-        matches!(self.last, None | Some(Verdict::Confirmed | Verdict::Unexpected | Verdict::Declined))
+        matches!(self.last, None | Some(Verdict::Confirmed | Verdict::Declined))
     }
-    /// True once: the model has to look again before its answer counts.
+    /// True once: the model has to look again before its answer counts. If something else has happened, it has seen that already.
     pub fn challenge(&mut self) -> bool {
-        !self.is_settled() && !std::mem::replace(&mut self.is_challenged, true)
+        !self.is_settled() && self.last != Some(Verdict::Unexpected) && !std::mem::replace(&mut self.is_challenged, true)
     }
 }
