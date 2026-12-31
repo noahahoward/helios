@@ -55,12 +55,12 @@ fn places(text: &str) -> Vec<(Secret, usize, usize)> {
     }
     for groups in rows(text) {
         let length = |part: &[(usize, usize)]| part.iter().map(|(start, end)| end - start).sum::<usize>();
-        let windows = (0..groups.len()).flat_map(|first| (first..groups.len().min(first + 5)).map(move |last| (first, last)));
+        let windows = (0..groups.len()).flat_map(|first| (first..groups.len()).map(move |last| (first, last)));
         // Something else may stand right beside the number: a date, the three digits from the back of the card.
         for (first, last) in windows {
             let part = &groups[first..=last];
             let digits = || part.iter().flat_map(|(start, end)| text[*start..*end].bytes()).map(|sign| u32::from(sign - b'0')).collect::<Vec<_>>();
-            let secret = if (13..=19).contains(&length(part)) && is_grouped_like_a_card(part) && is_card(&digits()) {
+            let secret = if (13..=19).contains(&length(part)) && may_be_a_card(part, first == 0, &digits()) && is_card(&digits()) {
                 Secret::CardNumber
             } else if part.iter().map(|(start, end)| end - start).eq([3, 2, 4]) {
                 Secret::SocialSecurity
@@ -99,10 +99,23 @@ fn rows(text: &str) -> Vec<Vec<(usize, usize)>> {
     rows
 }
 
-/// The groups in which cards are written. One row of numbers in ten has the right check digit by chance, a table almost always.
-fn is_grouped_like_a_card(groups: &[(usize, usize)]) -> bool {
-    let lengths: Vec<usize> = groups.iter().map(|(start, end)| end - start).collect();
-    matches!(lengths[..], [_] | [4, 4, 4, 1..=4] | [4, 4, 4, 4, 1..=3] | [4, 6, 4 | 5])
+/// One row of numbers in ten has the right check digit by chance, and in a table there are many rows. So groups of one or two
+/// digits count only from the beginning of the row, and only if they begin and are as long as the numbers some bank gives out.
+fn may_be_a_card(groups: &[(usize, usize)], is_first: bool, digits: &[u32]) -> bool {
+    let (_, all_but_last) = groups.split_last().unwrap_or((&(0, 0), &[]));
+    if all_but_last.iter().all(|(start, end)| end - start >= 3) {
+        return true;
+    }
+    let begins = |count: usize| digits.iter().take(count).fold(0, |number, digit| number * 10 + digit);
+    let is_bank = match (begins(1), begins(2), begins(3), begins(4)) {
+        (4, ..) => matches!(digits.len(), 13 | 16 | 19),
+        (_, 34 | 37, ..) => digits.len() == 15,
+        (_, 30 | 36 | 38 | 39, ..) => (14..=19).contains(&digits.len()),
+        (_, 51..=55, ..) | (_, _, _, 2221..=2720) => digits.len() == 16,
+        (_, 35 | 62 | 65, ..) | (_, _, 644..=649, _) | (_, _, _, 6011) => (16..=19).contains(&digits.len()),
+        _ => false,
+    };
+    is_first && is_bank
 }
 
 /// The check digit all card numbers have.
@@ -226,7 +239,28 @@ mod tests {
     }
 
     #[test]
+    fn a_card_is_found_however_it_is_grouped() {
+        let written = [
+            "4111111111111111",
+            "4111 1111 1111 1111",
+            "41111111 11111111",
+            "4111 111111111111",
+            "411111 1111111111",
+            "41 11 11 11 11 11 11 11",
+            "4 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1",
+            "5555-5555-5555-4444",
+            "55 55 55 55 55 55 44 44",
+            "3782 822463 10005",
+            "12/27 4111 1111 1111 1111",
+        ];
+        for text in written {
+            assert_eq!(secrets(text), [Secret::CardNumber], "{text}");
+        }
+    }
+
+    #[test]
     fn a_table_of_numbers_is_no_card() {
+        assert!(secrets("12 5 7 31 8 44 9 10 3 27 18").is_empty());
         assert!(secrets("10 25 31 47 52 68 73").is_empty());
         assert_eq!(secrets("3782 822463 10005"), [Secret::CardNumber]);
     }

@@ -253,7 +253,12 @@ fn sources(name: &str, folder: &Path) -> Vec<String> {
                 problems.push(format!("{} uses {word}", file.display()));
             }
         }
-        if !MAY_START_PROGRAMS.contains(&name) && (text.contains("process::Command") || text.contains("Command::new(")) {
+        // `update.sh` out of the app itself, after the user has said yes. It ends this Helios, so nothing here can hold it.
+        let is_updater = name == "helios-ui"
+            && file.ends_with("src/update.rs")
+            && text.matches("Command::new(").count() == 1
+            && text.contains("Command::new(\"/bin/bash\")");
+        if !MAY_START_PROGRAMS.contains(&name) && !is_updater && (text.contains("process::Command") || text.contains("Command::new(")) {
             problems.push(format!("{} starts other programs", file.display()));
         }
     }
