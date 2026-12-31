@@ -875,7 +875,7 @@ impl Habits {
         let Some((first, _)) = fitting.iter().min_by_key(|(habit, slot)| (slot.is_some(), habit.app != start.id.0)) else { return Ok(None) };
         let (app, name) = (first.app.clone(), first.name.clone());
         let stop = around.stop;
-        let (seat, ..) = match screen.sit(&name, around.find, task, by_user, false, stop) {
+        let seat = match screen.sit(&name, around.find, task, by_user, false, stop).map(|sits| sits.seat) {
             Ok(sat) => sat,
             Err(problem) if problem.code == ErrorCode::Stopped => return Err(problem),
             Err(_) => return Ok(None),

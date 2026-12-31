@@ -73,7 +73,7 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 }
 
 /// The first word of each sentence that says what to do.
-fn orders(wish: &str) -> Vec<String> {
+pub(crate) fn orders(wish: &str) -> Vec<String> {
     const POLITE: [&str; 21] = [
         "i", "mean", "no", "can", "could", "would", "will", "you", "please", "hey", "helios", "now", "then", "ok", "okay", "and", "just", "so", "yes", "but",
         "also",

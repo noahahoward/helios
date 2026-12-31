@@ -28,6 +28,9 @@ pub(crate) struct Deeds {
     pub is_declined: bool,
     /// What the user was told and what then failed.
     broken: Vec<&'static str>,
+    /// Before the user changed their mind in the middle of it. It proves nothing for what they want now.
+    had_changed: bool,
+    had_timer: bool,
 }
 
 /// Tools that change something, as the user would call it. The others only help to find an answer.
@@ -48,7 +51,16 @@ fn deed(call: &Call) -> Option<&'static str> {
 impl Deeds {
     /// What was done in several tasks together.
     pub fn of_all<'a>(all: impl Iterator<Item = &'a Deeds>) -> Self {
-        all.fold(Self::default(), |sum, one| Self { has_changed: sum.has_changed || one.has_changed, has_timer: sum.has_timer || one.has_timer, ..sum })
+        all.fold(Self::default(), |sum, one| Self {
+            has_changed: sum.has_changed || one.has_changed || one.had_changed,
+            has_timer: sum.has_timer || one.has_timer || one.had_timer,
+            ..sum
+        })
+    }
+
+    /// The user wants something else from here on.
+    pub fn begin_anew(&mut self) {
+        *self = Self { had_changed: self.had_changed || self.has_changed, had_timer: self.had_timer || self.has_timer, ..Self::default() };
     }
 
     /// `was_told`: the user has heard that it is being done.
@@ -137,7 +149,7 @@ impl Deeds {
             "Helios opened the app and changed nothing in it.".into()
         } else if self.has_looked {
             "Helios only looked. Nothing was changed.".into()
-        } else if did_before {
+        } else if did_before || self.had_changed {
             "Nothing new was done.".into()
         } else {
             "Nothing was done.".into()
@@ -146,7 +158,15 @@ impl Deeds {
 }
 
 /// What Helios could do. "I'll be here" and "let me know" are no promises.
-const VERBS: [&str; 32] = [
+const VERBS: [&str; 40] = [
+    "delete",
+    "remove",
+    "trash",
+    "show",
+    "rename",
+    "copy",
+    "list",
+    "empty",
     "add",
     "calculate",
     "change",
@@ -183,11 +203,32 @@ const VERBS: [&str; 32] = [
 
 /// Whether the user has told Helios to do something of that kind: "please open it", but not "a line for my play".
 pub(crate) fn wants_a_deed(wish: &str) -> bool {
-    let wish = wish.to_lowercase();
-    let polite = |word: &&str| {
-        matches!(*word, "" | "can" | "could" | "would" | "will" | "you" | "please" | "hey" | "helios" | "now" | "then" | "ok" | "okay" | "and" | "just")
-    };
-    wish.split(|sign: char| !sign.is_alphabetic()).find(|word| !polite(word)).is_some_and(|word| VERBS.contains(&word))
+    // "So now you can find it", "Stop this. Just open Finder": every sentence may be the order.
+    crate::looks::orders(wish).iter().any(|order| VERBS.contains(&order.as_str()))
+}
+
+/// Whether an English answer says at its beginning that Helios cannot do it. The model is only asked once more, so it may be wrong.
+pub(crate) fn sounds_unable(text: &str) -> bool {
+    let text = text.to_lowercase().replace('’', "'");
+    let first: String = text.split(['.', '!', '?', '\n']).map(str::trim).filter(|sentence| !sentence.is_empty()).take(2).collect::<Vec<_>>().join(". ");
+    [
+        "i cannot ",
+        "i can't ",
+        "i can not ",
+        "i am unable to ",
+        "i'm unable to ",
+        "i am not able to ",
+        "i'm not able to ",
+        "i do not have the ability",
+        "i don't have the ability",
+        "i do not have access",
+        "i don't have access",
+        "i don't have a way",
+        "i do not have a way",
+        "not something i can",
+    ]
+    .iter()
+    .any(|start| first.contains(start))
 }
 
 /// Whether an English answer begins or ends with a promise, for models that do not notice that they give one. It is never enough

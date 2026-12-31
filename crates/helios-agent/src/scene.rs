@@ -104,7 +104,7 @@ fn on_disk(path: &Path) -> Option<Found> {
     Some(Found { path: real.to_string_lossy().into_owned(), is_folder: facts.is_dir(), is_program: may_run || is_package })
 }
 
-fn home(path: &str) -> PathBuf {
+pub(crate) fn home(path: &str) -> PathBuf {
     match (path.strip_prefix("~/"), std::env::home_dir()) {
         (Some(rest), Some(home)) => home.join(rest),
         _ => path.into(),

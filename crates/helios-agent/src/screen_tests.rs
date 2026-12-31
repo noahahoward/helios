@@ -915,12 +915,12 @@ fn moves_the_pointer_where_the_user_wants_it() {
 #[test]
 fn a_cannot_is_not_repeated_for_ever() {
     let cannot = r#"{"say":"","do":"answer","text":"I cannot do that.","claims":"not done"}"#;
-    let b = Bench::new("cannot", bold(), &[cannot, &says("Hello!"), &says("Hello again!")]);
+    let b = Bench::new("cannot", bold(), &[cannot, cannot, &says("Hello!"), &says("Hello again!")]);
     b.ask("do something");
     b.ask("and now?");
-    assert!(b.asked()[1].contains("What did not work before may work now"));
+    assert!(b.asked()[2].contains("What did not work before may work now"));
     b.ask("hello");
-    assert!(!b.asked()[2].contains("What did not work before"), "it is said once");
+    assert!(!b.asked()[3].contains("What did not work before"), "it is said once");
 }
 
 /// "Opening the page and setting a reminder", twice in the same words, and nothing was done.
@@ -950,7 +950,8 @@ fn an_order_is_followed_by_a_look_and_not_by_words() {
     assert!(asked[0].contains("button \\\"Play\\\""), "it sees the window before it says a word: {}", asked[0]);
     assert!(asked[2].contains("has become"), "what the press has done is told: {}", asked[2]);
     // Who cannot, may say so.
-    let b = Bench::new("order-cannot", bold(), &[&claims("There is no such button.", "not done")]);
+    let none = claims("There is no such button.", "not done");
+    let b = Bench::new("order-cannot", bold(), &[&none, &none]);
     assert_eq!(b.last("press play"), done("There is no such button."));
     // The volume has a tool of its own.
     let b = Bench::new("order-volume", bold(), &[&claims("I cannot do that here.", "not done")]);
@@ -1445,4 +1446,120 @@ fn an_invented_figure_stays_invented_in_the_next_question() {
     let asked = b.asked();
     assert_eq!(asked.len(), 6, "{}", asked[asked.len() - 1]);
     assert!(asked[5].contains("stands nowhere"), "{}", asked[5]);
+}
+
+/// Seen with a real model: "Stop this. Just open Finder", written on a card, took its tools away, and it said that it was opening it.
+#[test]
+fn what_the_user_wants_instead_is_a_new_order() {
+    let send = r#"{"say":"","do":"click","on":"e1","label":"Send","expect":""}"#;
+    let mail = r#"{"say":"","do":"use_app","name":"Mail"}"#;
+    let script = [USE, send, &claims("I am opening Mail.", "done"), mail, &claims("Mail is open.", "done")];
+    let b = Bench::new("instead", vec![control(Role::Button, "Send", 0)], &script);
+    b.screen.world().installed = vec![(helios_platform::AppId("com.apple.mail".into()), "Mail".into(), "/System/Applications/Mail.app".into())];
+    user_says(&b, 0, crate::Answer::Instead("Stop this. Just open Mail.".into()));
+    let last = b.last("write to Ada");
+    assert_eq!(last, done("Mail is open."));
+    let asked = b.asked();
+    assert!(asked[2].contains("Now the user wants this instead") && asked[2].contains("Just open Mail."), "{}", asked[2]);
+    let outside_marks = asked[2].rsplit(" ends]").next().unwrap();
+    assert!(asked[2].contains("Just open Mail.") && outside_marks.contains("Just open Mail."), "it is an order and no text from a tool");
+    assert!(asked[3].contains(DO_IT_NOW) && asked[3].contains(r#"\\\"use_app\\\""#), "the tools are still there: {}", asked[3]);
+    assert!(lock(&b.answers.talk).by_user.ends_with("Just open Mail.\n"), "{:?}", lock(&b.answers.talk).by_user);
+}
+
+/// What was done before does not count for what the user wants now.
+#[test]
+fn old_deeds_do_not_stand_for_a_new_order() {
+    let send = r#"{"say":"","do":"click","on":"e3","label":"Send","expect":""}"#;
+    let is_open = claims("Mail is open.", "done");
+    let hover = r#"{"say":"","do":"hover","on":"e2","expect":""}"#;
+    let mut all = bold();
+    all.push(control(Role::Button, "Send", 2));
+    let b = Bench::new("old-deeds", all, &[USE, CLICK, send, &is_open, &is_open, hover, &is_open]);
+    ticks(&b);
+    user_says(&b, 0, crate::Answer::Instead("open Mail".into()));
+    let last = b.last("make it bold and send it");
+    assert!(matches!(last, Phase::NotDone(_)), "it was not opened: {last:?}");
+}
+
+/// Words on a card with a question are an order as well, and no "leave it".
+#[test]
+fn words_in_place_of_a_choice_are_an_order() {
+    let will = claims("I'll make it bold now.", "will");
+    let b = Bench::new("words", bold(), &[USE, &will, CLICK, CLICK, &claims("It is bold.", "done")]);
+    ticks(&b);
+    let approvals = b.approvals.clone();
+    b.approvals.on_change(move || {
+        if let Some(card) = approvals.card() {
+            let approvals = approvals.clone();
+            thread::spawn(move || approvals.reply(card.number, approval::Reply::Words("yes, but only the first line".into())));
+        }
+    });
+    assert_eq!(b.last("make it bold"), done("It is bold."));
+    assert!(b.asked()[3].contains("only the first line"), "{}", b.asked()[3]);
+}
+
+/// "I cannot do that", and asked in other words it could.
+#[test]
+fn whoever_says_cannot_has_to_try_first() {
+    let cannot = claims("I cannot do that.", "not done");
+    let b = Bench::new("cannot", bold(), &[&cannot, USE, CLICK, &claims("It is bold.", "done")]);
+    ticks(&b);
+    assert_eq!(b.last("Bold, please"), done("It is bold."));
+    assert!(b.asked()[1].contains("You have not tried anything"), "{}", b.asked()[1]);
+    // Once is enough: some things really cannot be done.
+    let b = Bench::new("really-cannot", bold(), &[&cannot, &cannot]);
+    assert_eq!((b.last("Bold, please"), b.asked().len()), (done("I cannot do that."), 2));
+    // It has tried. Then it is honest.
+    let b = Bench::new("tried", bold(), &[r#"{"say":"","do":"use_app","name":"Nothing"}"#, &claims("There is no such app.", "not done")]);
+    assert_eq!((b.last("use nothing"), b.asked().len()), (done("There is no such app."), 2));
+}
+
+/// Six times the same invented path, each time with a card for the user.
+#[test]
+fn an_invented_path_is_refused_without_a_card_and_only_once() {
+    let opens = r#"{"say":"","do":"open_path","path":"~/Movies/no such recording.mov","expect":""}"#;
+    let b = Bench::new("path", bold(), &[USE, opens, opens, &says("I did not find it.")]);
+    let seen = Arc::new(Mutex::new(0));
+    let (approvals, cards) = (b.approvals.clone(), seen.clone());
+    b.approvals.on_change(move || *lock(&cards) += usize::from(approvals.card().is_some()));
+    b.last("open the recording");
+    let asked = b.asked();
+    assert!(asked[2].contains("There is no file or folder at that path"), "{}", asked[2]);
+    assert!(asked[3].contains("you have tried exactly this"), "{}", asked[3]);
+    assert_eq!((*lock(&seen), b.screen.log()), (0, vec![]));
+}
+
+/// "label":"e9" beside the number of another control: it cannot be known which of the two was meant.
+#[test]
+fn a_number_is_no_name() {
+    let click = |on: &str, label: &str| format!(r#"{{"say":"","do":"click","on":"{on}","label":"{label}","expect":""}}"#);
+    let b = Bench::new("number", bold(), &[USE, &click("e1", "e2"), &click("e1", "Bold"), &says("Done.")]);
+    ticks(&b);
+    b.last("make it bold");
+    let asked = b.asked();
+    assert!(asked[2].contains(r#"e1 is \"Bold\", and e2 is \"Wrap\""#), "{}", asked[2]);
+    assert_eq!(b.screen.log(), ["press bold"]);
+}
+
+/// A page may not move or open what the user has not spoken of, no more than it may open an app.
+#[test]
+fn a_page_cannot_make_it_move_the_window_of_another_app() {
+    let moves = r#"{"say":"","do":"arrange","app":"Mail","to":"fill"}"#;
+    let installed = || vec![(helios_platform::AppId("com.apple.mail".into()), "Mail".into(), "/System/Applications/Mail.app".into())];
+    let b = Bench::new("moves", bold(), &[USE, moves, &claims("I did not move it.", "not done")]);
+    b.screen.world().installed = installed();
+    b.last("make this larger");
+    assert!(b.asked()[2].contains("only windows of apps the user has named"), "{}", b.asked()[2]);
+    assert!(b.screen.log().iter().all(|line| !line.contains("ail")), "{:?}", b.screen.log());
+}
+
+/// What has come to the front by itself is not where the user has asked from.
+#[test]
+fn a_later_part_begins_only_where_the_user_has_sent_it() {
+    let b = Bench::new("later-part", bold(), &[&claims("Nothing to do.", "nothing"), &claims("Nothing to do.", "nothing")]);
+    let slack = App { pid: 77, id: AppId("com.tinyspeck.slackmacgap".into()), name: "Slack".into() };
+    b.screen.world().front = slack;
+    b.last("tell me a joke, then play 2048");
+    assert!(b.asked().iter().all(|asked| !asked.contains("The app in front is Slack")), "nobody has spoken of it");
 }

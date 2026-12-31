@@ -76,6 +76,7 @@ const BETWEEN_LOOKS: Duration = Duration::from_millis(150);
 /// So long a page may take to come up.
 const PAGE_COMES: Duration = Duration::from_secs(4);
 /// Small models type into the address of a browser, read "confirmed", and forget the rest.
+const NO_SUCH_PATH: &str = "There is no file or folder at that path. Never make up a path.";
 pub(crate) const ONLY_WRITTEN: &str = ". It is only written there. Nothing was opened or searched yet: press return now";
 
 /// One task at work.
@@ -118,6 +119,13 @@ impl Work {
             leaves: None,
             has_asked: false,
         }
+    }
+    /// What the user has written on a card. It belongs to what they have said.
+    pub(crate) fn heard(&mut self, words: &str) {
+        if !self.by_user.is_empty() && !self.by_user.ends_with('\n') {
+            self.by_user.push('\n');
+        }
+        self.by_user += &format!("{}\n", words.trim());
     }
     /// The user has asked from this app, so nobody is surprised if something happens in it.
     pub fn expects(&mut self, app: &App) {
@@ -255,17 +263,21 @@ impl Hand {
     /// Puts the window of this app there, or that of the one the user is in. In words for the user.
     pub fn arrange(&self, app: Option<&str>, here: Option<&App>, to: Area) -> Result<String> {
         let front = || self.apps.front().filter(|front| front.pid != self.own_pid && !is_own(front.pid)).or_else(|| here.cloned());
+        let may = |app: App| if self.is_closed(&app) { Err(Problem::about(ErrorCode::BlockedByRule, &app.name)) } else { Ok(app) };
         let app = match app {
-            None => front().ok_or_else(|| Problem::new(ErrorCode::TargetGone))?,
+            None => may(front().ok_or_else(|| Problem::new(ErrorCode::TargetGone))?)?,
             Some(name) => {
                 let (id, ..) = self.installed(name).ok_or_else(|| Problem::about(ErrorCode::AppNotFound, name))?;
-                let there = self.apps.running().into_iter().find(|app| app.id == id);
-                there.map_or_else(|| self.apps.open(&id), Ok)?
+                match self.apps.running().into_iter().find(|app| app.id == id) {
+                    Some(there) => may(there)?,
+                    // Asked before it is opened. A number that no program has stands for one that does not run.
+                    None => {
+                        may(App { pid: 0, id: id.clone(), name: name.into() })?;
+                        may(self.apps.open(&id)?)?
+                    }
+                }
             }
         };
-        if self.is_closed(&app) {
-            return Err(Problem::about(ErrorCode::BlockedByRule, &app.name));
-        }
         self.apps.activate(&app)?;
         self.arbiter.wait_until_clear()?;
         let fits = self.apps.arrange(&app, to)?;
@@ -416,6 +428,12 @@ impl Hand {
         {
             return Ok(refused(scene, Problem::about(ErrorCode::AppNotFound, name).message()));
         }
+        // A model likes to invent the name a file ought to have. Nobody is asked about something that is not there.
+        if let Action::OpenPath(path) = action
+            && !crate::scene::home(path).exists()
+        {
+            return Ok(refused(scene, NO_SUCH_PATH));
+        }
         // What lies there in a picture of the whole screen may belong to another app. Then that one's rules count.
         scene = match self.elsewhere(work, scene, step, epoch, stop)? {
             elsewhere::Where::Done(outcome) => return Ok(*outcome),
@@ -444,8 +462,8 @@ impl Hand {
                         return Ok(declined(scene, "the user said no to this"));
                     }
                     Answer::Instead(words) => {
-                        work.by_user += &format!("\n{words}");
-                        return Ok(declined(scene, format!("the user said instead: \"{words}\"")));
+                        work.heard(&words);
+                        return Ok(declined(scene, "the user wants something else instead"));
                     }
                     Answer::Expired => {
                         self.arbiter.hold(helios_core::Hold::Button);

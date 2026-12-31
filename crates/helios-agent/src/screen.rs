@@ -94,6 +94,16 @@ pub(crate) struct Seat<'a> {
     /// It only watches, so nobody takes anything over by using the mouse, and no cursor is shown.
     is_watching: bool,
 }
+/// What came of the wish to work in an app.
+pub(crate) struct Sits<'a> {
+    pub seat: Option<Seat<'a>>,
+    /// For the model.
+    pub line: String,
+    /// About opening the app, if that was tried.
+    pub verdict: Option<Verdict>,
+    /// What the user has written on the card.
+    pub instead: Option<String>,
+}
 impl Drop for Seat<'_> {
     fn drop(&mut self) {
         if let Some(takeover) = &self.screen.takeover {
@@ -121,7 +131,7 @@ impl Screen {
         by_user: &str,
         sees: bool,
         stop: StopToken,
-    ) -> Result<(Option<Seat<'_>>, String, Option<Verdict>)> {
+    ) -> Result<Sits<'_>> {
         let front = || self.hand.apps.front().filter(|app| app.pid != self.hand.own_pid && !is_own(app.pid));
         let start = task.starting_app.clone().or_else(front);
         let is_meant = |app: &App| app.name.to_lowercase() == name.trim().to_lowercase();
@@ -165,23 +175,21 @@ impl Screen {
             takeover.start();
         }
         if is_here {
-            return Ok((Some(seat), format!("You work in {} now.", seat_name(&start)), None));
+            return Ok(Sits { seat: Some(seat), line: format!("You work in {} now.", seat_name(&start)), verdict: None, instead: None });
         }
         let (line, verdict) = match seat.go_to(name, find, stop) {
             // Often a field or a button is meant, and not an app.
             Err(problem) if problem.code == ErrorCode::AppNotFound && start.is_some() => {
                 let here = seat_name(&start);
-                return Ok((
-                    None,
-                    format!("{} If \"{name}\" is something in {here}, the app in front, call use_app with the name {here}.", problem.message()),
-                    None,
-                ));
+                let line = format!("{} If \"{name}\" is something in {here}, the app in front, call use_app with the name {here}.", problem.message());
+                return Ok(Sits { seat: None, line, verdict: None, instead: None });
             }
             line => line?,
         };
         let has_come = verdict == Some(Verdict::Confirmed);
         seat.last = None;
-        Ok((has_come.then_some(seat), line, verdict))
+        let instead = seat.instead(by_user);
+        Ok(Sits { seat: has_come.then_some(seat), line, verdict, instead })
     }
 }
 
@@ -261,10 +269,15 @@ fn aim(scene: &Scene, action: &Action, meant: Option<&str>) -> Aim {
         Action::RightClick(_) => Action::RightClick(on.into()),
         _ => Action::Click(on.into()),
     };
-    // Two numbers and no name: the first is what it meant, and the second only what it had to write.
+    // Two numbers and no name: nobody can know which of the two it means.
     if meant.strip_prefix('e').is_some_and(|number| !number.is_empty() && number.chars().all(|sign| sign.is_ascii_digit())) {
-        let is_there = meant != on && list.iter().any(|id| id == meant);
-        return if is_there { Aim::At(with(meant)) } else { Aim::Right };
+        let Some(other) = scene.element(meant).filter(|_| meant != on) else { return Aim::Right };
+        let name = |element: &Element| clean(&element.label).chars().take(60).collect::<String>();
+        return Aim::Wrong(format!(
+            "not done: {on} is \"{}\", and {meant} is \"{}\". Which one do you mean? Write its id as on, and as label the words that stand on it.",
+            name(element),
+            name(other)
+        ));
     }
     let wanted = telling(meant);
     // "The button" names none.
@@ -666,7 +679,9 @@ impl Seat<'_> {
         let step = sent.as_ref().unwrap_or(step);
         // The numbers of the controls mean something only together with the screen they stand on.
         let mut hasher = DefaultHasher::new();
-        (&words, format!("{:?}", step.action)).hash(&mut hasher);
+        // A path leads to the same place from every screen.
+        let from = if matches!(step.action, Action::OpenPath(_)) { "" } else { &words };
+        (from, format!("{:?}", step.action)).hash(&mut hasher);
         let key = hasher.finish();
         if let Action::Look(at) = &step.action {
             // Changes nothing. What came of the last action stays open, and looking for ever counts as failing.
@@ -837,13 +852,31 @@ impl Seat<'_> {
             return true;
         }
         let question = Question { text: "This is taking long. Should Helios go on?".into(), options: vec!["Go on".into(), "End it here".into()] };
-        let goes_on = self.screen.hand.approvals.question(question, stop) == Reply::Option(0);
+        let goes_on = match self.screen.hand.approvals.question(question, stop) {
+            Reply::Option(0) => true,
+            Reply::Words(words) => {
+                self.work.heard(&words);
+                true
+            }
+            _ => false,
+        };
         if goes_on {
             self.limit += MANY_STEPS;
         } else {
             self.failures = MOST_FAILURES;
         }
         goes_on
+    }
+
+    /// What the user has written on a card since they had said this.
+    pub fn instead(&self, by_user: &str) -> Option<String> {
+        self.work.by_user.get(by_user.len()..).map(str::trim).filter(|more| !more.is_empty()).map(String::from)
+    }
+    /// The user wants something else from here on. What has failed for the old wish does not count for the new one.
+    pub fn begin_anew(&mut self) {
+        (self.failures, self.limit, self.is_challenged) = (0, self.steps + MANY_STEPS, false);
+        (self.last, self.last_wrong, self.pressed) = (None, None, None);
+        self.trail.is_spoiled = true;
     }
 
     /// Half of what may go wrong has gone wrong.

@@ -85,7 +85,7 @@ fn what_is_so_already_is_not_undone() {
 #[test]
 fn two_that_could_be_meant_press_nothing_and_after_two_failures_it_is_forgotten() {
     let not = r#"{"say":"","do":"answer","text":"I cannot.","claims":"not done"}"#;
-    let b = taught("habit-two", &[not, not]);
+    let b = taught("habit-two", &[not; 4]);
     let second = Element { frame: helios_core::Rect::new(300.0, 20.0, 100.0, 20.0), ..player("Pause (k)") };
     b.screen.world().tree.elements.push(second);
     assert_eq!(b.last("pause the video"), done("I cannot."));
@@ -302,7 +302,7 @@ fn a_key_that_switches_something_is_not_saved() {
 #[test]
 fn on_another_site_it_is_the_model_s_turn_and_nothing_counts_against_it() {
     let not = r#"{"say":"","do":"answer","text":"I cannot.","claims":"not done"}"#;
-    let b = taught("habit-site", &[not, not, not]);
+    let b = taught("habit-site", &[not; 4]);
     b.screen.world().tree.elements[0] = Element { page: "https://example.org/".into(), ..player("Pause (k)") };
     for _ in 0..2 {
         assert_eq!(b.last("pause the video"), done("I cannot."));

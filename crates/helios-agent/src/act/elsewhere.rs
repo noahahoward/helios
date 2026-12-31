@@ -267,8 +267,8 @@ impl Hand {
                 declined(nothing, "the user said no to this")
             }
             Answer::Instead(words) => {
-                work.by_user += &format!("\n{words}");
-                declined(nothing, format!("the user said instead: \"{words}\""))
+                work.heard(&words);
+                declined(nothing, "the user wants something else instead")
             }
             Answer::Expired => {
                 self.arbiter.hold(helios_core::Hold::Button);

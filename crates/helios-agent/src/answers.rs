@@ -13,7 +13,7 @@ use crate::{
     journal::Journal,
     looks,
     progress::Progress,
-    screen::{self, Screen, Seat},
+    screen::{self, Screen, Seat, Sits},
     sites, steps, sums,
     thinker::{self, Brief, Thinker, Thoughts, Why},
     tools::{self, Call, Claim, Loud, Private, Reply, Tool},
@@ -96,6 +96,12 @@ const DO_IT_NOW: &str = " Nothing happens after your answer. If the user asked f
 const TOO_LATE: &str = " You can do nothing more now. Say plainly what was not done.";
 /// Begins the question whether a promise should be kept.
 pub const NOT_DONE_YET: &str = "Not done yet:";
+const TRY_FIRST: &str = "The user has not seen this answer. It says that you cannot do it, but it is too early for that. You have not tried anything yet. Look through your tools \
+again: one of them may do it, or do the first part of it. If you work in an app, you can do there what the user could do by hand. If one fits, use it now. If \
+really none does, give the same answer again.";
+/// Before what the user has written on a card in place of a yes.
+const INSTEAD: &str = "The user did not say yes to that, and gives a new order. Do it with a tool. What they wanted before counts only as far as it is \
+part of this:";
 const NO_MORE: &str = "You can use no more tools now. Answer: say what was done and what was not.";
 const NOTHING_WORKS: &str = "You can do nothing more in apps now. Answer: say what was done and what was not.\n";
 const ALL_OF_IT: &str = " If that was all the user wanted, answer now.";
@@ -373,8 +379,10 @@ impl Answers {
         let (mut told, mut is_unsure) = (vec![], false);
         for (at, words) in parts.iter().enumerate() {
             self.signal.check(stop)?;
-            // What was opened by the part before is where this one begins.
-            let here = if at == 0 { None } else { screen.hand.apps.front().filter(|app| app.pid != screen.hand.own_pid && !is_own(app.pid)) };
+            // What was opened by the part before is where this one begins, if the user has named it. Whatever else has come to the
+            // front meanwhile is not where they have asked from, and that would count as a yes to working there.
+            let is_theirs = |app: &App| app.pid != screen.hand.own_pid && !is_own(app.pid) && tools::is_named(&app.name, &task.request);
+            let here = if at == 0 { None } else { screen.hand.apps.front().filter(is_theirs) };
             let part = NewTask { request: words.clone(), starting_app: here.or_else(|| task.starting_app.clone()), ..task.clone() };
             let left = || format!("Not done after that: {}.", parts[at + 1..].join(", "));
             let end = match self.one(&part, stop, report) {
@@ -658,15 +666,16 @@ impl Answers {
         let (mut returns, mut may) = (0, May::Act);
         // It has announced the same thing twice and done nothing. Now it can only choose a tool.
         let mut has_to_act = false;
+        // It has said that it cannot, and was told once to try first.
+        let mut was_told_to_try = false;
         // Apps the user did not want to be opened, and how much they had said by then.
         let mut declined: Vec<(String, usize)> = vec![];
+        // What the user has written on a card in place of a yes. It is an order like the first one, and it comes later.
+        let mut instead: Option<String> = None;
         let mut seat: Option<Seat> = None;
         let was_replayed = carried.is_some();
         if let Some((mut sits, told)) = carried {
-            // What the user said at a card belongs to what they have said.
-            if let Some(more) = sits.work.by_user.get(by_user.len()..).map(str::trim).filter(|more| !more.is_empty()) {
-                self.user_said(&mut by_user, more);
-            }
+            instead = sits.instead(&by_user);
             sits.see_from_now(sees);
             sits.sat_by_itself = true;
             if let Some(told) = told {
@@ -677,6 +686,8 @@ impl Answers {
         }
         // Who is told to press something looks first. A small model would rather say that it is done already.
         let order = wish(&by_user, said_before);
+        // Where that begins which counts now. Later than the task if the user has changed their mind.
+        let mut from_here = said_before;
         let find = |name: &str| self.hands.find_app(name);
         let plays = |app: &App| Group::of(&app.id.0) == Some(Group::Browser) || matches!(app.name.as_str(), "QuickTime Player" | "TV" | "VLC" | "IINA");
         // Whoever asks from an app that plays nothing means the browser that runs.
@@ -711,7 +722,8 @@ impl Answers {
             && task.starting_app.as_ref().is_none_or(|here| here.name != app)
             && (is_for_browser || looks::needs_look(&order, false) || !looks::apps_for(&order).is_empty())
         {
-            let (sits, line, verdict) = screen.sit(&app, &find, task, &by_user, sees, stop)?;
+            let Sits { seat: sits, line, verdict, instead: words } = screen.sit(&app, &find, task, &by_user, sees, stop)?;
+            instead = instead.or(words);
             self.journal.note("helios", || format!("goes to {app}, because it is for that: {line}"));
             if verdict == Some(Verdict::Declined) {
                 record.deeds.is_declined = true;
@@ -736,13 +748,34 @@ impl Answers {
         // A window that is gone cannot show any more whether the last step worked.
         let mut is_lost = false;
         let (text, claims) = loop {
+            if let Some(words) = instead.take() {
+                from_here = by_user.len();
+                self.user_said(&mut by_user, &words);
+                (steps, failures, circles, returns, may, has_to_act, is_questioned) = (0, 0, 0, 0, May::Act, false, false);
+                did.clear();
+                record.deeds.begin_anew();
+                seat.iter_mut().for_each(Seat::begin_anew);
+                // Not among the results: those are no orders.
+                say_more(&mut messages, &format!("{INSTEAD} {words}"));
+                self.journal.note("user", || format!("(instead) {words}"));
+                record.note(&format!("The user wanted this instead: {words}"));
+            }
+            let said = by_user.len();
             outside |= self.take_additions(&mut messages, &mut by_user, engine.recipient().is_none() && engine.sees());
+            if by_user.len() > said {
+                (steps, circles, returns) = (0, 0, 0); // there is more to do
+            }
+            let order = wish(&by_user, from_here);
             let mut now = messages.clone();
             let mut choices = None;
             if let Some(sits) = &mut seat {
                 sits.work.by_user = by_user.clone();
                 let may_go_on = sits.may_go_on(stop);
                 self.signal.check(stop)?;
+                instead = sits.instead(&by_user);
+                if instead.is_some() {
+                    continue;
+                }
                 match sits.look(report, stop) {
                     Ok(window) => {
                         // From here on everything counts as something from outside, before the model has read a word of it.
@@ -761,7 +794,7 @@ impl Answers {
                         // Only in this one question. Neither the messages nor the talk keep a picture.
                         let begins = format!("[{mark} begins: screen of {}]\n", sits.work.app.name);
                         let hint = screen::hint(&sits.work.app);
-                        let rest = format!("{window}\n[{mark} ends]\n{hint}{about}{more}The user wants: {}", wish(&by_user, said_before));
+                        let rest = format!("{window}\n[{mark} ends]\n{hint}{about}{more}{}", wanted(&by_user, said_before, from_here));
                         match picture {
                             Some(picture) => show_more(&mut now, &begins, picture, rest),
                             None => say_more(&mut now, &(begins + &rest)),
@@ -843,10 +876,10 @@ impl Answers {
             });
             if let (Some((say, step, meant)), Some(sits)) = (action, &mut seat) {
                 sits.meant = meant;
-                failures = 0;
+                (failures, has_to_act) = (0, false);
                 if may == May::Ask {
                     // Whatever is chosen, it is chosen again afterwards: by then this window is old.
-                    may = self.ask_to_go_on(&format!("work in {}", sits.work.app.name), &mut messages, stop);
+                    (may, instead) = self.ask_to_go_on(&format!("work in {}", sits.work.app.name), &mut messages, stop);
                     self.signal.check(stop)?;
                     continue;
                 }
@@ -861,7 +894,7 @@ impl Answers {
                 let line = line?;
                 read.note(&line);
                 self.signal.check(stop)?;
-                by_user = sits.work.by_user.clone();
+                instead = sits.instead(&by_user);
                 messages.push(Message::new(Speaker::Model, reply.text));
                 messages.push(result(&line));
                 continue;
@@ -895,11 +928,11 @@ impl Answers {
                     continue;
                 }
                 let text = if bare(&text).is_empty() { say } else { text };
-                let wants_a_deed = deeds::wants_a_deed(&wish(&by_user, said_before));
+                let wants_a_deed = deeds::wants_a_deed(&order);
                 let is_promise = (returns == 0 || returns < MOST_RETURNS && wants_a_deed)
                     && matches!(claims, None | Some(Claim::Nothing))
                     && record.deeds.nothing_was_tried()
-                    && deeds::sounds_like_a_promise(&text, &wish(&by_user, said_before));
+                    && deeds::sounds_like_a_promise(&text, &order);
                 // The last step was looked at once more already, and what the user hears about it is decided below.
                 let was_looked_at = claims == Some(Claim::Done) && seat.as_ref().is_some_and(|seat| !seat.is_settled());
                 // "Hit the play button": it says that this is so already, or that it is about to, and has touched nothing.
@@ -922,6 +955,20 @@ impl Answers {
                         report(Phase::Thinking);
                         continue;
                     }
+                }
+                // "I cannot do that", before it has tried any of what it could use. Asked in other words, it often can.
+                let gives_up = returns == 0
+                    && did.is_empty()
+                    && record.deeds.nothing_was_tried()
+                    && !record.deeds.has_gaps()
+                    && (claims == Some(Claim::NotDone) || claims != Some(Claim::Done) && deeds::sounds_unable(&text));
+                if gives_up && can_act && may == May::Act && !was_told_to_try {
+                    was_told_to_try = true;
+                    messages.push(Message::new(Speaker::Model, reply.text));
+                    messages.push(Message::new(Speaker::User, TRY_FIRST));
+                    self.journal.note("helios", || "the answer was given back: it cannot, and has not tried".into());
+                    report(Phase::Thinking);
+                    continue;
                 }
                 let is_wrong = is_promise || is_idle || !record.deeds.bear_out(claims) && !was_looked_at;
                 if is_wrong && returns < MOST_RETURNS && may != May::Answer {
@@ -947,7 +994,7 @@ impl Answers {
                 if !is_questioned {
                     self.note_earlier(&mut read, &question, &by_user);
                     let honest = claims == Some(Claim::NotDone);
-                    if let Some(why) = checks::doubt(&read, bare(&text), &wish(&by_user, said_before), &record.deeds, &tools, honest) {
+                    if let Some(why) = checks::doubt(&read, bare(&text), &order, &record.deeds, &tools, honest) {
                         is_questioned = true;
                         messages.push(Message::new(Speaker::Model, reply.text));
                         messages.push(Message::new(Speaker::User, why + if may == May::Answer { TOO_LATE } else { "" }));
@@ -1005,12 +1052,12 @@ impl Answers {
             let earlier = did.iter().find(|(earlier, _)| *earlier == call).map(|(_, was_done)| *was_done);
             let is_again = earlier.is_some();
             // The app this is about, by its real name. A no to it holds until the user says something new.
-            let app = if let Call::UseApp(name) | Call::OpenApp(name) = &call { self.hands.find_app(name) } else { None };
+            let app = if let Call::UseApp(name) | Call::OpenApp(name) | Call::Arrange { app: name, .. } = &call { self.hands.find_app(name) } else { None };
             let is_declined = app.is_some() && declined.iter().any(|(name, said)| Some(name) == app.as_ref() && *said == by_user.len());
             if may == May::Ask && !is_declined && (!is_again || is_app) && !matches!(call, Call::Calculate(_) | Call::Ask(_)) {
-                may = self.ask_to_go_on(&call.plain(), &mut messages, stop);
+                (may, instead) = self.ask_to_go_on(&call.plain(), &mut messages, stop);
                 self.signal.check(stop)?;
-                if may != May::Act {
+                if may != May::Act || instead.is_some() {
                     continue;
                 }
             }
@@ -1026,13 +1073,14 @@ impl Answers {
                     let find = |name: &str| self.hands.find_app(name);
                     let went = match &mut seat {
                         Some(seat) => seat.go_to(name, &find, stop),
-                        None => screen.sit(name, &find, task, &by_user, sees, stop).map(|(sits, line, verdict)| {
-                            seat = sits;
-                            (line, verdict)
+                        None => screen.sit(name, &find, task, &by_user, sees, stop).map(|sits| {
+                            (seat, instead) = (sits.seat, sits.instead);
+                            (sits.line, sits.verdict)
                         }),
                     };
+                    instead = instead.or_else(|| seat.as_ref()?.instead(&by_user));
                     went.map(|(line, verdict)| {
-                        let is_all = is_only_about(name, &wish(&by_user, said_before));
+                        let is_all = is_only_about(name, &order);
                         match verdict {
                             Some(Verdict::Confirmed) => record.deeds.went(is_all),
                             None if seat.is_some() && is_all => record.deeds.went(is_all), // it was in front already
@@ -1216,7 +1264,7 @@ impl Answers {
     /// In the app in front, because the wish or the answer is about it.
     fn sit_here<'a>(&self, screen: &'a Screen, app: &App, task: &NewTask, by_user: &str, sees: bool, stop: StopToken) -> Result<Option<Seat<'a>>, Problem> {
         let find = |name: &str| self.hands.find_app(name);
-        let mut seat = screen.sit(&app.name, &find, task, by_user, sees, stop)?.0;
+        let mut seat = screen.sit(&app.name, &find, task, by_user, sees, stop)?.seat;
         seat.iter_mut().for_each(|seat| seat.sat_by_itself = true);
         self.journal.note("helios", || format!("looks at {} by itself", app.name));
         Ok(seat)
@@ -1345,14 +1393,23 @@ impl Answers {
     }
 
     /// The answer promised something, and now the model wants to do it. The user decides whether that is what they want.
-    fn ask_to_go_on(&self, what: &str, messages: &mut [Message], stop: StopToken) -> May {
+    fn ask_to_go_on(&self, what: &str, messages: &mut [Message], stop: StopToken) -> (May, Option<String>) {
         let question = Question { text: format!("{NOT_DONE_YET} {what}. Should Helios do it now?"), options: vec!["Do it".into(), "Leave it".into()] };
-        let agrees = self.screen.as_ref().is_some_and(|screen| {
+        let reply = self.screen.as_ref().map(|screen| {
             let approvals = &screen.hand.approvals;
-            approvals.is_free() || approvals.question(question, stop) == approval::Reply::Option(0)
+            if approvals.is_free() { approval::Reply::Option(0) } else { approvals.question(question, stop) }
         });
-        say_more(messages, if agrees { "The user agrees: do it now." } else { "The user does not want that now. Answer." });
-        if agrees { May::Act } else { May::Answer }
+        match reply {
+            Some(approval::Reply::Option(0)) => {
+                say_more(messages, "The user agrees: do it now.");
+                (May::Act, None)
+            }
+            Some(approval::Reply::Words(words)) if !words.trim().is_empty() => (May::Act, Some(words.trim().into())),
+            _ => {
+                say_more(messages, "The user does not want that now. Answer.");
+                (May::Answer, None)
+            }
+        }
     }
 
     /// Runs one tool. What the model wrote is checked here, by rules that know what the user said and what came from outside.
@@ -1382,6 +1439,10 @@ impl Answers {
             Call::Arrange { app, to } => {
                 let Some(screen) = &self.screen else { return refused("this is not possible here.") };
                 let app = self.hands.find_app(app).ok_or_else(|| Problem::about(ErrorCode::AppNotFound, app))?;
+                // It opens the app if it does not run, so the rule for opening one holds here too.
+                if known.outside && !tools::is_named(&app, known.by_user) {
+                    return refused("after something from files, pages or outside, only windows of apps the user has named are moved.");
+                }
                 screen.hand.arrange(Some(&app), None, *to).map(Told::done)
             }
             Call::Pointer(to) => {
@@ -1465,6 +1526,15 @@ fn page_address(name: &str) -> String {
 /// What the user has said in this task. With a whole window before it, a small model forgets it.
 fn wish(by_user: &str, from: usize) -> String {
     by_user.get(from..).unwrap_or(by_user).trim().chars().take(LONGEST_INSTRUCTIONS).collect()
+}
+
+/// The same for the model. If the user has changed their mind, what they wanted first is only there to understand the rest.
+fn wanted(by_user: &str, from: usize, from_here: usize) -> String {
+    if from_here <= from {
+        return format!("The user wants: {}", wish(by_user, from));
+    }
+    let before = by_user.get(from..from_here).unwrap_or_default().trim();
+    format!("At first the user wanted: {before}\nNow the user wants this instead: {}", wish(by_user, from_here))
 }
 
 /// Some models put a colon or a comma in front, because they continue a form that was begun for them.
@@ -1897,12 +1967,15 @@ mod tests {
             ("what did I say?", "You said that you will write to Ben.", "nothing"),
             ("write a mail that says I'll come tomorrow", "I'll come tomorrow.", "nothing"),
             ("write to Ben that I will look at it", "I'll look at it tomorrow.", "nothing"),
-            ("send it", "I cannot send it here.", "not done"),
         ] {
             let answer = claims(text, claim);
             let b = Bench::new("ordinary", &[&answer]);
             assert_eq!((b.last(words), lock(&b.engine.asked).len()), (Phase::Done(text.into()), 1), "{words}");
         }
+        // Who says that they cannot is told once to look for a way.
+        let cannot = claims("I cannot send it here.", "not done");
+        let b = Bench::new("ord-cannot", &[&cannot, &cannot]);
+        assert_eq!((b.last("send it"), lock(&b.engine.asked).len()), (Phase::Done("I cannot send it here.".into()), 2));
         let timer = r#"{"say":"I set it.","do":"timer","minutes":10,"about":"pizza"}"#;
         let b = Bench::new("ord-timer", &[timer, &claims("I will remind you.", "will"), &claims("I set a reminder.", "nothing")]);
         assert_eq!(b.last("remind me of the pizza"), Phase::Done("I will remind you.".into()));
