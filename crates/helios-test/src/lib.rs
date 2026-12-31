@@ -1,5 +1,6 @@
 //! Stand-ins for the operating system. Only tests use them.
 #![forbid(unsafe_code)]
+mod camera;
 #[cfg(unix)]
 mod engine;
 mod feed;
@@ -9,6 +10,7 @@ mod outside;
 mod screen;
 mod voice;
 
+pub use camera::FakeCamera;
 #[cfg(unix)]
 pub use engine::ScriptedEngine;
 pub use feed::FakeFeed;

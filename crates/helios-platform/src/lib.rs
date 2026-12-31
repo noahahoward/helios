@@ -1,5 +1,6 @@
 //! helios-platform: what the shared code needs from a system. No implementation here.
 #![forbid(unsafe_code)]
+pub mod camera;
 pub mod desk;
 pub mod displays;
 pub mod feed;
@@ -7,6 +8,7 @@ pub mod picture;
 pub mod tree;
 pub mod voice;
 
+pub use camera::{CAMERA_PIXELS, Camera, CameraDevice};
 pub use desk::{Choice, Desk, DeskNews, SystemPage};
 pub use displays::{Display, Displays, edge_strips, from_bottom_left};
 pub use feed::Feed;

@@ -17,6 +17,32 @@ pub fn size(width: f64, height: f64, scale: f64, most: u32) -> (u32, u32) {
     (even(width), even(height))
 }
 
+/// The same picture with at most `most` pixels. Each new pixel is the middle of those it stands for.
+pub fn shrunk(picture: Picture, most: u32) -> Picture {
+    let (width, height) = (picture.width as usize, picture.height as usize);
+    if width * height <= most as usize || picture.rgba.len() != width * height * 4 {
+        return picture;
+    }
+    let (to_width, to_height) = size(f64::from(picture.width), f64::from(picture.height), 1.0, most);
+    let (across, down) = (to_width as usize, to_height as usize);
+    let part = |cell: usize, cells: usize, length: usize| cell * length / cells..((cell + 1) * length / cells).max(cell * length / cells + 1);
+    let mut rgba = Vec::with_capacity(across * down * 4);
+    for y in 0..down {
+        for x in 0..across {
+            let (rows, columns) = (part(y, down, height), part(x, across, width));
+            let count = (rows.len() * columns.len()) as u32;
+            let mut sum = [0u32; 4];
+            for row in rows {
+                for pixel in picture.rgba[(row * width + columns.start) * 4..(row * width + columns.end) * 4].as_chunks::<4>().0 {
+                    sum.iter_mut().zip(pixel).for_each(|(sum, value)| *sum += u32::from(*value));
+                }
+            }
+            rgba.extend(sum.map(|sum| (sum / count) as u8));
+        }
+    }
+    Picture { rgba, width: to_width, height: to_height, captured: picture.captured }
+}
+
 /// A picture in 64 × 40 grey cells with 16 levels, to tell whether something changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fingerprint(Vec<u8>);
@@ -186,6 +212,15 @@ mod tests {
             assert!(across * down <= 1_310_720 && across * down > 1_290_000, "{across} x {down}");
             assert!((f64::from(across) / f64::from(down) - width / height).abs() < 0.01, "the same shape");
         }
+    }
+
+    #[test]
+    fn a_large_picture_is_shrunk_and_a_small_one_stays() {
+        let small = shrunk(picture(1280, 720, 7), 1_024_000);
+        assert_eq!((small.width, small.height, small.rgba.len()), (1280, 720, 1280 * 720 * 4));
+        let large = shrunk(picture(3840, 2160, 7), 1_024_000);
+        assert!(large.width * large.height <= 1_024_000 && large.width > 1300);
+        assert!(large.rgba.len() == (large.width * large.height * 4) as usize && large.rgba.as_chunks::<4>().0.iter().all(|p| *p == [7, 7, 7, 255]));
     }
 
     fn picture(width: u32, height: u32, grey: u8) -> Picture {
