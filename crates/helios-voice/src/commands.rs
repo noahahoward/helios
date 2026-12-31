@@ -25,7 +25,15 @@ const COMMANDS: &[(&str, Command)] = &[
 
 /// Only if it is everything that was said. People also say it twice when it is urgent.
 pub fn command(text: &str) -> Option<Command> {
-    let words = plain(text);
+    command_of(&plain(text))
+}
+
+/// These two only make Helios do less, so a false one does no harm and a missed one does.
+pub(crate) fn stop_of(words: &[String]) -> Option<Command> {
+    command_of(words).filter(|command| matches!(command, Command::Stop | Command::Pause))
+}
+
+fn command_of(words: &[String]) -> Option<Command> {
     let is_all = |phrase: &str| {
         let phrase: Vec<_> = phrase.split(' ').collect();
         !words.is_empty() && words.chunks(phrase.len()).all(|part| part == phrase)

@@ -318,6 +318,8 @@ fn what_began_while_helios_spoke_is_never_an_order() {
             (page, "yes".into(), again()),
             (page, "stop".into(), vec![Order::Command(Command::Stop)]),
             (page, "hold on".into(), vec![Order::Command(Command::Pause)]),
+            (page, format!("{echo}, stop!"), vec![Order::Command(Command::Stop)]),
+            (page, format!("wait {echo}"), vec![Order::Command(Command::Pause)]),
             (page, "continue".into(), again()),
             (page, "let the helper do it".into(), again()),
         ] {
@@ -416,6 +418,47 @@ fn its_own_stop_stops_nothing() {
     rig.sound(QUIET, 720);
     rig.words(2, "hold on", true);
     assert_eq!((rig.orders.len(), rig.control.state()), (0, State::Speaking));
+}
+
+/// Its own "stop" at the end of a sentence stops nothing. Said long ago, it does not swallow a real one either.
+#[test]
+fn only_the_stop_it_says_right_now_is_its_own() {
+    for echo_is_removed in [true, false] {
+        let mut rig = Rig::new(echo_is_removed);
+        rig.control.set_scene(Scene::Working);
+        rig.say("Count to ten and then stop.");
+        rig.sound(VOICE, 160);
+        rig.words(2, "count to ten", false);
+        rig.talk(1);
+        rig.played();
+        rig.sound(QUIET, 720);
+        rig.words(2, "count to ten and then stop", true);
+        assert_eq!(rig.orders, [], "{echo_is_removed}");
+        rig.say("Stop.");
+        rig.sound(VOICE, 160);
+        rig.played();
+        rig.sound(QUIET, 720);
+        rig.words(4, "stop", true);
+        assert_eq!(rig.orders, [], "{echo_is_removed}");
+        rig.sound(QUIET, 5_000);
+        assert_eq!(rig.says(5, "stop"), [Order::Command(Command::Stop)]);
+        rig.say("The second one is new.");
+        rig.sound(VOICE, 160);
+        rig.sound(QUIET, 720);
+        rig.words(7, "stop", true);
+        assert_eq!(rig.orders, [Order::Command(Command::Stop)], "while it speaks about something else");
+
+        // Somebody goes on after Helios, in the same utterance, and ends with the same words.
+        let mut rig = Rig::new(echo_is_removed);
+        rig.say("Count to ten and then stop.");
+        rig.sound(VOICE, 160);
+        rig.words(2, "count to ten", false);
+        rig.played();
+        rig.talk(1);
+        rig.sound(QUIET, 720);
+        rig.words(2, "count to ten and then stop, and then stop", true);
+        assert_eq!(rig.orders, [Order::Command(Command::Stop)]);
+    }
 }
 
 /// Too short to interrupt, but understood in the end.

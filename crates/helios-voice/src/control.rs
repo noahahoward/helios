@@ -1,6 +1,9 @@
 //! Decides when somebody speaks to Helios, what is done with it, and when Helios speaks itself. It has no way to say yes to
 //! anything: an approval is given on the screen, never by voice, because nobody knows whose voice it was.
-use crate::{Command, Ear, Echo, command, commands::plain};
+use crate::{
+    Command, Ear, Echo, command,
+    commands::{plain, stop_of},
+};
 use helios_core::{Arbiter, ErrorCode, Hold, Problem, Result, tunables::*};
 use helios_platform::{Clip, Listener, Mic, Sound, Speaker, Words};
 use std::{
@@ -67,6 +70,8 @@ enum Microphone {
 struct Utterance {
     number: u32,
     began: Instant,
+    /// When somebody was heard last.
+    last: Instant,
     words: String,
     /// It is certainly not Helios' own voice.
     is_somebody: bool,
@@ -285,6 +290,7 @@ impl VoiceControl {
         }
         self.notice_somebody(now);
         let one = self.utterances.last_mut()?;
+        one.last = one.last.max(now.checked_sub(self.ear.silent()).unwrap_or(now));
         if self.ear.silent() >= UTTERANCE_PAUSE || now.duration_since(one.began) >= UTTERANCE_LONGEST {
             one.ended = Some(now);
             self.listener.finish();
@@ -307,6 +313,7 @@ impl VoiceControl {
         self.utterances.push(Utterance {
             number: self.number,
             began,
+            last: now,
             words: String::new(),
             is_somebody: false,
             ended: None,
@@ -319,8 +326,11 @@ impl VoiceControl {
     fn notice_somebody(&mut self, now: Instant) {
         let lasts = self.ear.voiced() >= INTERRUPT && self.microphone == Microphone::Open { echo_is_removed: true };
         let Some(one) = self.utterances.last_mut().filter(|one| !one.is_somebody) else { return };
-        // One odd word can be misheard.
-        let is_other = stops(&one.words) && !self.echo.is_sentence(&one.words) || plain(&one.words).len() > 1 && !self.echo.is_echo(&one.words, one.began);
+        // One odd word can be misheard. A stop counts at once only if Helios is not just beginning to say that; the final words
+        // decide in any case.
+        let words = plain(&one.words);
+        let is_other =
+            stop_of(&words).is_some() && !self.echo.is_beginning(&one.words, one.began) || words.len() > 1 && !self.echo.is_echo(&one.words, one.began);
         if !self.echo.is_near(one.began) || is_other || one.words.is_empty() && lasts && one.ended.is_none() {
             one.is_somebody = true;
             self.fall_silent(now);
@@ -352,8 +362,8 @@ impl VoiceControl {
             return None;
         }
         let is_near = self.echo.is_near(one.began);
-        let is_own = if stops(text) { self.echo.is_sentence(text) } else { self.echo.is_echo(text, one.began) };
-        if is_near && is_own && !one.is_somebody {
+        let stop = if is_near { self.echo.stop(text, one.began, one.last) } else { stop_of(&plain(text)) };
+        if is_near && stop.is_none() && !one.is_somebody && self.echo.is_echo(text, one.began) {
             return None;
         }
         self.fall_silent(now);
@@ -361,17 +371,17 @@ impl VoiceControl {
         // Too short to be noticed while Helios spoke, but it was somebody. Nothing may begin before the order is carried out.
         self.arbiter.hold(Hold::Voice);
         self.holds = true;
-        let command = command(text);
-        if !stops(text) {
-            // "Go on" sounds like a yes. Somebody who wants to stop always can.
-            if one.saw_approval {
-                return Some(Order::ConfirmOnScreen);
-            }
-            if is_near {
-                return Some(Order::SayAgain);
-            }
+        // Somebody who wants to stop always can. "Go on" sounds like a yes.
+        if let Some(stop) = stop {
+            return Some(Order::Command(stop));
         }
-        Some(match (command, self.scene) {
+        if one.saw_approval {
+            return Some(Order::ConfirmOnScreen);
+        }
+        if is_near {
+            return Some(Order::SayAgain);
+        }
+        Some(match (command(text), self.scene) {
             (Some(command), _) => Order::Command(command),
             (None, Scene::Question) => Order::Answer(text.into()),
             (None, Scene::Working) => Order::AddToTask(text.into()),
@@ -462,11 +472,6 @@ impl VoiceControl {
         self.speak_on(now);
         None
     }
-}
-
-/// These only make Helios do less.
-fn stops(text: &str) -> bool {
-    matches!(command(text), Some(Command::Stop | Command::Pause))
 }
 
 /// Never leaves the microphone open or Helios waiting.

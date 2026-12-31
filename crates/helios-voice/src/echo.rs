@@ -1,6 +1,10 @@
 //! Helios hears its own voice. Words cannot tell reliably who said them: some are misheard, and a person may use the same ones. So
-//! only the time decides what may become an order, and comparing words only decides whether anybody is asked to say it again.
-use crate::commands::plain;
+//! only the time decides what may become an order. Words are compared for two things: whether anybody is asked to say it again, and
+//! whether a stop was Helios' own.
+use crate::{
+    Command,
+    commands::{plain, stop_of},
+};
 use helios_core::tunables::{ECHO_BEGINS, ECHO_MEMORY, ECHO_SHARE, FINAL_WORDS, UTTERANCE_LONGEST};
 use std::time::Instant;
 
@@ -32,7 +36,32 @@ impl Echo {
 
     /// Whether sound from this moment can hold Helios' own voice.
     pub fn is_near(&self, at: Instant) -> bool {
-        self.0.iter().any(|line| line.ended.is_none_or(|ended| at <= ended + ECHO_BEGINS))
+        self.lines_at(at).next().is_some()
+    }
+
+    fn lines_at(&self, at: Instant) -> impl Iterator<Item = &Line> {
+        self.0.iter().filter(move |line| line.ended.is_none_or(|ended| at <= ended + ECHO_BEGINS))
+    }
+
+    /// The stop or pause with which this utterance begins or ends, whatever else is in it. Only if Helios itself was saying that
+    /// at that very moment, with the same word beside it, it does not count.
+    pub fn stop(&self, text: &str, began: Instant, ended: Instant) -> Option<Command> {
+        let heard = plain(text);
+        let all = heard.len();
+        if let Some(command) = stop_of(&heard) {
+            return (!self.lines_at(began).any(|line| line.words == heard)).then_some(command);
+        }
+        let last = (1..all).rev().find_map(|count| stop_of(&heard[all - count..]).map(|command| (command, &heard[all - count - 1..])));
+        let first = (1..all).rev().find_map(|count| stop_of(&heard[..count]).map(|command| (command, &heard[..=count])));
+        let last = last.filter(|(_, words)| !self.lines_at(ended).any(|line| line.words.ends_with(words)));
+        let first = first.filter(|(_, words)| !self.lines_at(began).any(|line| line.words.starts_with(words)));
+        last.or(first).map(|(command, _)| command)
+    }
+
+    /// Whether these can be the first words of what Helios is saying.
+    pub fn is_beginning(&self, text: &str, began: Instant) -> bool {
+        let heard = plain(text);
+        self.lines_at(began).any(|line| line.words.starts_with(&heard))
     }
 
     /// Whether this sounds like what Helios said when the utterance began.
@@ -41,12 +70,6 @@ impl Echo {
         let lately = || self.0.iter().filter(|line| line.ended.is_none_or(|ended| ended + ECHO_MEMORY >= began));
         let said: Vec<_> = lately().flat_map(|line| &line.words).collect();
         in_order(&heard, &said) as f64 >= heard.len() as f64 * ECHO_SHARE
-    }
-
-    /// Whether Helios said exactly this as a sentence of its own.
-    pub fn is_sentence(&self, text: &str) -> bool {
-        let heard = plain(text);
-        self.0.iter().any(|line| line.words == heard)
     }
 }
 
@@ -106,11 +129,45 @@ mod tests {
     }
 
     #[test]
-    fn knows_its_whole_sentences() {
-        let (mut echo, now) = (Echo::default(), Instant::now());
-        echo.began("I will stop the timer.", now);
-        assert!(!echo.is_sentence("stop"));
-        echo.began("Stop!", now);
-        assert!(echo.is_sentence("stop"));
+    fn a_stop_counts_unless_helios_says_it_right_now() {
+        const STOP: Option<Command> = Some(Command::Stop);
+        const PAUSE: Option<Command> = Some(Command::Pause);
+        for (said, heard, expected) in [
+            (SAID, "the invoice from Berlin was paid on the second of May, stop!", STOP),
+            (SAID, "stop the invoice from Berlin was paid", STOP),
+            (SAID, "the invoice from Berlin hold on", PAUSE),
+            (SAID, "the invoice from Berlin", None),
+            (SAID, "please go on", None),
+            ("I will stop the timer.", "stop", STOP),
+            ("I will stop the timer.", "I will stop the timer", None),
+            ("Stop!", "stop", None),
+            ("Stop!", "stop, stop", STOP),
+            ("Count to ten and then stop.", "count to ten and then stop", None),
+            ("Count to ten and then stop.", "count to ten and then stop, stop", STOP),
+            ("Count to ten and then stop.", "count to ten stop", STOP),
+            ("Count to ten and then stop.", "stop", STOP),
+            ("Wait for the mail.", "wait for the mail", None),
+            ("Wait for the mail.", "wait wait for the mail", PAUSE),
+        ] {
+            let (mut echo, now) = (Echo::default(), Instant::now());
+            echo.began(said, now);
+            assert_eq!(echo.stop(heard, now, now), expected, "{said} / {heard}");
+        }
+    }
+
+    /// What Helios said earlier swallows nothing.
+    #[test]
+    fn an_old_stop_of_helios_is_forgotten() {
+        let (mut echo, start) = (Echo::default(), Instant::now());
+        let at = |ms| start + Duration::from_millis(ms);
+        echo.began("Then stop.", start);
+        echo.began("Stop.", start);
+        echo.ended(at(1_000));
+        assert_eq!(echo.stop("stop", at(1_300), at(1_300)), None);
+        assert_eq!(echo.stop("stop", at(1_301), at(1_301)), Some(Command::Stop));
+        echo.began("Something else.", at(2_000));
+        assert_eq!(echo.stop("stop", at(2_000), at(2_000)), Some(Command::Stop), "it speaks again, but about something else");
+        assert_eq!(echo.stop("something then stop", at(900), at(1_300)), None);
+        assert_eq!(echo.stop("something then stop", at(900), at(1_301)), Some(Command::Stop), "the end came later than its own");
     }
 }
