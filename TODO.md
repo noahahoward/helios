@@ -32,11 +32,14 @@ what has changed for the user goes into `CHANGELOG.md`.
 - [ ] Text scrolled out of sight in a dialog of the system is not noticed.
 
 - [ ] Two wishes in one sentence: only opening, reminders, notes and the volume are recognised as the second one.
-- [ ] Minecraft: finding things works about every second time. Build houses and walls, not only towers. Steer while it plays, by voice.
-- [ ] A video: hear what is said in it. Until now it only sees.
+- [ ] Minecraft: finding things works about every second time, and once in four it says so wrongly. Build houses and walls, not only towers.
 - [ ] Vaults: the frame search is measured in Chrome only. Safari and Firefox lose the picture on long pages. Two ids of extensions for Edge
       are not confirmed, and extensions of Safari and Firefox are not known.
 - [ ] What happens to the permissions of somebody who installed from a disk image when the first update comes.
+
+- [ ] The camera on real hardware: the permission, the picture, and that it is off within 150 ms.
+- [ ] What is heard in a film with music or noise: the model may invent words.
+- [ ] The report for a bug goes into a folder that is chosen; a real "Save as" window is missing.
 
 ## Later
 

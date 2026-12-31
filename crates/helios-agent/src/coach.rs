@@ -119,7 +119,15 @@ struct Pilot {
     stuck: usize,
     /// How much it has dug on its way lately.
     digs: usize,
+    /// It puts blocks under itself, so many times more.
+    rises: usize,
+    /// The last way out was up. If that did not help, it digs.
+    has_risen: bool,
+    /// Glances in a row in which it got on.
+    free: usize,
 }
+/// Two or three blocks: higher than nearly every step and every pit.
+const RISES: usize = 4;
 /// So much digging, and it goes another way: there may be a whole mountain.
 const ENOUGH: usize = 9;
 impl Pilot {
@@ -127,8 +135,18 @@ impl Pilot {
     fn order(&mut self, next: &Move, is_same: bool, tilt: f64) -> Order {
         let level = |to: f64| to - tilt;
         let lasts = LONGEST;
+        // Begun is finished, whatever the model makes of the sight of its own feet.
+        if self.rises > 0 && next.does != Do::Done {
+            self.rises -= 1;
+            return Order { tilt: level(88.0), jumps: true, hands: Hands::Place, lasts, ..Order::default() };
+        }
         self.looks = if next.does == Do::Look { self.looks + 1 } else { 0 };
-        self.stuck = if next.does == Do::Go && is_same { self.stuck + 1 } else { 0 };
+        // Whoever hits walks up to it as well, and may stand before a step.
+        let walks = matches!(next.does, Do::Go | Do::Hit);
+        self.stuck = if walks && is_same { self.stuck + 1 } else { 0 };
+        // Far enough from there, the next wall is another one.
+        self.free = if walks && !is_same { self.free + 1 } else { 0 };
+        self.has_risen &= self.free < 6;
         self.digs = if self.stuck > 1 { self.digs + 2 } else { self.digs.saturating_sub(1) };
         let order = Order { thing: next.thing, lasts, ..Order::default() };
         if self.digs > ENOUGH {
@@ -136,6 +154,13 @@ impl Pilot {
             return Order { turn: 130.0, tilt: level(0.0), walk: Walk::Forward, jumps: true, ..order };
         }
         match next.does {
+            Do::Hit if self.stuck == 1 || self.stuck == 2 => {
+                Order { turn: next.turn, tilt: level((tilt + next.tilt).clamp(-85.0, 85.0)), hands: Hands::Hit, walk: Walk::Forward, jumps: true, ..order }
+            }
+            Do::Hit if self.stuck == 3 && !self.has_risen => {
+                (self.rises, self.has_risen, self.stuck) = (RISES - 1, true, 0);
+                Order { tilt: level(88.0), jumps: true, hands: Hands::Place, lasts, ..Order::default() }
+            }
             // Hopping climbs every step on the way, and in water it keeps the head above it.
             Do::Go => {
                 // The head stays level and does not follow every small wavering, or no two pictures could be compared.
@@ -143,6 +168,11 @@ impl Pilot {
                 let ahead = Order { turn, walk: Walk::Forward, jumps: true, ..order };
                 match self.stuck {
                     0 | 1 => Order { tilt: level(0.0), ..ahead },
+                    // Out of a pit and up a wall it goes on blocks of its own. Who digs first gets lost under the ground.
+                    2 if !self.has_risen => {
+                        (self.rises, self.has_risen, self.stuck) = (RISES - 1, true, 0);
+                        Order { tilt: level(88.0), jumps: true, hands: Hands::Place, lasts, ..Order::default() }
+                    }
                     // A wall: what is before the head goes first, then what is before the feet.
                     stuck => Order { turn: 0.0, tilt: level(if stuck % 2 == 0 { 0.0 } else { 40.0 }), hands: Hands::Hit, ..ahead },
                 }
@@ -227,8 +257,8 @@ Compare them. Say what has changed in at most 12 words, and whether the wish is 
 const AIMED: &str = "The picture is a close-up of what a player was just hitting in a game. See: what is in the very middle, in at most 12 words. Done: true only if \
 that is the very thing the user wants to have broken or hit. In this game wood of a tree is brown with dark stripes from top to bottom, leaves are green, earth is \
 brown without stripes and may have grass on top, sand is pale. If the user wants wood or a trunk, then leaves, earth and sand are not it. If you are not sure, false.";
-const GONE: &str = "The picture is a close-up of the place where a player has just hit something in a game. See: what is in the very middle now, in at most 12 words. \
-Done: true if the thing the user wants to have broken is no longer in the very middle, false if it still stands there.";
+/// So many changes under the cross-hairs while it aims at the right thing: the veil, a block that goes, and the next.
+const PROOF: usize = 4;
 const CHECKED: &str = r#"root ::= words "\",\"done\":" ("true" | "false") "}"
 words ::= [A-Za-z0-9] [^"\\\x00-\x1f]{0,89}
 "#;
@@ -276,6 +306,8 @@ pub(crate) struct Thinks<'a> {
     changes: usize,
     /// A close-up of what it was hitting last.
     aimed: Option<Vec<u8>>,
+    /// See `has_broken`.
+    proof: usize,
     /// None until the wish has been sorted.
     job: Option<Job>,
     stage: Stage,
@@ -304,6 +336,7 @@ impl<'a> Thinks<'a> {
             handled: 0,
             changes: 0,
             aimed: None,
+            proof: 0,
             job: None,
             stage: Stage::Seeks(0),
             looked: 0.0,
@@ -367,20 +400,16 @@ impl Thinks<'_> {
 
 impl Thinks<'_> {
     /// Whether what it has just broken is what the user wants. In the whole picture small models take leaves and earth for the trunk, so
-    /// they get two close-ups: what it aimed at, and what is under the cross-hairs now. None if it was something else.
-    fn has_broken(&self, now: &Picture) -> Result<Option<String>, Problem> {
-        let (Some(aimed), Some(now)) = (self.aimed.clone(), close_up(now, (500.0, 500.0))) else { return Ok(None) };
-        let wish = self.wishes.join("\nThen: ");
-        let mut see = None;
-        for (rules, picture) in [(AIMED, aimed), (GONE, (self.around.jpeg)(&now)?)] {
-            let parts = vec![Part::Jpeg(picture), Part::Text(format!("THE USER WANTS\n{wish}"))];
-            let json = Json::parse(self.fill(rules, (CHECKED, CHECKED_SCHEMA, START), parts)?.trim().as_bytes()).ok();
-            if json.as_ref().and_then(|json| json.get("done")) != Some(&Json::Bool(true)) {
-                return Ok(None);
-            }
-            see = see.or_else(|| json.as_ref().and_then(|json| json.get("see")).and_then(Json::as_str).map(String::from));
-        }
-        Ok(see.map(|see| format!("Done. It was this: {}.", see.trim_end_matches('.'))))
+    /// they get a close-up of what it aims at. One change under the cross-hairs may be only the veil over what is in reach. After a
+    /// block has gone, more of the same may stand there, so that it is gone is no question. None if it was something else, or too little.
+    fn has_broken(&mut self, changes: usize) -> Result<Option<String>, Problem> {
+        let Some(aimed) = self.aimed.clone() else { return Ok(None) };
+        let parts = vec![Part::Jpeg(aimed), Part::Text(format!("THE USER WANTS\n{}", self.wishes.join("\nThen: ")))];
+        let json = Json::parse(self.fill(AIMED, (CHECKED, CHECKED_SCHEMA, START), parts)?.trim().as_bytes()).ok();
+        let is_it = json.as_ref().and_then(|json| json.get("done")) == Some(&Json::Bool(true));
+        self.proof = if is_it { self.proof + changes } else { 0 };
+        let see = json.as_ref().and_then(|json| json.get("see")).and_then(Json::as_str).unwrap_or_default().trim_end_matches('.').to_lowercase();
+        Ok((self.proof >= PROOF).then(|| format!("I hit it, and I saw it break: {see}.")))
     }
 
     fn fill(&self, rules: &str, (form, schema, start): (&str, &str, &str), parts: Vec<Part>) -> Result<String, Problem> {
@@ -501,9 +530,9 @@ impl Coach for Thinks<'_> {
         let picture = (self.around.jpeg)(&glance.picture)?;
         self.changes += if self.handled > 0 { glance.changes } else { 0 };
         // Without a change nobody needs to be asked, and whoever is asked too often says yes some time.
-        if self.changes > 1 && self.aimed.is_some() {
-            self.changes = 0;
-            if let Some(words) = self.has_broken(&glance.picture)? {
+        if self.changes > 0 && self.aimed.is_some() {
+            let changes = std::mem::take(&mut self.changes);
+            if let Some(words) = self.has_broken(changes)? {
                 return Ok(Next::Over { words, is_done: true });
             }
         } else if self.changes > 1 && self.handled >= CHECKS {
@@ -541,7 +570,7 @@ impl Coach for Thinks<'_> {
             self.before.get_or_insert(picture);
             self.aimed = close_up(&glance.picture, next.at).filter(|_| next.does == Do::Hit).map(|part| (self.around.jpeg)(&part)).transpose()?;
         } else {
-            self.aimed = None;
+            (self.aimed, self.proof) = (None, 0);
             (self.handled, self.changes, self.before) = (0, 0, None); // somewhere else everything looks different
         }
         Ok(Next::Do(self.pilot.order(&next, glance.is_same, glance.facing.down)))
@@ -600,10 +629,15 @@ mod tests {
         let first = go(false);
         assert_eq!((first.walk, first.jumps, first.hands, first.turn, first.tilt), (Walk::Forward, true, Hands::Rest, 10.0, -8.0));
         assert_eq!(go(true).hands, Hands::Rest, "once may be chance");
+        for _ in 0..RISES {
+            let up = go(true);
+            assert_eq!((up.hands, up.jumps, up.walk, up.tilt), (Hands::Place, true, Walk::Stay, 80.0), "first over it, on blocks of its own");
+        }
+        assert_eq!((go(false).hands, go(true).hands), (Hands::Rest, Hands::Rest));
         let (head, feet) = (go(true), go(true));
-        assert_eq!((head.hands, head.turn, head.tilt, feet.tilt), (Hands::Hit, 0.0, -8.0, 32.0));
+        assert_eq!((head.hands, head.turn, head.tilt, feet.tilt), (Hands::Hit, 0.0, -8.0, 32.0), "that did not help, so through it");
         assert_eq!(go(false).hands, Hands::Rest);
-        let orders: Vec<_> = (0..8).map(|_| go(true)).collect();
+        let orders: Vec<_> = (0..9).map(|_| go(true)).collect();
         assert!(orders.iter().any(|order| order.turn == 130.0 && order.hands == Hands::Rest), "not through a whole mountain: {orders:?}");
     }
 

@@ -4,6 +4,21 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.18.0 — 2026-12-31
+Still in progress, and still no app to download.
+- Helios hears videos too: "What does he say in this video?" With the model for better listening installed, it writes down what is said
+  while it watches, on your Mac.
+- A camera button in the bar: show Helios something, with a model on this Mac that can see. It is off until you click, there is a clear sign
+  while it is on, and pictures are never saved or sent anywhere.
+- Your tasks and answers stay after you quit, for 30 days unless you choose otherwise, with search, copy, "Ask again" and delete.
+  Settings can write a report for a bug that has none of your words in it.
+- Games listen: open the bar while Tetris or Minecraft runs, the game waits, say "slower", "stop after 50 rows" or "now build a tower", and it
+  goes on.
+- In Minecraft it swims to the shore, gets out of pits and says honestly when something did not work. Finding things still works only about
+  every second time.
+- Fixed: a letter that mentions a game no longer starts it. Something else you ask for during a game or a film is done afterwards. Helios
+  tells you when it can no longer see what it watches.
+
 ## 0.17.0 — 2026-12-31
 Still in progress, and still no app to download.
 - Helios watches videos: "What happens in this video?" gets an answer after some seconds, and "Tell me when the game starts" lets it watch

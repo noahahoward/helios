@@ -5,6 +5,15 @@ Helios runs AI models on your Mac and can use your apps for you. Press a shortcu
 **Not released yet.** The download steps are for the first release. Until then there is no disk image: build Helios
 yourself, with the line further down.
 
+## What it can do today
+
+- Work in your browser and apps: open, search, click, type, scroll, and answer questions about what is on the screen.
+- Watch: "What happens in this video?", "What does he say?", "Tell me when the game starts".
+- Play: 2048 in about two seconds, Tetris by looking at it, and simple things in Minecraft Classic.
+- Listen and speak, remember what has worked, look things up on the web without a browser, and look through the camera if you switch it on.
+
+How well that works is measured with real tasks and written down in [docs/findings/trials.md](docs/findings/trials.md), also what does not.
+
 ## Install
 
 1. Download `Helios-X.Y.Z.dmg` from the [latest release](https://github.com/noahahoward/helios/releases/latest).
