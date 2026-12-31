@@ -48,6 +48,29 @@ fn usable(channels: u32, rate: f64) -> Result<()> {
     if channels == 0 || rate.is_nan() || rate <= 0.0 { Err(Problem::new(ErrorCode::NoMicrophone)) } else { Ok(()) }
 }
 
+/// The kind of thing an audio unit is, so that objc2 can check the message.
+#[repr(C)]
+struct Unit([u8; 0]);
+// SAFETY: this is how the headers of macOS call it.
+unsafe impl objc2::RefEncode for Unit {
+    const ENCODING_REF: objc2::Encoding = objc2::Encoding::Pointer(&objc2::Encoding::Struct("OpaqueAudioComponentInstance", &[]));
+}
+#[link(name = "AudioToolbox", kind = "framework")]
+unsafe extern "C" {
+    fn AudioUnitSetProperty(unit: *mut Unit, property: u32, scope: u32, element: u32, data: *const std::ffi::c_void, size: u32) -> i32;
+}
+
+/// `kAudioOutputUnitProperty_CurrentDevice`, before the engine starts.
+fn choose(input: &AVAudioInputNode, microphone: u32) -> Result<()> {
+    const CURRENT_DEVICE: u32 = 2000;
+    // SAFETY: the unit belongs to the node and lives as long as it, and a device is a number of four bytes.
+    let status = unsafe {
+        let unit: *mut Unit = objc2::msg_send![input, audioUnit];
+        if unit.is_null() { -1 } else { AudioUnitSetProperty(unit, CURRENT_DEVICE, 0, 0, (&raw const microphone).cast(), 4) }
+    };
+    if status == 0 { Ok(()) } else { Err(Problem::new(ErrorCode::NoMicrophone).because(status)) }
+}
+
 /// None if there is nothing in it.
 pub(crate) fn buffer(clip: &Clip) -> Option<Retained<AVAudioPCMBuffer>> {
     let length = u32::try_from(clip.samples.len()).ok().filter(|length| *length > 0 && clip.rate > 0)?;
@@ -159,11 +182,15 @@ impl Machine {
     }
 
     /// Opens the microphone. Only after the permission was looked at, because this would make macOS ask.
-    fn listen(removes_echo: bool, tell: Tell) -> Result<Self> {
+    /// With `microphone`, that one hears and not the one macOS uses. It is chosen for this engine alone.
+    fn listen(removes_echo: bool, microphone: Option<u32>, tell: Tell) -> Result<Self> {
         // SAFETY: the order Apple's headers ask for: echo removal, then the format, then the tap, then the start.
         unsafe {
             let engine = AVAudioEngine::new();
             let input = engine.inputNode();
+            if let Some(microphone) = microphone {
+                choose(&input, microphone)?;
+            }
             if removes_echo {
                 input.setVoiceProcessingEnabled_error(true).map_err(failed)?;
             }
@@ -345,9 +372,12 @@ impl Worker {
     fn listen(&mut self) {
         self.machine = None;
         let Some((tell, back)) = self.listens.clone() else { return };
-        let open = |removes_echo| guarded(|| Machine::listen(removes_echo, tell.clone())).map(|machine| (machine, removes_echo));
+        let open = |removes_echo| guarded(|| Machine::listen(removes_echo, None, tell.clone())).map(|machine| (machine, removes_echo));
+        // The headphones keep their good sound. Echo removal would couple both devices again.
+        let spares = |microphone| guarded(|| Machine::listen(false, Some(microphone), tell.clone())).map(|machine| (machine, false));
+        let better = if crate::displays::is_lid_open() { crate::volume::better_microphone() } else { None };
         // Looked at again, because this also runs when a device has changed.
-        match may_listen().and_then(|()| open(true).or_else(|_| open(false))) {
+        match may_listen().and_then(|()| better.map_or_else(|| open(true), spares).or_else(|_| open(true)).or_else(|_| open(false))) {
             Ok((machine, echo_is_removed)) => {
                 self.keep(machine, back);
                 tell(Mic::Open { echo_is_removed });
