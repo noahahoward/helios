@@ -39,7 +39,7 @@ fresh() {                                    # everything Helios ever writes, an
   mkdir -p "$HOME/.helios"; git clone -q "$work/origin" "$HOME/.helios/source"; git -C "$HOME/.helios/source" checkout -q --detach origin/main
   put "$HOME/.helios/source/target/release/much" "$support/Search/program" "$support/run/main.key" "$support/running.lock" "$support/signing.pass" \
     "$HOME/Library/Keychains/helios-signing.keychain-db" "$HOME/Library/Keychains/.fl2CCC384A" "$HOME/Library/Caches/$id/a" "$HOME/Library/Preferences/$id.plist" \
-    "$HOME/Library/Saved Application State/$id.savedState/a" "$work/cache/$id/a" "$work/cache/$id.engine/a" "$work/temp/helios-update.Ab12Cd/version"
+    "$HOME/Library/Saved Application State/$id.savedState/a" "$work/cache/$id/a" "$work/cache/$id.engine/a" "$work/temp/helios-update.Ab12Cd/version" "$work/temp/helios-uninstall.Ab12Cd"
   put "$support/settings.json" "$support/history.jsonl" "$support/actions.json" "$support/net.json" "$support/logs/helios.log" "$support/Artifacts/task/a.txt" "$support/something new" \
     "$HOME/Library/Logs/DiagnosticReports/Helios-2027-01-01.ips" "$HOME/Library/Logs/DiagnosticReports/helios-guard-2027-01-01.ips" \
     "$HOME/Library/Application Support/CrashReporter/Helios_1.plist"
@@ -51,7 +51,7 @@ only_theirs=8
 
 fresh; before=$(all)
 out=$(remove --list --all); check "a list changes nothing" "$? $(all | cksum) $(cat "$work/asked" 2>/dev/null)" "0 $(cksum <<< "$before") "
-check "and names all of it" "$(grep -c "Library\|\.helios\|Applications\|cache/\|temp/" <<< "$out")" 25
+check "and names all of it" "$(grep -c "Library\|\.helios\|Applications\|cache/\|temp/" <<< "$out")" 26
 out=$(remove <<< n); check "no means no" "$? $(all | cksum) $(grep -c 'Nothing was removed' <<< "$out")" "0 $(cksum <<< "$before") 1"
 out=$(remove < /dev/null); check "nobody there means no" "$? $(all | cksum)" "0 $(cksum <<< "$before")"
 
@@ -114,6 +114,8 @@ pkill -P "$lock"; kill "$lock" 2>/dev/null; wait "$lock" 2>/dev/null
 fresh; mkdir -p "$HOME/Applications/Helios.app/Contents/Resources"; cp "$root/uninstall.sh" "$HOME/Applications/Helios.app/Contents/Resources/"
 out=$(cd "$HOME/.helios/source" && "$HOME/Applications/Helios.app/Contents/Resources/uninstall.sh" --yes --all 2>&1); check "works from inside the app" "$? $(all | wc -l | tr -d ' ')" "0 $only_theirs"
 fresh; chmod a-w "$HOME/Library/Keychains"; out=$(remove --yes); code=$?; chmod u+w "$HOME/Library/Keychains"; check "says what it could not remove" "$code $(grep -c '^LEFT' <<< "$out")" "1 2"
+fresh; log="$work/temp/helios-uninstall.Zz99Yy"; echo now > "$log"; out=$(HELIOS_UNINSTALL_LOG="$log" remove --yes --all)
+check "what is being written down is kept, an old one is not" "$? $(ls "$work/temp" | tr '\n' ' ')" "0 helios-uninstall.Zz99Yy "
 out=$(remove --everything); check "an unknown word does nothing" "$?" 64
 
 echo "$passed passed, $failed failed"

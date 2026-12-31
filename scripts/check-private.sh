@@ -26,8 +26,11 @@ address='[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}'
 # Addresses that are meant to be public, and image names such as icon@2x.png.
 allowed='@(users\.noreply\.github\.com|anthropic\.com|([A-Za-z0-9-]+\.)*example\.com|evil\.com|[23]x\.[a-z]+)$'
 pictures='\.(png|jpe?g|gif|icns|heic|webp)"?$'
-# The clips of the voices to choose from. They are made by programs, and a test of helios-models sees that they hold nothing but sound.
-clips='^crates/helios-models/voices/[a-z]+\.wav$'
+# The clips of the voices to choose from, by what is in them and not by their names. Programs have made them, and somebody has looked
+# that they hold nothing but sound. A new clip has to be looked at and added: git hash-object crates/helios-models/voices/NAME.wav
+clips=" 96d8c6f99be532c5b7ca2930314ca69a88ddc40c 94a66439aa39a8e5e3f0fa354f0ec0f45a99665b ca8a545d416ccb663d1a09c44728da8d63ddd57e
+  753d91be9c56442205a49e47b8d86736ebab6d89 f121c6bfcbb4b2b865fe4b1596a4197e59457fcf 8949afdefab531943f999444c234663c8a1b2965
+  3f044441293af07e75615ad8255f08cbb48b7aa2 b17be8aef11bd1a9171b0883145a5fea0960574f "
 # Licence texts of other people keep their authors' addresses.
 scope=(-- . ':(exclude)App/Resources/ThirdParty')
 nothing=$(git hash-object -t tree /dev/null)
@@ -47,7 +50,9 @@ look_at_files() {                            # look_at_files <--cached or a comm
   # git counts the lines of a text and prints "-" for everything else.
   [ "$1" != --cached ] || against=(--cached "$nothing")
   out=$(git -c core.quotePath=false diff --no-ext-diff --no-textconv --numstat "${against[@]}" "${scope[@]}") || fail "git diff failed"
-  note "$(sed -n $'s/^-\t-\t//p' <<< "$out" | grep -viE "$pictures" | grep -vE "$clips" | label "not a text, so it could not be checked")"
+  note "$(sed -n $'s/^-\t-\t//p' <<< "$out" | grep -viE "$pictures" | while IFS= read -r file; do
+    blob=$(git rev-parse -q --verify "${1#--cached}:$file" 2>/dev/null) && [[ " "$clips" " =~ [[:space:]]"$blob"[[:space:]] ]] || printf '%s\n' "$file"
+  done | label "not a text, so it could not be checked")"
 }
 
 look_at_text() {                             # look_at_text <where> <text>

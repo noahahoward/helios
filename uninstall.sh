@@ -13,7 +13,7 @@
 # if git says that nobody has worked in it.
 #
 # HELIOS_OUT and HELIOS_SOURCE mean the same as for install.sh. HELIOS_SYSTEM_APPS, HELIOS_KEEP_LOGIN and
-# HELIOS_PATIENCE are for tests.
+# HELIOS_PATIENCE are for tests. HELIOS_UNINSTALL_LOG is where the button in the settings has this written down.
 # scripts/tests/uninstall-test.sh tests this file, and scripts/tests/real-install-test.sh looks for what it forgets.
 # The way Anode does it, by the same owner.
 
@@ -120,7 +120,11 @@ find_program() {
   caches=$(getconf DARWIN_USER_CACHE_DIR 2>/dev/null) || caches=""
   if [ -n "$caches" ]; then for name in "$id" "$id.engine"; do add "$caches$name"; done; fi
   caches=$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null) || caches=""
-  if [ -n "$caches" ]; then add "$caches$id" "${caches}helios-run" "$caches"helios-update.??????; fi
+  if [ -n "$caches" ]; then
+    add "$caches$id" "${caches}helios-run" "$caches"helios-update.??????
+    # What the button in the settings could not remove was written down there. The one that is being written now is still needed.
+    for name in "$caches"helios-uninstall.??????; do [ "$name" = "${HELIOS_UNINSTALL_LOG:-}" ] || add "$name"; done
+  fi
   add "$source.new"
   if [ -d "$source/.git" ]; then
     # "Nobody has worked in it" is for git to say, and what it cannot say counts as work.

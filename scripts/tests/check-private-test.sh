@@ -101,10 +101,12 @@ expect "a path inside a program is caught" 1 "tool" bash "$script"
 repo; printf 'see %s' "$home_path" | iconv -f UTF-8 -t UTF-16 > notes.txt; git add notes.txt
 expect "a file nobody can read is reported" 1 "notes.txt" bash "$script"
 
-repo; mkdir -p crates/helios-models/voices; printf 'RIFF\000\000sound' > crates/helios-models/voices/emma.wav; git add .
+clips="$(dirname "$script")/../crates/helios-models/voices"
+repo; mkdir -p crates/helios-models/voices; cp "$clips"/*.wav crates/helios-models/voices/; git add .; git commit -qm clips
 expect "the clips of the voices are fine" 0 "" bash "$script"
-repo; printf 'RIFF\000\000sound' > other.wav; git add .
-expect "any other sound is reported" 1 "other.wav" bash "$script"
+repo; mkdir -p crates/helios-models/voices; cp "$clips"/*.wav crates/helios-models/voices/
+printf 'LIST\004\000\000\000me\000\000' >> crates/helios-models/voices/emma.wav; git add .; git commit -qm more; cp "$clips/emma.wav" crates/helios-models/voices/; git commit -qam "as before"
+expect "another sound under their name is not, also if it is gone again" 1 "voices/emma.wav" bash "$script"
 
 repo; printf '\211PNG\r\n\032\n\000\000picture' > a.png; git add a.png
 expect "a picture is fine" 0 "" bash "$script"

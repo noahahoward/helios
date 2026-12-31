@@ -197,7 +197,8 @@ mod tests {
         }
     }
 
-    /// They are published, so nothing may be in them but the sound: no names, no programs, no dates. `scripts/check-private.sh` counts on it.
+    /// They are published, so nothing may be in them but the sound: no names, no programs, no dates. `scripts/check-private.sh`
+    /// lets only these through, and a new one has to be added there.
     #[test]
     fn the_clips_hold_nothing_but_sound() {
         let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("voices");

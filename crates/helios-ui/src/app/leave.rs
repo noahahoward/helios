@@ -9,7 +9,7 @@ use std::{
 
 /// Nobody is there any more to say what went wrong. So the script writes it down, and what could not be removed is shown as a text.
 const AND_TELL: &str = r#"log=$(mktemp "${TMPDIR:-/tmp}/helios-uninstall.XXXXXX") || log=/dev/null
-if /bin/bash "$0" "$@" > "$log" 2>&1; then rm -f "$log"; else open -e "$log"; fi"#;
+if HELIOS_UNINSTALL_LOG="$log" /bin/bash "$0" "$@" > "$log" 2>&1; then rm -f "$log"; else open -e "$log"; fi"#;
 
 pub struct Leaver {
     pub script: PathBuf,
