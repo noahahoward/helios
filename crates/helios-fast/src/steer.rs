@@ -269,15 +269,7 @@ fn follow(body: &mut dyn Body, reins: &Reins, controls: &Controls, pixels: f64, 
         if let Some(stroke) = next {
             held.want(body, &[], false, leave)?;
             let mut arm = Arm { body: &mut *body, reins, controls, pixels, leave, goes_on, held: &mut *held };
-            if arm.does(stroke)? {
-                let mut given = reins.given();
-                // Somebody may have thought of something else meanwhile.
-                if given.strokes.front() == Some(&stroke) {
-                    given.strokes.pop_front();
-                }
-                given.towards = given.facing; // or it would turn back afterwards
-                given.done += 1;
-            }
+            arm.does(stroke)?;
             (turn, tilt) = (0.0, 0.0);
             continue;
         }
@@ -404,8 +396,27 @@ impl Arm<'_> {
         self.turn(Facing { right: facing.right, down: STRAIGHT + OVER })
     }
 
-    /// False if it was broken off.
-    fn does(&mut self, stroke: Stroke) -> Result<bool, No> {
+    /// What the stroke is for has happened. It counts from now on, though the body may still have to come to rest: after a pause it
+    /// must not happen a second time, or everything that comes later is one block beside its place.
+    fn has_done(&self, stroke: Stroke) {
+        let mut given = self.reins.given();
+        // Somebody may have thought of something else meanwhile.
+        if given.strokes.front() == Some(&stroke) {
+            given.strokes.pop_front();
+            given.done += 1;
+        }
+        given.towards = given.facing; // or it would turn back afterwards
+    }
+
+    fn does(&mut self, stroke: Stroke) -> Result<(), No> {
+        if self.acts(stroke)? {
+            self.has_done(stroke);
+        }
+        Ok(())
+    }
+
+    /// Whether it is to be counted now. False if it was broken off, or if it has been counted on the way.
+    fn acts(&mut self, stroke: Stroke) -> Result<bool, No> {
         match stroke {
             Stroke::Rest(long) => self.wait(long),
             Stroke::EmptyHands => {
@@ -420,14 +431,18 @@ impl Arm<'_> {
                     return Ok(false);
                 }
                 self.press(matches!(stroke, Stroke::Place(_)))?;
-                self.wait(DRAWN)
+                self.has_done(stroke);
+                self.wait(DRAWN)?;
+                Ok(false)
             }
             Stroke::HitBelow => {
                 if !self.below()? {
                     return Ok(false);
                 }
                 self.press(false)?;
-                self.wait(DRAWN)
+                self.has_done(stroke);
+                self.wait(DRAWN)?;
+                Ok(false)
             }
             Stroke::Rise => {
                 if !self.below()? {
@@ -438,10 +453,12 @@ impl Arm<'_> {
                 let at_the_top = self.wait(AT_THE_TOP)?;
                 if at_the_top {
                     self.press(true)?;
+                    self.has_done(stroke);
                 }
                 self.held.want(self.body, &[], false, self.leave)?;
                 // Down on the new block before anything else.
-                Ok(at_the_top && self.wait((BUILDS.0 + DRAWN).saturating_sub(start.elapsed()))?)
+                self.wait((BUILDS.0 + DRAWN).saturating_sub(start.elapsed()))?;
+                Ok(false)
             }
             Stroke::Hop(to, long) => {
                 if !self.turn(to)? {
@@ -711,6 +728,26 @@ mod tests {
             assert!(start.elapsed() < Duration::from_millis(400), "{:?}", start.elapsed());
         });
         assert_eq!((puppet.log, reins.strokes().1), (vec!["+w".to_string(), "-w".into()], 0));
+    }
+
+    /// The block is there already, and only the feet are not down yet.
+    #[test]
+    fn what_has_happened_before_a_pause_does_not_happen_again() {
+        let (reins, stop, arbiter) = (Reins::default(), StopSignal::default(), Arbiter::default());
+        let leave = Leave::new(&stop, stop.token(), &arbiter, arbiter.epoch());
+        let mut puppet = Puppet::default();
+        reins.give_strokes(vec![Stroke::Rise, Stroke::Rise]);
+        let lands = std::cell::Cell::new(None::<Instant>);
+        let goes_on = || {
+            // A pause in the middle of the way down of the first one.
+            if reins.strokes().0 == 1 && lands.get().is_none() {
+                lands.set(Some(Instant::now()));
+            }
+            lands.get().is_none_or(|since| since.elapsed() < Duration::from_millis(100))
+        };
+        assert!(drive(&mut puppet, &reins, &CONTROLS, 5.0, &leave, &goes_on).is_err());
+        assert_eq!(reins.strokes().0, 1, "{:?}", puppet.log);
+        assert_eq!(puppet.log.iter().filter(|key| *key == "+RIGHT").count(), 1);
     }
 
     #[test]

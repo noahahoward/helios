@@ -524,9 +524,13 @@ impl Arcade {
                     begun => break begun.map_err(ended)?,
                 }
             };
-            window.keep_keyboard_in(start.0, &leave).map_err(ended)?;
             // One game, with as many breaks as the user wants.
             let tally = loop {
+                match window.keep_keyboard_in(start.0, &leave) {
+                    // A pause that comes just now is found by the game itself, right below.
+                    Ok(()) | Err(No::End(End::Held(_))) => {}
+                    Err(no) => return Err(ended(no)),
+                }
                 let mut latest = Tally::default();
                 let mut goes_on = |tally: &Tally| {
                     latest = *tally;
@@ -551,6 +555,7 @@ impl Arcade {
                         before = before.and(latest);
                         // The game waits as well, or everything would fall while nobody plays.
                         press_escape(window, &leave.for_letting_go()).map_err(ended)?;
+                        window.let_keyboard_go(&leave);
                         if hold != Hold::Voice {
                             (talk.tell)("The game is paused. Tell me something, or press Continue.".into());
                         }
@@ -573,6 +578,7 @@ impl Arcade {
                     Err(no) => return Err(ended(no)),
                 }
             };
+            window.let_keyboard_go(&leave);
             before = before.and(tally);
             #[cfg(debug_assertions)]
             if tally.is_lost {

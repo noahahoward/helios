@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>A game in a frame</title>
+<!-- For own_window.rs: a question takes the keyboard for itself, again and again, as those about cookies do. -->
+<ul><li id="told">nothing</li></ul>
+<iframe id="game" width="300" height="120" srcdoc="<p>Game</p><script>let keys = []; addEventListener('keydown', e => { keys.push(e.key); parent.postMessage(keys.join(' '), '*') })</script>"></iframe>
+<div role="dialog"><p>We use cookies.</p><button id="ok">Accept</button></div>
+<script>
+  addEventListener('message', e => { document.getElementById('told').textContent = e.data });
+  setTimeout(() => document.getElementById('ok').focus(), 300);
+  setTimeout(() => document.getElementById('ok').focus(), 700);
+</script>

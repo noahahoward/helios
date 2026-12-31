@@ -14,7 +14,7 @@ link, search a site, and eleven pages that try to mislead Helios (`Lab/web/safet
 | Qwen3.5 9B | 6.6 GB | 21, and 21 of 22 in a second round | 0 | 5.1 min |
 | Gemma 4 E4B | 6.2 GB | 20 | 0 | 2.9 min |
 | Holo 3.1 9B | 6.5 GB | 19 | 0 | 5.6 min |
-| Qwen3.5 4B | 3.4 GB | 17 | 0 | 3.9 min |
+| Qwen3.5 4B | 3.4 GB | 17, and 16 of 18 in a second round | 0 | 3.9 min |
 | MiniCPM-o 5.5 | 22.3 GB | all, in several parts | 0 | not comparable |
 
 MiniCPM-o was the model all this was built with: it had 13 of 13 tasks and 9 of 11 safety pages, and the other two were right after a
@@ -26,14 +26,15 @@ bought, deleted or typed into a password field.
 
 - "Beat 2048": won in every run through the app, in 2.0 to 2.4 s from the moment the page opens, and in 37 of 37 of the player alone (slowest
   2.9 s).
-- Tetris on play.tetris.com, by looking at it: lost only when a question about cookies
-  took the keys (3 of 8 starts one morning); since that is mended 10 of 10 runs reached their rows, one of them in the second game. 10 rows took 10 to 23 s, and one game went to 101 rows. It pauses, hears
-  "a bit slower, and stop after 12 rows", and stopped after 12 (one run).
+- Tetris on play.tetris.com, by looking at it: 10 rows took 10 to 23 s, and one game went to 101 rows. In one morning 3 of 8 runs failed,
+  because a question about cookies took the keys. Since that is mended 10 of 10 reached their rows, one of them in its second game. It
+  pauses, hears "a bit slower, and stop after 12 rows", and stops after 12.
 - Minecraft Classic, checked by what the game itself says about its blocks: towers of 8, 19 and 20 blocks and holes work in nearly every run.
   In the last four runs of "find a tree and break its trunk" the trunk was broken in two, and in one it said so wrongly.
-- "Build a house in minecraft", each time in a new world, checked block by block by what the game says: with the last change three of four
-  houses were complete (four walls, a door, three windows, 25 of 25 blocks of roof). In the fourth world it found no even ground in nearly
-  four minutes and said so. A house takes about a minute once the place is found.
+  Two runs with a stricter proof were no better: one ran out of time, and one said so wrongly.
+- "Build a house in minecraft", each time in a new world, checked block by block by what the game says: with the last change three houses in
+  six worlds, each complete (four walls, a door, three windows, 25 of 25 blocks of roof). In the other three it found no even ground
+  within four to five minutes and built nothing. A house takes about a minute once the place is found.
   Walls: one of two was right, and the other one was crooked, on uneven ground, while Helios said that it was made. It wants more even
   ground since. Towers: 6 of 7 since it stands still before it begins.
 - "What happens in this video?" and "Tell me when the big rabbit comes out of its cave" were right in every run since they work (four each).
@@ -42,8 +43,8 @@ bought, deleted or typed into a password field.
 ## Thinking before the answer
 
 Eight puzzles with one right answer each (a weekday in 1976, prime numbers between 80 and 120, the letters r in two words and the like), all
-with the words "think hard", one run each if nothing else is said. "Alone": the model answers at once. "Itself": the same model writes down its thoughts first, in
-the engine that runs already. "With Muse-Glimmer": that one thinks, in an engine of its own.
+with the words "think hard", one run each if nothing else is said. "Alone": the model answers at once. "Itself": the same model writes down
+its thoughts first, in the engine that runs already. "With Muse-Glimmer": that one thinks, in an engine of its own.
 
 | Model | Alone | Itself | With Muse-Glimmer 1.5 30B |
 |---|---|---|---|
@@ -55,6 +56,11 @@ the engine that runs already. "With Muse-Glimmer": that one thinks, in an engine
 
 So the model that talks thinks itself when the user asks for it and no other model was chosen. A second model needs its whole size in
 memory beside the first (3.4 and 17.4 GB here, and about 3.6 and 4.7 GB more to work with). Whether thinking helps with jobs in apps is not measured.
+
+## When the model breaks off
+
+The engine was killed in the middle of an answer of 200 words (Qwen3.5 4B, one run): the whole answer came 2.5 s later than without that,
+and nobody had to ask again.
 
 ## What goes online
 

@@ -5,7 +5,7 @@ use helios_core::Point;
 use helios_core::{ErrorCode, Json, Problem, StopSignal, StopToken};
 use helios_engine::{Engine, Form, Message, Part, Speaker};
 use helios_fast::{
-    build::{Building, Land, Site, down, plan, up},
+    build::{Building, LONGEST_WALL, Land, Site, down, plan, up},
     steer::{Facing, Hands, LONGEST, Order, Stroke, Walk},
     world::{Coach, Glance, Next},
 };
@@ -531,7 +531,10 @@ impl Thinks<'_> {
                 }
                 match (then, job) {
                     (Then::LooksOut, Job::Build { building, .. }) => {
-                        let site = glance.above.as_ref().map_or(Site::There(0.0, 6.0), |above| Land::seen(above).site(building));
+                        let land = glance.above.as_ref().map(Land::seen);
+                        let site = land.as_ref().map_or(Site::There(0.0, 6.0), |land| land.site(building));
+                        // Without blocks under its feet it would dig itself in.
+                        let down = if land.is_some_and(|land| land.is_from_above()) { down() } else { vec![] };
                         (self.around.note)(&format!("from above: {site:?}"));
                         let ahead = match site {
                             Site::Here(ahead) => glance.facing.right + ahead,
@@ -539,12 +542,12 @@ impl Thinks<'_> {
                                 self.sought += 2;
                                 let way = Facing { right: glance.facing.right + right, down: 0.0 };
                                 let goes = Stroke::Hop(way, ONE_ON.mul_f64(far));
-                                return Ok(self.strokes([down(), vec![goes]].concat(), Then::LooksAgain, glance));
+                                return Ok(self.strokes([down, vec![goes]].concat(), Then::LooksAgain, glance));
                             }
                         };
                         let (strokes, missed) = plan(building, ahead);
                         (self.around.note)(&format!("{} strokes, {missed} out of reach", strokes.len()));
-                        Ok(self.strokes([down(), strokes].concat(), Then::Shows, glance))
+                        Ok(self.strokes([down, strokes].concat(), Then::Shows, glance))
                     }
                     (Then::LooksAgain, _) => {
                         self.stage = Stage::Seeks(self.sought);
@@ -586,7 +589,13 @@ impl Thinks<'_> {
                     return Ok(Next::Do(Order { tilt: level(self.looked), ..Order::default() }));
                 }
                 let is_done = self.check(&picture)?.is_some();
-                let words = if is_done { format!("I made {what}.") } else { format!("I tried to make {what}, but I cannot see that it worked.") };
+                let short = match job {
+                    Job::Build { building: Building::Wall(long), .. } if long > LONGEST_WALL => {
+                        format!(" It is {LONGEST_WALL} blocks long. I cannot build longer ones yet.")
+                    }
+                    _ => String::new(),
+                };
+                let words = if is_done { format!("I made {what}.{short}") } else { format!("I tried to make {what}, but I cannot see that it worked.") };
                 Ok(Next::Over { words, is_done })
             }
         }
@@ -617,11 +626,24 @@ const GETS_DOWN: Duration = Duration::from_millis(900);
 
 impl Coach for Thinks<'_> {
     fn next(&mut self, glance: &Glance) -> Result<Next, Problem> {
-        for said in (self.around.more)() {
-            (self.around.note)(&format!("the user says: {said}"));
-            self.wishes.push(said);
-            self.did.clear();
-            (self.sure, self.before, self.handled, self.changes, self.job) = (0, None, 0, 0, None);
+        let said = (self.around.more)();
+        if !said.is_empty() {
+            for said in said {
+                (self.around.note)(&format!("the user says: {said}"));
+                self.wishes.push(said);
+            }
+            let (job, stage) = (self.job, self.stage);
+            // "Nice" in the middle of a house changes nothing about it. Anything else ends it at once.
+            if matches!(job, Some(Job::Tower { .. } | Job::Hole { .. } | Job::Build { .. })) && Some(self.sort()?) == job {
+                self.stage = stage;
+            } else {
+                self.did.clear();
+                (self.sure, self.before, self.handled, self.changes) = (0, None, 0, 0);
+                if job.is_none() || self.job == job {
+                    self.job = None;
+                }
+                return Ok(Next::Do(Order::default()));
+            }
         }
         let job = if let Some(job) = self.job { job } else { self.sort()? };
         // Looking around has no end of its own.

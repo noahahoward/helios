@@ -282,16 +282,22 @@ impl OwnWindow {
 
     /// This frame has the keyboard from now on, whatever comes up on the page around it. A question about cookies takes it for itself,
     /// and then every key for a game would go there.
-    pub(crate) fn keep_keyboard_in(&mut self, css: &str, leave: &Leave) -> Result<(), No> {
+    pub fn keep_keyboard_in(&mut self, css: &str, leave: &Leave) -> Result<(), No> {
         if self.world.is_none() {
             self.make_world(leave)?;
         }
         let text = format!(
-            "(() => {{ const it = document.querySelector({}); if (!it || window.heliosKeeps) return; window.heliosKeeps = true; \
-             const keep = () => {{ if (document.activeElement !== it) it.focus() }}; keep(); setInterval(keep, 100) }})()",
+            "(() => {{ const it = document.querySelector({}); if (!it || window.heliosKeeps) return; \
+             const keep = () => {{ if (document.activeElement !== it) it.focus() }}; keep(); window.heliosKeeps = setInterval(keep, 100) }})()",
             Json::text(css)
         );
         self.evaluate(text, self.world, leave).map(|_| ())
+    }
+
+    /// The user may want to write into something on that page.
+    pub fn let_keyboard_go(&mut self, leave: &Leave) {
+        // If the page has gone, so has what kept it.
+        let _ = self.evaluate("clearInterval(window.heliosKeeps); window.heliosKeeps = 0".into(), self.world, &leave.for_letting_go());
     }
 
     /// A click at a place in the page. Only for pages of Helios' own list: nothing asks what lies there.

@@ -193,6 +193,23 @@ fn no_key_arrives_after_a_stop() {
 }
 
 /// Return presses the button the browser chooses, not the one that lies inside the form or the one with the nicer name.
+/// A question on the page around a game takes the keyboard, and the keys must reach the game all the same.
+#[test]
+#[ignore = "needs an installed browser"]
+fn keys_reach_a_game_in_a_frame_whatever_comes_up_around_it() {
+    for keeps in [false, true] {
+        let mut s = Setting::new(if keeps { "frame-kept" } else { "frame" }, "framed.html");
+        let leave = s.leave();
+        if keeps {
+            s.window.keep_keyboard_in("#game", &leave).unwrap();
+        }
+        thread::sleep(Duration::from_millis(1000));
+        s.run("press('left'); press('up'); done('')");
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(s.list(), if keeps { "ArrowLeft ArrowUp" } else { "nothing" });
+    }
+}
+
 #[test]
 #[ignore = "needs an installed browser"]
 fn return_is_judged_by_the_button_it_presses() {

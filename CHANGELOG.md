@@ -4,6 +4,13 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.18.1 — 2026-12-31
+Still in progress, and still no app to download.
+- Fixed: after a pause in the middle of a house in Minecraft, Helios goes on with the right block. A remark like "nice" no longer makes it
+  begin anew, and anything else you want instead stops the building at once.
+- Fixed: during a pause in Tetris you can use the rest of the page again.
+- A wall is seven blocks long at most, and Helios now says so if you wanted a longer one.
+
 ## 0.18.0 — 2026-12-31
 Still in progress, and still no app to download.
 - Helios hears videos too: "What does he say in this video?" With the model for better listening installed, it writes down what is said

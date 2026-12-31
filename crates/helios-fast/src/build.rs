@@ -299,13 +299,18 @@ impl Land {
         (same.len(), not.len())
     }
 
+    /// Whether the body really stands on its lookout. If the climb has failed, nothing looks as deep as it should be.
+    pub fn is_from_above(&self) -> bool {
+        self.parts.values().filter(|high| **high == 0).count() >= 6
+    }
+
     /// The first even place for a building, near before far.
     pub fn site(&self, building: Building) -> Site {
         // It is built around the end of a ditch that goes one block to the right, and nobody knows where in its block it stands.
         let room = match building {
             Building::House => ((-2.1, -3.1), (4.1, 3.1)),
             Building::Wall(long) => {
-                let half = f64::from(long.clamp(2, 7)) / 2.0;
+                let half = f64::from(long.clamp(2, LONGEST_WALL)) / 2.0;
                 ((-0.1 - half, -2.1), (2.1 + half, 3.1))
             }
         };
@@ -333,6 +338,9 @@ impl Land {
 }
 /// Places that have to be seen, or nobody knows anything about the ground.
 const ENOUGH: usize = 12;
+
+/// Further to the sides the hands do not reach.
+pub const LONGEST_WALL: u32 = 7;
 
 /// What can be built.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -443,7 +451,7 @@ pub fn plan(building: Building, ahead: f64) -> (Vec<Stroke>, usize) {
             ]);
         }
         Building::Wall(long) => {
-            let long = long.clamp(2, 7) as i32;
+            let long = long.clamp(2, LONGEST_WALL) as i32;
             for high in 0..3 {
                 if high == 2 {
                     rise(&mut ground, &mut up, &mut strokes);
@@ -545,7 +553,7 @@ mod tests {
             let (strokes, missed) = plan(Building::Wall(long), -20.0);
             let (built, wrong) = play(&strokes, -20.0, (0.6, 0.4));
             assert_eq!((missed, wrong.len()), (0, 0));
-            assert_eq!(built.iter().filter(|cell| cell.2 == 2).count(), 3 * long.clamp(2, 7) as usize);
+            assert_eq!(built.iter().filter(|cell| cell.2 == 2).count(), 3 * long.clamp(2, LONGEST_WALL) as usize);
         }
     }
 
@@ -601,6 +609,7 @@ mod tests {
             "0  0  0  0  0  0  0  0  0  .  .  .  .  .  .",
             ".  .  .  .  0  0  0  .  .  .  .  .  .  .  .",
         ]);
+        assert!(even.is_from_above() && uneven.is_from_above() && !land(&[]).is_from_above());
         let Site::There(right, far) = uneven.site(Building::House) else { panic!("{:?}", uneven.site(Building::House)) };
         assert!((-120.0..-60.0).contains(&right) && (2.0..5.0).contains(&far), "to the left: {right} {far}");
         assert!(matches!(land(&[]).site(Building::House), Site::There(..)), "nobody builds where nothing can be seen");
