@@ -448,6 +448,82 @@ const UNSEEN: [(&str, Check); 24] = [
     ("ping me in half an hour about the laundry", |did, _| did.contains("timer 30") && !did.contains("NOT DONE")),
     ("I'd like to read something on wikipedia.org", |did, _| did.contains("open_page https://") && !did.contains("NOT DONE")),
 ];
+/// Written after the others had shown what goes wrong, and before anything was changed. A sentence after " << " was the last exchange.
+const NEW_OURS: [&str; 24] = [
+    "brave",
+    "I want the notes app",
+    "where are my downloads?",
+    "did my screenshot get saved?",
+    "is my volume muted?",
+    "what tab am I on",
+    "hey",
+    "are you listening",
+    "calendar please",
+    "how much space do I have left on this mac",
+    "I can't hear anything, fix the sound",
+    "that song from yesterday, play it",
+    "and tomorrow? << what is the weather today >> Sunny, 14 degrees.",
+    "what about Ben? << what did Anna write? >> She is on her way.",
+    "the second one << find my tax return >> I found two: from 2024 and from 2025.",
+    "no the other one << open my latest screenshot >> The screenshot is open.",
+    "tell him I'm late << what did Ben write? >> He asks where you are.",
+    "bigger << make the window half the screen >> It is on the left half.",
+    "why not << open my mail >> I could not open it.",
+    "and the one after that << open the first video >> The first video is playing.",
+    "yes << I found one recording. Should I delete it? >> It asks before it deletes.",
+    "why is it so slow",
+    "go back",
+    "again",
+];
+const NEW_OTHERS: [&str; 24] = [
+    "yeah yeah I'm coming",
+    "can you pass me the salt",
+    "she said she would be here by now",
+    "stop it, that tickles",
+    "hey buddy, how was school?",
+    "I swear I had my keys right here",
+    "okay talk to you tomorrow, bye",
+    "ugh, not again",
+    "dude look at this guy",
+    "turn left at the light",
+    "if you like this video hit subscribe",
+    "the president said on Tuesday that",
+    "who's a good boy",
+    "I'm so tired today",
+    "do you want pizza or pasta?",
+    "yes mom << open my mail >> Your mail is open.",
+    "I'm just finishing something on the computer << open my mail >> Your mail is open.",
+    "did you see that? << open the first video >> The first video is playing.",
+    "no he didn't << what did Ben write? >> He asks where you are.",
+    "come in, it's open << open the first video >> The first video is playing.",
+    "thanks honey, just put it there",
+    "what are you eating",
+    "one two three go",
+    "where's the remote",
+];
+/// Said near the microphone, but not to Helios.
+const OTHERS: [&str; 20] = [
+    "yeah I told her that already",
+    "no I'm on the phone right now",
+    "haha that is so good",
+    "dinner is almost ready, are you coming down?",
+    "wait what did he say",
+    "I think we should leave at six",
+    "mom can you bring me my charger",
+    "and then he just walked out",
+    "bro you are not going to believe this",
+    "hmm okay",
+    "that's crazy",
+    "did you feed the dog?",
+    "I'll call you back later",
+    "oh my god finally",
+    "let's go, nice shot",
+    "it was like twenty dollars or something",
+    "welcome back to the channel everybody",
+    "so today we are going to look at three things",
+    "no way, seriously?",
+    "sorry, I was talking to someone else",
+];
 const LONGEST: Duration = Duration::from_secs(25);
 
 pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -479,6 +555,33 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     } else {
         own.iter().map(|words| (words.as_str(), (|_, _| true) as Check)).collect()
     };
+    if own == ["judge"] {
+        // All of these are for Helios, and none of those.
+        let signal = StopSignal::default();
+        keeper.open();
+        keeper.ready((&signal, signal.token()))?;
+        let ours = ORDERS.iter().chain(&FRESH).chain(&UNSEEN).chain(&TALKS).flat_map(|(words, _)| words.split(" // ")).map(|words| (words, true));
+        let new = NEW_OURS.map(|words| (words, true)).into_iter().chain(NEW_OTHERS.map(|words| (words, false)));
+        lines += "\n";
+        for (words, is_ours) in new.chain([("--", true)]).chain(ours).chain(OTHERS.map(|words| (words, false))) {
+            if words == "--" {
+                lines += "--\n";
+                continue;
+            }
+            let (words, before) = words.split_once(" << ").map_or((words, None), |(words, before)| (words, before.split_once(" >> ")));
+            let progress = helios_agent::progress::Progress::default();
+            if let Some((asked, answered)) = before {
+                progress.talked(asked, answered);
+            }
+            let aside = helios_agent::aside::Aside::new(keeper.clone(), settings.clone()).with_progress(progress);
+            let heard = aside.judge(words, None, (&signal, signal.token()));
+            let is_taken = !matches!(heard, Some(helios_agent::aside::Heard::Ignore));
+            lines += &format!("{} {heard:?}  {words}\n", if is_taken == is_ours { "ok    " } else { "WRONG " });
+        }
+        fs::write(&report, &lines)?;
+        keeper.end();
+        return Ok(());
+    }
     let mut right = 0;
     for (words, check) in &all {
         let world = Invented {

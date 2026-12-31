@@ -124,6 +124,9 @@ pub const CURSOR_MOVEMENT: Key<CursorMovement> = Key { name: "agent.cursor", fal
 pub const SAVE_ACTIONS: Key<bool> = Key { name: "agent.saveActions", fallback: || true };
 /// Whole conversations are written into a file on this computer. Off until the user says yes.
 pub const KEEP_TALKS: Key<bool> = Key { name: "user.keepTalks", fallback: || false };
+/// With the conversations also what was heard and not taken for a request. That may be the words of other people in the room, so there is no
+/// switch for it in the settings: it is for finding out why Helios does not react, on a computer whose user has said yes.
+pub const KEEP_IGNORED: Key<bool> = Key { name: "debug.keepIgnored", fallback: || false };
 pub const KEEP_HISTORY: Key<KeepHistory> = Key { name: "history.keep", fallback: || KeepHistory::Month };
 /// Helios looks once a day for a new version and puts it in place by itself. Off until the user says yes.
 pub const AUTO_UPDATE: Key<bool> = Key { name: "update.automatic", fallback: || false };
@@ -245,6 +248,7 @@ mod tests {
             (&KNOWS_HELIOS, false),
             (&SAVE_ACTIONS, true),
             (&KEEP_TALKS, false),
+            (&KEEP_IGNORED, false),
             (&AUTO_UPDATE, false),
             (&UPDATE_ASKED, false),
             (&FULL_AUTONOMY, false),

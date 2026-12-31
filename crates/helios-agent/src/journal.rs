@@ -2,7 +2,10 @@
 //! of the user.
 //!
 //! What stands in a window is not written down, only how much of it there was.
-use helios_core::{Settings, settings::KEEP_TALKS};
+use helios_core::{
+    Settings,
+    settings::{KEEP_IGNORED, KEEP_TALKS},
+};
 use std::{
     fs::{self, OpenOptions},
     io::Write as _,
@@ -28,6 +31,10 @@ impl Journal {
     }
     pub fn into_folder(self, folder: PathBuf) -> Self {
         Self { folder: Some(folder), ..self }
+    }
+
+    pub fn keeps_ignored(&self) -> bool {
+        self.settings.get(&KEEP_IGNORED)
     }
 
     /// One thing that was said or done. `text` is only asked for if it will be written. A file that cannot be written stops nothing.

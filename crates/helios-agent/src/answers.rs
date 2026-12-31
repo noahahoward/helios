@@ -445,6 +445,10 @@ impl Answers {
             format!("({:?}, from {app}, to {}) {}", task.origin, self.engines.choose().map_or_else(|_| "nobody".into(), |engine| engine.name()), task.request)
         });
         let result = self.answer(task, stop, report, &mut record);
+        // For what is said next: it is often about this. A brief of a model is not in the user's words.
+        if task.origin != TaskOrigin::Handoff {
+            self.progress.talked(&task.request, &result.as_ref().map_or_else(Problem::message, Phase::text));
+        }
         self.journal.note("end", || match &result {
             Ok(phase) => format!("{phase:?}"),
             Err(problem) => format!("{:?}: {}", problem.code, problem.message()),

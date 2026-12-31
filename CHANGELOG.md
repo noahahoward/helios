@@ -4,6 +4,11 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.20.2 — 2026-12-31
+Still in progress, and still no app to download.
+- Fixed: while the microphone is open, Helios often took what you said for something that was not meant for it, above all short words and
+  follow-up questions: "bigger", "the second one", "what about Ben?". It now knows what you two have just talked about.
+
 ## 0.20.1 — 2026-12-31
 Still in progress, and still no app to download.
 - Fixed: Helios knows apps by their short names: "open VS Code", "CS2", "voice memos". If it does not find an app, it looks at similar names

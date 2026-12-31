@@ -4,17 +4,23 @@ use helios_actions::text::clean;
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, Instant},
 };
 
 /// So many of the last steps, each with so many letters. That answer is short of time.
 const MOST_STEPS: usize = 6;
 const LONGEST_STEP: usize = 200;
+/// So long what is said may still be about the last answer.
+const GOES_ON: Duration = Duration::from_secs(90);
+const LONGEST_TALK: usize = 300;
 
 #[derive(Debug, Default)]
 struct Now {
     /// Which task it is, counted from the first.
     task: u64,
     steps: VecDeque<String>,
+    /// When the last answer came, what the user had said, and what it was.
+    talked: Option<(Instant, String, String)>,
 }
 
 /// All clones are the same.
@@ -37,7 +43,18 @@ impl Progress {
         }
         now.steps.push_back(clean(line).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(LONGEST_STEP).collect());
     }
-    /// It is over, and nothing of it is kept.
+    /// Something was asked and answered. Kept for a moment, because the next words are often about it.
+    pub fn talked(&self, asked: &str, answered: &str) {
+        let short = |text: &str| clean(text).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(LONGEST_TALK).collect();
+        self.now().talked = Some((Instant::now(), short(asked), short(answered)));
+    }
+    /// What was said and answered just now, if that is not long ago.
+    pub(crate) fn last_talk(&self) -> Option<(String, String)> {
+        let mut now = self.now();
+        now.talked.take_if(|(when, ..)| when.elapsed() > GOES_ON);
+        now.talked.as_ref().map(|(_, asked, answered)| (asked.clone(), answered.clone()))
+    }
+    /// It is over, and nothing of its steps is kept.
     pub(crate) fn end(&self) {
         self.now().steps.clear();
     }
