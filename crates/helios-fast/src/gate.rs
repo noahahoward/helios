@@ -171,6 +171,7 @@ impl<'a> Gate<'a> {
             menu_is_open: false,
             nearby: &here.nearby,
             dialog: &here.dialog,
+            is_half_read: here.is_half_read,
             in_dialog: here.in_dialog,
             in_web_page: true,
             page_address: Some(&here.address),

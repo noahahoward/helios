@@ -4,6 +4,10 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.5.2 — 2026-12-30
+Still in progress, and still no app to download.
+- Before Helios says yes to something it could not read to the end, it asks you. That goes for web pages too.
+
 ## 0.5.1 — 2026-12-30
 Still in progress, and still no app to download.
 - Helios recognises more questions about deleting: beside a plain link, in long texts, and in dialogs it could not read to the end.

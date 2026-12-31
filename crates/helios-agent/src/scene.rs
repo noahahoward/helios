@@ -148,7 +148,8 @@ impl Scene {
         let nearby = element.map(|element| self.nearby(element)).unwrap_or_default();
         let dialog = self.question(element);
         // What a dialog says further down may be what matters.
-        let is_half_read = self.tree.truncated && self.tree.window.as_ref().is_none_or(|window| window.is_dialog);
+        let is_page = element.is_some_and(|element| element.in_page);
+        let is_half_read = self.tree.truncated && (is_page || self.tree.window.as_ref().is_none_or(|window| window.is_dialog));
         let window = self.tree.window.as_ref();
         let save = self.save_name();
         let page = element.map(|element| element.page.as_str());
@@ -157,7 +158,8 @@ impl Scene {
             action,
             app: moment.opens.as_ref().map_or(&self.tree.app.id.0, |(id, _)| &id.0),
             target: target.as_ref(),
-            is_unsure: self.tree.is_unsure || is_half_read || [element, end_element].into_iter().flatten().any(|element| !element.is_sure),
+            is_half_read,
+            is_unsure: self.tree.is_unsure || [element, end_element].into_iter().flatten().any(|element| !element.is_sure),
             end: end.as_ref(),
             files: &files,
             place: place.as_ref().map(Found::as_file),
@@ -247,12 +249,12 @@ impl Scene {
     }
 
     /// What a yes would answer. On a page nobody can tell what is a dialog, so there it is every text around the control that speaks
-    /// of taking something away. A single word is the name of another button.
+    /// of taking something away or has been cut. A single word is the name of another button.
     fn question(&self, element: Option<&Element>) -> Vec<String> {
         let mut all = self.dialog();
         if let Some(element) = element.filter(|element| element.in_page) {
             let is_near = |other: &&Element| matches!(other.role, Role::Text | Role::Heading) && gap(element.frame, other.frame) <= ON_PAGE;
-            let asks = |text: &&String| words::count(text) > 1 && words::takes_away(text);
+            let asks = |text: &&String| words::count(text) > 1 && (words::takes_away(text) || words::is_cut(text));
             let texts = self.tree.elements.iter().filter(is_near).flat_map(|other| std::iter::once(&other.label).chain(&other.value));
             all.extend(texts.filter(asks).cloned());
         }

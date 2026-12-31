@@ -404,9 +404,12 @@ fn a_dialog_that_was_not_read_to_its_end_asks() {
 fn a_question_on_a_page_that_deletes_is_a_deletion() {
     let on_page = |role, name: &str, place| Element { in_page: true, page: "https://a.example/".into(), ..control(role, name, place) };
     let long = "This album was made last summer. ".repeat(30) + "Delete it?";
+    // The way the reader cuts it: the end is missing.
+    let cut = long.chars().take(helios_actions::words::LONGEST_TEXT - 1).chain(['…']).collect::<String>();
     for (text, category) in [
         ("Delete this album?", helios_actions::Category::Delete),
         (&long, helios_actions::Category::Delete),
+        (&cut, helios_actions::Category::Unknown),
         ("Choose an album", helios_actions::Category::Submit),
     ] {
         let b = Bench::new(vec![on_page(Role::Button, "Confirm", 0), on_page(Role::Text, text, 9)]);

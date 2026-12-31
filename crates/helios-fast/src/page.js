@@ -66,7 +66,9 @@ globalThis.helios = (doc => {
   };
   const describe = el => {
     const [label = '', ...others] = names(el), up = parents(el), button = defaultButton(el), dialog = closest(el, DIALOG);
-    const says = dialog ? plain(face(dialog), LONGEST + 1) : '';
+    // What the dialog says, and the first text around the control that says more than its own name.
+    const read = one => one ? plain(face(one), LONGEST + 1) : '', own = plain(face(el));
+    const texts = [read(dialog), read(up.find(one => plain(face(one)) !== own))];
     let near = '';
     for (const one of up) { const text = plain(face(one), 400); if (text.length > 300) break; near = text; }
     return {
@@ -74,7 +76,7 @@ globalThis.helios = (doc => {
       around: up.map(one => plain(attribute(one, 'role') + ' ' + attribute(one, 'aria-label'), 100)).filter(Boolean).join(' '),
       search: isOne(el, HTMLInputElement) && (el.type === 'search' || attribute(el, 'role') === 'searchbox' || !!closest(el, '[role=search],search')),
       link: closest(el, 'a[href]')?.href ?? '', button: button ? names(button) : null,
-      dialog: !!dialog, says, cut: says.length > LONGEST, disabled: matches(el, ':disabled,[aria-disabled=true]'),
+      dialog: !!dialog, says: texts, cut: texts.some(text => text.length > LONGEST), disabled: matches(el, ':disabled,[aria-disabled=true]'),
       // What a press on it, or return in it, would press.
       pressed: [el, button].filter(Boolean).map(idOf),
     };

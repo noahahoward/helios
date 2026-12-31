@@ -67,6 +67,7 @@ fn check(app: &str, action: Action, target: Option<Target>, change: impl Fn(&mut
         menu_is_open: false,
         nearby: &[],
         dialog: &[],
+        is_half_read: false,
         in_dialog: false,
         in_web_page: false,
         page_address: Some("https://a.example/shop#top"),
@@ -176,6 +177,9 @@ fn a_yes_to_a_question_that_deletes_asks() {
     let cut = |facts: &mut Facts| (facts.in_dialog, facts.dialog) = (true, question(&long));
     assert_eq!(check(TEXTEDIT, click(), button("OK"), cut), ask(Unknown), "nobody has read the end of it");
     assert_eq!(check(TEXTEDIT, click(), button("Cancel"), cut), LOW);
+    let half_read = |facts: &mut Facts| (page(facts), facts.is_half_read = true).0;
+    assert_eq!(check(SAFARI, click(), on(Role::Link, "Yes"), half_read), ask(Unknown));
+    assert_eq!(check(SAFARI, click(), button("Next"), half_read), LOW);
     assert_eq!(check(FINDER, press("delete"), on(Role::Cell, "a.txt"), same), ask(Delete), "in a list a file may be a cell");
 }
 

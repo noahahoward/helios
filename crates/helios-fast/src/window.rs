@@ -118,6 +118,8 @@ pub struct Here {
     pub in_dialog: bool,
     /// Everything it says, and what stands beside the target, because that may be a question too.
     pub dialog: Vec<String>,
+    /// Some of that is so long that its end was not read.
+    pub is_half_read: bool,
     /// The button return presses there, and everything else it is called.
     pub default_button: Option<String>,
     pub default_names: Vec<String>,

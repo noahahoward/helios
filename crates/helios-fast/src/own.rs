@@ -391,14 +391,15 @@ fn here(seen: &Json, target: Option<&Json>) -> Here {
     Here {
         address: text(seen, "address"),
         // A page need not say that something is a dialog.
-        dialog: near.iter().cloned().chain(target.map(|target| text(target, "says"))).filter(|says| !says.is_empty()).collect(),
+        dialog: near.iter().cloned().chain(texts(target.and_then(|target| target.get("says")))).filter(|says| !says.is_empty()).collect(),
+        is_half_read: target.is_some_and(|target| is(target, "cut")),
         nearby: near.into_iter().collect(),
         in_dialog: target.is_some_and(|target| is(target, "dialog")),
         // Without any name it is a button nobody could read, and the rules ask.
         default_button: button.map(|_| called.next().unwrap_or_default()),
         default_names: called.collect(),
         is_english: is(seen, "english"),
-        is_unsure: seen.get("unsure") != Some(&Json::Bool(false)) || target.is_some_and(|target| is(target, "cut")),
+        is_unsure: seen.get("unsure") != Some(&Json::Bool(false)),
         target: target.map(|target| Target {
             role: role(&text(target, "kind")),
             label: text(target, "label"),
@@ -486,8 +487,8 @@ impl Window for OwnWindow {
         };
         let (Some(x), Some(y), Some(target)) = (place("x"), place("y"), found.get("target")) else { return Ok(None) };
         let seen = found.get("here").cloned().unwrap_or(Json::Null);
-        // What has the keyboard elsewhere on the page does not matter for this control. What a dialog says beside it does.
-        let here = Here { is_unsure: is(target, "cut"), ..here(&seen, Some(target)) };
+        // What has the keyboard elsewhere on the page does not matter for this control.
+        let here = Here { is_unsure: false, ..here(&seen, Some(target)) };
         let id = text(&found, "id");
         let is_free = is(&found, "free") && !self.hides(&id, leave)?;
         Ok(Some(Spot { here, id, x, y, is_free, is_disabled: is(target, "disabled") }))
