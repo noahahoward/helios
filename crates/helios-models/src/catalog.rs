@@ -78,6 +78,11 @@ pub fn voices() -> Vec<Entry> {
     read(include_bytes!("../voices.json")).expect("the catalogue is part of the program and tested")
 }
 
+/// The network that tells one voice from another.
+pub fn voiceprint() -> Entry {
+    read(include_bytes!("../voiceprint.json")).and_then(|all| all.into_iter().next()).expect("the catalogue is part of the program and tested")
+}
+
 /// A voice Helios can speak with. Several can belong to one model.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Voice {
@@ -209,6 +214,13 @@ mod tests {
             let length = u32::from_le_bytes(wav[40..44].try_into().unwrap()) as usize;
             assert!(&wav[8..20] == b"WAVEfmt \x10\0\0\0" && &wav[36..40] == b"data" && wav.len() == 44 + length, "{}", file.display());
         }
+    }
+
+    #[test]
+    fn the_network_for_voices_is_complete() {
+        let entry = voiceprint();
+        assert!(entry.files.len() == 1 && entry.licence == "CC-BY-4.0" && entry.bytes() < 30_000_000);
+        assert!(entry.files[0].sha256.len() == 64 && entry.files[0].revision.len() == 40);
     }
 
     #[test]

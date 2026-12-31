@@ -772,6 +772,11 @@ export component SettingsView inherits Rectangle {
     callback listen-voice(int);
     callback act-voice(int);
     callback change-dictation;
+    // Whether Helios knows the voice of the user. Empty where it cannot learn it.
+    in property <string> knows;
+    in property <string> knows-button;
+    in property <bool> knows-failed;
+    callback change-known;
     callback fix-voice;
     // How high it is without scrolling.
     out property <length> whole: all.preferred-height;
@@ -835,6 +840,8 @@ export component SettingsView inherits Rectangle {
                     if root.voice-problem != "": Rule { }
                     if root.dictation != "": Setting { name: "Better listening"; detail: root.dictation; warns: root.dictation-failed; Push { text: root.dictation-button; accessible-label: root.dictation-button + ", better listening"; clicked => { root.change-dictation(); } } }
                     if root.dictation != "": Rule { }
+                    if root.knows != "": Setting { name: "Only my voice"; detail: root.knows; warns: root.knows-failed; Push { text: root.knows-button; accessible-label: root.knows-button + ", only my voice"; clicked => { root.change-known(); } } }
+                    if root.knows != "": Rule { }
                     Setting { name: "Languages you speak"; detail: root.languages-line; Push { text: root.choosing-languages ? "Done" : "Change…"; accessible-label: root.choosing-languages ? "Done choosing languages" : "Change the languages you speak"; clicked => { root.choosing-languages = !root.choosing-languages; } } }
                     if root.choosing-languages: HorizontalLayout {
                         padding-left: 10px;

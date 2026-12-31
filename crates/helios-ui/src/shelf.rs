@@ -36,6 +36,8 @@ pub const DICTATION: Key<String> = Key { name: "models.dictation", fallback: Str
 /// The model Helios speaks with, if the user has chosen one of its voices, and the name of that voice.
 pub const SPEAKS_WITH: Key<String> = Key { name: "models.voice", fallback: String::new };
 pub const SPEAKS_AS: Key<String> = Key { name: "voice.name", fallback: String::new };
+/// The network that knows the voice of the user, once it is here.
+pub const KNOWS_WITH: Key<String> = Key { name: "models.voiceprint", fallback: String::new };
 /// Room for the longest sentence.
 pub const SPEAKING_CONTEXT: u64 = 4096;
 /// The longest thing somebody says at once has about 1100 tokens, with its text.
@@ -103,6 +105,11 @@ impl Shelf {
     pub fn dictation(library: Library, keeper: Keeper, computer: Arc<dyn Computer>, fetch: Arc<dyn Fetch>, settings: Settings) -> Self {
         let entry = catalog::dictation(computer.memory());
         Self::with((vec![entry], &DICTATION), library, keeper, computer, fetch, settings, Duration::from_secs(1))
+    }
+
+    /// The network that tells the user from others. It never runs in an engine, so its keeper only remembers where it is.
+    pub fn voiceprint(library: Library, keeper: Keeper, computer: Arc<dyn Computer>, fetch: Arc<dyn Fetch>, settings: Settings) -> Self {
+        Self::with((vec![catalog::voiceprint()], &KNOWS_WITH), library, keeper, computer, fetch, settings, Duration::from_secs(1))
     }
 
     /// The models that speak. Without one the voice of the system does.

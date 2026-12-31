@@ -14,7 +14,7 @@ use std::{
 
 /// Lowest first. A crate may use only those before it. The two system crates stand side by side.
 const LAYERS: &[&[&str]] = &[
-    &["helios-core"],
+    &["helios-core", "helios-voiceprint"],
     &["helios-actions"],
     &["helios-platform"],
     &["helios-mac", "helios-windows"],

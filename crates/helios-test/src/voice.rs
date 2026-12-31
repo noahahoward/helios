@@ -1,5 +1,5 @@
 use helios_core::{ErrorCode, Problem, Result};
-use helios_platform::{Clip, Listener, Mic, Sound, Speaker, Words};
+use helios_platform::{By, Clip, Listener, Mic, Sound, Speaker, Words};
 use std::sync::{Arc, Mutex};
 
 type TellMic = Arc<dyn Fn(Mic) + Send + Sync>;
@@ -61,12 +61,12 @@ impl FakeVoice {
     /// What the dictation makes of it.
     pub fn understands(&self, text: &str, is_final: bool) {
         let (number, tell) = self.0.words.lock().unwrap().clone().expect("an utterance");
-        tell(number, Ok(Words { number, text: text.into(), is_final }));
+        tell(number, Ok(Words { number, text: text.into(), is_final, by: By::Unknown }));
     }
     /// The final words of the utterance before the last one. They may come when the next has begun.
     pub fn understands_earlier(&self, text: &str) {
         let (number, tell) = self.0.earlier.lock().unwrap().clone().expect("two utterances");
-        tell(number, Ok(Words { number, text: text.into(), is_final: true }));
+        tell(number, Ok(Words { number, text: text.into(), is_final: true, by: By::Unknown }));
     }
     /// The sentence that plays was heard to its end.
     pub fn played(&self) {

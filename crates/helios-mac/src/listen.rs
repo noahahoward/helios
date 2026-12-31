@@ -5,7 +5,7 @@ use crate::{
 };
 use block2::RcBlock;
 use helios_core::{ErrorCode, Problem, Result};
-use helios_platform::{Allowed, Clip, Listener, Words};
+use helios_platform::{Allowed, By, Clip, Listener, Words};
 use objc2::{
     AnyThread,
     rc::{Retained, autoreleasepool},
@@ -267,7 +267,7 @@ impl Listener for MacListener {
                 heard.is_over = is_final || error.is_some();
                 match failure {
                     Some(error) => Err(Problem::new(ErrorCode::ListeningFailed).because(error.code())),
-                    None => Ok(Words { number, text: heard.text.clone(), is_final: heard.is_over }),
+                    None => Ok(Words { number, text: heard.text.clone(), is_final: heard.is_over, by: By::Unknown }),
                 }
             };
             tell(number, end);

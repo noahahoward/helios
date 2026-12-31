@@ -2,8 +2,11 @@
 //!
 //! The rule above all others: the microphone is never open and Helios never speaks without the orb on the screen. So the orb
 //! comes first and goes last, and whether it is there follows only from what voice really does. The one exception is in `mouth.rs`.
-use super::aside::Back;
 use super::*;
+use super::{
+    aside::Back,
+    know::{Know, Knows},
+};
 use crate::languages;
 use helios_agent::{Asks, NewTask, Reply, TaskOrigin};
 use helios_core::{Arbiter, settings::VOICE_CORNER};
@@ -36,6 +39,8 @@ pub struct VoiceParts {
     pub dictation: Option<Shelf>,
     /// The models that can speak instead of the system. `speaker` knows by itself when one is there.
     pub mouth: Option<Shelf>,
+    /// What it takes to know the voice of the user. `listener` has to share `who` with it.
+    pub knows: Option<Knows>,
     /// Those of this computer, like "en-US". They count until the user chooses others.
     pub languages: Vec<String>,
 }
@@ -43,13 +48,14 @@ pub struct VoiceParts {
 pub(super) struct Voice {
     pub(super) dictation: Option<Shelf>,
     pub(super) mouth: Option<Shelf>,
+    pub(super) know: Option<Know>,
     /// The voice the user has chosen while it is not here yet.
     pub(super) wanted: Cell<Option<&'static helios_models::catalog::Voice>>,
     pub(super) sound: Arc<dyn Sound>,
     /// Which row of the voices can be heard right now, and how many clips there were before.
     pub(super) clip: Cell<(u32, Option<i32>)>,
     computer_speaks: Vec<String>,
-    control: RefCell<VoiceControl>,
+    pub(super) control: RefCell<VoiceControl>,
     news: mpsc::Receiver<News>,
     pub(super) orb: OrbWindow,
     /// A remark beside the orb, and until when.
@@ -108,7 +114,20 @@ impl Voice {
                 }
             });
         }
+        if let Some(knows) = &parts.knows {
+            let waits = Arc::new(AtomicBool::new(false));
+            knows.shelf.on_news(move || {
+                if !waits.swap(true, SeqCst) {
+                    let waits = waits.clone();
+                    later(move |app| {
+                        waits.store(false, SeqCst);
+                        app.refresh_settings();
+                    });
+                }
+            });
+        }
         Ok(Self {
+            know: parts.knows.map(Know::new),
             dictation: parts.dictation,
             mouth: parts.mouth,
             wanted: Cell::default(),
@@ -130,7 +149,7 @@ impl Voice {
         })
     }
 
-    fn state(&self) -> State {
+    pub(super) fn state(&self) -> State {
         self.control.borrow().state()
     }
     /// How much of the bottom of this part of a display it takes.
@@ -178,7 +197,7 @@ impl App {
     }
 
     /// The microphone opens only here, right after the user asked for it.
-    fn start_voice(&self, for_the_key: bool) {
+    pub(super) fn start_voice(&self, for_the_key: bool) {
         let now = Instant::now();
         let Some(voice) = &self.voice else { return };
         if self.asks.get() || self.model.borrow().arbiter.is_locked() {
@@ -355,6 +374,8 @@ impl App {
                 }
             }
             Order::SayAgain => note(words::AGAIN),
+            Order::SomebodyElse => note(words::NOT_YOU),
+            Order::Read(words) => self.was_read(&words),
             Order::ConfirmOnScreen => note(words::CONFIRM),
             Order::Failed(problem) => self.voice_failed(problem),
         }
@@ -488,6 +509,8 @@ impl App {
         let asks = card.as_ref().map(|card| matches!(card.asks, Asks::Question(_)));
         let note = voice.note.borrow().as_ref().filter(|(_, until)| *until > Instant::now()).map(|(words, _)| words.clone());
         let (face, words) = words::orb(&state, asks, is_paused, note, is_new);
+        // Whoever reads aloud has to see the sentence, not what was understood of it.
+        let words = voice.know.as_ref().and_then(Know::sentence).unwrap_or(words);
         voice.orb.set_face(face);
         voice.orb.set_words(words.as_str().into());
         let has_new_height = voice.has_words.replace(!words.is_empty()) == words.is_empty();
@@ -558,6 +581,9 @@ impl App {
                 self.orb_has_gone();
             }
         }
+        if !is_on {
+            self.voice_has_ended();
+        }
         if !voice.is_open() && voice.keeps_model.take() {
             for shelf in self.shelf.iter().chain(&voice.mouth) {
                 shelf.keeper().close(tunables::MODEL_UNUSED);
@@ -593,6 +619,7 @@ impl App {
             on_set_replies => |app, index| app.keep(&SPOKEN_REPLIES, words::REPLIES[index.clamp(0, 3) as usize]);
             on_set_voice_corner => |app, on| { app.keep(&VOICE_CORNER, on); app.watch_corners() };
             on_change_dictation => |app| app.change_dictation();
+            on_change_known => |app| app.change_known();
             on_toggle_language => |app, index| app.toggle_language(index);
             on_fix_voice => |app| if let Some(page) = app.voice_fix().and_then(|fix| fix.page) { app.desk.open_page(page) };
         );
@@ -655,6 +682,7 @@ impl App {
     pub(super) fn refresh_voice_settings(&self, window: &SettingsWindow) {
         self.refresh_languages(window);
         self.refresh_mouth(window);
+        self.refresh_known(window);
         let replies: SpokenReplies = self.settings.get(&SPOKEN_REPLIES);
         window.set_replies(words::REPLIES.iter().position(|one| *one == replies).unwrap_or_default() as i32);
         window.set_voice_corner(self.settings.get(&VOICE_CORNER));

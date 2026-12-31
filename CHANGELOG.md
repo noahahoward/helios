@@ -4,6 +4,13 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.24.0 — 2026-12-31
+Still in progress, and still no app to download.
+- **Only my voice**, under Settings → Voice: read eight short sentences aloud once, and Helios no longer listens to other people in the room. If it is
+  not sure, it listens as before. Anybody can still say "stop". It keeps no recording, only a list of numbers that says how your voice sounds,
+  and you can have it forgotten with one press. So far it is tested with public recordings only, not in a real room.
+- When Helios does not listen because it was not your voice, the orb says so.
+
 ## 0.23.0 — 2026-12-31
 Still in progress, and still no app to download.
 - Helios has better voices. Under **Settings → Voice → Voice of Helios** you find seven of them. Press **Listen** to hear one, and choose it: it is

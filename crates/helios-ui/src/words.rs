@@ -79,6 +79,8 @@ pub fn button(phase: &Phase, misses_search: bool) -> Option<(String, ErrorAction
 
 // Voice
 
+/// Somebody else spoke.
+pub const NOT_YOU: &str = "That was not your voice.";
 pub const LISTENING: &str = "Listening";
 pub const AGAIN: &str = "Please say that again.";
 pub const CONFIRM: &str = "Please confirm on the screen.";
@@ -250,6 +252,23 @@ pub fn dictation(row: &Row) -> (String, &'static str) {
 /// A size as people say it.
 pub fn amount(bytes: u64) -> String {
     if bytes < 995_000_000 { format!("{} MB", (bytes + 500_000) / 1_000_000) } else { shelf::size(bytes) }
+}
+
+/// Before Helios can learn a voice.
+pub fn knowing(row: &Row) -> (String, &'static str) {
+    let size = amount(row.entry.bytes());
+    match (&row.standing, &row.problem) {
+        (Standing::Coming(progress), _) => (format!("Downloading: {} of {size}.", amount(progress.done)), "Pause"),
+        (_, Some(problem)) => (problem.message(), "Try again"),
+        (Standing::Paused(progress), _) => (format!("{} of {size} are here.", amount(progress.done)), "Go on"),
+        _ => (
+            format!(
+                "Then Helios does not listen to other people. It learns how you sound from eight sentences and keeps no recording. {size} to download, by {}, {}.",
+                row.entry.maker, row.entry.licence
+            ),
+            "Set up…",
+        ),
+    }
 }
 
 /// What stands below the name of a voice, its button, and whether something went wrong. Only the row that `tells` speaks of the download.

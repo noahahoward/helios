@@ -2,7 +2,7 @@
 //! Until there is one, the dictation of the system does the work.
 use crate::{Keeper, Message, Part, Speaker};
 use helios_core::{Result, StopReason, StopSignal, StopToken, tunables::MODEL_UNUSED};
-use helios_platform::{Clip, Listener, Words};
+use helios_platform::{By, Clip, Listener, Words};
 use std::{
     cell::RefCell,
     sync::{
@@ -162,7 +162,7 @@ fn write_down(keeper: &Keeper, rules: Option<&str>, number: u32, clips: &Receive
             return;
         }
         match text {
-            Ok(text) => tell(number, Ok(Words { number, text, is_final: is_over })),
+            Ok(text) => tell(number, Ok(Words { number, text, is_final: is_over, by: By::Unknown })),
             Err(problem) => return tell(number, Err(problem)),
         }
     }

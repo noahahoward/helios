@@ -36,7 +36,7 @@ impl Bench {
     }
     /// The orb is there exactly as long as something is open or speaks.
     #[track_caller]
-    fn check(&self) {
+    pub(super) fn check(&self) {
         let is_on = self.app.speaks_now() || self.voice.is_open();
         assert_eq!(orb_is_shown(), is_on, "open: {}, speaks: {}", self.voice.is_open(), self.app.speaks_now());
         assert!(is_on || !self.voice.is_playing());

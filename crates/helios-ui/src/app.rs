@@ -183,12 +183,14 @@ mod aside;
 mod camera;
 mod card;
 mod history;
+mod know;
 mod leave;
 mod mouth;
 mod outside;
 mod update;
 mod voice;
 
+pub use know::Knows;
 pub use leave::Leaver;
 pub use mouth::tone;
 
@@ -597,6 +599,9 @@ impl App {
         }
         if let Some(mouth) = self.voice.as_ref().and_then(|voice| voice.mouth.as_ref()) {
             mouth.end();
+        }
+        if let Some(know) = self.voice.as_ref().and_then(|voice| voice.know.as_ref()) {
+            know.end();
         }
         if let Some(search) = &self.search {
             search.end();
@@ -1867,6 +1872,7 @@ mod tests {
     mod camera;
     mod card;
     mod history;
+    mod know;
     mod leave;
     mod mouth;
     mod outside;
@@ -1877,6 +1883,7 @@ mod tests {
     thread_local!(static UPDATER: RefCell<Option<crate::update::Updater>> = const { RefCell::new(None) });
     thread_local!(static LEAVER: RefCell<Option<Leaver>> = const { RefCell::new(None) });
     thread_local!(static EARS: RefCell<Option<Shelf>> = const { RefCell::new(None) });
+    thread_local!(static KNOWS: RefCell<Option<Knows>> = const { RefCell::new(None) });
     thread_local!(static MOUTH: RefCell<Option<Shelf>> = const { RefCell::new(None) });
     thread_local!(static PAGES: RefCell<Option<Arc<dyn ScreenReader>>> = const { RefCell::new(None) });
 
@@ -1992,6 +1999,12 @@ mod tests {
             let (desk, shortcuts, permissions) = (Rc::new(FakeDesk::default()), FakeShortcuts::default(), FakePermissions::default());
             let voice = FakeVoice::default();
             let front = Arc::new(FakeApps(Mutex::new(other("Safari", 7))));
+            let knows = KNOWS.take();
+            // As it is in the real app.
+            let listener: Box<dyn helios_platform::Listener> = match &knows {
+                Some(knows) => Box::new(helios_voice::Knowing::new(Box::new(voice.clone()), knows.who.clone())),
+                None => Box::new(voice.clone()),
+            };
             let system = System {
                 desk: desk.clone(),
                 permissions: Arc::new(permissions.clone()),
@@ -2002,10 +2015,11 @@ mod tests {
                 files: None,
                 voice: Some(VoiceParts {
                     sound: Arc::new(voice.clone()),
-                    listener: Box::new(voice.clone()),
+                    listener,
                     speaker: Box::new(voice.clone()),
                     dictation: EARS.take(),
                     mouth: MOUTH.take(),
+                    knows,
                     languages: vec!["en-US".into(), "de-DE".into()],
                 }),
                 camera: CAMERA_THERE.take().map(|camera| camera as Arc<dyn Camera>),

@@ -8,6 +8,10 @@ publish.workspace = true
 [dependencies]
 helios-core = { path = "../helios-core" }
 helios-platform = { path = "../helios-platform" }
+helios-voiceprint = { path = "../helios-voiceprint" }
+
+[dev-dependencies]
+helios-test = { path = "../helios-test" }
 
 [lints]
 workspace = true

@@ -22,7 +22,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-pub use voice::{Clip, Listener, Mic, Sound, Speaker, Words};
+pub use voice::{By, Clip, Listener, Mic, Sound, Speaker, Words};
 /// Bundle identifier on the Mac, program path or package name on Windows.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AppId(pub String);

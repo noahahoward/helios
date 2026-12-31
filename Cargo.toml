@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "xtask"]
 
 [workspace.package]
-version = "0.23.0"
+version = "0.24.0"
 edition = "2024"
 license = "GPL-3.0-only"
 publish = false
@@ -27,4 +27,7 @@ opt-level = 3
 [profile.dev.package.helios-mac]
 opt-level = 3
 [profile.dev.package.helios-platform]
+opt-level = 3
+# Billions of small sums for each sentence.
+[profile.dev.package.helios-voiceprint]
 opt-level = 3

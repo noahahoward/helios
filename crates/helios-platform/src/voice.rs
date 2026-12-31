@@ -37,6 +37,17 @@ pub trait Sound: Send + Sync {
     fn silence(&self);
 }
 
+/// Whose voice it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum By {
+    /// Too short to tell, or nobody has told Helios how the user sounds.
+    #[default]
+    Unknown,
+    User,
+    /// Certainly not the user.
+    SomebodyElse,
+}
+
 /// What was understood of one utterance, which has the number given to `begin`.
 #[derive(Clone, PartialEq)]
 pub struct Words {
@@ -44,6 +55,8 @@ pub struct Words {
     /// Everything of this utterance so far.
     pub text: String,
     pub is_final: bool,
+    /// Known only with the final words.
+    pub by: By,
 }
 /// Turns clips into words, on this computer only. Works only between `begin` and the final words.
 pub trait Listener {

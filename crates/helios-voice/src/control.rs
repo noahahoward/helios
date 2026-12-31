@@ -6,7 +6,7 @@ use crate::{
 };
 mod pending;
 use helios_core::{Arbiter, ErrorCode, Hold, Problem, Result, tunables::*};
-use helios_platform::{Clip, Listener, Mic, Sound, Speaker, Words};
+use helios_platform::{By, Clip, Listener, Mic, Sound, Speaker, Words};
 pub use pending::Judged;
 use pending::Pending;
 use std::{
@@ -67,6 +67,10 @@ pub enum Order {
     Instead(String),
     /// Show "Please say that again." Somebody spoke while Helios did, so nobody knows whose words they are. Helios is silent now.
     SayAgain,
+    /// Show that it was heard, and that Helios did not listen, because it was not the voice of the user.
+    SomebodyElse,
+    /// These words were read aloud so that Helios learns the voice. They are no order, whatever they say.
+    Read(String),
     /// Show "Please confirm on the screen."
     ConfirmOnScreen,
     /// If the microphone or the listening failed, voice is off now.
@@ -143,6 +147,7 @@ pub struct VoiceControl {
     session: u32,
     holds: bool,
     can_judge: bool,
+    learns: bool,
     expects_answer: bool,
     judgements: u32,
     pending: Option<Pending>,
@@ -181,6 +186,7 @@ impl VoiceControl {
             session: 0,
             holds: false,
             can_judge: false,
+            learns: false,
             expects_answer: false,
             judgements: 0,
             pending: None,
@@ -298,6 +304,11 @@ impl VoiceControl {
         self.fall_silent(now);
         self.let_go();
         self.last_use = now;
+    }
+
+    /// Until this is taken back, everything that is said is only read aloud. A stop still stops.
+    pub fn set_learns(&mut self, learns: bool) {
+        self.learns = learns;
     }
 
     pub fn set_scene(&mut self, scene: Scene) {
@@ -480,7 +491,7 @@ impl VoiceControl {
             Ok(words) => {
                 self.utterances[at].words = words.text;
                 if words.is_final {
-                    return self.settle(at, now);
+                    return self.settle(at, words.by, now);
                 }
                 self.notice_somebody(now);
                 None
@@ -489,7 +500,7 @@ impl VoiceControl {
     }
 
     /// The utterance is complete.
-    fn settle(&mut self, at: usize, now: Instant) -> Option<Order> {
+    fn settle(&mut self, at: usize, by: By, now: Instant) -> Option<Order> {
         let one = self.utterances.remove(at);
         let text = one.words.trim();
         if plain(text).is_empty() {
@@ -506,6 +517,15 @@ impl VoiceControl {
         };
         if is_near && stop.is_none() && !one.is_somebody && self.echo.is_echo(text, one.began) {
             return None;
+        }
+        if self.learns && stop.is_none() {
+            self.last_use = now;
+            return Some(Order::Read(text.into()));
+        }
+        // Everybody may stop Helios. Whoever holds the key is trusted, also with a cold.
+        if by == By::SomebodyElse && stop.is_none() && !one.is_held {
+            self.go_on(now);
+            return Some(Order::SomebodyElse);
         }
         // The voice of Helios ends with Helios, a moment later at most.
         let clear = self.silent_since.filter(|_| self.speech.is_none()).map(|since| since + ECHO_BEGINS);
@@ -581,7 +601,7 @@ impl VoiceControl {
         }
         let waits = |one: &Utterance| one.ended.is_some_and(|ended| now.duration_since(ended) > FINAL_WORDS);
         if let Some(at) = self.utterances.iter().position(waits) {
-            return self.settle(at, now);
+            return self.settle(at, By::Unknown, now);
         }
         if is_closed {
             return None;

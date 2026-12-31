@@ -13,7 +13,8 @@ use helios_mac::{
 };
 use helios_models::{CagedFetch, Library, Outside, Search, outside::Job};
 use helios_platform::AppId;
-use helios_ui::{AppHands, Shelf, System, VoiceParts, languages, shelf};
+use helios_ui::{AppHands, Knows, Shelf, System, VoiceParts, languages, shelf};
+use helios_voice::{Acquaintance, Knowing};
 use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 /// A program that belongs to Helios: inside the app, or beside this program while it is being developed.
@@ -62,7 +63,14 @@ pub fn voice(settings: &Settings) -> VoiceParts {
     let dictation = Shelf::dictation(Library::usual(), keeper.clone(), Arc::new(MacComputer), fetch.clone(), settings.clone());
     let kept = settings.clone();
     let fits = move |model: &helios_engine::Model| shelf::fits(&MacComputer, &kept, model).map(|_| shelf::SPEAKING_CONTEXT);
-    let speaks = Keeper::new(cages, helper("llama-server"), paths::run().join("say"), fits);
+    let speaks = Keeper::new(cages.clone(), helper("llama-server"), paths::run().join("say"), fits);
+    // Runs inside Helios and not in an engine, so nothing is ever started here.
+    let nowhere = Keeper::new(cages.clone(), helper("llama-server"), paths::run().join("who"), |_| Ok(0));
+    let knows = Knows {
+        shelf: Shelf::voiceprint(Library::usual(), nowhere, Arc::new(MacComputer), fetch.clone(), settings.clone()),
+        who: Acquaintance::default(),
+        file: paths::support().join("voiceprint.txt"),
+    };
     let mouth = Shelf::voices(Library::usual(), speaks.clone(), Arc::new(MacComputer), fetch, settings.clone());
     let toned = settings.clone();
     // The first one goes to the dictation of macOS, which listens for one language only.
@@ -71,11 +79,15 @@ pub fn voice(settings: &Settings) -> VoiceParts {
     let kept = settings.clone();
     VoiceParts {
         sound: Arc::new(MacSound::default()),
-        listener: Box::new(Dictation::new(keeper, Box::new(system), move || languages::spoken(&kept, &helios_mac::languages()))),
+        listener: Box::new(Knowing::new(
+            Box::new(Dictation::new(keeper, Box::new(system), move || languages::spoken(&kept, &helios_mac::languages()))),
+            knows.who.clone(),
+        )),
         languages: helios_mac::languages(),
         speaker: Box::new(Speech::new(speaks, Box::new(MacSpeaker::default()), move |model| helios_ui::tone(&toned, model))),
         dictation: Some(dictation),
         mouth: Some(mouth),
+        knows: Some(knows),
     }
 }
 

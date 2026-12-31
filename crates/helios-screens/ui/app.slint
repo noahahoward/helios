@@ -317,6 +317,10 @@ export component SettingsWindow inherits Framed {
     callback listen-voice <=> view.listen-voice;
     callback act-voice <=> view.act-voice;
     callback change-dictation <=> view.change-dictation;
+    in property <string> knows <=> view.knows;
+    in property <string> knows-button <=> view.knows-button;
+    in property <bool> knows-failed <=> view.knows-failed;
+    callback change-known <=> view.change-known;
     callback fix-voice <=> view.fix-voice;
     // Brings this part of the page into view.
     public function show-voice() { view.show-voice(); }

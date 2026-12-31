@@ -7,8 +7,8 @@ what has changed for the user goes into `CHANGELOG.md`.
 
 - [ ] Merge into `main`, so that updates begin to arrive: Helios follows only that branch. The install line in the README works for everybody
       from then on.
-- [ ] Knowing the voice of the user, set up by reading a few sentences, as Siri does. Then what others say needs no guessing. The same sentences, kept
-      only if the user wants that, show which dictation model hears this user best (Granite Speech, Cohere Transcribe, Nemotron against ours).
+- [ ] "Only my voice" with a real microphone: does it still know the user on another day, with noise, with headphones? See `docs/findings/voiceprint.md`.
+- [ ] The voice of the user out of a mix, when somebody talks at the same time. A filter that gets the voiceprint could do it.
 - [ ] The net, second step: kinds of things and not only single words. All video players pause with the space bar, first person games move with
       the same keys. And which player and which site a game needs.
 - [ ] Signed updates: make the release key, put the public half into `App/update-signers`, and run `make-release.sh` once with it. Only the
@@ -18,8 +18,6 @@ what has changed for the user goes into `CHANGELOG.md`.
 
 ## Smaller faults
 
-- [ ] Other people talking near the microphone: better listening gets about one word in ten wrong then. A filter that knows the voice of
-      the user would help.
 - [ ] Try the microphone of the Mac with Bluetooth headphones on, and with the lid closed.
 - [ ] Judging what was said (`helios --talk MODEL REPORT judge`): of 48 new sentences MiniCPM-o 5.5 gets 45 right and Qwen3.5 4B 43. The small one reacts to
       four things that were said to somebody else. When Helios ignores something, a small sign should say so.

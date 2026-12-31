@@ -746,6 +746,8 @@ fn every_screen() {
         settings.set_push_to_talk(true);
         settings.set_dictation("Better listening is on. It runs only here.".into());
         settings.set_dictation_button("Remove".into());
+        settings.set_knows("Then Helios does not listen to other people. It learns how you sound from eight sentences and keeps no recording. 27 MB to download, by WeSpeaker, CC-BY-4.0.".into());
+        settings.set_knows_button("Set up…".into());
         settings.set_languages_line("English, German. Without better listening, only English is heard.".into());
         let names = [
             "Arabic",

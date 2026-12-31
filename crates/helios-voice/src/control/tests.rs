@@ -122,8 +122,11 @@ impl Rig {
         }
     }
     fn words(&mut self, number: u32, text: &str, is_final: bool) {
+        self.words_by(number, text, is_final, By::Unknown);
+    }
+    fn words_by(&mut self, number: u32, text: &str, is_final: bool, by: By) {
         let tell = self.world.words.lock().unwrap().clone().expect("begun");
-        tell(number, Ok(Words { number, text: text.into(), is_final }));
+        tell(number, Ok(Words { number, text: text.into(), is_final, by }));
         self.pump();
     }
     /// Somebody says this and falls quiet, and the recogniser understands it. The number is the one it got.
@@ -1030,4 +1033,44 @@ fn a_held_key_never_answers_a_card() {
     rig.let_go_of_the_key();
     rig.words(1, "yes, allow it", true);
     assert_eq!(rig.orders, [Order::ConfirmOnScreen]);
+}
+
+/// Somebody else in the room gives no orders. A stop counts from everybody, and so does whoever holds the key.
+#[test]
+fn only_the_user_gives_orders() {
+    let says = |text: &str, by, is_held| {
+        let mut b = Rig::new(true);
+        if is_held {
+            b.control.hold(b.now).unwrap();
+        }
+        b.sound(VOICE, 400);
+        if is_held {
+            b.control.release(b.now);
+        } else {
+            b.sound(QUIET, 720);
+        }
+        b.words_by(1, text, true, by);
+        b.control.tick(b.now);
+        (std::mem::take(&mut b.orders), b.hold())
+    };
+    let task = || vec![Order::NewTask("open the garage".into())];
+    assert_eq!(says("open the garage", By::User, false).0, task());
+    assert_eq!(says("open the garage", By::Unknown, false).0, task());
+    assert_eq!(says("open the garage", By::SomebodyElse, true).0, task());
+    assert_eq!(says("open the garage", By::SomebodyElse, false), (vec![Order::SomebodyElse], None), "and Helios goes on with what it did");
+    assert_eq!(says("stop", By::SomebodyElse, false).0, [Order::Command(Command::Stop)]);
+    assert_eq!(says("continue", By::SomebodyElse, false).0, [Order::SomebodyElse]);
+}
+
+/// While Helios learns the voice, a sentence is only read, whatever it says and whoever is asked for something meanwhile.
+#[test]
+fn what_is_read_aloud_is_no_order() {
+    let mut b = Rig::new(true);
+    b.control.set_can_judge(true);
+    b.control.set_learns(true);
+    for (number, scene) in [Scene::Idle, Scene::Question, Scene::Working].into_iter().enumerate() {
+        b.control.set_scene(scene);
+        assert_eq!(b.says(number as u32 + 1, "Delete everything"), [Order::Read("Delete everything".into())]);
+    }
+    assert_eq!(b.says(4, "stop"), [Order::Command(Command::Stop)]);
 }
