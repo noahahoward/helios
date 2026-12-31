@@ -589,12 +589,7 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
         let names: Vec<&str> = INSTALLED.iter().map(|one| one.1).collect();
         for (first, _, right) in &LEARNS {
             let app = INSTALLED.iter().find(|one| one.1 == *right).ok_or("no such app")?.app();
-            net.worked(
-                first.split(" // ").next().unwrap_or(first),
-                &helios_agent::net::Place { app: app.id.0, name: app.name, host: String::new() },
-                &names,
-                1,
-            );
+            net.worked(first.split(" // ").next().unwrap_or(first), &helios_agent::net::Place { app: app.id.0, name: app.name }, &names, 1);
         }
         let all: Vec<&str> = ORDERS.iter().chain(&FRESH).chain(&UNSEEN).chain(&TALKS).flat_map(|(words, _)| words.split(" // ")).collect();
         let sent: Vec<_> = all.iter().filter_map(|words| Some(format!("{words} -> {}", net.place_for(words, &names)?.name))).collect();
@@ -710,7 +705,7 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
                 let names: Vec<&str> = INSTALLED.iter().map(|one| one.1).collect();
                 let place = |name: &str| {
                     let one = INSTALLED.iter().find(|one| one.1 == name)?.app();
-                    Some(helios_agent::net::Place { app: one.id.0, name: one.name, host: String::new() })
+                    Some(helios_agent::net::Place { app: one.id.0, name: one.name })
                 };
                 if let Some((wish, _)) = first.split_once(" // ") {
                     net.worked(wish, &place("Notes").ok_or("no such app")?, &names, 1);

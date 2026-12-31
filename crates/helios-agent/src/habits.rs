@@ -135,7 +135,7 @@ fn kinds(around: &str) -> String {
 }
 
 /// "youtube.com" of "https://www.youtube.com/watch?v=x". Empty if it is not an ordinary page.
-pub(crate) fn host(page: &str) -> String {
+fn host(page: &str) -> String {
     let rest = page.strip_prefix("https://").or_else(|| page.strip_prefix("http://")).unwrap_or_default();
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let is_plain = !host.is_empty() && !host.contains(['@', ':']);

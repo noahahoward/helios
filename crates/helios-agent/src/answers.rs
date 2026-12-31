@@ -746,14 +746,16 @@ impl Answers {
         let installed: Vec<String> = apps.map(|screen| screen.hand.apps.installed().into_iter().map(|(_, name, _)| name).collect()).unwrap_or_default();
         let installed: Vec<&str> = installed.iter().map(String::as_str).collect();
         let net = self.net.as_ref().filter(|_| apps.is_some() && is_users && self.settings.get(&SAVE_ACTIONS));
+        // Who wants no history wants no words kept here either.
+        let may_learn = net.filter(|_| self.settings.get(&KEEP_HISTORY) != KeepHistory::Never);
         let named_app = installed.iter().find(|app| tools::is_named(app, &order));
-        if let (Some(net), Some(right)) = (net, named_app.filter(|_| looks::corrects(&order))) {
+        if let (Some(net), Some(right)) = (may_learn, named_app.filter(|_| looks::corrects(&order))) {
             let last = lock(&self.talk).last_place.take_if(|(.., when)| when.elapsed() < GOES_ON);
             let id = apps.and_then(|screen| screen.hand.apps.installed().into_iter().find(|(_, name, _)| name == right)).map(|(id, ..)| id.0);
             if let (Some((wish, wrong, _)), Some(id)) = (last, id)
                 && wrong.app != id
             {
-                net.corrected(&wish, Some(&wrong), Some(&Place { app: id, name: right.to_string(), host: String::new() }), &installed, habits::now());
+                net.corrected(&wish, Some(&wrong), Some(&Place { app: id, name: right.to_string() }), &installed, habits::now());
             }
         }
         let learned = net.filter(|_| named_app.is_none() && !looks::means_here(&order)).and_then(|net| net.place_for(&order, &installed));
@@ -763,14 +765,10 @@ impl Answers {
             Some(Place { name, ..place })
         });
         if let Some(place) = &learned {
-            let on = if place.host.is_empty() { String::new() } else { format!(", on {}", place.host) };
-            self.journal.note("helios", || format!("the net says {}{on}", place.name));
+            self.journal.note("helios", || format!("the net says {}", place.name));
             say_more(
                 &mut messages,
-                &format!(
-                    "The last times the user wanted something like this, it was done in {}{on}. Begin there, unless they mean something else.",
-                    place.name
-                ),
+                &format!("The last times the user wanted something like this, it was done in {}. Begin there, unless they mean something else.", place.name),
             );
         }
         let is_for = || {
@@ -1297,11 +1295,8 @@ impl Answers {
         if let (Some(sits), Some(from)) = (&seat, &task.starting_app) {
             lock(&self.talk).worked_in = Some((sits.work.app.clone(), Instant::now(), from.pid));
         }
-        // Where it was done. The page is only known if the window was read after the last step.
-        let place = seat.as_ref().map(|sits| {
-            let page = sits.tree().and_then(|tree| tree.elements.iter().find(|element| element.in_page)).map(|element| habits::host(&element.page));
-            Place { app: sits.work.app.id.0.clone(), name: sits.work.app.name.clone(), host: page.unwrap_or_default() }
-        });
+        // Where it was done. Only the app: an address comes from a page, and may be that of an advertisement in it.
+        let place = seat.as_ref().map(|sits| Place { app: sits.work.app.id.0.clone(), name: sits.work.app.name.clone() });
         drop(seat);
         // Where the user was then does not matter any more.
         if let Some(Part::Text(text)) = question.parts.last_mut() {
@@ -1326,10 +1321,8 @@ impl Answers {
         // A place counts if it was gone to or something was done there, and only for what the user has said in one piece.
         let has_worked = matches!(end, Phase::Done(_)) && claims != Some(Claim::NotDone) && !deeds.is_declined && deeds.was_there();
         let is_one_wish = by_user.len() == said_before + task.request.len() + 1;
-        if let (Some(net), Some(place)) = (net, place.filter(|_| has_worked && is_one_wish)) {
-            if self.settings.get(&KEEP_HISTORY) != KeepHistory::Never {
-                net.worked(&task.request, &place, &installed, habits::now());
-            }
+        if let (Some(net), Some(place)) = (may_learn, place.filter(|_| has_worked && is_one_wish)) {
+            net.worked(&task.request, &place, &installed, habits::now());
             lock(&self.talk).last_place = Some((task.request.clone(), place, Instant::now()));
         }
         let claims = if matches!(end, Phase::NotDone(_)) { Claim::NotDone } else { claims.unwrap_or(Claim::Nothing) };

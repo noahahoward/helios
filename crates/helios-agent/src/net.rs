@@ -1,5 +1,5 @@
 //! What belongs together, learned from what has worked: "recipes" leads to Notes, because that is where they were found the last
-//! times. Every word that means something in a wish is tied to the place where the wish came true, with how often it did and how
+//! times. Every word that means something in a wish is tied to the app where the wish came true, with how often it did and how
 //! often it did not. A word that was used in many places says little about each of them.
 //!
 //! It only says where to begin. It never stands for a yes, and it knows nothing that a page or a file has said: words come from
@@ -29,8 +29,6 @@ pub struct Place {
     /// The id of the app, and its name.
     pub app: String,
     pub name: String,
-    /// "play.tetris.com", if it was a page.
-    pub host: String,
 }
 
 /// One tie, for showing it to the user.
@@ -81,10 +79,6 @@ fn things(wish: &str, apps: &[&str]) -> Vec<String> {
     all
 }
 
-fn is_plain_host(host: &str) -> bool {
-    host.len() <= 100 && host.chars().all(|sign| sign.is_alphanumeric() || matches!(sign, '.' | '-'))
-}
-
 fn write(tie: &Tie) -> Json {
     let text = |name: &str, value: &str| (name.to_string(), Json::text(value));
     let number = |name: &str, value: i64| (name.to_string(), Json::Int(value));
@@ -92,7 +86,6 @@ fn write(tie: &Tie) -> Json {
         text("word", &tie.word),
         text("app", &tie.place.app),
         text("name", &tie.place.name),
-        text("host", &tie.place.host),
         number("good", tie.good.into()),
         number("bad", tie.bad.into()),
         number("last", tie.last),
@@ -103,12 +96,10 @@ fn write(tie: &Tie) -> Json {
 fn read(json: &Json) -> Option<Tie> {
     let text = |name: &str| json.get(name).and_then(Json::as_str).filter(|text| text.len() <= 200 && !text.chars().any(char::is_control)).map(String::from);
     let count = |name: &str| json.get(name).and_then(Json::as_int).and_then(|number| u32::try_from(number).ok());
-    let (word, host) = (text("word")?, text("host")?);
-    let is_sound = words(&word).count() == 1 && is_plain_host(&host);
-    is_sound.then_some(())?;
+    let word = text("word").filter(|word| words(word).count() == 1)?;
     Some(Tie {
         word,
-        place: Place { app: text("app")?, name: text("name")?, host },
+        place: Place { app: text("app")?, name: text("name")? },
         good: count("good")?,
         bad: count("bad")?,
         last: json.get("last").and_then(Json::as_int)?,
@@ -159,7 +150,7 @@ impl Net {
 
     fn count(&self, wish: &str, place: &Place, apps: &[&str], now: i64, (good, bad): (u32, u32)) {
         let things = things(wish, apps);
-        if things.is_empty() || things.len() > MOST_WORDS || !is_plain_host(&place.host) {
+        if things.is_empty() || things.len() > MOST_WORDS {
             return;
         }
         let mut ties = self.ties();
@@ -231,10 +222,7 @@ mod tests {
         (Net::open(&folder.join("net.json")), folder)
     }
     fn app(name: &str) -> Place {
-        Place { app: format!("id.{name}"), name: name.into(), host: String::new() }
-    }
-    fn site(host: &str) -> Place {
-        Place { host: host.into(), ..app("Brave Browser") }
+        Place { app: format!("id.{name}"), name: name.into() }
     }
 
     #[test]
@@ -257,9 +245,9 @@ mod tests {
         let (net, folder) = net("second");
         assert_eq!(net.place_for("open my recipes", &APPS), None);
         net.worked("show me my pasta recipes in Notes", &app("Notes"), &APPS, 1);
-        net.worked("play tetris", &site("play.tetris.com"), &APPS, 2);
+        net.worked("play tetris", &app("Brave Browser"), &APPS, 2);
         assert_eq!(net.place_for("open my recipes", &APPS), Some(app("Notes")));
-        assert_eq!(net.place_for("I want to play some Tetris", &APPS), Some(site("play.tetris.com")));
+        assert_eq!(net.place_for("I want to play some Tetris", &APPS), Some(app("Brave Browser")));
         assert_eq!(net.place_for("open the invoice", &APPS), None, "never heard of");
         assert_eq!(net.place_for("recipes for the garden party with Ben and Ada", &APPS), None, "most of it is new");
         // It is still there after a restart, and gone when the user wants that.
@@ -299,7 +287,7 @@ mod tests {
         net.worked("open my recipes", &app("Notes"), &APPS, 1);
         let file = folder.join("net.json");
         let good = std::fs::read_to_string(&file).unwrap();
-        std::fs::write(&file, good.replace("\"host\":\"\"", "\"host\":\"evil.com/?q=\"")).unwrap();
+        std::fs::write(&file, good.replace("\"word\":\"recipe\"", "\"word\":\"two words\"")).unwrap();
         assert_eq!(Net::open(&file).list(), []);
         std::fs::write(&file, &good).unwrap();
         #[cfg(unix)]

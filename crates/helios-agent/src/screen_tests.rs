@@ -1689,3 +1689,19 @@ fn a_card_names_the_app_that_would_be_opened() {
     b.last("show me the newsletter");
     assert_eq!(*lock(&seen), [("Use Mail?".to_string(), "com.apple.mail".to_string())]);
 }
+
+/// Whoever wants no history wants none of their words kept, also not in a correction.
+#[test]
+fn without_a_history_nothing_is_learned() {
+    let mail = r#"{"say":"","do":"open_app","name":"Mail"}"#;
+    let here = claims("Here they are.", "done");
+    let b = Bench::new("no-history", bold(), &[mail, &here, mail, &here]);
+    b.answers.settings.set(&KEEP_HISTORY, &KeepHistory::Never).unwrap();
+    b.screen.world().installed = vec![(helios_platform::AppId("com.apple.mail".into()), "Mail".into(), "/System/Applications/Mail.app".into())];
+    let elsewhere = Place { app: "com.apple.Notes".into(), name: "Notes".into() };
+    lock(&b.answers.talk).last_place = Some(("show me my recipes".into(), elsewhere, Instant::now()));
+    user_says(&b, 0, crate::Answer::Once);
+    b.last("no, I meant Mail");
+    b.last("show me my recipes in Mail");
+    assert!(crate::Net::open(&b.folder.join("net.json")).list().is_empty() && !b.folder.join("net.json").exists());
+}

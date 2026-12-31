@@ -32,8 +32,7 @@ fn row(one: &Saved, now: i64) -> ActionRow {
 }
 
 fn tie_row(one: &Tie, now: i64) -> ActionRow {
-    let page = if one.place.host.is_empty() { String::new() } else { format!(", on {}", one.place.host) };
-    let words = format!("“{}” belongs to {}{page}", one.word, one.place.name);
+    let words = format!("“{}” belongs to {}", one.word, one.place.name);
     ActionRow { words: words.into(), detail: format!("Last {}.", when(one.last, now)).into() }
 }
 
