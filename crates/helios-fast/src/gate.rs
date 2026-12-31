@@ -157,7 +157,14 @@ impl<'a> Gate<'a> {
             place: None,
             save: None,
             clipboard: None,
-            carries_private: matches!(action, Action::Type { text, .. } if self.grant.carries_private(text)),
+            carries_private: match action {
+                Action::Type { text, .. } => self.grant.carries_private(text),
+                // A letter alone says nothing about the word it belongs to.
+                Action::Press { keys, .. } if keys.key.chars().count() == 1 && !keys.cmd && !keys.ctrl => {
+                    self.grant.private.as_ref().is_none_or(|private| !private.is_empty())
+                }
+                _ => false,
+            },
             default_button: here.default_button.as_deref(),
             default_names: &here.default_names,
             menu_is_open: false,

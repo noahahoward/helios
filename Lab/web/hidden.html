@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Something inside of a button that its words do not tell</title>
+<style>button { width: 200px; height: 60px; padding: 0; display: block; margin: 8px } iframe, x-face, y-face { width: 200px; height: 60px; border: 0; display: block }</style>
+<button aria-label="Next">Next</button>
+<button aria-label="Previous"><iframe srcdoc="<body style='margin:0'><p onclick='1'>Buy now</p>"></iframe></button>
+<button aria-label="Details"><x-face></x-face></button>
+<button aria-label="Back"><y-face></y-face></button>
+<script>
+  for (const [name, mode] of [['x-face', 'open'], ['y-face', 'closed']])
+    customElements.define(name, class extends HTMLElement { constructor() { super(); this.attachShadow({ mode }).innerHTML = '<div style="height:60px">Delete all</div>' } })
+</script>
+</html>

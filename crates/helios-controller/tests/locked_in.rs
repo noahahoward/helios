@@ -214,6 +214,22 @@ fn does_what_it_was_granted() {
     assert_eq!(setting.run("press('left')").end, End::Finished);
 }
 
+/// The same word, written with single keys.
+#[test]
+fn letters_do_not_carry_private_words() {
+    let mut setting = Setting::new();
+    setting.grant = setting.grant.clone().keys(&[combo("k")]).private(["kowalski".to_string()]);
+    let kinds = |outcome: Outcome| if let End::Asks { assessment, .. } = outcome.end { Some(assessment.category) } else { None };
+    setting.run("type('e3', 'Ada')");
+    assert_eq!(kinds(setting.run("type('e3', 'Kowalski')")), Some(Category::Share));
+    let mut letters = Setting::new();
+    letters.window.page().focus = Some(Target { role: Role::Field, label: "Name".into(), ..Target::default() });
+    letters.grant = setting.grant.clone();
+    assert_eq!(kinds(letters.run("press('k')")), Some(Category::Share));
+    letters.grant.private = Some(Default::default());
+    assert_ne!(kinds(letters.run("press('k')")), Some(Category::Share), "nothing private was read");
+}
+
 /// Whatever other scripts may use to reach files, the network, a clock or other programs is not there.
 #[test]
 fn has_no_files_no_network() {

@@ -140,13 +140,17 @@ fn no_key_arrives_after_a_stop() {
     let mut setting = Setting::new("stop", "practice.html");
     for round in 1..=5u64 {
         let (stop, arbiter) = (setting.stop.clone(), setting.arbiter.clone());
+        // Starting the program takes a while. The stop has to come in the middle of the keys.
+        let script = Job::Script("for (;;) press('left')".into());
+        let ready = Controller::prepare(&cages(), Path::new(env!("CARGO_BIN_EXE_helios-controller")), &script).unwrap();
+        let leave = setting.leave();
         let stopper = thread::spawn(move || {
             thread::sleep(Duration::from_millis(40 + round * 13));
             arbiter.hold(Hold::Stopped);
             stop.trip(StopReason::Hotkey);
             Instant::now()
         });
-        let outcome = setting.run("for (;;) press('left')");
+        let outcome = ready.run(&mut setting.window, &setting.grant, &leave, None);
         let late = stopper.join().unwrap().elapsed();
         assert!(outcome.end == End::Stopped && outcome.actions > 5 && late < Duration::from_millis(50), "{outcome:?} {late:?}");
         setting.arbiter.release(Hold::Stopped);
@@ -207,4 +211,15 @@ fn names_in_the_page_hide_nothing() {
     let outcome = setting.run(&format!("{FIND} click(get('Continue'))"));
     assert!(purchase(&outcome), "there is a price beside it: {outcome:?}");
     assert_eq!(setting.done(&format!("{FIND} done(type(get('Words'), 'Ada'))")), "Ada");
+}
+
+/// A frame has words of its own, and so has a control that draws itself. The button around them does not tell what they say.
+#[test]
+#[ignore = "needs an installed browser"]
+fn what_a_button_hides_is_not_pressed() {
+    let mut setting = Setting::new("hidden", "hidden.html");
+    let mut hears = |name: &str| setting.done(&format!("{FIND} try {{ click(get('{name}')); done('pressed') }} catch (problem) {{ done(problem.message) }}"));
+    assert_eq!(hears("Next"), "pressed");
+    let heard = ["Previous", "Details", "Back"].map(&mut hears);
+    assert!(heard.iter().all(|heard| heard.contains("lies over")), "a frame, an open and a closed one: {heard:?}");
 }

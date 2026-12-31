@@ -110,6 +110,10 @@ globalThis.helios = (doc => {
     }),
   });
 
+  // It shows something of its own that the words of the page do not tell: another document, or a control that draws itself. A
+  // closed one looks like any other from here, only its name has a hyphen.
+  const isBlind = el => ['IFRAME', 'FRAME', 'OBJECT', 'EMBED'].includes(tag(el)) || !!shadow(el) || tag(el).includes('-');
+
   // By its id, or the n-th one of this name.
   const control = ({ id, name, nth }) => {
     if (id) return ids.has(id) && isThere(ids.get(id)) ? ids.get(id) : null;
@@ -122,7 +126,7 @@ globalThis.helios = (doc => {
       if (!el || !isSeen(el)) return null;
       scroll(el, { block: 'center', inline: 'center', behavior: 'instant' });
       const at = box(el), x = at.x + at.width / 2, y = at.y + at.height / 2, hit = atPoint(document, x, y);
-      return { here: here(), target: describe(el), id: idOf(el), x, y, free: hit instanceof Element && (hit === el || closest(hit, CONTROLS) === el) };
+      return { here: here(), target: describe(el), id: idOf(el), x, y, free: hit instanceof Element && !isBlind(hit) && (hit === el || closest(hit, CONTROLS) === el) };
     },
     // The keyboard goes to this field, and all that stands in it is selected.
     take: id => {
