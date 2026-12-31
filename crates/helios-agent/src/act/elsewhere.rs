@@ -146,12 +146,19 @@ impl Hand {
         if assessment.level == Level::Never {
             return Ok(Some(refused(nothing, never(assessment.category))));
         }
+        let no = (scene.tree.app.id.clone(), assessment.category, work.by_user.len());
+        if work.refused.contains(&no) {
+            return Ok(Some(declined(nothing, "the user has said no to this already. Do not try it again, and answer")));
+        }
         let outcome = match self.approvals.ask(self.request(work, scene, action, assessment), stop) {
             Answer::Once | Answer::ForTask => {
                 self.signal.check(stop)?;
                 return Ok(None);
             }
-            Answer::No => declined(nothing, "the user said no to this"),
+            Answer::No => {
+                work.refused.push(no);
+                declined(nothing, "the user said no to this")
+            }
             Answer::Instead(words) => {
                 work.by_user += &format!("\n{words}");
                 declined(nothing, format!("the user said instead: \"{words}\""))

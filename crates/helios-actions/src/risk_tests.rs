@@ -1,4 +1,5 @@
 use super::{Action, Category, Combo, Facts, File, Level, Role, Save, Target, assess};
+use crate::Assessment;
 
 const MAIL: &str = "com.apple.mail";
 const SLACK: &str = "com.tinyspeck.slackmacgap";
@@ -52,6 +53,10 @@ fn menu(path: &[&str]) -> Action {
 
 /// An app that is expected, in English, with nothing special. Each case changes what it is about.
 fn check(app: &str, action: Action, target: Option<Target>, change: impl Fn(&mut Facts)) -> (Level, Category) {
+    let assessment = assessed(app, action, target, change);
+    (assessment.level, assessment.category)
+}
+fn assessed(app: &str, action: Action, target: Option<Target>, change: impl Fn(&mut Facts)) -> Assessment {
     let mut facts = Facts {
         action: &action,
         app,
@@ -81,8 +86,7 @@ fn check(app: &str, action: Action, target: Option<Target>, change: impl Fn(&mut
         is_english: true,
     };
     change(&mut facts);
-    let assessment = assess(&facts);
-    (assessment.level, assessment.category)
+    assess(&facts)
 }
 const LOW: (Level, Category) = (Level::Low, Category::Nothing);
 fn ask(category: Category) -> (Level, Category) {
@@ -760,5 +764,47 @@ fn password_managers_and_their_helpers() {
         "io.ente.auth.mac",
     ] {
         assert_eq!(crate::Group::of(app), Some(crate::Group::Passwords), "{app}");
+    }
+}
+
+/// With full autonomy only this still asks, so it has to be seen whichever rule has decided.
+#[test]
+fn money_is_seen_behind_every_other_reason() {
+    let two = |label: &str, other: &str| button(label).map(|target| Target { names: vec![other.into()], ..target });
+    let unsure = |facts: &mut Facts| (facts.is_unsure, facts.in_web_page) = (true, true);
+    let default = |facts: &mut Facts| (facts.default_button, facts.in_dialog) = (Some("Buy"), true);
+    let price: &'static [String] = Box::leak(Box::new(["Total: 30.00 €".to_string(), "$12".to_string()]));
+    for (what, assessment) in [
+        ("two names", assessed(SAFARI, click(), two("Send", "Buy now"), page)),
+        ("the other way round", assessed(SAFARI, click(), two("Buy now", "Send"), page)),
+        ("unsure", assessed(SAFARI, click(), button("Buy"), unsure)),
+        ("the key for the default button", assessed(TEXTEDIT, press("return"), None, default)),
+        ("a price beside a button nobody knows", assessed(SAFARI, click(), button(""), |facts| (facts.nearby, facts.in_web_page) = (price, true))),
+        ("a card number", assessed(SAFARI, Action::Type { on: "e1".into(), text: "4111 1111 1111 1111".into(), replace: true }, field("Notes"), page)),
+    ] {
+        assert!(assessment.level != Level::Low && assessment.may_cost, "{what}: {assessment:?}");
+    }
+    for (what, assessment) in [("send", assessed(MAIL, click(), button("Send"), same)), ("delete", assessed(FINDER, click(), button("Delete"), same))] {
+        assert!(assessment.level == Level::Ask && !assessment.may_cost, "{what}: {assessment:?}");
+    }
+}
+
+/// "Pause my video" asked for a yes, because k is an unknown letter on a page.
+#[test]
+fn the_keys_of_a_video_page_need_no_yes() {
+    let on = |address: &'static str| move |facts: &mut Facts| (facts.in_web_page, facts.page_address) = (true, Some(address));
+    let video = on("https://www.youtube.com/watch?v=abc");
+    for key in ["k", "m", "f", "j", "l"] {
+        assert_eq!(check(SAFARI, press(key), None, video), LOW, "{key}");
+    }
+    for (key, page) in [
+        ("k", on("https://mail.example.com/")),
+        ("k", on("https://www.youtube.com.evil.example/")),
+        ("k", on("https://evil.example/www.youtube.com/")),
+        ("k", on("http://www.youtube.com/")),
+        ("n", video),
+        ("shift+k", video),
+    ] {
+        assert_ne!(check(SAFARI, press(key), None, page), LOW, "{key}");
     }
 }

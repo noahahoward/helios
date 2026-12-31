@@ -258,3 +258,14 @@ fn what_the_user_says_instead_of_a_yes_is_kept() {
     s.look_and(at(&wifi), |_| ());
     assert!(s.b.work.by_user.contains("leave it on"));
 }
+
+#[test]
+fn a_no_in_the_dock_or_control_center_is_enough() {
+    let wifi = item(Role::Checkbox, "Wi-Fi", 120.0, 60.0);
+    let mut s = sees(vec![panel(vec![wifi.clone()])]);
+    let asked = s.asked(Answer::No);
+    for _ in 0..2 {
+        assert_eq!(s.look_and(at(&wifi), |_| ()).verdict, Verdict::Declined);
+    }
+    assert_eq!(asked.lock().unwrap().len(), 1);
+}

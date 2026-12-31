@@ -12,6 +12,8 @@ mod deeds;
 pub mod eyes;
 #[cfg(unix)]
 pub mod journal;
+#[cfg(unix)]
+mod looks;
 pub mod scene;
 #[cfg(unix)]
 pub mod screen;

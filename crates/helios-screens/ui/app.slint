@@ -245,6 +245,8 @@ export component SettingsWindow inherits Framed {
     callback set-cursor <=> view.set-cursor;
     in property <bool> goes-along <=> view.goes-along;
     callback set-goes-along <=> view.set-goes-along;
+    in property <bool> is-free <=> view.is-free;
+    callback set-is-free <=> view.set-is-free;
     in property <bool> can-update <=> view.can-update;
     in property <string> version <=> view.version;
     in property <string> update-detail <=> view.update-detail;

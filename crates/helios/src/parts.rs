@@ -128,6 +128,8 @@ pub fn screen(
     let takeover = Takeover::new(input, fingers.clone(), arbiter.clone(), watches(approvals.clone()));
     // Runs only while a model that sees works in an app, and asks for its permission only then.
     let eyes = Eyes::new(Arc::new(MacFeed::default()), Arc::new(MacPermissions), &arbiter, signal);
+    let kept = settings.clone();
+    approvals.free_if(move || kept.get(&helios_core::settings::FULL_AUTONOMY));
     let settings = settings.clone();
     let hand = Hand {
         cursor,

@@ -6,11 +6,12 @@ use crate::{
     approval,
     deeds::{self, Deeds},
     journal::Journal,
+    looks,
     screen::{self, Screen, Seat},
     sums,
     tools::{self, Call, Claim, Loud, Private, Reply, Tool},
 };
-use helios_actions::text::words;
+use helios_actions::{Group, text::words};
 use helios_core::{
     ErrorCode, Problem, Settings, StopSignal, StopToken,
     settings::{AnswerLength, USER_ANSWERS, USER_INSTRUCTIONS, USER_NAME, USER_NOTES},
@@ -19,6 +20,7 @@ use helios_engine::{
     Engines,
     chat::{Form, Message, Part, Speaker},
 };
+use helios_platform::App;
 use std::{
     collections::VecDeque,
     fs,
@@ -279,6 +281,7 @@ impl Answers {
         // Whether it sees stays the same for the whole talk, so the engine has to read these rules only once.
         let sees = engine.sees() && apps.is_some_and(|screen| screen.eyes.is_some());
         let mut messages = vec![Message::new(Speaker::System, rules(&self.settings, &tools, sees))];
+        let was_in_app;
         let (mut by_user, mut outside, before) = {
             let mut talk = lock(&self.talk);
             for turn in &talk.turns {
@@ -303,6 +306,7 @@ impl Answers {
             {
                 *text += CANNOT_NO_MORE;
             }
+            was_in_app = talk.turns.iter().rev().take(3).any(|turn| turn.deeds.was_in_app());
             (talk.by_user.clone(), is_outside, Deeds::of_all(talk.turns.iter().map(|turn| &turn.deeds)))
         };
         messages.push(question.clone());
@@ -319,16 +323,35 @@ impl Answers {
         let mut seat: Option<Seat> = None;
         // Who is told to press something looks first. A small model would rather say that it is done already.
         let order = wish(&by_user, said_before);
-        if let (Some(screen), Some(app)) = (apps, &task.starting_app)
-            && deeds::needs_hands(&order)
-            && !deeds::needs_no_window(&order)
+        let find = |name: &str| self.hands.find_app(name);
+        let plays = |app: &App| Group::of(&app.id.0) == Some(Group::Browser) || matches!(app.name.as_str(), "QuickTime Player" | "TV" | "VLC" | "IINA");
+        // Whoever asks from an app that plays nothing means the browser that runs.
+        let is_elsewhere = looks::is_about_a_video(&order) && !task.starting_app.as_ref().is_some_and(plays);
+        let plays_there = || apps.filter(|_| is_elsewhere).and_then(|screen| screen.hand.apps.running().into_iter().find(plays)).map(|app| app.name);
+        let is_for = || {
+            let named = looks::named_for_it(&order, &find).or_else(plays_there);
+            named.or_else(|| looks::apps_for(&order).iter().find_map(|name| find(name)))
+        };
+        if let (Some(screen), Some(app)) = (apps, is_for())
+            && task.starting_app.as_ref().is_none_or(|here| here.name != app)
+            && (looks::needs_look(&order, false) || !looks::apps_for(&order).is_empty())
         {
-            let find = |name: &str| self.hands.find_app(name);
-            seat = screen.sit(&app.name, &find, task, &by_user, sees, stop)?.0;
-            seat.iter_mut().for_each(|seat| seat.sat_by_itself = true);
-            self.journal.note("helios", || format!("looks at {} before the model says anything", app.name));
-            let here = format!("You work in {} now and see its window. Act there, or use another tool if the user means something else.", app.name);
-            say_more(&mut messages, &here);
+            let (sits, line, verdict) = screen.sit(&app, &find, task, &by_user, sees, stop)?;
+            self.journal.note("helios", || format!("goes to {app}, because it is for that: {line}"));
+            if verdict == Some(Verdict::Declined) {
+                record.deeds.is_declined = true;
+                declined.push((app.clone(), by_user.len()));
+            }
+            if let Some(sits) = &sits {
+                let line = format!("{app} is the app for that. {}", here(&sits.work.app));
+                say_more(&mut messages, &line);
+            }
+            seat = sits;
+        } else if let (Some(screen), Some(app)) = (apps, &task.starting_app)
+            && (looks::needs_look(&order, was_in_app) || !looks::apps_for(&order).is_empty())
+        {
+            seat = self.sit_here(screen, app, task, &by_user, sees, stop)?;
+            say_more(&mut messages, &here(app));
         }
         let mut seen = None;
         // A window that is gone cannot show any more whether the last step worked.
@@ -478,8 +501,20 @@ impl Answers {
                     && record.deeds.nothing_was_tried()
                     && !record.deeds.has_gaps()
                     && did.iter().all(|(call, _)| matches!(call, Call::UseApp(_)))
-                    && deeds::needs_hands(&order)
+                    && looks::needs_hands(&order)
                     && !(seat.is_some() && order.to_lowercase().contains("look"));
+                // It tells something about the screen and has not looked. It does so now, and the model answers anew.
+                if let (Some(screen), Some(app), None) = (apps, &task.starting_app, &seat)
+                    && !did.iter().any(|(call, _)| matches!(call, Call::UseApp(_)))
+                    && looks::speaks_of_the_screen(&text, app)
+                {
+                    seat = self.sit_here(screen, app, task, &by_user, sees, stop)?;
+                    if seat.is_some() {
+                        say_more(&mut messages, &here(app));
+                        report(Phase::Thinking);
+                        continue;
+                    }
+                }
                 let is_wrong = is_promise || is_idle || !record.deeds.bear_out(claims) && !was_looked_at;
                 if is_wrong && returns < MOST_RETURNS && may != May::Answer {
                     returns += 1;
@@ -633,6 +668,15 @@ impl Answers {
     }
 
     /// The marks are made once and stay, so that the engine need not read the whole talk again with every question.
+    /// In the app in front, because the wish or the answer is about it.
+    fn sit_here<'a>(&self, screen: &'a Screen, app: &App, task: &NewTask, by_user: &str, sees: bool, stop: StopToken) -> Result<Option<Seat<'a>>, Problem> {
+        let find = |name: &str| self.hands.find_app(name);
+        let mut seat = screen.sit(&app.name, &find, task, by_user, sees, stop)?.0;
+        seat.iter_mut().for_each(|seat| seat.sat_by_itself = true);
+        self.journal.note("helios", || format!("looks at {} by itself", app.name));
+        Ok(seat)
+    }
+
     fn keep(&self, mut question: Message, record: &Record, (answer, claims): (String, Claim), seen: Option<(String, String)>) {
         let happened = &record.happened;
         if !happened.is_empty() {
@@ -705,7 +749,10 @@ impl Answers {
     /// The answer promised something, and now the model wants to do it. The user decides whether that is what they want.
     fn ask_to_go_on(&self, what: &str, messages: &mut [Message], stop: StopToken) -> May {
         let question = Question { text: format!("{NOT_DONE_YET} {what}. Should Helios do it now?"), options: vec!["Do it".into(), "Leave it".into()] };
-        let agrees = self.screen.as_ref().is_some_and(|screen| screen.hand.approvals.question(question, stop) == approval::Reply::Option(0));
+        let agrees = self.screen.as_ref().is_some_and(|screen| {
+            let approvals = &screen.hand.approvals;
+            approvals.is_free() || approvals.question(question, stop) == approval::Reply::Option(0)
+        });
         say_more(messages, if agrees { "The user agrees: do it now." } else { "The user does not want that now. Answer." });
         if agrees { May::Act } else { May::Answer }
     }
@@ -784,6 +831,10 @@ fn is_only_about(app: &str, wish: &str) -> bool {
         () => 2,
     };
     tools::is_named(app, wish) && said.len() <= words(app).count() + most
+}
+
+fn here(app: &App) -> String {
+    format!("You work in {} now and see its window. Act there, answer from what you see, or use another tool if the user means something else.", app.name)
 }
 
 fn page_address(name: &str) -> String {

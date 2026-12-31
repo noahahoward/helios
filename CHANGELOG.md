@@ -4,6 +4,34 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.13.1 — 2026-12-31
+Still in progress, and still no app to download.
+- Pausing a YouTube video needs no yes, whether Helios clicks the button or presses the key for it.
+- A yes for the whole task holds, also if something on the page moves meanwhile.
+- "Pause my video", asked from another app, goes straight to the browser.
+
+## 0.13.0 — 2026-12-31
+Still in progress, and still no app to download.
+- You can talk to Helios while it works. It answers questions at once and goes on, takes new directions, or drops the task for another.
+- With Bluetooth headphones on, Helios listens through the microphone of the Mac, so that music and films keep their good sound.
+- Full autonomy: a button that sends and pays at once still asks, and so does one nobody knows beside a price. The question before you
+  switch it on names everything it allows.
+
+## 0.12.0 — 2026-12-31
+Still in progress, and still no app to download.
+- Helios knows which app is for what: "send a text to Ada that dinner is ready" goes to Messages, writes it and asks before it sends.
+- Full autonomy, a switch in the settings that is off until you turn it on: Helios then sends, deletes and installs without asking. It
+  still asks before it spends money and never types passwords.
+- A no is enough: it does not ask for the same thing again in another way.
+- What is written into a message is no longer taken for sent.
+
+## 0.11.1 — 2026-12-31
+Still in progress, and still no app to download.
+- "You are in control" no longer comes up right after Return or a click on Continue, although nobody has touched anything.
+- Everything that is to be done in an app begins with a look at its window, and Helios says nothing about your screen that it has not
+  just seen.
+- Talk that was not meant for Helios is not kept, not even if you save your conversations.
+
 ## 0.11.0 — 2026-12-31
 Still in progress, and still no app to download.
 - Told to press, play or look at something, Helios looks at the window before it says a word. It no longer answers "it is already

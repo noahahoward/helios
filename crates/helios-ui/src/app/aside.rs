@@ -1,33 +1,52 @@
-//! Whether what was said is finished and meant for Helios. The model here is asked beside whatever else it does, on a thread of
-//! its own; `voice.rs` hands over the words and takes what came back.
+//! What is said while Helios listens: whether it is finished and meant for it, and while a task runs the answer beside it. The
+//! model here is asked on a thread of its own; `voice.rs` hands over the words and takes what came back.
 use super::*;
 use helios_agent::aside::{Aside, Heard};
 use helios_core::StopSignal;
 use helios_voice::Judged;
 use std::{sync::mpsc, thread};
 
-/// The number of a judgement and what came of it.
-type Verdict = (u32, Option<Heard>);
+/// What the model is asked to answer, and the number it got.
+pub(super) struct Said {
+    pub(super) number: u32,
+    pub(super) words: String,
+}
+
+pub(super) enum Back {
+    Judged(u32, Judged),
+    /// None: there is no answer that may be said.
+    Answered(Said, Option<String>),
+}
 
 pub(super) struct Beside {
     aside: Arc<Aside>,
     /// The judgement that runs, and how to break it off.
     asked: RefCell<Option<(u32, StopSignal)>>,
-    send: mpsc::Sender<Verdict>,
-    verdicts: mpsc::Receiver<Verdict>,
+    /// The answer that is still wanted, and since when.
+    answering: RefCell<Option<(u32, StopSignal, Instant)>>,
+    answers: Cell<u32>,
+    send: mpsc::Sender<Back>,
+    back: mpsc::Receiver<Back>,
+}
+
+fn tell(send: &mpsc::Sender<Back>, back: Back) {
+    if send.send(back).is_ok() {
+        later(|app| app.hear_news(Instant::now()));
+    }
 }
 
 impl Beside {
     fn new(aside: Aside) -> Self {
-        let (send, verdicts) = mpsc::channel();
-        Self { aside: Arc::new(aside), asked: RefCell::default(), send, verdicts }
+        let (send, back) = mpsc::channel();
+        Self { aside: Arc::new(aside), asked: RefCell::default(), answering: RefCell::default(), answers: Cell::new(0), send, back }
     }
 
     pub(super) fn is_ready(&self) -> bool {
         self.aside.is_ready()
     }
 
-    pub(super) fn judge(&self, number: u32, words: String) {
+    /// `task` is what the user wants from the task that runs, if one does.
+    pub(super) fn judge(&self, number: u32, words: String, task: Option<String>) {
         let signal = StopSignal::default();
         let token = signal.token();
         if let Some((_, before)) = self.asked.replace(Some((number, signal.clone()))) {
@@ -35,22 +54,56 @@ impl Beside {
         }
         let (aside, send) = (self.aside.clone(), self.send.clone());
         thread::spawn(move || {
-            let heard = aside.judge(&words, (&signal, token));
-            if send.send((number, heard)).is_ok() {
-                later(|app| app.hear_news(Instant::now()));
-            }
+            // Without a verdict the words count.
+            let judged = match aside.judge(&words, task.as_deref(), (&signal, token)) {
+                None | Some(Heard::Go) => Judged::Go,
+                Some(Heard::Wait) => Judged::Wait,
+                Some(Heard::Ignore) => Judged::Ignore,
+                Some(Heard::Talk) => Judged::Talk,
+                Some(Heard::Instead) => Judged::Instead,
+            };
+            tell(&send, Back::Judged(number, judged));
         });
     }
 
-    /// Without a verdict the words count.
-    pub(super) fn take(&self) -> Option<(u32, Judged)> {
-        let (number, heard) = self.verdicts.try_recv().ok()?;
-        let judged = match heard {
-            None | Some(Heard::Go) => Judged::Go,
-            Some(Heard::Wait) => Judged::Wait,
-            Some(Heard::Ignore) => Judged::Ignore,
-        };
-        Some((number, judged))
+    /// One answer at a time: a newer question takes the place of the one before.
+    pub(super) fn answer(&self, words: String, task: String, happened: Vec<String>) {
+        self.drop_answer();
+        let number = self.answers.get() + 1;
+        self.answers.set(number);
+        let signal = StopSignal::default();
+        let token = signal.token();
+        *self.answering.borrow_mut() = Some((number, signal.clone(), Instant::now()));
+        let (aside, send) = (self.aside.clone(), self.send.clone());
+        thread::spawn(move || {
+            let answer = aside.answer(&words, &task, &happened, (&signal, token));
+            tell(&send, Back::Answered(Said { number, words }, answer));
+        });
+    }
+
+    /// Once: whether this answer is still wanted.
+    pub(super) fn is_wanted(&self, number: u32) -> bool {
+        self.answering.borrow_mut().take_if(|(wanted, ..)| *wanted == number).is_some()
+    }
+
+    /// After a stop nothing more is said about the task that was.
+    pub(super) fn drop_answer(&self) {
+        if let Some((_, signal, _)) = self.answering.borrow_mut().take() {
+            signal.trip(StopReason::Voice);
+        }
+    }
+
+    /// It comes back without an answer then.
+    pub(super) fn break_off_late(&self, now: Instant) {
+        if let Some((_, signal, since)) = &*self.answering.borrow()
+            && now.saturating_duration_since(*since) >= tunables::ASIDE_ANSWER
+        {
+            signal.trip(StopReason::Voice);
+        }
+    }
+
+    pub(super) fn take(&self) -> Option<Back> {
+        self.back.try_recv().ok()
     }
 
     /// Frees the model of a judgement that voice does not wait for any more.

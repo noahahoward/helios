@@ -13,8 +13,8 @@ use helios_core::{
     log,
     session::Session,
     settings::{
-        AnswerLength, CURSOR_MOVEMENT, CursorMovement, FULL_ACCESS, HOT_CORNERS, KEEP_IN_MENU_BAR, KEEP_TALKS, KNOWS_HELIOS, OPEN_AT_LOGIN, Opens,
-        POINTER_GOES_ALONG, SHORTCUT_OPENS, USER_ANSWERS, USER_INSTRUCTIONS, USER_NAME, USER_NOTES,
+        AnswerLength, CURSOR_MOVEMENT, CursorMovement, FULL_ACCESS, FULL_AUTONOMY, HOT_CORNERS, KEEP_IN_MENU_BAR, KEEP_TALKS, KNOWS_HELIOS, OPEN_AT_LOGIN,
+        Opens, POINTER_GOES_ALONG, SHORTCUT_OPENS, USER_ANSWERS, USER_INSTRUCTIONS, USER_NAME, USER_NOTES,
     },
     tunables,
     watchdog::Watchdog,
@@ -1144,6 +1144,7 @@ impl App {
                 on_set_opens => |app, index| app.keep(&SHORTCUT_OPENS, if index == 1 { Opens::Voice } else { Opens::Typing });
                 on_set_cursor => |app, index| app.set_cursor(index);
                 on_set_goes_along => |app, on| app.keep(&POINTER_GOES_ALONG, on);
+                on_set_is_free => |app, on| app.set_is_free(on);
                 on_press_update => |app| app.press_update();
                 on_set_auto_update => |app, on| app.set_auto_update(on);
                 on_record => |app, row| app.start_recording(row);
@@ -1315,6 +1316,7 @@ impl App {
         window.set_corner(self.settings.get(&HOT_CORNERS));
         window.set_opens(i32::from(self.settings.get(&SHORTCUT_OPENS) == Opens::Voice));
         window.set_goes_along(self.settings.get(&POINTER_GOES_ALONG));
+        window.set_is_free(self.settings.get(&FULL_AUTONOMY));
         window.set_cursor(match self.settings.get(&CURSOR_MOVEMENT) {
             CursorMovement::Natural => 0,
             CursorMovement::Fast => 1,
@@ -1377,6 +1379,17 @@ impl App {
             welcome.set_answers(index);
         }
         self.refresh_account();
+    }
+
+    /// Off at once, on only after the user has read what that means.
+    fn set_is_free(&self, on: bool) {
+        let question = "Let Helios do everything by itself?";
+        let detail = "It will send messages, delete files, install things, change settings and run commands without asking you first. A web page or a mail can contain text that tries to \
+                      trick a model, and then nobody would stop it. It still asks before it spends money or gives away something like a card number, never types passwords, and Escape stops it.";
+        if !on || self.ask(|desk| desk.confirm(question, detail, "Turn on")) {
+            self.keep(&FULL_AUTONOMY, on);
+        }
+        self.refresh_settings();
     }
 
     /// Where conversations are saved if the user wants that.
@@ -1904,6 +1917,22 @@ mod tests {
         let again = Settings::open(&b.folder.join("settings.json"));
         assert_eq!((again.get(&USER_INSTRUCTIONS).as_str(), again.get(&USER_ANSWERS)), ("Use metric units.", AnswerLength::Detailed));
         assert_eq!(main.get_initial(), "Y", "without a name it says You");
+    }
+
+    #[test]
+    fn full_autonomy_needs_a_yes_and_can_be_ended_at_once() {
+        let b = Bench::known("free");
+        b.app.show_settings();
+        let settings = b.app.windows.borrow().settings.as_ref().unwrap().clone_strong();
+        assert!(!settings.get_is_free());
+        b.desk.answers.borrow_mut().push(false);
+        settings.invoke_set_is_free(true);
+        assert!(!b.app.settings.get(&FULL_AUTONOMY) && !settings.get_is_free());
+        b.desk.answers.borrow_mut().push(true);
+        settings.invoke_set_is_free(true);
+        assert!(b.app.settings.get(&FULL_AUTONOMY) && settings.get_is_free());
+        settings.invoke_set_is_free(false);
+        assert!(!b.app.settings.get(&FULL_AUTONOMY), "nobody is asked for that");
     }
 
     #[test]

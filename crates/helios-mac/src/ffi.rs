@@ -93,6 +93,8 @@ unsafe extern "C" {
     pub fn CGRequestScreenCaptureAccess() -> bool;
     pub fn CGDisplayBounds(display: u32) -> CGRect;
     pub fn CGMainDisplayID() -> u32;
+    pub fn CGGetActiveDisplayList(most: u32, displays: *mut u32, count: *mut u32) -> i32;
+    pub fn CGDisplayIsBuiltin(display: u32) -> u32;
     pub fn CGGetDisplaysWithPoint(point: CGPoint, most: u32, displays: *mut u32, count: *mut u32) -> i32;
     pub fn CGSessionCopyCurrentDictionary() -> Ref;
 }

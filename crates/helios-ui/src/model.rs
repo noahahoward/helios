@@ -159,6 +159,8 @@ pub struct Model {
     stop_limit: Duration,
     /// What the task last said about itself.
     reported: Phase,
+    /// What the user has said about the task that runs.
+    wish: String,
     /// Set while the bar or a question holds the task: what held it before.
     talk: Option<Option<Hold>>,
     ignores_input: bool,
@@ -221,6 +223,7 @@ impl Model {
             seen_stops: 0,
             stop_limit,
             reported: Phase::Idle,
+            wish: String::new(),
             talk: None,
             ignores_input: false,
             voice_is_on: false,
@@ -279,6 +282,11 @@ impl Model {
     /// Whether there is a task that can still take something in.
     pub fn takes_additions(&self) -> bool {
         self.is_running() && self.activity.phase.is_running() && self.stopping.is_none() && !self.was_stopped()
+    }
+
+    /// What the user wants from the running task, in their own words.
+    pub fn wish(&self) -> Option<&str> {
+        self.takes_additions().then_some(&self.wish)
     }
 
     /// Works through the news of the other threads. True if there were any, so the windows have to look again.
@@ -356,8 +364,12 @@ impl Model {
         match &self.runner {
             Some(runner) if self.takes_additions() => {
                 let is_spoken = addition.origin == TaskOrigin::Spoken;
+                let words = addition.request.clone();
                 match runner.add(addition) {
-                    None => self.was_spoken |= is_spoken,
+                    None => {
+                        self.was_spoken |= is_spoken;
+                        self.wish = format!("{}\n{words}", self.wish);
+                    }
                     Some(too_late) => self.send(too_late),
                 }
             }
@@ -376,6 +388,7 @@ impl Model {
         let aside = self.activity.aside.take().filter(|_| earlier.is_some());
         self.activity = Activity { earlier, aside, ..Activity::default() };
         self.was_spoken = request.origin == TaskOrigin::Spoken;
+        self.wish.clone_from(&request.request);
         self.reported = Phase::Thinking;
         self.show(if self.is_held() { Phase::Paused } else { Phase::Thinking });
         if !self.activity.phase.is_running() {
@@ -1366,7 +1379,7 @@ mod tests {
         fn ask(&mut self) -> thread::JoinHandle<bool> {
             let request = Request {
                 task: TaskId::new(),
-                assessment: Assessment { level: Level::Ask, category: Category::Submit, rule: "R16" },
+                assessment: Assessment { level: Level::Ask, category: Category::Submit, rule: "R16", may_cost: false },
                 app: AppId("safari".into()),
                 app_name: "Safari".into(),
                 in_web_page: false,

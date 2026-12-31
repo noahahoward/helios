@@ -23,3 +23,12 @@ pub fn displays(main: MainThreadMarker) -> Displays {
     };
     Displays(screens.iter().filter_map(|screen| one(&screen)).collect())
 }
+
+/// With a closed lid the microphone of a MacBook hears nothing. From any thread.
+pub(crate) fn is_lid_open() -> bool {
+    let (mut all, mut count) = ([0u32; 16], 0);
+    // SAFETY: there is room for 16 displays, and the other call only reads.
+    unsafe {
+        CGGetActiveDisplayList(16, all.as_mut_ptr(), &raw mut count) == 0 && all.iter().take(count as usize).any(|display| CGDisplayIsBuiltin(*display) != 0)
+    }
+}
