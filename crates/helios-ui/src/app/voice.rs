@@ -10,11 +10,17 @@ use helios_screens::{OrbWindow, VoiceSign};
 use helios_voice::{Command as Said, News, Order, SPOKEN_REPLIES, Scene, SpokenReplies, State, VoiceControl, speaks};
 use std::sync::mpsc;
 
-/// The window of the orb in points. Before it was shown once, nobody can ask it.
-const ORB: (f64, f64) = (420.0, 116.0);
+/// The window of the orb in points: the orb below, and above it room for words. Before it was shown once, nobody can ask it.
+const ORB: (f64, f64) = (420.0, 176.0);
+/// What the orb takes without words, and how far its middle is from the bottom.
+const ORB_ALONE: f64 = 104.0;
+const ORB_MIDDLE: f64 = 58.0;
+/// So near to its middle a click is meant for the orb.
+const ORB_REACH: f64 = 36.0;
 
-fn orb_place(area: Rect) -> Rect {
-    Rect::new(area.x + area.width - ORB.0, area.y + area.height - ORB.1, ORB.0, ORB.1)
+/// `floor` is the lowest place that is free.
+fn orb_place(area: Rect, floor: f64) -> Rect {
+    Rect::new(area.x + (area.width - ORB.0) / 2.0, floor - ORB.1, ORB.0, ORB.1)
 }
 
 pub struct VoiceParts {
@@ -37,6 +43,10 @@ pub(super) struct Voice {
     keeps_model: Cell<bool>,
     /// Why it did not work the last time. The settings say what to do.
     problem: RefCell<Option<Problem>>,
+    /// The part of the display where the orb stands, and whether a click reaches it.
+    area: Cell<Option<Rect>>,
+    pub(super) is_touchable: Cell<bool>,
+    has_words: Cell<bool>,
 }
 
 impl Voice {
@@ -64,11 +74,24 @@ impl Voice {
             began: Cell::new(Instant::now()),
             keeps_model: Cell::new(false),
             problem: RefCell::default(),
+            area: Cell::default(),
+            is_touchable: Cell::default(),
+            has_words: Cell::default(),
         })
     }
 
     fn state(&self) -> State {
         self.control.borrow().state()
+    }
+    /// How much of the bottom of this part of a display it takes.
+    pub(super) fn takes(&self, area: Rect) -> f64 {
+        if !self.orb.window().is_visible() || self.area.get() != Some(area) {
+            0.0
+        } else if self.has_words.get() {
+            ORB.1
+        } else {
+            ORB_ALONE
+        }
     }
     fn is_open(&self) -> bool {
         self.control.borrow().is_open()
@@ -149,6 +172,7 @@ impl App {
         let order = voice.control.borrow_mut().tick(now);
         self.carry_out(voice, order);
         self.refresh_voice();
+        self.feel_for_the_pointer(voice);
     }
 
     /// Tells voice what Helios is busy with, and ends it behind a locked screen, where nobody sees the orb. A stop
@@ -260,6 +284,9 @@ impl App {
         if voice.orb.window().is_visible() {
             return true;
         }
+        voice.area.set(self.area_with_mouse());
+        voice.is_touchable.set(false);
+        self.follow_dock();
         self.draw_orb(voice);
         self.place_orb(voice);
         voice.orb.global::<Theme>().set_still(self.desk.reduces_motion());
@@ -291,8 +318,8 @@ impl App {
     }
 
     pub(super) fn place_orb(&self, voice: &Voice) {
-        let Some(area) = self.area_with_mouse() else { return };
-        let place = orb_place(area);
+        let Some(area) = voice.area.get() else { return };
+        let place = orb_place(area, self.floor(area));
         voice.orb.window().set_position(LogicalPosition::new(place.x as f32, place.y as f32));
     }
 
@@ -307,9 +334,41 @@ impl App {
         let (face, words) = words::orb(&state, asks, is_paused, note, is_new);
         voice.orb.set_face(face);
         voice.orb.set_words(words.as_str().into());
+        let has_new_height = voice.has_words.replace(!words.is_empty()) == words.is_empty();
         voice.orb.set_loudness(control.loudness());
         let has_key = words == words::LISTENING && model.keys.as_ref().is_some_and(ShortcutKeys::holds_stop);
         voice.orb.set_ends_with(if has_key { model.keys.as_ref().map(|keys| keys.label(Shortcut::Stop)).unwrap_or_default() } else { String::new() }.into());
+        if has_new_height && self.status.window().is_visible() {
+            drop(model);
+            self.place_status();
+        }
+    }
+
+    /// Clicks go through the orb to what lies behind it, unless the pointer of the user is on it. While Helios works, it could be
+    /// its own click on something behind the orb, so then nothing is held back.
+    fn feel_for_the_pointer(&self, voice: &Voice) {
+        let Some(area) = voice.area.get() else { return };
+        let (at, place) = (self.desk.mouse(), orb_place(area, self.floor(area)));
+        let is_near = (at.x - place.x - ORB.0 / 2.0).hypot(at.y - place.y - ORB.1 + ORB_MIDDLE) <= ORB_REACH;
+        let works = {
+            let model = self.model.borrow();
+            model.is_running() && model.arbiter.current().is_none_or(|hold| hold == Hold::Voice)
+        };
+        let on = is_near && !works;
+        if voice.is_touchable.replace(on) != on {
+            self.desk.touchable(&voice.orb.window().window_handle(), on);
+        }
+    }
+
+    /// From talking to typing. What was half said stands in the bar, and the talk stays the same.
+    fn type_instead(&self) {
+        let Some(voice) = &self.voice else { return };
+        let heard = if let State::Hearing(words) = voice.state() { words } else { String::new() };
+        self.open_bar();
+        if self.bar_is_open.get() && !heard.trim().is_empty() {
+            self.bar_window.set_words(format!("{} ", heard.trim()).as_str().into());
+            self.bar.borrow_mut().text = self.bar_window.get_words().into();
+        }
     }
 
     /// Brings the orb, the menu bar and the stop key in line with what voice really does.
@@ -327,7 +386,10 @@ impl App {
         } else {
             voice.ticking.stop();
             voice.orb.set_awake(false);
-            let _ = voice.orb.hide();
+            if voice.orb.window().is_visible() {
+                let _ = voice.orb.hide();
+                self.orb_has_gone();
+            }
         }
         if !voice.is_open()
             && voice.keeps_model.take()
@@ -341,6 +403,19 @@ impl App {
     }
 
     // Settings
+
+    pub(super) fn connect_orb(&self) {
+        if let Some(voice) = &self.voice {
+            connect!(self, voice.orb, on_pressed => |app| app.type_instead(););
+        }
+    }
+
+    /// The orb is gone, so there is room again.
+    fn orb_has_gone(&self) {
+        if self.status.window().is_visible() {
+            self.place_status();
+        }
+    }
 
     pub(super) fn watch_corners(&self) {
         self.desk.watch_mouse(self.settings.get(&HOT_CORNERS) || self.settings.get(&VOICE_CORNER));
@@ -391,9 +466,10 @@ mod tests {
     #[test]
     fn all_of_the_orb_is_on_the_display() {
         for area in [Rect::new(0.0, 25.0, 1000.0, 700.0), Rect::new(-1440.0, 100.0, 1440.0, 800.0)] {
-            let place = orb_place(area);
-            assert!(place.x >= area.x && place.y >= area.y);
-            assert_eq!((place.x + place.width, place.y + place.height), (area.x + area.width, area.y + area.height));
+            let floor = area.y + area.height - 90.0; // the Dock is there
+            let place = orb_place(area, floor);
+            assert!(place.x >= area.x && place.y >= area.y && place.x + place.width <= area.x + area.width);
+            assert_eq!((place.center().x, place.y + place.height), (area.center().x, floor), "in the middle, above the Dock");
         }
     }
 }

@@ -132,6 +132,27 @@ fn bar_steps(_: &Rc<Tour>) -> Vec<Step> {
             ),
         ]);
     }
+    // Whether the Dock stays free can be tried only where it comes at once. Put the pointer to the bottom edge for that.
+    steps.extend([
+        (500, Box::new(move |_: &Tour| press(space, true)) as Box<dyn FnOnce(&Tour)>),
+        (
+            600,
+            Box::new(|t| {
+                let (bar, dock) = (t.app.bar_frame(), t.desk.dock());
+                let is_free = dock.is_some_and(|dock| bar.y + bar.height <= dock.y);
+                t.note(&format!("the bar ends at {}, the Dock is {dock:?}", bar.y + bar.height), is_free);
+            }),
+        ),
+        (
+            10,
+            Box::new(move |t| {
+                if t.app.bar_has_keyboard() {
+                    press(escape, false)
+                }
+            }),
+        ),
+        (300, Box::new(|t| t.note(&format!("in front afterwards: {}", t.front()), true))),
+    ]);
     steps
 }
 

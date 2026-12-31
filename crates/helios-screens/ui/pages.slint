@@ -485,6 +485,9 @@ export component SettingsView inherits Rectangle {
     in property <[KeyRow]> keys;
     in property <string> problem;
     callback set-corner(bool);
+    // What the shortcut opens: 0 typing, 1 voice.
+    in property <int> opens;
+    callback set-opens(int);
     callback set-open-at-login(bool);
     callback set-menu-bar(bool);
     callback set-cursor(int);
@@ -523,6 +526,8 @@ export component SettingsView inherits Rectangle {
                 VerticalLayout {
                     for key[i] in root.keys: VerticalLayout {
                         if i > 0: Rule { }
+                        if i == 1: Setting { name: "This shortcut starts"; Segments { name: "The shortcut starts"; choices: ["Typing", "Voice"]; chosen: root.opens; choose(i) => { root.set-opens(i); } } }
+                        if i == 1: Rule { }
                         Setting { name: key.name; detail: key.problem; warns: true; Push { text: key.listening ? "Press the keys…" : key.keys; accessible-label: key.name + ": " + (key.listening ? "press the new keys now" : key.keys); clicked => { root.record(i); } } }
                     }
                     Rule { }

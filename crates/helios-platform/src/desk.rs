@@ -64,6 +64,10 @@ pub trait Desk {
     /// Over other apps as well, for something that only shows: every click goes through it to what lies behind. Without a shadow,
     /// because its shape changes all the time.
     fn hover(&self, window: &dyn HasWindowHandle);
+    /// Whether clicks reach a window that hovers, or go through it.
+    fn touchable(&self, window: &dyn HasWindowHandle, on: bool);
+    /// The Dock or the taskbar as it stands on the screen in this moment. None if it is hidden or nobody knows.
+    fn dock(&self) -> Option<Rect>;
     /// Gives this window the keyboard, whatever app has it now.
     fn come_forward(&self, window: &dyn HasWindowHandle);
     fn has_keyboard(&self, window: &dyn HasWindowHandle) -> bool;

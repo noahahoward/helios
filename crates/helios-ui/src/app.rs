@@ -13,8 +13,8 @@ use helios_core::{
     log,
     session::Session,
     settings::{
-        AnswerLength, CURSOR_MOVEMENT, CursorMovement, FULL_ACCESS, HOT_CORNERS, KEEP_IN_MENU_BAR, KNOWS_HELIOS, OPEN_AT_LOGIN, USER_ANSWERS,
-        USER_INSTRUCTIONS, USER_NAME, USER_NOTES,
+        AnswerLength, CURSOR_MOVEMENT, CursorMovement, FULL_ACCESS, HOT_CORNERS, KEEP_IN_MENU_BAR, KNOWS_HELIOS, OPEN_AT_LOGIN, Opens, SHORTCUT_OPENS,
+        USER_ANSWERS, USER_INSTRUCTIONS, USER_NAME, USER_NOTES,
     },
     tunables,
     watchdog::Watchdog,
@@ -46,6 +46,8 @@ const STATUS_GAP: f64 = 14.0;
 const ABOVE_BAR: f64 = 10.0;
 /// How often Helios looks whether the bar has got the keyboard, and gets it again if not.
 const KEYBOARD_TRIES: u32 = 12;
+/// How often Helios looks where the Dock is.
+const DOCK_EVERY: Duration = Duration::from_millis(50);
 const KEYBOARD_EVERY: Duration = Duration::from_millis(50);
 const UNSAVED: &str = "Helios could not save this. It holds until you quit.";
 const FRAME: Duration = Duration::from_millis(8);
@@ -92,6 +94,9 @@ pub struct App {
     session: RefCell<Box<dyn SessionNews>>,
     watchdog: Watchdog,
     bar_window: BarWindow,
+    /// Where the Dock is right now, as long as anybody has to know.
+    dock: Cell<Option<Rect>>,
+    following: Timer,
     /// The part of the display where the bar was opened.
     bar_area: Cell<Option<Rect>>,
     status: StatusWindow,
@@ -186,7 +191,7 @@ impl App {
         let (mailbox, emergency) = (model.mailbox(), model.emergency.clone());
         let (keys_mailbox, keys_emergency) = (mailbox.clone(), emergency.clone());
         model.keys = Some(ShortcutKeys::new(system.shortcuts, settings.clone(), move |which| keys_mailbox.pressed(which, &keys_emergency)));
-        model.on_summon = Some(Box::new(|| later(App::toggle_bar)));
+        model.on_summon = Some(Box::new(|| later(App::summon)));
         let guide = Guide::new(system.overlay, system.desk.displays());
         let freezer = guide.freezer();
         emergency.register(StopPart::Cursor, move || freezer.freeze());
@@ -219,6 +224,8 @@ impl App {
             watchdog,
             bar_window,
             bar_area: Cell::default(),
+            dock: Cell::default(),
+            following: Timer::default(),
             status,
             card_window,
             card_shown: Cell::new(None),
@@ -283,6 +290,7 @@ impl App {
             keys.worst().cloned()
         };
         self.watch_corners();
+        self.connect_orb();
         self.guide.borrow_mut().movement = self.settings.get(&CURSOR_MOVEMENT);
         self.show_tray();
         if self.settings.get(&KNOWS_HELIOS) {
@@ -532,6 +540,11 @@ impl App {
 
     // The bar
 
+    /// The shortcut. The user decides what it starts.
+    pub fn summon(&self) {
+        if self.settings.get(&SHORTCUT_OPENS) == Opens::Voice && self.voice.is_some() { self.toggle_voice() } else { self.toggle_bar() }
+    }
+
     pub fn toggle_bar(&self) {
         if self.bar_is_open.get() { self.close_bar(false) } else { self.open_bar() }
     }
@@ -542,7 +555,8 @@ impl App {
         }
         self.end_voice(); // whoever types does not talk
         // Before the bar takes the keyboard. Afterwards the system would name Helios.
-        let front = self.apps.front().filter(|app| app.pid != std::process::id());
+        // A click on the orb has made Helios the app in front. What counts is the one from before.
+        let front = self.apps.front().filter(|app| app.pid != std::process::id()).or_else(|| self.last.borrow().clone().filter(|_| self.is_here_by_a_click()));
         if let Some(app) = &front {
             self.access.borrow_mut().remember(app.id.clone(), app.name.clone());
         }
@@ -559,6 +573,7 @@ impl App {
         self.show_files();
         self.refresh();
         self.bar_area.set(self.area_with_mouse());
+        self.follow_dock();
         self.place_bar();
         self.bar_window.global::<Theme>().set_still(self.desk.reduces_motion());
         let _ = self.bar_window.show();
@@ -594,7 +609,7 @@ impl App {
     fn place_bar(&self) {
         if let Some(area) = self.bar_area.get() {
             let size = frame(self.bar_window.window());
-            let place = LogicalPosition::new((area.x + (area.width - size.width) / 2.0) as f32, (area.y + area.height - STATUS_GAP - size.height) as f32);
+            let place = LogicalPosition::new((area.x + (area.width - size.width) / 2.0) as f32, (self.floor(area) - STATUS_GAP - size.height) as f32);
             self.bar_window.window().set_position(place);
         }
         self.place_status();
@@ -640,9 +655,12 @@ impl App {
     }
 
     /// After a click on the status display, which made Helios the app in front. Whoever was in Helios before stays there.
+    fn is_here_by_a_click(&self) -> bool {
+        self.in_front_since.get().is_some_and(|since| since.elapsed() < Duration::from_secs(2))
+    }
+
     fn give_back(&self) {
-        let only_by_this_click = self.in_front_since.get().is_some_and(|since| since.elapsed() < Duration::from_secs(2));
-        if let Some(app) = self.last.borrow().as_ref().filter(|_| only_by_this_click) {
+        if let Some(app) = self.last.borrow().as_ref().filter(|_| self.is_here_by_a_click()) {
             self.desk.step_back(app);
         }
     }
@@ -780,6 +798,7 @@ impl App {
             let _ = self.status.hide();
             return;
         }
+        self.follow_dock();
         self.place_status();
         self.status.global::<Theme>().set_still(self.desk.reduces_motion());
         let appears = before.is_none_or(|before| *before == Phase::Idle);
@@ -835,16 +854,47 @@ impl App {
         working.or_else(|| self.area_with_mouse())
     }
 
-    fn taken_by_bar(&self, area: Rect) -> f64 {
-        let is_here = self.bar_is_open.get() && self.bar_area.get() == Some(area);
-        if is_here { frame(self.bar_window.window()).height + ABOVE_BAR } else { 0.0 }
+    /// How much of the bottom the bar or the orb takes, so that everything else stands above it.
+    fn taken_below(&self, area: Rect) -> f64 {
+        if self.bar_is_open.get() && self.bar_area.get() == Some(area) {
+            return STATUS_GAP + frame(self.bar_window.window()).height + ABOVE_BAR;
+        }
+        self.voice.as_ref().map_or(0.0, |voice| voice.takes(area)).max(STATUS_GAP)
+    }
+
+    /// Where the bottom is for what Helios shows: the edge of the display, or the Dock if that is there right now.
+    fn floor(&self, area: Rect) -> f64 {
+        above(area, self.dock.get())
+    }
+
+    /// As long as something of Helios stands at the bottom, it makes room for a Dock that slides in, and goes back afterwards.
+    fn follow_dock(&self) {
+        self.dock.set(self.desk.dock());
+        if self.following.running() {
+            return;
+        }
+        let me = self.me.clone();
+        self.following.start(TimerMode::Repeated, DOCK_EVERY, move || {
+            let Some(app) = me.upgrade() else { return };
+            let has_orb = app.voice.as_ref().is_some_and(|voice| voice.orb.window().is_visible());
+            if !has_orb && !app.bar_is_open.get() && !app.status.window().is_visible() {
+                return app.following.stop();
+            }
+            let dock = app.desk.dock();
+            if app.dock.replace(dock) != dock {
+                if let Some(voice) = &app.voice {
+                    app.place_orb(voice);
+                }
+                app.place_bar();
+            }
+        });
     }
 
     /// At the bottom of its display. An open card stands on it and moves along.
     fn place_status(&self) {
         if let Some(area) = self.status_area() {
             let size = self.status_frame();
-            let place = Point::new(area.x + (area.width - size.width) / 2.0, area.y + area.height - STATUS_GAP - self.taken_by_bar(area) - size.height);
+            let place = Point::new(area.x + (area.width - size.width) / 2.0, self.floor(area) - self.taken_below(area) - size.height);
             self.status.window().set_position(LogicalPosition::new(place.x as f32, place.y as f32));
         }
         if self.card_shown.get().is_some() {
@@ -996,6 +1046,7 @@ impl App {
                 on_set_open_at_login => |app, on| app.set_open_at_login(on);
                 on_set_menu_bar => |app, on| { app.keep(&KEEP_IN_MENU_BAR, on); app.show_tray() };
                 on_set_corner => |app, on| { app.keep(&HOT_CORNERS, on); app.watch_corners() };
+                on_set_opens => |app, index| app.keep(&SHORTCUT_OPENS, if index == 1 { Opens::Voice } else { Opens::Typing });
                 on_set_cursor => |app, index| app.set_cursor(index);
                 on_record => |app, row| app.start_recording(row);
                 on_install_search => |app| if let Some(search) = &app.search { search.install() };
@@ -1161,6 +1212,7 @@ impl App {
         window.set_open_at_login(self.desk.opens_at_login());
         window.set_menu_bar(self.settings.get(&KEEP_IN_MENU_BAR));
         window.set_corner(self.settings.get(&HOT_CORNERS));
+        window.set_opens(i32::from(self.settings.get(&SHORTCUT_OPENS) == Opens::Voice));
         window.set_cursor(match self.settings.get(&CURSOR_MOVEMENT) {
             CursorMovement::Natural => 0,
             CursorMovement::Fast => 1,
@@ -1453,6 +1505,16 @@ impl App {
 fn taken(problem: &Problem) -> String {
     let keys = problem.subject.as_deref().unwrap_or("this shortcut");
     if problem.code == ErrorCode::ShortcutTaken { format!("Another app already uses {keys}.") } else { problem.message() }
+}
+
+/// The lowest place in this part of a display that a Dock leaves free. One at the side is in nobody's way.
+fn above(area: Rect, dock: Option<Rect>) -> f64 {
+    let bottom = area.y + area.height;
+    let is_in_the_way = |dock: &Rect| {
+        let is_beside = dock.x >= area.x + area.width || dock.x + dock.width <= area.x;
+        dock.width > dock.height && !is_beside && dock.y > area.y + area.height / 2.0 && dock.y < bottom
+    };
+    dock.filter(is_in_the_way).map_or(bottom, |dock| dock.y)
 }
 
 fn frame(window: &slint::Window) -> Rect {
@@ -1948,6 +2010,22 @@ mod tests {
         assert!(way.join().unwrap() < Duration::from_millis(400));
         b.end.send(Phase::Stopped).unwrap();
         b.until("hidden in the end", |b| b.app.cursor().is_none());
+    }
+
+    #[test]
+    fn everything_stands_above_the_dock() {
+        let area = Rect::new(0.0, 25.0, 1000.0, 700.0);
+        let dock = |x: f64, y: f64, width: f64, height: f64| Some(Rect::new(x, y, width, height));
+        assert_eq!(above(area, None), 725.0);
+        assert_eq!(above(area, dock(200.0, 640.0, 600.0, 80.0)), 640.0);
+        assert_eq!(above(area, dock(200.0, 700.0, 600.0, 80.0)), 700.0, "it is just sliding in");
+        for (what, dock) in [
+            ("hidden", dock(200.0, 800.0, 600.0, 80.0)),
+            ("at the side", dock(0.0, 100.0, 80.0, 500.0)),
+            ("on another display", dock(1200.0, 640.0, 600.0, 80.0)),
+        ] {
+            assert_eq!(above(area, dock), 725.0, "{what}");
+        }
     }
 
     /// The owner opened the bar, and what they typed went somewhere else.

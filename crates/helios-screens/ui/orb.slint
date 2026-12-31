@@ -102,7 +102,7 @@ export component Orb inherits Rectangle {
     }
 }
 
-// The orb in the corner, with a quiet line beside it for what was heard. It takes no click and no key.
+// The orb at the bottom of the screen, with a quiet line above it for what was heard. A click on it opens the bar for typing.
 export component OrbView inherits Rectangle {
     in property <OrbFace> face;
     in property <float> loudness;
@@ -112,26 +112,42 @@ export component OrbView inherits Rectangle {
     in property <string> ends-with;
     in-out property <float> clock <=> orb.clock;
     in-out property <float> turn <=> orb.turn;
+    callback pressed;
+    // While the pointer is on the orb and there is nothing else to say.
+    property <string> line: root.words == "" && touch.has-hover ? "Click to type" : root.words;
     width: 420px;
-    height: 116px;
+    height: 176px;
     orb := Orb {
-        x: parent.width - self.width;
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height;
         face: root.face;
         loudness: root.loudness;
         awake: root.awake;
     }
-    if root.words != "": Rectangle {
-        property <length> most: 292px;
+    touch := TouchArea {
+        width: 72px;
+        height: 72px;
+        x: (parent.width - self.width) / 2;
+        y: parent.height - 58px - self.height / 2;
+        mouse-cursor: pointer;
+        accessible-role: button;
+        accessible-label: "Type instead";
+        accessible-action-default => { root.pressed(); }
+        clicked => { root.pressed(); }
+    }
+    if root.line != "": Rectangle {
+        property <length> most: 396px;
         width: min(most, line.preferred-width);
         height: line.preferred-height;
-        x: orb.x + 10px - self.width;
-        y: (parent.height - self.height) / 2;
+        x: (parent.width - self.width) / 2;
+        // Right above the light of the orb.
+        y: 76px - self.height;
         border-radius: min(18px, self.height / 2);
         background: Theme.floating;
         border-width: 1px;
         border-color: Theme.edge;
         accessible-role: text;
-        accessible-label: root.words;
+        accessible-label: root.line;
         accessible-live-region: polite;
         line := HorizontalLayout {
             width: parent.width;
@@ -139,7 +155,7 @@ export component OrbView inherits Rectangle {
             padding-left: 14px;
             padding-right: root.ends-with == "" ? 14px : 9px;
             spacing: 9px;
-            Label { text: root.words; vertical-alignment: center; horizontal-stretch: 1; accessible-role: none; }
+            Label { text: root.line; vertical-alignment: center; horizontal-stretch: 1; accessible-role: none; }
             if root.ends-with != "": VerticalLayout { alignment: center; Keycap { keys: root.ends-with; } }
         }
     }

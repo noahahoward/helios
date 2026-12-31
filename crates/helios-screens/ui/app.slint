@@ -120,7 +120,8 @@ export component OrbWindow inherits Window {
     always-on-top: true;
     background: transparent;
     width: 420px;
-    height: 116px;
+    height: 176px;
+    callback pressed <=> view.pressed;
     in property <OrbFace> face <=> view.face;
     in property <float> loudness <=> view.loudness;
     in property <bool> awake <=> view.awake;
@@ -220,6 +221,8 @@ export component SettingsWindow inherits Framed {
     callback set-cursor <=> view.set-cursor;
     in property <bool> corner <=> view.corner;
     callback set-corner <=> view.set-corner;
+    in property <int> opens <=> view.opens;
+    callback set-opens <=> view.set-opens;
     callback record <=> view.record;
     in property <int> replies <=> view.replies;
     in property <bool> voice-corner <=> view.voice-corner;

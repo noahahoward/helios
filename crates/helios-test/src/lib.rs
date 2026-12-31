@@ -140,6 +140,7 @@ pub struct FakeDesk {
     pub keyboard: Cell<bool>,
     /// So many times macOS does not let Helios come to the front.
     pub refuses: Cell<u32>,
+    pub dock: Cell<Option<Rect>>,
     /// The user's next answers to questions.
     pub answers: RefCell<Vec<bool>>,
     pub files: RefCell<Vec<PathBuf>>,
@@ -189,6 +190,12 @@ impl Desk for FakeDesk {
     }
     fn hover(&self, _: &dyn HasWindowHandle) {
         self.note("hover");
+    }
+    fn touchable(&self, _: &dyn HasWindowHandle, on: bool) {
+        self.note(format!("touchable {on}"));
+    }
+    fn dock(&self) -> Option<Rect> {
+        self.dock.get()
     }
     fn come_forward(&self, _: &dyn HasWindowHandle) {
         self.note("come forward");

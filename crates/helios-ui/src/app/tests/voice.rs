@@ -451,6 +451,77 @@ fn ends_when_nobody_says_anything() {
     assert!(!b.voice.is_open() && b.app.model.borrow().activity().phase == Phase::Idle, "and says nothing about it");
 }
 
+/// From talking to typing with a click on the orb, and back with the microphone in the bar.
+#[test]
+fn talking_and_typing_turn_into_each_other() {
+    let b = Bench::known("voice-type").talking();
+    b.voice.talks();
+    b.hear();
+    b.voice.understands("write a letter to", false);
+    b.hear();
+    b.app.voice.as_ref().unwrap().orb.invoke_pressed();
+    b.hear();
+    assert!(!b.voice.is_open() && b.app.bar_is_open.get());
+    assert_eq!(b.app.bar_words(), "write a letter to ", "what was half said is not lost");
+    assert_eq!(b.seen().len(), 0, "nor is it sent");
+    b.app.bar_window.invoke_talk();
+    b.check();
+    assert!(b.voice.is_open() && !b.app.bar_is_open.get());
+}
+
+/// The orb holds a click back only if it is meant for the orb, and never one that Helios makes itself.
+#[test]
+fn clicks_go_through_the_orb_unless_they_are_for_it() {
+    let b = Bench::known("voice-touch").talking();
+    let clicks = |b: &Bench, at: Point| {
+        b.desk.mouse_at.set(at);
+        b.desk.take_log();
+        b.app.tick_voice(Instant::now());
+        b.desk.take_log()
+    };
+    // The free part of the display is 1000 wide and ends at 725.
+    let (middle, beside) = (Point::new(500.0, 725.0 - 58.0), Point::new(560.0, 725.0 - 58.0));
+    assert_eq!(clicks(&b, middle), ["touchable true"]);
+    assert_eq!(clicks(&b, middle), Vec::<String>::new());
+    assert_eq!(clicks(&b, beside), ["touchable false"]);
+    clicks(&b, middle);
+    b.says("How many files are there?");
+    b.until("it runs", |b| b.seen().len() == 1);
+    b.app.tick_voice(Instant::now());
+    assert!(!b.app.voice.as_ref().unwrap().is_touchable.get(), "Helios may click there itself now");
+    b.app.command(Command::Pause);
+    b.app.tick_voice(Instant::now());
+    assert!(b.app.voice.as_ref().unwrap().is_touchable.get(), "the user is in control");
+    // It moves up with the Dock, and so does the place where it can be clicked.
+    b.desk.dock.set(Some(Rect::new(200.0, 625.0, 600.0, 100.0)));
+    b.until("the Dock is noticed", |b| b.app.dock.get().is_some());
+    b.app.tick_voice(Instant::now());
+    assert!(!b.app.voice.as_ref().unwrap().is_touchable.get());
+}
+
+/// The shortcut starts what the user has chosen, and the same one ends it.
+#[test]
+fn the_shortcut_can_start_voice() {
+    let b = Bench::known("voice-shortcut").allowed();
+    b.app.show_settings();
+    b.app.windows.borrow().settings.as_ref().unwrap().invoke_set_opens(1);
+    b.app.close_windows();
+    b.app.summon();
+    b.check();
+    assert!(b.voice.is_open() && !b.app.bar_is_open.get());
+    b.app.summon();
+    b.check();
+    assert!(!b.voice.is_open() && !b.app.bar_is_open.get());
+    // From the bar it goes on to voice.
+    b.app.open_bar();
+    b.app.summon();
+    assert!(b.voice.is_open() && !b.app.bar_is_open.get());
+    b.app.end_voice();
+    b.app.keep(&helios_core::settings::SHORTCUT_OPENS, helios_core::settings::Opens::Typing);
+    b.app.summon();
+    assert!(!b.voice.is_open() && b.app.bar_is_open.get());
+}
+
 /// Whoever types or answers a dialog does not talk to Helios.
 #[test]
 fn the_bar_and_dialogs_end_voice() {

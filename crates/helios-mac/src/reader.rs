@@ -345,6 +345,18 @@ impl Source for Reading {
     }
 }
 
+/// Where the icons of the Dock are. One that hides itself lies outside of the screen then.
+pub(crate) fn dock() -> Option<Rect> {
+    let id = objc2_foundation::NSString::from_str("com.apple.dock");
+    let app = objc2_app_kit::NSRunningApplication::runningApplicationsWithBundleIdentifier(&id).firstObject()?;
+    let parts = Ax::app(u32::try_from(app.processIdentifier()).ok()?)?.all("AXChildren", 4);
+    parts.iter().find_map(|part| {
+        let [role, at, size] = part.ask(["AXRole", "AXPosition", "AXSize"]).ok()?;
+        let (at, size) = (pair::<CGPoint>(&at, kAXValueCGPointType)?, pair::<CGSize>(&size, kAXValueCGSizeType)?);
+        (text(&role)? == "AXList").then(|| Rect::new(at.x, at.y, size.width, size.height))
+    })
+}
+
 pub(crate) fn bring_forward(pid: u32) {
     if let Some(root) = Ax::app(pid) {
         let _ = root.set("AXFrontmost", CFBoolean::new(true)); // whether it has worked is looked at afterwards

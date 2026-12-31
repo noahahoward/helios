@@ -253,6 +253,16 @@ impl Desk for MacDesk {
         }
     }
 
+    fn touchable(&self, handle: &dyn HasWindowHandle, on: bool) {
+        if let Some(window) = window(handle) {
+            window.setIgnoresMouseEvents(!on);
+        }
+    }
+
+    fn dock(&self) -> Option<Rect> {
+        crate::reader::dock()
+    }
+
     fn come_forward(&self, handle: &dyn HasWindowHandle) {
         if let Some(window) = window(handle) {
             self.come_to_front();

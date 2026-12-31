@@ -93,7 +93,7 @@ fn orbs(dark: bool, scheme: slint::language::ColorScheme) {
             orb.set_clock(1.3);
             orb.set_turn(200.0);
         }
-        draw_over(name, dark, 116, 420, &orb, behind);
+        draw_over(name, dark, 176, 420, &orb, behind);
     }
 }
 

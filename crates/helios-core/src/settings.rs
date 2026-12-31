@@ -47,6 +47,10 @@ choices! {
     CursorMovement { Natural = "natural", Fast = "fast", Instant = "instant" }
 }
 choices! {
+    /// What the shortcut of Helios opens.
+    Opens { Typing = "typing", Voice = "voice" }
+}
+choices! {
     AnswerLength { Short = "short", Normal = "normal", Detailed = "detailed" }
 }
 
@@ -76,6 +80,7 @@ pub struct Key<T> {
 
 pub const OPEN_AT_LOGIN: Key<bool> = Key { name: "general.openAtLogin", fallback: || false };
 pub const KEEP_IN_MENU_BAR: Key<bool> = Key { name: "general.menuBar", fallback: || true };
+pub const SHORTCUT_OPENS: Key<Opens> = Key { name: "general.shortcutOpens", fallback: || Opens::Typing };
 pub const HOT_CORNERS: Key<bool> = Key { name: "general.hotCorners", fallback: || true };
 /// The one at the bottom right, for talking. macOS may use it as well.
 pub const VOICE_CORNER: Key<bool> = Key { name: "voice.corner", fallback: || true };

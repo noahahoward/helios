@@ -4,6 +4,13 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.4.0 — 2026-12-30
+Still in progress, and still no app to download.
+- The orb for talking stands in the middle at the bottom of the screen, with what it heard above it.
+- Everything Helios shows down there makes room for the Dock when it slides in.
+- Click the orb to go on by typing, or the microphone in the bar to go on by talking.
+- Choose in Settings whether the shortcut starts typing or voice.
+
 ## 0.3.1 — 2026-12-30
 Still in progress, and still no app to download.
 - After Stop in the middle of a sentence, the rest of it is no new request.
