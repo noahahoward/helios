@@ -299,6 +299,12 @@ impl Hand {
         let leaves_menu = now.tree.menu_is_open && now.targets(&action).is_ok_and(|(element, _)| element.is_some_and(|element| element.role == Role::MenuItem));
         let home = work.app.clone();
         let mut outcome = self.look(work, &action, &step.expect, (&before, front, leaves_menu), stop);
+        if let (Ok(outcome), Action::Click(on)) = (&mut outcome, &action)
+            && outcome.verdict == Verdict::Unexpected
+            && let Some(news) = now.element(on).and_then(|pressed| flipped(pressed, &outcome.scene))
+        {
+            (outcome.verdict, outcome.line) = (Verdict::Confirmed, format!("confirmed: {news}"));
+        }
         if self.arbiter.epoch() != epoch {
             // The user has taken over meanwhile. Whatever came to the front since then is theirs.
             work.app = home;
@@ -723,14 +729,30 @@ fn same_text(one: &str, other: &str) -> bool {
 
 /// Everything a control is called and where it belongs, except for its place and what stands in it.
 fn is_the_same(one: &Element, other: &Element) -> bool {
+    // "Pause (k)" and "Pause keyboard shortcut k" take turns as the name of one button.
+    let called = |element: &Element| {
+        let names = std::iter::once(&element.label).chain(&element.names).map(|name| helios_actions::words::without_key(name).to_string());
+        names.collect::<std::collections::BTreeSet<_>>()
+    };
     one.role == other.role
-        && one.label == other.label
-        && one.names == other.names
+        && (one.label == other.label && one.names == other.names || called(one) == called(other))
         && one.identifier == other.identifier
         && one.around == other.around
         && (one.in_page, &one.page, &one.leads_to, &one.file) == (other.in_page, &other.page, &other.leads_to, &other.file)
         && one.is_sure == other.is_sure
 }
+/// "Pause" that has become "Play", or a box that is ticked now: the press has done what it is for.
+fn flipped(pressed: &Element, after: &Scene) -> Option<String> {
+    let now = after.tree.elements.iter().find(|element| element.role == pressed.role && is_at(pressed, element))?;
+    let name = |element: &Element| helios_actions::text::clean(helios_actions::words::without_key(&element.label));
+    let is_on = |element: &Element| element.states.contains(&State::On);
+    if is_on(pressed) != is_on(now) {
+        return Some(format!("\"{}\" is {} now", name(now), if is_on(now) { "on" } else { "off" }));
+    }
+    let is_button = matches!(now.role, Role::Button | Role::Checkbox);
+    (is_button && !name(now).is_empty() && name(pressed) != name(now)).then(|| format!("the button \"{}\" has become \"{}\"", name(pressed), name(now)))
+}
+
 /// A box that was ticked meanwhile would be unticked by the same press.
 fn stands_as_before(one: &Element, other: &Element) -> bool {
     let states = |element: &Element| {
@@ -744,6 +766,11 @@ fn stands_as_before(one: &Element, other: &Element) -> bool {
 fn is_at(one: &Element, other: &Element) -> bool {
     let gaps = [one.frame.x - other.frame.x, one.frame.y - other.frame.y, one.frame.width - other.frame.width, one.frame.height - other.frame.height];
     gaps.iter().all(|gap| gap.abs() <= SAME_PLACE)
+}
+
+/// "cmd+t" is for the app, whatever has the keyboard. What pastes, sends or deletes is not.
+fn is_for_the_app(keys: &Combo) -> bool {
+    keys.cmd && !matches!(keys.key.as_str(), "v" | "x" | "return" | "delete" | "forwarddelete")
 }
 
 /// The same action for the window as it is now. None if the control is no longer there, or if there are several that could be it
@@ -767,6 +794,7 @@ fn moved(before: &Scene, now: &Scene, action: &Action) -> Option<Action> {
         Action::Scroll { on, to, pages } => Action::Scroll { on: find(on)?, to: *to, pages: *pages },
         Action::Drag { from, to } => Action::Drag { from: find(from)?, to: find(to)? },
         // The keys go to whatever has the keyboard, so that has to be the same.
+        Action::Press { keys, .. } if is_for_the_app(keys) => action.clone(),
         Action::Press { .. } => {
             let (old, new) = (before.targets(action).ok()?.0, now.targets(action).ok()?.0);
             let is_same = match (old, new) {

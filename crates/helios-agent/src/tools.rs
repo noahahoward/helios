@@ -20,6 +20,38 @@ pub enum Tool {
     UseApp,
     Ask,
     Pointer,
+    Volume,
+}
+
+/// What the user wants of the sound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Loud {
+    Up,
+    Down,
+    Mute,
+    Unmute,
+    /// Of a hundred.
+    To(u8),
+}
+impl Loud {
+    fn read(word: &str) -> Option<Self> {
+        match word {
+            "up" => Some(Loud::Up),
+            "down" => Some(Loud::Down),
+            "mute" => Some(Loud::Mute),
+            "unmute" => Some(Loud::Unmute),
+            number => number.parse().ok().filter(|number| *number <= 100).map(Loud::To),
+        }
+    }
+    pub fn word(self) -> String {
+        match self {
+            Loud::Up => "up".into(),
+            Loud::Down => "down".into(),
+            Loud::Mute => "mute".into(),
+            Loud::Unmute => "unmute".into(),
+            Loud::To(part) => part.to_string(),
+        }
+    }
 }
 
 /// A part of the display, as people say it.
@@ -76,6 +108,7 @@ pub enum Call {
     UseApp(String),
     Ask(String),
     Pointer(Spot),
+    Volume(Loud),
 }
 
 impl Call {
@@ -92,6 +125,7 @@ impl Call {
             Call::UseApp(name) => format!("You worked in {name}"),
             Call::Ask(question) => format!("You asked the user \"{question}\""),
             Call::Pointer(to) => format!("move_pointer {}", to.word()),
+            Call::Volume(to) => format!("volume {}", to.word()),
         }
     }
 
@@ -107,6 +141,7 @@ impl Call {
             Call::Search(query) => format!("look up \"{query}\" on the web"),
             Call::UseApp(name) => format!("work in {name}"),
             Call::Pointer(to) => format!("move the pointer to the {}", to.word()),
+            Call::Volume(to) => format!("change the volume ({})", to.word()),
         }
     }
 }
@@ -161,6 +196,7 @@ impl Tool {
             Tool::UseApp => "use_app",
             Tool::Ask => "ask",
             Tool::Pointer => "move_pointer",
+            Tool::Volume => "volume",
         }
     }
 
@@ -181,6 +217,7 @@ impl Tool {
             Tool::Ask => {
                 "ask (question) only while you work in an app and cannot go on: the user has to choose between things you see there, or to type a password. Never to ask what they want"
             }
+            Tool::Volume => "volume (to) changes how loud the whole computer is. to: up, down, mute, unmute, or a number from 0 to 100",
             Tool::Pointer => {
                 "move_pointer (to) moves the user's mouse pointer or cursor to a part of the screen: top, bottom, left, right, middle, top left and so on. To move it onto a button or a link, work in the app instead"
             }
@@ -205,6 +242,7 @@ impl Tool {
             Tool::UseApp => &[("name", "short")],
             Tool::Ask => &[("question", "long")],
             Tool::Pointer => &[("to", "places")],
+            Tool::Volume => &[("to", "volumes")],
         }
     }
 }
@@ -224,6 +262,7 @@ pub fn grammar(tools: &[Tool], screen: Option<&Choices>) -> String {
     rules += "short ::= \"\\\"\" char{1,120} \"\\\"\"\nlong ::= \"\\\"\" char{1,400} \"\\\"\"\nminutes ::= [1-9] [0-9]{0,3}\n";
     rules += &format!("claims ::= {}\n", Claim::ALL.map(|claim| format!("\"\\\"{}\\\"\"", claim.word())).join(" | "));
     rules += &format!("places ::= {}\n", Spot::ALL.map(|spot| format!("\"\\\"{}\\\"\"", spot.word())).join(" | "));
+    rules += "volumes ::= \"\\\"\" (\"up\" | \"down\" | \"mute\" | \"unmute\" | \"100\" | [1-9]? [0-9]) \"\\\"\"\n";
     rules += "char ::= [^\"\\\\\\x7F\\x00-\\x1F] | [\\\\] ([\"\\\\bfnrt] | \"u\" [0-9a-fA-F]{4})\n";
     rules
 }
@@ -262,6 +301,7 @@ fn fits(json: &Json, tool: Tool) -> bool {
             (_, Some((_, "short"))) => (1..=120).contains(&length),
             (_, Some((_, "long"))) => (1..=400).contains(&length),
             (_, Some((_, "places"))) => value.as_str().is_some_and(|word| Spot::ALL.iter().any(|spot| spot.word() == word)),
+            (_, Some((_, "volumes"))) => value.as_str().is_some_and(|word| Loud::read(word).is_some()),
             (_, Some((_, "claims"))) => *value == Json::Null || value.as_str().is_some_and(|word| Claim::read(word).is_some()),
             (_, Some(_)) => true,
             (_, None) => *value == Json::Null,
@@ -308,6 +348,7 @@ pub fn parse(text: &str, tools: &[Tool]) -> Result<Reply> {
         Tool::Search => Call::Search(word("query")?),
         Tool::UseApp => Call::UseApp(word("name")?),
         Tool::Ask => Call::Ask(word("question")?),
+        Tool::Volume => Call::Volume(Loud::read(&word("to")?).ok_or_else(|| bad("no such volume"))?),
         Tool::Pointer => {
             let to = word("to")?;
             Call::Pointer(Spot::ALL.into_iter().find(|spot| spot.word() == to).ok_or_else(|| bad("no such place"))?)
@@ -437,8 +478,19 @@ impl Private {
 mod tests {
     use super::*;
 
-    const ALL: [Tool; 10] =
-        [Tool::Pointer, Tool::Answer, Tool::Calculate, Tool::OpenApp, Tool::OpenPage, Tool::Timer, Tool::Remember, Tool::Search, Tool::UseApp, Tool::Ask];
+    const ALL: [Tool; 11] = [
+        Tool::Volume,
+        Tool::Pointer,
+        Tool::Answer,
+        Tool::Calculate,
+        Tool::OpenApp,
+        Tool::OpenPage,
+        Tool::Timer,
+        Tool::Remember,
+        Tool::Search,
+        Tool::UseApp,
+        Tool::Ask,
+    ];
 
     #[test]
     fn reads_every_tool() {

@@ -57,6 +57,8 @@ pub(crate) struct Seat<'a> {
     about_picture: &'static str,
     /// The control it has just pressed with success, as it was before, and how much the user had said by then.
     pressed: Option<(Element, usize)>,
+    /// The model has not asked for this app.
+    pub sat_by_itself: bool,
     /// The app it has looked at last.
     looked_at: Option<u32>,
 }
@@ -114,6 +116,7 @@ impl Screen {
             sight: self.eyes.as_ref().filter(|_| sees).map(Eyes::open),
             about_picture: "",
             pressed: None,
+            sat_by_itself: false,
             looked_at: None,
         };
         if let Some(takeover) = &self.takeover {
@@ -161,8 +164,10 @@ impl Seat<'_> {
         let is_front = self.screen.hand.apps.front().is_some_and(|front| front.pid == self.work.app.pid);
         // If something else lies over it, it has to be opened once more to be seen.
         if is_front && self.work.app.name.to_lowercase() == name.trim().to_lowercase() {
-            // It costs a step and counts as a failure, or a model could go on like this for ever.
-            (self.steps, self.failures) = (self.steps + 1, self.failures + SAME_AGAIN);
+            // It costs a step and counts as a failure, or a model could go on like this for ever. But if Helios has sat down here by
+            // itself, asking for it once is only polite.
+            let is_polite = std::mem::take(&mut self.sat_by_itself);
+            (self.steps, self.failures) = (self.steps + 1, self.failures + if is_polite { 0 } else { SAME_AGAIN });
             let line =
                 format!("You work in {} already, and see its window. Choose an action there. If the user has what they wanted, answer.", self.work.app.name);
             return Ok((line, None));

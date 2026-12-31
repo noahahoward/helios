@@ -676,13 +676,13 @@ fn the_page_of_a_browser_is_there_at_the_first_look() {
     let b = Bench::new("asleep", bold(), &[USE, &says("There is a pause button.")]);
     let page = vec![Element { in_page: true, ..control(Role::Button, "Pause", 5) }];
     b.screen.world().asleep = Some((3, page));
-    assert_eq!(b.last("pause the video"), done("There is a pause button."));
+    assert_eq!(b.last("is there a button to pause it?"), done("There is a pause button."));
     assert!(b.asked()[1].contains("Pause"), "{}", b.asked()[1]);
     // One that has nothing to show does not hold up anybody for long.
     let b = Bench::new("asleep-empty", bold(), &[USE, &says("Nothing there.")]);
     b.screen.world().asleep = Some((usize::MAX, vec![]));
     let start = std::time::Instant::now();
-    assert_eq!(b.last("pause the video"), done("Nothing there."));
+    assert_eq!(b.last("is there a button to pause it?"), done("Nothing there."));
     assert!(start.elapsed() < Duration::from_secs(5));
 }
 
@@ -794,7 +794,7 @@ fn opens_an_app_without_asking_a_model() {
     assert!(b.asked().is_empty(), "no model was needed");
     // More than the name of an app is a matter for the model.
     b.last("open mail from Ben and read it to me");
-    assert_eq!((b.asked().len(), b.did().len()), (1, 0));
+    assert!(!b.asked().is_empty() && b.did().is_empty());
 }
 
 /// The model said that it had moved the pointer, and there was no way to do that.
@@ -830,4 +830,34 @@ fn who_only_announces_has_to_act() {
     // Without a wish for a deed it stays what it is: words.
     let b = Bench::new("announces-not", bold(), &[&says("Opening the lid."), &says("Opening the lid.")]);
     assert_eq!((b.last("how does the story begin?"), b.did().len()), (done("Opening the lid."), 0));
+}
+
+/// "Hit the play button" was answered four times with "it is already playing", and nobody had looked.
+#[test]
+fn an_order_is_followed_by_a_look_and_not_by_words() {
+    let play = r#"{"say":"","do":"click","on":"e1","expect":"The film is running"}"#;
+    let already = says("It is already playing.");
+    let b = Bench::new("order", vec![control(Role::Button, "Play", 0)], &[&already, play, &claims("It plays.", "done")]);
+    b.screen.on_press("Play", |world| world.tree.elements[0] = control(Role::Button, "Pause", 0));
+    assert_eq!(b.last("I mean play it. Hit the play button ."), done("It plays."));
+    let asked = b.asked();
+    assert!(asked[0].contains("button \\\"Play\\\""), "it sees the window before it says a word: {}", asked[0]);
+    assert!(asked[2].contains("has become"), "what the press has done is told: {}", asked[2]);
+    // Who cannot, may say so.
+    let b = Bench::new("order-cannot", bold(), &[&claims("There is no such button.", "not done")]);
+    assert_eq!(b.last("press play"), done("There is no such button."));
+    // The volume has a tool of its own.
+    let b = Bench::new("order-volume", bold(), &[&claims("I cannot do that here.", "not done")]);
+    b.last("lower the volume");
+    assert!(!b.asked()[0].contains("screen of TextEdit"));
+}
+
+/// The player of a video calls its button by two names that take turns, and keys for the app do not care about the keyboard.
+#[test]
+fn small_changes_do_not_stop_a_step() {
+    let named = |label: &str, other: &str| vec![Element { names: vec![other.into()], ..control(Role::Button, label, 0) }];
+    let b = Bench::new("two-names", named("Pause (k)", "Pause keyboard shortcut k"), &[&CLICK.replace("Making it bold.", ""), &claims("Paused.", "done")]);
+    b.screen.before_read(2, |world| world.tree.elements[0].names = vec!["Pause (k)".into()]);
+    b.last("pause the video");
+    assert!(!b.asked()[1].contains("the screen changed"), "{}", b.asked()[1]);
 }

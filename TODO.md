@@ -20,6 +20,10 @@ what has changed for the user goes into `CHANGELOG.md`.
 - [ ] Other people talking near the microphone: better listening gets about one word in ten wrong then. A filter that knows the voice of
       the user would help.
 - [ ] Ask a browser for its page already when the bar opens over it. The first look at one takes about two seconds.
+- [ ] The whole display as live picture, so that Helios can use the Dock, the menu bar and several apps.
+- [ ] Saved actions: what has worked once is done the next time without the model, checked at every step, with a list to delete from.
+- [ ] Judging what was said, with Qwen3.5 4B: 36 of 40 right. A remark without a request is sometimes taken for mumbling.
+- [ ] With Bluetooth headphones, listen through the microphone of the Mac, so that the sound stays good.
 - [ ] Started at login, Helios opens its window. It should come up as quietly as after an update.
 - [ ] Live picture: try it with a second display, a locked screen and Escape.
 - [ ] Find out for each model whether it points well before it may click in the picture.

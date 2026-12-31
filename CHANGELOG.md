@@ -4,6 +4,14 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.11.0 — 2026-12-31
+Still in progress, and still no app to download.
+- Told to press, play or look at something, Helios looks at the window before it says a word. It no longer answers "it is already
+  playing" without having looked.
+- "Turn the volume down", "mute", "volume to 30": Helios changes how loud your Mac is.
+- It ignores mumbling and talk that is not meant for it, and waits if you stop in the middle of a sentence.
+- Pausing and playing a video takes one step instead of three: a button that has changed from Pause to Play is proof enough.
+
 ## 0.10.0 — 2026-12-31
 Still in progress, and still no app to download.
 - Helios sees the window it works in. A model that can see gets a live picture with every step and can click what is in no list of

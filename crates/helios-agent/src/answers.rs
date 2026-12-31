@@ -8,7 +8,7 @@ use crate::{
     journal::Journal,
     screen::{self, Screen, Seat},
     sums,
-    tools::{self, Call, Claim, Private, Reply, Tool},
+    tools::{self, Call, Claim, Loud, Private, Reply, Tool},
 };
 use helios_actions::text::words;
 use helios_core::{
@@ -164,6 +164,9 @@ pub trait Hands: Send + Sync {
     fn open_page(&self, address: &str) -> Result<String, Problem>;
     fn timer(&self, minutes: u32, about: &str) -> Result<String, Problem>;
     fn remember(&self, text: &str) -> Result<String, Problem>;
+    fn volume(&self, _to: Loud) -> Result<String, Problem> {
+        Err(Problem::new(ErrorCode::Unsupported))
+    }
     /// Ends as soon as `is_stopped` says so.
     fn search(&self, query: &str, is_stopped: &dyn Fn() -> bool) -> Result<String, Problem>;
     /// The day and the time, in words.
@@ -314,6 +317,19 @@ impl Answers {
         // Apps the user did not want to be opened, and how much they had said by then.
         let mut declined: Vec<(String, usize)> = vec![];
         let mut seat: Option<Seat> = None;
+        // Who is told to press something looks first. A small model would rather say that it is done already.
+        let order = wish(&by_user, said_before);
+        if let (Some(screen), Some(app)) = (apps, &task.starting_app)
+            && deeds::needs_hands(&order)
+            && !deeds::needs_no_window(&order)
+        {
+            let find = |name: &str| self.hands.find_app(name);
+            seat = screen.sit(&app.name, &find, task, &by_user, sees, stop)?.0;
+            seat.iter_mut().for_each(|seat| seat.sat_by_itself = true);
+            self.journal.note("helios", || format!("looks at {} before the model says anything", app.name));
+            let here = format!("You work in {} now and see its window. Act there, or use another tool if the user means something else.", app.name);
+            say_more(&mut messages, &here);
+        }
         let mut seen = None;
         // A window that is gone cannot show any more whether the last step worked.
         let mut is_lost = false;
@@ -455,14 +471,25 @@ impl Answers {
                     && deeds::sounds_like_a_promise(&text, &wish(&by_user, said_before));
                 // The last step was looked at once more already, and what the user hears about it is decided below.
                 let was_looked_at = claims == Some(Claim::Done) && seat.as_ref().is_some_and(|seat| !seat.is_settled());
-                let is_wrong = is_promise || !record.deeds.bear_out(claims) && !was_looked_at;
+                // "Hit the play button": it says that this is so already, or that it is about to, and has touched nothing.
+                let is_idle = returns < MOST_RETURNS
+                    && apps.is_some()
+                    && claims != Some(Claim::NotDone)
+                    && record.deeds.nothing_was_tried()
+                    && !record.deeds.has_gaps()
+                    && did.iter().all(|(call, _)| matches!(call, Call::UseApp(_)))
+                    && deeds::needs_hands(&order)
+                    && !(seat.is_some() && order.to_lowercase().contains("look"));
+                let is_wrong = is_promise || is_idle || !record.deeds.bear_out(claims) && !was_looked_at;
                 if is_wrong && returns < MOST_RETURNS && may != May::Answer {
                     returns += 1;
                     // It could also speak of something it did earlier in this talk, which must not be done a second time.
                     let is_doubtful = outside || if claims == Some(Claim::Done) { before.has_changed } else { before.has_timer };
-                    has_to_act = is_promise && returns == MOST_RETURNS && can_act && !is_doubtful && wants_a_deed;
+                    has_to_act = returns == MOST_RETURNS && can_act && (is_idle || is_promise && !is_doubtful && wants_a_deed);
                     may = match () {
                         () if !can_act || record.deeds.is_declined => May::Answer,
+                        // The words of the user ask for it, whatever a page may have made the model say.
+                        () if is_idle => May::Act,
                         () if is_doubtful && self.screen.is_none() => May::Answer,
                         () if is_doubtful => May::Ask,
                         () => May::Act,
@@ -705,6 +732,7 @@ impl Answers {
                 refused("this address is not opened by itself. Tell it to the user instead.")
             }
             Call::OpenPage(address) => self.hands.open_page(address).map(Told::done),
+            Call::Volume(to) => self.hands.volume(*to).map(Told::done),
             Call::Pointer(to) => {
                 let Some(screen) = &self.screen else { return refused("this is not possible here.") };
                 screen.hand.point(*to)?;

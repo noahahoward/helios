@@ -1,6 +1,9 @@
 //! What Helios does for a model that talks: opens apps and pages, reminds, remembers. Which of it is allowed has been decided
 //! before, in `helios-agent`.
-use helios_agent::{answers::Hands, tools::Tool};
+use helios_agent::{
+    answers::Hands,
+    tools::{Loud, Tool},
+};
 use helios_core::{ErrorCode, Problem, Result, Settings, settings::USER_NOTES};
 use helios_models::{Search, search::Hit};
 use helios_platform::{AppId, Apps, Computer};
@@ -12,6 +15,8 @@ use std::{
 
 /// Characters of all notes together. The oldest go first.
 const MOST_NOTES: usize = 4000;
+/// "Louder" is worth three presses of the key.
+const VOLUME_STEP: f32 = 0.1875;
 
 type Ring = Arc<dyn Fn(String) + Send + Sync>;
 
@@ -69,7 +74,7 @@ fn found(hits: &[Hit]) -> String {
 
 impl Hands for AppHands {
     fn tools(&self) -> Vec<Tool> {
-        vec![Tool::Calculate, Tool::OpenApp, Tool::OpenPage, Tool::Timer, Tool::Remember, Tool::Search]
+        vec![Tool::Calculate, Tool::OpenApp, Tool::OpenPage, Tool::Timer, Tool::Remember, Tool::Volume, Tool::Search]
     }
 
     fn find_app(&self, name: &str) -> Option<String> {
@@ -107,6 +112,20 @@ impl Hands for AppHands {
         }
         let saved = self.settings.set(&USER_NOTES, &lines.join("\n"));
         Ok(if saved.is_ok() { "It is noted. The user finds it under their account." } else { "It is noted, but only until Helios quits." }.into())
+    }
+
+    fn volume(&self, to: Loud) -> Result<String> {
+        let (now, was_mute) = self.computer.volume()?;
+        let (to, is_mute) = match to {
+            Loud::Up => (now + VOLUME_STEP, false),
+            Loud::Down => (now - VOLUME_STEP, was_mute),
+            Loud::Mute => (now, true),
+            Loud::Unmute => (now, false),
+            Loud::To(part) => (f32::from(part) / 100.0, part == 0),
+        };
+        self.computer.set_volume(to.clamp(0.0, 1.0), is_mute)?;
+        let (now, is_mute) = self.computer.volume()?;
+        Ok(if is_mute { "The sound is off now.".into() } else { format!("The volume is at {:.0} of 100 now.", now * 100.0) })
     }
 
     fn search(&self, query: &str, is_stopped: &dyn Fn() -> bool) -> Result<String> {

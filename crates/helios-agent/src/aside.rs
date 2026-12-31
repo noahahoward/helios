@@ -23,19 +23,26 @@ pub enum Heard {
 const KINDS: [(&str, Heard); 3] = [("go", Heard::Go), ("wait", Heard::Wait), ("ignore", Heard::Ignore)];
 const LONGEST_VERDICT: u32 = 16;
 /// None of the examples names an app, because a small model would choose that one.
-const LISTENS: &str = r#"A microphone is open for Helios, a voice assistant on the user's computer. You get what it has just heard.
-Decide what that was. Reply with JSON.
-go: a request, a question, an answer, or a remark that is meant for Helios.
-wait: the sentence is not finished, more is coming.
-ignore: mumbling, thinking aloud, or talking to somebody else.
-If you are not sure between go and ignore, choose go.
+const LISTENS: &str = r#"A microphone is open for Helios, an assistant that controls the user's computer. It hears everything in the room: also what the user says to themselves, on the phone or to other people. You get what it has just heard. Decide what that was. Reply with JSON.
+go: the user wants something from Helios, asks it something it can answer or do, answers it, or says how it is doing.
+wait: the sentence breaks off, the next word is missing.
+ignore: everything else. The user talks to themselves, to another person or on the phone, wonders where something in the room is, comments on something they see, or only makes sounds.
 Examples:
 "what is the weather tomorrow" -> {"heard":"go"}
 "that is not what I meant" -> {"heard":"go"}
+"make it louder" -> {"heard":"go"}
+"wrong window" -> {"heard":"go"}
+"thank you" -> {"heard":"go"}
 "open the, uh" -> {"heard":"wait"}
 "and then send it to" -> {"heard":"wait"}
-"hmm where did I put that" -> {"heard":"ignore"}
-"yeah mom I already ate" -> {"heard":"ignore"}"#;
+"look for a good" -> {"heard":"wait"}
+"hmm where did I put my wallet" -> {"heard":"ignore"}
+"hold on somebody is at the door" -> {"heard":"ignore"}
+"have you done your homework sweetie" -> {"heard":"ignore"}
+"man I need a coffee" -> {"heard":"ignore"}
+"wow this thing is huge" -> {"heard":"ignore"}
+"what was his name again" -> {"heard":"ignore"}
+"uh well hmm" -> {"heard":"ignore"}"#;
 
 pub struct Aside {
     keeper: Keeper,

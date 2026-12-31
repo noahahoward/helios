@@ -21,6 +21,7 @@ mod shortcuts;
 mod sound;
 mod speak;
 mod surroundings;
+mod volume;
 
 pub use apps::MacApps;
 pub use cages::MacCages;

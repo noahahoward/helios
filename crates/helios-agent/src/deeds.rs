@@ -34,6 +34,7 @@ fn deed(call: &Call) -> Option<&'static str> {
         Call::Timer { .. } => Some("the reminder"),
         Call::Remember(_) => Some("the note"),
         Call::Pointer(_) => Some("moving the pointer"),
+        Call::Volume(_) => Some("changing the volume"),
         Call::Answer(_) | Call::Calculate(_) | Call::Search(_) | Call::UseApp(_) | Call::Ask(_) => None,
     }
 }
@@ -165,6 +166,40 @@ const VERBS: [&str; 32] = [
     "type",
     "write",
 ];
+
+/// What nobody can do by saying something.
+const ACTS: [&str; 25] = [
+    "click", "press", "hit", "tap", "open", "close", "play", "pause", "stop", "resume", "scroll", "type", "select", "move", "mute", "unmute", "launch",
+    "switch", "turn", "lower", "raise", "drag", "refresh", "skip", "look",
+];
+/// "I mean play it. Hit the play button": one of the sentences is an order that needs hands or eyes. Only the user's own words
+/// decide about that.
+pub(crate) fn needs_hands(wish: &str) -> bool {
+    let wish = wish.to_lowercase().replace(" then ", ". ").replace(" and ", ". ");
+    let polite = |word: &&str| {
+        matches!(
+            *word,
+            "" | "i" | "mean" | "no" | "can" | "could" | "you" | "please" | "hey" | "helios" | "now" | "then" | "ok" | "okay" | "and" | "just" | "so"
+        )
+    };
+    let order = |part: &str| part.split(|sign: char| !sign.is_alphabetic()).find(|word| !polite(word)).is_some_and(|word| ACTS.contains(&word));
+    wish.split(['.', '!', '?', ',', ';', '\n']).any(order)
+}
+/// The sound and the pointer have tools of their own, and what is opened is mostly an app or a page. No window has to be read for
+/// that.
+pub(crate) fn needs_no_window(wish: &str) -> bool {
+    let wish = wish.to_lowercase();
+    let first = wish
+        .split(|sign: char| !sign.is_alphabetic())
+        .find(|word| !matches!(*word, "" | "can" | "could" | "you" | "please" | "now" | "ok" | "okay" | "and" | "just"));
+    if matches!(first, Some("open" | "launch" | "switch"))
+        && !["tab", "menu", "link", "video", "here", "this", "first", "last"].iter().any(|word| wish.contains(word))
+    {
+        return true;
+    }
+    let is_about = ["volume", "sound", "louder", "quieter", "pointer", "cursor", "mouse"].iter().any(|word| wish.contains(word));
+    is_about && !wish.contains(" then ") && !wish.contains(" and ") && !wish.contains(". ")
+}
 
 /// Whether the user has told Helios to do something of that kind: "please open it", but not "a line for my play".
 pub(crate) fn wants_a_deed(wish: &str) -> bool {

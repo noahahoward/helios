@@ -372,4 +372,11 @@ pub trait Computer: Send + Sync {
     fn memory(&self) -> Memory;
     /// Bytes free on the disk this folder is or will be on.
     fn free_disk(&self, folder: &Path) -> u64;
+    /// How loud it is, from 0 to 1, and whether the sound is switched off.
+    fn volume(&self) -> Result<(f32, bool)> {
+        Err(Problem::new(helios_core::ErrorCode::Unsupported))
+    }
+    fn set_volume(&self, _to: f32, _is_mute: bool) -> Result<()> {
+        Err(Problem::new(helios_core::ErrorCode::Unsupported))
+    }
 }

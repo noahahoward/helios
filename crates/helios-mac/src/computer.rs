@@ -1,5 +1,6 @@
 //! How much memory and disk there is.
 use crate::ffi::*;
+use helios_core::Result;
 use helios_platform::{Computer, Memory, Moment};
 use objc2::{msg_send, rc::Retained, runtime::AnyObject};
 use std::{ffi::CString, os::unix::ffi::OsStrExt, path::Path, sync::OnceLock};
@@ -27,6 +28,13 @@ fn graphics() -> u64 {
 }
 
 impl Computer for MacComputer {
+    fn volume(&self) -> Result<(f32, bool)> {
+        crate::volume::volume()
+    }
+    fn set_volume(&self, to: f32, is_mute: bool) -> Result<()> {
+        crate::volume::set_volume(to, is_mute)
+    }
+
     fn now(&self) -> Moment {
         let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64);
         let mut clock = Clock::default();
