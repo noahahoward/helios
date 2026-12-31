@@ -18,6 +18,8 @@ use std::{
 
 const SITE: &str = "https://example.com";
 
+type Change = Box<dyn FnOnce(&mut Page) + Send>;
+
 #[derive(Default)]
 struct Page {
     address: String,
@@ -29,7 +31,7 @@ struct Page {
     loses: u32,
     done: Vec<(Instant, String)>,
     /// Runs after so many actions, as a page or a user would.
-    then: Option<(usize, Box<dyn FnOnce(&mut Page) + Send>)>,
+    then: Option<(usize, Change)>,
     hangs: bool,
     /// The next look takes 20 ms, and what has the keyboard changes in between.
     focus_after_look: Option<Target>,
