@@ -117,9 +117,12 @@ fn text_of(json: &Json) -> String {
     if let Json::Text(text) = json { text.clone() } else { json.to_string() }
 }
 
-/// How long a game may take to appear, and a page to answer a key.
+/// How long a game may take to appear.
 const APPEARS: Duration = Duration::from_secs(5);
-const ANSWERS: Duration = Duration::from_millis(150);
+/// How long the board may take to change after a key. The page has dealt with the key by then, so what it stores is there at
+/// once. What it draws comes with the next picture, or later if it slides.
+const STORES: Duration = Duration::from_millis(20);
+const DRAWS: Duration = Duration::from_millis(150);
 /// So many keys in a row may do something else than the reading says.
 const SURPRISES: u32 = 8;
 
@@ -161,6 +164,12 @@ fn merge_grid(gate: &mut Gate, read: &Reading, keys: &[Combo; grid::WAYS], goal:
     let result = |how: &str, board: u64, moves: i64| {
         object(vec![("result", Json::text(how)), ("highest", Json::Int(1 << grid::highest(board))), ("moves", Json::Int(moves))])
     };
+    let answers = if matches!(read, Reading::Drawn { .. }) { DRAWS } else { STORES };
+    // The page adds one new number and nothing else. Without any change the key did nothing.
+    let fits = |before: u64, way: usize, now: u64| {
+        let expected = grid::after(before, way);
+        if now == before { expected == before } else { (0..16).filter(|at| (expected ^ now) >> (4 * at) & 15 != 0).count() <= 1 }
+    };
     loop {
         if grid::highest(board) >= goal {
             return Ok(result("reached", board, moves));
@@ -168,29 +177,26 @@ fn merge_grid(gate: &mut Gate, read: &Reading, keys: &[Combo; grid::WAYS], goal:
         let Some(way) = grid::choose(board) else { return Ok(result("lost", board, moves)) };
         gate.press(&keys[way])?;
         moves += 1;
-        let (pressed, expected) = (Instant::now(), grid::after(board, way));
+        let pressed = Instant::now();
         let next = loop {
             match read_board(gate, read, is_turned)? {
                 None => return Ok(result("lost", board, moves)),
-                Some(next) if next != board || pressed.elapsed() > ANSWERS => break next,
+                Some(next) if next != board || pressed.elapsed() > answers => break next,
                 Some(_) => gate.pause(Duration::from_micros(200))?,
             }
         };
-        // One new number is what the page adds. Anything else means that it does not do what the reading says.
-        let changed = (0..16).filter(|at| (expected ^ next) >> (4 * at) & 15 != 0).count();
-        if changed <= 1 && next != board {
+        if fits(board, way, next) {
             (surprises, board) = (0, next);
             continue;
         }
+        // A page that is just opening loses keys, then the same one is pressed again. Perhaps the cells come column by column.
         surprises += 1;
-        // Perhaps the cells come column by column.
-        if surprises == 2 {
-            is_turned = !is_turned;
-        }
         if surprises > SURPRISES {
             return say("the page does not move as the reading says. The cells must come row by row from the top left, the keys as left, right, up, down");
         }
-        board = read_board(gate, read, is_turned)?.unwrap_or(next);
+        let explains = fits(grid::turned(board), way, grid::turned(next));
+        is_turned ^= explains;
+        board = if explains { grid::turned(next) } else { next };
     }
 }
 

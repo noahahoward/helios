@@ -70,7 +70,7 @@ fn run(lines: Receiver<String>) -> Json {
     let Ok(runtime) = Runtime::new() else { return failed("no memory".into()) };
     runtime.set_memory_limit(MEMORY);
     runtime.set_max_stack_size(STACK);
-    // What is left out: Date and Performance are clocks, Promise needs somebody who comes back later.
+    // What is left out: Date and Performance are clocks. Promise is there because the engine crashes at `async` without it.
     let context = Context::builder()
         .with::<intrinsic::Eval>()
         .with::<intrinsic::Json>()
@@ -78,6 +78,7 @@ fn run(lines: Receiver<String>) -> Json {
         .with::<intrinsic::RegExpCompiler>()
         .with::<intrinsic::MapSet>()
         .with::<intrinsic::TypedArrays>()
+        .with::<intrinsic::Promise>()
         .build(&runtime);
     let Ok(context) = context else { return failed("no memory".into()) };
     let lines = Rc::new(RefCell::new(lines));
@@ -103,7 +104,10 @@ fn run(lines: Receiver<String>) -> Json {
             return Json::Null;
         }
         match script.call::<_, Value>(()).catch(&ctx) {
-            Ok(_) => object("ended", Json::Bool(true)),
+            Ok(_) => {
+                while ctx.execute_pending_job() {} // what comes after an `await`
+                object("ended", Json::Bool(true))
+            }
             Err(problem) => failed(problem.to_string()),
         }
     })

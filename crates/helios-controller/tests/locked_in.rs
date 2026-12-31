@@ -25,6 +25,8 @@ struct Page {
     controls: Vec<(String, Target, String)>,
     board: u64,
     seed: u64,
+    /// So many keys get lost, as they do while a page is opening.
+    loses: u32,
     done: Vec<(Instant, String)>,
     /// Runs after so many actions, as a page or a user would.
     then: Option<(usize, Box<dyn FnOnce(&mut Page) + Send>)>,
@@ -120,7 +122,9 @@ impl Window for FakeWindow {
         let mut page = self.page();
         if let Some(way) = ["left", "right", "up", "down"].iter().position(|name| keys.is(name)).filter(|_| page.board != 0) {
             let next = grid::after(page.board, way);
-            if next != page.board {
+            if page.loses > 0 {
+                page.loses -= 1;
+            } else if next != page.board {
                 page.board = next;
                 page.add();
             }
@@ -199,7 +203,7 @@ fn does_what_it_was_granted() {
 fn has_no_files_no_network() {
     let setting = Setting::new();
     let names = "require process fetch XMLHttpRequest WebSocket Deno Bun std os scriptArgs print console Date performance setTimeout Worker WebAssembly \
-                 navigator document window load read readFile Promise SharedArrayBuffer Atomics";
+                 navigator document window load read readFile SharedArrayBuffer Atomics";
     let script = format!("done('{names}'.split(/ +/).filter(name => typeof globalThis[name] !== 'undefined'))");
     assert_eq!(setting.run(&script).end, End::Done(Json::List(vec![])));
     // Everything there is, so that nothing new comes in unseen.
@@ -210,8 +214,9 @@ fn has_no_files_no_network() {
         "click decodeURI decodeURIComponent done elapsed encodeURI encodeURIComponent escape eval fill isFinite isNaN keep merge_grid parseFloat parseInt press \
          queueMicrotask repeat see type unescape"
     );
-    let outcome = setting.run("import('fs')");
-    assert!(broken(&outcome).contains("rror"), "{outcome:?}");
+    // No modules, not even those of the engine.
+    let import = "(async () => { for (const name of ['fs', 'std', 'os', 'qjs:std', './Cargo.toml']) try { await import(name); done(name) } catch {} done('nothing') })()";
+    assert_eq!(setting.run(import).end, End::Done(Json::text("nothing")));
 }
 
 /// Code for the page would get around every rule: it could press Buy itself.
@@ -453,13 +458,14 @@ fn nothing_is_sent_after_a_stop() {
 #[test]
 fn plays_a_game_and_notices_columns() {
     grid::prepare();
-    for path in ["", "columns"] {
+    for (path, loses) in [("", 0), ("columns", 0), ("", 1), ("", 2), ("", 5), ("columns", 3)] {
         let setting = Setting::new();
         setting.window.page().board = 0x11;
+        setting.window.page().loses = loses;
         // A debug build thinks slowly, so only to 128.
         let part = format!(r#"merge_grid({{read: {{stored: "s", path: "{path}"}}, keys: ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"], goal: 128}})"#);
         let outcome = setting.run(&format!("done({part}.highest)"));
-        assert_eq!(outcome.end, End::Done(Json::Int(128)), "{path}");
+        assert_eq!(outcome.end, End::Done(Json::Int(128)), "{path} {loses}");
         assert!(outcome.actions > 40);
     }
     // Keys in the wrong order. It says so and does not press on.

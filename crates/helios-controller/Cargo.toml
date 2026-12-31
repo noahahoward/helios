@@ -17,6 +17,11 @@ helios-test = { path = "../helios-test" }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 helios-mac = { path = "../helios-mac" }
+objc2 = "0.6"
+
+[[test]]
+name = "fast_2048"
+harness = false
 
 [lints]
 workspace = true

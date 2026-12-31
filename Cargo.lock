@@ -1770,6 +1770,7 @@ dependencies = [
  "helios-mac",
  "helios-platform",
  "helios-test",
+ "objc2 0.6.5",
  "rquickjs",
 ]
 
