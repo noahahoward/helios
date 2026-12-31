@@ -678,8 +678,6 @@ impl Answers {
         let bad = || Problem::about(ErrorCode::BadReply, &name);
         let (mut steps, mut failures, mut searches, mut circles, mut questions) = (0, 0, 0, 0, 0);
         let mut did: Vec<(Call, bool)> = vec![];
-        // Files this task has moved to the trash.
-        let mut trashed = 0;
         let (mut returns, mut may) = (0, May::Act);
         // It has announced the same thing twice and done nothing. Now it can only choose a tool.
         let mut has_to_act = false;
@@ -1161,9 +1159,8 @@ impl Answers {
                     })
                 }
                 (Call::UseFile { file, to }, Some(screen)) if !is_again => {
-                    let used = self.use_file((*file, *to), (screen, task), (&by_user, &order, trashed), stop);
+                    let used = self.use_file((*file, *to), (screen, task), &by_user, stop);
                     used.map(|(told, verdict, words)| {
-                        trashed += usize::from(told.is_done && *to == Use::Trash);
                         record.deeds.is_declined |= verdict == Some(Verdict::Declined);
                         instead = words;
                         told
@@ -1481,7 +1478,7 @@ impl Answers {
         &self,
         (number, to): (usize, Use),
         (screen, task): (&Screen, &NewTask),
-        (by_user, order, trashed): (&str, &str, usize),
+        by_user: &str,
         stop: StopToken,
     ) -> Result<(Told, Option<Verdict>, Option<String>), Problem> {
         let known = lock(&self.talk).shelf.get(number).cloned();
@@ -1498,7 +1495,7 @@ impl Answers {
                 files.show(&file)?;
                 (Told::done("It is shown in its folder in the Finder now."), None, None)
             }
-            Use::Trash => match files::trash(&*files, &file, (order, trashed), &screen.hand.approvals, stop)? {
+            Use::Trash => match files::trash(&*files, &file, &screen.hand.approvals, stop)? {
                 Trashed::Done(line) => (Told::done(line + ALL_OF_IT), Some(Verdict::Confirmed), None),
                 Trashed::Not(why) => (Told::not(format!("Not done: {why}")), None, None),
                 Trashed::Declined(why) => (Told::not(format!("Not done: {why}")), Some(Verdict::Declined), None),

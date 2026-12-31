@@ -178,8 +178,7 @@ pub(crate) fn find(files: &dyn Files, wanted: &Wanted, shelf: &mut Shelf) -> Res
     Ok((lines.join("\n"), is_there))
 }
 
-/// Whether these words of the user ask for something to be deleted. Only English and German. For everyone else the card stands
-/// for it, so a "no" here never forbids anything.
+/// Whether these words of the user ask for something to be deleted, in English or German. Only for looking whether an answer fits.
 pub(crate) fn asks_to_delete(wish: &str) -> bool {
     let wish = wish.to_lowercase().replace('’', "'");
     let has = |any: &[&str]| looks::words(&wish).any(|word| any.contains(&word));
@@ -188,51 +187,15 @@ pub(crate) fn asks_to_delete(wish: &str) -> bool {
     is_order && !has(&["not", "never", "without", "nicht"]) && !wish.contains("don't")
 }
 
-/// "Delete them all", "the last three".
-fn means_several(wish: &str) -> bool {
-    let wish = wish.to_lowercase();
-    looks::words(&wish).any(|word| {
-        matches!(word, "all" | "every" | "both" | "them" | "these" | "those" | "files" | "folders" | "recordings" | "screenshots" | "videos" | "pictures")
-            || matches!(word, "documents" | "pdfs" | "two" | "three" | "four" | "five")
-    })
-}
-
-/// Whether the user's own words leave no doubt that it is this file: the newest one of a kind. A word of its name is not enough, and
-/// what the model has searched for does not count.
-fn is_meant(files: &dyn Files, file: &File, order: &str, deleted: usize) -> bool {
-    let meant = Wanted { words: vec![], ..wanted(Sort::Any, Place::Anywhere, order) };
-    let kind = match meant.sort {
-        Sort::Any => [Sort::Folder, Sort::Pdf, Sort::Video, Sort::Picture, Sort::Audio, Sort::Document]
-            .into_iter()
-            .find(|sort| looks::words(&order.to_lowercase()).any(|word| word.strip_suffix('s').unwrap_or(word) == sort.word())),
-        sort => Some(sort),
-    };
-    let Some(sort) = kind else { return false };
-    let order = order.to_lowercase();
-    // "On my desktop": then it has to lie there.
-    let place = Place::ALL.into_iter().find(|place| *place != Place::Anywhere && looks::words(&order).any(|word| word == place.word())).unwrap_or_default();
-    let is_there = place.folder().is_none_or(|folder| file.path.components().any(|part| part.as_os_str() == folder));
-    let of_kind = Wanted { sort, place, ..meant };
-    // Several at once, or a second one, always need a yes: nobody can tell from the words which ones are meant.
-    if deleted > 0 || means_several(&order) || !is_there || !of_kind.fits(&file.name(), file.is_folder) {
-        return false;
-    }
-    let has = |any: &[&str]| looks::words(&order).any(|word| any.contains(&word));
-    // A folder nobody could look into may hold a newer one.
-    let is_first = |found: helios_platform::files::Found| found.closed.is_empty() && found.files.first().is_some_and(|one| one.is_still(file));
-    has(&["newest", "latest", "last", "recent"]) && files.find(&of_kind, 1).is_ok_and(is_first)
-}
-
-/// Moves it to the trash after the user's yes. `deleted`: how many this task has moved there already. In words for the model.
-pub(crate) fn trash(files: &dyn Files, file: &File, (order, deleted): (&str, usize), approvals: &Approvals, stop: StopToken) -> Result<Trashed> {
+/// Moves it to the trash after the user's yes. In words for the model.
+pub(crate) fn trash(files: &dyn Files, file: &File, approvals: &Approvals, stop: StopToken) -> Result<Trashed> {
     let now = files.look(&file.path)?;
     if now.which != file.which {
         return Ok(Trashed::Not("another file has this name now. Look for it again.".into()));
     }
-    // With full autonomy nobody is asked, so there the user's own words have to mean this very file. A page or a file name could
-    // have made the model want this, and a folder may hold more than anybody thinks of.
-    let is_asked_for = asks_to_delete(order) && !now.is_folder && !now.holds_more && is_meant(files, &now, order, deleted);
-    let assessment = Assessment { level: Level::Ask, category: Category::Delete, rule: "moves a file to the trash", may_cost: !is_asked_for };
+    // It asks with full autonomy as well: small models mix files up, and the name of a file or a page may have made one want this.
+    // Whether the user has meant this very file cannot be read from their words with certainty.
+    let assessment = Assessment { level: Level::Ask, category: Category::Delete, rule: "moves a file to the trash", may_cost: true };
     let facts = vec![
         Fact { name: if now.is_folder { "Folder" } else { "File" }, value: now.name() },
         Fact { name: "In", value: folder(&now) },
@@ -293,7 +256,6 @@ mod tests {
         for wish in ["find my newest recording", "find it but don’t delete it", "do not trash it", "open the report"] {
             assert!(!asks_to_delete(wish), "{wish}");
         }
-        assert!(means_several("delete all my screenshots") && !means_several("delete the newest screen recording"));
     }
 
     #[test]
