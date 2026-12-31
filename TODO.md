@@ -8,6 +8,11 @@ what has changed for the user goes into `CHANGELOG.md`.
 - [ ] Everything the best agents of this kind can do. First: drawing on the screen, pausing a film at the right picture, reacting to the camera.
 - [ ] Use the computer like a very fast person, and open no windows of its own. Games such as 2048 are played in the default browser of the user, in
       front, with real keys. Today they open a small window of Helios, sometimes behind the others.
+- [ ] Everyday requests, measured with the cases `day-*` and `kinds-*` of `helios --trial`: only about half of them work. Most failures are Helios' own:
+      rules that stop a right step, things on the page it has not read. Then ten everyday tasks in the apps of the Mac, each checked at the end.
+- [ ] Several steps in one reply, what is new on the screen said first, and results read back without asking the model again.
+- [ ] Finding a moment in any film by what happens in it, and pausing there: tools narrow it down, a model that sees recognises it, tools find the frame.
+- [ ] Working from the picture alone, as in iPhone Mirroring: find by what is written or drawn, press long, drag, and look after every step whether it worked.
 - [ ] Merge into `main`, so that updates begin to arrive: Helios follows only that branch. The install line in the README works for everybody
       from then on.
 - [ ] "Only my voice" with a real microphone: does it still know the user on another day, with noise, with headphones? See `docs/findings/voiceprint.md`.

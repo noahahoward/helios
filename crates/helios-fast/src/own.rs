@@ -179,8 +179,10 @@ pub struct OwnWindow {
 /// How the window looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shown {
-    /// Behind the windows of the user, who may look at it at any time.
+    /// In front of the windows of the user, who has asked for it.
     Window { width: u16, height: u16 },
+    /// The same, as large as the screen allows, with the menu bar and the Dock still there.
+    Large,
     /// Nowhere. For tests.
     Hidden,
 }
@@ -213,16 +215,24 @@ impl OwnWindow {
         // Nothing a page sends is ever kept as a file.
         self.pipe.ask("Browser.setDownloadBehavior", object(vec![("behavior", Json::text("deny"))]), &check)?;
         let mut target = vec![("url", Json::text("about:blank"))];
+        if shown != Shown::Hidden {
+            target.push(("newWindow", Json::Bool(true)));
+        }
         if let Shown::Window { width, height } = shown {
-            target.extend([
-                ("newWindow", Json::Bool(true)),
-                ("background", Json::Bool(true)),
-                ("width", Json::Int(width.into())),
-                ("height", Json::Int(height.into())),
-            ]);
+            target.extend([("width", Json::Int(width.into())), ("height", Json::Int(height.into()))]);
         }
         let text = |json: Json, name: &str| json.get(name).and_then(Json::as_str).map(String::from).ok_or(No::End(End::Gone));
         self.frame = text(self.pipe.ask("Target.createTarget", object(target), &check)?, "targetId")?;
+        if shown == Shown::Large {
+            let place = self.pipe.ask("Browser.getWindowForTarget", object(vec![("targetId", Json::text(&self.frame))]), &check)?;
+            let window = place.get("windowId").and_then(Json::as_int).ok_or(No::End(End::Gone))?;
+            let large = object(vec![("windowState", Json::text("maximized"))]);
+            // A smaller window plays just as well.
+            match self.pipe.ask("Browser.setWindowBounds", object(vec![("windowId", Json::Int(window)), ("bounds", large)]), &check) {
+                Ok(_) | Err(No::Say(_)) => {}
+                Err(no) => return Err(no),
+            }
+        }
         let attach = object(vec![("targetId", Json::text(&self.frame)), ("flatten", Json::Bool(true))]);
         self.pipe.session = Some(text(self.pipe.ask("Target.attachToTarget", attach, &check)?, "sessionId")?);
         self.pipe.ask("Page.enable", object(vec![]), &check)?;

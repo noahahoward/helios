@@ -1662,8 +1662,10 @@ impl Answers {
                 }
                 self.hands.open_app(&app).map(Told::done)
             }
-            Call::OpenPage(address) if !tools::may_open(address, known.by_user, known.outside) => {
-                refused("this address is not opened by itself. Tell it to the user instead.")
+            Call::OpenPage(address)
+                if !tools::may_open(address, known.by_user, known.outside) && !crate::sites::is_wanted(address, known.by_user, &self.private()) =>
+            {
+                refused("this address is not opened by itself. Get there with a search or a link, or tell it to the user.")
             }
             Call::OpenPage(address) => self.hands.open_page(address).map(Told::done),
             Call::Volume(to) => self.hands.volume(*to).map(Told::done),

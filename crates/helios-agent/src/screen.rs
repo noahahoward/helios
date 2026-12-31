@@ -243,8 +243,9 @@ pub(crate) fn hint(app: &App) -> &'static str {
     match Group::of(&app.id.0) {
         Some(Group::Browser) => {
             "In a browser press these keys: cmd+t opens a new tab, cmd+w closes the tab, ctrl+tab goes to the next one, cmd+left goes back, and \
-             cmd+l goes to the address, where you write a page or words to search for and press return. For a game or anything else on the web, search for it \
-             like this and click a result.\n"
+             cmd+l goes to the address, where you write a page or words to search for and press return. If the user names a site and you know the \
+             address of the page they want, use open_url, once for each page: it opens in a new tab. For a game or anything else on the web, search for it \
+             and click a result. Videos on every page: space pauses and plays, right and left skip some seconds, home goes to the start.\n"
         }
         Some(Group::Messaging) if app.id.0 == "com.apple.MobileSMS" => {
             "In Messages: choose the talk with that person if it is in the list and not selected. First write the text into the field Message, and only then press return to send it. If there is no such talk, \
@@ -344,12 +345,18 @@ fn aim(scene: &Scene, action: &Action, meant: Option<&str>) -> Aim {
         let known: Vec<_> = all.flat_map(|name| telling(name)).collect();
         wanted.iter().filter(|word| known.iter().any(|known| known == *word || word.len() > 3 && known.contains(word.as_str()))).count()
     };
-    if called(on, element) * 2 >= wanted.len() {
+    // What the model writes as the name it has read in the list. If this control only has the words in some other name of its, or in part, and
+    // another one is called just that, the number was the mistake.
+    let is_named = |name: &str| name.trim().eq_ignore_ascii_case(meant.trim());
+    let shown: Vec<_> = telling(&element.label);
+    let says_it = wanted.iter().all(|word| shown.contains(word));
+    let is_just_that = |id: &&String| scene.element(id).is_some_and(|other| is_named(&other.label));
+    let is_elsewhere = !says_it && of_app.is_none() && (list.iter().any(|id| is_just_that(&id)) || word_in_picture(scene, meant.trim()).is_some());
+    if !is_elsewhere && called(on, element) * 2 >= wanted.len() {
         return Aim::Right;
     }
     let fits: Vec<_> = list.iter().filter_map(|id| Some((id, scene.element(id)?))).filter(|(id, other)| called(id, other) == wanted.len()).collect();
     // "Play" is the button that says just that, before "Play" anything else.
-    let is_named = |name: &str| name.trim().eq_ignore_ascii_case(meant.trim());
     let exact: Vec<_> = fits.iter().filter(|(id, other)| is_named(&other.label) || scene.symbol_of(id).is_some_and(|app| is_named(&app))).copied().collect();
     let fits = if exact.is_empty() { fits } else { exact };
     if let [(on, first), rest @ ..] = &fits[..]
@@ -358,7 +365,7 @@ fn aim(scene: &Scene, action: &Action, meant: Option<&str>) -> Aim {
         return Aim::At(with(on));
     }
     // "EASY" may be a mere word on the page, as in a game that is drawn. Then it is that place in the picture.
-    if fits.is_empty()
+    if (fits.is_empty() || is_elsewhere)
         && matches!(action, Action::Click(_))
         && let Some(place) = word_in_picture(scene, meant.trim())
     {
@@ -383,13 +390,13 @@ fn aim(scene: &Scene, action: &Action, meant: Option<&str>) -> Aim {
     Aim::Wrong(format!("not done: {on} {is_called}. {more}{point} Look at the list again, and write what stands on the control you choose."))
 }
 
-/// The place of the only text on a page that says just this.
+/// The place of the text on a page that says just this. Of two, such as one among the suggested and one among all, the first. With more of them
+/// nobody knows which is meant.
 fn word_in_picture(scene: &Scene, word: &str) -> Option<Action> {
     let seen = scene.view.as_ref()?.picture.captured;
     let is_word = |element: &&Element| element.in_page && matches!(element.role, Role::Text | Role::Heading) && element.label.trim().eq_ignore_ascii_case(word);
-    let mut all = scene.tree.elements.iter().filter(is_word);
-    let (one, None) = (all.next()?, all.next()) else { return None };
-    let at = one.visible?;
+    let all: Vec<_> = scene.tree.elements.iter().filter(is_word).filter_map(|element| element.visible).take(3).collect();
+    let at = all.first().filter(|_| all.len() < 3)?;
     let (x, y) = ((at.x + at.width / 2.0 - seen.x) / seen.width * 1000.0, (at.y + at.height / 2.0 - seen.y) / seen.height * 1000.0);
     let is_inside = |place: &f64| (0.0..=1000.0).contains(place);
     (is_inside(&x) && is_inside(&y)).then(|| Action::ClickAt { x: x.round() as u16, y: y.round() as u16 })

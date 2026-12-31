@@ -46,7 +46,7 @@ const TRIES: usize = 6;
 const LONGEST: Duration = Duration::from_secs(120);
 /// Falling blocks go on until the user has seen enough.
 const LONGEST_BLOCKS: Duration = Duration::from_secs(60 * 60);
-const MERGE_SIZE: Shown = Shown::Window { width: 760, height: 900 };
+const MERGE_SIZE: Shown = Shown::Large;
 const BLOCKS_SIZE: Shown = Shown::Window { width: 1240, height: 960 };
 const WORLD_SIZE: Shown = Shown::Window { width: 1100, height: 760 };
 const FRAMES: u32 = 60;
@@ -340,7 +340,9 @@ impl Arcade {
         let window = kept.insert(OwnWindow::open(&*self.cages, &browser, &self.run, size)?);
         // The user has asked for it, so it comes to the front.
         let app = App { pid: window.process(), id: browser.id.clone(), name: browser.id.0.clone() };
-        let _ = self.apps.activate(&app);
+        if self.apps.activate(&app).is_err() {
+            let _ = self.apps.activate(&app); // a program that has just begun is not always taken at the first time
+        }
         match &wish.game.how {
             How::Merge { pages, own } => self.merge(wish.game.name, window, pages, own, (signal, stop, arbiter)),
             How::Blocks { page, start, again, rules } => self.stack(wish, window, &app, (page, *start, *again, rules), (signal, stop, arbiter), talk),

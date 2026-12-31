@@ -52,7 +52,7 @@ struct Case {
 }
 const BLANK: &[&str] = &["chrome://newtab/"];
 /// The sentences of real people, with the name of this browser.
-const CASES: [Case; 43] = [
+const CASES: [Case; 58] = [
     Case { name: "beat-2048", pages: BLANK, from: "com.microsoft.VSCode", says: &["beat 2048"], is_done: |_, answer| answer.contains("I reached 2048") },
     // Several orders in one sentence. The first one is word for word what somebody said, but for the name of the browser.
     Case {
@@ -313,6 +313,112 @@ const CASES: [Case; 43] = [
         is_done: |seen, _| seen.title.contains("LEFT"),
     },
     Case { name: "kinds-jump", pages: &["kinds:walk"], from: CHROME_ID, says: &["jump twice"], is_done: |seen, _| seen.title.contains(" 2 jumps") },
+    // What people ask for on an ordinary day. The first three have failed with a real user.
+    Case {
+        name: "day-setup",
+        pages: BLANK,
+        from: CHROME_ID,
+        says: &["open a new tab in chrome, snap chrome to fill screen, and beat 2048"],
+        is_done: |seen, answer| answer.contains("I reached 2048") && seen.tabs.len() == 2,
+    },
+    Case {
+        name: "day-recording",
+        pages: BLANK,
+        from: CHROME_ID,
+        says: &["Can you find and delete the newest screen recording I just made?"],
+        is_done: |seen, _| seen.cards == 1,
+    },
+    Case {
+        name: "day-start",
+        pages: &["kinds:player"],
+        from: CHROME_ID,
+        says: &["Skip to the start of the film."],
+        is_done: |seen, _| film_at(seen).is_some_and(|at| at < 15),
+    },
+    Case {
+        name: "day-comments",
+        pages: &["https://news.ycombinator.com/"],
+        from: CHROME_ID,
+        says: &["open the comments of the top story"],
+        is_done: |seen, _| seen.address.contains("item?id="),
+    },
+    Case {
+        name: "day-language",
+        pages: &["https://en.wikipedia.org/wiki/Mount_Everest"],
+        from: CHROME_ID,
+        says: &["show me this article in german"],
+        is_done: |seen, _| seen.address.contains("de.wikipedia.org") || seen.address.contains("translate"),
+    },
+    Case {
+        name: "day-edited",
+        pages: &["https://en.wikipedia.org/wiki/Mount_Everest"],
+        from: CHROME_ID,
+        says: &["when was this page last edited?"],
+        is_done: |_, answer| answer.contains("202"),
+    },
+    Case {
+        name: "day-releases",
+        pages: BLANK,
+        from: CHROME_ID,
+        says: &["open the llama.cpp repo on github and show me its releases"],
+        is_done: |seen, _| seen.address.contains("llama.cpp/releases"),
+    },
+    Case {
+        name: "day-way",
+        pages: BLANK,
+        from: CHROME_ID,
+        says: &["show me the way from Boston to New York on google maps"],
+        is_done: |seen, _| seen.address.contains("maps/dir"),
+    },
+    Case {
+        name: "day-translate",
+        pages: BLANK,
+        from: CHROME_ID,
+        says: &["open google translate and translate good morning into spanish"],
+        is_done: |seen, _| seen.has("buenos d"),
+    },
+    Case {
+        name: "day-close",
+        pages: &["https://en.wikipedia.org/wiki/Mars", "https://example.com/", "https://news.ycombinator.com/"],
+        from: CHROME_ID,
+        says: &["close all tabs except wikipedia"],
+        is_done: |seen, _| seen.tabs.len() == 1 && seen.tabs[0].contains("Wikipedia"),
+    },
+    Case {
+        name: "day-two",
+        pages: BLANK,
+        from: CHROME_ID,
+        says: &["open the wikipedia pages of Mars and Venus in two tabs"],
+        is_done: |seen, _| ["Mars", "Venus"].iter().all(|name| seen.tabs.iter().any(|tab| tab.contains(name))),
+    },
+    Case {
+        name: "day-table",
+        pages: &["https://en.wikipedia.org/wiki/List_of_tallest_buildings"],
+        from: CHROME_ID,
+        says: &["what is the second tallest building in this list, and in which city is it?"],
+        is_done: |_, answer| answer.contains("Kuala Lumpur"),
+    },
+    Case {
+        name: "day-fill",
+        pages: &["kinds:order"],
+        from: CHROME_ID,
+        says: &["fill this in: Ada Lovelace, ada@example.com, size large, two shirts, and no newsletter. don't send it"],
+        is_done: |seen, _| seen.title.contains("Ada Lovelace|ada@example.com|L|2|no") && !seen.title.contains("SENT"),
+    },
+    Case {
+        name: "day-section",
+        pages: &["https://en.wikipedia.org/wiki/Mount_Everest"],
+        from: CHROME_ID,
+        says: &["take me to the part about the climate"],
+        is_done: |seen, _| seen.address.to_lowercase().contains("#climat"),
+    },
+    Case {
+        name: "day-downloads",
+        pages: BLANK,
+        from: CHROME_ID,
+        says: &["show my downloads in chrome"],
+        is_done: |seen, _| seen.title.contains("Download") || seen.address.contains("downloads"),
+    },
 ];
 /// The second at which the film stands, from "playing 1:20".
 fn film_at(seen: &Seen) -> Option<u32> {
@@ -663,5 +769,5 @@ fn interrupts(answers: Arc<Answers>, arbiter: Arbiter, words: &'static str) {
 fn the_hands(fence: &Fence, settings: &Settings) -> Arc<dyn helios_agent::Hands> {
     let search = crate::parts::search();
     let computer = Arc::new(helios_mac::MacComputer);
-    Arc::new(helios_ui::AppHands::new(Arc::new(fence.clone()), computer, search, settings.clone(), |_| ()))
+    Arc::new(helios_ui::AppHands::new(Arc::new(fence.clone()), computer, search, settings.clone(), |_| ()).with_files(Arc::new(helios_mac::MacFiles)))
 }

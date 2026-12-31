@@ -296,6 +296,29 @@ fn a_word_on_a_page_that_is_named_is_clicked_at_its_place() {
     assert!(s.b.screen.log().is_empty(), "the button with that number stays alone");
 }
 
+/// The right name with the number of something else: a link beside it that has the word somewhere in its other names, or a field. In lists that
+/// a page has opened the entries are often mere words, and the same one may stand among the suggested and among all.
+#[test]
+fn the_name_counts_and_not_the_number_beside_it() {
+    let word = |role: Role, label: &str, at: u16| Element { in_page: true, page: "https://code.example/a".into(), actions: vec![], ..control(role, label, at) };
+    let report = Element { names: vec!["Report releases and more".into()], ..word(Role::Link, "Report repository", 0) };
+    let field = word(Role::Field, "Search languages", 0);
+    for (first, name) in [(report, "Releases"), (field, "Deutsch")] {
+        let click = format!(r#"{{"say":"","do":"click","label":"{name}","on":"e1","expect":""}}"#);
+        let (one, two) = (word(Role::Text, name, 1), word(Role::Text, name, 3));
+        let place = one.frame;
+        let s = seeing("named", vec![first, one, two], &[USE, &click, &says("There.")], true);
+        s.b.screen.world().tree.app.id = AppId("com.google.Chrome".into());
+        s.feed.write(name, place);
+        let _cards = cards_refused(&s.b);
+        s.b.ask("show it");
+        assert!(s.b.screen.log().is_empty(), "{name}: the control with that number stays alone");
+        // Nothing is known of what lies there in this pretended page, so it asks, and hears a no.
+        let told = s.b.asked().pop().unwrap();
+        assert!(!told.contains("Nothing in the list is called") && told.contains("a place in the picture"), "{name}: {told}");
+    }
+}
+
 fn in_a_browser(name: &str, script: &[&str]) -> (Sees, NewTask) {
     let s = seeing(name, bold(), script, true);
     s.b.screen.world().tree.app.id = AppId("com.google.Chrome".into());

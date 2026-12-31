@@ -26,6 +26,8 @@ addEventListener('keydown', event => {
   if (key === ' ' || key === 'k') plays = !plays
   else if (key === 'arrowright' || key === 'l') at += 10
   else if (key === 'arrowleft' || key === 'j') at = Math.max(0, at - 10)
+  else if (key === 'home' || key === '0') at = 0
+  else if (key === 'end') at = 600
   else if (key === 'm') muted = !muted
   else if (key === 'f') wide = !wide
   else return

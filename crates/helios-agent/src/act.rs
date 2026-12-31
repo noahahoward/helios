@@ -396,6 +396,10 @@ impl Hand {
         if matches!(action, Action::Type { text, .. } if is_search(text)) && target.is_some_and(|field| leads_somewhere(&scene.tree.app, field)) {
             known += SEARCH_WORDS;
         }
+        let is_wanted = crate::sites::is_wanted(&address, &work.by_user, &work.private);
+        if is_wanted {
+            known += &format!("\n{address}");
+        }
         let carries_private = match action {
             // Together with what stands there already: a word in two halves is still the word.
             Action::Type { text, .. } if text.trim().chars().count() == 1 => !work.private.is_empty(),
@@ -421,7 +425,9 @@ impl Hand {
                 || crate::tools::is_named(name, &work.by_user)
                 || crate::looks::apps_for(&work.by_user).contains(&name.as_str()),
             has_typed_here: work.typed.contains(&work.window(scene)),
-            is_known_address: crate::tools::may_open(&address, &work.by_user, work.has_read_outside) || crate::sites::is_named_home(&address, &work.by_user),
+            is_known_address: is_wanted
+                || crate::tools::may_open(&address, &work.by_user, work.has_read_outside)
+                || crate::sites::is_named_home(&address, &work.by_user),
             opens: opens.map(|(id, _, path)| (id, path)),
             own_pid: self.own_pid,
         }

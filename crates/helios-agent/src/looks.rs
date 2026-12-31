@@ -37,7 +37,15 @@ const EYES: [&str; 26] = [
     "enter",
     "sort",
 ];
-const ABOUT_THE_SCREEN: [&str; 26] = [
+const ABOUT_THE_SCREEN: [&str; 34] = [
+    "this list",
+    "this table",
+    "this article",
+    "this text",
+    "this form",
+    "this thread",
+    "this story",
+    "fill this",
     "get rid of",
     "the headline",
     "the cookie",
@@ -291,6 +299,7 @@ mod tests {
             "read this to me",
             "what is playing right now?",
             "reply to Ben",
+            "what is the second tallest building in this list, and in which city is it?",
             "play the video. then lower my macos volume. then open a new brave tab, tetris, and stop there",
         ] {
             assert!(needs_look(wish, false), "{wish}");

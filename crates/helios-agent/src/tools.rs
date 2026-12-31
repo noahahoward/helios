@@ -620,6 +620,13 @@ impl Private {
         }
     }
 
+    /// The same, but only words that were really read, and not what might have stood in a picture as well. For places where nobody but a site that
+    /// the user has named can see them.
+    pub fn read_in(&self, text: &str, known: &str) -> Vec<String> {
+        let known: HashSet<_> = words(known).collect();
+        words(text).filter(|word| Self::counts(word) && self.words.contains(word) && !known.contains(word)).collect()
+    }
+
     /// Those in `text` that are private and that `known`, what the user has said, does not have.
     pub fn words_in(&self, text: &str, known: &str) -> Vec<String> {
         let known: HashSet<_> = words(known).collect();

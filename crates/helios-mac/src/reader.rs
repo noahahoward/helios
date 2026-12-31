@@ -1002,6 +1002,27 @@ impl MacReader {
     }
 }
 
+/// So many steps up from what has the keyboard.
+const BOX_STEPS: usize = 14;
+/// The largest part of a page around this that is still clearly smaller than the window: an opened menu, a question, a form.
+fn box_around(node: &Ax, window: Rect) -> Option<Ax> {
+    let (mut at, mut largest) = (node.clone(), None);
+    for _ in 0..BOX_STEPS {
+        let [parent] = at.ask(["AXParent"]).ok()?;
+        at = ax(&parent)?;
+        if kind(&at)? == "AXWebArea" {
+            return largest;
+        }
+        if let Some(frame) = frame(&at).filter(|frame| frame.width > 0.0 && frame.height > 0.0) {
+            if frame.width * frame.height > window.width * window.height * 0.5 {
+                return largest;
+            }
+            largest = Some(at.clone());
+        }
+    }
+    None // whatever this is, it is no page
+}
+
 impl ScreenReader for MacReader {
     fn read(&self, app: &App, limits: Limits) -> Result<Tree> {
         let gone = || Problem::about(ErrorCode::AppNotFound, &app.name);
@@ -1103,10 +1124,32 @@ impl ScreenReader for MacReader {
         if !tree.elements.iter().any(|element| element.states.contains(&State::Focused))
             && let Some(keyboard) = ax(&keyboard)
         {
-            let within = context(&keyboard);
-            let (mut found, _) = tree::read(&Reading, vec![keyboard], EVERYWHERE, within, Limits { listed: 1, visited: 1, ..limits });
-            found.retain(|element| !matches!(element.role, Role::Group | Role::Area));
-            tree.elements.extend(found);
+            // A menu or a question that a long page has just opened often stands at its very end, where nobody has got to. Whoever opens it
+            // mostly puts the keyboard into it.
+            if tree.truncated
+                && let Some(opened) = box_around(&keyboard, frame)
+            {
+                let within = context(&opened);
+                let room = Limits { listed: 100, visited: 800, total: limits.total / 2, ..limits };
+                let (found, is_cut, has_vault) = tree::read_noting_vaults(&Reading, vec![opened], frame, within, room);
+                tree.truncated |= is_cut;
+                if has_vault {
+                    let mut known = self.known();
+                    known.skipped.push(app.pid);
+                    known.whole = None;
+                    tree.has_vault = true;
+                }
+                let is_new =
+                    |element: &Element| native(element).is_ok_and(|one| !tree.elements.iter().any(|other| native(other).is_ok_and(|two| one.0 == two.0)));
+                let found: Vec<_> = found.into_iter().filter(is_new).collect();
+                tree.elements.extend(found);
+            }
+            if !tree.elements.iter().any(|element| element.states.contains(&State::Focused)) {
+                let within = context(&keyboard);
+                let (mut found, _) = tree::read(&Reading, vec![keyboard], EVERYWHERE, within, Limits { listed: 1, visited: 1, ..limits });
+                found.retain(|element| !matches!(element.role, Role::Group | Role::Area));
+                tree.elements.extend(found);
+            }
         }
         Ok(tree)
     }

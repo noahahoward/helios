@@ -206,6 +206,8 @@ const WAY_KEYS: &str = "up down left right pageup pagedown home end esc tab shif
 const SAFE_COMBOS: &str = "cmd+a cmd+z cmd+shift+z cmd+x cmd+s cmd+shift+s cmd+n cmd+shift+n cmd+t cmd+shift+t cmd+w cmd+b cmd+i cmd+u cmd+l cmd+equal cmd+minus \
                            cmd+0 cmd+shift+g cmd+comma cmd+p cmd+m cmd+h cmd+q cmd+1 cmd+2 cmd+3 cmd+4 cmd+5 cmd+6 cmd+7 cmd+8 cmd+9 ctrl+a ctrl+e ctrl+tab \
                            ctrl+shift+tab opt+delete cmd+delete";
+/// In a browser these only show its own lists: downloads, history, bookmarks, and the window without its frame.
+const BROWSER_COMBOS: &str = "cmd+shift+j cmd+opt+l cmd+y cmd+opt+b cmd+shift+b cmd+shift+a cmd+ctrl+f cmd+r";
 /// They lock the screen, log out or end programs.
 const LOCK_KEYS: &str = "cmd+ctrl+q cmd+shift+q cmd+shift+opt+q cmd+opt+esc";
 
@@ -391,7 +393,7 @@ fn on_key<'a>(facts: &Facts<'a>, keys: &'a Combo) -> Vec<Effect<'a>> {
         }
         letter if is_plain && !keys.shift && !in_text && facts.in_web_page && plays_with(letter, facts.page_address) => vec![Look],
         _ if is_one_of(keys, SAFE_COMBOS) => vec![Look],
-        "r" if keys.cmd && Group::of(facts.app) == Some(Group::Browser) => vec![Look],
+        _ if Group::of(facts.app) == Some(Group::Browser) && is_one_of(keys, BROWSER_COMBOS) => vec![Look],
         _ => vec![Anything],
     }
 }

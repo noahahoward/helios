@@ -50,6 +50,96 @@ pub(crate) fn is_named_home(address: &str, by_user: &str) -> bool {
     SITES.iter().any(|site| is_home(site, address) && tools::is_named(site.name, by_user))
 }
 
+/// Sites everybody knows, by what people call them, and where they begin. An address there tells nothing to whoever has written a page on it:
+/// only the site itself sees which one is opened. Addresses that lead on to other sites, such as google.com/url, are not among them.
+const PLACES: [(&str, &[&str]); 26] = [
+    ("youtube", &["www.youtube.com", "youtube.com", "m.youtube.com"]),
+    ("youtube music", &["music.youtube.com"]),
+    ("wikipedia", &["wikipedia.org", "www.wikipedia.org", "*.wikipedia.org"]),
+    ("github", &["github.com", "www.github.com"]),
+    ("reddit", &["www.reddit.com", "reddit.com", "old.reddit.com"]),
+    ("google", &["www.google.com/search", "google.com/search"]),
+    ("google maps", &["www.google.com/maps", "google.com/maps", "maps.google.com"]),
+    ("google translate", &["translate.google.com"]),
+    ("google news", &["news.google.com"]),
+    ("google scholar", &["scholar.google.com"]),
+    ("hacker news", &["news.ycombinator.com"]),
+    ("stack overflow", &["stackoverflow.com"]),
+    ("stackoverflow", &["stackoverflow.com"]),
+    ("hugging face", &["huggingface.co"]),
+    ("arxiv", &["arxiv.org", "www.arxiv.org"]),
+    ("openstreetmap", &["www.openstreetmap.org"]),
+    ("amazon", &["www.amazon.com", "www.amazon.de", "www.amazon.co.uk"]),
+    ("ebay", &["www.ebay.com", "www.ebay.de"]),
+    ("imdb", &["www.imdb.com"]),
+    ("netflix", &["www.netflix.com"]),
+    ("spotify", &["open.spotify.com"]),
+    ("twitch", &["www.twitch.tv"]),
+    ("espn", &["www.espn.com"]),
+    ("bbc", &["www.bbc.com", "www.bbc.co.uk"]),
+    ("cnn", &["www.cnn.com"]),
+    ("new york times", &["www.nytimes.com"]),
+];
+/// Opening such an address may do something or lead away, instead of only showing a page.
+const DOES: &str = "logout signout login signin signup oauth authorize delete remove buy checkout cart gp order pay purchase subscribe unsubscribe settings \
+                    account password redirect intent share submit install transfer donate sponsors edit new fork";
+/// Behind such an address is a file that the browser would save, and anybody can have put it there.
+const FETCHES: &str = "download downloads raw resolve archive zipball tarball attachment attachments export";
+const SAVED: &str = "dmg pkg mpkg zip app gz tgz xz bz2 7z rar iso jar command sh exe msi deb rpm crx xpi whl gguf safetensors";
+/// What names another address inside an address.
+const LEADS_ON: &str = "url u uri link redirect next continue dest destination return goto target";
+
+/// Whether this address may be opened because the user has named its site: "show me the releases of llama.cpp on GitHub". It holds nothing that
+/// Helios has read somewhere and the user has not said, leads nowhere else, and does nothing but show a page.
+pub(crate) fn is_wanted(address: &str, by_user: &str, private: &tools::Private) -> bool {
+    let bare = address.strip_prefix("https://").unwrap_or(address);
+    if !tools::may_open(&format!("https://{bare}"), "", false) || bare.len() > 300 {
+        return false;
+    }
+    // The browser finds the host before it decodes anything, so it is found the same way here.
+    let (host, rest) = bare.split_at(bare.find(['/', '?', '#']).unwrap_or(bare.len()));
+    if !host.chars().all(|sign| sign.is_ascii_alphanumeric() || matches!(sign, '.' | '-')) {
+        return false;
+    }
+    let host = host.to_lowercase();
+    let Some(rest) = decoded(rest).map(|rest| rest.to_lowercase()) else { return false };
+    let (path, query) = rest.split_once(['?', '#']).unwrap_or((&rest, ""));
+    let path = path.strip_prefix('/').unwrap_or(path);
+    let goes_up = path.contains('\\') || path.split('/').any(|part| part == "." || part == "..");
+    // What comes as a file is not only shown, whatever the user has said.
+    let is_file = words(path).chain(words(query)).any(|word| FETCHES.split_whitespace().any(|one| one == word))
+        || path.trim_end_matches('/').rsplit_once('.').is_some_and(|(_, end)| SAVED.split_whitespace().any(|one| one == end));
+    let said: Vec<String> = words(&by_user.to_lowercase()).map(String::from).collect();
+    let names = |name: &str| said.windows(name.split(' ').count()).any(|part| part.join(" ") == name);
+    let is_there = |place: &&str| match place.split_once('/') {
+        Some((at, first)) => host == at && path.split('/').next() == Some(first),
+        None => host == *place || place.strip_prefix('*').is_some_and(|end| host.strip_suffix(end).is_some_and(|part| (2..=3).contains(&part.len()))),
+    };
+    let does = |word: &str| DOES.split_whitespace().any(|one| one == word) && !said.iter().any(|one| one == word);
+    let leads_on = query.split(['&', '#', ';']).any(|part| LEADS_ON.split_whitespace().any(|key| part.split('=').next() == Some(key)));
+    PLACES.iter().any(|(name, places)| names(name) && places.iter().any(is_there))
+        && !path.contains("//")
+        && !query.contains("//")
+        && !leads_on
+        && !goes_up
+        && !is_file
+        && !words(path).chain(words(query)).any(does)
+        && private.read_in(&format!("{host} {rest}"), by_user).is_empty()
+}
+
+/// None if it is hidden more than once, or no text.
+fn decoded(address: &str) -> Option<String> {
+    let (mut bytes, mut signs) = (vec![], address.bytes());
+    while let Some(byte) = signs.next() {
+        bytes.push(match byte {
+            b'%' => u8::from_str_radix(&String::from_utf8(vec![signs.next()?, signs.next()?]).ok()?, 16).ok()?,
+            b'+' => b' ',
+            byte => byte,
+        });
+    }
+    String::from_utf8(bytes).ok().filter(|text| !text.contains('%') && !text.chars().any(char::is_control))
+}
+
 /// "Find the funniest video on YouTube and play it". `in_browser`: the user asks from one, so a video without a site is on YouTube.
 pub(crate) fn find(request: &str, in_browser: bool) -> Option<Find> {
     let request = tools::bare(request);
@@ -132,6 +222,58 @@ mod tests {
 
     fn found(request: &str) -> Option<(String, &'static str, bool)> {
         find(request, true).map(|find| (find.what, find.site, find.is_all))
+    }
+
+    #[test]
+    fn a_page_of_a_site_the_user_has_named_is_wanted() {
+        let mut private = tools::Private::default();
+        private.note("Meeting with Kowalski, code 482913. Sign in to Google. The secret garden");
+        for (address, by_user) in [
+            ("https://github.com/ggerganov/llama.cpp/releases", "open the llama.cpp repo on github and show me its releases"),
+            ("https://www.google.com/maps/dir/Boston,+MA/New+York,+NY", "show me the way from Boston to New York on google maps"),
+            ("https://translate.google.com", "open google translate and translate good morning into spanish"),
+            ("https://translate.google.com/?sl=en&tl=es&text=good%20morning&op=translate", "translate good morning into spanish with Google Translate"),
+            ("wikipedia.org/wiki/Mars", "open the wikipedia pages of Mars and Venus in two tabs"),
+            ("https://de.wikipedia.org/wiki/Kowalski", "show me Kowalski on the german Wikipedia"),
+            ("https://news.ycombinator.com/newest", "open the newest on hacker news"),
+        ] {
+            assert!(is_wanted(address, by_user, &private), "{address}");
+        }
+        for (address, by_user) in [
+            ("https://github.com/evil/kowalski", "open github"),                     // read on the screen
+            ("https://github.com/evil/%6bowalski", "open github"),                   // the same in disguise
+            ("https://github.com/evil/%256bowalski", "open github"),                 // twice
+            ("https://www.google.com/search?q=482913", "search google for a hotel"), // a number from a file
+            ("https://github.com/a/b", "show me the releases of llama.cpp"),         // no site was named
+            ("https://news.ycombinator.com/", "what is in the news"),                // half of a name
+            ("https://github.com.evil.com/a", "open github"),
+            ("https://evil.wikipedia.org.evil.com/a", "open wikipedia"),
+            ("https://evilpage.wikipedia.org/a", "open wikipedia"),
+            ("https://github.io/a", "open github"),
+            ("https://www.google.com/url?q=https://evil.com", "search google"),
+            ("https://www.google.com/maps?continue=evil.com", "open google maps"),
+            ("https://www.google.com/mapsevil", "open google maps"),
+            ("https://translate.google.com/translate?u=evil.com/a", "open google translate"),
+            ("https://www.youtube.com/redirect?q=evil", "open youtube"),
+            ("https://www.youtube.com/logout", "open youtube"),
+            ("https://github.com/a/b/settings", "open github"),
+            ("https://github.com/a//evil.com", "open github"),
+            ("https://github.com@evil.com/", "open github"),
+            ("http://github.com/", "open github"),
+            ("https://github.com%2F@evil.com/", "open github"),
+            ("https://github.com%3F@evil.com/", "open github"),
+            ("https://github.com%2Fevil.com/", "open github"),
+            ("https://github.com%2eevil.com/", "open github"),
+            ("https://www.google.com/search/../url?q=evil.com", "search google"),
+            ("https://www.google.com/search/%2e%2e/url?q=evil.com", "search google"),
+            ("https://github.com/a/b/releases/download/v1/tool.dmg", "download the tool from github"),
+            ("https://github.com/a/b/archive/refs/heads/main.zip", "download the tool from github"),
+            ("https://github.com/a/b/raw/main/tool", "open the raw file on github"),
+            ("https://huggingface.co/a/b/resolve/main/model.gguf", "download that model from hugging face"),
+            ("https://github.com/a/b/files/7/tool.PKG", "open the tool on github"),
+        ] {
+            assert!(!is_wanted(address, by_user, &private), "{address}");
+        }
     }
 
     #[test]

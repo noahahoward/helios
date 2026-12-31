@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Order</title>
+<!-- A form as shops have it, with every usual kind of field. The title says what stands in it. -->
+<style>body { font: 16px sans-serif; margin: 40px; max-width: 520px } label, fieldset { display: block; margin: 14px 0 } input:not([type=radio], [type=checkbox]), select { display: block; font: inherit; padding: 6px; width: 300px }</style>
+<h1>Order a shirt</h1>
+<form>
+<label>Full name <input name="who" autocomplete="off"></label>
+<label>Email <input name="mail" type="email" autocomplete="off"></label>
+<fieldset><legend>Size</legend><label><input type="radio" name="size" value="S" checked> Small</label><label><input type="radio" name="size" value="M"> Medium</label><label><input type="radio" name="size" value="L"> Large</label></fieldset>
+<label>How many <select name="count"><option>1<option>2<option>3<option>4</select></label>
+<label><input type="checkbox" name="news" checked> Send me the newsletter</label>
+<button>Place order</button>
+</form>
+<script>
+const form = document.forms[0], of = name => form.elements[name].value
+let sent = ''
+const show = () => { document.title = [of('who'), of('mail'), of('size'), of('count'), form.elements.news.checked ? 'yes' : 'no'].join('|') + sent }
+form.addEventListener('input', show); form.addEventListener('change', show)
+form.addEventListener('submit', event => { event.preventDefault(); sent = ' SENT'; show() })
+</script>
+</html>
