@@ -237,6 +237,8 @@ pub enum Permission {
     Control,
     Screen,
     Microphone,
+    /// The microphone alone, for when Helios writes down speech itself.
+    Hearing,
     Camera,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

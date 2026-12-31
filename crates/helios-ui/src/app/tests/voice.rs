@@ -4,7 +4,7 @@ use helios_actions::Category;
 use helios_agent::{Answer, Reply, TaskOrigin};
 use helios_core::StopSignal;
 use helios_engine::{Keeper, Model};
-use helios_platform::Mic;
+use helios_platform::{Computer, Mic};
 use helios_screens::{OrbFace, VoiceSign};
 use helios_voice::{SPOKEN_REPLIES, SpokenReplies};
 use std::thread::sleep;
@@ -645,6 +645,53 @@ fn the_bar_and_dialogs_end_voice() {
         assert!(!b.shortcuts.has(ESCAPE) && !b.app.speaks_now(), "Escape belongs to the dialog");
     });
     b.check();
+}
+
+/// The model of better listening, as if it were downloaded: the files have their size and take no room.
+fn better_listening(name: &str) -> (Shelf, std::path::PathBuf) {
+    let folder = std::env::temp_dir().join(format!("helios-ears-{name}-{}", std::process::id()));
+    let library = helios_models::Library { own: folder.clone(), shared: None };
+    let entry = helios_models::catalog::dictation(FakeComputer.memory());
+    for file in &entry.files {
+        let place = library.place(file);
+        std::fs::create_dir_all(place.parent().unwrap()).unwrap();
+        std::fs::File::create(place).unwrap().set_len(file.bytes).unwrap();
+    }
+    let settings = Settings::open(&folder.join("settings.json"));
+    settings.set(&shelf::DICTATION, &entry.name).unwrap();
+    let cages = Arc::new(ScriptedServer::default());
+    let keeper = Keeper::new(cages.clone(), "/engine".into(), folder.join("run"), |_| Ok(1));
+    let fetch = Arc::new(helios_models::CagedFetch { cages, program: "/none".into() });
+    (Shelf::dictation(library, keeper, Arc::new(FakeComputer), fetch, settings), folder)
+}
+
+/// With better listening on, this computer's own dictation has nothing to do, so nobody is asked to allow it.
+#[test]
+fn with_better_listening_only_the_microphone_is_asked_for() {
+    let (ears, folder) = better_listening("only-mic");
+    EARS.set(Some(ears.clone()));
+    let b = Bench::known("voice-own-ears");
+    let row = |b: &Bench| slint::Model::row_data(&b.app.windows.borrow().main.as_ref().unwrap().get_rows(), 2).unwrap();
+    assert_eq!(row(&b).name, "Microphone");
+    b.app.toggle_voice();
+    assert!(!b.voice.is_open() && b.permissions.log().is_empty());
+    b.app.ask_permission(2);
+    assert_eq!(b.permissions.log(), ["ask Hearing"]);
+    b.permissions.set(|granted| granted.microphone = true);
+    b.desk.tell(DeskNews::CameToFront);
+    b.app.access.borrow_mut().tick();
+    assert!(!b.app.access.borrow().is_waiting(), "there is no second question");
+    assert!(row(&b).good && row(&b).state == "Allowed");
+    b.app.toggle_voice();
+    assert!(b.voice.is_open());
+    // Without the model the dictation of the system is needed again.
+    b.app.change_dictation();
+    b.turn();
+    assert_eq!(row(&b).name, "Microphone and dictation");
+    assert!(!b.voice.is_open() && !row(&b).good);
+    b.app.toggle_voice();
+    assert!(!b.voice.is_open());
+    let _ = std::fs::remove_dir_all(folder);
 }
 
 /// The first use shows what the permission is for. Only the button there makes the system ask, and nothing opens by itself.

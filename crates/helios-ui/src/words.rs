@@ -155,7 +155,7 @@ pub fn voice_fix(problem: &Problem) -> Option<Fix> {
 fn state(what: Permission, allowed: Allowed, apps: &[&str]) -> String {
     match (what, allowed) {
         (_, Allowed::NotNeeded) => "Not needed on this system".into(),
-        (Permission::Microphone, Allowed::No) => "Not allowed. Only needed if you want to talk to Helios.".into(),
+        (Permission::Microphone | Permission::Hearing, Allowed::No) => "Not allowed. Only needed if you want to talk to Helios.".into(),
         (Permission::Microphone, Allowed::Some) => "Only one of the two is allowed.".into(),
         (_, Allowed::No) => "Not allowed".into(),
         (_, Allowed::Some) if apps.is_empty() => "Allowed for some apps".into(),
@@ -177,8 +177,8 @@ pub fn permission(what: Permission, access: &Access, all_wanted: bool) -> Permis
             Sign::Window,
             access.screen,
         ),
-        Permission::Microphone => (
-            "Microphone and dictation",
+        Permission::Microphone | Permission::Hearing => (
+            if what == Permission::Hearing { "Microphone" } else { "Microphone and dictation" },
             "Lets you talk to Helios. It listens only while the orb is on the screen, and this computer turns what you say into text.",
             Sign::Mic,
             access.voice,

@@ -275,6 +275,7 @@ impl App {
         });
         APP.with(|current| *current.borrow_mut() = app.me.clone());
         app.connect();
+        app.ears_changed();
         Ok(app)
     }
 
@@ -1513,7 +1514,8 @@ impl App {
     fn refresh_permissions(&self) {
         let access = self.access.borrow();
         let all = self.settings.get(&FULL_ACCESS);
-        let rows = words::PERMISSIONS.map(|what| words::permission(what, &access, all));
+        let rows =
+            words::PERMISSIONS.map(|what| words::permission(if what == Permission::Microphone { access.voice_permission() } else { what }, &access, all));
         let windows = self.windows.borrow();
         if let Some(main) = &windows.main {
             main.set_rows(list(rows.clone()));
@@ -1535,15 +1537,30 @@ impl App {
         }
     }
 
+    fn permission_of_row(&self, row: i32) -> Option<Permission> {
+        let what = words::PERMISSIONS.get(row as usize).copied()?;
+        Some(if what == Permission::Microphone { self.access.borrow().voice_permission() } else { what })
+    }
+
+    /// The model of better listening came or went, and with it the need for the dictation of the system.
+    fn ears_changed(&self) {
+        let writes_itself = self.voice.as_ref().and_then(|voice| voice.dictation.as_ref()).is_some_and(|shelf| shelf.on().is_some());
+        if self.access.borrow_mut().set_writes_itself(writes_itself) {
+            self.refresh_permissions();
+        }
+    }
+
     fn ask_permission(&self, row: i32) {
-        let Some(what) = words::PERMISSIONS.get(row as usize) else { return };
-        self.access.borrow_mut().ask(*what);
+        let Some(what) = self.permission_of_row(row) else { return };
+        self.access.borrow_mut().ask(what);
         self.wait_for_permission();
     }
 
     fn help_permission(&self, row: i32) {
-        let Some(what) = words::PERMISSIONS.get(row as usize).copied() else { return };
-        let steps = if what == Permission::Microphone {
+        let Some(what) = self.permission_of_row(row) else { return };
+        let steps = if what == Permission::Hearing {
+            "1. Open the settings with the button below and switch Helios on.\n2. Quit Helios and open it again."
+        } else if what == Permission::Microphone {
             "1. Open the settings with the button below and switch Helios on.\n2. Do the same under Speech Recognition, on the page beside it.\n\
              3. Quit Helios and open it again."
         } else {
@@ -1708,6 +1725,7 @@ mod tests {
     mod voice;
 
     thread_local!(static UPDATER: RefCell<Option<crate::update::Updater>> = const { RefCell::new(None) });
+    thread_local!(static EARS: RefCell<Option<Shelf>> = const { RefCell::new(None) });
 
     struct Paper;
     impl Platform for Paper {
@@ -1833,7 +1851,7 @@ mod tests {
                     sound: Arc::new(voice.clone()),
                     listener: Box::new(voice.clone()),
                     speaker: Box::new(voice.clone()),
-                    dictation: None,
+                    dictation: EARS.take(),
                 }),
                 updater: UPDATER.take(),
             };

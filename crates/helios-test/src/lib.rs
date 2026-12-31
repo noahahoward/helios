@@ -115,6 +115,7 @@ impl Permissions for FakePermissions {
             Permission::Screen if granted.screen => Allowed::All,
             Permission::Microphone if granted.microphone && granted.dictation => Allowed::All,
             Permission::Microphone if granted.microphone || granted.dictation => Allowed::Some,
+            Permission::Hearing if granted.microphone => Allowed::All,
             _ => Allowed::No,
         }
     }

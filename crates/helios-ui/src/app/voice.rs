@@ -78,6 +78,7 @@ impl Voice {
                     let waits = waits.clone();
                     later(move |app| {
                         waits.store(false, SeqCst);
+                        app.ears_changed();
                         app.refresh_settings();
                     });
                 }
@@ -141,6 +142,7 @@ impl App {
         if self.asks.get() || self.model.borrow().arbiter.is_locked() {
             return;
         }
+        self.ears_changed();
         self.access.borrow_mut().refresh();
         if !matches!(self.access.borrow().voice, Allowed::All | Allowed::NotNeeded) {
             self.show_main(Some(2)); // it says what for, and only its button makes the system ask
@@ -549,7 +551,7 @@ impl App {
     }
 
     /// The one button for it: get it, wait, go on, or give it back.
-    fn change_dictation(&self) {
+    pub(super) fn change_dictation(&self) {
         let Some(shelf) = self.voice.as_ref().and_then(|voice| voice.dictation.as_ref()) else { return };
         let Some(row) = shelf.rows().into_iter().next() else { return };
         let name = &row.entry.name;
@@ -562,6 +564,7 @@ impl App {
                 shelf.remove(name);
             }
         }
+        self.ears_changed();
         self.refresh_settings();
     }
 

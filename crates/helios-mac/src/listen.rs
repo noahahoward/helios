@@ -38,14 +38,22 @@ fn may_recognise() -> bool {
     unsafe { SFSpeechRecognizer::authorizationStatus() == SFSpeechRecognizerAuthorizationStatus::Authorized }
 }
 
-/// Shows macOS's own questions, each only if it was never answered. Works only in the app, because macOS ends a program that
-/// does not say in its Info.plist what for.
-pub(crate) fn ask() {
-    // SAFETY: the blocks do nothing and may run on any thread.
+/// The question about the microphone alone.
+pub(crate) fn ask_microphone() {
+    // SAFETY: the block does nothing and may run on any thread.
     unsafe {
         if microphone() == AVAudioApplicationRecordPermission::Undetermined {
             AVAudioApplication::requestRecordPermissionWithCompletionHandler(&RcBlock::new(|_| {}));
         }
+    }
+}
+
+/// Shows macOS's own questions, each only if it was never answered. Works only in the app, because macOS ends a program that
+/// does not say in its Info.plist what for.
+pub(crate) fn ask() {
+    ask_microphone();
+    // SAFETY: the block does nothing and may run on any thread.
+    unsafe {
         if SFSpeechRecognizer::authorizationStatus() == SFSpeechRecognizerAuthorizationStatus::NotDetermined {
             SFSpeechRecognizer::requestAuthorization(&RcBlock::new(|_| {}));
         }
