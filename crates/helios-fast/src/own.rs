@@ -228,12 +228,17 @@ impl OwnWindow {
 
     /// Opens a page that lies on this computer. Only for pages of Helios itself.
     pub fn go_to_file(&mut self, page: &Path, leave: &Leave) -> Result<(), Problem> {
+        self.navigate(&Self::site_of_file(page), leave)
+    }
+
+    /// Its address, the way the browser writes it.
+    pub fn site_of_file(page: &Path) -> String {
         let path: String = page
             .to_string_lossy()
             .bytes()
             .map(|byte| if byte.is_ascii_alphanumeric() || b"/-_.~".contains(&byte) { char::from(byte).to_string() } else { format!("%{byte:02X}") })
             .collect();
-        self.navigate(&format!("file://{path}"), leave)
+        format!("file://{path}")
     }
 
     fn navigate(&mut self, address: &str, leave: &Leave) -> Result<(), Problem> {

@@ -50,7 +50,9 @@ struct Case {
 }
 const BLANK: &[&str] = &["chrome://newtab/"];
 /// The sentences of real people, with the name of this browser.
-const CASES: [Case; 9] = [
+const CASES: [Case; 11] = [
+    Case { name: "beat-2048", pages: BLANK, from: "com.microsoft.VSCode", says: &["beat 2048"], is_done: |_, answer| answer.contains("I reached 2048") },
+    Case { name: "tab-2048", pages: BLANK, from: CHROME_ID, says: &["open a new tab and beat 2048"], is_done: |_, answer| answer.contains("I reached 2048") },
     Case { name: "tetris", pages: BLANK, from: CHROME_ID, says: &["open new tab, play tetris"], is_done: |seen, _| seen.tabs.len() >= 2 && is_game(seen) },
     Case {
         name: "tetris-from-code",
@@ -333,7 +335,10 @@ fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Se
     let mut screen = crate::parts::screen(settings, input.clone(), &signal, approvals, arbiter.clone(), None);
     (screen.hand.reader, screen.hand.apps) = (Arc::new(fence.clone()), Arc::new(fence.clone()));
     let hands = the_hands(&fence, settings);
-    let answers = Answers::new(keeper.clone(), hands, signal.clone(), settings.clone()).with_screen(screen).with_journal(folder.into());
+    let answers = Answers::new(keeper.clone(), hands, signal.clone(), settings.clone())
+        .with_screen(screen)
+        .with_journal(folder.into())
+        .with_arcade(crate::parts::arcade(input.clone()));
     let is_over = Arc::new(AtomicBool::new(false));
     let (over, late) = (is_over.clone(), signal.clone());
     let clock = thread::spawn(move || {

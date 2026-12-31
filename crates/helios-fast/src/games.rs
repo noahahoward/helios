@@ -16,20 +16,43 @@ pub struct Game {
     pub name: &'static str,
     /// Pages it can be played on, the best first, and how each is read.
     pages: &'static [(&'static str, &'static str)],
+    /// Helios' own page for it, for when there is no internet or the others have changed: its file, and how it is read.
+    own: (&'static str, &'static str),
 }
 /// A game may be lost by bad luck. Then another one begins.
 const TRIES: usize = 6;
 const LONGEST: Duration = Duration::from_secs(120);
 const SIZE: Shown = Shown::Window { width: 760, height: 900 };
 
-/// The page of the one who made the game. It keeps the board in the storage of the browser and forgets it when the game is lost.
+/// This page runs the code of the one who made the game: it keeps the board in the storage of the browser with every move, and
+/// forgets it when the game is lost.
 const GAMES: [Game; 1] = [Game {
     name: "2048",
     pages: &[(
-        "https://gabrielecirulli.github.io/2048/",
+        "https://2048game.com/",
         r#"{"merge_grid":{"read":{"stored":"gameState","path":"grid.cells.*.*.value"},"keys":["left","right","up","down"],"goal":2048}}"#,
     )],
+    own: ("2048.html", r#"{"merge_grid":{"read":{"stored":"practice-2048","path":"columns.*.*.value"},"keys":["left","right","up","down"],"goal":2048}}"#),
 }];
+
+enum Page {
+    Web(&'static str),
+    Own(PathBuf),
+}
+impl Page {
+    fn site(&self) -> String {
+        match self {
+            Page::Web(address) => site(address),
+            Page::Own(file) => OwnWindow::site_of_file(file),
+        }
+    }
+    fn open(&self, window: &mut OwnWindow, leave: &Leave) -> Result<(), Problem> {
+        match self {
+            Page::Web(address) => window.go(address, leave),
+            Page::Own(file) => window.go_to_file(file, leave),
+        }
+    }
+}
 
 /// "Beat 2048", "can you win 2048 for me?". A question about it is none of that.
 pub fn meant(request: &str) -> Option<&'static Game> {
@@ -60,12 +83,27 @@ pub struct Arcade {
     browsers: Arc<dyn Browsers>,
     input: Arc<dyn Input>,
     run: PathBuf,
+    /// Where Helios' own pages lie.
+    pages: Option<PathBuf>,
+    is_offline: bool,
     window: Mutex<Option<OwnWindow>>,
 }
 
 impl Arcade {
     pub fn new(cages: Arc<dyn Cages>, apps: Arc<dyn Apps>, browsers: Arc<dyn Browsers>, input: Arc<dyn Input>, run: PathBuf) -> Self {
-        Self { cages, apps, browsers, input, run, window: Mutex::default() }
+        Self { cages, apps, browsers, input, run, pages: None, is_offline: false, window: Mutex::default() }
+    }
+
+    /// With them it can also play without the internet.
+    pub fn with_pages(mut self, folder: PathBuf) -> Self {
+        self.pages = Some(folder);
+        self
+    }
+
+    /// Plays only on Helios' own pages.
+    pub fn offline(mut self) -> Self {
+        self.is_offline = true;
+        self
     }
 
     pub fn close(&self) {
@@ -76,8 +114,9 @@ impl Arcade {
         let mut kept = self.window.lock().unwrap_or_else(PoisonError::into_inner);
         kept.take(); // two of them would use the same folder
         let browser = find_browser(&*self.apps, &*self.browsers)?;
-        let jobs: Vec<_> =
-            game.pages.iter().filter_map(|(page, part)| Some((*page, Job::Part(Part::from_json(&Json::parse(part.as_bytes()).ok()?)?)))).collect();
+        let own = self.pages.iter().map(|folder| folder.join(game.own.0)).filter(|file| file.exists()).map(|file| (Page::Own(file), game.own.1));
+        let pages = game.pages.iter().filter(|_| !self.is_offline).map(|(address, part)| (Page::Web(address), *part)).chain(own);
+        let jobs: Vec<_> = pages.filter_map(|(page, part)| Some((page, Job::Part(Part::from_json(&Json::parse(part.as_bytes()).ok()?)?)))).collect();
         // Everything that can be ready before the page opens.
         if let Some((_, Job::Part(part))) = jobs.first() {
             part.prepare();
@@ -90,12 +129,12 @@ impl Arcade {
         for games in 1..=TRIES {
             for (page, job) in &jobs {
                 let Job::Part(Part::MergeGrid { keys, .. }) = job else { continue };
-                let mut grant = Grant::new(WindowTarget::Own { site: site(page) }).keys(keys);
+                let mut grant = Grant::new(WindowTarget::Own { site: page.site() }).keys(keys);
                 grant.time = LONGEST;
                 let controller =
                     Controller::prepare(&*self.cages, &self.run, job).map_err(|why| Problem::about(ErrorCode::ControllerStuck, game.name).because(why))?;
                 let opens = Instant::now();
-                if let Err(problem) = window.go(page, &leave) {
+                if let Err(problem) = page.open(window, &leave) {
                     if problem.code == ErrorCode::Stopped {
                         return Err(problem);
                     }
@@ -111,7 +150,7 @@ impl Arcade {
                     End::Stopped | End::Held(_) => return Err(Problem::new(ErrorCode::Stopped)),
                     End::Gone => return Err(Problem::new(ErrorCode::TargetGone)),
                     End::Done(_) => break, // lost: the first page again, with a new game
-                    _ => last = outcome.problem().unwrap_or(last),
+                    end => last = Problem::about(ErrorCode::ControllerStuck, game.name).because(format!("{end:?}")),
                 }
             }
         }
@@ -135,7 +174,7 @@ mod tests {
 
     #[test]
     fn every_game_can_be_read() {
-        for (page, part) in GAMES.iter().flat_map(|game| game.pages) {
+        for (page, part) in GAMES.iter().flat_map(|game| game.pages.iter().copied().chain([("https://own.page", game.own.1)])) {
             assert!(page.starts_with("https://") && Part::from_json(&Json::parse(part.as_bytes()).unwrap()).is_some(), "{page}");
         }
     }

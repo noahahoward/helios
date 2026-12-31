@@ -4,6 +4,16 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.16.0 — 2026-12-31
+Still in progress, and still no app to download.
+- "Beat 2048": Helios opens the game in a window of its own and wins in about two seconds. Without the internet it plays on a page of its own.
+- Helios presses what it means. Every control keeps its number for a whole task, and the model has to name what it presses.
+- It waits until a page is really there before it judges it, and titles of videos, hits and articles can be pressed.
+- "Open a new tab and play Tetris" goes to the browser, also when you say it from another app, and what belongs to your last wish goes on
+  where that ended.
+- "When was this built?" is answered from the page in front of you.
+- Closing a question about cookies needs no yes, and neither do ordinary words in a search.
+
 ## 0.15.3 — 2026-12-31
 Still in progress, and still no app to download.
 - Helios leaves out every app that fills in passwords for other apps, whatever its name: macOS knows which ones do. It neither sees nor

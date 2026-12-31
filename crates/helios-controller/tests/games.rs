@@ -18,7 +18,9 @@ fn main() {
     let guard = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/helios-guard").canonicalize().expect("run: cargo build -p helios-guard");
     let run = std::env::temp_dir().join(format!("helios-games-{}", std::process::id()));
     let input = Arc::new(MacInput::new(objc2::MainThreadMarker::new().unwrap()));
-    let arcade = Arcade::new(Arc::new(MacCages::new(guard)), Arc::new(MacApps), Arc::new(MacApps), input, run.clone());
+    let arcade = Arcade::new(Arc::new(MacCages::new(guard)), Arc::new(MacApps), Arc::new(MacApps), input, run.clone())
+        .with_pages(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Lab/web").canonicalize().unwrap());
+    let arcade = if std::env::var_os("HELIOS_OFFLINE").is_some() { arcade.offline() } else { arcade };
     let game = games::meant(&wish).expect("a game it knows");
     let (mut won, mut times) = (0, vec![]);
     for number in 1..=runs {

@@ -16,6 +16,14 @@ use helios_ui::{AppHands, Shelf, System, VoiceParts, shelf};
 use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 /// A program that belongs to Helios: inside the app, or beside this program while it is being developed.
+/// What comes along inside the app besides programs.
+fn resources() -> PathBuf {
+    let own = std::env::current_exe().and_then(|path| path.canonicalize()).unwrap_or_default();
+    let inside = own.parent().unwrap_or(&own).join("../Resources");
+    // The address of a page in there is compared with what the browser makes of it, and that has no "..".
+    inside.canonicalize().unwrap_or(inside)
+}
+
 fn helper(name: &str) -> PathBuf {
     let own = std::env::current_exe().and_then(|path| path.canonicalize()).unwrap_or_default();
     let folder = own.parent().unwrap_or(&own);
@@ -110,6 +118,7 @@ pub fn arcade(input: Arc<MacInput>) -> helios_fast::Arcade {
     let run = paths::run().join("play");
     helios_fast::own::remove_leftovers(&run);
     helios_fast::Arcade::new(Arc::new(MacCages::new(helper("helios-guard"))), Arc::new(MacApps), Arc::new(MacApps), input, run)
+        .with_pages(resources().join("Play"))
 }
 
 /// Mouse and keyboard. On the main thread, because only there macOS tells which key has which letter.

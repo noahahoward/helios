@@ -27,7 +27,6 @@ what has changed for the user goes into `CHANGELOG.md`.
 - [ ] Saved actions: measure them in a real browser, check the names of controls there, and treat wishes in nearly the same words alike.
 - [ ] The thinking model: measure how much memory both take together, and how much better hard jobs get.
 - [ ] Answers sometimes invent facts about a page, such as a rating nobody gave.
-- [ ] "Play" and the name of a game: search for it and start it, also with the smallest model.
 - [ ] The model's own ears and voice (MiniCPM-o 5.5), which need a second engine.
 - [ ] Choose the language you speak in the settings. Until then it is the one of the Mac.
 - [ ] Started at login, Helios opens its window. It should come up as quietly as after an update.
@@ -48,8 +47,10 @@ what has changed for the user goes into `CHANGELOG.md`.
 
 ## Later
 
-- [ ] The separate browser window and small controllers for fast jobs, connected to the app. Before that: ask the browser itself
-      whether anything on the page was not read (closed parts of a page, text made by its style sheet).
+- [ ] Let the model use the separate browser window for fast jobs of its own. Before that: ask the browser itself whether anything on
+      the page was not read (closed parts of a page, text made by its style sheet).
+- [ ] Games in real time by looking at them, while the user gives directions: Tetris first, then Terraria and Minecraft.
+- [ ] Watch a video and answer questions about it.
 - [ ] Small programs the model writes for games and other fast things, with a list where they can be ended.
 - [ ] Wait for a missing permission instead of ending the task.
 - [ ] Rules for names of buttons in other languages than English.
