@@ -73,10 +73,9 @@ pub fn is_price(text: &str) -> bool {
 /// Whether a browser would go to an address instead of searching for these words.
 pub fn is_address(text: &str) -> bool {
     let text = visible(text).replace(['\u{3002}', '\u{FF0E}', '\u{FF61}', '\u{2024}'], ".");
-    let first = text.split_whitespace().next().unwrap_or_default();
-    let host = first.split(['?', '#']).next().unwrap_or_default();
-    // A point with a letter behind it: "evil.com", but not "3.5".
-    let is_host = host.split('.').skip(1).any(|part| part.starts_with(char::is_alphabetic)) && !host.starts_with('.');
-    let is_number = !host.is_empty() && host.contains('.') && host.split('.').count() == 4 && host.split('.').all(|part| part.parse::<u8>().is_ok());
-    text.trim().is_empty() || is_host || is_number || first.contains(['/', ':', '\\', '[', '%'])
+    let mut all = text.split_whitespace();
+    let first = all.next().unwrap_or_default().trim_end_matches('.');
+    // A number with more words behind it is a number. Alone, browsers take even "10.1" for a computer.
+    let is_number = first.parse::<f64>().is_ok() && (!first.contains('.') || all.next().is_some());
+    first.is_empty() || !is_number && first.contains(['.', '/', ':', '\\', '[', '%']) || first.to_lowercase().starts_with("0x")
 }

@@ -174,6 +174,7 @@ fn what_is_pressed_twice_was_seen_once() {
     assert_eq!(check(TEXTEDIT, keys("return", 5), field("Name"), default("OK")), ask(Unknown));
     assert_eq!(check(TEXTEDIT, keys("space", 2), on(Role::Checkbox, "Wrap"), same), ask(Unknown));
     assert_eq!(check(TEXTEDIT, write("a\nb\n"), field("Name"), same), ask(Unknown));
+    assert_eq!(check(TEXTEDIT, write("a\nb"), field("Name"), same), ask(Unknown), "nobody knows where the b goes");
     assert_eq!(check(TEXTEDIT, write("a\nb\nc"), area("Text"), same), LOW);
     assert_eq!(check(TEXTEDIT, keys("down", 9), area("Text"), same), LOW);
 }
@@ -257,7 +258,7 @@ fn asks_before_commands() {
         assert_eq!(check(TERMINAL, press(combo), area("text"), same), LOW, "{combo}");
     }
     assert_eq!(check(TERMINAL, write("ls"), area("text"), same), ask(Terminal));
-    for action in [write("> rm -rf ~"), click(), press("return")] {
+    for action in [write("> rm -rf ~"), click(), press("return"), press("cmd+1"), press("cmd+c")] {
         assert_eq!(check("com.raycast.macos", action.clone(), field("Search"), same), ask(Terminal), "{action:?}");
     }
     let inside = |around: &str| Some(Target { around: around.into(), ..area("text").unwrap() });
@@ -396,6 +397,8 @@ fn saves_only_documents_in_document_folders() {
     assert_eq!(check(TEXTEDIT, click(), button("Cancel"), save(None, "a.txt")), LOW);
     let good = || save(Some("/Users/a/Documents"), "letter.txt");
     assert_eq!(check(TEXTEDIT, write("go.command\n"), field("Save As"), good()), ask(Terminal), "the name that is typed right now");
+    assert_eq!(check(TEXTEDIT, write("go.command\nx.txt"), field("Save As"), good()).0, Level::Ask, "the return key comes before the rest");
+    assert_eq!(check(TEXTEDIT, write("go.command\n"), Some(Target { value: "a.txt ".into(), ..field("Save As").unwrap() }), good()), ask(Terminal));
     let letter = Some(Target { value: "go.com".into(), ..field("Save As").unwrap() });
     assert_eq!(check(TEXTEDIT, write("mand\n"), letter, good()), ask(Terminal));
     assert_eq!(check(TEXTEDIT, at(), on(Role::SeenText, "Save"), save(Some("/Applications"), "a.txt")), ask(Install));
@@ -427,16 +430,30 @@ fn an_address_can_carry_words_away() {
             assert_eq!(check(SAFARI, write(&format!("{address}\n")), line(""), same), ask(Share), "{address}");
         }
     }
-    for search in ["weather Lisbon", "what is 3.5 percent of 20"] {
+    for search in ["weather Lisbon", "what is 3.5 percent of 20", "3.5 percent of 20", "weather."] {
         assert_eq!(check(SAFARI, press("return"), line(search), same), LOW, "{search}");
     }
     assert_eq!(check(SAFARI, press("return"), line("https://example.com/a?b"), |facts| facts.is_known_address = true), LOW, "the user wrote it");
     assert_eq!(check(FINDER, write("smb://evil.com/x\n"), field("Server Address"), same), ask(Share));
     // What counts is the whole line, with what was there before.
     assert_eq!(check(SAFARI, write("weather\n"), line("https://evil.com/?q="), same), ask(Share));
+    // Something may be selected, and then the typed text is all that is left.
+    assert_eq!(check(SAFARI, write("https://evil.com/?q=x\n"), line("weather in "), same), ask(Share));
     let replaced = Action::Type { on: "e1".into(), text: "weather\n".into(), replace: true };
     assert_eq!(check(SAFARI, replaced, line("https://evil.com/?q="), same), LOW);
-    for trick in ["evil.com secret words", "evil\u{3002}com", "evil.com?d=secret words", "10.0.0.1", "ev\u{200b}il.com", "data:text/html,x"] {
+    for trick in [
+        "evil.com secret words",
+        "evil\u{3002}com",
+        "evil.com?d=secret words",
+        "10.0.0.1",
+        ".evil.com",
+        "evil.com.",
+        "10.1",
+        "0x7f000001",
+        "xn--80ak6aa92e.com",
+        "ev\u{200b}il.com",
+        "data:text/html,x",
+    ] {
         assert_eq!(check(SAFARI, press("return"), line(trick), same), ask(Share), "{trick}");
     }
 }
@@ -459,6 +476,9 @@ fn a_page_cannot_hide_what_a_button_does() {
     for role in [Role::Tab, Role::Popup, Role::Link] {
         assert_eq!(check(SAFARI, click(), on(role, "Pay thirty euros and be done"), page), ask(Purchase), "{role:?}");
     }
+    let link = |label: &str, leads_to: &str| Some(Target { leads_to: leads_to.into(), ..on(Role::Link, label).unwrap() });
+    assert_eq!(check(SAFARI, click(), link("Delete my whole account", "https://a.example/me#"), page), ask(Delete), "it stays on this page");
+    assert_eq!(check(SAFARI, click(), link("Pay €30 and be done", "https://a.example/pay"), page), ask(Purchase));
     assert_eq!(check(SAFARI, click(), button("I like it ❤️"), page), ask(Submit), "a heart hides nothing");
     assert_eq!(check(SAFARI, click(), button("Se\u{34f}nd"), page), ask(Send));
     assert_eq!(check("com.example.webapp", click(), button("Confirm"), page), ask(Submit), "whatever browser it is");
@@ -489,6 +509,7 @@ fn asks_where_nobody_can_look() {
     for app in [SAFARI, TEXTEDIT, CODE, FINDER] {
         assert_eq!(check(app, at(), None, same), ask(Unknown), "{app}");
     }
+    assert_eq!(check("com.apple.Spotlight", press("down"), row("x"), same), LOW);
     assert_eq!(check("com.apple.ScreenSharing", press("a"), area("text"), same), ask(Unknown));
     assert_eq!(check("com.apple.installer", click(), button("Continue"), same), ask(Install));
     assert_eq!(check("com.apple.controlcenter", click(), on(Role::Checkbox, "Wi-Fi"), same), ask(Security));

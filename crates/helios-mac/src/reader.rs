@@ -377,6 +377,12 @@ fn native(element: &Element) -> Result<&Ax> {
 fn is_switched(one: &[State], other: &[State]) -> bool {
     [State::On, State::Off, State::Mixed, State::Disabled].iter().any(|state| one.contains(state) != other.contains(state))
 }
+/// Also its other names, the words on it and where it leads: the rules have looked at all of them.
+fn is_called_the_same(element: &Element) -> bool {
+    let alone = Limits { visited: 1, listed: 1, depth: 2, children: 80, total: std::time::Duration::from_millis(300) };
+    let now = native(element).ok().and_then(|node| tree::read(&Reading, vec![node.clone()], EVERYWHERE, Context::window(), alone).0.pop());
+    now.is_some_and(|now| now.names == element.names && now.leads_to == element.leads_to)
+}
 fn is_same(one: Rect, other: Rect) -> bool {
     [one.x - other.x, one.y - other.y, one.width - other.width, one.height - other.height].iter().all(|gap| gap.abs() <= SAME)
 }
@@ -429,10 +435,13 @@ impl ScreenReader for MacReader {
                 roots.extend(menu.all("AXChildren", 1));
             }
         }
-        roots.extend(self.open_menu());
-        tree.menu_is_open = !roots.is_empty();
+        // It may belong to a web page, and then everything in it was written there.
+        let own = self.open_menu();
+        tree.menu_is_open = !roots.is_empty() || own.is_some();
+        let above = own.map(|menu| tree::read(&Reading, vec![menu.clone()], EVERYWHERE, context(&menu), limits)).unwrap_or_default();
         let Some(window) = ax(&focused).or(ax(&main)).or_else(|| root.all("AXWindows", 1).pop()) else {
-            (tree.elements, tree.truncated) = tree::read(&Reading, roots, EVERYWHERE, Context::window(), limits);
+            let (below, is_cut) = tree::read(&Reading, roots, EVERYWHERE, Context::window(), limits);
+            (tree.elements, tree.truncated) = ([above.0, below].concat(), above.1 || is_cut);
             return Ok(tree);
         };
         let kind = |node: &Ax| node.ask(["AXRole"]).ok().and_then(|[role]| text(&role));
@@ -462,7 +471,8 @@ impl ScreenReader for MacReader {
         tree.window = Some(WindowRef { number: 0, title, frame, is_dialog });
         // Behind a sheet nothing can be pressed.
         roots.push(sheet.unwrap_or(window));
-        (tree.elements, tree.truncated) = tree::read(&Reading, roots, frame, Context::window(), limits);
+        let (below, is_cut) = tree::read(&Reading, roots, frame, Context::window(), limits);
+        (tree.elements, tree.truncated) = ([above.0, below].concat(), above.1 || is_cut);
         // What has the keyboard is needed for the rules, even if there was no room for it.
         if !tree.elements.iter().any(|element| element.states.contains(&State::Focused))
             && let Some(keyboard) = ax(&keyboard)
@@ -485,6 +495,7 @@ impl ScreenReader for MacReader {
             || thing.is_broken
             || is_switched(&thing.states, &element.states)
             || element.is_sure && !self.agrees(element)
+            || !is_called_the_same(element)
         {
             Recheck::Changed
         } else if is_same(frame, element.frame) {

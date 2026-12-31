@@ -150,7 +150,7 @@ struct Name<'a> {
 }
 
 fn leads_to_a_page(address: &str) -> bool {
-    address.starts_with("https://") || address.starts_with("http://")
+    (address.starts_with("https://") || address.starts_with("http://")) && !address.contains('#')
 }
 
 /// The key it really is. With ctrl held, some letters are other keys in another dress, since the days of typewriters.
@@ -219,7 +219,8 @@ fn effects<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
                 all.extend(on_return(facts));
             }
             // The first one may have put something else under the keyboard.
-            if breaks > 1 && target.is_none_or(|target| target.role != Role::TextArea) {
+            let is_last = text.ends_with(['\n', '\r']);
+            if (breaks > 1 || breaks == 1 && !is_last) && target.is_none_or(|target| target.role != Role::TextArea) {
                 all.push(Anything);
             }
             all
@@ -258,7 +259,7 @@ fn on_return<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
     let default = facts.default_button.filter(|_| facts.target.is_none_or(|target| target.role != Role::TextArea && target.role != Role::MenuItem));
     match facts.target {
         None => all.push(Anything),
-        Some(target) if is_address(facts, target) => all.push(Go(result(facts, target))),
+        Some(target) if is_address(facts, target) => all.extend(results(facts, target).into_iter().map(Go)),
         Some(target) if takes_text(Some(target)) => all.extend(default.is_none().then_some(Enter(target))),
         Some(target) => all.extend(press(facts, Some(target))),
     }
@@ -267,20 +268,21 @@ fn on_return<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
         if let Some(save) = facts.save {
             all.push(Save(save.name.into()));
             // The name that is being typed in this very moment.
-            all.extend(facts.target.filter(|_| matches!(facts.action, Action::Type { .. })).map(|target| Save(result(facts, target))));
+            all.extend(facts.target.filter(|_| matches!(facts.action, Action::Type { .. })).into_iter().flat_map(|target| results(facts, target)).map(Save));
         }
     }
     all
 }
 
-/// What stands in the field when the action is done.
-fn result(facts: &Facts, target: &Target) -> String {
-    let text = match facts.action {
-        Action::Type { text, replace: true, .. } => text.clone(),
-        Action::Type { text, .. } => format!("{}{text}", target.value),
-        _ => target.value.clone(),
-    };
-    text.trim_matches(['\n', '\r']).into()
+/// What may stand in the field when the return key comes. Nobody knows what is selected there and where the cursor is, so it is
+/// the new text alone, or before or after the old one.
+fn results(facts: &Facts, target: &Target) -> Vec<String> {
+    let Action::Type { text, replace, .. } = facts.action else { return vec![target.value.clone()] };
+    let text = text.split(['\n', '\r']).next().unwrap_or_default();
+    if *replace || target.value.is_empty() {
+        return vec![text.into()];
+    }
+    vec![text.into(), format!("{}{text}", target.value), format!("{text}{}", target.value)]
 }
 
 fn on_key<'a>(facts: &Facts<'a>, keys: &'a Combo) -> Vec<Effect<'a>> {
@@ -408,7 +410,9 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
     }
     // The name of a file, a headline or a tab is only a name, unless it is nothing but a command.
     // What a page calls a tab may be anything. A longer link is a headline only if it really leads somewhere.
-    let is_headline = role == Role::Link && all.iter().all(|name| words::count(name) > 2) && leads_to_a_page(name.leads_to);
+    // With a price in it, or if it stays on the same page, it may be a button after all.
+    let is_long = all.iter().all(|name| words::count(name) > 2 && !words::is_price(name));
+    let is_headline = role == Role::Link && is_long && leads_to_a_page(name.leads_to);
     let is_only_name = is_content || !in_page && matches!(role, Role::Tab | Role::Popup | Role::Disclosure) || is_headline;
     let hits = |list: &str| all.iter().any(|name| if is_only_name { is(name, list) } else { says(name, list) });
     let has_price = all.iter().any(|name| words::is_price(name)) || facts.nearby.iter().any(|text| words::is_price(text));
@@ -499,7 +503,12 @@ fn guards(facts: &Facts, effects: &[Effect]) -> Vec<Found> {
         ("a secret", Ask, Share, !secrets.is_empty()),
         ("a setting", Ask, Security, settles),
         ("runs commands", Ask, Terminal, (group == Some(Group::RunsCommands) || runs) && !is_quiet && !matches!(facts.action, Action::OpenApp(_))),
-        ("starts whatever is typed", Ask, Terminal, group == Some(Group::Launcher) && acts),
+        (
+            "starts whatever is typed",
+            Ask,
+            Terminal,
+            group == Some(Group::Launcher) && (acts || keys.is_some_and(|keys| !is_one_of(keys, "up down left right pageup pagedown home end esc"))),
+        ),
         ("installs", Ask, Install, group == Some(Group::Installer) && acts),
         ("another computer", Ask, Category::Unknown, group == Some(Group::Remote) && acts),
         ("a part of the system", Ask, Security, group == Some(Group::System) && acts),
