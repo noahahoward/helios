@@ -97,8 +97,8 @@ const DO_IT_NOW: &str = " Nothing happens after your answer. If the user asked f
 const TOO_LATE: &str = " You can do nothing more now. Say plainly what was not done.";
 /// Begins the question whether a promise should be kept.
 pub const NOT_DONE_YET: &str = "Not done yet:";
-const ASKED_ALREADY: &str = "The user has not seen this question. They have asked for it already, and Helios itself asks them before anything risky. Do it now \
-with a tool. Only if there are several and nobody can know which one is meant, ask the same again.";
+const ASKED_ALREADY: &str = "The user has not seen this question. If it is about exactly what they have said themselves, do it now with a tool: Helios itself \
+asks them before anything risky. If it is about anything else, or nobody can know which one is meant, ask the same again. The user has said:";
 const TRY_FIRST: &str = "The user has not seen this answer. It says that you cannot do it, but it is too early for that. You have not tried anything yet. Look through your tools \
 again: one of them may do it, or do the first part of it. If you work in an app, you can do there what the user could do by hand. If one fits, use it now. If \
 really none does, give the same answer again.";
@@ -982,7 +982,7 @@ impl Answers {
                 if wants_a_deed && record.deeds.nothing_was_tried() && can_act && may == May::Act && !was_told_yes && deeds::asks_back(&text) {
                     was_told_yes = true;
                     messages.push(Message::new(Speaker::Model, reply.text));
-                    messages.push(Message::new(Speaker::User, ASKED_ALREADY));
+                    messages.push(Message::new(Speaker::User, format!("{ASKED_ALREADY} {order}")));
                     self.journal.note("helios", || "the answer was given back: it asks whether to do what was asked for".into());
                     report(Phase::Thinking);
                     continue;

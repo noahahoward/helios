@@ -155,7 +155,7 @@ fn only_what_the_user_has_described_goes_without_a_card() {
     let find = r#"{"say":"","do":"find_files","kind":"any","place":"anywhere","name":""}"#;
     for (wish, name, is_free) in [
         ("delete my newest screen recording", NEW, true),
-        ("delete the lease pdf", "Lease 2027.pdf", true),
+        ("delete the lease pdf", "Lease 2027.pdf", false),
         ("delete my newest screen recording", "Lease 2027.pdf", false),
         ("delete the lease pdf", "Tax return.pdf", false),
         ("delete all my screen recordings", NEW, false),
@@ -172,6 +172,19 @@ fn only_what_the_user_has_described_goes_without_a_card() {
         b.last(wish);
         assert_eq!((lock(&seen).is_empty(), lock(&files.log).iter().any(|line| line.starts_with("trash"))), (is_free, is_free), "{wish}: {name}");
     }
+}
+
+/// Where Helios may not look, there may be a newer one.
+#[test]
+fn the_newest_of_an_incomplete_search_needs_a_yes() {
+    let (b, files) = bench("incomplete", &[FIND, &uses("f1", "trash"), &claims("I left it.", "not done")], &[NEW]);
+    let all = lock(&files.all).clone();
+    let files = Arc::new(Pretended { all: Mutex::new(all), closed: vec!["Desktop".into()], ..Pretended::default() });
+    *lock(&b.hands.2) = Some(files.clone());
+    b.approvals.free_if(|| true);
+    let seen = cards(&b, crate::Answer::No);
+    b.last("delete my newest screen recording");
+    assert!(lock(&seen).len() == 1 && lock(&files.log).iter().all(|line| !line.starts_with("trash")));
 }
 
 /// What the search has put into the list is not known to anybody outside.

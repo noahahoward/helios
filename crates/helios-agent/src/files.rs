@@ -197,8 +197,8 @@ fn means_several(wish: &str) -> bool {
     })
 }
 
-/// Whether the user's own words describe this file: its kind, and that it is the newest one of it, or a word of its name. What the
-/// model has searched for does not count.
+/// Whether the user's own words leave no doubt that it is this file: the newest one of a kind. A word of its name is not enough, and
+/// what the model has searched for does not count.
 fn is_meant(files: &dyn Files, file: &File, order: &str, deleted: usize) -> bool {
     let meant = Wanted { words: vec![], ..wanted(Sort::Any, Place::Anywhere, order) };
     let kind = match meant.sort {
@@ -218,14 +218,9 @@ fn is_meant(files: &dyn Files, file: &File, order: &str, deleted: usize) -> bool
         return false;
     }
     let has = |any: &[&str]| looks::words(&order).any(|word| any.contains(&word));
-    let is_newest =
-        has(&["newest", "latest", "last", "recent"]) && files.find(&of_kind, 1).is_ok_and(|found| found.files.first().is_some_and(|one| one.is_still(file)));
-    let name = file.name().to_lowercase();
-    let is_named = looks::words(&name).any(|word| {
-        let is_plain = word.chars().count() < 4 || word.chars().all(|sign| sign.is_ascii_digit()) || sort.beginnings().iter().any(|start| start.contains(word));
-        !is_plain && !sort.endings().contains(&word) && looks::words(&order).any(|said| said == word)
-    });
-    is_newest || is_named
+    // A folder nobody could look into may hold a newer one.
+    let is_first = |found: helios_platform::files::Found| found.closed.is_empty() && found.files.first().is_some_and(|one| one.is_still(file));
+    has(&["newest", "latest", "last", "recent"]) && files.find(&of_kind, 1).is_ok_and(is_first)
 }
 
 /// Moves it to the trash after the user's yes. `deleted`: how many this task has moved there already. In words for the model.

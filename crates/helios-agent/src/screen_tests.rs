@@ -1621,7 +1621,7 @@ fn nobody_is_asked_whether_they_meant_it() {
     let b = Bench::new("asks-back", bold(), &[&asks, USE, CLICK, &claims("It is bold.", "done")]);
     ticks(&b);
     assert_eq!(b.last("make it bold"), done("It is bold."));
-    assert!(b.asked()[1].contains("They have asked for it already"));
+    assert!(b.asked()[1].contains("what they have said themselves"));
     // Once: there may really be a choice.
     let b = Bench::new("asks-twice", bold(), &[&asks, &asks]);
     assert_eq!((b.last("make it bold"), b.asked().len()), (done("Would you like me to make it bold?"), 2));
