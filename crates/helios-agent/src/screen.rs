@@ -344,6 +344,11 @@ impl Seat<'_> {
         goes_on
     }
 
+    /// Half of what may go wrong has gone wrong.
+    pub fn is_struggling(&self) -> bool {
+        self.failures >= MOST_FAILURES / 2
+    }
+
     /// What came of the last thing it did.
     pub fn verdict(&self) -> Option<&Verdict> {
         self.last.as_ref()

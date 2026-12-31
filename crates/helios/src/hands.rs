@@ -455,6 +455,12 @@ pub fn use_model() -> Result<(), Box<dyn Error>> {
     shelf.choose(&model);
     let keeper = shelf.keeper().clone();
     let known = keeper.model().ok_or("this model is not here")?;
+    // HELIOS_THINKER=NAME gives it a model to ask about hard jobs.
+    if let Ok(name) = std::env::var("HELIOS_THINKER") {
+        shelf.think(&name);
+        shelf.thinker().and_then(|thinker| thinker.model()).ok_or("the model that should think is not here")?;
+    }
+    let thinker = shelf.thinker();
     let input = crate::parts::input()?;
     let hands = Arc::new(crate::tour::DryHands(crate::parts::hands(&settings, crate::parts::search(), |_| ())));
     let work = thread::spawn(move || {
@@ -485,11 +491,16 @@ pub fn use_model() -> Result<(), Box<dyn Error>> {
             screen.hand.reader = Arc::new(Only { app: app.clone(), reader: MacReader::default() });
             screen.hand.apps = Arc::new(Only { app: app.clone(), reader: MacReader::default() });
             // A new one each time, so that no talk goes on.
-            let answers = Answers::new(keeper.clone(), hands.clone(), signal.clone(), settings.clone()).with_screen(screen);
+            let mut answers = Answers::new(keeper.clone(), hands.clone(), signal.clone(), settings.clone()).with_screen(screen);
+            let has_thinker = thinker.is_some();
+            if let Some(thinker) = thinker.clone() {
+                answers = answers.with_thinker(thinker);
+            }
             let is_over = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let (over, late) = (is_over.clone(), signal.clone());
             thread::spawn(move || {
-                let end = Instant::now() + LONGEST;
+                // Moving models about and thinking take their time.
+                let end = Instant::now() + if has_thinker { LONGEST * 10 } else { LONGEST };
                 while Instant::now() < end && !over.load(std::sync::atomic::Ordering::SeqCst) {
                     thread::sleep(Duration::from_millis(50));
                 }

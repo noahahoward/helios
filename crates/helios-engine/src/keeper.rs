@@ -52,6 +52,8 @@ struct Inner {
     until: Instant,
     /// How the model of this run takes a form. The inner None: not at all.
     way: Option<Option<Way>>,
+    /// Rooms that are held. Nothing is loaded while there is one.
+    rooms: u32,
 }
 
 type Fits = Box<dyn Fn(&Model) -> Result<u64> + Send + Sync>;
@@ -80,7 +82,7 @@ fn secret() -> String {
 impl Keeper {
     /// `folder` is for the socket, the key and the log; `engine` is the program.
     pub fn new(cages: Arc<dyn Cages>, engine: PathBuf, folder: PathBuf, fits: impl Fn(&Model) -> Result<u64> + Send + Sync + 'static) -> Self {
-        let inner = Inner { model: None, state: State::Off, run: 0, child: None, users: 0, until: Instant::now(), way: None };
+        let inner = Inner { model: None, state: State::Off, run: 0, child: None, users: 0, until: Instant::now(), way: None, rooms: 0 };
         Self(Arc::new(Shared { cages, engine, folder, fits: Box::new(fits), beside: false, inner: Mutex::new(inner), changed: Condvar::new() }))
     }
 
@@ -134,6 +136,14 @@ impl Keeper {
         self.let_go(self.inner());
     }
 
+    /// Lets the model go and loads none until the room is given back: another model needs the memory.
+    pub fn make_room(&self) -> Room {
+        let mut inner = self.inner();
+        inner.rooms += 1;
+        self.let_go(inner);
+        Room(self.clone())
+    }
+
     fn let_go(&self, mut inner: MutexGuard<'_, Inner>) {
         inner.run += 1;
         inner.state = State::Off;
@@ -144,7 +154,7 @@ impl Keeper {
     }
 
     fn begin(&self, mut inner: MutexGuard<'_, Inner>) {
-        if matches!(inner.state, State::Loading | State::Ready) {
+        if inner.rooms > 0 || matches!(inner.state, State::Loading | State::Ready) {
             return;
         }
         let Some(model) = inner.model.clone() else { return };
@@ -252,7 +262,7 @@ impl Keeper {
     pub fn ask(&self, messages: &[Message], limit: u32, form: Option<&Form>, stop: (&StopSignal, StopToken), tell: &mut dyn FnMut(&str)) -> Result<Answer> {
         self.open();
         let answer = self.ready(stop).and_then(|()| match form {
-            None => self.talk(messages, limit, None, self.slot(0), stop, tell),
+            None => self.talk(chat::body(messages, limit, None, self.slot(0)), limit, None, stop, tell),
             Some(form) => self.formed(messages, limit, form, self.slot(0), stop, tell),
         });
         self.close(helios_core::tunables::MODEL_IDLE);
@@ -261,19 +271,30 @@ impl Keeper {
         answer
     }
 
+    /// Asks the model to think before it answers, in its own words and in no form.
+    pub fn think(&self, messages: &[Message], limit: u32, stop: (&StopSignal, StopToken)) -> Result<Answer> {
+        self.open();
+        let answer = self.ready(stop).and_then(|()| self.talk(chat::thinking(messages, limit, self.slot(0)), limit, None, stop, &mut |_| ()));
+        self.close(helios_core::tunables::MODEL_IDLE);
+        stop.0.check(stop.1)?;
+        answer
+    }
+
     /// A short question beside whatever is being asked. It loads nothing: without a model that is ready there is no answer.
     pub fn ask_beside(&self, messages: &[Message], limit: u32, form: &Form, stop: (&StopSignal, StopToken), tell: &mut dyn FnMut(&str)) -> Result<Answer> {
-        {
+        let run = {
             let mut inner = self.inner();
             if inner.state != State::Ready {
                 return Err(Problem::new(ErrorCode::NoModel));
             }
             inner.users += 1;
-        }
+            inner.run
+        };
         let answer = self.formed(messages, limit, form, self.slot(1), stop, tell);
         self.close(helios_core::tunables::MODEL_IDLE);
         stop.0.check(stop.1)?;
-        answer
+        // Let go meanwhile, to make room for another model: then there was no model for this, and nothing has crashed.
+        answer.map_err(|problem| if self.inner().run == run { problem } else { Problem::new(ErrorCode::NoModel) })
     }
 
     fn slot(&self, slot: u8) -> Option<u8> {
@@ -290,7 +311,7 @@ impl Keeper {
         tell: &mut dyn FnMut(&str),
     ) -> Result<Answer> {
         let way = self.way(slot, stop)?.ok_or_else(|| Problem::new(ErrorCode::BadReply).because("takes no form"))?;
-        self.talk(messages, limit, Some((form, way)), slot, stop, tell)
+        self.talk(chat::body(messages, limit, Some((form, way)), slot), limit, Some((form, way)), stop, tell)
     }
 
     /// Waits until the model is loaded.
@@ -304,8 +325,8 @@ impl Keeper {
             match &inner.state {
                 State::Ready => return Ok(()),
                 State::Failed(problem) => return Err(problem.clone()),
-                State::Off => return Err(Problem::new(ErrorCode::EngineCrashed)),
-                State::Loading => {}
+                State::Off if inner.rooms == 0 => return Err(Problem::new(ErrorCode::EngineCrashed)),
+                State::Off | State::Loading => {}
             }
             let waited = self.0.changed.wait_timeout(inner, Duration::from_millis(50));
             inner = waited.unwrap_or_else(|broken| broken.into_inner()).0;
@@ -321,7 +342,7 @@ impl Keeper {
         let question = [Message::new(Speaker::User, "Answer with JSON: {\"say\":\"hello\",\"ok\":true}")];
         let (mut found, mut failed) = (None, None);
         for way in [Way::Direct, Way::Continued] {
-            let reply = self.talk(&question, 40, Some((&form, way)), slot, stop, &mut |_| ());
+            let reply = self.talk(chat::body(&question, 40, Some((&form, way)), slot), 40, Some((&form, way)), stop, &mut |_| ());
             stop.0.check(stop.1)?;
             match reply {
                 Ok(reply) if helios_core::Json::parse(reply.text.trim().as_bytes()).is_ok_and(|json| json.get("ok").is_some()) => {
@@ -342,10 +363,9 @@ impl Keeper {
 
     fn talk(
         &self,
-        messages: &[Message],
+        body: String,
         limit: u32,
         form: Option<(&Form, Way)>,
-        slot: Option<u8>,
         (signal, token): (&StopSignal, StopToken),
         tell: &mut dyn FnMut(&str),
     ) -> Result<Answer> {
@@ -355,7 +375,7 @@ impl Keeper {
         let handle = stream.try_clone().map_err(|problem| Problem::new(ErrorCode::EngineCrashed).because(problem.kind()))?;
         let _ends_with_a_stop = signal.on_trip(move |_| _ = handle.shutdown(Shutdown::Both));
         signal.check(token)?;
-        let reply = http::send(stream, &key, "/v1/chat/completions", Some(&chat::body(messages, limit, form, slot)))?;
+        let reply = http::send(stream, &key, "/v1/chat/completions", Some(&body))?;
         if reply.status != 200 {
             return Err(Problem::new(ErrorCode::EngineRefused).because(reply.status));
         }
@@ -388,6 +408,19 @@ fn with_start(text: &mut String, form: Option<(&Form, Way)>) {
 fn private_file(path: &Path) -> std::io::Result<fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
     fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)
+}
+
+/// The memory is for somebody else as long as this lives.
+pub struct Room(Keeper);
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        let mut inner = self.0.inner();
+        inner.rooms -= 1;
+        if inner.rooms == 0 && inner.users > 0 {
+            self.0.begin(inner);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -535,6 +568,37 @@ mod tests {
     }
     fn model(name: &str) -> Model {
         Model { name: name.into(), weights: "/w".into(), vision: None, repairs: vec![] }
+    }
+
+    /// The launch switches thinking off, so each request that wants it has to say so itself.
+    #[test]
+    fn a_thought_is_asked_for_with_thinking_on() {
+        let b = Bench::new(Pretend::default());
+        let ask = [Message::new(crate::Speaker::User, "Plan it.")];
+        assert_eq!(b.keeper.think(&ask, 100, (&b.signal, b.signal.token())).unwrap().text, "It is 441.");
+        b.ask(&mut |_| ()).unwrap();
+        let asked = b.cages.asked.lock().unwrap().clone();
+        assert!(asked[0].contains(r#""enable_thinking":true"#) && asked[0].contains(r#""reasoning_budget_tokens":2048"#), "{}", asked[0]);
+        assert!(!asked[0].contains("reasoning_effort") && !asked[0].contains("grammar") && asked[0].contains(r#""max_tokens":2148"#));
+        assert!(asked[1].contains(r#""enable_thinking":false"#) && asked[1].contains(r#""reasoning_effort":"none""#), "as before");
+    }
+
+    /// While another model needs the memory, nothing may load this one, not even the bar that opens.
+    #[test]
+    fn makes_room_and_comes_back() {
+        let b = Bench::new(Pretend::default());
+        b.keeper.open();
+        b.until(State::Ready);
+        let room = b.keeper.make_room();
+        assert!(b.keeper.state() == State::Off && !b.cages.alive.load(SeqCst));
+        b.keeper.open();
+        let (keeper, signal) = (b.keeper.clone(), b.signal.clone());
+        let waits = thread::spawn(move || keeper.ready((&signal, signal.token())));
+        thread::sleep(Duration::from_millis(100));
+        assert!(b.cages.starts.load(SeqCst) == 1 && !waits.is_finished(), "it waits and loads nothing");
+        drop(room);
+        assert_eq!(waits.join().unwrap(), Ok(()));
+        assert_eq!(b.cages.starts.load(SeqCst), 2, "whoever still needs it gets it back");
     }
 
     #[test]

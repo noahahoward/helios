@@ -5,7 +5,7 @@ import { Advanced, AdvancedView, Source } from "advanced.slint";
 
 export enum Sign { cursor, window, mic }
 export enum Standing { away, coming, paused, here, on }
-export struct ModelRow { name: string, line: string, facts: string, standing: Standing, part: float, progress: string, problem: string, best: bool, tight: bool, ours: bool, group: int }
+export struct ModelRow { name: string, line: string, facts: string, standing: Standing, part: float, progress: string, problem: string, best: bool, tight: bool, ours: bool, thinks: bool, group: int }
 export struct AppRow { name: string, allowed: bool, waiting: bool }
 export struct PermissionRow { name: string, why: string, state: string, good: bool, button: string, help: bool, sign: Sign }
 export struct KeyRow { name: string, keys: string, problem: string, listening: bool }
@@ -56,6 +56,9 @@ export component Meter inherits Rectangle {
 
 component ModelLine inherits HorizontalLayout {
     in property <ModelRow> model;
+    // Whether the user can say here that it thinks about hard jobs.
+    in property <bool> offers-thinking;
+    callback think;
     callback download;
     callback pause;
     callback use;
@@ -83,6 +86,13 @@ component ModelLine inherits HorizontalLayout {
         }
         if root.model.problem != "": Quiet { text: root.model.problem; color: Theme.bad; }
         if root.model.tight: Quiet { text: "Runs here, but other apps may get slow."; color: Theme.ember; }
+        if root.offers-thinking && (root.model.standing == Standing.here || root.model.standing == Standing.on): HorizontalLayout {
+            padding-top: 6px;
+            spacing: 9px;
+            alignment: start;
+            Toggle { name: "Ask " + root.model.name + " about hard jobs"; on: root.model.thinks; toggled => { root.think(); } }
+            Quiet { text: "Thinks about hard jobs"; vertical-alignment: center; wrap: no-wrap; }
+        }
     }
     VerticalLayout {
         alignment: center;
@@ -113,6 +123,7 @@ export component ModelsView inherits Rectangle {
     callback use(int);
     callback off;
     callback remove(int);
+    callback think(int);
     ScrollView {
         VerticalLayout {
             padding: 32px;
@@ -151,6 +162,8 @@ export component ModelsView inherits Rectangle {
                                 if i > 0 && root.models[i - 1].group == group: Rule { }
                                 ModelLine {
                                     model: model;
+                                    offers-thinking: true;
+                                    think => { root.think(i); }
                                     download => { root.download(i); }
                                     pause => { root.pause(i); }
                                     use => { root.use(i); }
@@ -452,6 +465,7 @@ export component MainView inherits Rectangle {
     callback pause(int);
     callback use(int);
     callback off;
+    callback think(int);
     callback remove(int);
     callback new-task;
     callback settings;
@@ -477,7 +491,7 @@ export component MainView inherits Rectangle {
         Rectangle {
             horizontal-stretch: 1;
             if root.page == 0: TasksView { requests: root.requests; shortcut: root.shortcut; has-model: root.has-model; show-models => { root.page = 1; } new-task => { root.new-task(); } }
-            if root.page == 1: ModelsView { models: root.models; counts: root.counts; download(i) => { root.download(i); } pause(i) => { root.pause(i); } use(i) => { root.use(i); } off => { root.off(); } remove(i) => { root.remove(i); } }
+            if root.page == 1: ModelsView { models: root.models; counts: root.counts; download(i) => { root.download(i); } pause(i) => { root.pause(i); } use(i) => { root.use(i); } off => { root.off(); } remove(i) => { root.remove(i); } think(i) => { root.think(i); } }
             if root.page == 3: AccountView { name: root.name; answers: root.answers; keeps-talks: root.keeps-talks; has-talks: root.has-talks; set-keeps-talks(on) => { root.set-keeps-talks(on); } show-talks => { root.show-talks(); } delete-talks => { root.delete-talks(); } instructions: root.instructions; notes: root.notes; problem: root.account-problem; set-notes(text) => { root.set-notes(text); } set-name(text) => { root.set-name(text); } set-answers(i) => { root.set-answers(i); } set-instructions(text) => { root.set-instructions(text); } }
             if root.page == 2: PermissionsView { rows: root.rows; apps: root.apps; has-app-list: root.has-app-list; note: root.note; act(i) => { root.act(i); } help(i) => { root.help(i); } allow(i) => { root.allow(i); } add-app => { root.add-app(); } }
         }

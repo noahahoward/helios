@@ -107,6 +107,9 @@ impl ScriptedEngine {
         while (waits && self.busy.load(SeqCst) || is_slow()) && runs.load(SeqCst) {
             thread::sleep(Duration::from_millis(1));
         }
+        if !runs.load(SeqCst) {
+            return; // an engine that was ended says nothing any more
+        }
         let event = format!("data: {{\"choices\":[{{\"delta\":{{\"content\":{}}}}}]}}\n\ndata: [DONE]\n\n", Json::text(text));
         let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\n\r\n{event}").as_bytes());
     }

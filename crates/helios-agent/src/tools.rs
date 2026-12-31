@@ -21,6 +21,8 @@ pub enum Tool {
     Ask,
     Pointer,
     Volume,
+    /// Asks a stronger model for a plan.
+    Think,
 }
 
 /// What the user wants of the sound.
@@ -109,6 +111,7 @@ pub enum Call {
     Ask(String),
     Pointer(Spot),
     Volume(Loud),
+    Think(String),
 }
 
 impl Call {
@@ -126,6 +129,7 @@ impl Call {
             Call::Ask(question) => format!("You asked the user \"{question}\""),
             Call::Pointer(to) => format!("move_pointer {}", to.word()),
             Call::Volume(to) => format!("volume {}", to.word()),
+            Call::Think(question) => format!("think {question}"),
         }
     }
 
@@ -133,6 +137,7 @@ impl Call {
     pub fn plain(&self) -> String {
         match self {
             Call::Answer(_) | Call::Ask(_) => "answer".into(),
+            Call::Think(question) => format!("think about {question}"),
             Call::Calculate(what) => format!("calculate {what}"),
             Call::OpenApp(name) => format!("open {name}"),
             Call::OpenPage(address) => format!("open the page {address}"),
@@ -197,6 +202,7 @@ impl Tool {
             Tool::Ask => "ask",
             Tool::Pointer => "move_pointer",
             Tool::Volume => "volume",
+            Tool::Think => "think",
         }
     }
 
@@ -221,6 +227,9 @@ impl Tool {
             Tool::Pointer => {
                 "move_pointer (to) moves the user's mouse pointer or cursor to a part of the screen: top, bottom, left, right, middle, top left and so on. To move it onto a button or a link, work in the app instead"
             }
+            Tool::Think => {
+                "think (question) asks a stronger and slower model for a plan or an answer. Only for a hard job: many steps, careful analysis, or when what you try does not work. question says what you need to know"
+            }
             Tool::Timer => "timer (minutes, about) reminds the user later, only if the user asks for a reminder",
             Tool::Remember => "remember (text) keeps a fact for all later talks, only if the user asks for it",
             Tool::Search => {
@@ -243,6 +252,7 @@ impl Tool {
             Tool::Ask => &[("question", "long")],
             Tool::Pointer => &[("to", "places")],
             Tool::Volume => &[("to", "volumes")],
+            Tool::Think => &[("question", "long")],
         }
     }
 }
@@ -353,6 +363,7 @@ pub fn parse(text: &str, tools: &[Tool]) -> Result<Reply> {
             let to = word("to")?;
             Call::Pointer(Spot::ALL.into_iter().find(|spot| spot.word() == to).ok_or_else(|| bad("no such place"))?)
         }
+        Tool::Think => Call::Think(word("question")?),
         Tool::Timer => {
             let minutes = json.get("minutes").and_then(Json::as_int).and_then(|minutes| u32::try_from(minutes).ok());
             let minutes = minutes.filter(|minutes| (1..=MOST_MINUTES).contains(minutes)).ok_or_else(|| bad("minutes"))?;
@@ -478,7 +489,7 @@ impl Private {
 mod tests {
     use super::*;
 
-    const ALL: [Tool; 11] = [
+    const ALL: [Tool; 12] = [
         Tool::Volume,
         Tool::Pointer,
         Tool::Answer,
@@ -490,6 +501,7 @@ mod tests {
         Tool::Search,
         Tool::UseApp,
         Tool::Ask,
+        Tool::Think,
     ];
 
     #[test]
@@ -503,6 +515,7 @@ mod tests {
         assert_eq!(call(r#""search","query":"weather""#), Ok(Call::Search("weather".into())));
         assert_eq!(call(r#""use_app","name":"Mail""#), Ok(Call::UseApp("Mail".into())));
         assert_eq!(call(r#""ask","question":"Which one?""#), Ok(Call::Ask("Which one?".into())));
+        assert_eq!(call(r#""think","question":"How?""#), Ok(Call::Think("How?".into())));
     }
 
     #[test]

@@ -71,7 +71,14 @@ pub fn shelf(settings: &Settings) -> Shelf {
     let cages = Arc::new(MacCages::new(helper("helios-guard")));
     let keeper = Keeper::new(cages.clone(), helper("llama-server"), paths::run(), move |model| shelf::fits(&MacComputer, &kept, model)).with_beside();
     let fetch = Arc::new(CagedFetch { cages, program: helper("helios-download") });
-    Shelf::new(Library::usual(), keeper, Arc::new(MacComputer), fetch, settings.clone())
+    Shelf::new(Library::usual(), keeper, Arc::new(MacComputer), fetch, settings.clone()).with_thinking(thinker())
+}
+
+/// Holds the model that is asked about hard jobs. It loads only what fits, and with no more memory for talk than it needs.
+fn thinker() -> Keeper {
+    let cages = Arc::new(MacCages::new(helper("helios-guard")));
+    let fits = |model: &helios_engine::Model| shelf::fits_beside(&MacComputer, model).map(|context| context.min(shelf::THINKING_CONTEXT));
+    Keeper::new(cages, helper("llama-server"), paths::run().join("t"), fits) // a socket path has little room
 }
 
 /// A server the user may connect under Advanced. Off until they do.

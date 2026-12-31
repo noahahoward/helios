@@ -338,6 +338,7 @@ mod tests {
             entry: helios_models::catalog::dictation(machine),
             standing,
             fit: helios_models::Fit::Fits,
+            thinks: false,
             is_recommended: false,
             is_ours: true,
             problem,

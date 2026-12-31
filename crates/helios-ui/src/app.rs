@@ -1056,6 +1056,7 @@ impl App {
                 on_pause => |app, row| app.with_model(row, Shelf::pause);
                 on_use => |app, row| app.with_model(row, Shelf::choose);
                 on_remove => |app, row| app.with_model(row, Shelf::remove);
+                on_think => |app, row| app.with_model(row, Shelf::think);
                 on_set_name => |app, name| { app.keep(&USER_NAME, name.to_string()); app.refresh_account() };
                 on_set_answers => |app, index| app.set_answers(index);
                 on_set_keeps_talks => |app, on| app.set_keeps_talks(on);
@@ -1480,6 +1481,7 @@ impl App {
                 best: row.is_recommended,
                 tight: row.fit == Fit::Tight,
                 ours: row.is_ours,
+                thinks: row.thinks,
                 group: match row.fit {
                     Fit::TooBig { .. } => 2,
                     _ if row.entry.is_light() => 0,

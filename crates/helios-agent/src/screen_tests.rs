@@ -933,3 +933,5 @@ fn a_no_is_asked_for_only_once() {
     assert_eq!(b.last("press the button"), done("I did not send it."));
     assert!(b.asked()[2].contains("the user has said no to this already") && b.screen.log().is_empty());
 }
+#[path = "thinker_tests.rs"]
+mod thinker_tests;
