@@ -1,6 +1,6 @@
 //! Decides when somebody speaks to Helios, what is done with it, and when Helios speaks itself. It has no way to say yes to
 //! anything: an approval is given on the screen, never by voice, because nobody knows whose voice it was.
-use crate::{Command, Ear, Echo, command, commands::plain};
+use crate::{Command, Ear, Echo, command, commands::plain, echo::Rest};
 use helios_core::{Arbiter, ErrorCode, Hold, Problem, Result, tunables::*};
 use helios_platform::{Clip, Listener, Mic, Sound, Speaker, Words};
 use std::{
@@ -42,14 +42,17 @@ pub enum Scene {
     Approval,
 }
 
-/// What the interface has to do now, before it hands over the next news. Text is what the user said, unchanged.
+/// What the interface has to do now, before it hands over the next news. Text is what the user said, unchanged, without
+/// what Helios said itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Order {
     Command(Command),
     NewTask(String),
     Answer(String),
     AddToTask(String),
-    /// Say "Please confirm on the screen."
+    /// Show "Please say that again.": what was heard is mixed with what Helios said itself.
+    SayAgain,
+    /// Show "Please confirm on the screen."
     ConfirmOnScreen,
     /// If the microphone or the listening failed, voice is off now.
     Failed(Problem),
@@ -64,8 +67,7 @@ enum Microphone {
 
 struct Utterance {
     number: u32,
-    first: Instant,
-    last: Instant,
+    began: Instant,
     words: String,
     /// It is certainly not Helios' own voice.
     is_somebody: bool,
@@ -81,6 +83,8 @@ struct Speech {
     making: Option<String>,
     made: Option<(String, Clip)>,
     is_playing: bool,
+    /// Something has to have happened by then.
+    until: Instant,
 }
 
 pub struct VoiceControl {
@@ -93,7 +97,7 @@ pub struct VoiceControl {
     scene: Scene,
     ear: Ear,
     /// What was heard just before, because nobody notices a word before it has begun.
-    before: VecDeque<Clip>,
+    before: VecDeque<(Instant, Clip)>,
     /// Only the last one can still be going on. The others wait for their final words.
     utterances: Vec<Utterance>,
     speech: Option<Speech>,
@@ -204,7 +208,7 @@ impl VoiceControl {
             speech.waiting.extend(sentences);
         } else {
             self.number += 1;
-            self.speech = Some(Speech { turn: self.number, waiting: sentences.into(), making: None, made: None, is_playing: false });
+            self.speech = Some(Speech { turn: self.number, waiting: sentences.into(), making: None, made: None, is_playing: false, until: now });
         }
         self.speak_on(now);
     }
@@ -236,7 +240,7 @@ impl VoiceControl {
         order.or_else(|| self.late(now))
     }
 
-    /// Call it a few times a second while voice is on. It notices what should have come and did not.
+    /// Call it a few times a second while the state is not Off. It notices what should have come and did not.
     pub fn tick(&mut self, now: Instant) -> Option<Order> {
         self.settle_hold();
         self.late(now)
@@ -269,8 +273,8 @@ impl VoiceControl {
         if is_open {
             self.listener.hear(&clip);
         } else {
-            self.before.push_back(clip);
-            while self.before.iter().skip(1).map(Clip::lasts).sum::<Duration>() >= UTTERANCE_BEFORE {
+            self.before.push_back((now, clip));
+            while self.before.iter().skip(1).map(|(_, clip)| clip.lasts()).sum::<Duration>() >= UTTERANCE_BEFORE {
                 self.before.pop_front();
             }
             if self.ear.voiced() < UTTERANCE_START {
@@ -282,10 +286,7 @@ impl VoiceControl {
         }
         self.notice_somebody(now);
         let one = self.utterances.last_mut()?;
-        if self.ear.silent().is_zero() {
-            one.last = now;
-        }
-        if self.ear.silent() >= UTTERANCE_PAUSE || now.duration_since(one.first) >= UTTERANCE_LONGEST {
+        if self.ear.silent() >= UTTERANCE_PAUSE || now.duration_since(one.began) >= UTTERANCE_LONGEST {
             one.ended = Some(now);
             self.listener.finish();
         }
@@ -296,11 +297,17 @@ impl VoiceControl {
         self.number += 1;
         let tell = self.tell.clone();
         self.listener.begin(self.number, Arc::new(move |number, words| tell(News(Inner::Words(number, words)))))?;
-        self.before.drain(..).for_each(|clip| self.listener.hear(&clip));
+        let began = now.checked_sub(self.ear.voiced()).unwrap_or(now);
+        // Either all of it is compared with what Helios said, or none of its sound is from then.
+        let is_near = self.echo.is_near(began);
+        for (end, clip) in self.before.drain(..) {
+            if is_near || !self.echo.is_near(end.checked_sub(clip.lasts()).unwrap_or(end)) {
+                self.listener.hear(&clip);
+            }
+        }
         self.utterances.push(Utterance {
             number: self.number,
-            first: now.checked_sub(self.ear.voiced()).unwrap_or(now),
-            last: now,
+            began,
             words: String::new(),
             is_somebody: false,
             ended: None,
@@ -313,10 +320,12 @@ impl VoiceControl {
     fn notice_somebody(&mut self, now: Instant) {
         let lasts = self.ear.voiced() >= INTERRUPT && self.microphone == Microphone::Open { echo_is_removed: true };
         let Some(one) = self.utterances.last_mut().filter(|one| !one.is_somebody) else { return };
-        let may_be_helios = self.echo.is_possible(one.first, one.last);
-        let words = plain(&one.words);
-        let is_other = !self.echo.is_echo(&one.words, one.first, one.last) && (words.len() > 1 || command(&one.words).is_some());
-        if !may_be_helios || is_other || words.is_empty() && lasts && one.ended.is_none() {
+        let is_other = match self.echo.without(&one.words, one.began) {
+            Rest::Nothing => false,
+            Rest::Words(words) => plain(&words).len() > 1 || command(&words).is_some(),
+            Rest::Mixed => true,
+        };
+        if !self.echo.is_near(one.began) || is_other || one.words.is_empty() && lasts && one.ended.is_none() {
             one.is_somebody = true;
             self.fall_silent(now);
             self.arbiter.hold(Hold::Voice);
@@ -342,25 +351,27 @@ impl VoiceControl {
     /// The utterance is complete.
     fn settle(&mut self, at: usize, now: Instant) -> Option<Order> {
         let one = self.utterances.remove(at);
-        let text = one.words.trim();
-        if plain(text).is_empty() || self.echo.is_echo(text, one.first, one.last) {
-            return None;
-        }
+        let text = match self.echo.without(one.words.trim(), one.began) {
+            Rest::Nothing => return None,
+            Rest::Words(text) => Some(text),
+            Rest::Mixed => None,
+        };
         self.fall_silent(now);
         self.last_use = now;
         // Too short to be noticed while Helios spoke, but it was somebody. Nothing may begin before the order is carried out.
         self.arbiter.hold(Hold::Voice);
         self.holds = true;
-        let command = command(text);
+        let Some(text) = text else { return Some(Order::SayAgain) };
+        let command = command(&text);
         // "Go on" sounds like a yes. Somebody who wants to stop always can.
         if one.saw_approval && !matches!(command, Some(Command::Stop | Command::Pause)) {
             return Some(Order::ConfirmOnScreen);
         }
         Some(match (command, self.scene) {
             (Some(command), _) => Order::Command(command),
-            (None, Scene::Question) => Order::Answer(text.into()),
-            (None, Scene::Working) => Order::AddToTask(text.into()),
-            (None, _) => Order::NewTask(text.into()),
+            (None, Scene::Question) => Order::Answer(text),
+            (None, Scene::Working) => Order::AddToTask(text),
+            (None, _) => Order::NewTask(text),
         })
     }
 
@@ -370,6 +381,10 @@ impl VoiceControl {
     }
 
     fn late(&mut self, now: Instant) -> Option<Order> {
+        if self.speech.as_ref().is_some_and(|speech| now > speech.until) {
+            self.fall_silent(now);
+            return Some(Order::Failed(Problem::new(ErrorCode::AudioFailed)));
+        }
         if self.microphone == Microphone::Closed {
             return None;
         }
@@ -399,6 +414,7 @@ impl VoiceControl {
             && let Some((sentence, clip)) = speech.made.take()
         {
             speech.is_playing = true;
+            speech.until = now + clip.lasts() + SPEECH_LOST;
             self.echo.began(&sentence, now);
             let tell = self.tell.clone();
             self.sound.play(clip, Box::new(move |end| tell(News(Inner::Played(turn, end)))));
@@ -410,6 +426,7 @@ impl VoiceControl {
             let tell = self.tell.clone();
             self.speaker.speak(&sentence, Box::new(move |clip| tell(News(Inner::Made(turn, clip)))));
             speech.making = Some(sentence);
+            speech.until = speech.until.max(now + SPEECH_LOST);
         }
         if !speech.is_playing && speech.making.is_none() && speech.made.is_none() {
             self.fall_silent(now);

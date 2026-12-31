@@ -54,10 +54,10 @@ pub const INTERRUPT: Duration = Duration::from_millis(200);
 pub const LISTEN_IDLE: Duration = Duration::from_secs(60);
 /// The microphone is given up if it stays silent like a dead one for this long.
 pub const SOUND_LOST: Duration = Duration::from_secs(5);
-/// Helios hears itself if this share of the words comes in the same order in what it said within this time, and the words were
-/// said while it spoke or shortly after.
+/// Helios hears itself if this share of the words comes in the same order in what it said within this time. Only for what began
+/// while it spoke or so shortly after.
 pub const ECHO_SHARE: f64 = 0.7;
 pub const ECHO_MEMORY: Duration = Duration::from_secs(10);
-pub const ECHO_AFTER: Duration = Duration::from_millis(1500);
-/// An echo does not begin later than this after the end.
 pub const ECHO_BEGINS: Duration = Duration::from_millis(300);
+/// Speaking is given up if nothing moves on for this long.
+pub const SPEECH_LOST: Duration = Duration::from_secs(10);
