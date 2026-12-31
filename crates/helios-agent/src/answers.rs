@@ -204,6 +204,10 @@ pub trait Hands: Send + Sync {
     fn tools(&self) -> Vec<Tool>;
     /// The real name of the app that is meant, if there is exactly one.
     fn find_app(&self, name: &str) -> Option<String>;
+    /// Installed apps with a name that is a little like this one, for when there is none.
+    fn apps_like(&self, _name: &str) -> Vec<String> {
+        vec![]
+    }
     /// With its real name.
     fn open_app(&self, name: &str) -> Result<String, Problem>;
     fn open_page(&self, address: &str) -> Result<String, Problem>;
@@ -1118,6 +1122,7 @@ impl Answers {
             let is_again = earlier.is_some();
             // The app this is about, by its real name. A no to it holds until the user says something new.
             let app = if let Call::UseApp(name) | Call::OpenApp(name) | Call::Arrange { app: name, .. } = &call { self.hands.find_app(name) } else { None };
+            let is_known = app.is_some();
             let is_declined = app.is_some() && declined.iter().any(|(name, said)| Some(name) == app.as_ref() && *said == by_user.len());
             if may == May::Ask && !is_declined && (!is_again || is_app) && !matches!(call, Call::Calculate(_) | Call::Ask(_)) {
                 (may, instead) = self.ask_to_go_on(&call.plain(), &mut messages, stop);
@@ -1174,6 +1179,16 @@ impl Answers {
                     told => told,
                 }),
                 _ => self.carry_out(&call, &known, stop),
+            };
+            // "It is not installed" is said too easily.
+            let done = match &call {
+                Call::UseApp(name) | Call::OpenApp(name) if !is_known => {
+                    let like = self.hands.apps_like(name);
+                    let more =
+                        if like.is_empty() { String::new() } else { format!(" Installed are: {}. If one of these is meant, use its name.", like.join(", ")) };
+                    done.map(|told| Told { line: told.line + &more, ..told })
+                }
+                _ => done,
             };
             self.journal.note("helios", || format!("{}: {}", call.words(), done.as_ref().map_or_else(Problem::message, |told| told.line.clone())));
             record.note(&format!("{}: {}", call.words(), done.as_ref().map_or_else(Problem::message, |told| told.line.clone())));

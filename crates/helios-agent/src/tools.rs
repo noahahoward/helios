@@ -537,10 +537,27 @@ pub fn may_open(address: &str, by_user: &str, read_from_outside: bool) -> bool {
     is_plain && is_name && (!read_from_outside || written.any(|word| word == address || format!("https://{word}") == address))
 }
 
-/// Whether the user has named this app: with one whole word of its real name, not with a piece of some other word.
+/// Whether the user has named this app: with one whole word of its real name, not with a piece of some other word. Or with the short
+/// form that people use, such as "VS Code".
 pub fn is_named(app: &str, by_user: &str) -> bool {
     let said: Vec<_> = words(by_user).collect();
     words(app).any(|word| word.chars().count() >= 3 && said.contains(&word))
+        || (1..=3).any(|many| said.windows(many).any(|part| is_short_for(&part.join(" "), app)))
+}
+
+/// Whether `name` is a short form of the name of this app: every word of it whole or as its first letter, in their order. "VS Code"
+/// and "vscode" for Visual Studio Code, "CS2" for Counter-Strike 2, "voice memos" for VoiceMemos.
+pub fn is_short_for(name: &str, app: &str) -> bool {
+    fn fits(name: &str, app: &[String]) -> bool {
+        let Some((word, rest)) = app.split_first() else { return name.is_empty() };
+        name.strip_prefix(word.as_str()).is_some_and(|name| fits(name, rest))
+            || word.chars().next().and_then(|first| name.strip_prefix(first)).is_some_and(|name| fits(name, rest))
+    }
+    let of_app: Vec<String> = words(app).collect();
+    // Dictation writes "versus code".
+    let name: String = words(name).map(|word| if word == "versus" { "vs".into() } else { word }).collect();
+    // Two letters alone are too often a word of their own.
+    name.chars().count() >= 3 && fits(&name, &of_app)
 }
 
 /// Words that say nothing by themselves.
@@ -775,6 +792,23 @@ mod tests {
 
     #[test]
     fn only_whole_words_name_an_app() {
+        for (short, app) in [
+            ("VS Code", "Visual Studio Code"),
+            ("vscode", "Visual Studio Code"),
+            ("versus code", "Visual Studio Code"),
+            ("CS2", "Counter-Strike 2"),
+            ("CS 2", "Counter-Strike 2"),
+            ("btd6", "Bloons TD 6"),
+            ("voice memos", "VoiceMemos"),
+            ("LG Hub", "lghub"),
+        ] {
+            assert!(is_short_for(short, app) && is_named(app, &format!("please open {short} now")), "{short}");
+        }
+        for (other, app) in
+            [("code", "Visual Studio Code"), ("vs", "Visual Studio Code"), ("fb", "Font Book"), ("studio code visual", "Visual Studio Code"), ("", "Mail")]
+        {
+            assert!(!is_short_for(other, app), "{other}");
+        }
         assert!(is_named("Mail", "open my mail, please") && is_named("Visual Studio Code", "start code") && is_named("Google Chrome", "Chrome!"));
         for (app, said) in
             [("Mail", "an email from Ada"), ("Terminal", "the term is over"), ("Notes", "note this"), ("TV", "watch tv"), ("App Store", "is it an ap?")]

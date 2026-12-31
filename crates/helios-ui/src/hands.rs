@@ -2,7 +2,7 @@
 //! before, in `helios-agent`.
 use helios_agent::{
     answers::Hands,
-    tools::{Loud, Tool},
+    tools::{self, Loud, Tool},
 };
 use helios_core::{ErrorCode, Problem, Result, Settings, settings::USER_NOTES};
 use helios_models::{Search, search::Hit};
@@ -64,6 +64,15 @@ fn find<'a>(name: &str, apps: &'a [(AppId, String)]) -> Option<&'a (AppId, Strin
         .find(|(_, app)| app.to_lowercase() == name)
         .or_else(|| only(&|app| app.starts_with(name)))
         .or_else(|| only(&|app| app.split(' ').any(|word| word == name)))
+        .or_else(|| only(&|app| tools::is_short_for(name, app)))
+}
+
+/// Installed apps that share a word or a beginning with a name nobody could find.
+fn like(name: &str, apps: &[(AppId, String)]) -> Vec<String> {
+    let begins = |one: &str, two: &str| one.chars().count() >= 3 && two.starts_with(&one.chars().take(4).collect::<String>());
+    let said: Vec<_> = name.to_lowercase().split(|sign: char| !sign.is_alphanumeric()).map(String::from).collect();
+    let is_like = |app: &str| app.to_lowercase().split(|sign: char| !sign.is_alphanumeric()).any(|word| said.iter().any(|said| begins(said, word)));
+    apps.iter().map(|(_, app)| app).filter(|app| is_like(app)).take(4).cloned().collect()
 }
 
 /// What a search found, for the model.
@@ -85,6 +94,10 @@ impl Hands for AppHands {
 
     fn find_app(&self, name: &str) -> Option<String> {
         find(name, &self.installed()).map(|(_, name)| name.clone())
+    }
+
+    fn apps_like(&self, name: &str) -> Vec<String> {
+        like(name, &self.installed())
     }
 
     fn open_app(&self, name: &str) -> Result<String> {
@@ -174,6 +187,9 @@ mod tests {
             [found("mail"), found("Chrome"), found("calen"), found("notes.app"), found("code")],
             [Some("Mail"), Some("Google Chrome"), Some("Calendar"), Some("Notes"), Some("Visual Studio Code")]
         );
+        assert_eq!([found("VS Code"), found("vscode")], [Some("Visual Studio Code"); 2]);
+        assert_eq!(like("Google Crome", &apps), ["Google Chrome"]);
+        assert!(like("Photoshop", &apps).is_empty() && like("", &apps).is_empty());
         assert_eq!([found("Mai"), found(""), found("Photoshop")], [None, None, None], "never a guess between two");
     }
 

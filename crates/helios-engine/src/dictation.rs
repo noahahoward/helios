@@ -129,7 +129,7 @@ fn write_down(keeper: &Keeper, rules: Option<&str>, number: u32, clips: &Receive
             Some(rules) => keeper.ask_by_rules(&[sound], LONGEST, rules, (stop, token)),
             None => keeper.ask(&[sound], LONGEST, None, (stop, token), &mut |_| ()),
         };
-        answer.map(|answer| only_words(&answer.text).to_string())
+        answer.map(|answer| mended(only_words(&answer.text)))
     };
     let mut is_over = false;
     while !is_over {
@@ -166,6 +166,34 @@ fn write_down(keeper: &Keeper, rules: Option<&str>, number: u32, clips: &Receive
             Err(problem) => return tell(number, Err(problem)),
         }
     }
+}
+
+/// What the model is known to write for a few names, measured with several voices. Only whole phrases that hardly mean anything else.
+fn mended(text: &str) -> String {
+    const NUMBER: [&str; 5] =
+        ["two thousand forty-eight", "two thousand forty eight", "two thousand and forty eight", "two thousand and forty-eight", "twenty forty eight"];
+    let mut text = text.to_string();
+    // "It will be 2048" is a number. An order stands at the beginning, or after "and".
+    let begins = |before: &str| {
+        let before = before.trim_end().to_ascii_lowercase();
+        before.is_empty() || before.ends_with([',', '.', '!', '?']) || before.ends_with(" and") || before.ends_with(" then")
+    };
+    let mut swap = |from: &str, to: &str, is_order: bool| {
+        // Small letters of plain English have the same length, so the places fit.
+        while let Some(at) = text.to_ascii_lowercase().find(from) {
+            let is_free = |sign: Option<char>| sign.is_none_or(|sign| !sign.is_alphanumeric());
+            if !is_free(text[..at].chars().next_back()) || !is_free(text[at + from.len()..].chars().next()) || is_order && !begins(&text[..at]) {
+                break;
+            }
+            text.replace_range(at..at + from.len(), to);
+        }
+    };
+    NUMBER.iter().chain(&["twenty forty-eight"]).for_each(|number| swap(number, "2048", false));
+    for heard in ["b 2048", "be 2048", "bee 2048", "beat, 2048"] {
+        swap(heard, "Beat\u{0} 2048", true); // marked, or "beat 2048" would be found again and again
+    }
+    swap("versus code", "VS Code", false);
+    text.replace('\u{0}', "")
 }
 
 /// Writes down once what was said in a piece of sound that is not the user's own, such as that of a film. So it may be in any
@@ -278,6 +306,24 @@ mod tests {
     }
     fn speech(ms: usize) -> Clip {
         Clip { rate: 16_000, samples: vec![0.25; 16 * ms] }
+    }
+
+    #[test]
+    fn names_it_mishears_are_mended() {
+        for (heard, meant) in [
+            ("B twenty forty eight.", "Beat 2048."),
+            ("B two thousand forty-eight.", "Beat 2048."),
+            ("Beat two thousand and forty eight.", "Beat 2048."),
+            ("Open a new tab and be two thousand forty-eight.", "Open a new tab and Beat 2048."),
+            ("Switch to versus code.", "Switch to VS Code."),
+            ("It will be 2048 euros.", "It will be 2048 euros."),
+            ("Cats versus coders", "Cats versus coders"),
+            ("It will be fine by twenty forty.", "It will be fine by twenty forty."),
+            ("Öffne den Browser", "Öffne den Browser"),
+            ("", ""),
+        ] {
+            assert_eq!(mended(heard), meant);
+        }
     }
 
     #[test]
