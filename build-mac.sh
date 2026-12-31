@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds Helios in Rust, signs it and puts it into ~/Applications. Will replace build-app.sh when the Swift app goes.
+# Builds Helios, signs it and puts it into ~/Applications.
 #
 #   ./build-mac.sh [debug|release]     debug if nothing is given
 #

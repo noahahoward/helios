@@ -1,20 +1,2 @@
-// Settings every target and configuration shares.
-#include "Version.xcconfig"
-
-// build-app.sh passes both. These are for builds started from Xcode.
-CURRENT_PROJECT_VERSION = 1
-HELIOS_SOURCE_COMMIT = xcode
-
+// The oldest macOS Helios runs on. build-mac.sh and scripts/build-fixture.sh read this line.
 MACOSX_DEPLOYMENT_TARGET = 27.3
-ARCHS = arm64
-SWIFT_VERSION = 6.0
-SWIFT_TREAT_WARNINGS_AS_ERRORS = YES
-GCC_TREAT_WARNINGS_AS_ERRORS = YES
-ENABLE_USER_SCRIPT_SANDBOXING = YES
-
-// build-app.sh signs, from the inside out, with an identity that is on purpose not in the keychain search list.
-CODE_SIGN_STYLE = Manual
-CODE_SIGN_IDENTITY = -
-ENABLE_HARDENED_RUNTIME = YES
-// The hardened runtime does not load Xcode's separate debug library.
-ENABLE_DEBUG_DYLIB = NO

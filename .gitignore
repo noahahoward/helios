@@ -1,4 +1,4 @@
-# Build products
+# Build products. .build, DerivedData and the Xcode project are left over in clones from the time of the Swift app.
 .build/
 target/
 build/

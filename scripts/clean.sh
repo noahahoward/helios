@@ -5,6 +5,7 @@
 set -euo pipefail
 [ $# -eq 0 ] || { sed -n '2,4s/^# \{0,1\}//p' "$0" >&2; exit 64; }
 cd "$(dirname "$0")/.."
+# The two .build folders are left over in clones from the time of the Swift app.
 for folder in .build Packages/HeliosKit/.build Engines/src Engines/build Lab/out; do
   [ -d "$folder" ] || continue
   du -sh "$folder" | awk -v f="$folder" '{ print "removing " f " (" $1 ")" }'

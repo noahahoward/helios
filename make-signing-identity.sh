@@ -1,7 +1,7 @@
 #!/bin/bash
 # Makes the certificate Helios is signed with, so that macOS keeps its permissions across updates.
 #
-#   ./make-signing-identity.sh             for builds on this Mac. build-app.sh runs it by itself the first time
+#   ./make-signing-identity.sh             for builds on this Mac. build-mac.sh runs it by itself the first time
 #   ./make-signing-identity.sh --release   for the disk image. Only the owner, once. Keep a backup of the key
 #   ./make-signing-identity.sh --remove    deletes the one for this Mac; builds then sign without it
 #

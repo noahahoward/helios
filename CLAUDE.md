@@ -30,11 +30,11 @@ When several kinds are in one push, the biggest wins. Then, in the same push:
 4. Create the GitHub Release for that tag, titled `Helios X.Y.Z`, notes = that changelog entry, marked Latest, with
    the disk image and its checksum attached. Only after the owner says push.
 
-`ReleaseFilesTests` fails if the version, the top changelog entry and the note disagree. Run `./test.sh --full` before a push.
+`cargo test -p xtask` (`xtask/src/release.rs`) fails if the version, the top changelog entry and the note disagree. Run `./test.sh --full` before a push.
 
 ## Rules the code must keep
 
-- Our code is Rust. The Swift app in this repository is being replaced; do not add to it.
+- Our code is Rust.
 - No networking code in the app. Only the small programs for downloads, web search and outside models may reach the internet,
   each only for its job and only after the user turned it on or asked for it.
 - No debugging ports and no local server ports. The user's own apps and browser are used through screen, cursor and keyboard.
