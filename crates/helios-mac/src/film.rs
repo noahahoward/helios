@@ -18,6 +18,7 @@ use objc2_avf_audio::{
     AVSampleRateKey,
 };
 use objc2_core_foundation::{CFRetained, CFString, CGSize};
+use objc2_core_graphics::CGImage;
 use objc2_core_media::{CMSampleBuffer, CMTime, CMTimeRange};
 use objc2_core_video::*;
 use objc2_foundation::{NSArray, NSDictionary, NSError, NSNumber, NSString, NSURL};
@@ -45,6 +46,19 @@ const SHORTEST_PART: f64 = 2.0;
 const SLACK: f64 = 0.25;
 /// Frames on their way from the readers to the caller.
 const WAITING: usize = 64;
+
+// What a file says about its sizes is not believed without end.
+/// Frames of one film: almost 14 hours at 60 a second.
+const MOST_FRAMES: usize = 3_000_000;
+/// Samples of sound one call hands out: ten minutes.
+const MOST_SOUND: usize = 600 * SOUND_RATE as usize;
+/// Silence that is filled in where the file has a hole in its sound. A larger one is refused.
+const MOST_GAP: usize = 5 * SOUND_RATE as usize;
+/// Bytes of sound that come in one piece.
+const MOST_PIECE: usize = 16 << 20;
+/// Pixels along one side of a film, and of a picture of it.
+const MOST_SIDE: u32 = 16_384;
+const MOST_PICTURE_SIDE: u32 = 4096;
 
 #[derive(Clone, Copy, Default)]
 pub struct MacFilms;
@@ -116,12 +130,21 @@ impl Open {
         }
         let path = path.to_str().ok_or_else(|| unreadable("its name"))?;
         let url = NSURL::fileURLWithPath(&NSString::from_str(path));
-        // SAFETY: a file address and no options.
-        let asset = unsafe { AVURLAsset::URLAssetWithURL_options(&url, None) };
+        // A film may name other files and addresses to take its frames from. None of them is followed.
+        let none = NSNumber::new_usize(0xFFFF); // AVAssetReferenceRestrictionForbidAll
+        // SAFETY: a constant of macOS.
+        let options = settings(&[(unsafe { AVURLAssetReferenceRestrictionsKey }, &none)]);
+        // SAFETY: a file address, and the option takes a number.
+        let asset = unsafe { AVURLAsset::URLAssetWithURL_options(&url, Some(&options)) };
         // SAFETY: constants of macOS.
         let (video, sound) = unsafe { (AVMediaTypeVideo, AVMediaTypeAudio) };
         let video = tracks(&asset, video, stop)?.firstObject().ok_or_else(|| unreadable("no film in it"))?;
         let sound = tracks(&asset, sound, stop)?.firstObject();
+        // The restriction above stops the pictures and not the readers, so such a track is not read at all.
+        // SAFETY: only reads.
+        if [Some(&video), sound.as_ref()].into_iter().flatten().any(|track| unsafe { !track.isSelfContained() }) {
+            return Err(unreadable("it takes its frames or its sound from another file"));
+        }
         Ok(Self { asset, video, sound })
     }
 
@@ -136,6 +159,9 @@ impl Open {
         }
         if length <= 0.0 || width == 0 || height == 0 {
             return Err(unreadable("an empty film"));
+        }
+        if width > MOST_SIDE || height > MOST_SIDE {
+            return Err(unreadable("its size"));
         }
         Ok(Facts { seconds: length, fps: f64::from(fps), width, height, has_sound: self.sound.is_some() })
     }
@@ -197,8 +223,9 @@ fn small_frames((width, height): (usize, usize)) -> Retained<NSDictionary<NSStri
     settings(&[(format, &kind), (across, &width), (down, &height)])
 }
 
-fn small_size(facts: Facts) -> (usize, usize) {
-    let (width, height) = (f64::from(facts.width), f64::from(facts.height));
+/// Of the frames as they are stored: a film that its file turns lies on its side here.
+fn small_size(stored: CGSize) -> (usize, usize) {
+    let (width, height) = (stored.width.abs().max(1.0), stored.height.abs().max(1.0));
     let scale = SMALL / width.max(height);
     let even = |length: f64| ((length * scale / 2.0).round() as usize * 2).max(2);
     (even(width), even(height))
@@ -232,16 +259,26 @@ fn small(sample: &CMSampleBuffer, at: f64, (width, height): (usize, usize)) -> O
     planes.map(|(luma, colour)| Small { at, width, height, luma, colour })
 }
 
-/// Reads one part and sends its frames. True if all of it could be read.
-fn read_part(path: &Path, part: (usize, Range<f64>), facts: Facts, stop: Stop, send: &mpsc::SyncSender<(usize, Small)>) -> Result<bool> {
+/// What came of reading one part.
+struct Read {
+    range: Range<f64>,
+    frames: usize,
+    failed: bool,
+    /// The frames end before the part does. A frame that is shown for long does that, and so does a file that is cut off.
+    ends_early: bool,
+}
+
+/// Reads one part and sends its frames.
+fn read_part(path: &Path, part: (usize, Range<f64>), facts: Facts, stop: Stop, send: &mpsc::SyncSender<(usize, Small)>) -> Result<Read> {
     let (number, range) = part;
     guarded(|| {
         let open = Open::new(path, stop)?;
-        let size = small_size(facts);
+        // SAFETY: only reads.
+        let size = small_size(unsafe { open.video.naturalSize() });
         let wide = (range.start - LEAD).max(0.0)..(range.end + LEAD).min(facts.seconds);
         let (reader, output) = open.reader(&open.video, &small_frames(size), &wide)?;
         // The time of the newest sample, also of one outside the part.
-        let mut last = f64::NEG_INFINITY;
+        let (mut last, mut frames) = (f64::NEG_INFINITY, 0);
         loop {
             check(stop)?;
             let more = autoreleasepool(|_| {
@@ -255,7 +292,10 @@ fn read_part(path: &Path, part: (usize, Range<f64>), facts: Facts, stop: Stop, s
                 }
                 // A sample without a picture only marks a place.
                 match (at >= range.start).then(|| small(&sample, at, size)).flatten() {
-                    Some(frame) => send.send((number, frame)).is_ok(),
+                    Some(frame) => {
+                        frames += 1;
+                        frames <= MOST_FRAMES && send.send((number, frame)).is_ok()
+                    }
                     None => true,
                 }
             });
@@ -263,13 +303,36 @@ fn read_part(path: &Path, part: (usize, Range<f64>), facts: Facts, stop: Stop, s
                 break;
             }
         }
-        // SAFETY: only reads.
-        let status = unsafe { reader.status() };
-        let reaches = last >= range.end - SLACK.max(2.0 / facts.fps.max(1.0));
-        // SAFETY: nothing else takes from it.
+        // SAFETY: only reads, then nothing else takes from it.
+        let failed = unsafe { reader.status() } == AVAssetReaderStatus::Failed;
         unsafe { reader.cancelReading() };
-        Ok(status != AVAssetReaderStatus::Failed && reaches)
+        let ends_early = last < range.end - SLACK.max(2.0 / facts.fps.max(1.0));
+        Ok(Read { range: range.clone(), frames, failed, ends_early })
     })
+}
+
+/// Puts a piece of sound, four bytes a sample, at its place, which is before the start for one that began earlier. What
+/// lies past `most` is left out.
+fn put(sound: &mut Vec<f32>, place: i64, bytes: &[u8], most: usize) -> std::result::Result<(), &'static str> {
+    let values = bytes.as_chunks::<4>().0;
+    let skip = usize::try_from(place.saturating_neg()).unwrap_or(0).min(values.len());
+    let place = usize::try_from(place).unwrap_or(0).min(most);
+    let values = &values[skip..];
+    let end = most.min(place.saturating_add(values.len()));
+    if end <= place {
+        return Ok(());
+    }
+    if place > sound.len() + MOST_GAP {
+        return Err("a hole in its sound");
+    }
+    if end > sound.len() {
+        sound.try_reserve(end - sound.len()).map_err(|_| "no room for its sound")?;
+        sound.resize(end, 0.0);
+    }
+    for (into, four) in sound[place..end].iter_mut().zip(values) {
+        *into = f32::from_le_bytes(*four);
+    }
+    Ok(())
 }
 
 struct MacReel {
@@ -282,6 +345,21 @@ impl Films for MacFilms {
         check(stop)?;
         let facts = guarded(|| Open::new(path, stop)?.facts())?;
         Ok(Box::new(MacReel { path: path.to_owned(), facts }))
+    }
+}
+
+impl MacReel {
+    /// Whether every part has all the frames the file lists for it.
+    fn is_complete(&self, parts: &[Read], stop: Stop) -> Result<bool> {
+        if parts.iter().any(|part| part.failed) {
+            return Ok(false);
+        }
+        if parts.iter().all(|part| !part.ends_early) {
+            return Ok(true);
+        }
+        let index = self.index(stop)?;
+        let listed = |part: &Read| index.iter().filter(|sample| part.range.contains(&sample.at)).count();
+        Ok(parts.iter().all(|part| !part.ends_early || part.frames >= listed(part)))
     }
 }
 
@@ -312,6 +390,9 @@ impl Reel for MacReel {
                     let now = (cursor.presentationTimeStamp(), cursor.currentSampleStorageRange(), cursor.currentSampleSyncInfo());
                     (now.0, now.1, now.2, cursor.stepInDecodeOrderByCount(1) == 1)
                 });
+                if all.len() >= MOST_FRAMES || all.try_reserve(1).is_err() {
+                    return Err(unreadable("too many frames"));
+                }
                 all.push(Sample { at: seconds(at) + shift, bytes: place.length.max(0) as u64, is_whole: sync.sampleIsFullSync != Bool::NO });
                 if !stepped {
                     return Ok(all);
@@ -341,7 +422,7 @@ impl Reel for MacReel {
             drop(send);
             for (part, frame) in receive {
                 // After a stop the readers end by themselves, and what is under way is let go.
-                if check(stop).is_ok() {
+                if check(stop).is_ok() && frames < MOST_FRAMES as u64 {
                     frames += 1;
                     each(part, frame);
                 }
@@ -349,8 +430,19 @@ impl Reel for MacReel {
             outcomes = readers.into_iter().map(|reader| reader.join().unwrap_or_else(|_| Err(unreadable("a reader broke")))).collect();
         });
         check(stop)?;
-        let is_whole = outcomes.iter().all(|outcome| *outcome == Ok(true));
-        match outcomes.into_iter().find_map(|outcome| outcome.err()) {
+        if frames >= MOST_FRAMES as u64 {
+            return Err(unreadable("too many frames"));
+        }
+        let mut read = vec![];
+        let mut problem = None;
+        for outcome in outcomes {
+            match outcome {
+                Ok(part) => read.push(part),
+                Err(why) => problem = Some(why),
+            }
+        }
+        let is_whole = problem.is_none() && self.is_complete(&read, stop)?;
+        match problem {
             Some(problem) if frames == 0 => Err(problem),
             _ if frames == 0 && !is_whole => Err(unreadable("nothing in it can be read")),
             _ => Ok(Scanned { frames, is_whole }),
@@ -365,8 +457,11 @@ impl Reel for MacReel {
             let last = facts.seconds - 0.5 / facts.fps.max(1.0);
             // A hair later, so that a rounded time does not show the frame before.
             let at = (at.max(0.0) + 1e-5).min(last.max(0.0));
-            let width = width.clamp(2, facts.width.max(2));
-            let height = (f64::from(width) * f64::from(facts.height) / f64::from(facts.width)).ceil() + 1.0;
+            // Neither side larger than a picture may be.
+            let shape = f64::from(facts.width) / f64::from(facts.height);
+            let widest = (f64::from(MOST_PICTURE_SIDE) * shape).min(f64::from(MOST_PICTURE_SIDE)) as u32;
+            let width = width.min(facts.width).min(widest).max(2);
+            let height = (f64::from(width) / shape).ceil() + 1.0;
             // SAFETY: the generator is used by this thread alone.
             let (image, shown) = unsafe {
                 let generator = AVAssetImageGenerator::initWithAsset(AVAssetImageGenerator::alloc(), &open.asset);
@@ -379,11 +474,15 @@ impl Reel for MacReel {
                 let image = generator.copyCGImageAtTime_actualTime_error(time(at), &raw mut shown);
                 (image.map_err(|error| unreadable(error.code()))?, seconds(shown))
             };
-            // Where a file is cut off, an older frame may come instead.
-            if at - shown > 1.0 {
+            // Where a file is cut off, an older frame may come instead. A frame that is shown for long is old too.
+            if at - shown > 1.0 && self.index(stop)?.iter().any(|sample| sample.at > shown + 1e-3 && sample.at <= at) {
                 return Err(unreadable("that part is missing"));
             }
-            let mut picture = pixels(&image, Rect::default())?;
+            let side = MOST_PICTURE_SIDE as usize + 2;
+            if CGImage::width(Some(&image)) > side || CGImage::height(Some(&image)) > side {
+                return Err(unreadable("its size"));
+            }
+            let mut picture = pixels(&image, Rect::default()).map_err(|problem| unreadable(problem.detail))?;
             picture.captured = Rect::new(0.0, 0.0, f64::from(picture.width), f64::from(picture.height));
             Ok(picture)
         })
@@ -391,7 +490,8 @@ impl Reel for MacReel {
 
     fn sound(&self, range: Range<f64>, stop: Stop) -> Result<Option<Vec<f32>>> {
         check(stop)?;
-        let range = within(range, self.facts);
+        let mut range = within(range, self.facts);
+        range.end = range.end.min(range.start + MOST_SOUND as f64 / f64::from(SOUND_RATE));
         guarded(|| {
             let open = Open::new(&self.path, stop)?;
             let Some(track) = &open.sound else { return Ok(None) };
@@ -413,8 +513,9 @@ impl Reel for MacReel {
             let values = [u32::from_be_bytes(*b"lpcm"), SOUND_RATE, 1, 32, 1, 0, 0].map(NSNumber::new_u32);
             let pairs: Vec<_> = keys.iter().zip(&values).filter_map(|(key, value)| Some(((*key)?, &**value))).collect();
             let (reader, output) = open.reader(track, &settings(&pairs), &range)?;
-            let most = ((range.end - range.start) * f64::from(SOUND_RATE)).round() as usize;
+            let most = (((range.end - range.start) * f64::from(SOUND_RATE)).round() as usize).min(MOST_SOUND);
             let mut sound: Vec<f32> = vec![];
+            let mut refused = None;
             loop {
                 check(stop)?;
                 let more = autoreleasepool(|_| {
@@ -424,26 +525,21 @@ impl Reel for MacReel {
                     let (at, data) = unsafe { (seconds(sample.presentation_time_stamp()), sample.data_buffer()) };
                     let Some(data) = data else { return true };
                     // SAFETY: only reads.
-                    let mut bytes = vec![0u8; unsafe { data.data_length() }];
+                    let length = unsafe { data.data_length() };
+                    let mut bytes: Vec<u8> = vec![];
+                    if length > MOST_PIECE || bytes.try_reserve_exact(length).is_err() {
+                        refused = Some("a piece of its sound is too large");
+                        return false;
+                    }
+                    bytes.resize(length, 0);
                     let Some(into) = std::ptr::NonNull::new(bytes.as_mut_ptr().cast()) else { return false };
                     // SAFETY: there is room for all of it.
                     if bytes.is_empty() || unsafe { data.copy_data_bytes(0, bytes.len(), into) } != 0 {
                         return true;
                     }
-                    let values = bytes.as_chunks::<4>().0.iter().map(|four| f32::from_le_bytes(*four));
                     let place = ((at - range.start) * f64::from(SOUND_RATE)).round() as i64;
-                    let skip = (-place).max(0) as usize;
-                    let place = place.max(0) as usize;
-                    if place >= most {
-                        return false;
-                    }
-                    for (offset, value) in values.skip(skip).take(most - place).enumerate() {
-                        if sound.len() <= place + offset {
-                            sound.resize(place + offset + 1, 0.0);
-                        }
-                        sound[place + offset] = value;
-                    }
-                    true
+                    refused = put(&mut sound, place, &bytes, most).err();
+                    refused.is_none() && sound.len() < most
                 });
                 if !more {
                     break;
@@ -452,7 +548,42 @@ impl Reel for MacReel {
             // SAFETY: only reads, then nothing else takes from it.
             let failed = unsafe { reader.status() } == AVAssetReaderStatus::Failed;
             unsafe { reader.cancelReading() };
-            if failed && sound.is_empty() { Err(unreadable("the sound cannot be read")) } else { Ok(Some(sound)) }
+            match refused {
+                Some(why) => Err(unreadable(why)),
+                None if failed && sound.is_empty() => Err(unreadable("the sound cannot be read")),
+                None => Ok(Some(sound)),
+            }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ones(count: usize) -> Vec<u8> {
+        1.0f32.to_le_bytes().repeat(count)
+    }
+
+    #[test]
+    fn sound_is_put_at_its_place() {
+        let mut sound = vec![];
+        put(&mut sound, -2, &ones(3), 10).unwrap();
+        assert_eq!(sound, [1.0], "what came before the start is left out");
+        put(&mut sound, 3, &ones(2), 10).unwrap();
+        assert_eq!(sound, [1.0, 0.0, 0.0, 1.0, 1.0]);
+        put(&mut sound, 8, &ones(9), 10).unwrap();
+        assert_eq!(sound.len(), 10, "never more than asked for");
+        put(&mut sound, i64::MAX, &ones(1), 10).unwrap();
+        put(&mut sound, i64::MIN, &ones(1), 10).unwrap();
+        assert_eq!(sound.len(), 10);
+    }
+
+    #[test]
+    fn a_large_hole_is_refused_and_not_filled() {
+        let mut sound = vec![];
+        assert!(put(&mut sound, MOST_GAP as i64 + 1, &ones(1), MOST_SOUND).is_err());
+        assert!(sound.is_empty());
+        assert!(put(&mut sound, MOST_GAP as i64, &ones(1), MOST_SOUND).is_ok());
     }
 }

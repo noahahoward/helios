@@ -1,7 +1,7 @@
 //! The film tools against real films: one of three seconds that the test makes itself, and, on request, any film of this Mac.
 #![cfg(target_os = "macos")]
 
-use helios_core::StopSignal;
+use helios_core::{ErrorCode, StopSignal};
 use helios_mac::{MacFilms, jpeg};
 use helios_platform::{
     Films, Picture, Reel,
@@ -9,7 +9,7 @@ use helios_platform::{
 };
 use objc2::{AnyThread, runtime::AnyObject};
 use objc2_av_foundation::*;
-use objc2_core_media::CMTime;
+use objc2_core_media::{CMTime, CMTimeRange};
 use objc2_core_video::*;
 use objc2_foundation::{NSDictionary, NSNumber, NSString, NSURL};
 use std::{
@@ -25,8 +25,9 @@ const HIGH: usize = 180;
 const FRAMES: usize = 90;
 const RED: usize = 47;
 
-/// H.264, 30 frames a second: grey with a square that moves, and one frame all red.
-fn make(path: &Path) {
+/// H.264, 30 frames a second: grey with a square that moves, and one frame all red. After the first `FRAMES` / 2 frames
+/// nothing new comes for `held` frames' time, as in a recording of a screen that stands still.
+fn make(path: &Path, held: usize) {
     // SAFETY: the writer and what belongs to it are used by this thread alone, and each buffer is written within its bounds
     // while it is locked.
     unsafe {
@@ -60,7 +61,7 @@ fn make(path: &Path) {
             while !input.isReadyForMoreMediaData() {
                 thread::sleep(Duration::from_millis(5));
             }
-            assert!(adaptor.appendPixelBuffer_withPresentationTime(&buffer, CMTime::new(frame as i64, 30)));
+            assert!(adaptor.appendPixelBuffer_withPresentationTime(&buffer, CMTime::new(if frame < FRAMES / 2 { frame } else { frame + held } as i64, 30)));
         }
         input.markAsFinished();
         #[allow(deprecated)]
@@ -96,7 +97,7 @@ fn the_one_red_frame_of_a_small_film() {
     let folder = Folder(std::env::temp_dir().join(format!("helios-film-{}", std::process::id())));
     std::fs::create_dir_all(&folder.0).unwrap();
     let path = folder.0.join("small.mp4");
-    make(&path);
+    make(&path, 0);
     let signal = StopSignal::default();
     let stop = (&signal, signal.token());
 
@@ -136,6 +137,65 @@ fn the_one_red_frame_of_a_small_film() {
         let outcome = cut.scan(0.0..3.0, 2, stop, &mut |_, _| {});
         assert!(outcome.map_or(true, |done| !done.is_whole && done.frames < 90));
     }
+}
+
+/// A folder of this test's own that goes with it.
+fn folder(name: &str) -> Folder {
+    let folder = Folder(std::env::temp_dir().join(format!("helios-film-{name}-{}", std::process::id())));
+    std::fs::create_dir_all(&folder.0).unwrap();
+    folder
+}
+
+#[test]
+fn a_frame_that_is_held_for_long_is_not_a_missing_part() {
+    let folder = folder("held");
+    let path = folder.0.join("held.mp4");
+    make(&path, 120); // the frame before the middle stands for 4 s
+    let signal = StopSignal::default();
+    let stop = (&signal, signal.token());
+    let reel = MacFilms.open(&path, stop).unwrap();
+    for threads in [1, 4] {
+        let (_, done) = scanned(reel.as_ref(), 0.0..reel.facts().seconds, threads, stop);
+        assert_eq!((done.frames, done.is_whole), (90, true), "{threads}");
+    }
+    let (looks, done) = scanned(reel.as_ref(), 2.5..3.5, 1, stop);
+    assert_eq!((looks.len(), done.is_whole), (0, true), "nothing new is shown there");
+    let held = reel.picture_at(4.0, 320, stop).unwrap();
+    assert_eq!(held.rgba, reel.picture_at(44.0 / 30.0, 320, stop).unwrap().rgba);
+}
+
+/// A QuickTime file of a few thousand bytes that holds no frame itself and names `film` for them.
+fn refer_to(film: &Path, path: &Path) {
+    let url = |path: &Path| NSURL::fileURLWithPath(&NSString::from_str(path.to_str().unwrap()));
+    // SAFETY: the movies are used by this thread alone.
+    unsafe {
+        let source = AVMovie::movieWithURL_options(&url(film), None);
+        let all = CMTimeRange { start: CMTime::new(0, 30), duration: CMTime::new(FRAMES as i64, 30) };
+        let movie = AVMutableMovie::movieWithSettingsFromMovie_options_error(None, None).unwrap();
+        movie.insertTimeRange_ofAsset_atTime_copySampleData_error(all, &source, CMTime::new(0, 30), false).unwrap();
+        movie
+            .writeMovieHeaderToURL_fileType_options_error(&url(path), AVFileTypeQuickTimeMovie.unwrap(), AVMovieWritingOptions::AddMovieHeaderToDestination)
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_film_that_names_another_file_is_not_followed() {
+    let folder = folder("refer");
+    let (film, names_it) = (folder.0.join("small.mp4"), folder.0.join("names-it.mov"));
+    make(&film, 0);
+    refer_to(&film, &names_it);
+    assert!(std::fs::metadata(&names_it).unwrap().len() < std::fs::metadata(&film).unwrap().len(), "it holds no frames");
+    // Left to itself, macOS does follow it.
+    // SAFETY: only reads.
+    let followed = unsafe { AVMovie::movieWithURL_options(&NSURL::fileURLWithPath(&NSString::from_str(names_it.to_str().unwrap())), None) };
+    #[allow(deprecated)]
+    // SAFETY: only reads.
+    let found = unsafe { followed.tracksWithMediaType(AVMediaTypeVideo.unwrap()) };
+    assert_eq!(found.count(), 1);
+    let signal = StopSignal::default();
+    let problem = MacFilms.open(&names_it, (&signal, signal.token())).err().expect("refused");
+    assert_eq!(problem.code, ErrorCode::FileNotReadable);
 }
 
 fn since(start: Instant) -> String {
@@ -193,6 +253,13 @@ fn a_film_from_outside() {
         println!("full scan {}: {done:?}", since(start));
         let red: Vec<_> = fills(&looks, Colour::Red, 0.8).iter().map(|span| (frame_of(span.from, fps), frame_of(span.to, fps))).collect();
         println!("red stretches {}: {:?}", red.len(), &red[..red.len().min(6)]);
+        let mut times: Vec<f64> = index.iter().map(|one| one.at).collect();
+        times.sort_by(f64::total_cmp);
+        let off = looks.iter().zip(&times).filter(|(look, at)| (look.at - **at).abs() > 1e-3).count();
+        if done.is_whole {
+            assert_eq!(off, 0, "the index and the frames tell the same times");
+        }
+        println!("times that differ from the index: {off} of {}", looks.len());
         if done.is_whole {
             assert_eq!(done.frames, index.len() as u64, "as many as the index lists");
         }
@@ -216,6 +283,12 @@ fn a_film_from_outside() {
         }
         other => println!("sound: {:?}", other.map(|sound| sound.map(|sound| sound.len()))),
     }
+
+    let start = Instant::now();
+    let all = reel.sound(0.0..facts.seconds, stop).map(|sound| sound.map(|sound| sound.len()));
+    println!("sound of all of it, ten minutes at most, {}: {all:?}", since(start));
+    let late = reel.sound(facts.seconds * 0.9..facts.seconds * 0.9 + 5.0, stop).map(|sound| sound.map(|sound| sound.len()));
+    println!("sound near the end: {late:?}");
 
     let start = Instant::now();
     let seconds = (facts.seconds as usize).min(25);

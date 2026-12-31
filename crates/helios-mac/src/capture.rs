@@ -455,7 +455,9 @@ fn colors() -> Option<CFRetained<CGColorSpace>> {
 /// Red, green, blue and 255, row by row from the top, whatever way macOS keeps the image.
 pub(crate) fn pixels(image: &CGImage, captured: Rect) -> Result<Picture> {
     let (width, height) = (CGImage::width(Some(image)), CGImage::height(Some(image)));
-    let mut rgba = vec![0; width * height * 4];
+    let mut rgba = vec![];
+    rgba.try_reserve_exact(width * height * 4).map_err(|_| unsupported("no room for the picture"))?;
+    rgba.resize(width * height * 4, 0u8);
     // SAFETY: the memory has exactly this size and outlives the context, which ends in here.
     unsafe {
         let context = CGBitmapContextCreate(rgba.as_mut_ptr().cast(), width, height, 8, width * 4, colors().as_deref(), CGImageAlphaInfo::NoneSkipLast.0)

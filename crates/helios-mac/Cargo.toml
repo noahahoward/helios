@@ -42,4 +42,4 @@ harness = false
 
 # The film test makes a small film of its own.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-objc2-av-foundation = { version = "0.3", default-features = false, features = ["AVAssetWriter", "AVAssetWriterInput", "AVVideoSettings"] }
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["AVAssetWriter", "AVAssetWriterInput", "AVMovie", "AVVideoSettings"] }

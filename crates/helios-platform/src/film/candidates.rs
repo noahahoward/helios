@@ -1,5 +1,6 @@
 //! Where to look first. A packed frame that is much larger than those at the same place of the neighbouring groups holds
-//! something new, and that is known without unpacking anything.
+//! something new, and one that is much smaller holds something much simpler, such as a picture of one colour. Both are
+//! known without unpacking anything.
 use super::Sample;
 use std::ops::Range;
 
@@ -12,14 +13,15 @@ const AROUND: usize = 30;
 const FIRST_SECONDS: f64 = 0.5;
 /// Places closer than this are one.
 const APART: f64 = 0.25;
-/// Less above its peers than this is nothing.
+/// Nearer to its peers than this is nothing.
 const LEAST: f64 = 1.3;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Candidate {
     pub at: f64,
-    /// How many times as large as usual.
+    /// How many times as large as usual, or how many times as small.
     pub score: f64,
+    pub is_smaller: bool,
 }
 
 /// An encoder stores frames out of order, so what made the jump may be shown this long before or after it.
@@ -32,7 +34,8 @@ impl Candidate {
     }
 }
 
-/// The `most` places with the largest jumps, the largest first. `index` is in the order of the file.
+/// The `most` places with the largest jumps: by turns the next larger one and the next smaller one, the largest first.
+/// `index` is in the order of the file.
 pub fn candidates(index: &[Sample], most: usize) -> Vec<Candidate> {
     let mut starts: Vec<usize> = (0..index.len()).filter(|place| index[*place].is_whole).collect();
     if starts.first() != Some(&0) {
@@ -47,15 +50,18 @@ pub fn candidates(index: &[Sample], most: usize) -> Vec<Candidate> {
             if sample.at - first < FIRST_SECONDS {
                 continue;
             }
-            let score = sample.bytes as f64 / usual(index, &starts, group, place);
+            let ratio = sample.bytes.max(1) as f64 / usual(index, &starts, group, place);
+            let (score, is_smaller) = if ratio < 1.0 { (ratio.recip(), true) } else { (ratio, false) };
             if score >= LEAST {
-                all.push(Candidate { at: sample.at, score });
+                all.push(Candidate { at: sample.at, score, is_smaller });
             }
         }
     }
     all.sort_by(|one, other| other.score.total_cmp(&one.score));
+    let (smaller, larger): (Vec<_>, Vec<_>) = all.into_iter().partition(|one| one.is_smaller);
+    let by_turns = (0..larger.len().max(smaller.len())).flat_map(|turn| [larger.get(turn), smaller.get(turn)]).flatten();
     let mut best: Vec<Candidate> = vec![];
-    for candidate in all {
+    for &candidate in by_turns {
         if best.len() == most {
             break;
         }
@@ -118,6 +124,17 @@ mod tests {
         assert_eq!(found.iter().map(|one| (one.at * 30.0).round() as u32).collect::<Vec<_>>(), [301, 450]);
         assert_eq!(found[0].score, 20.0);
         assert_eq!(candidates(&index, 1).len(), 1);
+    }
+
+    #[test]
+    fn a_much_smaller_frame_is_a_jump_too() {
+        let mut index = film(600);
+        index[301].bytes = 2000;
+        index[450].bytes = 500;
+        index[134].bytes = 10;
+        let found = candidates(&index, 5);
+        assert_eq!(found.iter().map(|one| ((one.at * 30.0).round() as u32, one.is_smaller)).collect::<Vec<_>>(), [(301, false), (134, true), (450, false)]);
+        assert_eq!(found[1].score, 10.0);
     }
 
     #[test]
