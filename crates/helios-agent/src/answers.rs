@@ -45,7 +45,8 @@ ids, shortcuts and menus to long ways. Do only what the user wants. Never type p
 as the goal can be seen on the screen, answer. If you could not do something or cannot see that it worked, say so.";
 const LOOK_AGAIN: &str = "Before you answer: the last thing you did has not shown the effect you wanted. Look at the screen as it is now. If \
 the goal is not reached, go on. If you cannot reach it, say plainly what is missing.";
-const NOTHING_WORKS: &str = "You can do nothing more in apps now. Answer: say what was done and what was not.";
+const NOTHING_WORKS: &str = "You can do nothing more in apps now. Answer: say what was done and what was not.\n";
+const ALL_OF_IT: &str = " If that was all the user wanted, answer now.";
 
 const TOOLS: &str = "Reply with one JSON object. say: a few words the user hears now, about what you are doing; empty if you \
 answer. do: one tool, with its own fields:";
@@ -171,6 +172,8 @@ impl Answers {
             (talk.by_user.clone(), talk.is_from_outside || !talk.outside.is_empty() || talk.has_files)
         };
         messages.push(question.clone());
+        // Where the words of this task begin in everything the user has said.
+        let said_before = by_user.len() - task.request.len() - 1;
         let bad = || Problem::about(ErrorCode::BadReply, &name);
         let (mut steps, mut failures, mut searches) = (0, 0, 0);
         let mut did: Vec<Call> = vec![];
@@ -192,7 +195,14 @@ impl Answers {
                         now = messages.clone();
                         let mark = helios_core::id::TaskId::new().0;
                         let more = if may_go_on { "" } else { NOTHING_WORKS };
-                        say_more(&mut now, &format!("[{mark} begins: screen of {}]\n{window}\n[{mark} ends]\n{more}", sits.work.app.name));
+                        say_more(
+                            &mut now,
+                            &format!(
+                                "[{mark} begins: screen of {}]\n{window}\n[{mark} ends]\n{more}The user wants: {}",
+                                sits.work.app.name,
+                                wish(&by_user, said_before)
+                            ),
+                        );
                         choices = sits.choices().filter(|_| may_go_on);
                     }
                     Err(problem) if matches!(problem.code, ErrorCode::Stopped | ErrorCode::ControlNotAllowed | ErrorCode::SessionLocked) => {
@@ -273,6 +283,18 @@ impl Answers {
             }
             let (is_search, is_question) = (matches!(call, Call::Search(_)), matches!(call, Call::Ask(_)));
             let known = Known { by_user: &by_user, outside };
+            // "Open shop.example.app": an address, and not the name of an app. The rules for pages decide about it.
+            let call = match call {
+                Call::UseApp(name) | Call::OpenApp(name) if self.is_page(&name) => Call::OpenPage(page_address(&name)),
+                // Or "the browser", for an address the user has named.
+                Call::UseApp(name) | Call::OpenApp(name) if name.to_lowercase().contains("browser") && self.hands.find_app(&name).is_none() => {
+                    let wish = wish(&by_user, said_before);
+                    let ends = |sign: char| matches!(sign, '.' | ',' | '!' | '?' | ';' | ':' | '"' | '\'' | '(' | ')');
+                    let page = wish.split_whitespace().map(|word| word.trim_matches(ends)).find(|word| self.is_page(word));
+                    page.map_or(Call::UseApp(name), |page| Call::OpenPage(page_address(page)))
+                }
+                call => call,
+            };
             // Small models like to do the same thing again and again. Once is enough.
             let is_again = did.contains(&call);
             let done = match (&call, apps) {
@@ -289,6 +311,7 @@ impl Answers {
                 }
                 (Call::Ask(question), Some(screen)) => self.ask_user(screen, question, &mut by_user, stop),
                 _ if is_again => Ok(ALREADY.into()),
+                (Call::OpenApp(_) | Call::OpenPage(_), _) => self.carry_out(&call, &known, stop).map(|line| line + ALL_OF_IT),
                 _ => self.carry_out(&call, &known, stop),
             };
             did.push(call);
@@ -329,6 +352,11 @@ impl Answers {
         talk.turns.drain(..surplus);
         talk.last = Some(Instant::now());
         Ok(if is_settled { Phase::Done(text) } else { Phase::Unconfirmed(text) })
+    }
+
+    /// No app is called like this, but a computer on the web could be.
+    fn is_page(&self, name: &str) -> bool {
+        tools::may_open(&page_address(name), "", false) && self.hands.find_app(name).is_none()
     }
 
     /// What the user has added while Helios works in an app. Additions with files wait until the end.
@@ -418,6 +446,16 @@ impl Answers {
 fn result(text: &str) -> Message {
     let mark = helios_core::id::TaskId::new().0;
     Message::new(Speaker::User, format!("[{mark} begins: result]\n{text}\n[{mark} ends]"))
+}
+
+fn page_address(name: &str) -> String {
+    let name = name.trim();
+    if name.starts_with("https://") { name.into() } else { format!("https://{name}") }
+}
+
+/// What the user has said in this task. With a whole window before it, a small model forgets it.
+fn wish(by_user: &str, from: usize) -> String {
+    by_user.get(from..).unwrap_or(by_user).trim().chars().take(LONGEST_INSTRUCTIONS).collect()
 }
 
 /// Some models put a colon in front, because they continue a form that was begun for them.

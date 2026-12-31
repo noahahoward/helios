@@ -71,6 +71,71 @@ impl Tour {
 }
 
 pub fn run(folder: &Path) -> Result<(), Box<dyn Error>> {
+    if std::env::args().nth(3).as_deref() == Some("bar") { with(folder, bar_steps) } else { with(folder, steps) }
+}
+
+/// The bar as somebody opens it: with the real shortcut, from another app, and then typing at once.
+fn bar_steps(_: &Rc<Tour>) -> Vec<Step> {
+    let (space, h, i, escape) = (49, 4, 34, 53);
+    let press = helios_mac::press_like_the_user;
+    let state = |t: &Tour, when: &str| t.note(&format!("{when}: the bar has the keyboard, in front is {}", t.front()), t.app.bar_has_keyboard());
+    let mut steps: Vec<Step> = vec![(1500, Box::new(|t| t.app.close_windows())), (100, Box::new(|t| t.before.iter().for_each(|app| t.desk.step_back(app))))];
+    // Twice from another app, and then with the main window of Helios open behind it.
+    for (round, wanted) in [("first", "hi"), ("second, with the words of before", "hihi"), ("with a window open", "hihihi")] {
+        steps.extend([
+            (900, Box::new(move |t: &Tour| t.note(&format!("== {round}, in front before: {}", t.front()), true)) as Box<dyn FnOnce(&Tour)>),
+            (10, Box::new(move |_| press(space, true))),
+            (250, Box::new(move |t| state(t, "250 ms"))),
+            // Never into an app of the user.
+            (
+                10,
+                Box::new(move |t| {
+                    if t.app.bar_has_keyboard() {
+                        press(h, false);
+                        press(i, false)
+                    }
+                }),
+            ),
+            (300, Box::new(move |t| t.note(&format!("typed at once: {:?}", t.app.bar_words()), t.app.bar_words() == wanted))),
+            (
+                10,
+                Box::new(|t| {
+                    let (bar, area) = (t.app.bar_frame(), t.desk.work_area(t.desk.displays().containing(t.desk.mouse()).map_or(0, |display| display.id)));
+                    let gap = area.map(|area| area.y + area.height - bar.y - bar.height);
+                    t.note(&format!("it stands {gap:?} above the bottom: {bar:?}"), gap.is_some_and(|gap| (10.0..20.0).contains(&gap)));
+                }),
+            ),
+            (
+                10,
+                Box::new(move |t| {
+                    if t.app.bar_has_keyboard() {
+                        press(escape, false)
+                    }
+                }),
+            ),
+            (500, Box::new(|t| t.note(&format!("in front afterwards: {}", t.front()), t.before.as_ref().is_some_and(|app| app.name == t.front())))),
+            (
+                10,
+                Box::new(move |t| {
+                    if wanted == "hihi" {
+                        t.app.show_main(Some(1))
+                    }
+                }),
+            ),
+            (
+                700,
+                Box::new(move |t| {
+                    if wanted == "hihi" {
+                        t.before.iter().for_each(|app| t.desk.step_back(app))
+                    }
+                }),
+            ),
+        ]);
+    }
+    steps
+}
+
+fn with(folder: &Path, steps: fn(&Rc<Tour>) -> Vec<Step>) -> Result<(), Box<dyn Error>> {
     fs::create_dir_all(folder)?;
     let main = objc2::MainThreadMarker::new().ok_or("not the main thread")?;
     log::start(folder);
@@ -91,9 +156,15 @@ pub fn run(folder: &Path) -> Result<(), Box<dyn Error>> {
     let app = App::new(system, settings, Some(shelf), None, |_| Some(Arc::new(Actor)))?;
     app.start();
     let tour = Rc::new(Tour { app, desk, folder: folder.into(), notes: RefCell::default(), before });
-    let opened = Rc::new(RefCell::new(Instant::now()));
-    let start = opened.clone();
-    let steps: Vec<Step> = vec![
+    let steps = steps(&tour);
+    next(tour, steps.into());
+    slint::run_event_loop_until_quit()?;
+    Ok(())
+}
+
+fn steps(_: &Rc<Tour>) -> Vec<Step> {
+    let start = Rc::new(RefCell::new(Instant::now()));
+    vec![
         (1800, Box::new(|t| t.picture("1-welcome"))),
         (100, Box::new(|t| t.app.finish_welcome())),
         (700, Box::new(|t| t.picture("2-models"))),
@@ -154,10 +225,7 @@ pub fn run(folder: &Path) -> Result<(), Box<dyn Error>> {
                 t.note("the keyboard goes back although Helios has a window open", t.front() == name);
             }),
         ),
-    ];
-    next(tour.clone(), steps.into());
-    slint::run_event_loop_until_quit()?;
-    Ok(())
+    ]
 }
 
 fn next(tour: Rc<Tour>, mut steps: VecDeque<Step>) {

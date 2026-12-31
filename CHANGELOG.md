@@ -4,6 +4,13 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.2.0 — 2026-12-30
+Still in progress, and still no app to download.
+- The bar for typing opens at the bottom of the screen, and you can type at once.
+- A model can now work in an app for you: it was tried with a small one, in a practice app.
+- "Open example.com" opens the page, also when the address ends in .app.
+- Helios knows better when it is finished, and says so if it could not see that something worked.
+
 ## 0.1.1 — 2026-12-30
 Still in progress, and still no app to download.
 - Helios stays in the app it works in when you go to another one.

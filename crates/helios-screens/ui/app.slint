@@ -79,6 +79,8 @@ export component BarWindow inherits Window {
     callback choose-file <=> view.choose-file;
     callback talk <=> view.talk;
     callback remove-file <=> view.remove-file;
+    // It grew or shrank, so it has to be put in its place again.
+    callback resized <=> view.resized;
     public function take-focus() { view.take-focus(); }
     view := BarView { }
 }

@@ -138,6 +138,8 @@ pub struct FakeDesk {
     pub log: RefCell<Vec<String>>,
     /// Whether the window that is asked about has the keyboard.
     pub keyboard: Cell<bool>,
+    /// So many times macOS does not let Helios come to the front.
+    pub refuses: Cell<u32>,
     /// The user's next answers to questions.
     pub answers: RefCell<Vec<bool>>,
     pub files: RefCell<Vec<PathBuf>>,
@@ -190,6 +192,9 @@ impl Desk for FakeDesk {
     }
     fn come_forward(&self, _: &dyn HasWindowHandle) {
         self.note("come forward");
+        if self.refuses.get() > 0 {
+            return self.refuses.set(self.refuses.get() - 1);
+        }
         self.keyboard.set(true);
     }
     fn has_keyboard(&self, _: &dyn HasWindowHandle) -> bool {

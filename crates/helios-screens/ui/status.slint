@@ -75,8 +75,9 @@ export component StatusView inherits Rectangle {
             }
         }
         if root.long: ScrollView {
-            height: 230px;
-            VerticalLayout { padding-left: 43px; padding-right: 14px; Label { text: root.now.words; } }
+            // As high as the answer, and from a certain height on it scrolls.
+            height: min(230px, answer.preferred-height);
+            answer := VerticalLayout { padding-left: 43px; padding-right: 14px; Label { text: root.now.words; } }
         }
         if root.open && root.recent.length > 0: VerticalLayout {
             padding-left: 43px;

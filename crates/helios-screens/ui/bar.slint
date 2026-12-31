@@ -38,6 +38,8 @@ export component BarView inherits Rectangle {
     callback choose-file;
     callback talk;
     callback remove-file(int);
+    callback resized;
+    changed height => { root.resized(); }
     public function take-focus() { input.focus(); }
     border-radius: Theme.round-window;
     background: Theme.floating;

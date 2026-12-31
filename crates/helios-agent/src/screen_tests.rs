@@ -342,6 +342,47 @@ fn comes_to_an_end_with_a_model_that_does_not_stop() {
     assert!(b.asked()[2].contains("answer now") && !b.asked()[8].contains(r#"\\\"use_app\\\""#), "only an answer is left");
 }
 
+/// "Open shop.example.app": the model looked for an app with that name.
+#[test]
+fn an_address_is_a_page_and_no_app() {
+    for call in ["use_app", "open_app"] {
+        let b = Bench::new("address", bold(), &[&format!(r#"{{"say":"","do":"{call}","name":"shop.example.app"}}"#), &says("It is open.")]);
+        assert_eq!(b.last("open shop.example.app"), done("It is open."));
+        assert_eq!(b.did(), ["page https://shop.example.app"], "{call}");
+        assert!(!b.asked()[1].contains("call use_app with the name"));
+    }
+    // One that only stands in the window is not opened, whatever it is taken for.
+    let evil = r#"{"say":"","do":"use_app","name":"evil.example.app"}"#;
+    let b = Bench::new("address-evil", bold(), &[USE, evil, &says("No.")]);
+    b.last("what does it say?");
+    assert_eq!(b.did(), Vec::<String>::new());
+}
+
+/// "Go to wikipedia.org please": the model looked for an app called browser and then claimed that the page was open.
+#[test]
+fn the_browser_means_the_address_the_user_has_named() {
+    for name in ["browser", "default web browser"] {
+        let b = Bench::new("browser", bold(), &[&format!(r#"{{"say":"","do":"use_app","name":"{name}"}}"#), &says("It is open.")]);
+        assert_eq!(b.last("go to wikipedia.org, please."), done("It is open."));
+        assert_eq!(b.did(), ["page https://wikipedia.org"], "{name}");
+    }
+    let b = Bench::new("browser-none", bold(), &[r#"{"say":"","do":"use_app","name":"browser"}"#, &says("Which page?")]);
+    b.last("open the browser");
+    assert_eq!(b.did(), Vec::<String>::new(), "no address, no page");
+}
+
+/// With a whole window before it, a small model forgets what it was asked.
+#[test]
+fn hears_the_wish_again_with_every_window() {
+    let b = Bench::new("again", bold(), &[USE, CLICK, &says("It is bold.")]);
+    ticks(&b);
+    b.last("make it bold");
+    for asked in &b.asked()[1..] {
+        let (_, end) = asked.rsplit_once("ends]").unwrap();
+        assert!(end.contains("The user wants: make it bold"), "behind the window: {end}");
+    }
+}
+
 #[test]
 fn takes_no_field_for_an_app() {
     let b = Bench::new("field", bold(), &[r#"{"say":": Opening Wrap","do":"use_app","name":"Wrap"}"#, USE, &says("Yes.")]);

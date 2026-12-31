@@ -183,6 +183,19 @@ fn wheel_event(x: i32, y: i32) -> Result<Event> {
     CGEvent::new_scroll_wheel_event2(source().as_deref(), CGScrollEventUnit::Pixel, 2, y, x, 0).map(|event| with_flags(event, &[])).ok_or_else(blocked)
 }
 
+/// One key as the user would press it, without the mark of Helios, whose own windows do not listen to Helios. Only for trying out
+/// those windows.
+#[cfg(debug_assertions)]
+pub fn press_like_the_user(code: u16, ctrl: bool) {
+    let flags = if ctrl { CGEventFlags::MaskControl } else { CGEventFlags::empty() };
+    for down in [true, false] {
+        if let Some(event) = CGEvent::new_keyboard_event(None, code, down) {
+            CGEvent::set_flags(Some(&event), flags);
+            CGEvent::post(CGEventTapLocation::SessionEventTap, Some(&event));
+        }
+    }
+}
+
 fn pointer() -> CGPoint {
     CGEvent::new(None).map_or(CGPoint { x: 0.0, y: 0.0 }, |event| CGEvent::location(Some(&event)))
 }

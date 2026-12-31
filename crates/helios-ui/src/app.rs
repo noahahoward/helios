@@ -42,8 +42,11 @@ use std::{
 const PROJECT: &str = "https://github.com/noahahoward/helios";
 /// Between the status display and the lower edge of the screen, in points.
 const STATUS_GAP: f64 = 14.0;
-/// How far down the screen the bar stands.
-const BAR_HEIGHT: f64 = 0.27;
+/// Between the bar and what Helios is doing, if both are there.
+const ABOVE_BAR: f64 = 10.0;
+/// How often Helios looks whether the bar has got the keyboard, and gets it again if not.
+const KEYBOARD_TRIES: u32 = 12;
+const KEYBOARD_EVERY: Duration = Duration::from_millis(50);
 const UNSAVED: &str = "Helios could not save this. It holds until you quit.";
 const FRAME: Duration = Duration::from_millis(8);
 
@@ -89,6 +92,8 @@ pub struct App {
     session: RefCell<Box<dyn SessionNews>>,
     watchdog: Watchdog,
     bar_window: BarWindow,
+    /// The part of the display where the bar was opened.
+    bar_area: Cell<Option<Rect>>,
     status: StatusWindow,
     card_window: CardWindow,
     /// The number of the card on the screen.
@@ -213,6 +218,7 @@ impl App {
             session: RefCell::new(system.session),
             watchdog,
             bar_window,
+            bar_area: Cell::default(),
             status,
             card_window,
             card_shown: Cell::new(None),
@@ -249,6 +255,7 @@ impl App {
             on_later => |app| app.browse_history(Bar::later);
             on_choose_file => |app| app.choose_files();
             on_talk => |app| app.toggle_voice();
+            on_resized => |app| app.place_bar();
             on_remove_file => |app, index| { app.bar.borrow_mut().remove(index as usize); app.show_files() };
         );
         connect!(self, self.status,
@@ -550,19 +557,46 @@ impl App {
         self.bar_window.set_words(self.bar.borrow().text.as_str().into());
         self.show_files();
         self.refresh();
-        if let Some(area) = self.area_with_mouse() {
-            let left = area.x + (area.width - 640.0) / 2.0;
-            self.bar_window.window().set_position(LogicalPosition::new(left as f32, (area.y + area.height * BAR_HEIGHT) as f32));
-        }
+        self.bar_area.set(self.area_with_mouse());
+        self.place_bar();
         self.bar_window.global::<Theme>().set_still(self.desk.reduces_motion());
         let _ = self.bar_window.show();
         self.when_ready(&self.bar_window, |app, bar| {
             if app.bar_is_open.get() {
                 app.desk.float(&bar.window().window_handle());
+                app.place_bar(); // now its height is known
                 app.desk.come_forward(&bar.window().window_handle());
                 bar.invoke_take_focus();
+                app.keep_keyboard(KEYBOARD_TRIES);
             }
         });
+    }
+
+    /// Whoever opens the bar wants to type at once. macOS does not always let an app come to the front at the first try.
+    fn keep_keyboard(&self, tries: u32) {
+        let me = self.me.clone();
+        Timer::single_shot(KEYBOARD_EVERY, move || {
+            let Some(app) = me.upgrade().filter(|app| app.bar_is_open.get() && !app.asks.get()) else { return };
+            let bar = app.bar_window.window().window_handle();
+            app.bar_window.invoke_take_focus();
+            if app.desk.has_keyboard(&bar) {
+                return;
+            }
+            app.desk.come_forward(&bar);
+            if tries > 1 {
+                app.keep_keyboard(tries - 1);
+            }
+        });
+    }
+
+    /// At the bottom of the display, where it stays when it grows. What Helios is doing stands above it.
+    fn place_bar(&self) {
+        if let Some(area) = self.bar_area.get() {
+            let size = frame(self.bar_window.window());
+            let place = LogicalPosition::new((area.x + (area.width - size.width) / 2.0) as f32, (area.y + area.height - STATUS_GAP - size.height) as f32);
+            self.bar_window.window().set_position(place);
+        }
+        self.place_status();
     }
 
     /// Closes the bar and gives the keyboard back.
@@ -601,6 +635,7 @@ impl App {
             shelf.keeper().close(tunables::MODEL_UNUSED);
         }
         let _ = self.bar_window.hide();
+        self.place_status(); // there is room again
     }
 
     /// After a click on the status display, which made Helios the app in front. Whoever was in Helios before stays there.
@@ -787,11 +822,16 @@ impl App {
         working.or_else(|| self.area_with_mouse())
     }
 
+    fn taken_by_bar(&self, area: Rect) -> f64 {
+        let is_here = self.bar_is_open.get() && self.bar_area.get() == Some(area);
+        if is_here { frame(self.bar_window.window()).height + ABOVE_BAR } else { 0.0 }
+    }
+
     /// At the bottom of its display. An open card stands on it and moves along.
     fn place_status(&self) {
         if let Some(area) = self.status_area() {
             let size = self.status_frame();
-            let place = Point::new(area.x + (area.width - size.width) / 2.0, area.y + area.height - STATUS_GAP - size.height);
+            let place = Point::new(area.x + (area.width - size.width) / 2.0, area.y + area.height - STATUS_GAP - self.taken_by_bar(area) - size.height);
             self.status.window().set_position(LogicalPosition::new(place.x as f32, place.y as f32));
         }
         if self.card_shown.get().is_some() {
@@ -1385,6 +1425,12 @@ impl App {
     pub fn status_words(&self) -> String {
         self.status.get_now().words.into()
     }
+    pub fn bar_words(&self) -> String {
+        self.bar_window.get_words().into()
+    }
+    pub fn bar_frame(&self) -> Rect {
+        frame(self.bar_window.window())
+    }
     pub fn cursor(&self) -> Option<Point> {
         self.guide.borrow().position()
     }
@@ -1889,6 +1935,28 @@ mod tests {
         assert!(way.join().unwrap() < Duration::from_millis(400));
         b.end.send(Phase::Stopped).unwrap();
         b.until("hidden in the end", |b| b.app.cursor().is_none());
+    }
+
+    /// The owner opened the bar, and what they typed went somewhere else.
+    #[test]
+    fn the_bar_gets_the_keyboard_even_if_macos_refuses_at_first() {
+        let b = Bench::known("keyboard");
+        b.desk.keyboard.set(false);
+        b.desk.refuses.set(3);
+        b.app.open_bar();
+        b.until("it has the keyboard", |b| b.desk.has_keyboard(&b.app.bar_window.window().window_handle()));
+        assert_eq!(b.desk.refuses.get(), 0);
+        // Whoever goes to another app meanwhile is left alone.
+        b.app.close_bar(false);
+        b.desk.keyboard.set(false);
+        b.desk.refuses.set(1000);
+        b.app.open_bar();
+        b.until("it tries", |b| b.desk.refuses.get() < 999);
+        b.app.close_bar(false);
+        let left = b.desk.refuses.get();
+        let end = std::time::Instant::now() + KEYBOARD_EVERY * 4;
+        b.until("some time later", |_| std::time::Instant::now() > end);
+        assert_eq!(b.desk.refuses.get(), left);
     }
 
     /// After a stop the cursor stands still until the user starts or continues something.

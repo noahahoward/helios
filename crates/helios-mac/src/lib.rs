@@ -28,6 +28,8 @@ pub use computer::MacComputer;
 pub use desk::MacDesk;
 pub use displays::displays;
 pub use input::MacInput;
+#[cfg(debug_assertions)]
+pub use input::press_like_the_user;
 pub use listen::MacListener;
 pub use overlay::MacOverlay;
 pub use permissions::MacPermissions;

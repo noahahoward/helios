@@ -257,6 +257,11 @@ impl Desk for MacDesk {
         if let Some(window) = window(handle) {
             self.come_to_front();
             window.makeKeyAndOrderFront(None);
+            // macOS may refuse an app that pushes itself forward. The permission to use apps includes this way. On another
+            // thread, because Helios would ask itself and has to be able to answer.
+            if !self.app().isActive() {
+                std::thread::spawn(|| crate::reader::bring_forward(std::process::id()));
+            }
         }
     }
 

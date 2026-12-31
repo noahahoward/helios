@@ -424,7 +424,15 @@ pub fn use_model() -> Result<(), Box<dyn Error>> {
     let hands = Arc::new(crate::tour::DryHands(crate::parts::hands(&settings, crate::parts::search(), |_| ())));
     let work = thread::spawn(move || {
         let mut lines = format!("{}\n", known.name);
-        for (wish, check) in WISHES.into_iter().filter(|(wish, _)| only.is_empty() || only.iter().any(|part| wish.contains(part.as_str()))) {
+        // "=anything" is a wish of its own. Nobody checks it, the report shows what came of it.
+        let own = only
+            .iter()
+            .filter_map(|part| part.strip_prefix('='))
+            .map(|wish| (&*Box::leak(wish.to_string().into_boxed_str()), (|_, _| true) as fn(&dyn Fn(&str) -> String, &str) -> bool));
+        let own: Vec<Wish> = own.collect();
+        for (wish, check) in
+            own.into_iter().chain(WISHES).filter(|(wish, _)| only.is_empty() || only.iter().any(|part| wish.contains(part.trim_start_matches('='))))
+        {
             let (signal, arbiter) = (StopSignal::default(), Arbiter::default());
             let approvals = Approvals::new(signal.clone());
             let cards = approvals.clone();
