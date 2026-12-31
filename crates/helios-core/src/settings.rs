@@ -136,6 +136,8 @@ pub const UPDATE_ASKED: Key<bool> = Key { name: "update.asked", fallback: || fal
 pub const UPDATE_FAILED: Key<String> = Key { name: "update.failed", fallback: String::new };
 /// Helios sends, deletes and installs without asking. It still asks before it spends money, and what it never does stays so.
 pub const FULL_AUTONOMY: Key<bool> = Key { name: "agent.fullAutonomy", fallback: || false };
+/// Helios asks before every step a model has chosen, also before harmless ones. Counts more than full autonomy.
+pub const ASKS_ALWAYS: Key<bool> = Key { name: "agent.asksAlways", fallback: || false };
 /// The pointer of the user glides to where Helios acts. If not, Helios shows a cursor of its own and only borrows the pointer.
 pub const POINTER_GOES_ALONG: Key<bool> = Key { name: "agent.pointerGoesAlong", fallback: || true };
 
@@ -252,6 +254,7 @@ mod tests {
             (&AUTO_UPDATE, false),
             (&UPDATE_ASKED, false),
             (&FULL_AUTONOMY, false),
+            (&ASKS_ALWAYS, false),
             (&POINTER_GOES_ALONG, true),
         ];
         for (key, wanted) in switches {

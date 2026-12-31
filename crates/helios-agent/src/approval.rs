@@ -86,7 +86,8 @@ impl Request {
             Category::Share => "Share this?",
             Category::NewApp => return format!("Use {}?", short(&self.app_name)),
             Category::Unknown => "Allow this anyway?",
-            Category::Nothing | Category::Credential | Category::OwnWindow => "Allow this?",
+            Category::Nothing => "Do this?",
+            Category::Credential | Category::OwnWindow => "Allow this?",
         }
         .into()
     }
@@ -95,6 +96,7 @@ impl Request {
     pub fn reason(&self) -> &'static str {
         match self.category() {
             Category::NewApp => "You did not mention it.",
+            Category::Nothing => "You want to be asked before every step.",
             Category::Unknown => "Helios could not find out what this does.",
             _ => "",
         }
@@ -340,6 +342,8 @@ struct Shared {
     tell: Mutex<Tell>,
     /// The user has switched on that Helios does everything by itself.
     is_free: OnceLock<Box<dyn Fn() -> bool + Send + Sync>>,
+    /// The user wants to see every step before it is done.
+    asks_always: OnceLock<Box<dyn Fn() -> bool + Send + Sync>>,
 }
 
 impl Shared {
@@ -358,15 +362,31 @@ impl Approvals {
 
     fn with_times(signal: StopSignal, expires: Duration, allow_waits: Duration) -> Self {
         let tell = Mutex::new(Arc::new(|| {}) as Tell);
-        Self(Arc::new(Shared { signal, expires, allow_waits, state: Mutex::default(), changed: Condvar::new(), tell, is_free: OnceLock::new() }))
+        Self(Arc::new(Shared {
+            signal,
+            expires,
+            allow_waits,
+            state: Mutex::default(),
+            changed: Condvar::new(),
+            tell,
+            is_free: OnceLock::new(),
+            asks_always: OnceLock::new(),
+        }))
     }
 
     /// Asked before every card, so that a change in the settings counts at once.
     pub fn free_if(&self, is_free: impl Fn() -> bool + Send + Sync + 'static) {
         let _ = self.0.is_free.set(Box::new(is_free));
     }
+    /// Whoever wants to be asked always is asked, whatever else is switched on.
     pub fn is_free(&self) -> bool {
-        self.0.is_free.get().is_some_and(|is_free| is_free())
+        !self.asks_always() && self.0.is_free.get().is_some_and(|is_free| is_free())
+    }
+    pub fn ask_always_if(&self, asks: impl Fn() -> bool + Send + Sync + 'static) {
+        let _ = self.0.asks_always.set(Box::new(asks));
+    }
+    pub fn asks_always(&self) -> bool {
+        self.0.asks_always.get().is_some_and(|asks| asks())
     }
 
     // For the task

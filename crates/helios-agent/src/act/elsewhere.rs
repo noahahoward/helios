@@ -7,7 +7,7 @@ use crate::{
     eyes::View,
     scene::{Scene, Spot},
 };
-use helios_actions::{Action, Assessment, Group, Level, Role, Step};
+use helios_actions::{Action, Assessment, Category, Group, Level, Role, Step};
 use helios_core::{Epoch, ErrorCode, Point, Problem, Result, StopToken};
 use helios_platform::{Action as Native, App, Cursor, Element, Tree, WindowRef};
 use std::{
@@ -262,6 +262,7 @@ impl Hand {
                 self.signal.check(stop)?;
                 return Ok(None);
             }
+            Answer::No if assessment.category == Category::Nothing => declined(nothing, "the user said no to this step. Try another way, or answer"),
             Answer::No => {
                 work.refused.push(no);
                 declined(nothing, "the user said no to this")

@@ -20,7 +20,7 @@ use crate::{
     thinker::{self, Brief, Thinker, Thoughts, Why},
     tools::{self, Call, Claim, Loud, Private, Reply, Tool},
 };
-use helios_actions::{Group, text::words};
+use helios_actions::{Assessment, Category, Group, Level, text::words};
 use helios_core::{
     Arbiter, ErrorCode, Problem, Settings, StopSignal, StopToken,
     settings::{AnswerLength, KEEP_HISTORY, KeepHistory, SAVE_ACTIONS, USER_ANSWERS, USER_INSTRUCTIONS, USER_NAME, USER_NOTES},
@@ -30,7 +30,7 @@ use helios_engine::{
     chat::{Form, Message, Part, Speaker},
 };
 use helios_fast::{Arcade, games};
-use helios_platform::{App, Hears, files::Files, window::is_own};
+use helios_platform::{App, AppId, Hears, files::Files, window::is_own};
 use std::{
     collections::VecDeque,
     fs,
@@ -1128,6 +1128,24 @@ impl Answers {
                 messages.push(Message::new(Speaker::User, told.0));
                 continue;
             }
+            // What is done in apps is asked about there, with the control it is about. These have no window.
+            if let Some(screen) = apps.filter(|screen| screen.hand.approvals.asks_always() && is_a_step(&call)) {
+                let answer = screen.hand.approvals.ask(step_request(&call), stop);
+                self.signal.check(stop)?;
+                if !answer.is_yes() {
+                    self.journal.note("helios", || format!("{}: the user did not want this step", call.words()));
+                    messages.push(Message::new(Speaker::Model, reply.text));
+                    circles += 1;
+                    match answer {
+                        approval::Answer::Instead(words) => {
+                            messages.push(self::result("Not done."));
+                            instead = Some(words);
+                        }
+                        _ => messages.push(Message::new(Speaker::User, NOT_THIS_STEP)),
+                    }
+                    continue;
+                }
+            }
             // It is the end of this: nothing is left for the model, and the game tells how it went.
             if let (Call::Play(game), Some(screen), Some(arcade)) = (&call, apps, &self.arcade)
                 && let Some(wish) = games::named(game)
@@ -1655,6 +1673,40 @@ impl Answers {
                 }
             }
         }
+    }
+}
+
+const NOT_THIS_STEP: &str = "The user said no to this step. Do something else, or say that it was not done.";
+
+/// Whether something happens by this tool that the user may want to see first, and that has no card of its own.
+fn is_a_step(call: &Call) -> bool {
+    match call {
+        Call::OpenPage(_)
+        | Call::Timer { .. }
+        | Call::Remember(_)
+        | Call::Search(_)
+        | Call::Pointer(_)
+        | Call::Volume(_)
+        | Call::Arrange { .. }
+        | Call::Play(_) => true,
+        Call::OpenApp(_) => true,
+        Call::UseFile { to, .. } => *to == Use::Show,
+        Call::Answer(_) | Call::Calculate(_) | Call::UseApp(_) | Call::Ask(_) | Call::FindFiles { .. } | Call::Think(_) => false,
+    }
+}
+
+fn step_request(call: &Call) -> approval::Request {
+    let assessment = Assessment { level: Level::Ask, category: Category::Nothing, rule: crate::act::EVERY_STEP, may_cost: false };
+    let facts = vec![approval::Fact { name: "Step", value: call.plain() }];
+    approval::Request {
+        task: helios_core::id::TaskId::new(),
+        assessment,
+        app: AppId("io.github.noahahoward.helios".into()),
+        app_name: "Helios".into(),
+        in_web_page: false,
+        host: None,
+        facts,
+        typed: None,
     }
 }
 

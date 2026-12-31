@@ -76,6 +76,8 @@ const BETWEEN_LOOKS: Duration = Duration::from_millis(150);
 /// So long a page may take to come up.
 const PAGE_COMES: Duration = Duration::from_secs(4);
 /// Small models type into the address of a browser, read "confirmed", and forget the rest.
+/// For the history, if a step is asked about only because the user wants that of all of them.
+pub(crate) const EVERY_STEP: &str = "asks before every step";
 const NO_SUCH_PATH: &str = "There is no file or folder at that path. Never make up a path.";
 pub(crate) const ONLY_WRITTEN: &str = ". It is only written there. Nothing was opened or searched yet: press return now";
 
@@ -457,6 +459,10 @@ impl Hand {
                 match self.approvals.ask(self.request(work, &scene, action, first), stop) {
                     Answer::Once => {}
                     Answer::ForTask => is_for_task = true,
+                    // A no to one harmless step says nothing about the next one.
+                    Answer::No if first.category == Category::Nothing => {
+                        return Ok(declined(scene, "the user said no to this step. Try another way, or answer"));
+                    }
                     Answer::No => {
                         work.refused.push((work.app.id.clone(), first.category, work.by_user.len()));
                         return Ok(declined(scene, "the user said no to this"));
@@ -622,7 +628,11 @@ impl Hand {
             Action::Menu(path) => self.reader.menu_item(&scene.tree.app, path)?,
             _ => None,
         };
-        scene.assess(action, hit.as_ref(), &self.moment(work, scene, action))
+        let assessment = scene.assess(action, hit.as_ref(), &self.moment(work, scene, action))?;
+        // Only looking around is never asked about.
+        let acts = !matches!(action, Action::Look(_) | Action::Wait { .. } | Action::Hover(_) | Action::Scroll { .. });
+        let is_asked = assessment.level == Level::Low && acts && self.approvals.asks_always();
+        Ok(if is_asked { Assessment { level: Level::Ask, rule: EVERY_STEP, ..assessment } } else { assessment })
     }
 
     /// The same window as before. A different one is a different screen.
@@ -642,6 +652,7 @@ impl Hand {
             Action::Press { keys, times } => add("Keys", if *times > 1 { format!("{keys}, {times} times") } else { keys.to_string() }),
             Action::Menu(path) => add("Menu", path.join(" > ")),
             Action::OpenPath(path) => add("Opens", path.clone()),
+            Action::OpenApp(name) => add("Opens", name.clone()),
             Action::ClickAt { .. } => add("Place", scene.spot_in_words()),
             _ => {}
         }

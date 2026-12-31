@@ -1705,3 +1705,65 @@ fn without_a_history_nothing_is_learned() {
     b.last("show me my recipes in Mail");
     assert!(crate::Net::open(&b.folder.join("net.json")).list().is_empty() && !b.folder.join("net.json").exists());
 }
+
+/// Every card: its title and its first fact, answered like this.
+fn all_cards(b: &Bench, answers: Vec<crate::Answer>) -> Arc<Mutex<Vec<String>>> {
+    let (approvals, seen, answers) = (b.approvals.clone(), Arc::new(Mutex::new(vec![])), Arc::new(Mutex::new(VecDeque::from(answers))));
+    let notes = seen.clone();
+    b.approvals.on_change(move || {
+        let Some(card) = approvals.card() else { return };
+        if let crate::Asks::Approval(request) = &card.asks {
+            lock(&notes).push(format!("{} {}", request.title(), request.facts.first().map_or("", |fact| &fact.value)));
+        }
+        let (approvals, answers) = (approvals.clone(), answers.clone());
+        thread::spawn(move || {
+            approvals.shown(card.number);
+            thread::sleep(helios_core::tunables::ALLOW_WAITS + Duration::from_millis(20));
+            let answer = lock(&answers).pop_front().unwrap_or(crate::Answer::No);
+            approvals.answer(card.number, answer);
+        });
+    });
+    seen
+}
+
+/// Low autonomy: nothing a model has chosen happens without a yes, however harmless it is. Looking is not asked about.
+#[test]
+fn asks_before_every_step_if_the_user_wants_that() {
+    let look = r#"{"say":"","do":"hover","on":"e2","expect":""}"#;
+    let note = r#"{"say":"","do":"remember","text":"bold"}"#;
+    let b = Bench::new("low", bold(), &[USE, look, CLICK, &claims("It is bold.", "done")]);
+    ticks(&b);
+    b.approvals.ask_always_if(|| true);
+    b.approvals.free_if(|| true); // the careful one counts more
+    let seen = all_cards(&b, vec![crate::Answer::Once]);
+    assert_eq!(b.last("make it bold"), done("It is bold."));
+    assert_eq!((lock(&seen).clone(), b.screen.log()), (vec!["Do this? Bold".to_string()], vec!["press bold".to_string()]));
+
+    // A tool without a window asks too, and a no to one step leaves the others open.
+    let page = r#"{"say":"","do":"open_url","url":"https://example.com"}"#;
+    let b = Bench::new("low-tools", bold(), &[note, page, &claims("The page is open.", "done")]);
+    b.approvals.ask_always_if(|| true);
+    let seen = all_cards(&b, vec![crate::Answer::No, crate::Answer::Once]);
+    b.last("remember that and open example.com");
+    assert_eq!(*lock(&seen), ["Do this? remember \"bold\"", "Do this? open the page https://example.com"]);
+    assert_eq!(b.did(), ["page https://example.com"]);
+    assert!(b.asked()[1].contains(NOT_THIS_STEP));
+
+    // As it was: harmless things just happen.
+    let b = Bench::new("medium", bold(), &[USE, CLICK, &claims("It is bold.", "done")]);
+    ticks(&b);
+    let seen = all_cards(&b, vec![]);
+    assert_eq!((b.last("make it bold"), lock(&seen).len()), (done("It is bold."), 0));
+}
+
+/// A no to one click is no no to all clicks in this app.
+#[test]
+fn a_no_to_one_step_leaves_the_next_one() {
+    let other = r#"{"say":"","do":"click","on":"e2","label":"Italic","expect":""}"#;
+    let all = vec![control(Role::Button, "Bold", 0), control(Role::Button, "Italic", 1)];
+    let b = Bench::new("low-next", all, &[USE, CLICK, other, &claims("It is italic.", "nothing")]);
+    b.approvals.ask_always_if(|| true);
+    let seen = all_cards(&b, vec![crate::Answer::No, crate::Answer::Once]);
+    b.last("make it stand out");
+    assert_eq!((lock(&seen).clone(), b.screen.log()), (vec!["Do this? Bold".to_string(), "Do this? Italic".to_string()], vec!["press italic".to_string()]));
+}

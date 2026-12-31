@@ -185,6 +185,8 @@ pub fn screen(
     let eyes = Eyes::new(Arc::new(MacFeed::default()), Arc::new(MacPermissions), &arbiter, signal);
     let kept = settings.clone();
     approvals.free_if(move || kept.get(&helios_core::settings::FULL_AUTONOMY));
+    let kept = settings.clone();
+    approvals.ask_always_if(move || kept.get(&helios_core::settings::ASKS_ALWAYS));
     let settings = settings.clone();
     let hand = Hand {
         cursor,

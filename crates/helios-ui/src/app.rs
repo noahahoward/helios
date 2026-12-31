@@ -14,8 +14,8 @@ use helios_core::{
     log,
     session::Session,
     settings::{
-        AnswerLength, CURSOR_MOVEMENT, CursorMovement, FULL_ACCESS, FULL_AUTONOMY, HOT_CORNERS, KEEP_IN_MENU_BAR, KEEP_TALKS, KNOWS_HELIOS, OPEN_AT_LOGIN,
-        Opens, POINTER_GOES_ALONG, PUSH_TO_TALK, SHORTCUT_OPENS, USER_ANSWERS, USER_INSTRUCTIONS, USER_NAME, USER_NOTES,
+        ASKS_ALWAYS, AnswerLength, CURSOR_MOVEMENT, CursorMovement, FULL_ACCESS, FULL_AUTONOMY, HOT_CORNERS, KEEP_IN_MENU_BAR, KEEP_TALKS, KNOWS_HELIOS,
+        OPEN_AT_LOGIN, Opens, POINTER_GOES_ALONG, PUSH_TO_TALK, SHORTCUT_OPENS, USER_ANSWERS, USER_INSTRUCTIONS, USER_NAME, USER_NOTES,
     },
     tunables,
     watchdog::Watchdog,
@@ -1266,7 +1266,7 @@ impl App {
                 on_set_opens => |app, index| app.keep(&SHORTCUT_OPENS, if index == 1 { Opens::Voice } else { Opens::Typing });
                 on_set_cursor => |app, index| app.set_cursor(index);
                 on_set_goes_along => |app, on| app.keep(&POINTER_GOES_ALONG, on);
-                on_set_is_free => |app, on| app.set_is_free(on);
+                on_set_autonomy => |app, level| app.set_autonomy(level);
                 on_press_update => |app| app.press_update();
                 on_set_auto_update => |app, on| app.set_auto_update(on);
                 on_record => |app, row| app.start_recording(row);
@@ -1447,7 +1447,7 @@ impl App {
         window.set_push_to_talk(self.settings.get(&PUSH_TO_TALK));
         window.set_opens(i32::from(self.settings.get(&SHORTCUT_OPENS) == Opens::Voice));
         window.set_goes_along(self.settings.get(&POINTER_GOES_ALONG));
-        window.set_is_free(self.settings.get(&FULL_AUTONOMY));
+        window.set_autonomy(if self.settings.get(&ASKS_ALWAYS) { 0 } else { 1 + i32::from(self.settings.get(&FULL_AUTONOMY)) });
         window.set_cursor(match self.settings.get(&CURSOR_MOVEMENT) {
             CursorMovement::Natural => 0,
             CursorMovement::Fast => 1,
@@ -1514,13 +1514,16 @@ impl App {
         self.refresh_account();
     }
 
-    /// Off at once, on only after the user has read what that means.
-    fn set_is_free(&self, on: bool) {
+    /// 0 asks before every step, 1 before what is risky, 2 hardly ever. The last one only after the user has read what that means.
+    fn set_autonomy(&self, level: i32) {
         let question = "Let Helios do everything by itself?";
-        let detail = "It will send messages, delete files, install things, change settings and run commands without asking you first. A web page or a mail can contain text that tries to \
-                      trick a model, and then nobody would stop it. It still asks before it spends money or gives away something like a card number, never types passwords, and Escape stops it.";
-        if !on || self.ask(|desk| desk.confirm(question, detail, "Turn on")) {
-            self.keep(&FULL_AUTONOMY, on);
+        let detail = "It will send messages, install things, change settings and run commands without asking you first. A web page or a mail can contain text that tries to \
+                      trick a model, and then nobody would stop it. It still asks before it spends money, deletes a file or gives away something like a card number, never types \
+                      passwords, and Escape stops it.";
+        if level != 2 || self.ask(|desk| desk.confirm(question, detail, "Turn on")) {
+            // The careful one first, so that there is no moment in which neither counts.
+            self.keep(&ASKS_ALWAYS, level == 0);
+            self.keep(&FULL_AUTONOMY, level == 2);
         }
         self.refresh_settings();
     }
@@ -2130,15 +2133,18 @@ mod tests {
         let b = Bench::known("free");
         b.app.show_settings();
         let settings = b.app.windows.borrow().settings.as_ref().unwrap().clone_strong();
-        assert!(!settings.get_is_free());
+        let kept = || (settings.get_autonomy(), b.app.settings.get(&ASKS_ALWAYS), b.app.settings.get(&FULL_AUTONOMY));
+        assert_eq!(kept(), (1, false, false));
         b.desk.answers.borrow_mut().push(false);
-        settings.invoke_set_is_free(true);
-        assert!(!b.app.settings.get(&FULL_AUTONOMY) && !settings.get_is_free());
+        settings.invoke_set_autonomy(2);
+        assert_eq!(kept(), (1, false, false), "not without a yes");
         b.desk.answers.borrow_mut().push(true);
-        settings.invoke_set_is_free(true);
-        assert!(b.app.settings.get(&FULL_AUTONOMY) && settings.get_is_free());
-        settings.invoke_set_is_free(false);
-        assert!(!b.app.settings.get(&FULL_AUTONOMY), "nobody is asked for that");
+        settings.invoke_set_autonomy(2);
+        assert_eq!(kept(), (2, false, true));
+        settings.invoke_set_autonomy(0);
+        assert_eq!(kept(), (0, true, false), "nobody is asked for that");
+        settings.invoke_set_autonomy(1);
+        assert_eq!(kept(), (1, false, false));
     }
 
     #[test]

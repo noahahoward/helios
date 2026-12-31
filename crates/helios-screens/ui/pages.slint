@@ -659,7 +659,8 @@ export component SettingsView inherits Rectangle {
     in property <string> menu-bar-name;
     in property <int> cursor;
     in property <bool> goes-along;
-    in property <bool> is-free;
+    // 0 asks before every step, 1 before what is risky, 2 hardly ever.
+    in property <int> autonomy: 1;
     // Only an app that was built from its source can renew itself.
     in property <bool> can-update;
     in property <string> version;
@@ -681,7 +682,7 @@ export component SettingsView inherits Rectangle {
     callback set-menu-bar(bool);
     callback set-cursor(int);
     callback set-goes-along(bool);
-    callback set-is-free(bool);
+    callback set-autonomy(int);
     callback record(int);
     in property <SearchState> search;
     // Bytes that have arrived, from 0 to 1, and in words.
@@ -748,7 +749,12 @@ export component SettingsView inherits Rectangle {
                     Rule { }
                     Setting { name: "Your pointer goes along"; detail: "It moves to where Helios acts, in a blue ring. Move the mouse and it is yours again."; Toggle { name: "Your pointer goes along"; on: root.goes-along; toggled(on) => { root.set-goes-along(on); } } }
                     Rule { }
-                    Setting { name: "Full autonomy"; warns: root.is-free; detail: root.is-free ? "On: Helios sends, deletes, installs, changes settings and runs commands without asking you. It still asks before it spends money and never types passwords." : "Helios does everything by itself and no longer asks before it sends, deletes or installs something."; Toggle { name: "Full autonomy"; on: root.is-free; toggled(on) => { root.set-is-free(on); } } }
+                    Setting {
+                        name: "Autonomy";
+                        warns: root.autonomy == 2;
+                        detail: root.autonomy == 0 ? "Helios asks before every step it chooses: each click, each key, each text." : root.autonomy == 1 ? "Helios asks before it sends, deletes, buys or installs something, and before anything else that is risky." : "Helios sends, installs, changes settings and runs commands without asking you. It still asks before it spends money or deletes a file, and never types passwords.";
+                        Segments { name: "Autonomy"; choices: ["Low", "Medium", "High"]; chosen: root.autonomy; choose(i) => { root.set-autonomy(i); } }
+                    }
                     Rule { }
                     Setting { name: root.menu-bar-name; Toggle { name: root.menu-bar-name; on: root.menu-bar; toggled(on) => { root.set-menu-bar(on); } } }
                     Rule { }
