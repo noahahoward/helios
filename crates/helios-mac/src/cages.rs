@@ -227,6 +227,9 @@ fn browser_words(own: &Path, extra: &[String]) -> Option<Vec<String>> {
     extra.iter().all(is_fine).then(|| ours.split_whitespace().map(String::from).chain(folders).chain(extra.iter().cloned()).collect())
 }
 
+/// How often a guard is started that macOS has killed before it said a word.
+const TRIES: u32 = 3;
+
 /// Where a Chromium browser expects its private pipe: it reads at 3 and writes at 4.
 fn at_three_and_four(command: &mut Command, reads: OwnedFd, writes: OwnedFd) {
     // SAFETY: between fork and exec only fcntl and dup2 are called, which are allowed there. Both ends belong to this closure and
@@ -316,19 +319,30 @@ impl Cages for MacCages {
                 folder = Some(own.to_path_buf());
             }
         }
-        let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().map_err(missing)?;
-        drop(command); // and with it the browser's ends of the pipe
-        let mut inner = child.id();
-        if matches!(cage, Cage::Engine | Cage::Browser) {
+        command.stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut tries = 0;
+        let (child, inner) = loop {
+            tries += 1;
+            let mut child = command.spawn().map_err(missing)?;
+            if !matches!(cage, Cage::Engine | Cage::Browser) {
+                let id = child.id();
+                break (child, id);
+            }
+            // The guard says first which number the program has.
             let mut line = String::new();
             let read = child.stdout.as_mut().map(|output| BufReader::with_capacity(1, output).read_line(&mut line));
-            let Some(pid) = read.and_then(|_| line.trim().parse().ok()) else {
-                let _ = child.kill();
-                let _ = child.wait();
+            if let Some(pid) = read.and_then(|_| line.trim().parse().ok()) {
+                break (child, pid);
+            }
+            let _ = child.kill();
+            let was_killed = child.wait().is_ok_and(|status| status.code().is_none());
+            // macOS kills a new process before it has run at all if another thread is using the notifications of the system for the
+            // first time in that very moment (`_notify_fork_child`). Nothing has happened then, so it is tried again.
+            if !(line.is_empty() && was_killed && tries < TRIES) {
                 return Err(Problem::new(ErrorCode::EngineMissing));
-            };
-            inner = pid;
-        }
+            }
+        };
+        drop(command); // and with it the browser's ends of the pipe
         Ok(Box::new(MacChild { child, inner, pipe, folder }))
     }
 }

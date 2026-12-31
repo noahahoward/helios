@@ -284,6 +284,41 @@ impl OwnWindow {
         say("the page keeps changing")
     }
 
+    /// Whether something inside of this control shows what the words of the page do not tell: another document, or an element that
+    /// draws itself. The page can keep such an element closed to every script, but not to the browser, so the browser is asked.
+    /// What cannot be found out counts as hidden.
+    fn hides(&mut self, id: &str, leave: &Leave) -> Result<bool, No> {
+        let Some(world) = self.world else { return Ok(true) };
+        let with =
+            vec![("expression", Json::Text(format!("helios.it({})", Json::text(id)))), ("contextId", Json::Int(world)), ("objectGroup", Json::text("helios"))];
+        let found = self.pipe.ask("Runtime.evaluate", object(with), &|| leave.check());
+        let thing = match found {
+            Ok(found) => found.get("result").and_then(|result| result.get("objectId")).cloned(),
+            Err(No::Say(_)) => None,
+            Err(end) => return Err(end),
+        };
+        let Some(thing) = thing else { return Ok(true) };
+        let with = vec![("objectId", thing), ("depth", Json::Int(DEEPEST)), ("pierce", Json::Bool(true))];
+        let told = match self.pipe.ask("DOM.describeNode", object(with), &|| leave.check()) {
+            Ok(told) => told.get("node").is_none_or(is_blind),
+            Err(No::Say(_)) => true,
+            Err(end) => return Err(end),
+        };
+        self.pipe.send("Runtime.releaseObjectGroup", object(vec![("objectGroup", Json::text("helios"))]))?;
+        Ok(told)
+    }
+
+    /// The same for everything a key would press there.
+    fn hides_any(&mut self, target: Option<&Json>, leave: &Leave) -> Result<bool, No> {
+        let ids = target.and_then(|target| target.get("pressed")).and_then(Json::as_list).unwrap_or_default();
+        for id in ids.iter().filter_map(Json::as_str) {
+            if self.hides(id, leave)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     fn make_world(&mut self, leave: &Leave) -> Result<i64, No> {
         let with = object(vec![("frameId", Json::text(&self.frame)), ("worldName", Json::text("helios"))]);
         let made = self.pipe.ask("Page.createIsolatedWorld", with, &|| leave.check())?;
@@ -312,6 +347,21 @@ fn text(json: &Json, name: &str) -> String {
 }
 fn is(json: &Json, name: &str) -> bool {
     json.get(name) == Some(&Json::Bool(true))
+}
+
+/// So many levels of a control are looked through. One with more is not understood.
+const DEEPEST: i64 = 12;
+
+/// In the words of the browser. Its own parts of a field or a video ("user-agent") are no secret of the page.
+fn is_blind(node: &Json) -> bool {
+    let name = text(node, "nodeName");
+    let list = |name: &str| node.get(name).and_then(Json::as_list).unwrap_or_default();
+    let is_deeper = list("children").is_empty() && matches!(node.get("childNodeCount"), Some(Json::Int(1..)));
+    ["IFRAME", "FRAME", "OBJECT", "EMBED", "CANVAS"].contains(&name.as_str())
+        || node.get("contentDocument").is_some()
+        || list("shadowRoots").iter().any(|root| text(root, "shadowRootType") != "user-agent")
+        || is_deeper
+        || list("children").iter().any(is_blind)
 }
 
 /// What the reader says about the page and one control. What is missing counts as not known.
@@ -414,7 +464,9 @@ impl Window for OwnWindow {
         let seen = self.reader("look", &what.to_json(), leave)?;
         let there = seen.get("here").cloned().unwrap_or(Json::Null);
         let value = variable.or_else(|| seen.get("value").cloned()).unwrap_or(Json::Null);
-        Ok((here(&there, there.get("focus")), value))
+        let mut here = here(&there, there.get("focus"));
+        here.is_unsure |= self.hides_any(there.get("focus"), leave)?;
+        Ok((here, value))
     }
 
     fn find(&mut self, which: &Which, leave: &Leave) -> Result<Option<Spot>, No> {
@@ -432,7 +484,9 @@ impl Window for OwnWindow {
         let seen = found.get("here").cloned().unwrap_or(Json::Null);
         // What has the keyboard elsewhere on the page does not matter for this control.
         let here = Here { is_unsure: false, ..here(&seen, Some(target)) };
-        Ok(Some(Spot { here, id: text(&found, "id"), x, y, is_free: is(&found, "free"), is_disabled: is(target, "disabled") }))
+        let id = text(&found, "id");
+        let is_free = is(&found, "free") && !self.hides(&id, leave)?;
+        Ok(Some(Spot { here, id, x, y, is_free, is_disabled: is(target, "disabled") }))
     }
 
     fn press(&mut self, keys: &Combo, leave: &Leave) -> Result<(), No> {

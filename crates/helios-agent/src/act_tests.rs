@@ -157,9 +157,21 @@ fn a_private_word_has_no_way_around() {
     assert_eq!(check("Kowal", write("e1", "ski", false), None), Share, "in two halves");
     assert_eq!(check("Kowalski", write("e1", " and more", false), None), Share, "what stands there may come from the task");
     assert_eq!(check("", press("k"), None), Share, "letter by letter");
+    assert_eq!(check("", write("e1", "k", true), None), Share, "a letter, not pressed but typed");
     assert_eq!(check("", press("cmd+v"), Some("another secret")), Share, "nobody knows where it was copied");
     assert_eq!(check("", press("cmd+v"), Some("letter")), Nothing, "the user has said this word");
     assert_eq!(check("", write("e1", "hello", true), None), Nothing);
+}
+
+#[test]
+fn halves_in_two_fields_are_still_the_word() {
+    let field = |name: &str, place| Element { in_page: true, page: "https://a.example/".into(), ..control(Role::Field, name, place) };
+    let mut b = Bench::new(vec![field("One", 0), field("Two", 1)]);
+    b.work.private.note("Kowalski");
+    b.act(write("e1", "my Kowal", true)).unwrap();
+    let titles = b.answers(Answer::No);
+    assert_eq!(b.act(write("e2", "ski", true)).unwrap().verdict, Verdict::Declined);
+    assert_eq!(titles.lock().unwrap().len(), 1);
 }
 
 #[test]

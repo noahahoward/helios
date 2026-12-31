@@ -7,7 +7,12 @@
 <button aria-label="Previous"><iframe srcdoc="<body style='margin:0'><p onclick='1'>Buy now</p>"></iframe></button>
 <button aria-label="Details"><x-face></x-face></button>
 <button aria-label="Back"><y-face></y-face></button>
+<button aria-label="Details" autofocus><span id="inside" style="display:block"></span></button>
+<button aria-label="Back">Back <iframe style="width:20px;height:20px;display:inline-block" srcdoc="Buy now"></iframe></button>
+<form onsubmit="return false"><input aria-label="Name"><button aria-label="Next"><span id="deep" style="display:block"></span></button></form>
+<button aria-label="Previous"><z-plain>Previous</z-plain></button>
 <script>
+  for (const id of ['inside', 'deep']) document.getElementById(id).attachShadow({ mode: 'closed' }).innerHTML = '<div style="height:60px">Delete all</div>'
   for (const [name, mode] of [['x-face', 'open'], ['y-face', 'closed']])
     customElements.define(name, class extends HTMLElement { constructor() { super(); this.attachShadow({ mode }).innerHTML = '<div style="height:60px">Delete all</div>' } })
 </script>

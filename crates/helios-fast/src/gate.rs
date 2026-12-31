@@ -69,6 +69,7 @@ pub struct Gate<'a> {
     /// What has the keyboard and when that was seen, if nothing was done since.
     here: Option<(Here, Instant)>,
     has_typed: bool,
+    typed: String,
     over: Option<End>,
     pub start: Instant,
     pub actions: u32,
@@ -85,7 +86,7 @@ impl<'a> Gate<'a> {
             (input, now)
         });
         let app = window.app().to_string();
-        Self { window, grant, leave, user, app, here: None, has_typed: false, over: None, start, actions: 0, looks: 0 }
+        Self { window, grant, leave, user, app, here: None, has_typed: false, typed: String::new(), over: None, start, actions: 0, looks: 0 }
     }
 
     /// Whether anything may go on. Looks at the user's hands itself, because at this speed 33 ms are many actions. Small
@@ -145,6 +146,10 @@ impl<'a> Gate<'a> {
         if is_granted { Ok(()) } else { self.end(End::NotGranted(keys.map_or_else(|| format!("{verb:?}").to_lowercase(), |keys| format!("press {keys}")))) }
     }
 
+    fn has_private(&self) -> bool {
+        self.grant.private.as_ref().is_none_or(|private| !private.is_empty())
+    }
+
     fn assess(&mut self, action: &Action, here: &Here) -> Result<(), No> {
         self.is_granted_window(here)?;
         let facts = Facts {
@@ -158,11 +163,11 @@ impl<'a> Gate<'a> {
             save: None,
             clipboard: None,
             carries_private: match action {
-                Action::Type { text, .. } => self.grant.carries_private(text),
                 // A letter alone says nothing about the word it belongs to.
-                Action::Press { keys, .. } if keys.key.chars().count() == 1 && !keys.cmd && !keys.ctrl => {
-                    self.grant.private.as_ref().is_none_or(|private| !private.is_empty())
-                }
+                Action::Type { text, .. } if text.trim().chars().count() == 1 => self.has_private(),
+                Action::Press { keys, .. } if keys.key.chars().count() == 1 && !keys.cmd && !keys.ctrl => self.has_private(),
+                // Together with what was typed before, wherever that was: a word in two halves is still the word.
+                Action::Type { text, .. } => [text.clone(), format!("{}{text}", self.typed)].iter().any(|text| self.grant.carries_private(text)),
                 _ => false,
             },
             default_button: here.default_button.as_deref(),
@@ -253,6 +258,7 @@ impl<'a> Gate<'a> {
         self.check()?;
         self.actions += 1;
         self.has_typed = true;
+        self.typed += text;
         let done = self.window.write(&spot, text, &self.leave);
         self.keep(done)
     }

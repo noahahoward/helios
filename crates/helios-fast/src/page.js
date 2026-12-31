@@ -71,6 +71,8 @@ globalThis.helios = (doc => {
       search: isOne(el, HTMLInputElement) && (el.type === 'search' || attribute(el, 'role') === 'searchbox' || !!closest(el, '[role=search],search')),
       link: closest(el, 'a[href]')?.href ?? '', button: button ? names(button) : null,
       dialog: !!closest(el, 'dialog,[role=dialog],[role=alertdialog],[aria-modal=true]'), disabled: matches(el, ':disabled,[aria-disabled=true]'),
+      // What a press on it, or return in it, would press.
+      pressed: [el, button].filter(Boolean).map(idOf),
     };
   };
   const here = () => {
@@ -110,10 +112,6 @@ globalThis.helios = (doc => {
     }),
   });
 
-  // It shows something of its own that the words of the page do not tell: another document, or a control that draws itself. A
-  // closed one looks like any other from here, only its name has a hyphen.
-  const isBlind = el => ['IFRAME', 'FRAME', 'OBJECT', 'EMBED'].includes(tag(el)) || !!shadow(el) || tag(el).includes('-');
-
   // By its id, or the n-th one of this name.
   const control = ({ id, name, nth }) => {
     if (id) return ids.has(id) && isThere(ids.get(id)) ? ids.get(id) : null;
@@ -126,8 +124,10 @@ globalThis.helios = (doc => {
       if (!el || !isSeen(el)) return null;
       scroll(el, { block: 'center', inline: 'center', behavior: 'instant' });
       const at = box(el), x = at.x + at.width / 2, y = at.y + at.height / 2, hit = atPoint(document, x, y);
-      return { here: here(), target: describe(el), id: idOf(el), x, y, free: hit instanceof Element && !isBlind(hit) && (hit === el || closest(hit, CONTROLS) === el) };
+      return { here: here(), target: describe(el), id: idOf(el), x, y, free: hit instanceof Element && (hit === el || closest(hit, CONTROLS) === el) };
     },
+    // The thing itself, for the browser to tell what is inside of it.
+    it: id => ids.get(id),
     // The keyboard goes to this field, and all that stands in it is selected.
     take: id => {
       const el = control({ id });

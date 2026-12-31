@@ -63,6 +63,8 @@ pub struct Work {
     pub app: App,
     used: HashSet<AppId>,
     typed: HashSet<(AppId, String)>,
+    /// Everything it has typed, one piece after the other.
+    written: String,
     /// The app had to be brought to the front, and nothing was done yet.
     came_up: Cell<bool>,
 }
@@ -77,6 +79,7 @@ impl Work {
             app,
             used: HashSet::new(),
             typed: HashSet::new(),
+            written: String::new(),
             came_up: Cell::new(false),
         }
     }
@@ -147,9 +150,10 @@ impl Hand {
         let known = format!("{}\n{there}", work.by_user);
         let carries_private = match action {
             // Together with what stands there already: a word in two halves is still the word.
+            Action::Type { text, .. } if text.trim().chars().count() == 1 => !work.private.is_empty(),
             Action::Type { text, replace, .. } => {
                 let old = target.and_then(|target| target.value.as_deref()).filter(|_| !replace).unwrap_or_default();
-                [text.clone(), format!("{old}{text}")].iter().any(|text| !work.private.words_in(text, &known).is_empty())
+                [text.clone(), format!("{old}{text}"), format!("{}{text}", work.written)].iter().any(|text| !work.private.words_in(text, &known).is_empty())
             }
             // A letter alone says nothing about the word it belongs to.
             Action::Press { keys, .. } if keys.key.chars().count() == 1 && !keys.cmd && !keys.ctrl => !work.private.is_empty(),
@@ -364,6 +368,7 @@ impl Hand {
             Action::Type { text, replace, .. } => {
                 self.write(work, element.ok_or_else(gone)?, text, *replace, epoch, stop)?;
                 work.typed.insert(work.window(scene));
+                work.written += text;
                 Ok(())
             }
             Action::Press { keys, times } => {

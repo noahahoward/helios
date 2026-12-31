@@ -145,7 +145,7 @@ fn no_key_arrives_after_a_stop() {
         let ready = Controller::prepare(&cages(), Path::new(env!("CARGO_BIN_EXE_helios-controller")), &script).unwrap();
         let leave = setting.leave();
         let stopper = thread::spawn(move || {
-            thread::sleep(Duration::from_millis(40 + round * 13));
+            thread::sleep(Duration::from_millis(200 + round * 13)); // the very first key takes longer, with other browsers around
             arbiter.hold(Hold::Stopped);
             stop.trip(StopReason::Hotkey);
             Instant::now()
@@ -218,8 +218,22 @@ fn names_in_the_page_hide_nothing() {
 #[ignore = "needs an installed browser"]
 fn what_a_button_hides_is_not_pressed() {
     let mut setting = Setting::new("hidden", "hidden.html");
-    let mut hears = |name: &str| setting.done(&format!("{FIND} try {{ click(get('{name}')); done('pressed') }} catch (problem) {{ done(problem.message) }}"));
-    assert_eq!(hears("Next"), "pressed");
-    let heard = ["Previous", "Details", "Back"].map(&mut hears);
-    assert!(heard.iter().all(|heard| heard.contains("lies over")), "a frame, an open and a closed one: {heard:?}");
+    let mut hears = |(name, n): (&str, u32)| {
+        setting.done(&format!("{FIND} try {{ click(get('{name}', {n})); done('pressed') }} catch (problem) {{ done(problem.message) }}"))
+    };
+    assert_eq!(hears(("Next", 0)), "pressed");
+    assert_eq!(hears(("Previous", 1)), "pressed", "a name of its own hides nothing");
+    let heard = [("Previous", 0), ("Details", 0), ("Back", 0), ("Details", 1), ("Back", 1)].map(&mut hears);
+    assert!(heard.iter().all(|heard| heard.contains("lies over")), "a frame, an open, a closed, an ordinary element, one at the side: {heard:?}");
+}
+
+/// The same with the keyboard: on the button itself, and in a field whose form has such a button.
+#[test]
+#[ignore = "needs an installed browser"]
+fn what_a_button_hides_is_not_pressed_with_keys() {
+    let mut setting = Setting::new("hidden-keys", "hidden.html");
+    let asks = |outcome: Outcome| matches!(outcome.end, End::Asks { .. });
+    assert!(asks(setting.run("press('space')")), "the keyboard is on Details");
+    assert_eq!(setting.done(&format!("{FIND} done(type(get('Name'), 'Ada'))")), "Ada");
+    assert!(asks(setting.run("press('return')")));
 }
