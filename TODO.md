@@ -25,6 +25,9 @@ what has changed for the user goes into `CHANGELOG.md`.
 - [ ] Talking during a task: the answer does not see what came of each step, and does not remember the last exchange.
 - [ ] Try the microphone of the Mac with Bluetooth headphones on, and with the lid closed.
 - [ ] Judging what was said, with Qwen3.5 4B: 36 of 40 right. A remark without a request is sometimes taken for mumbling.
+- [ ] "Find … on YouTube" goes straight to the page with the results of that site, instead of looking for its search field.
+- [ ] A control that was pressed twice in a task and did not lead to what was expected is not offered a third time.
+- [ ] Suggest a stronger model to people whose computer has room for it: Qwen3.5 4B gets lost in tasks with several steps.
 - [ ] Started at login, Helios opens its window. It should come up as quietly as after an update.
 - [ ] Live picture: try it with a second display, a locked screen and Escape.
 - [ ] Find out for each model whether it points well before it may click in the picture.
