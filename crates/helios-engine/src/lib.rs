@@ -6,7 +6,11 @@ pub mod http;
 #[cfg(unix)]
 pub mod keeper;
 pub mod launch;
+#[cfg(unix)]
+pub mod outside;
 
 pub use chat::{Answer, Form, Message, Part, Speaker, Way};
 #[cfg(unix)]
 pub use keeper::{Keeper, Model, State};
+#[cfg(unix)]
+pub use outside::{Engine, Engines};

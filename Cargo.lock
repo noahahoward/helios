@@ -1754,6 +1754,7 @@ dependencies = [
  "helios-actions",
  "helios-core",
  "helios-engine",
+ "helios-models",
  "helios-platform",
  "helios-test",
 ]
@@ -1788,6 +1789,7 @@ dependencies = [
  "helios-core",
  "helios-models",
  "helios-platform",
+ "helios-test",
 ]
 
 [[package]]

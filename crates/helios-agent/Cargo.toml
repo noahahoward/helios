@@ -12,6 +12,7 @@ helios-engine = { path = "../helios-engine" }
 helios-platform = { path = "../helios-platform" }
 
 [dev-dependencies]
+helios-models = { path = "../helios-models" }
 helios-test = { path = "../helios-test" }
 
 [lints]

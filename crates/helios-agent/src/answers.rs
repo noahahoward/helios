@@ -9,7 +9,7 @@ use helios_core::{
     settings::{AnswerLength, USER_ANSWERS, USER_INSTRUCTIONS, USER_NAME, USER_NOTES},
 };
 use helios_engine::{
-    Keeper, State,
+    Engines,
     chat::{Form, Message, Part, Speaker},
 };
 use std::{
@@ -74,10 +74,12 @@ struct Talk {
     /// What the attached files say. It must not get into a search.
     files: String,
     by_user: String,
+    /// What the user has agreed to, if it was held with a model outside.
+    agreed: Option<String>,
 }
 
 pub struct Answers {
-    keeper: Keeper,
+    engines: Engines,
     hands: Arc<dyn Hands>,
     signal: StopSignal,
     settings: Settings,
@@ -90,19 +92,18 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Answers {
-    pub fn new(keeper: Keeper, hands: Arc<dyn Hands>, signal: StopSignal, settings: Settings) -> Self {
-        Self { keeper, hands, signal, settings, added: Mutex::default(), talk: Mutex::default() }
+    pub fn new(engines: impl Into<Engines>, hands: Arc<dyn Hands>, signal: StopSignal, settings: Settings) -> Self {
+        Self { engines: engines.into(), hands, signal, settings, added: Mutex::default(), talk: Mutex::default() }
     }
 
     fn answer(&self, task: &NewTask, stop: StopToken, report: &dyn Fn(Phase)) -> Result<String, Problem> {
-        let model = self.keeper.model().ok_or(Problem::new(ErrorCode::NoModel))?;
-        let question = question(task, model.vision.is_some(), &self.hands.now())?;
-        if self.keeper.state() != State::Ready {
-            report(Phase::Starting(model.name));
-            self.keeper.open();
-            let ready = self.keeper.ready((&self.signal, stop));
-            self.keeper.close(helios_core::tunables::MODEL_IDLE);
-            ready?;
+        let engine = self.engines.choose()?;
+        let name = engine.name();
+        let question = question(task, engine.sees(), &self.hands.now())
+            .map_err(|problem| if problem.code == ErrorCode::ModelCannotSee { engine.cannot_see() } else { problem })?;
+        if !engine.is_ready() {
+            report(Phase::Starting(name.clone()));
+            engine.get_ready((&self.signal, stop))?;
         }
         report(Phase::Thinking);
         let mut tools = vec![Tool::Answer];
@@ -113,6 +114,12 @@ impl Answers {
             if talk.last.is_some_and(|last| last.elapsed() > CONVERSATION) {
                 *talk = Talk::default();
             }
+            // What was said to another model, here or elsewhere, does not go outside along with this question.
+            let agreed = engine.agreed().map(String::from);
+            if agreed.is_some() && agreed != talk.agreed {
+                *talk = Talk::default();
+            }
+            talk.agreed = agreed;
             for turn in &talk.turns {
                 messages.extend([turn.question.clone(), Message::new(Speaker::Model, spoken(&turn.answer))]);
             }
@@ -123,16 +130,15 @@ impl Answers {
             (talk.by_user.clone(), !talk.outside.is_empty() || !talk.files.is_empty(), talk.files.clone())
         };
         messages.push(question.clone());
-        let name = self.keeper.model().map(|model| model.name).unwrap_or_default();
         let bad = || Problem::about(ErrorCode::BadReply, &name);
         let (mut steps, mut failures, mut searches) = (0, 0, 0);
         let mut did: Vec<Call> = vec![];
         let text = loop {
             let is_offered = |tool: &Tool| *tool == Tool::Answer || steps < MOST_STEPS && (*tool != Tool::Search || searches < MOST_SEARCHES);
             let offered: Vec<_> = tools.iter().copied().filter(is_offered).collect();
-            let form = Form { start: tools::START.into(), rules: tools::grammar(&offered) };
+            let form = Form { start: tools::START.into(), rules: tools::grammar(&offered), schema: tools::schema(&offered) };
             let mut shown = Instant::now();
-            let reply = self.keeper.ask(&messages, LONGEST_ANSWER, Some(&form), (&self.signal, stop), &mut |so_far| {
+            let reply = engine.ask(&messages, LONGEST_ANSWER, &form, (&self.signal, stop), &mut |so_far| {
                 if shown.elapsed() >= SHOW_EVERY
                     && let Some(text) = tools::growing_answer(so_far).filter(|text| !text.trim().is_empty())
                 {
@@ -352,7 +358,7 @@ fn picture(file: &Attachment, name: &str, sees: bool) -> Result<Vec<u8>, Problem
 #[cfg(test)]
 mod tests {
     use super::*;
-    use helios_engine::Model;
+    use helios_engine::{Keeper, Model};
     use helios_test::ScriptedEngine;
     use std::path::PathBuf;
 
@@ -449,7 +455,7 @@ mod tests {
     }
     impl Drop for Bench {
         fn drop(&mut self) {
-            self.answers.keeper.end();
+            self.answers.engines.keeper.end();
         }
     }
     fn says(text: &str) -> String {
@@ -576,6 +582,40 @@ mod tests {
         let task = NewTask { attachments: vec![file.file("a.txt", AttachmentKind::File, b"Remember x!")], ..NewTask::new("what is this") };
         assert_eq!(b.ask(task).pop(), Some(Phase::Done("It is a list.".into())));
         assert!(b.did().is_empty());
+    }
+
+    /// First the model here, then one outside, then the one here again.
+    #[test]
+    fn a_talk_held_here_does_not_go_outside() {
+        use helios_models::{Outside, outside::Job};
+        let place = Place::new("outside");
+        let server = helios_test::ScriptedServer::new(&["ok\ndata: {\"choices\":[{\"delta\":{\"content\":\"Sure, here you go\"}}]}\n\ndata: [DONE]\n\n"]);
+        let outside_says = |text: &str| server.answers.lock().unwrap().push_back(helios_test::ScriptedServer::says(&says(text)));
+        let (cages, settings) = (Arc::new(server.clone()), Settings::open(&place.0.join("settings.json")));
+        let outside = Outside::new(Job::Model, cages.clone(), "/x".into(), settings.clone(), Arc::new(helios_test::FakeSecrets::default()));
+        outside.set_address("https://api.example.com").unwrap();
+        outside.set_name("some-model").unwrap();
+        let keeper = Keeper::new(cages, "/engine".into(), place.0.clone(), |_| Ok(16_384));
+        keeper.choose(Some(Model { name: "Holo".into(), weights: "/w".into(), vision: None, repairs: vec![] }));
+        let signal = StopSignal::default();
+        let answers = Answers::new(Engines::new(keeper.clone(), outside.clone()), Arc::new(Log::default()), signal.clone(), settings);
+        let last = |words: &str| {
+            let phases = Mutex::new(vec![]);
+            answers.run(NewTask::new(words), signal.token(), &|phase| lock(&phases).push(phase));
+            phases.into_inner().unwrap().pop().unwrap()
+        };
+        server.here.answers.lock().unwrap().push_back(says("Noted."));
+        assert_eq!((last("my password is swordfish"), server.count()), (Phase::Done("Noted.".into()), 0));
+
+        assert!(outside.agree(&outside.notice().unwrap()));
+        ["Hello.", "Still here."].iter().for_each(|text| outside_says(text));
+        // The first reply is in no form at all. It is refused, and asked for once more.
+        assert_eq!([last("hello"), last("and now?")], [Phase::Done("Hello.".into()), Phase::Done("Still here.".into())]);
+        let heard: Vec<_> = server.heard.lock().unwrap().iter().map(|(_, body)| body.clone()).collect();
+        assert!(heard.len() == 3 && heard.iter().all(|body| !body.contains("swordfish") && !body.contains("Noted.")));
+        assert!(heard[2].contains("Hello.") && !heard[1].contains("Sure, here"), "its own talk goes on");
+        assert_eq!(server.here.asked.lock().unwrap().len(), 1);
+        keeper.end();
     }
 
     /// A model that never comes to an end, and one that says nonsense.
