@@ -20,8 +20,8 @@ struct State {
     refuses: Option<ErrorCode>,
     lost: Option<ErrorCode>,
     then: Option<Then>,
-    /// Runs before the look with this number, counted from the beginning.
-    later: Option<(usize, Then)>,
+    /// Run before the look with their number, counted from the beginning.
+    later: Vec<(usize, Then)>,
     looks: usize,
     log: Vec<String>,
 }
@@ -51,7 +51,11 @@ impl FakeFeed {
     }
     /// Runs this just before somebody looks for the `number`th time.
     pub fn before_look(&self, number: usize, run: impl FnOnce() + Send + 'static) {
-        self.state().later = Some((number, Box::new(run)));
+        self.state().later = vec![(number, Box::new(run))];
+    }
+    /// The same beside what is set already.
+    pub fn before_look_also(&self, number: usize, run: impl FnOnce() + Send + 'static) {
+        self.state().later.push((number, Box::new(run)));
     }
     pub fn looks(&self) -> usize {
         self.state().looks
@@ -118,7 +122,8 @@ impl Feed for FakeFeed {
         let mut state = self.state();
         state.looks += 1;
         let looks = state.looks;
-        if let Some((_, run)) = state.later.take_if(|(number, _)| *number == looks) {
+        if let Some(at) = state.later.iter().position(|(number, _)| *number == looks) {
+            let (_, run) = state.later.remove(at);
             drop(state);
             run();
             state = self.state();

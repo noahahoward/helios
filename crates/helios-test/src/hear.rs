@@ -7,6 +7,7 @@ struct State {
     /// What has been played so far.
     samples: Vec<f32>,
     refuses: Option<ErrorCode>,
+    ended: Option<ErrorCode>,
     is_on: bool,
     log: Vec<String>,
 }
@@ -16,7 +17,7 @@ pub struct FakeHears(Arc<Mutex<State>>);
 
 impl Default for FakeHears {
     fn default() -> Self {
-        Self(Arc::new(Mutex::new(State { samples: vec![], refuses: None, is_on: false, log: vec![] })))
+        Self(Arc::new(Mutex::new(State { samples: vec![], refuses: None, ended: None, is_on: false, log: vec![] })))
     }
 }
 
@@ -30,6 +31,10 @@ impl FakeHears {
     }
     pub fn refuses(&self, why: Option<ErrorCode>) {
         self.state().refuses = why;
+    }
+    /// The system or a rule ends the one that runs, and nothing of it counts.
+    pub fn ends(&self, why: ErrorCode) {
+        self.state().ended = Some(why);
     }
     pub fn is_on(&self) -> bool {
         self.state().is_on
@@ -56,7 +61,11 @@ struct Listens(FakeHears);
 
 impl Hearing for Listens {
     fn heard(&self) -> Result<Clip> {
-        Ok(Clip { rate: RATE, samples: self.0.state().samples.clone() })
+        let state = self.0.state();
+        match state.ended {
+            Some(why) => Err(Problem::new(why)),
+            None => Ok(Clip { rate: RATE, samples: state.samples.clone() }),
+        }
     }
 }
 impl Drop for Listens {

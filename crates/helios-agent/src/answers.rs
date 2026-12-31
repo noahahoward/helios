@@ -1,6 +1,7 @@
 //! Answers questions with the model that is switched on, and lets it use its tools on the way. Work in apps is one of them: see
 //! `screen`.
 use crate::coach;
+mod ears;
 mod films;
 
 use crate::{
@@ -19,7 +20,7 @@ use crate::{
 };
 use helios_actions::{Group, text::words};
 use helios_core::{
-    ErrorCode, Problem, Settings, StopSignal, StopToken,
+    Arbiter, ErrorCode, Problem, Settings, StopSignal, StopToken,
     settings::{AnswerLength, SAVE_ACTIONS, USER_ANSWERS, USER_INSTRUCTIONS, USER_NAME, USER_NOTES},
 };
 use helios_engine::{
@@ -27,7 +28,7 @@ use helios_engine::{
     chat::{Form, Message, Part, Speaker},
 };
 use helios_fast::{Arcade, games};
-use helios_platform::App;
+use helios_platform::{App, Hears};
 use std::{
     collections::VecDeque,
     fs,
@@ -232,6 +233,8 @@ pub struct Answers {
     signal: StopSignal,
     settings: Settings,
     screen: Option<Screen>,
+    /// For the sound of a film. Without them it is only watched.
+    ears: Option<ears::Ears>,
     /// The model the user has chosen for hard jobs.
     thinker: Option<Thinker>,
     /// What the user has added to the running task. None if nothing runs that would look for it.
@@ -257,6 +260,7 @@ impl Answers {
             signal,
             settings,
             screen: None,
+            ears: None,
             thinker: None,
             added: Mutex::default(),
             talk: Mutex::default(),
@@ -297,6 +301,12 @@ impl Answers {
     }
 
     /// With it the model here can ask a stronger one, which `keeper` holds, if the user has chosen one.
+    /// `keeper` has the model for better listening, if the user has it. `arbiter` is the one of the screen.
+    pub fn with_ears(mut self, hears: Arc<dyn Hears>, keeper: Keeper, arbiter: &Arbiter) -> Self {
+        self.ears = Some(ears::Ears::new(hears, keeper, arbiter, &self.signal));
+        self
+    }
+
     pub fn with_thinker(mut self, keeper: Keeper) -> Self {
         self.thinker = Some(Thinker::new(keeper));
         self
