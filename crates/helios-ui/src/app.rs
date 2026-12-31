@@ -890,11 +890,15 @@ impl App {
         });
     }
 
+    fn status_top(&self, area: Rect) -> f64 {
+        self.floor(area) - self.taken_below(area) - self.status_frame().height
+    }
+
     /// At the bottom of its display. An open card stands on it and moves along.
     fn place_status(&self) {
         if let Some(area) = self.status_area() {
             let size = self.status_frame();
-            let place = Point::new(area.x + (area.width - size.width) / 2.0, self.floor(area) - self.taken_below(area) - size.height);
+            let place = Point::new(area.x + (area.width - size.width) / 2.0, self.status_top(area));
             self.status.window().set_position(LogicalPosition::new(place.x as f32, place.y as f32));
         }
         if self.card_shown.get().is_some() {
@@ -1540,10 +1544,7 @@ mod tests {
     use helios_core::StopToken;
     use helios_platform::Keys;
     use helios_test::*;
-    use slint::platform::{
-        Platform, WindowAdapter,
-        software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
-    };
+    use slint::platform::{Platform, WindowAdapter, software_renderer::SoftwareRenderer};
     use std::sync::mpsc;
 
     mod card;
@@ -1553,7 +1554,48 @@ mod tests {
     struct Paper;
     impl Platform for Paper {
         fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
-            Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
+            Ok(Rc::new_cyclic(|me: &std::rc::Weak<Sheet>| Sheet {
+                window: slint::Window::new(me.clone()),
+                renderer: SoftwareRenderer::new(),
+                size: Cell::default(),
+                place: Cell::default(),
+            }))
+        }
+    }
+    /// A window nobody sees, which knows how large it is and where it was put.
+    struct Sheet {
+        window: slint::Window,
+        renderer: SoftwareRenderer,
+        size: Cell<slint::PhysicalSize>,
+        place: Cell<slint::PhysicalPosition>,
+    }
+    impl WindowAdapter for Sheet {
+        fn window(&self) -> &slint::Window {
+            &self.window
+        }
+        fn renderer(&self) -> &dyn slint::platform::Renderer {
+            &self.renderer
+        }
+        fn size(&self) -> slint::PhysicalSize {
+            self.size.get()
+        }
+        fn set_size(&self, size: slint::WindowSize) {
+            let scale = self.window.scale_factor();
+            self.size.set(size.to_physical(scale));
+            self.window.dispatch_event(slint::platform::WindowEvent::Resized { size: size.to_logical(scale) });
+        }
+        /// As large as what is in it, like the real ones without a frame.
+        fn update_window_properties(&self, properties: slint::platform::WindowProperties<'_>) {
+            let wanted = properties.layout_constraints().preferred;
+            if wanted.width > 0.0 && wanted.height > 0.0 && wanted.to_physical(self.window.scale_factor()) != self.size.get() {
+                self.set_size(wanted.into());
+            }
+        }
+        fn position(&self) -> Option<slint::PhysicalPosition> {
+            Some(self.place.get())
+        }
+        fn set_position(&self, place: slint::WindowPosition) {
+            self.place.set(place.to_physical(self.window.scale_factor()));
         }
     }
 
@@ -1572,8 +1614,9 @@ mod tests {
                 }
             }
         }
-        fn add(&self, task: NewTask) {
+        fn add(&self, task: NewTask) -> Option<NewTask> {
             self.seen.lock().unwrap().push(("add", task));
+            None
         }
     }
 

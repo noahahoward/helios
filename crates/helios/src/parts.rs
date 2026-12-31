@@ -79,6 +79,11 @@ pub fn input() -> Result<Arc<MacInput>, &'static str> {
     Ok(Arc::new(MacInput::new(objc2::MainThreadMarker::new().ok_or("Helios has to start on the main thread")?)))
 }
 
+/// Whether a hand on the mouse means that the user takes over. Not while they answer a card, and not in the moment after.
+fn watches(approvals: Approvals) -> impl Fn() -> bool + Send + Sync {
+    move || !approvals.is_in_use()
+}
+
 /// What it takes to work in apps.
 pub fn screen(input: Arc<MacInput>, signal: &StopSignal, approvals: Approvals, arbiter: Arbiter, cursor: Option<Arc<dyn Leads>>) -> Screen {
     let fingers = Arc::new(Fingers::new(input.clone(), arbiter.clone()));
@@ -89,8 +94,7 @@ pub fn screen(input: Arc<MacInput>, signal: &StopSignal, approvals: Approvals, a
             held.let_go();
         }
     });
-    let card = approvals.clone();
-    let takeover = Takeover::new(input, fingers.clone(), arbiter.clone(), move || !card.is_open());
+    let takeover = Takeover::new(input, fingers.clone(), arbiter.clone(), watches(approvals.clone()));
     let hand = Hand {
         cursor,
         reader: Arc::new(MacReader::default()),
@@ -104,4 +108,30 @@ pub fn screen(input: Arc<MacInput>, signal: &StopSignal, approvals: Approvals, a
         own_pid: std::process::id(),
     };
     Screen { hand, takeover: Some(takeover) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use helios_agent::approval::{Question, Reply};
+    use std::{thread, time::Duration};
+
+    /// The hand that has just pressed "Allow" still moves. That is no reason to stop what was allowed.
+    #[test]
+    fn answering_a_card_is_not_taking_over() {
+        let signal = StopSignal::default();
+        let approvals = Approvals::new(signal.clone());
+        let (watches, asks, stop) = (watches(approvals.clone()), approvals.clone(), signal.token());
+        assert!(watches());
+        let asking = thread::spawn(move || asks.question(Question { text: "Which one?".into(), options: vec![] }, stop));
+        while approvals.card().is_none() {
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(!watches(), "while it is open");
+        approvals.reply(approvals.card().unwrap().number, Reply::Words("this".into()));
+        asking.join().unwrap();
+        assert!(!approvals.is_open() && !watches(), "right after it");
+        thread::sleep(helios_core::tunables::AFTER_CARD);
+        assert!(watches());
+    }
 }

@@ -35,7 +35,9 @@ impl Runner for Actor {
         sleep(Duration::from_millis(1500));
         report(Phase::Done("There are 3 files in it.".into()));
     }
-    fn add(&self, _: NewTask) {}
+    fn add(&self, addition: NewTask) -> Option<NewTask> {
+        Some(addition)
+    }
 }
 
 type Step = (u64, Box<dyn FnOnce(&Tour)>);

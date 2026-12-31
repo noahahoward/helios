@@ -499,6 +499,49 @@ fn clicks_go_through_the_orb_unless_they_are_for_it() {
     assert!(!b.app.voice.as_ref().unwrap().is_touchable.get());
 }
 
+/// From the bottom up: the orb, what Helios is doing, and the card. None of them covers another.
+#[test]
+fn nothing_covers_anything_else() {
+    let b = Bench::known("voice-stack").allowed();
+    b.ask("first", false);
+    b.until("it runs", |b| b.seen().len() == 1);
+    let orb = |b: &Bench| b.app.voice.as_ref().unwrap().takes(b.app.status_area().unwrap());
+    let check = |b: &Bench, what: &str| {
+        let (floor, status, card) = (b.app.floor(b.app.status_area().unwrap()), b.app.status_frame(), frame(b.app.card_window.window()));
+        assert!(status.height > 20.0 && status.y + status.height <= floor - orb(b), "{what}: {status:?} on the orb");
+        if b.app.card_shown.get().is_some() {
+            assert!(card.height > 20.0 && card.y + card.height < status.y, "{what}: {card:?} on {status:?}");
+        }
+    };
+    check(&b, "alone");
+    b.app.toggle_voice();
+    assert!(orb(&b) > 0.0);
+    check(&b, "the orb has just come");
+    b.desk.dock.set(Some(Rect::new(200.0, 625.0, 600.0, 100.0)));
+    b.until("the Dock is noticed", |b| b.app.dock.get().is_some());
+    check(&b, "with the Dock");
+    b.desk.dock.set(None);
+    b.until("it has gone again", |b| b.app.dock.get().is_none());
+    let asked = b.request(Category::Submit);
+    check(&b, "with a card");
+    b.app.command(Command::Stop);
+    b.answer(asked);
+}
+
+/// The hint would stand on what Helios is doing.
+#[test]
+fn the_orb_gives_its_hint_only_where_there_is_room() {
+    let b = Bench::known("voice-hint").talking();
+    let has_room = |b: &Bench| {
+        b.app.tick_voice(Instant::now());
+        b.app.voice.as_ref().unwrap().orb.get_has_room()
+    };
+    assert!(has_room(&b));
+    b.says("How many files are there?");
+    b.until("it runs", |b| b.seen().len() == 1);
+    assert!(b.app.status.window().is_visible() && !has_room(&b));
+}
+
 /// The shortcut starts what the user has chosen, and the same one ends it.
 #[test]
 fn the_shortcut_can_start_voice() {

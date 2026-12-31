@@ -17,18 +17,28 @@ const LOOK: Duration = Duration::from_millis(33);
 const FAR: f64 = 24.0;
 const MOVES: u32 = 6;
 const MOVES_WITHIN: Duration = Duration::from_millis(200);
+/// A hand that has not moved for this long rests.
+const RESTS: Duration = Duration::from_millis(150);
+const SETTLES: Duration = Duration::from_millis(1500);
 
 /// Decides from what is counted. Knows nothing of threads and systems.
 struct Watch {
     last: UserEvents,
     moves: VecDeque<(Instant, u32)>,
-    /// Keys from the look before. They count one look later, so that a shortcut of Helios can say first that it was meant.
-    waiting_keys: u32,
+    /// Keys from the looks before, the oldest first. They count two looks later, so that a shortcut of Helios can say first that
+    /// it was meant.
+    waiting_keys: [u32; 2],
+    /// Where the pointer belongs: where Helios has put it since this began, or where it was then.
+    home: Point,
+    put: Option<Point>,
+    /// The hand may still be on its way from the button that let Helios go on. Until it rests, or until this long after.
+    settles_until: Option<Instant>,
+    moved: Instant,
 }
 
 impl Watch {
-    fn new(now: UserEvents) -> Self {
-        Self { last: now, moves: VecDeque::new(), waiting_keys: 0 }
+    fn new(seen: UserEvents, pointer: Point, put: Option<Point>, now: Instant) -> Self {
+        Self { last: seen, moves: VecDeque::new(), waiting_keys: [0; 2], home: pointer, put, settles_until: Some(now + SETTLES), moved: now }
     }
 
     /// `claimed` is how many of the pressed keys belonged to shortcuts of Helios since the last look.
@@ -36,17 +46,33 @@ impl Watch {
         let last = std::mem::replace(&mut self.last, seen);
         let since = |new: u32, old: u32| new.wrapping_sub(old);
         let keys = since(seen.keys, last.keys);
-        // The claim may come in the same look as the key or in the next one.
-        let old_keys = self.waiting_keys.saturating_sub(claimed);
-        let left = claimed.saturating_sub(self.waiting_keys);
-        self.waiting_keys = keys.saturating_sub(left);
-        self.moves.push_back((now, since(seen.moves, last.moves)));
+        // The claim may come in the same look as the key or in one of the next.
+        let [mut oldest, mut older, mut new, mut left] = [self.waiting_keys[0], self.waiting_keys[1], keys, claimed];
+        for waiting in [&mut oldest, &mut older, &mut new] {
+            let taken = left.min(*waiting);
+            (*waiting, left) = (*waiting - taken, left - taken);
+        }
+        self.waiting_keys = [older, new];
+        if put != self.put {
+            self.put = put;
+            self.home = put.unwrap_or(pointer);
+        }
+        let moves = since(seen.moves, last.moves);
+        if moves > 0 {
+            self.moved = now;
+        }
+        if self.settles_until.is_some_and(|end| now < end && now.duration_since(self.moved) < RESTS) {
+            self.home = pointer;
+        } else {
+            self.settles_until = None;
+            self.moves.push_back((now, moves));
+        }
         while self.moves.front().is_some_and(|(time, _)| now.duration_since(*time) > MOVES_WITHIN) {
             self.moves.pop_front();
         }
-        let is_away = put.is_none_or(|put| (pointer.x - put.x).hypot(pointer.y - put.y) > FAR);
+        let is_away = (pointer.x - self.home.x).hypot(pointer.y - self.home.y) > FAR;
         let is_moving = self.moves.iter().map(|(_, count)| count).sum::<u32>() >= MOVES;
-        old_keys > 0 || seen.buttons != last.buttons || seen.wheel != last.wheel || is_away && is_moving
+        oldest > 0 || seen.buttons != last.buttons || seen.wheel != last.wheel || is_away && is_moving
     }
 }
 
@@ -81,20 +107,21 @@ impl Takeover {
         self.claims.store(0, SeqCst);
         let (input, fingers, arbiter) = (self.input.clone(), self.fingers.clone(), self.arbiter.clone());
         let (is_wanted, claims) = (self.is_wanted.clone(), self.claims.clone());
-        let mut watch = Watch::new(input.user_events());
+        let mut watch = Watch::new(input.user_events(), input.pointer(), fingers.put(), Instant::now());
         thread::spawn(move || {
             loop {
                 thread::sleep(LOOK);
                 if !runs.load(SeqCst) {
                     return; // also when it was switched off during the pause
                 }
-                let seen = input.user_events();
+                // The claims first: a claim that is read here belongs to a key that is counted already.
+                let claimed = claims.swap(0, SeqCst);
+                let (seen, pointer, put, now) = (input.user_events(), input.pointer(), fingers.put(), Instant::now());
                 if !is_wanted() || arbiter.current().is_some_and(|hold| hold != Hold::Voice) {
-                    watch = Watch::new(seen); // what the user does now is no surprise
-                    claims.store(0, SeqCst);
+                    watch = Watch::new(seen, pointer, put, now); // what the user does now is no surprise
                     continue;
                 }
-                if watch.look(seen, claims.swap(0, SeqCst), input.pointer(), fingers.put(), Instant::now()) {
+                if watch.look(seen, claimed, pointer, put, now) {
                     // First the hold, so that nothing new begins, then the keys and buttons.
                     arbiter.hold(Hold::User);
                     fingers.let_go();
@@ -126,7 +153,7 @@ mod tests {
     /// Looks every 33 ms at what the user has done since. Says at which look Helios gave way.
     fn looks(steps: &[(UserEvents, u32, f64)]) -> Option<usize> {
         let (mut all, start) = (UserEvents::default(), Instant::now());
-        let mut watch = Watch::new(all);
+        let mut watch = Watch::new(all, PUT, Some(PUT), start);
         steps.iter().enumerate().position(|(number, (new, claimed, away))| {
             all.keys += new.keys;
             all.buttons += new.buttons;
@@ -145,7 +172,7 @@ mod tests {
 
     #[test]
     fn a_key_a_click_and_the_wheel_take_over() {
-        assert_eq!(looks(&[NOTHING, (keys(1), 0, 0.0), NOTHING, NOTHING]), Some(2), "one look later");
+        assert_eq!(looks(&[NOTHING, (keys(1), 0, 0.0), NOTHING, NOTHING, NOTHING]), Some(3), "two looks later");
         assert_eq!(looks(&[NOTHING, (UserEvents { buttons: 1, ..keys(0) }, 0, 0.0)]), Some(1));
         assert_eq!(looks(&[NOTHING, (UserEvents { wheel: 1, ..keys(0) }, 0, 0.0)]), Some(1));
         assert_eq!(looks(&[NOTHING; 50]), None);
@@ -155,16 +182,41 @@ mod tests {
     fn a_shortcut_of_helios_does_not() {
         assert_eq!(looks(&[(keys(1), 1, 0.0), NOTHING, NOTHING]), None, "claimed at once");
         assert_eq!(looks(&[(keys(1), 0, 0.0), (keys(0), 1, 0.0), NOTHING]), None, "claimed a moment later");
-        assert_eq!(looks(&[(keys(2), 1, 0.0), NOTHING]), Some(1), "another key was pressed as well");
+        assert_eq!(looks(&[(keys(1), 0, 0.0), NOTHING, (keys(0), 1, 0.0), NOTHING, NOTHING]), None, "Helios was busy drawing");
+        assert_eq!(looks(&[(keys(2), 1, 0.0), NOTHING, NOTHING]), Some(2), "another key was pressed as well");
     }
 
     #[test]
     fn a_bump_is_no_hand() {
-        assert_eq!(looks(&[(moves(5), 0, 40.0), NOTHING]), None, "a few movements");
-        assert_eq!(looks(&[(moves(30), 0, 10.0), NOTHING]), None, "not far");
-        assert_eq!(looks(&[(moves(3), 0, 30.0), (moves(3), 0, 60.0)]), Some(1));
-        let slow = [(moves(1), 0, 60.0); 5];
-        assert_eq!(looks(&slow), None, "five in 200 ms");
+        let rested = |steps: &[(UserEvents, u32, f64)]| looks(&[&[NOTHING; 6], steps].concat());
+        assert_eq!(rested(&[(moves(5), 0, 40.0), NOTHING]), None, "a few movements");
+        assert_eq!(rested(&[(moves(30), 0, 10.0), NOTHING]), None, "not far");
+        assert_eq!(rested(&[(moves(3), 0, 30.0), (moves(3), 0, 60.0)]), Some(7));
+        assert_eq!(rested(&[(moves(1), 0, 60.0); 5]), None, "five in 200 ms");
+    }
+
+    #[test]
+    fn a_hand_on_its_way_from_a_button_is_not_taking_over() {
+        // The user has just pressed "Allow" and still moves away from it.
+        let away = |number: usize| (moves(4), 0, 60.0 * number as f64);
+        let mut steps: Vec<_> = (1..15).map(away).collect();
+        assert_eq!(looks(&steps), None);
+        steps.extend([NOTHING; 6]);
+        steps.extend((15..18).map(away));
+        assert_eq!(looks(&steps), Some(21), "it has rested, and now it comes back");
+        assert_eq!(looks(&(1..200).map(away).collect::<Vec<_>>()), Some(47), "nobody moves away for that long");
+        assert_eq!(looks(&[away(1), (UserEvents { buttons: 1, ..moves(4) }, 0, 120.0)]), Some(1), "a click counts at once");
+    }
+
+    #[test]
+    fn what_was_put_there_long_ago_does_not_count() {
+        let start = Instant::now();
+        let (old, here) = (Some(Point { x: 900.0, y: 900.0 }), PUT);
+        let mut watch = Watch::new(UserEvents::default(), here, old, start);
+        let at = |number: u32| start + LOOK * (number + 60);
+        assert!(!watch.look(UserEvents::default(), 0, here, old, at(0)));
+        assert!(!watch.look(moves(20), 0, Point { x: here.x + 5.0, ..here }, old, at(1)), "a bump, and Helios has not moved it yet");
+        assert!(watch.look(moves(40), 0, Point { x: here.x + 50.0, ..here }, old, at(2)));
     }
 
     /// The whole way: the user clicks in the middle of a drag.

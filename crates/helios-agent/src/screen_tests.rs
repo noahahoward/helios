@@ -282,7 +282,7 @@ fn hears_the_user_while_it_works() {
     let b = Bench::new("adds", bold(), &[USE, CLICK, r#"{"say":"","do":"ask","question":"Which color?"}"#, &says("It is blue.")]);
     ticks(&b);
     let answers = b.answers.clone();
-    b.screen.before_read(2, move |_| answers.add(NewTask::new("and make it Kowalski blue")));
+    b.screen.before_read(2, move |_| assert!(answers.add(NewTask::new("and make it Kowalski blue")).is_none()));
     let approvals = b.approvals.clone();
     b.approvals.on_change(move || {
         if let Some(card) = approvals.card() {
@@ -350,7 +350,7 @@ fn does_not_go_round_in_circles() {
 fn hears_the_user_before_it_answers() {
     let b = Bench::new("meanwhile", bold(), &[r#"{"say":"","do":"use_app","name":"Bank"}"#, &says("Hello!")]);
     let answers = b.answers.clone();
-    *lock(&b.hands.1) = Some(Box::new(move || answers.add(NewTask::new("never mind, just say hello"))));
+    *lock(&b.hands.1) = Some(Box::new(move || assert!(answers.add(NewTask::new("never mind, just say hello")).is_none())));
     assert_eq!(b.ask("how much money do I have?").iter().filter(|phase| phase.is_over()).count(), 1);
     assert!(b.asked()[1].contains("The user adds: never mind, just say hello") && b.asked().len() == 2);
 }

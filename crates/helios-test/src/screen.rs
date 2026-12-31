@@ -27,6 +27,13 @@ pub struct World {
     pub covers: Option<Rect>,
     /// Apps that do not take a text as a whole.
     pub only_keys: bool,
+    /// So many looks at a control pass before a text that was put in stands there.
+    pub late: usize,
+    pub on_its_way: Option<(String, String)>,
+    /// The app is so busy that it does not answer questions about a control.
+    pub is_busy: bool,
+    /// Takes the keyboard whenever something else should get it.
+    pub thief: Option<String>,
     pub log: Vec<String>,
     /// What happens when a control with this name is pressed.
     pub on_press: Vec<(String, Change)>,
@@ -88,6 +95,10 @@ impl FakeScreen {
             is_mute: false,
             covers: None,
             only_keys: false,
+            late: 0,
+            on_its_way: None,
+            is_busy: false,
+            thief: None,
             log: vec![],
             on_press: vec![],
             before_read: vec![],
@@ -121,6 +132,14 @@ impl World {
             }
         }
     }
+    /// The text that was put in stands there now.
+    pub fn arrive(&mut self) {
+        if let Some((name, text)) = self.on_its_way.take()
+            && let Some(element) = self.find(&name)
+        {
+            element.value = Some(text);
+        }
+    }
     fn press(&mut self, name: &str) {
         let mut all = std::mem::take(&mut self.on_press);
         for (_, change) in all.iter_mut().filter(|(wanted, _)| wanted == name) {
@@ -151,7 +170,12 @@ impl ScreenReader for FakeScreen {
         if self.look_again(element).is_some() { Recheck::Same } else { Recheck::Gone }
     }
     fn look_again(&self, element: &Element) -> Option<Element> {
-        self.world().find(name(element)).cloned()
+        let mut world = self.world();
+        world.late = world.late.saturating_sub(1);
+        if world.late == 0 {
+            world.arrive();
+        }
+        if world.is_busy { None } else { world.find(name(element)).cloned() }
     }
     fn perform(&self, element: &Element, action: Action) -> Result<()> {
         let mut world = self.world();
@@ -166,11 +190,15 @@ impl ScreenReader for FakeScreen {
             Value::Text(text) => {
                 world.log.push(format!("set {} {text}", name(element)));
                 let text = if world.tidies { text.to_uppercase() } else { text };
-                world.find(name(element)).ok_or(Problem::new(ErrorCode::TargetGone))?.value = Some(text);
+                world.on_its_way = Some((name(element).into(), text));
+                if world.late == 0 {
+                    world.arrive();
+                }
             }
             _ => {
                 world.log.push(format!("focus {}", name(element)));
-                world.focus(name(element));
+                let gets_it = world.thief.clone().unwrap_or_else(|| name(element).into());
+                world.focus(&gets_it);
             }
         }
         Ok(())

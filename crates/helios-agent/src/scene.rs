@@ -1,6 +1,6 @@
 //! A window as it was read, and everything the safety rules have to know about an action in it. Nothing here comes from the
 //! words of the model, except the action itself.
-use helios_actions::{Action, Assessment, Choices, Facts, File, Role, Save, Target, assess, text::clean};
+use helios_actions::{Action, Assessment, Choices, Facts, File, Role, Save, Target, assess, text::clean, words::is_price};
 use helios_core::{ErrorCode, Point, Problem, Rect, Result};
 use helios_platform::{AppId, Element, State, Tree, tree};
 use std::path::{Path, PathBuf};
@@ -140,6 +140,7 @@ impl Scene {
         let files: Vec<_> = files.iter().map(Found::as_file).collect();
         let place = self.place(action, end_element);
         let nearby = element.map(|element| self.nearby(element)).unwrap_or_default();
+        let dialog = self.dialog();
         let window = self.tree.window.as_ref();
         let save = self.save_name();
         let page = element.map(|element| element.page.as_str());
@@ -159,6 +160,7 @@ impl Scene {
             default_names: &[],
             menu_is_open: self.tree.menu_is_open,
             nearby: &nearby,
+            dialog: &dialog,
             in_dialog: window.is_none_or(|window| window.is_dialog),
             in_web_page: element.is_some_and(|element| element.in_page),
             page_address: page.filter(|page| !page.is_empty()),
@@ -234,6 +236,42 @@ impl Scene {
         let near = |other: &&Element| gap(element.frame, other.frame) <= NEAR && !std::ptr::eq(*other, element);
         let words = |other: &Element| [other.label.clone(), other.value.clone().unwrap_or_default()];
         self.tree.elements.iter().filter(near).flat_map(words).filter(|text| !text.is_empty()).collect()
+    }
+
+    /// Everything a dialog says. The question may stand far from its buttons.
+    fn dialog(&self) -> Vec<String> {
+        let window = self.tree.window.as_ref();
+        if window.is_some_and(|window| !window.is_dialog) {
+            return vec![];
+        }
+        let is_text = |element: &&Element| matches!(element.role, Role::Text | Role::Heading | Role::SeenText);
+        let words = |element: &Element| [element.label.clone(), element.value.clone().unwrap_or_default()];
+        let title = window.map(|window| window.title.clone());
+        title.into_iter().chain(self.tree.elements.iter().filter(is_text).flat_map(words)).filter(|text| !text.is_empty()).collect()
+    }
+
+    /// What a yes to this action was about, besides the control itself: what stands in the fields, what is chosen and selected,
+    /// a price beside the control and what a dialog says. Not what has the keyboard, because that changes with the card.
+    pub fn agreed(&self, action: &Action) -> Vec<String> {
+        if matches!(action, Action::OpenApp(_) | Action::OpenPath(_)) {
+            return vec![]; // it is not about this window
+        }
+        let line = |element: &Element| {
+            let is_kept = |state: &&State| !matches!(state, State::Focused);
+            let mut states: Vec<_> = element.states.iter().filter(is_kept).map(|state| format!("{state:?}")).collect();
+            states.sort();
+            format!("{:?} {:?} {:?} {:?} {states:?}", element.role, element.label, element.value, element.file)
+        };
+        let counts = |element: &&Element| match element.role {
+            Role::Field | Role::TextArea | Role::SecureField | Role::Checkbox | Role::Radio | Role::Popup | Role::Slider | Role::Stepper => true,
+            _ => element.states.contains(&State::Selected),
+        };
+        let mut all: Vec<_> = self.tree.elements.iter().filter(counts).map(line).collect();
+        let target = self.targets(action).ok().and_then(|(element, _)| element);
+        let nearby = target.map(|element| self.nearby(element)).unwrap_or_default();
+        all.extend(nearby.into_iter().filter(|text| is_price(text)));
+        all.extend(self.dialog());
+        all
     }
 
     /// Where the pointer has to go for this control: the middle of the part that can be seen.

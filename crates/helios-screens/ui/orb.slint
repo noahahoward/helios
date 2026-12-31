@@ -108,13 +108,15 @@ export component OrbView inherits Rectangle {
     in property <float> loudness;
     in property <bool> awake;
     in property <string> words;
+    // Whether the place above the orb is free.
+    in property <bool> has-room: true;
     // The key that ends it, or nothing.
     in property <string> ends-with;
     in-out property <float> clock <=> orb.clock;
     in-out property <float> turn <=> orb.turn;
     callback pressed;
     // While the pointer is on the orb and there is nothing else to say.
-    property <string> line: root.words == "" && touch.has-hover ? "Click to type" : root.words;
+    property <string> line: root.words == "" && touch.has-hover && root.has-room ? "Click to type" : root.words;
     width: 420px;
     height: 176px;
     orb := Orb {

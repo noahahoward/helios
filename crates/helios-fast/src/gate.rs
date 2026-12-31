@@ -170,6 +170,7 @@ impl<'a> Gate<'a> {
             default_names: &here.default_names,
             menu_is_open: false,
             nearby: &here.nearby,
+            dialog: &here.nearby,
             in_dialog: here.in_dialog,
             in_web_page: true,
             page_address: Some(&here.address),

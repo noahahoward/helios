@@ -112,8 +112,8 @@ impl Phase {
 pub trait Runner: Send + Sync {
     /// Returns when the task is over, and soon after the token was tripped. The last phase reported is how it ended.
     fn run(&self, task: NewTask, stop: StopToken, report: &dyn Fn(Phase));
-    /// The user adds something to the running task.
-    fn add(&self, addition: NewTask);
+    /// The user adds something to the running task. Comes back if that is over already, even if nobody has heard of it yet.
+    fn add(&self, addition: NewTask) -> Option<NewTask>;
     /// The user has pressed a shortcut of Helios. That is not taking over.
     fn shortcut(&self) {}
 }

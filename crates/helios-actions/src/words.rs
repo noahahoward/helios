@@ -7,7 +7,10 @@ pub const PAY: &str = "buy|pay|purchase|order|place order|checkout|check out|sub
 /// In a longer name too. A sentence with "order" in it is only a sentence, these are not.
 pub const PAY_ALWAYS: &str = "place your order|place order|complete order|complete purchase|confirm order|confirm purchase|pay now|buy now|proceed to payment|\
                               proceed to checkout|order now|start subscription|start free trial";
-pub const DELETE: &str = "delete|remove|erase|trash|move to trash|move to bin|clear all|reset|don't save|discard|revert|empty trash|empty bin|wipe|destroy";
+pub const DELETE: &str = "delete|remove|erase|trash|move to trash|move to bin|clear all|reset|don't save|discard|revert|empty trash|empty bin|wipe|destroy|\
+                          clear history|clear data|clear browsing data|overwrite|uninstall";
+/// What a question says when a yes to it takes something away.
+pub const TAKES_AWAY: &str = "deleted|removed|erased|overwritten|be undone";
 pub const INSTALL: &str =
     "install|install update|update now|run|allow|open anyway|download and install|enable|deploy|merge|authorize|approve|grant|grant access";
 pub const ACCOUNT: &str = "sign out|log out|deactivate|close account|change password|unlink|revoke|turn off|shut down|restart|force quit|lock screen|sleep|\

@@ -26,6 +26,9 @@ const LIMITS: Limits = Limits { visited: 1500, listed: 220, depth: 30, children:
 const LOOKS: [u64; 7] = [40, 100, 200, 350, 600, 1000, 1500];
 /// How long a window may take to come up once its app is in front.
 const COMES_UP: Duration = Duration::from_millis(600);
+/// How long an app may take to show a text it has accepted.
+const SHOWS_TEXT: Duration = Duration::from_millis(500);
+const GETS_KEYBOARD: Duration = Duration::from_millis(300);
 /// Letters that are typed before Helios checks that they still go where they should.
 const PIECE: usize = 12;
 const SAME_PLACE: f64 = 2.0;
@@ -226,7 +229,14 @@ impl Hand {
             };
             let Some(action) = moved(&scene, &now, action) else { return Ok(refused(now, "the screen changed. Look at it again.")) };
             let second = self.judge(work, &now, &action)?;
-            if (second.level, second.category) != (first.level, first.category) {
+            // The user has said yes to what stood on the screen then, and not to what stands there now.
+            let is_agreed = first.level != Level::Ask || now.agreed(&action) == scene.agreed(&step.action);
+            if (second.level, second.category) != (first.level, first.category) || !is_agreed {
+                return Ok(refused(now, "the screen changed. Look at it again."));
+            }
+            // A slow app may have taken the text of the first round only now.
+            let value = |scene: &Scene, action: &Action| scene.targets(action).ok().and_then(|(element, _)| element?.value.clone());
+            if has_come_up && matches!(action, Action::Type { .. }) && value(&now, &action) != value(&scene, &step.action) {
                 return Ok(refused(now, "the screen changed. Look at it again."));
             }
             let front = self.apps.front().map(|front| front.pid);
@@ -508,10 +518,21 @@ impl Hand {
         let is_put_in = is_known && !words.contains('\n') | is_area && self.reader.set(element, Value::Text(whole.clone())).is_ok();
         // Some apps make something else of a text. Put after another one, it must not come a second time.
         let has_changed = || !replace && self.fresh(element).is_some_and(|now| !same_text(&now.value.unwrap_or_default(), &old));
-        let is_set = is_put_in && (stands_there() || has_changed());
+        let mut is_set = is_put_in && (stands_there() || has_changed());
+        // A slow app shows it a little later.
+        let end = Instant::now() + SHOWS_TEXT;
+        while is_put_in && !is_set && Instant::now() < end {
+            self.signal.check(stop)?;
+            thread::sleep(Duration::from_millis(20));
+            is_set = stands_there() || has_changed();
+        }
+        if is_put_in && !is_set && self.fresh(element).is_none() {
+            return Err(Problem::new(ErrorCode::TargetChanged)); // nobody can say whether it is there, and typed as well it might be there twice
+        }
         if !is_set {
             self.to_front(work, None)?;
             self.reader.set(element, Value::Flag(true)).or_else(|_| self.click(work, element, false, 1, epoch))?;
+            self.gets_keyboard(work, element, stop)?;
             let select = Combo::parse(if replace { "cmd+a" } else { "cmd+down" }).ok_or_else(|| Problem::new(ErrorCode::Unsupported))?;
             self.fingers.press(&select, 1, epoch)?;
             let letters: Vec<char> = words.chars().collect();
@@ -523,10 +544,22 @@ impl Hand {
         }
         if sends {
             self.reader.set(element, Value::Flag(true))?;
-            self.still_there(work, element)?;
+            self.gets_keyboard(work, element, stop)?;
             self.fingers.press(&Combo::parse("return").ok_or_else(|| Problem::new(ErrorCode::Unsupported))?, 1, epoch)?;
         }
         Ok(())
+    }
+
+    /// It takes an app a moment to give the keyboard to a control.
+    fn gets_keyboard(&self, work: &Work, element: &Element, stop: StopToken) -> Result<()> {
+        let end = Instant::now() + GETS_KEYBOARD;
+        loop {
+            self.signal.check(stop)?;
+            match self.still_there(work, element) {
+                Err(_) if Instant::now() < end => thread::sleep(Duration::from_millis(10)),
+                result => return result,
+            }
+        }
     }
 
     /// Another window may have taken the keyboard in the middle of a word.

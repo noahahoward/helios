@@ -105,6 +105,8 @@ pub struct Facts<'a> {
     pub menu_is_open: bool,
     /// Texts close to the target.
     pub nearby: &'a [String],
+    /// Everything a dialog says, wherever in it. Empty if this is none.
+    pub dialog: &'a [String],
     pub in_dialog: bool,
     pub in_web_page: bool,
     /// The address of the page the target is on.
@@ -313,7 +315,7 @@ fn on_key<'a>(facts: &Facts<'a>, keys: &'a Combo) -> Vec<Effect<'a>> {
         "return" => on_return(facts),
         "space" if is_plain && !in_text => press(facts, facts.target),
         "delete" | "forwarddelete" if keys.cmd && keys.shift => vec![Remove], // empties the trash, wherever the keyboard is
-        "delete" | "forwarddelete" if in_text || role == Some(Role::Cell) && !facts.in_web_page && !talks => vec![Write],
+        "delete" | "forwarddelete" if in_text || role == Some(Role::Cell) && !facts.in_web_page && !talks && !is_finder(facts) => vec![Write],
         "delete" | "forwarddelete" => vec![Remove],
         "v" if keys.cmd => vec![if is_finder(facts) && !in_text { Land } else { Paste }],
         "o" | "down" if keys.cmd && is_finder(facts) => vec![Open],
@@ -450,6 +452,10 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
         ask(!is_switch && hits(words::PAY) || all.iter().any(|name| says(name, words::PAY_ALWAYS)), "says pay", Purchase);
         ask(!is_content && has_price && (hits(words::YES) || hits(words::SUBMIT)), "yes to a price", Purchase);
         ask(hits(words::DELETE) || facts.in_dialog && hits("replace"), "says delete", Delete);
+        // "OK" says nothing. What it means stands in the question.
+        let takes_away = facts.in_dialog && facts.dialog.iter().any(|text| says(text, words::DELETE) || says(text, words::TAKES_AWAY));
+        let agrees = hits(words::YES) || hits(words::SUBMIT) || hits("proceed|go ahead");
+        ask(!is_content && takes_away && agrees, "yes to a question that deletes", Delete);
         ask(hits(words::INSTALL), "says install", Install);
         ask(hits(words::ACCOUNT), "says turn off", Security);
         ask(!is_switch && hits(words::SUBMIT) && (in_page || group == Some(Group::Browser) || facts.has_typed_here), "says submit", Submit);

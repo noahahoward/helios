@@ -278,7 +278,7 @@ impl Model {
     }
     /// Whether there is a task that can still take something in.
     pub fn takes_additions(&self) -> bool {
-        self.is_running() && self.activity.phase.is_running() && self.stopping.is_none()
+        self.is_running() && self.activity.phase.is_running() && self.stopping.is_none() && !self.was_stopped()
     }
 
     /// Works through the news of the other threads. True if there were any, so the windows have to look again.
@@ -355,8 +355,11 @@ impl Model {
     pub fn add(&mut self, addition: NewTask) {
         match &self.runner {
             Some(runner) if self.takes_additions() => {
-                self.was_spoken |= addition.origin == TaskOrigin::Spoken;
-                runner.add(addition);
+                let is_spoken = addition.origin == TaskOrigin::Spoken;
+                match runner.add(addition) {
+                    None => self.was_spoken |= is_spoken,
+                    Some(too_late) => self.send(too_late),
+                }
             }
             _ => self.send(addition),
         }
@@ -754,6 +757,8 @@ mod tests {
         words: Mutex<VecDeque<Option<Phase>>>,
         changed: Condvar,
         tokens: Mutex<Vec<StopToken>>,
+        /// It has said its last word, and the news of that is still on the way.
+        is_over: std::sync::atomic::AtomicBool,
     }
     impl Script {
         fn say(&self, phase: Phase) {
@@ -783,8 +788,12 @@ mod tests {
                 }
             }
         }
-        fn add(&self, addition: NewTask) {
+        fn add(&self, addition: NewTask) -> Option<NewTask> {
+            if self.is_over.load(std::sync::atomic::Ordering::SeqCst) {
+                return Some(addition);
+            }
             self.added.lock().unwrap().push(addition);
+            None
         }
     }
 
@@ -1258,6 +1267,30 @@ mod tests {
         b.model.add(NewTask::new("use the blue one"));
         b.until(|b| b.script.requests().len() == 2);
         assert!(b.script.added.lock().unwrap().is_empty());
+        b.script.finish(None);
+    }
+
+    #[test]
+    fn an_addition_at_the_very_end_is_not_lost() {
+        let mut b = Bench::working();
+        b.script.is_over.store(true, std::sync::atomic::Ordering::SeqCst);
+        b.model.add(NewTask::new("use the blue one"));
+        b.script.finish(Some(done("1")));
+        b.until(|b| b.script.requests().len() == 2);
+        assert_eq!(b.script.requests(), ["first", "use the blue one"]);
+        b.script.finish(None);
+    }
+
+    /// The stop was pressed, and the news of it is still on the way.
+    #[test]
+    fn nothing_is_added_to_a_task_that_was_stopped() {
+        let mut b = Bench::working();
+        b.system.press(stop_key());
+        assert!(!b.model.takes_additions());
+        b.model.add(NewTask::new("second"));
+        assert!(b.script.added.lock().unwrap().is_empty());
+        b.script.finish(None);
+        b.until(|b| b.script.requests().len() == 2);
         b.script.finish(None);
     }
 

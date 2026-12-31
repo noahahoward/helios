@@ -66,6 +66,7 @@ fn check(app: &str, action: Action, target: Option<Target>, change: impl Fn(&mut
         default_names: &[],
         menu_is_open: false,
         nearby: &[],
+        dialog: &[],
         in_dialog: false,
         in_web_page: false,
         page_address: Some("https://a.example/shop#top"),
@@ -141,6 +142,28 @@ fn asks_before_what_cannot_be_taken_back() {
     }
     let trash = |facts: &mut Facts| (facts.end, facts.place) = (leak(button("Trash")).as_ref(), Some(file("/Users/a/Receipts", true, false)));
     assert_eq!(check(FINDER, drag(), row("a.txt"), trash), ask(Delete));
+}
+
+/// The danger stands in the question, not on the button.
+#[test]
+fn a_yes_to_a_question_that_deletes_asks() {
+    for name in ["Clear History…", "Clear Browsing Data", "Overwrite", "Uninstall"] {
+        assert_eq!(check(SAFARI, click(), button(name), same), ask(Delete), "{name}");
+    }
+    assert_eq!(check("com.apple.DiskUtility", click(), button("Format"), same).1, check("com.apple.DiskUtility", click(), button("Bold"), same).1);
+    let question = |text: &str| -> &'static [String] { leak(vec![text.to_string()]) };
+    for text in ["Delete 5 items?", "The files will be deleted.", "This can’t be undone.", "Are you sure you want to erase it?"] {
+        let asked = move |facts: &mut Facts| (facts.in_dialog, facts.dialog) = (true, question(text));
+        for name in ["OK", "Yes", "Continue", "Confirm", "Proceed", "Go Ahead"] {
+            assert_eq!(check(TEXTEDIT, click(), button(name), asked), ask(Delete), "{name}: {text}");
+        }
+        let by_key = move |facts: &mut Facts| (asked(facts), facts.default_button = Some("OK")).0;
+        assert_eq!(check(TEXTEDIT, press("return"), on(Role::Checkbox, "Again"), by_key), ask(Delete), "{text}");
+        assert_eq!(check(TEXTEDIT, click(), button("Cancel"), asked), LOW, "{text}");
+        assert_eq!(check(TEXTEDIT, click(), button("OK"), |facts| facts.dialog = question(text)), LOW, "no dialog: {text}");
+    }
+    assert_eq!(check(TEXTEDIT, click(), button("OK"), |facts| (facts.in_dialog, facts.dialog) = (true, question("Choose a colour."))), LOW);
+    assert_eq!(check(FINDER, press("delete"), on(Role::Cell, "a.txt"), same), ask(Delete), "in a list a file may be a cell");
 }
 
 #[test]

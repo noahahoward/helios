@@ -186,8 +186,8 @@ impl App {
     /// Right above the status display.
     pub(super) fn place_card(&self) {
         let Some(area) = self.status_area() else { return };
-        let (status, card) = (self.status_frame(), frame(self.card_window.window()));
-        let top = (area.y + area.height - STATUS_GAP - status.height - CARD_GAP - card.height).max(area.y);
+        let card = frame(self.card_window.window());
+        let top = (self.status_top(area) - CARD_GAP - card.height).max(area.y);
         self.card_window.window().set_position(LogicalPosition::new((area.x + (area.width - card.width) / 2.0) as f32, top as f32));
     }
 }

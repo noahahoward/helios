@@ -294,6 +294,62 @@ fn a_yes_holds_only_for_what_was_shown() {
     assert_eq!((b.act(click("e1")).unwrap().verdict, b.screen.log()), (Verdict::Refused, vec![]));
 }
 
+/// The button is the same. What it would send, and to whom, is not.
+#[test]
+fn a_yes_holds_only_for_what_stood_there() {
+    type Change = fn(&mut helios_test::World);
+    let changes: [(&str, bool, Change); 7] = [
+        ("another recipient", false, |world| world.find("To").unwrap().value = Some("everybody".into())),
+        ("another row is selected", false, |world| {
+            world.find("Ada").unwrap().states.clear();
+            world.find("Bob").unwrap().states.push(State::Selected);
+        }),
+        ("one more is selected", false, |world| world.find("Bob").unwrap().states.push(State::Selected)),
+        ("a box was ticked", false, |world| world.find("To all").unwrap().states.push(State::On)),
+        ("another price", false, |world| world.find("€30.00").unwrap().label = "€300.00".into()),
+        ("only the keyboard is elsewhere", true, |world| world.focus("Ada")),
+        ("a text far from it", true, |world| world.find("3 minutes ago").unwrap().label = "4 minutes ago".into()),
+    ];
+    for (what, may_go_on, change) in changes {
+        let mut b = Bench::new(vec![
+            control(Role::Button, "Send", 0),
+            Element { value: Some("Ada".into()), ..control(Role::Field, "To", 1) },
+            control(Role::Text, "€30.00", 2),
+            control(Role::Checkbox, "To all", 3),
+            Element { states: vec![State::Selected], ..control(Role::Row, "Ada", 20) },
+            control(Role::Row, "Bob", 21),
+            control(Role::Text, "3 minutes ago", 30),
+        ]);
+        b.answers(Answer::Once);
+        b.screen.before_read(2, change);
+        let outcome = b.act(click("e1")).unwrap();
+        assert_eq!((outcome.verdict != Verdict::Refused, b.screen.log().len()), (may_go_on, usize::from(may_go_on)), "{what}: {}", outcome.line);
+    }
+}
+
+#[test]
+fn a_yes_holds_only_for_the_question_that_was_asked() {
+    let mut b = Bench::new(vec![control(Role::Button, "Delete", 0), control(Role::Text, "Delete a.txt?", 9)]);
+    b.screen.world().tree.window.as_mut().unwrap().is_dialog = true;
+    b.answers(Answer::Once);
+    b.screen.before_read(2, |world| world.find("Delete a.txt?").unwrap().label = "Delete b.txt?".into());
+    assert_eq!((b.act(click("e1")).unwrap().verdict, b.screen.log()), (Verdict::Refused, vec![]));
+}
+
+/// The button only says OK, and the question stands far from it.
+#[test]
+fn asks_before_ok_when_the_dialog_deletes() {
+    for action in [click("e1"), press("return")] {
+        let list = Element { states: vec![State::Focused], ..control(Role::Checkbox, "Do not show again", 1) };
+        let mut b = Bench::new(vec![control(Role::Button, "OK", 0), list, control(Role::Text, "Delete 5 items?", 30)]);
+        b.screen.world().tree.window.as_mut().unwrap().is_dialog = true;
+        b.screen.world().tree.default_button = Some("OK".into());
+        let titles = b.answers(Answer::No);
+        assert_eq!(b.act(action).unwrap().verdict, Verdict::Declined);
+        assert_eq!(titles.lock().unwrap().len(), 1);
+    }
+}
+
 #[test]
 fn some_things_are_not_even_asked() {
     let secret = Element { value: None, ..control(Role::SecureField, "Password", 0) };
@@ -430,6 +486,37 @@ fn nothing_is_written_twice() {
     b.screen.world().tidies = true;
     b.act(write("e1", "cd", false)).unwrap();
     assert_eq!((b.screen.world().find("Search").unwrap().value.as_deref(), b.input.log()), (Some("ABCD"), vec![]));
+}
+
+#[test]
+fn nothing_is_written_twice_in_a_slow_app() {
+    let bench = || Bench::new(vec![Element { value: Some("ab".into()), ..control(Role::Field, "Search", 0) }]);
+    let value = |b: &Bench| b.screen.world().find("Search").unwrap().value.clone().unwrap();
+    // It stands there a moment later.
+    let mut b = bench();
+    b.screen.world().late = 6;
+    b.act(write("e1", "cd", false)).unwrap();
+    assert_eq!((value(&b), b.input.log()), ("abcd".into(), vec![]));
+    // Nobody can say whether it does.
+    let mut b = bench();
+    b.screen.world().is_busy = true;
+    assert_eq!((b.act(write("e1", "cd", false)).unwrap().verdict, b.input.log()), (Verdict::Refused, vec![]));
+    // It comes only when the app is in front.
+    let mut b = bench();
+    b.screen.world().late = 10_000;
+    b.screen.world().front = App { pid: 50, id: AppId("other".into()), name: "Other".into() };
+    b.screen.on_press("front", |world| world.arrive());
+    let outcome = b.act(write("e1", "cd", false)).unwrap();
+    assert_eq!((outcome.verdict, value(&b), b.input.log()), (Verdict::Refused, "abcd".into(), vec![]), "{}", outcome.line);
+}
+
+/// "Select all" and the first letters would go to whatever has the keyboard instead.
+#[test]
+fn presses_nothing_if_another_field_takes_the_keyboard() {
+    let mut b = Bench::new(vec![control(Role::Field, "Name", 0), control(Role::Field, "Command", 1)]);
+    b.screen.world().only_keys = true;
+    b.screen.world().thief = Some("Command".into());
+    assert_eq!((b.act(write("e1", "Ada", true)).unwrap().verdict, b.input.log()), (Verdict::Refused, vec![]));
 }
 
 #[test]

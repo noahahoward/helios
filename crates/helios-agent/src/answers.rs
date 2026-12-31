@@ -108,7 +108,8 @@ pub struct Answers {
     signal: StopSignal,
     settings: Settings,
     screen: Option<Screen>,
-    added: Mutex<VecDeque<NewTask>>,
+    /// What the user has added to the running task. None if nothing runs that would look for it.
+    added: Mutex<Option<VecDeque<NewTask>>>,
     talk: Mutex<Talk>,
 }
 
@@ -378,7 +379,7 @@ impl Answers {
     /// What the user has added while Helios works in an app. Additions with files wait until the end.
     fn take_additions(&self, messages: &mut [Message], by_user: &mut String) {
         let mut added = lock(&self.added);
-        while let Some(addition) = added.pop_front_if(|addition| addition.attachments.is_empty()) {
+        while let Some(addition) = added.as_mut().and_then(|added| added.pop_front_if(|addition| addition.attachments.is_empty())) {
             say_more(messages, &format!("The user adds: {}", addition.request));
             self.user_said(by_user, &addition.request);
         }
@@ -500,25 +501,38 @@ fn spoken(answer: &str) -> String {
 
 impl Runner for Answers {
     fn run(&self, task: NewTask, stop: StopToken, report: &dyn Fn(Phase)) {
-        lock(&self.added).clear();
+        *lock(&self.added) = Some(VecDeque::new());
         let mut next = Some(task);
         while let Some(task) = next.take() {
-            match self.answer(&task, stop, report) {
-                Ok(end) => {
-                    next = lock(&self.added).pop_front();
-                    report(match end {
-                        Phase::Done(text) | Phase::Unconfirmed(text) if next.is_some() => Phase::Answering(text),
-                        end => end,
-                    });
+            let result = self.answer(&task, stop, report);
+            let was_stopped = result.as_ref().is_err_and(|problem| problem.code == ErrorCode::Stopped);
+            {
+                // One look: either an addition is found here, or it comes back to whoever brings it.
+                let mut added = lock(&self.added);
+                next = added.as_mut().filter(|_| !was_stopped).and_then(VecDeque::pop_front);
+                if next.is_none() {
+                    *added = None;
                 }
-                Err(problem) if problem.code == ErrorCode::Stopped => report(Phase::Stopped),
-                Err(problem) => report(Phase::Failed(problem)),
             }
+            report(match result {
+                Ok(Phase::Done(text) | Phase::Unconfirmed(text)) if next.is_some() => Phase::Answering(text),
+                Ok(end) => end,
+                Err(_) if was_stopped => Phase::Stopped,
+                // What the user has added is still wanted.
+                Err(problem) if next.is_some() => Phase::Answering(problem.message()),
+                Err(problem) => Phase::Failed(problem),
+            });
         }
     }
 
-    fn add(&self, addition: NewTask) {
-        lock(&self.added).push_back(addition);
+    fn add(&self, addition: NewTask) -> Option<NewTask> {
+        match &mut *lock(&self.added) {
+            Some(added) => {
+                added.push_back(addition);
+                None
+            }
+            None => Some(addition),
+        }
     }
 
     fn shortcut(&self) {
@@ -722,6 +736,35 @@ mod tests {
         assert!(asked[1].contains("18% of 2450 = 441") && asked[1].contains("begins: result]"));
         assert_eq!(b.last("Sure?"), Phase::Done("Yes, 441.".into()));
         assert!(lock(&b.engine.asked)[2].contains("It is 441."), "it remembers the talk");
+    }
+
+    /// Whoever adds something either gets an answer or gets it back.
+    #[test]
+    fn an_addition_is_never_lost() {
+        let run = |name: &str, script: &[&str], add_at: fn(&Phase) -> bool| {
+            let (b, place) = (Bench::new(name, script), Place::new(&format!("{name}-file")));
+            // One with a file waits until the first is over.
+            let two = NewTask { attachments: vec![place.file("a.txt", AttachmentKind::File, b"two")], ..NewTask::new("two") };
+            assert!(b.answers.add(NewTask::new("early")).is_some(), "nothing runs yet");
+            let (phases, back) = (Mutex::new(vec![]), Mutex::new(None));
+            b.answers.run(NewTask::new("one"), b.signal.token(), &|phase| {
+                if add_at(&phase) && lock(&back).is_none() {
+                    *lock(&back) = Some(b.answers.add(two.clone()).is_some());
+                }
+                lock(&phases).push(phase);
+            });
+            assert!(b.answers.add(NewTask::new("late")).is_some(), "it has ended");
+            (phases.into_inner().unwrap(), back.into_inner().unwrap())
+        };
+        let (one, two) = (says("One."), says("Two."));
+        let (phases, back) = run("add-while", &[&one, &two], |phase| !phase.is_over());
+        assert_eq!((phases.contains(&Phase::Answering("One.".into())), phases.last(), back), (true, Some(&Phase::Done("Two.".into())), Some(false)));
+        let (phases, back) = run("add-end", &[&one, &two], Phase::is_over);
+        assert_eq!((phases.last(), back), (Some(&Phase::Done("One.".into())), Some(true)), "the last word is said, and nobody would look");
+        // The first one fails. What was added is still wanted.
+        let (phases, _) = run("add-fails", &["no", "no", "no", "no", "no", "no", "no", "no"], |phase| !phase.is_over());
+        assert_eq!(phases.iter().filter(|phase| phase.is_over()).count(), 1, "{phases:?}");
+        assert!(matches!(phases.last(), Some(Phase::Failed(problem)) if phases.contains(&Phase::Answering(problem.message()))), "{phases:?}");
     }
 
     #[test]

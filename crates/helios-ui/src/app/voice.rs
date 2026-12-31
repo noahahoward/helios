@@ -296,6 +296,7 @@ impl App {
         if voice.orb.show().is_err() {
             return false;
         }
+        self.place_status(); // it makes room for the orb
         voice.orb.set_awake(true);
         let me = self.me.clone();
         voice.ticking.start(TimerMode::Repeated, tunables::VOICE_TICK, move || {
@@ -347,6 +348,7 @@ impl App {
     /// Clicks go through the orb to what lies behind it, unless the pointer of the user is on it. While Helios works, it could be
     /// its own click on something behind the orb, so then nothing is held back.
     fn feel_for_the_pointer(&self, voice: &Voice) {
+        voice.orb.set_has_room(!self.status.window().is_visible());
         let Some(area) = voice.area.get() else { return };
         let (at, place) = (self.desk.mouse(), orb_place(area, self.floor(area)));
         let is_near = (at.x - place.x - ORB.0 / 2.0).hypot(at.y - place.y - ORB.1 + ORB_MIDDLE) <= ORB_REACH;
