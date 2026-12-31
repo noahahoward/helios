@@ -905,3 +905,26 @@ fn a_card_that_appears_meanwhile_is_not_answered_by_voice() {
         assert_eq!(rig.silence(UNFINISHED_WAIT * 2), [], "{how}");
     }
 }
+
+#[test]
+fn talk_beside_a_task_does_not_hold_it_and_another_task_does() {
+    let mut rig = judging();
+    rig.control.set_scene(Scene::Working);
+    rig.says(1, "can you hear me");
+    assert_eq!(rig.judged(1, Judged::Talk), [Order::Talk("can you hear me".into())]);
+    assert_eq!((rig.hold(), rig.control.state()), (None, State::Working));
+    rig.says(2, "forget that, open my mail");
+    assert_eq!(rig.judged(2, Judged::Instead), [Order::Instead("forget that, open my mail".into())]);
+    assert_eq!(rig.hold(), Some(Hold::Voice), "the old task does nothing more until it is stopped");
+}
+
+#[test]
+fn a_card_that_appears_meanwhile_also_stops_talk_and_another_task() {
+    for judged in [Judged::Talk, Judged::Instead] {
+        let mut rig = judging();
+        rig.control.set_scene(Scene::Working);
+        rig.says(1, "yes do it");
+        rig.control.set_scene(Scene::Approval);
+        assert_eq!(rig.judged(1, judged), [Order::ConfirmOnScreen]);
+    }
+}

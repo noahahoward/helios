@@ -23,6 +23,8 @@ pub struct ScriptedEngine {
     pub beside: Arc<Mutex<VecDeque<String>>>,
     /// While true, answers to the first slot do not come.
     pub busy: Arc<AtomicBool>,
+    /// While this is set, answers to questions that contain it do not come.
+    pub slow: Arc<Mutex<Option<String>>>,
     /// What it was asked, as sent.
     pub asked: Arc<Mutex<Vec<String>>>,
     /// So many questions end in an error of the engine first.
@@ -100,8 +102,9 @@ impl ScriptedEngine {
         }
         let body = String::from_utf8(body).unwrap();
         let waits = !body.contains("\"id_slot\":1,");
-        let text = self.reply(body);
-        while waits && self.busy.load(SeqCst) && runs.load(SeqCst) {
+        let text = self.reply(body.clone());
+        let is_slow = || self.slow.lock().unwrap().as_ref().is_some_and(|words| body.contains(words.as_str()));
+        while (waits && self.busy.load(SeqCst) || is_slow()) && runs.load(SeqCst) {
             thread::sleep(Duration::from_millis(1));
         }
         let event = format!("data: {{\"choices\":[{{\"delta\":{{\"content\":{}}}}}]}}\n\ndata: [DONE]\n\n", Json::text(text));

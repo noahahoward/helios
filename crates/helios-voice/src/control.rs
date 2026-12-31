@@ -61,6 +61,10 @@ pub enum Order {
         number: u32,
         words: String,
     },
+    /// A question or small talk while a task runs: answer it, and leave the task alone.
+    Talk(String),
+    /// Stop what runs and do this.
+    Instead(String),
     /// Show "Please say that again." Somebody spoke while Helios did, so nobody knows whose words they are. Helios is silent now.
     SayAgain,
     /// Show "Please confirm on the screen."

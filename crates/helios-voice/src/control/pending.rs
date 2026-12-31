@@ -11,6 +11,10 @@ pub enum Judged {
     Wait,
     /// Mumbling, thinking aloud, talking to somebody else.
     Ignore,
+    /// To be answered while the task goes on.
+    Talk,
+    /// The task is given up for this.
+    Instead,
 }
 
 pub(super) struct Pending {
@@ -47,7 +51,18 @@ impl VoiceControl {
         }
         let mut pending = self.pending.take()?;
         match judged {
+            // Whatever they were for: with a card open meanwhile, the answer is on the screen.
+            Judged::Go | Judged::Talk | Judged::Instead if pending.saw_approval => return Some(self.go(&pending)),
             Judged::Go => return Some(self.go(&pending)),
+            Judged::Instead => {
+                self.arbiter.hold(Hold::Voice);
+                self.holds = true;
+                return Some(Order::Instead(pending.words));
+            }
+            Judged::Talk => {
+                self.settle_hold();
+                return Some(Order::Talk(pending.words));
+            }
             Judged::Wait => {
                 (pending.judge, pending.since) = (None, now);
                 self.pending = Some(pending);
