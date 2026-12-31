@@ -1,5 +1,6 @@
 import { Theme, Icon, Quiet, IconPush, Keycap } from "theme.slint";
 import { Sun, Glow } from "sun.slint";
+import { CameraState } from "camera.slint";
 
 export struct FileChip { name: string }
 
@@ -23,6 +24,32 @@ component Chip inherits Rectangle {
         spacing: 2px;
         Text { text: root.name; color: Theme.text; font-size: 13px; vertical-alignment: center; overflow: elide; max-width: 220px; }
         VerticalLayout { alignment: center; IconPush { name: "Remove " + root.name; icon: @image-url("icons/close.svg"); width: 26px; height: 26px; clicked => { root.remove(); } } }
+    }
+}
+
+// What the camera sees right now, and that it is on.
+component Preview inherits HorizontalLayout {
+    spacing: 14px;
+    alignment: start;
+    Rectangle {
+        width: 128px;
+        height: 72px;
+        border-radius: Theme.round-control;
+        background: Theme.pressed;
+        clip: true;
+        if CameraState.has-picture: Image { width: 100%; height: 100%; source: CameraState.picture; image-fit: cover; accessible-role: image; accessible-label: "What the camera sees"; }
+        if !CameraState.has-picture: Quiet { width: 100%; height: 100%; text: "Starting…"; horizontal-alignment: center; vertical-alignment: center; }
+    }
+    VerticalLayout {
+        alignment: center;
+        spacing: 3px;
+        HorizontalLayout {
+            alignment: start;
+            spacing: 7px;
+            VerticalLayout { alignment: center; Rectangle { width: 9px; height: 9px; border-radius: 4.5px; background: Theme.ember; } }
+            Text { text: "Camera on"; color: Theme.ember; font-size: 13px; font-weight: 600; accessible-live-region: polite; }
+        }
+        Quiet { text: "A picture goes along with what you send."; wrap: no-wrap; }
     }
 }
 
@@ -67,7 +94,7 @@ export component BarView inherits Rectangle {
                     accessible-label: "What should Helios do?";
                     key-pressed(event) => {
                         if event.text == Key.Return && !event.modifiers.shift { root.submit(event.modifiers.alt); return accept; }
-                        if event.text == Key.Escape { root.leaves = true; return accept; }
+                        if event.text == Key.Escape { root.leaves = true; CameraState.stop(); return accept; }
                         if event.text == Key.UpArrow && (self.text == "" || event.modifiers.alt) { root.earlier(); return accept; }
                         if event.text == Key.DownArrow && event.modifiers.alt { root.later(); return accept; }
                         reject
@@ -86,12 +113,14 @@ export component BarView inherits Rectangle {
             spacing: 6px;
             for file[i] in root.files: Chip { name: file.name; remove => { root.remove-file(i); } }
         }
+        if CameraState.on: VerticalLayout { padding-left: 44px; Preview { } }
         HorizontalLayout {
             padding-left: 36px;
             spacing: 16px;
             HorizontalLayout {
                 spacing: 4px;
                 VerticalLayout { alignment: center; IconPush { name: "Add files"; icon: @image-url("icons/attach.svg"); icon-size: 19px; clicked => { root.choose-file(); } } }
+                if CameraState.offered: VerticalLayout { alignment: center; IconPush { name: CameraState.on ? "Switch the camera off" : "Switch the camera on"; icon: CameraState.on ? @image-url("icons/camera-full.svg") : @image-url("icons/camera.svg"); tint: CameraState.on ? Theme.ember : Theme.text; icon-size: 19px; clicked => { CameraState.toggle(); } } }
                 VerticalLayout { alignment: center; IconPush { name: "Talk to Helios"; icon: @image-url("icons/mic.svg"); icon-size: 18px; clicked => { root.talk(); } } }
             }
             Rectangle { }

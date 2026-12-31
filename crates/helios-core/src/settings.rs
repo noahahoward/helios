@@ -91,6 +91,8 @@ pub const VOICE_LANGUAGES: Key<String> = Key { name: "voice.languages", fallback
 /// What the user said on the first page about apps: all of them, or only those they choose.
 pub const FULL_ACCESS: Key<bool> = Key { name: "agent.fullAccess", fallback: || true };
 /// The local account: what the user says about themselves. It stays in this file on this computer.
+/// Which camera, by the name the system gives it. Empty: the system's default. Whether the camera is on is never kept.
+pub const CAMERA: Key<String> = Key { name: "camera.device", fallback: String::new };
 pub const USER_NAME: Key<String> = Key { name: "user.name", fallback: String::new };
 pub const USER_ANSWERS: Key<AnswerLength> = Key { name: "user.answers", fallback: || AnswerLength::Short };
 /// What the user asked Helios to remember, one thing on each line.
@@ -230,7 +232,7 @@ mod tests {
         for (key, wanted) in switches {
             assert_eq!(s.get(key), wanted, "{}", key.name);
         }
-        let texts = [&VOICE_LANGUAGES, &USER_NAME, &USER_NOTES, &USER_INSTRUCTIONS, &UPDATE_FAILED];
+        let texts = [&VOICE_LANGUAGES, &USER_NAME, &USER_NOTES, &USER_INSTRUCTIONS, &UPDATE_FAILED, &CAMERA];
         for key in texts {
             assert_eq!(s.get(key), "", "{}", key.name);
         }

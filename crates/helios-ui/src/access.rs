@@ -26,6 +26,7 @@ pub struct Access {
     pub screen: Allowed,
     /// Microphone and dictation, and one of the two is not enough. Only the microphone if Helios writes down speech itself.
     pub voice: Allowed,
+    pub camera: Allowed,
     writes_itself: bool,
     apps: Vec<KnownApp>,
     waits: Option<(Awaited, u32)>,
@@ -35,13 +36,18 @@ pub struct Access {
 impl Access {
     /// `always` are apps to offer from the start: the one that shows files runs everywhere, and most tasks need it.
     pub fn new(system: Arc<dyn Permissions>, always: Option<(AppId, String)>) -> Self {
-        let mut access =
-            Self { system, control: Allowed::No, screen: Allowed::No, voice: Allowed::No, writes_itself: false, apps: vec![], waits: None, asked: vec![] };
+        let (control, screen, voice, camera) = (Allowed::No, Allowed::No, Allowed::No, Allowed::No);
+        let mut access = Self { system, control, screen, voice, camera, writes_itself: false, apps: vec![], waits: None, asked: vec![] };
         if let Some((id, name)) = always {
             access.remember(id, name);
         }
         access.refresh();
         access
+    }
+
+    /// What the system says right now.
+    pub fn state(&self, what: Permission) -> Allowed {
+        self.system.state(what)
     }
 
     /// The last one used first.
@@ -59,9 +65,9 @@ impl Access {
 
     /// Looks without ever asking the user anything. True if something changed.
     pub fn refresh(&mut self) -> bool {
-        let now = [Permission::Control, Permission::Screen, self.voice_permission()].map(|what| self.system.state(what));
-        let mut changed = now != [self.control, self.screen, self.voice];
-        [self.control, self.screen, self.voice] = now;
+        let now = [Permission::Control, Permission::Screen, self.voice_permission(), Permission::Camera].map(|what| self.system.state(what));
+        let mut changed = now != [self.control, self.screen, self.voice, self.camera];
+        [self.control, self.screen, self.voice, self.camera] = now;
         for app in &mut self.apps {
             let is_allowed = self.system.may_control(&app.id);
             changed |= is_allowed != app.is_allowed;

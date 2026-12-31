@@ -2,6 +2,7 @@ import { ScrollView } from "std-widgets.slint";
 import { Theme, IconPush, Push, Label, Quiet, Rule } from "theme.slint";
 import { Sun, Glow } from "sun.slint";
 import { Advanced } from "advanced.slint";
+import { CameraState } from "camera.slint";
 
 export struct Line { words: string, glow: Glow }
 
@@ -62,6 +63,7 @@ export component StatusView inherits Rectangle {
                 Label { text: root.long ? "Done" : root.now.words; font-weight: root.long ? 600 : 400; vertical-alignment: center; accessible-role: text; accessible-label: root.now.words; accessible-live-region: polite; }
                 // As long as the words come from another computer, it stands here.
                 if Advanced.answering != "": Quiet { text: "Outside: " + Advanced.answering; color: Theme.ember; font-size: 12px; font-weight: 500; wrap: no-wrap; overflow: elide; }
+                if CameraState.on: Quiet { text: "Camera on"; color: Theme.ember; font-size: 12px; font-weight: 500; wrap: no-wrap; }
             }
             HorizontalLayout {
                 spacing: 4px;

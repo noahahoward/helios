@@ -93,6 +93,7 @@ pub struct Granted {
     pub apps: Vec<String>,
     pub microphone: bool,
     pub dictation: bool,
+    pub camera: bool,
     log: Vec<String>,
 }
 
@@ -122,6 +123,7 @@ impl Permissions for FakePermissions {
             Permission::Microphone if granted.microphone && granted.dictation => Allowed::All,
             Permission::Microphone if granted.microphone || granted.dictation => Allowed::Some,
             Permission::Hearing if granted.microphone => Allowed::All,
+            Permission::Camera if granted.camera => Allowed::All,
             _ => Allowed::No,
         }
     }

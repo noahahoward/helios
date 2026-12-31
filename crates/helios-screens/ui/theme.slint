@@ -122,12 +122,13 @@ export component Push inherits Pressable {
 export component IconPush inherits Pressable {
     in property <image> icon;
     in property <length> icon-size: 16px;
+    in property <color> tint: Theme.text;
     width: 32px;
     height: 32px;
     border-radius: 16px;
     background: self.down ? Theme.pressed : self.hovered ? Theme.pressed.transparentize(35%) : transparent;
     animate background { duration: Theme.quick; }
-    Icon { source: root.icon; size: root.icon-size; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
+    Icon { source: root.icon; colorize: root.tint; size: root.icon-size; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
     FocusRing { on: root.focused; round: 16px; }
 }
 

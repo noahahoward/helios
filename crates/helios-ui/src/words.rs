@@ -158,6 +158,7 @@ fn state(what: Permission, allowed: Allowed, apps: &[&str]) -> String {
         (_, Allowed::NotNeeded) => "Not needed on this system".into(),
         (Permission::Microphone | Permission::Hearing, Allowed::No) => "Not allowed. Only needed if you want to talk to Helios.".into(),
         (Permission::Microphone, Allowed::Some) => "Only one of the two is allowed.".into(),
+        (Permission::Camera, Allowed::No) => "Not allowed. Only needed if you want to show Helios something with the camera.".into(),
         (_, Allowed::No) => "Not allowed".into(),
         (_, Allowed::Some) if apps.is_empty() => "Allowed for some apps".into(),
         (_, Allowed::Some) => format!("Allowed for some apps ({}{})", apps[..apps.len().min(3)].join(", "), if apps.len() > 3 { ", …" } else { "" }),
@@ -167,7 +168,7 @@ fn state(what: Permission, allowed: Allowed, apps: &[&str]) -> String {
 }
 
 /// The permissions this version uses, in the order of the page. The first two are asked for on the first start as well.
-pub const PERMISSIONS: [Permission; 3] = [Permission::Control, Permission::Screen, Permission::Microphone];
+pub const PERMISSIONS: [Permission; 4] = [Permission::Control, Permission::Screen, Permission::Microphone, Permission::Camera];
 
 /// `all_wanted` is what the user said on the first page. Only with that is it clear whether single apps are enough.
 pub fn permission(what: Permission, access: &Access, all_wanted: bool) -> PermissionRow {
@@ -183,6 +184,12 @@ pub fn permission(what: Permission, access: &Access, all_wanted: bool) -> Permis
             "Lets you talk to Helios. It listens only while the orb is on the screen, and this computer turns what you say into text.",
             Sign::Mic,
             access.voice,
+        ),
+        Permission::Camera => (
+            "Camera",
+            "Lets Helios look through the camera, only while you switch it on in the bar. Pictures stay on this computer and are never saved.",
+            Sign::Camera,
+            access.camera,
         ),
         _ => ("Use apps", "Lets Helios press buttons and type in your apps.", Sign::Cursor, access.control),
     };
@@ -334,6 +341,14 @@ mod tests {
         access.refresh();
         assert_eq!(seen(&access, Permission::Control), ("Allowed for all apps".into(), String::new(), false));
         assert_eq!(seen(&access, Permission::Screen), ("Allowed".into(), String::new(), false));
+        assert_eq!(
+            seen(&access, Permission::Camera),
+            ("Not allowed. Only needed if you want to show Helios something with the camera.".into(), "Allow…".into(), false)
+        );
+        assert_eq!(permission(Permission::Camera, &access, true).name, "Camera");
+        system.set(|s| s.camera = true);
+        access.refresh();
+        assert_eq!(seen(&access, Permission::Camera), ("Allowed".into(), String::new(), false));
         system.set(|s| s.microphone = true);
         access.refresh();
         for all_wanted in [true, false] {

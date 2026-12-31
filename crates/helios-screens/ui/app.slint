@@ -9,7 +9,8 @@ import { Theme } from "theme.slint";
 import { UpdateView } from "update.slint";
 import { Advanced, Source, SourceState, Trial } from "advanced.slint";
 import { Glow } from "sun.slint";
-export { ActionRow, Palette, Theme, Advanced, Source, SourceState, Trial, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, LanguageRow, SearchState, Fact, TypedPart, KeySign, OrbFace }
+import { CameraState } from "camera.slint";
+export { ActionRow, CameraState, Palette, Theme, Advanced, Source, SourceState, Trial, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, LanguageRow, SearchState, Fact, TypedPart, KeySign, OrbFace }
 
 export enum Command { ask, talk, open, settings, about, licences, updates, project, pause, resume, stop, quit }
 
@@ -42,6 +43,8 @@ export component Tray inherits SystemTrayIcon {
     in property <bool> running;
     in property <bool> paused;
     in property <VoiceSign> voice;
+    // The camera is on. That comes before everything else the symbol says.
+    in property <bool> camera;
     in property <string> doing;
     in property <string> ask-keys;
     in property <string> pause-keys;
@@ -49,8 +52,8 @@ export component Tray inherits SystemTrayIcon {
     callback command(Command);
     // The menu bar may be dark while the windows are light.
     property <bool> dark: Palette.color-scheme == ColorScheme.dark;
-    icon: voice == VoiceSign.listens ? (dark ? @image-url("icons/mic-full-light.svg") : @image-url("icons/mic-full.svg")) : voice == VoiceSign.speaks ? (dark ? @image-url("icons/speaks-light.svg") : @image-url("icons/speaks.svg")) : paused ? (dark ? @image-url("icons/pause-light.svg") : @image-url("icons/pause.svg")) : running ? (dark ? @image-url("icons/sun-full-light.svg") : @image-url("icons/sun-full.svg")) : dark ? @image-url("icons/sun-light.svg") : @image-url("icons/sun.svg");
-    tooltip: voice == VoiceSign.listens ? "Helios is listening" : voice == VoiceSign.speaks ? "Helios is speaking" : running ? "Helios: " + doing : "Helios";
+    icon: camera ? (dark ? @image-url("icons/camera-full-light.svg") : @image-url("icons/camera-full.svg")) : voice == VoiceSign.listens ? (dark ? @image-url("icons/mic-full-light.svg") : @image-url("icons/mic-full.svg")) : voice == VoiceSign.speaks ? (dark ? @image-url("icons/speaks-light.svg") : @image-url("icons/speaks.svg")) : paused ? (dark ? @image-url("icons/pause-light.svg") : @image-url("icons/pause.svg")) : running ? (dark ? @image-url("icons/sun-full-light.svg") : @image-url("icons/sun-full.svg")) : dark ? @image-url("icons/sun-light.svg") : @image-url("icons/sun.svg");
+    tooltip: camera ? "Helios: the camera is on" : voice == VoiceSign.listens ? "Helios is listening" : voice == VoiceSign.speaks ? "Helios is speaking" : running ? "Helios: " + doing : "Helios";
     Menu {
         MenuItem { title: "Ask Helios…   " + root.ask-keys; activated => { root.command(Command.ask); } }
         MenuItem { title: root.voice == VoiceSign.listens ? "Stop listening" : root.voice == VoiceSign.speaks ? "Stop speaking" : "Talk to Helios"; activated => { root.command(Command.talk); } }

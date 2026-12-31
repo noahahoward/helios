@@ -1,0 +1,16 @@
+// What the windows know of the camera. Each window has its own copy, which Rust keeps up to date.
+export global CameraState {
+    // There is a camera, and the model that answers is here and can see.
+    in property <bool> offered;
+    in property <bool> on;
+    in property <bool> has-picture;
+    // The newest frame, small. Empty while the camera is off.
+    in property <image> picture;
+    // For the settings: the system's default first.
+    in property <[string]> devices;
+    in property <int> chosen;
+    callback toggle;
+    // Escape has gone down. It does not wait for the key to come up.
+    callback stop;
+    callback choose(int);
+}

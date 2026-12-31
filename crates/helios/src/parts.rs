@@ -76,6 +76,7 @@ pub fn system(settings: &Settings) -> Result<System, &'static str> {
         reader: Some(Arc::new(MacReader::default())),
         // Making them opens nothing and asks for nothing.
         voice: Some(voice(settings)),
+        camera: None,
         updater: updater(),
     })
 }
