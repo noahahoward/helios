@@ -402,6 +402,30 @@ impl Worker {
     }
 }
 
+/// The same moment twice: as the microphone gives it, and after the echo removal of macOS. For comparing the two.
+#[cfg(debug_assertions)]
+pub fn heard_twice(lasts: std::time::Duration) -> Result<[Clip; 2]> {
+    may_listen()?;
+    let open = |removes_echo| -> Result<(Machine, Arc<Mutex<Clip>>)> {
+        let all = Arc::new(Mutex::new(Clip { rate: 0, samples: vec![] }));
+        let into = all.clone();
+        let tell: Tell = Arc::new(move |mic| {
+            if let Mic::Clip(clip) = mic {
+                let mut all = into.lock().unwrap_or_else(|broken| broken.into_inner());
+                all.rate = clip.rate;
+                all.samples.extend(clip.samples);
+            }
+        });
+        Ok((guarded(|| Machine::listen(removes_echo, None, tell))?, all))
+    };
+    let (plain, without) = open(false)?;
+    let (removed, with) = open(true)?;
+    std::thread::sleep(lasts);
+    drop((plain, removed));
+    let take = |clip: Arc<Mutex<Clip>>| clip.lock().unwrap_or_else(|broken| broken.into_inner()).clone();
+    Ok([take(without), take(with)])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
