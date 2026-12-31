@@ -605,9 +605,9 @@ fn a_voice_that_fails_leaves_the_microphone_open() {
 }
 
 #[test]
-fn listening_ends_after_a_minute_of_silence() {
+fn listening_ends_after_minutes_of_silence() {
     let mut rig = Rig::new(true);
-    rig.sound(QUIET, 59_900);
+    rig.sound(QUIET, 299_900);
     assert_eq!(rig.control.state(), State::Listening);
     rig.sound(QUIET, 200);
     assert_eq!(rig.control.state(), State::Off);
@@ -615,10 +615,10 @@ fn listening_ends_after_a_minute_of_silence() {
     // Whoever watches a task wants to be able to say stop.
     let mut rig = Rig::new(true);
     rig.control.set_scene(Scene::Working);
-    rig.sound(QUIET, 70_000);
+    rig.sound(QUIET, 310_000);
     assert_eq!(rig.control.state(), State::Working);
     rig.control.set_scene(Scene::Idle);
-    rig.sound(QUIET, 59_000);
+    rig.sound(QUIET, 299_000);
     assert_eq!(rig.control.state(), State::Listening);
     rig.sound(QUIET, 2_000);
     assert_eq!(rig.control.state(), State::Off);

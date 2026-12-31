@@ -73,6 +73,9 @@ impl Voice {
     fn is_open(&self) -> bool {
         self.control.borrow().is_open()
     }
+    pub(super) fn be_silent(&self) {
+        self.control.borrow_mut().fall_silent(Instant::now());
+    }
     pub(super) fn sign(&self) -> VoiceSign {
         words::voice_sign(self.is_open(), &self.state())
     }
@@ -148,15 +151,19 @@ impl App {
         self.refresh_voice();
     }
 
-    /// Tells voice what Helios is busy with, and ends it after a stop and behind a locked screen, where nobody sees the orb.
+    /// Tells voice what Helios is busy with, and ends it behind a locked screen, where nobody sees the orb. A stop
+    /// ends only what is being said.
     fn follow(&self, voice: &Voice) {
         let (stops, is_locked, is_running) = {
             let model = self.model.borrow();
             (model.arbiter.stops(), model.arbiter.is_locked(), model.is_running())
         };
         let mut control = voice.control.borrow_mut();
-        if (voice.stops.replace(stops) != stops || is_locked) && control.state() != State::Off {
+        let was_stopped = voice.stops.replace(stops) != stops;
+        if is_locked && control.state() != State::Off {
             control.end(Instant::now());
+        } else if was_stopped {
+            control.quiet(Instant::now());
         }
         // The card itself and not what the windows know of it: it counts from the moment in which it is there.
         control.set_scene(match self.approvals.card().map(|card| matches!(card.asks, Asks::Question(_))) {
@@ -172,10 +179,9 @@ impl App {
         let Some(order) = order else { return };
         let note = |words: &str| *voice.note.borrow_mut() = Some((words.into(), Instant::now() + tunables::VOICE_NOTE));
         match order {
-            Order::Command(Said::Stop) => {
-                self.model.borrow_mut().stop_because(StopReason::Voice);
-                self.end_voice();
-            }
+            // First what Helios is doing, and if that is nothing, the talk itself.
+            Order::Command(Said::Stop) if self.model.borrow().is_running() => self.model.borrow_mut().stop_because(StopReason::Voice),
+            Order::Command(Said::Stop) => self.end_voice(),
             Order::Command(Said::Pause) => self.model.borrow_mut().pause(),
             Order::Command(Said::Continue) => self.model.borrow_mut().resume(),
             Order::Command(Said::Helper) => note(&Problem::new(ErrorCode::NoHelper).message()),

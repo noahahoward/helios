@@ -354,6 +354,24 @@ fn every_screen() {
                 }),
             ),
             (
+                "status-short-answer",
+                62,
+                Box::new(|s| {
+                    s.set_now(line("There are 3 files in it.", Glow::Done));
+                    s.set_running(false);
+                }),
+            ),
+            (
+                "status-stopped",
+                140,
+                Box::new(|s| {
+                    s.set_now(line("Stopped", Glow::Stopped));
+                    s.set_running(false);
+                    s.set_open(true);
+                    s.set_recent(list(vec!["Opening Numbers".into(), "Selecting the empty cell".into()]));
+                }),
+            ),
+            (
                 "status-open",
                 140,
                 Box::new(|s| {

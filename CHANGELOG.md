@@ -4,6 +4,14 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.3.0 — 2026-12-30
+Still in progress, and still no app to download.
+- A talk goes on: Helios keeps listening after an answer and after Stop, until you end it or say nothing for five minutes.
+- Every message has a button to close it. "Stopped" goes away by itself after two seconds.
+- What you add while Helios works is heard before its next step.
+- Helios no longer goes round in circles when it cannot find something. It answers.
+- "Open notes.md" is a file and no web page.
+
 ## 0.2.0 — 2026-12-30
 Still in progress, and still no app to download.
 - The bar for typing opens at the bottom of the screen, and you can type at once.

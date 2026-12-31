@@ -199,6 +199,19 @@ impl VoiceControl {
         self.let_go();
     }
 
+    /// After a stop: whatever was half said or half heard is forgotten, and nothing is said any more. The microphone stays open,
+    /// because the user has ended a task and not the talk.
+    pub fn quiet(&mut self, now: Instant) {
+        if !self.utterances.is_empty() {
+            self.listener.cancel();
+        }
+        self.utterances.clear();
+        self.before.clear();
+        self.fall_silent(now);
+        self.let_go();
+        self.last_use = now;
+    }
+
     pub fn set_scene(&mut self, scene: Scene) {
         self.scene = scene;
         if scene == Scene::Approval {

@@ -24,6 +24,7 @@ export component StatusView inherits Rectangle {
     callback stop;
     callback copy(string);
     callback act;
+    callback dismiss;
     // The window grew or shrank, so it has to be put in its place again.
     callback resized;
     changed height => { root.resized(); }
@@ -72,6 +73,7 @@ export component StatusView inherits Rectangle {
                 if root.running && !root.paused: VerticalLayout { alignment: center; IconPush { name: "Pause"; icon: @image-url("icons/pause.svg"); enabled: !root.stopping; clicked => { root.pause(); } } }
                 if root.running: VerticalLayout { alignment: center; IconPush { name: "Stop"; icon: @image-url("icons/stop.svg"); enabled: !root.stopping; clicked => { root.stop(); } } }
                 if root.button != "": VerticalLayout { alignment: center; Push { text: root.button; clicked => { root.act(); } } }
+                if !root.running: VerticalLayout { alignment: center; IconPush { name: "Close"; icon: @image-url("icons/close.svg"); clicked => { root.dismiss(); } } }
             }
         }
         if root.long: ScrollView {

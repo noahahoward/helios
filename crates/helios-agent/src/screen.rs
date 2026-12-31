@@ -19,6 +19,8 @@ use std::{
 const MANY_STEPS: usize = 40;
 /// So often in a row nothing may come of it.
 const MOST_FAILURES: usize = 6;
+/// Doing the same thing again counts for more than something new that fails.
+const SAME_AGAIN: usize = 3;
 /// Small models see that something has worked and still do not stop.
 const DONE_YET: &str = "\nIf that was all the user wanted, answer now. Otherwise do the next thing.";
 const AGAIN: &str = "not done: you have tried exactly this on exactly this screen. Do something else, or ask the user.";
@@ -111,7 +113,7 @@ impl Seat<'_> {
     pub fn go_to(&mut self, name: &str, find: &dyn Fn(&str) -> Option<String>, stop: StopToken) -> Result<String> {
         if self.work.app.name.to_lowercase() == name.trim().to_lowercase() {
             // It costs a step and counts as a failure, or a model could go on like this for ever.
-            (self.steps, self.failures) = (self.steps + 1, self.failures + 1);
+            (self.steps, self.failures) = (self.steps + 1, self.failures + SAME_AGAIN);
             return Ok(format!(
                 "You work in {} already, and see its window. Choose an action there. If the user has what they wanted, answer.",
                 self.work.app.name
@@ -164,7 +166,7 @@ impl Seat<'_> {
         let key = hasher.finish();
         let is_wait = matches!(step.action, Action::Wait { .. });
         if !is_wait && self.tried.get(&key).is_some_and(|(times, has_worked)| *times > 2 || !has_worked) {
-            self.failures += 1;
+            self.failures += SAME_AGAIN;
             self.last = Some(Verdict::Refused);
             return Ok(AGAIN.into());
         }

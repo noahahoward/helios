@@ -15,7 +15,7 @@ use std::{
 
 /// Knows two apps and notes everything it is told to do.
 #[derive(Default)]
-struct Log(Mutex<Vec<String>>);
+struct Log(Mutex<Vec<String>>, Mutex<Option<Box<dyn FnOnce() + Send>>>);
 impl Log {
     fn note(&self, what: String) -> Result<String, Problem> {
         lock(&self.0).push(what);
@@ -27,6 +27,9 @@ impl Hands for Log {
         vec![Tool::OpenApp, Tool::OpenPage, Tool::Remember, Tool::Search]
     }
     fn find_app(&self, name: &str) -> Option<String> {
+        if let Some(run) = lock(&self.1).take() {
+            run();
+        }
         ["TextEdit", "Mail"].iter().find(|app| **app == name).map(|app| app.to_string())
     }
     fn open_app(&self, name: &str) -> Result<String, Problem> {
@@ -329,17 +332,40 @@ fn something_else_than_expected_is_not_done() {
     assert_eq!(b.last("save it"), Phase::Unconfirmed("It is saved.".into()), "one of both is not there");
 }
 
+/// Seen by the owner: "I cannot find a banking app", "I understand", and so on, eight times and no answer.
+#[test]
+fn does_not_go_round_in_circles() {
+    let ask = |app: &str| format!(r#"{{"say":", I cannot find it","do":"use_app","name":"{app}"}}"#);
+    let (one, two, three) = (ask("Banking App"), ask("Bank"), ask("Money"));
+    let b = Bench::new("circles", bold(), &[&one, &two, &three, &says(", I cannot see your account.")]);
+    let phases = b.ask("how much money do I have?");
+    assert_eq!(phases.last(), Some(&done("I cannot see your account.")), "{phases:?}");
+    assert!(phases.contains(&Phase::Saying("I cannot find it".into())), "without the comma");
+    let form = |asked: &str| asked.split("tool ::= ").nth(1).unwrap().split("short ::=").next().unwrap().to_string();
+    assert!(form(&b.asked()[1]).contains("use_app") && !form(&b.asked()[2]).contains("use_app"), "after two of them only an answer is left");
+}
+
+/// What the user says meanwhile is heard before the next step, also if no window is open.
+#[test]
+fn hears_the_user_before_it_answers() {
+    let b = Bench::new("meanwhile", bold(), &[r#"{"say":"","do":"use_app","name":"Bank"}"#, &says("Hello!")]);
+    let answers = b.answers.clone();
+    *lock(&b.hands.1) = Some(Box::new(move || answers.add(NewTask::new("never mind, just say hello"))));
+    assert_eq!(b.ask("how much money do I have?").iter().filter(|phase| phase.is_over()).count(), 1);
+    assert!(b.asked()[1].contains("The user adds: never mind, just say hello") && b.asked().len() == 2);
+}
+
 /// Seen with a real model: it said "it is done" again and again and called for the same app each time.
 #[test]
 fn comes_to_an_end_with_a_model_that_does_not_stop() {
     let mut script = vec![USE, CLICK];
-    script.extend([USE; 6]);
+    script.extend([USE; 2]);
     let done_now = says(": It is bold.");
     script.push(&done_now);
     let b = Bench::new("endless", bold(), &script);
     ticks(&b);
     assert_eq!(b.last("make it bold"), done("It is bold."));
-    assert!(b.asked()[2].contains("answer now") && !b.asked()[8].contains(r#"\\\"use_app\\\""#), "only an answer is left");
+    assert!(b.asked()[2].contains("answer now") && b.asked()[4].contains("You can do nothing more in apps now"), "only an answer is left");
 }
 
 /// "Open shop.example.app": the model looked for an app with that name.

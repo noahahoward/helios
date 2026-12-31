@@ -33,6 +33,8 @@ pub const CORNER_AWAY: f64 = 60.0;
 pub const EVENT_TAG: i64 = 0x4845_4C49_4F53;
 /// How long an answer stays on the screen, unless the mouse is over it.
 pub const ANSWER_SHOWN: Duration = Duration::from_secs(10);
+/// "Stopped" says nothing that somebody would have to read.
+pub const STOPPED_SHOWN: Duration = Duration::from_secs(2);
 /// Longer answers get room to scroll.
 pub const SHORT_ANSWER: usize = 200;
 /// How long quitting waits until everything has stopped.
@@ -51,7 +53,7 @@ pub const FINAL_WORDS: Duration = Duration::from_secs(2);
 /// Speaking for this long interrupts Helios.
 pub const INTERRUPT: Duration = Duration::from_millis(200);
 /// Listening ends after this long without anybody saying anything.
-pub const LISTEN_IDLE: Duration = Duration::from_secs(60);
+pub const LISTEN_IDLE: Duration = Duration::from_secs(300);
 /// The microphone is given up if it stays silent like a dead one for this long.
 pub const SOUND_LOST: Duration = Duration::from_secs(5);
 /// Helios hears itself if this share of the words comes in the same order in what it said within this time.

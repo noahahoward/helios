@@ -236,10 +236,45 @@ fn stop_by_voice() {
     b.voice.understands("Stop!", true);
     b.app.hear_news(Instant::now());
     assert_eq!((b.stops(), reasons.lock().unwrap().as_slice()), (1, &[StopReason::Voice][..]), "when the order is carried out, not later");
-    assert!(!b.voice.is_open() && !orb_is_shown());
     b.end.send(Phase::Stopped).unwrap();
     b.until("stopped", |b| b.status() == "Stopped" && b.hold().is_none());
     assert!(b.said().is_empty() && b.seen().len() == 1);
+    // Only the task has ended. The talk goes on.
+    b.check();
+    assert!(b.voice.is_open() && orb_is_shown());
+    b.says("How many files are there?");
+    b.until("the next one runs", |b| b.seen().len() == 2);
+    // Without a task the same word ends voice.
+    b.end.send(Phase::Done("Three.".into())).unwrap();
+    b.until("done", |b| b.status() == "Three.");
+    while b.voice.is_playing() {
+        b.played();
+    }
+    sleep(NO_ECHO);
+    b.says("stop");
+    assert!(!b.voice.is_open() && !orb_is_shown());
+}
+
+/// Whatever stops the task, the user can go on talking. Words that were only half said before do not count.
+#[test]
+fn a_talk_goes_on_after_a_stop() {
+    let b = Bench::working("voice-goes-on").talking();
+    b.voice.talks();
+    b.hear();
+    b.voice.understands("and then", false);
+    b.hear();
+    b.app.status.invoke_stop();
+    b.end.send(Phase::Stopped).unwrap();
+    b.until("stopped", |b| b.status() == "Stopped" && b.hold().is_none());
+    b.check();
+    assert!(b.voice.is_open() && b.seen().len() == 1);
+    // And a message can be put away without ending the talk.
+    b.app.status.invoke_dismiss();
+    assert!(!b.app.status.window().is_visible() && b.voice.is_open());
+    // A screen that is locked ends it, because nobody sees the orb.
+    b.app.model.borrow().arbiter.session(true);
+    b.hear();
+    assert!(!b.voice.is_open());
 }
 
 /// "Stop" without a task only ends voice, and the next task runs.
@@ -283,7 +318,12 @@ fn escape_ends_what_there_is() {
     b.shortcuts.press(ESCAPE);
     assert_eq!(b.stops(), 1, "a task that goes on is stopped");
     b.hear();
-    assert!(!b.voice.is_open());
+    b.end.send(Phase::Stopped).unwrap();
+    b.until("stopped", |b| b.status() == "Stopped" && b.hold().is_none());
+    assert!(b.voice.is_open() && b.shortcuts.has(ESCAPE), "first the task");
+    b.shortcuts.press(ESCAPE);
+    b.hear();
+    assert!(!b.voice.is_open() && b.stops() == 1 && !b.shortcuts.has(ESCAPE), "then voice");
     let b = Bench::known("voice-escape-new").talking();
     b.says("first");
     b.shortcuts.press(ESCAPE);
@@ -314,7 +354,7 @@ fn words_are_no_answer_to_a_card() {
     assert!(b.said().is_empty(), "it is only shown");
     b.says("stop");
     assert_eq!(b.answer(asked), Answer::No);
-    assert_eq!((b.stops(), b.voice.is_open()), (1, false));
+    assert_eq!((b.stops(), b.voice.is_open()), (1, true));
 }
 
 #[test]

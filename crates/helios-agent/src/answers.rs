@@ -59,6 +59,10 @@ const FILE_ENDINGS: [&str; 19] =
 const MOST_STEPS: usize = 6;
 /// And how many searches.
 const MOST_SEARCHES: usize = 3;
+/// So often in a row it may do the same thing again or look for something that is not there. Then only an answer is left.
+const MOST_CIRCLES: usize = 2;
+/// And so often it may ask the user.
+const MOST_QUESTIONS: usize = 2;
 
 struct Turn {
     question: Message,
@@ -178,14 +182,14 @@ impl Answers {
         // Where the words of this task begin in everything the user has said.
         let said_before = by_user.len() - task.request.len() - 1;
         let bad = || Problem::about(ErrorCode::BadReply, &name);
-        let (mut steps, mut failures, mut searches) = (0, 0, 0);
+        let (mut steps, mut failures, mut searches, mut circles, mut questions) = (0, 0, 0, 0, 0);
         let mut did: Vec<Call> = vec![];
         let mut seat: Option<Seat> = None;
         let text = loop {
+            self.take_additions(&mut messages, &mut by_user);
             let mut now = messages.clone();
             let mut choices = None;
             if let Some(sits) = &mut seat {
-                self.take_additions(&mut messages, &mut by_user);
                 sits.work.by_user = by_user.clone();
                 let may_go_on = sits.may_go_on(stop);
                 self.signal.check(stop)?;
@@ -222,6 +226,8 @@ impl Answers {
                 Tool::Answer => true,
                 Tool::OpenApp if seat.is_some() => false, // use_app does the same there, by the rules for work in apps
                 Tool::Search if searches >= MOST_SEARCHES => false,
+                Tool::Ask if questions >= MOST_QUESTIONS => false,
+                _ if circles >= MOST_CIRCLES => false,
                 _ => steps < MOST_STEPS && (seat.is_none() || choices.is_some()),
             };
             let offered: Vec<_> = tools.iter().copied().filter(is_offered).collect();
@@ -237,7 +243,7 @@ impl Answers {
                     && let Some(text) = tools::growing_answer(so_far).filter(|text| !text.trim().is_empty())
                 {
                     shown = Instant::now();
-                    report(Phase::Answering(text.trim_start().into()));
+                    report(Phase::Answering(bare(&text).into()));
                 }
             })?;
             let action = choices.as_ref().filter(|_| !reply.is_cut_off).and_then(|choices| {
@@ -284,7 +290,7 @@ impl Answers {
             if !say.trim().is_empty() {
                 report(Phase::Saying(say.trim().into()));
             }
-            let (is_search, is_question) = (matches!(call, Call::Search(_)), matches!(call, Call::Ask(_)));
+            let (is_search, is_question, is_app) = (matches!(call, Call::Search(_)), matches!(call, Call::Ask(_)), matches!(call, Call::UseApp(_)));
             let known = Known { by_user: &by_user, outside };
             // "Open shop.example.app": an address, and not the name of an app. The rules for pages decide about it.
             let call = match call {
@@ -319,6 +325,8 @@ impl Answers {
             };
             did.push(call);
             self.signal.check(stop)?;
+            questions += usize::from(is_question);
+            circles = if is_again || done.is_err() || is_app && seat.is_none() { circles + 1 } else { 0 };
             let result = match done {
                 Ok(result) => {
                     if is_search && !is_again {
@@ -466,9 +474,9 @@ fn wish(by_user: &str, from: usize) -> String {
     by_user.get(from..).unwrap_or(by_user).trim().chars().take(LONGEST_INSTRUCTIONS).collect()
 }
 
-/// Some models put a colon in front, because they continue a form that was begun for them.
+/// Some models put a colon or a comma in front, because they continue a form that was begun for them.
 fn bare(say: &str) -> &str {
-    say.trim_start_matches([':', ' ']).trim_end()
+    say.trim_start_matches([':', ',', ';', '.', '!', '?', ' ']).trim_end()
 }
 
 /// Puts something behind the last message, which is always one to the model.
@@ -935,7 +943,7 @@ mod tests {
     #[test]
     fn there_is_always_an_end() {
         let again = r#"{"say":"","do":"calculate","expression":"1+1"}"#;
-        let b = Bench::new("end", &[again, again, again, again, again, again, &says("Two.")]);
+        let b = Bench::new("end", &[again, again, again, &says("Two.")]);
         assert_eq!(b.last("?"), Phase::Done("Two.".into()));
         let asked = helios_core::Json::parse(lock(&b.engine.asked).last().unwrap().as_bytes()).unwrap();
         let form = asked.get("grammar").and_then(helios_core::Json::as_str).unwrap().to_string();

@@ -264,6 +264,7 @@ impl App {
             on_stop => |app| { app.command(Command::Stop); app.give_back() };
             on_copy => |app, text| { app.desk.copy(&text); app.give_back() };
             on_act => |app| app.act();
+            on_dismiss => |app| app.dismiss();
             on_resized => |app| app.place_status();
         );
         self.connect_card();
@@ -775,6 +776,7 @@ impl App {
         }
         self.hiding.stop();
         if *phase == Phase::Idle {
+            self.status.set_open(false);
             let _ = self.status.hide();
             return;
         }
@@ -798,9 +800,20 @@ impl App {
         }
     }
 
+    /// The user has read it, or does not want to.
+    fn dismiss(&self) {
+        if let Some(voice) = &self.voice {
+            voice.be_silent();
+        }
+        self.model.borrow_mut().clear();
+        self.refresh();
+        self.give_back();
+    }
+
     fn hide_status_later(&self) {
         let me = self.me.clone();
-        self.hiding.start(TimerMode::SingleShot, tunables::ANSWER_SHOWN, move || {
+        let time = if self.model.borrow().activity().phase == Phase::Stopped { tunables::STOPPED_SHOWN } else { tunables::ANSWER_SHOWN };
+        self.hiding.start(TimerMode::SingleShot, time, move || {
             let Some(app) = me.upgrade() else { return };
             if app.status_frame().contains(app.desk.mouse()) || app.speaks_now() {
                 later_here(&app, App::hide_status_later); // somebody is reading it or listening to it
@@ -1957,6 +1970,22 @@ mod tests {
         let end = std::time::Instant::now() + KEYBOARD_EVERY * 4;
         b.until("some time later", |_| std::time::Instant::now() > end);
         assert_eq!(b.desk.refuses.get(), left);
+    }
+
+    /// The owner had to wait until the message went away by itself.
+    #[test]
+    fn a_message_can_be_put_away() {
+        let b = Bench::known("dismiss");
+        b.ask("first", false);
+        b.until("it runs", |b| b.seen().len() == 1);
+        b.app.status.invoke_dismiss();
+        assert!(b.app.status.window().is_visible(), "not while something is going on");
+        b.app.status.set_open(true);
+        b.end.send(Phase::Done("There are 3 files.".into())).unwrap();
+        b.until("done", |b| b.status() == "There are 3 files.");
+        b.app.status.invoke_dismiss();
+        assert!(!b.app.status.window().is_visible() && !b.app.status.get_open(), "the steps are folded in again for the next time");
+        assert!(tunables::STOPPED_SHOWN < tunables::ANSWER_SHOWN, "there is nothing to read");
     }
 
     /// After a stop the cursor stands still until the user starts or continues something.
