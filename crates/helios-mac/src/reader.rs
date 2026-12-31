@@ -1,6 +1,6 @@
 //! Reads the controls of other apps through the accessibility interface of macOS, and presses them there.
 #![allow(non_upper_case_globals)] // the names of Apple in patterns
-use crate::ffi::*;
+use crate::{capture::asks_to_be_left_alone, ffi::*};
 use helios_core::{ErrorCode, Point, Problem, Rect, Result};
 use helios_platform::{
     Action, App, Element, Limits, NativeElement, Recheck, Role, ScreenReader, State, Tree, Value, Vault, WindowMark, WindowRef, WindowThere,
@@ -532,6 +532,30 @@ fn opened(window: &Ax, most: u32) -> std::result::Result<Opened, i32> {
     Ok(Opened { sheet, is_dialog, is_unsure: is_half_read || is_broken(&subrole) || is_broken(&modal) })
 }
 
+fn left_alone() -> Problem {
+    Problem::about(ErrorCode::BlockedByRule, "this window asks not to be captured")
+}
+fn frame(node: &Ax) -> Option<Rect> {
+    let [at, size] = node.ask(["AXPosition", "AXSize"]).ok()?;
+    let (at, size) = (pair::<CGPoint>(&at, kAXValueCGPointType)?, pair::<CGSize>(&size, kAXValueCGSizeType)?);
+    Some(Rect::new(at.x, at.y, size.width, size.height))
+}
+/// Whether the window or sheet around this asks to be left alone.
+fn is_in_one_left_alone(pid: u32, node: &Ax) -> bool {
+    let mut at = node.clone();
+    for _ in 0..MOST_PARENTS {
+        let Ok([role, parent]) = at.ask(["AXRole", "AXParent"]) else { return false };
+        match text(&role).as_deref() {
+            Some("AXSheet") if asks_to_be_left_alone(pid, frame(&at)) => return true,
+            Some("AXWindow") => return asks_to_be_left_alone(pid, frame(&at)),
+            _ => {}
+        }
+        let Some(parent) = ax(&parent) else { return false };
+        at = parent;
+    }
+    false
+}
+
 fn native(element: &Element) -> Result<&Ax> {
     element.native.as_any().downcast_ref().ok_or_else(|| Problem::new(ErrorCode::TargetGone))
 }
@@ -622,6 +646,9 @@ impl ScreenReader for MacReader {
         // Before anything in the window is read.
         if vaults::shows_pages(&app.id.0) && holds_vault(window.clone(), part) {
             return Err(Problem::new(ErrorCode::VaultInFront));
+        }
+        if asks_to_be_left_alone(app.pid, frame(&window)) || called.as_ref().is_some_and(|sheet| asks_to_be_left_alone(app.pid, frame(sheet))) {
+            return Err(left_alone());
         }
         let thing = Reading.look(&window).ok_or_else(gone)?;
         let Opened { sheet, is_dialog, is_unsure } = opened(&window, limits.children).map_err(|status| problem(status, &app.name))?;
@@ -738,6 +765,9 @@ impl ScreenReader for MacReader {
         let alone = Limits { visited: 1, listed: 1, depth: 2, children: 30, total: std::time::Duration::from_millis(300) };
         let look = |node: &Ax| tree::read(&Reading, vec![node.clone()], EVERYWHERE, context(node), alone).0.pop();
         let (mut node, mut words) = (ax(&found), None);
+        if node.as_ref().is_some_and(|node| is_in_one_left_alone(app.pid, node)) {
+            return Err(left_alone());
+        }
         // From what was hit outwards to the window. If a single step cannot be read, nobody knows what lies there.
         let gone = || Problem::new(ErrorCode::TargetGone);
         for _ in 0..MOST_PARENTS {
@@ -788,8 +818,9 @@ impl ScreenReader for MacReader {
                 // Which one it is, is known from here on, whatever else cannot be read. In the same words as `read`, and as many children.
                 let (mark, thing, opened) = (self.windows().mark(&node.0), Reading.look(&node), opened(&node, 80).ok());
                 let frame = thing.as_ref().and_then(|thing| thing.frame);
-                let title = thing.and_then(|thing| thing.names.into_iter().next()).unwrap_or_default();
-                let is_unsure = frame.is_none() || opened.as_ref().is_none_or(|opened| opened.is_unsure);
+                let is_left_alone = asks_to_be_left_alone(app.pid, frame);
+                let title = thing.and_then(|thing| thing.names.into_iter().next()).filter(|_| !is_left_alone).unwrap_or_default();
+                let is_unsure = is_left_alone || frame.is_none() || opened.as_ref().is_none_or(|opened| opened.is_unsure);
                 let is_dialog = opened.is_some_and(|opened| opened.is_dialog);
                 return Some(WindowThere { mark, window: WindowRef { number: 0, title, frame: frame.unwrap_or_default(), is_dialog }, is_unsure });
             }
@@ -892,7 +923,7 @@ impl ScreenReader for MacReader {
                 }
             }
             // A panel that is open, such as the one of Control Center.
-            for window in root.all("AXWindows", 4) {
+            for window in root.all("AXWindows", 4).into_iter().filter(|window| !asks_to_be_left_alone(pid, frame(window))) {
                 let limits = Limits { visited: 300, listed: 40, depth: 12, children: 40, total: left() };
                 let elements = tree::read(&Reading, vec![window.clone()], EVERYWHERE, context(&window), limits).0;
                 let is_control = |element: &Element| !element.role.is_content() && !matches!(element.role, Role::Group | Role::Image | Role::Other);
