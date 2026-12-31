@@ -51,6 +51,15 @@ pub struct Tally {
     pub looks: u32,
 }
 
+impl Tally {
+    /// Both together. The last one says whether it was lost.
+    pub fn and(self, later: Self) -> Self {
+        let waits = std::array::from_fn(|at| self.waits[at] + later.waits[at]);
+        let (rows, pieces, missed) = (self.rows + later.rows, self.pieces + later.pieces, self.missed + later.missed);
+        Self { rows, pieces, missed, is_lost: later.is_lost, waits, looks: self.looks + later.looks }
+    }
+}
+
 /// Without a piece for this long the game is over, or it waits for something.
 const NOTHING_FALLS: Duration = Duration::from_secs(6);
 /// The board has to look as expected, unless it goes on looking otherwise for this long.

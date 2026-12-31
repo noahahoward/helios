@@ -42,8 +42,8 @@ fn darkest(picture: &Picture, step: usize) -> Option<(usize, usize, usize, usize
         }
         // The largest rectangle that stands on this row, in one pass.
         let mut open: Vec<(usize, usize)> = vec![];
-        for column in 0..=wide {
-            let now = if column < wide { up[column] } else { 0 };
+        // The last one is no column any more and always 0, which ends whatever is still open.
+        for (column, now) in up.iter().copied().enumerate() {
             let mut from = column;
             while let Some(&(start, tall)) = open.last().filter(|(_, tall)| *tall > now) {
                 open.pop();

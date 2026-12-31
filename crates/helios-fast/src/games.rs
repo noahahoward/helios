@@ -272,22 +272,45 @@ impl Arcade {
             No::End(End::Gone) => Problem::new(ErrorCode::TargetGone),
             no => stuck(format!("{no:?}")),
         };
-        let well = blocks::begin(&eyes, window, start, leave, Duration::from_secs(40)).map_err(ended)?;
         let mut grant = Grant::new(WindowTarget::Own { site: site(page) }).keys(&rules.keys());
         (grant.time, grant.actions, grant.is_known_game) = (LONGEST_BLOCKS, u32::MAX, true);
-        let begins = Instant::now();
-        let mut told = 0;
-        let mut goes_on = |tally: &Tally| {
-            if tally.rows >= told + 10 {
-                told = tally.rows;
-                tell(format!("{} rows so far.", tally.rows));
+        let (begins, mut told, mut before) = (Instant::now(), 0, Tally::default());
+        for number in 1..=TRIES {
+            let well = blocks::begin(&eyes, window, start, leave, Duration::from_secs(40)).map_err(ended)?;
+            let mut goes_on = |tally: &Tally| {
+                let rows = before.rows + tally.rows;
+                if rows >= told + 10 {
+                    told = rows;
+                    tell(format!("{rows} rows so far."));
+                }
+                wish.rows.is_none_or(|wanted| rows < wanted)
+            };
+            let mut gate = Gate::new(&mut *window, &grant, leave, Some(self.input.clone()));
+            let tally = blocks::play(&eyes, &well, &mut gate, rules, &mut goes_on).map_err(ended)?;
+            before = before.and(tally);
+            #[cfg(debug_assertions)]
+            if tally.is_lost {
+                keep_picture(&eyes, number);
             }
-            wish.rows.is_none_or(|rows| tally.rows < rows)
-        };
-        let mut gate = Gate::new(window, &grant, leave, Some(self.input.clone()));
-        let tally = blocks::play(&eyes, &well, &mut gate, rules, &mut goes_on).map_err(ended)?;
+            // One that ended before it had really begun was no game. One that was lost on the way to so many rows begins anew.
+            let is_enough = !tally.is_lost || wish.rows.is_none() && tally.pieces > 20;
+            if is_enough || number == TRIES {
+                break;
+            }
+        }
+        let tally = before;
         Ok(Played::Stacked { tally, took: begins.elapsed() })
     }
+}
+
+/// What was on the screen when a game was lost, for tests.
+#[cfg(debug_assertions)]
+fn keep_picture(eyes: &dyn Eyes, number: usize) {
+    let Some(folder) = std::env::var_os("HELIOS_KEEP_TURNS").map(PathBuf::from) else { return };
+    let Ok(picture) = eyes.newest(Instant::now()) else { return };
+    let mut file = format!("P6\n{} {}\n255\n", picture.width, picture.height).into_bytes();
+    file.extend(picture.rgba.chunks_exact(4).flat_map(|pixel| [pixel[0], pixel[1], pixel[2]]));
+    let _ = std::fs::write(folder.join(format!("lost-{number}.ppm")), file);
 }
 
 fn part_of(text: &str) -> Option<Part> {
