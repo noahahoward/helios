@@ -23,7 +23,7 @@ use helios_core::{
 use helios_models::{Fit, Progress, Search, search};
 use helios_platform::{
     Allowed, App as OtherApp, AppId, Apps, Camera, Choice, Cursor, Desk, DeskNews, Overlay, Permission, Permissions, ScreenReader, SessionNews, Shortcut,
-    Shortcuts,
+    Shortcuts, window::is_own,
 };
 use helios_screens::{
     Advanced, AppRow, BarWindow, CardWindow, Command, FileChip, KeyRow, MainWindow, ModelRow, SearchState, SettingsWindow, StatusWindow, Theme, Tray,
@@ -657,7 +657,11 @@ impl App {
         self.end_voice(); // whoever types does not talk
         // Before the bar takes the keyboard. Afterwards the system would name Helios.
         // A click on the orb has made Helios the app in front. What counts is the one from before.
-        let front = self.apps.front().filter(|app| app.pid != std::process::id()).or_else(|| self.last.borrow().clone().filter(|_| self.is_here_by_a_click()));
+        let front = self
+            .apps
+            .front()
+            .filter(|app| app.pid != std::process::id() && !is_own(app.pid))
+            .or_else(|| self.last.borrow().clone().filter(|_| self.is_here_by_a_click()));
         if let Some(app) = &front {
             self.access.borrow_mut().remember(app.id.clone(), app.name.clone());
         }

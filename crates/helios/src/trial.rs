@@ -52,8 +52,30 @@ struct Case {
 }
 const BLANK: &[&str] = &["chrome://newtab/"];
 /// The sentences of real people, with the name of this browser.
-const CASES: [Case; 33] = [
+const CASES: [Case; 36] = [
     Case { name: "beat-2048", pages: BLANK, from: "com.microsoft.VSCode", says: &["beat 2048"], is_done: |_, answer| answer.contains("I reached 2048") },
+    // Several orders in one sentence. The first one is word for word what somebody said, but for the name of the browser.
+    Case {
+        name: "turns-2048",
+        pages: &["https://en.wikipedia.org/wiki/Tide_pool"],
+        from: CHROME_ID,
+        says: &["open a new tab in chrome, snap chrome to fill screen, and beat 2048"],
+        is_done: |seen, answer| answer.contains("I reached 2048") && answer.contains("fills the screen") && seen.tabs.len() == 2,
+    },
+    Case {
+        name: "turns-window",
+        pages: &["https://en.wikipedia.org/wiki/Tide_pool"],
+        from: CHROME_ID,
+        says: &["put chrome on the left half of the screen, then open a new tab and search for sea stars"],
+        is_done: |seen, answer| answer.contains("left half") && seen.tabs.len() == 2 && seen.has("sea star"),
+    },
+    Case {
+        name: "words-2048",
+        pages: BLANK,
+        from: CHROME_ID,
+        says: &["I am bored, could you do that number tile game with the 2048 for me until it is won?"],
+        is_done: |_, answer| answer.contains("I reached 2048"),
+    },
     Case { name: "tab-2048", pages: BLANK, from: CHROME_ID, says: &["open a new tab and beat 2048"], is_done: |_, answer| answer.contains("I reached 2048") },
     Case {
         name: "tetris",
@@ -363,6 +385,9 @@ impl Apps for Fence {
             return Err(Problem::about(ErrorCode::AppNotFound, &id.0));
         }
         MacApps.activate(&self.app).map(|()| self.app.clone())
+    }
+    fn arrange(&self, app: &OtherApp, to: helios_platform::window::Area) -> helios_core::Result<bool> {
+        self.allow(app).and_then(|()| MacApps.arrange(app, to))
     }
     fn open_file(&self, _: &Path) -> helios_core::Result<()> {
         Err(Problem::new(ErrorCode::PathNotAllowed))

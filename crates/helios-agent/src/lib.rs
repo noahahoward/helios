@@ -27,6 +27,7 @@ pub mod scene;
 pub mod screen;
 #[cfg(unix)]
 mod sites;
+mod steps;
 pub mod sums;
 pub mod task;
 #[cfg(unix)]

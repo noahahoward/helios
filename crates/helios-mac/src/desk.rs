@@ -215,12 +215,7 @@ impl Desk for MacDesk {
     }
 
     fn work_area(&self, display: u32) -> Option<Rect> {
-        let screen = NSScreen::screens(self.main).iter().find(|screen| {
-            let number = screen.deviceDescription().objectForKey(&text("NSScreenNumber"));
-            number.and_then(|n| n.downcast::<NSNumber>().ok()).is_some_and(|n| n.as_u32() == display)
-        })?;
-        let area = screen.visibleFrame();
-        Some(Rect::new(area.origin.x, main_height(self.main) - area.origin.y - area.size.height, area.size.width, area.size.height))
+        work_area(self.main, display)
     }
 
     fn reduces_motion(&self) -> bool {
@@ -412,6 +407,32 @@ impl Desk for MacDesk {
             unsafe { if on { msg_send![&*item, registerAndReturnError: _] } else { msg_send![&*item, unregisterAndReturnError: _] } };
         done.map_err(|error| Problem::new(ErrorCode::Unsupported).because(error.code()))
     }
+}
+
+/// What the menu bar and the Dock leave free on this display.
+fn work_area(main: MainThreadMarker, display: u32) -> Option<Rect> {
+    let screen = NSScreen::screens(main).iter().find(|screen| {
+        let number = screen.deviceDescription().objectForKey(&text("NSScreenNumber"));
+        number.and_then(|n| n.downcast::<NSNumber>().ok()).is_some_and(|n| n.as_u32() == display)
+    })?;
+    let area = screen.visibleFrame();
+    Some(Rect::new(area.origin.x, main_height(main) - area.origin.y - area.size.height, area.size.width, area.size.height))
+}
+/// The same for the display that holds most of this window, from any thread. Asked on the main one, which has to be running.
+pub(crate) fn free_around(window: Rect) -> Option<Rect> {
+    let look = move |main: MainThreadMarker| {
+        let all = displays(main);
+        let display = all.mostly_containing(&window).or_else(|| all.0.iter().find(|display| display.is_main))?.id;
+        work_area(main, display)
+    };
+    if let Some(main) = MainThreadMarker::new() {
+        return look(main);
+    }
+    let (tell, told) = std::sync::mpsc::channel();
+    dispatch2::DispatchQueue::main().exec_async(move || {
+        let _ = tell.send(MainThreadMarker::new().and_then(look));
+    });
+    told.recv_timeout(std::time::Duration::from_secs(2)).ok().flatten()
 }
 
 const fn code(letters: &[u8; 4]) -> u32 {

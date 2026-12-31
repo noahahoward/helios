@@ -14,7 +14,7 @@ use crate::{
     looks,
     progress::Progress,
     screen::{self, Screen, Seat},
-    sites, sums,
+    sites, steps, sums,
     thinker::{self, Brief, Thinker, Thoughts, Why},
     tools::{self, Call, Claim, Loud, Private, Reply, Tool},
 };
@@ -28,7 +28,7 @@ use helios_engine::{
     chat::{Form, Message, Part, Speaker},
 };
 use helios_fast::{Arcade, games};
-use helios_platform::{App, Hears};
+use helios_platform::{App, Hears, window::is_own};
 use std::{
     collections::VecDeque,
     fs,
@@ -312,6 +312,135 @@ impl Answers {
         self
     }
 
+    /// Plays a game from beginning to end. The user has asked for it, in their own words or through the model.
+    fn play(
+        &self,
+        (screen, arcade, engine): (&Screen, &Arcade, &Engine),
+        wish: games::Wish,
+        task: &NewTask,
+        stop: StopToken,
+        report: &dyn Fn(Phase),
+        record: &mut Record,
+    ) -> Result<Phase, Problem> {
+        let name = wish.game.name;
+        report(Phase::Saying(format!("I am playing {name}.")));
+        let (jpeg, tell) = (|picture: &_| arcade.jpeg(picture), |how: &str| report(Phase::Saying(how.into())));
+        // In a world nearly everything may be meant for the game, but not what opens an app or goes to somebody.
+        let is_about = |words: &str| if wish.needs_coach() { !looks::is_elsewhere(words) } else { games::is_about_blocks(words) };
+        let more = || self.said_meanwhile(&is_about);
+        let waits = || self.has_more();
+        let talk = games::Talk { tell: &|how| report(Phase::Saying(how)), more: &more, waits: &waits };
+        let write = |line: &str| self.journal.note(&engine.name(), || line.into());
+        let mut thinks = coach::Thinks::new(
+            engine,
+            (&self.signal, stop),
+            coach::Around { jpeg: &jpeg, more: &more, waits: &waits, tell: &tell, note: &write },
+            (&task.request, wish.hint()),
+        );
+        if wish.needs_coach() {
+            // What it says about the game it has read there, and what is read somewhere is no word of the user.
+            self.has_seen("");
+            if !engine.sees() {
+                return Err(engine.cannot_see());
+            }
+            if !engine.is_ready() {
+                report(Phase::Starting(engine.name()));
+                engine.get_ready((&self.signal, stop))?;
+                report(Phase::Saying(format!("I am playing {name}.")));
+            }
+        }
+        let coach = wish.needs_coach().then_some(&mut thinks as &mut dyn helios_fast::world::Coach);
+        let played = arcade.play(wish, (&self.signal, stop), &screen.hand.arbiter, &talk, coach);
+        let played = played.inspect_err(|problem| self.journal.note("helios", || format!("did not play {name}: {:?} {}", problem.code, problem.detail)))?;
+        self.journal.note("helios", || format!("played {name} (without the model): {played:?}"));
+        let text = played.words();
+        record.note(&format!("played {name}: {text}"));
+        let (claim, end) = if played.is_done() { (Claim::Done, Phase::Done(text.clone())) } else { (Claim::NotDone, Phase::NotDone(text.clone())) };
+        self.keep(Message::new(Speaker::User, task.request.clone()), record, (text, claim), None);
+        Ok(end)
+    }
+
+    /// One order after the other, if the user has given several of which Helios can do some by itself.
+    fn in_turn(&self, task: &NewTask, stop: StopToken, report: &dyn Fn(Phase)) -> Result<Phase, Problem> {
+        let is_plain = task.origin != TaskOrigin::Handoff && !task.brings_more();
+        let screen = self.screen.as_ref().filter(|_| is_plain && self.engines.choose().is_ok_and(|engine| engine.recipient().is_none()));
+        let Some(screen) = screen else { return self.one(task, stop, report) };
+        let parts = steps::parts(&task.request, &|name| self.hands.find_app(name));
+        if parts.len() < 2 {
+            return self.one(task, stop, report);
+        }
+        self.journal.note("helios", || format!("one after the other: {}", parts.join(" | ")));
+        let (mut told, mut is_unsure) = (vec![], false);
+        for (at, words) in parts.iter().enumerate() {
+            self.signal.check(stop)?;
+            // What was opened by the part before is where this one begins.
+            let here = if at == 0 { None } else { screen.hand.apps.front().filter(|app| app.pid != screen.hand.own_pid && !is_own(app.pid)) };
+            let part = NewTask { request: words.clone(), starting_app: here.or_else(|| task.starting_app.clone()), ..task.clone() };
+            let left = || format!("Not done after that: {}.", parts[at + 1..].join(", "));
+            let end = match self.one(&part, stop, report) {
+                // What was done before it is not forgotten over that.
+                Err(problem) if at > 0 && problem.code != ErrorCode::Stopped => Phase::NotDone(format!("It did not work: {}", problem.message())),
+                end => end?,
+            };
+            // An honest "I cannot" ends a task well, but what comes after it may need what was not done.
+            let was_done = lock(&self.talk).turns.last().is_none_or(|turn| turn.claims != Claim::NotDone);
+            match end {
+                Phase::Done(text) | Phase::Unconfirmed(text) if !was_done => {
+                    told.push(text);
+                    if at + 1 < parts.len() {
+                        told.push(left());
+                    }
+                    return Ok(Phase::NotDone(told.join(" ")));
+                }
+                Phase::Done(text) => told.push(text),
+                Phase::Unconfirmed(text) => {
+                    is_unsure = true;
+                    told.push(text);
+                }
+                // What comes after it may need it.
+                Phase::NotDone(text) => {
+                    told.push(text);
+                    if at + 1 < parts.len() {
+                        told.push(left());
+                    }
+                    return Ok(Phase::NotDone(told.join(" ")));
+                }
+                other => return Ok(other),
+            }
+            if at + 1 < parts.len() {
+                report(Phase::Saying(told.last().cloned().unwrap_or_default()));
+            }
+        }
+        let text = told.join(" ");
+        Ok(if is_unsure { Phase::Unconfirmed(text) } else { Phase::Done(text) })
+    }
+
+    /// One order, from the question to what is kept of it.
+    fn one(&self, task: &NewTask, stop: StopToken, report: &dyn Fn(Phase)) -> Result<Phase, Problem> {
+        let mut record = Record { progress: self.progress.clone(), ..Record::default() };
+        self.progress.begin();
+        let app = task.starting_app.as_ref().map_or("no app", |app| app.name.as_str());
+        self.journal.note("user", || {
+            format!("({:?}, from {app}, to {}) {}", task.origin, self.engines.choose().map_or_else(|_| "nobody".into(), |engine| engine.name()), task.request)
+        });
+        let result = self.answer(task, stop, report, &mut record);
+        self.journal.note("end", || match &result {
+            Ok(phase) => format!("{phase:?}"),
+            Err(problem) => format!("{:?}: {}", problem.code, problem.message()),
+        });
+        if let Err(problem) = &result {
+            // Otherwise the next question would be about something the model has never heard of.
+            let (why, answer) = match problem.code {
+                ErrorCode::Stopped => ("Then the user stopped this.".into(), "I was stopped before I was done.".into()),
+                _ => (format!("Then it ended: {}", problem.message()), format!("It did not work: {}", problem.message())),
+            };
+            record.happened.push(why);
+            self.keep(Message::new(Speaker::User, task.request.clone()), &record, (answer, Claim::NotDone), None);
+        }
+        self.progress.end();
+        result
+    }
+
     fn answer(&self, task: &NewTask, stop: StopToken, report: &dyn Fn(Phase), record: &mut Record) -> Result<Phase, Problem> {
         // Whom this goes to is settled first. If anything fails from here on, what is kept of it belongs to the right talk.
         let engine = self.engines.choose().inspect_err(|_| lock(&self.talk).recipient = None)?;
@@ -344,6 +473,7 @@ impl Answers {
             .unwrap_or_default();
         let mut question = question(task, engine.sees(), &(self.hands.now() + &front))
             .map_err(|problem| if problem.code == ErrorCode::ModelCannotSee { engine.cannot_see() } else { problem })?;
+        let is_plain = task.origin != TaskOrigin::Handoff && !task.brings_more();
         // That needs no thinking, and no model that has to be loaded first.
         if apps.is_some()
             && !task.brings_more()
@@ -359,47 +489,25 @@ impl Answers {
             self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), Claim::Done), None);
             return Ok(Phase::Done(text));
         }
+        // A window is moved by the system, and no model has to look for its edges.
+        if let Some(screen) = apps
+            && is_plain
+            && let Some((app, to)) = steps::arranged(&task.request, &|name| self.hands.find_app(name))
+        {
+            lock(&self.talk).by_user += &format!("{}\n", task.request);
+            let text = screen.hand.arrange(app.as_deref(), task.starting_app.as_ref(), to)?;
+            self.journal.note("helios", || format!("arranged a window (without the model): {text}"));
+            record.note(&text);
+            record.deeds.used(&Call::Arrange { app: app.unwrap_or_default(), to }, true, false);
+            self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), Claim::Done), None);
+            return Ok(Phase::Done(text));
+        }
         // No model is quick enough for a game, and none is needed to know that one is meant.
         if let (Some(screen), Some(arcade), Some(wish)) = (apps, &self.arcade, games::meant(&task.request))
             && task.origin != TaskOrigin::Handoff
         {
-            let name = wish.game.name;
-            report(Phase::Saying(format!("I am playing {name}.")));
             lock(&self.talk).by_user += &format!("{}\n", task.request);
-            let (jpeg, tell) = (|picture: &_| arcade.jpeg(picture), |how: &str| report(Phase::Saying(how.into())));
-            // In a world nearly everything may be meant for the game, but not what opens an app or goes to somebody.
-            let is_about = |words: &str| if wish.needs_coach() { !looks::is_elsewhere(words) } else { games::is_about_blocks(words) };
-            let more = || self.said_meanwhile(&is_about);
-            let waits = || self.has_more();
-            let talk = games::Talk { tell: &|how| report(Phase::Saying(how)), more: &more, waits: &waits };
-            let write = |line: &str| self.journal.note(&engine.name(), || line.into());
-            let mut thinks = coach::Thinks::new(
-                &engine,
-                (&self.signal, stop),
-                coach::Around { jpeg: &jpeg, more: &more, waits: &waits, tell: &tell, note: &write },
-                (&task.request, wish.hint()),
-            );
-            if wish.needs_coach() {
-                // What it says about the game it has read there, and what is read somewhere is no word of the user.
-                self.has_seen("");
-                if !engine.sees() {
-                    return Err(engine.cannot_see());
-                }
-                if !engine.is_ready() {
-                    report(Phase::Starting(engine.name()));
-                    engine.get_ready((&self.signal, stop))?;
-                    report(Phase::Saying(format!("I am playing {name}.")));
-                }
-            }
-            let coach = wish.needs_coach().then_some(&mut thinks as &mut dyn helios_fast::world::Coach);
-            let played = arcade.play(wish, (&self.signal, stop), &screen.hand.arbiter, &talk, coach);
-            let played = played.inspect_err(|problem| self.journal.note("helios", || format!("did not play {name}: {:?} {}", problem.code, problem.detail)))?;
-            self.journal.note("helios", || format!("played {name} (without the model): {played:?}"));
-            let text = played.words();
-            record.note(&format!("played {name}: {text}"));
-            let (claim, end) = if played.is_done() { (Claim::Done, Phase::Done(text.clone())) } else { (Claim::NotDone, Phase::NotDone(text.clone())) };
-            self.keep(Message::new(Speaker::User, task.request.clone()), record, (text, claim), None);
-            return Ok(end);
+            return self.play((screen, arcade, &engine), wish, task, stop, report, record);
         }
         // Watching is no work in the app. A model that sees gets many pictures, and nothing is pressed.
         if let (Some(screen), Some(film)) = (apps, films::meant(&task.request))
@@ -500,7 +608,8 @@ impl Answers {
         let mut tools = vec![Tool::Answer];
         tools.extend(self.hands.tools());
         if apps.is_some() {
-            tools.extend([Tool::UseApp, Tool::Ask, Tool::Pointer]);
+            tools.extend([Tool::UseApp, Tool::Ask, Tool::Pointer, Tool::Arrange]);
+            tools.extend((self.arcade.is_some() && task.origin != TaskOrigin::Handoff).then_some(Tool::Play));
         }
         // What the brief holds goes to nobody else, and so neither does the way there.
         let strong = match &engine {
@@ -864,6 +973,13 @@ impl Answers {
                 messages.push(Message::new(Speaker::Model, reply.text));
                 messages.push(Message::new(Speaker::User, told.0));
                 continue;
+            }
+            // It is the end of this: nothing is left for the model, and the game tells how it went.
+            if let (Call::Play(game), Some(screen), Some(arcade)) = (&call, apps, &self.arcade)
+                && let Some(wish) = games::named(game)
+            {
+                self.journal.note("helios", || format!("{} (chosen by the model)", call.words()));
+                return self.play((screen, arcade, &engine), wish, task, stop, report, record);
             }
             has_to_act = false;
             // "Open shop.example.app": an address, and not the name of an app. The rules for pages decide about it.
@@ -1262,6 +1378,12 @@ impl Answers {
             }
             Call::OpenPage(address) => self.hands.open_page(address).map(Told::done),
             Call::Volume(to) => self.hands.volume(*to).map(Told::done),
+            Call::Play(_) => refused("this is not possible here."),
+            Call::Arrange { app, to } => {
+                let Some(screen) = &self.screen else { return refused("this is not possible here.") };
+                let app = self.hands.find_app(app).ok_or_else(|| Problem::about(ErrorCode::AppNotFound, app))?;
+                screen.hand.arrange(Some(&app), None, *to).map(Told::done)
+            }
             Call::Pointer(to) => {
                 let Some(screen) = &self.screen else { return refused("this is not possible here.") };
                 screen.hand.point(*to)?;
@@ -1382,32 +1504,7 @@ impl Runner for Answers {
         *lock(&self.added) = Some(VecDeque::new());
         let mut next = Some(task);
         while let Some(task) = next.take() {
-            let mut record = Record { progress: self.progress.clone(), ..Record::default() };
-            self.progress.begin();
-            let app = task.starting_app.as_ref().map_or("no app", |app| app.name.as_str());
-            self.journal.note("user", || {
-                format!(
-                    "({:?}, from {app}, to {}) {}",
-                    task.origin,
-                    self.engines.choose().map_or_else(|_| "nobody".into(), |engine| engine.name()),
-                    task.request
-                )
-            });
-            let result = self.answer(&task, stop, report, &mut record);
-            self.journal.note("end", || match &result {
-                Ok(phase) => format!("{phase:?}"),
-                Err(problem) => format!("{:?}: {}", problem.code, problem.message()),
-            });
-            if let Err(problem) = &result {
-                // Otherwise the next question would be about something the model has never heard of.
-                let (why, answer) = match problem.code {
-                    ErrorCode::Stopped => ("Then the user stopped this.".into(), "I was stopped before I was done.".into()),
-                    _ => (format!("Then it ended: {}", problem.message()), format!("It did not work: {}", problem.message())),
-                };
-                record.happened.push(why);
-                self.keep(Message::new(Speaker::User, task.request.clone()), &record, (answer, Claim::NotDone), None);
-            }
-            self.progress.end();
+            let result = self.in_turn(&task, stop, report);
             let was_stopped = result.as_ref().is_err_and(|problem| problem.code == ErrorCode::Stopped);
             {
                 // One look: either an addition is found here, or it comes back to whoever brings it.

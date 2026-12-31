@@ -75,7 +75,7 @@ fresh; git -C "$HOME/.helios/source" commit -q --allow-empty -m mine; out=$(remo
 fresh; git -C "$HOME/.helios/source" checkout -q -b work; git -C "$HOME/.helios/source" commit -q --allow-empty -m mine; git -C "$HOME/.helios/source" checkout -q --detach origin/main
 out=$(remove --yes); check "also on another branch" "$? $([ -d "$HOME/.helios/source" ] && echo there)" "0 there"
 fresh; rm -rf "$HOME/Applications/Helios.app"; app_of "$HOME/Applications/Helios.app" com.example.other 1.0.0
-out=$(remove --yes --all); check "another app of the same name stays" "$? $([ -d "$HOME/Applications/Helios.app" ] && echo there) $(grep -c '^app' "$work/asked")" "0 there 1"
+out=$(remove --yes --all); check "another app of the same name stays, and is not started" "$? $([ -d "$HOME/Applications/Helios.app" ] && echo there) $(grep -c '^app' "$work/asked")" "0 there 0"
 
 fresh; app_of "$work/system-apps/Helios.app" "$id" 0.18.1; out=$(remove --yes); check "both places, and an old one is not started" "$? $(ls "$work/system-apps") $(grep -c '^app 0.18' "$work/asked")" "0  0"
 
@@ -90,6 +90,9 @@ C
 cc -o "$work/stays" "$work/stays.c"
 fresh; runs "$HOME/Applications/Helios.app/Contents/MacOS/Helios" gentle; one=$(tail -1 "$work/pids")
 out=$(HELIOS_KEEP_LOGIN=1 remove --yes); check "a running one is quit first" "$? $(kill -0 "$one" 2>/dev/null || echo ended) $([ -e "$HOME/Applications/Helios.app" ] || echo gone)" "0 ended gone"
+fresh; rm -rf "$HOME/Applications/Helios.app"; app_of "$HOME/Applications/Helios.app" com.example.other 1.0.0
+runs "$HOME/Applications/Helios.app/Contents/MacOS/Helios" gentle; one=$(tail -1 "$work/pids")
+out=$(remove --yes); check "nor is it quit" "$? $(kill -0 "$one" 2>/dev/null && echo runs)" "0 runs"; kill "$one"; wait "$one" 2>/dev/null
 fresh; runs "$HOME/Applications/Helios.app/Contents/MacOS/Helios" stubborn; one=$(tail -1 "$work/pids"); before=$(all)
 out=$(HELIOS_PATIENCE=10 remove --yes --all); check "if it does not quit, nothing is removed" "$? $(all | cksum) $(grep -c 'did not quit' <<< "$out")" "1 $(cksum <<< "$before") 1"
 kill -9 "$one"; wait "$one" 2>/dev/null

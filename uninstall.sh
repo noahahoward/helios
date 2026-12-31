@@ -41,6 +41,7 @@ main() {
   support="$library/Application Support/Helios"
   source=${HELIOS_SOURCE:-$HOME/.helios/source}
   apps=("${HELIOS_OUT:-$HOME/Applications}/Helios.app" "${HELIOS_SYSTEM_APPS:-/Applications}/Helios.app")
+  ours=()                                    # those of them that really are Helios. Only they are quit, started and deleted
   kept_source=""
   program=(); own=(); large=()
   find_program; find_data; find_models
@@ -105,7 +106,7 @@ find_program() {
   local app name caches
   for app in "${apps[@]}"; do
     # Somebody else's app may have the same name.
-    if [ -d "$app" ] && [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist" 2>/dev/null)" = "$id" ]; then program+=("$app"); fi
+    if [ -d "$app" ] && [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist" 2>/dev/null)" = "$id" ]; then ours+=("$app"); program+=("$app"); fi
     add "$app.new" "$app.old"                # left by an update that was broken off
   done
   # The search is a program that can be installed again, the rest is worth nothing without the app.
@@ -154,7 +155,7 @@ find_models() { if there "$support/Models"; then large+=("$support/Models"); fi;
 running() {
   local number program_path app
   while read -r number program_path; do
-    for app in "${apps[@]}"; do [ "$program_path" != "$app/Contents/MacOS/Helios" ] || echo "$number"; done
+    for app in ${ours[@]+"${ours[@]}"}; do [ "$program_path" != "$app/Contents/MacOS/Helios" ] || echo "$number"; done
   done < <(ps -xo pid=,comm= 2>/dev/null)
 }
 quit() {
@@ -176,7 +177,7 @@ quit() {
 leave_login() {
   local app version major minor
   [ -z "${HELIOS_KEEP_LOGIN:-}" ] || return 0
-  for app in "${apps[@]}"; do
+  for app in ${ours[@]+"${ours[@]}"}; do
     version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist" 2>/dev/null) || continue
     [[ "$version" =~ ^([0-9]+)\.([0-9]+)\. ]] || continue
     major=${BASH_REMATCH[1]}; minor=${BASH_REMATCH[2]}

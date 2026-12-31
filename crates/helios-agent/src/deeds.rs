@@ -39,6 +39,8 @@ fn deed(call: &Call) -> Option<&'static str> {
         Call::Remember(_) => Some("the note"),
         Call::Pointer(_) => Some("moving the pointer"),
         Call::Volume(_) => Some("changing the volume"),
+        Call::Arrange { .. } => Some("moving the window"),
+        Call::Play(_) => Some("the game"),
         Call::Answer(_) | Call::Calculate(_) | Call::Search(_) | Call::UseApp(_) | Call::Ask(_) | Call::Think(_) => None,
     }
 }

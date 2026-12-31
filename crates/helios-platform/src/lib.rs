@@ -8,6 +8,7 @@ pub mod hear;
 pub mod picture;
 pub mod tree;
 pub mod voice;
+pub mod window;
 
 pub use camera::{CAMERA_PIXELS, Camera, CameraDevice};
 pub use desk::{Choice, Desk, DeskNews, SystemPage};
@@ -261,6 +262,10 @@ pub trait Apps: Send + Sync {
     fn installed(&self) -> Vec<(AppId, String, PathBuf)>;
     fn activate(&self, app: &App) -> Result<()>;
     fn open(&self, id: &AppId) -> Result<App>;
+    /// Puts the front window of the app there. False if it has not become as large or as small as that.
+    fn arrange(&self, app: &App, _: window::Area) -> Result<bool> {
+        Err(Problem::about(helios_core::ErrorCode::Unsupported, &app.name))
+    }
     fn open_file(&self, path: &Path) -> Result<()>;
     /// In the user's own browser. Helios itself does not go online for it.
     fn open_page(&self, address: &str) -> Result<()>;

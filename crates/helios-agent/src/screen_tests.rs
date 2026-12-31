@@ -864,6 +864,45 @@ fn opens_an_app_without_asking_a_model() {
     assert!(!b.asked().is_empty() && b.did().is_empty());
 }
 
+fn has_text_edit(b: &Bench) {
+    let mut world = b.screen.world();
+    let id = world.tree.app.id.clone();
+    world.installed = vec![(id, "TextEdit".into(), "/x".into())];
+}
+
+/// "Snap brave to fill screen" in the middle of a sentence kept the model from everything else in it.
+#[test]
+fn several_orders_are_done_in_turn() {
+    let b = Bench::new("turns", bold(), &[USE, CLICK, &says("It is bold.")]);
+    ticks(&b);
+    has_text_edit(&b);
+    let end = b.last("make it bold, then snap TextEdit to the left half of the screen");
+    assert_eq!(end, done("It is bold. TextEdit is on the left half of the screen."));
+    assert_eq!(b.screen.log().last().map(String::as_str), Some("arrange TextEdit: left half"));
+    assert!(b.asked().iter().all(|asked| !asked.contains("snap TextEdit")), "the model gets only its own part");
+    assert_eq!(b.last("maximize the window"), done("TextEdit fills the screen."));
+    assert_eq!(b.asked().len(), 3, "no model was needed");
+}
+
+#[test]
+fn after_an_order_that_was_not_done_nothing_more_is_done() {
+    let cannot = r#"{"say":"","do":"answer","text":"I cannot do that.","claims":"not done"}"#;
+    let b = Bench::new("turns-not", bold(), &[cannot, cannot, cannot]);
+    has_text_edit(&b);
+    let end = b.last("make it bold, then snap TextEdit to the left half of the screen");
+    let Phase::NotDone(text) = end else { panic!("{end:?} {}", b.asked().len()) };
+    assert_eq!(text, "I cannot do that. Not done after that: snap TextEdit to the left half of the screen.");
+    assert!(b.screen.log().iter().all(|line| !line.starts_with("arrange")));
+}
+
+#[test]
+fn the_model_can_move_a_window_too() {
+    let b = Bench::new("arrange", bold(), &[r#"{"say":"","do":"arrange","app":"TextEdit","to":"right half"}"#, &says("It is there.")]);
+    has_text_edit(&b);
+    assert_eq!(b.last("I want to see my text next to the mail, on the right"), done("It is there."));
+    assert!(b.screen.log().contains(&"arrange TextEdit: right half".to_string()) && b.asked()[1].contains("TextEdit is on the right half of the screen."));
+}
+
 /// The model said that it had moved the pointer, and there was no way to do that.
 #[test]
 fn moves_the_pointer_where_the_user_wants_it() {

@@ -150,6 +150,19 @@ pub fn meant(request: &str) -> Option<Wish> {
     (is_plain && !is_long && is_in_it && !is_elsewhere).then_some(Wish { game, rows })
 }
 
+/// Whether it is a game in which rows are counted.
+pub fn has_rows(wish: &Wish) -> bool {
+    matches!(wish.game.how, How::Blocks { .. })
+}
+
+/// The games by their names, for whoever chooses one.
+pub fn names() -> [&'static str; 3] {
+    GAMES.each_ref().map(|game| game.name)
+}
+pub fn named(name: &str) -> Option<Wish> {
+    GAMES.iter().find(|game| game.name.eq_ignore_ascii_case(name)).map(|game| Wish { game, rows: None })
+}
+
 /// Between the game and the user.
 pub struct Talk<'a> {
     /// Hears now and then how it goes.

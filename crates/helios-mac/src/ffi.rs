@@ -248,6 +248,7 @@ unsafe extern "C" {
     pub fn AXUIElementCopyElementAtPosition(app: Ref, x: f32, y: f32, element: *mut Ref) -> i32;
     pub fn AXValueGetTypeID() -> usize;
     pub fn AXValueGetValue(value: Ref, kind: u32, into: *mut c_void) -> bool;
+    pub fn AXValueCreate(kind: u32, from: *const c_void) -> Ref;
     pub fn CFGetTypeID(value: Ref) -> usize;
 }
 

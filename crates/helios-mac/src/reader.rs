@@ -6,6 +6,7 @@ use helios_platform::{
     Action, App, Element, Limits, NativeElement, Recheck, Role, ScreenReader, State, Tree, Value, Vault, WindowMark, WindowRef, WindowThere,
     tree::{self, Context, EVERYWHERE, Source, Thing},
     vaults,
+    window::Area,
 };
 use objc2_app_kit::{NSApplicationActivationPolicy, NSWorkspace};
 use objc2_core_foundation::{CFArray, CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType, CFURL, CGPoint, CGSize};
@@ -716,6 +717,52 @@ pub(crate) fn dock() -> Option<Rect> {
         let (at, size) = (pair::<CGPoint>(&at, kAXValueCGPointType)?, pair::<CGSize>(&size, kAXValueCGSizeType)?);
         (text(&role)? == "AXList").then(|| Rect::new(at.x, at.y, size.width, size.height))
     })
+}
+
+/// Moves the front window of this app there. False if the app has not made it as large or as small as that.
+pub(crate) fn arrange(app: &App, to: Area) -> Result<bool> {
+    const SETTLES: Duration = Duration::from_millis(1500);
+    let root = Ax::app(app.pid).ok_or_else(|| Problem::about(ErrorCode::AppNotFound, &app.name))?;
+    let [focused, main] = root.ask(["AXFocusedWindow", "AXMainWindow"]).map_err(|status| problem(status, &app.name))?;
+    let window = ax(&focused).or_else(|| ax(&main)).ok_or_else(|| Problem::about(ErrorCode::TargetGone, &app.name).because("no window"))?;
+    let is_full = || window.ask(["AXFullScreen"]).ok().and_then(|[full]| flag(&full)) == Some(true);
+    let gone = || Problem::about(ErrorCode::TargetGone, &app.name);
+    let until = |is_so: &dyn Fn() -> bool| {
+        let end = Instant::now() + SETTLES;
+        while !is_so() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        is_so()
+    };
+    let refused = |status| if status == kAXErrorAPIDisabled { problem(status, &app.name) } else { Problem::about(ErrorCode::Unsupported, &app.name) };
+    if is_full() != (to == Area::FullScreen) {
+        window.set("AXFullScreen", CFBoolean::new(to == Area::FullScreen)).map_err(refused)?;
+        if !until(&|| is_full() == (to == Area::FullScreen)) {
+            return Err(Problem::about(ErrorCode::Unsupported, &app.name));
+        }
+        // The way back is a movement of its own.
+        std::thread::sleep(Duration::from_millis(if to == Area::FullScreen { 0 } else { 700 }));
+    }
+    let now = frame(&window).ok_or_else(gone)?;
+    if to == Area::FullScreen {
+        return Ok(true);
+    }
+    let free = crate::desk::free_around(now).ok_or_else(gone)?;
+    let wanted = to.on(free, now);
+    let (at, size) = (CGPoint { x: wanted.x, y: wanted.y }, CGSize { width: wanted.width, height: wanted.height });
+    // SAFETY: both stand still during the calls, are of the kind that is named, and the value that comes back belongs to us.
+    let (at, size) =
+        unsafe { (own(AXValueCreate(kAXValueCGPointType, (&raw const at).cast())), own(AXValueCreate(kAXValueCGSizeType, (&raw const size).cast()))) };
+    let (at, size) = (at.ok_or_else(gone)?, size.ok_or_else(gone)?);
+    // In this order, because a window that would hang out of the display is made smaller by the system, and one more time for its place.
+    for (attribute, value) in [("AXPosition", &at), ("AXSize", &size), ("AXPosition", &at)] {
+        window.set(attribute, value).map_err(refused)?;
+    }
+    // Terminals grow by whole letters.
+    let is_so = |one: &Rect| {
+        [(one.x, wanted.x), (one.y, wanted.y), (one.width, wanted.width), (one.height, wanted.height)].iter().all(|(is, was)| (is - was).abs() < 24.0)
+    };
+    Ok(until(&|| frame(&window).as_ref().is_some_and(is_so)))
 }
 
 pub(crate) fn bring_forward(pid: u32) {

@@ -11,7 +11,12 @@ use crate::{
 use helios_actions::{Action, Assessment, Category, Combo, Group, Level, Role, Step, text::Pieces};
 use helios_core::{Arbiter, Epoch, ErrorCode, Point, Problem, Rect, Result, StopSignal, StopToken, id::TaskId};
 use helios_fast::Fingers;
-use helios_platform::{Action as Native, App, AppId, Apps, Cursor, Element, Limits, ScreenReader, State, Surroundings, Value, Vault, feed::Hides, vaults};
+use helios_platform::{
+    Action as Native, App, AppId, Apps, Cursor, Element, Limits, ScreenReader, State, Surroundings, Value, Vault,
+    feed::Hides,
+    vaults,
+    window::{Area, is_own},
+};
 use std::{
     cell::Cell,
     collections::HashSet,
@@ -245,6 +250,39 @@ impl Hand {
         let way: f64 = (at.x - from.x).hypot(at.y - from.y);
         let seconds = (0.15 + way / 3200.0).min(0.45);
         self.fingers.glide(at, seconds, self.arbiter.epoch())
+    }
+
+    /// Puts the window of this app there, or that of the one the user is in. In words for the user.
+    pub fn arrange(&self, app: Option<&str>, here: Option<&App>, to: Area) -> Result<String> {
+        let front = || self.apps.front().filter(|front| front.pid != self.own_pid && !is_own(front.pid)).or_else(|| here.cloned());
+        let app = match app {
+            None => front().ok_or_else(|| Problem::new(ErrorCode::TargetGone))?,
+            Some(name) => {
+                let (id, ..) = self.installed(name).ok_or_else(|| Problem::about(ErrorCode::AppNotFound, name))?;
+                let there = self.apps.running().into_iter().find(|app| app.id == id);
+                there.map_or_else(|| self.apps.open(&id), Ok)?
+            }
+        };
+        if self.is_closed(&app) {
+            return Err(Problem::about(ErrorCode::BlockedByRule, &app.name));
+        }
+        self.apps.activate(&app)?;
+        self.arbiter.wait_until_clear()?;
+        let fits = self.apps.arrange(&app, to)?;
+        let place = match to {
+            Area::Fill => "fills the screen",
+            Area::FullScreen => "is in full screen",
+            Area::Middle => "is in the middle of the screen",
+            Area::Left => "is on the left half of the screen",
+            Area::Right => "is on the right half of the screen",
+            Area::Top => "is on the top half of the screen",
+            Area::Bottom => "is on the bottom half of the screen",
+            Area::TopLeft => "is at the top left",
+            Area::TopRight => "is at the top right",
+            Area::BottomLeft => "is at the bottom left",
+            Area::BottomRight => "is at the bottom right",
+        };
+        Ok(if fits { format!("{} {place}.", app.name) } else { format!("{} {place}, as far as its window can be resized.", app.name) })
     }
 
     /// The browser in front, once it shows a page with these words in its title. After a while whatever it shows is taken.

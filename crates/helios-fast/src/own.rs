@@ -164,6 +164,8 @@ impl Pipe {
 
 pub struct OwnWindow {
     child: Box<dyn Child>,
+    /// So that nobody takes it for the user's browser.
+    _own: helios_platform::window::Own,
     pipe: Pipe,
     app: AppId,
     frame: String,
@@ -190,8 +192,16 @@ impl OwnWindow {
         let words = if shown == Shown::Hidden { vec!["--headless=new".to_string()] } else { vec![] };
         let mut child = cages.start(Cage::Browser, &browser.program, &words, &[], &folder(run))?;
         let (Some(to), Some(from)) = (child.input(), child.output()) else { return Err(failed(End::Gone.into())) };
-        let mut window =
-            Self { child, pipe: Pipe::new(to, from), app: browser.id.clone(), frame: String::new(), world: None, documents: 0, pointer: (0.0, 0.0) };
+        let mut window = Self {
+            _own: helios_platform::window::Own::new(child.id()),
+            child,
+            pipe: Pipe::new(to, from),
+            app: browser.id.clone(),
+            frame: String::new(),
+            world: None,
+            documents: 0,
+            pointer: (0.0, 0.0),
+        };
         window.begin(shown).map_err(failed)?;
         Ok(window)
     }

@@ -1,6 +1,9 @@
 use crate::text;
 use helios_core::{ErrorCode, Problem, Result};
-use helios_platform::{App, AppId, Apps, Browsers};
+use helios_platform::{
+    App, AppId, Apps, Browsers,
+    window::{Area, is_own},
+};
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication, NSWorkspace, NSWorkspaceOpenConfiguration};
 use objc2_foundation::{NSBundle, NSURL};
@@ -105,7 +108,9 @@ impl Apps for MacApps {
     }
 
     fn running(&self) -> Vec<App> {
-        autoreleasepool(|_| NSWorkspace::sharedWorkspace().runningApplications().iter().filter_map(|app| describe(&app)).collect())
+        autoreleasepool(|_| {
+            NSWorkspace::sharedWorkspace().runningApplications().iter().filter_map(|app| describe(&app)).filter(|app| !is_own(app.pid)).collect()
+        })
     }
 
     fn installed(&self) -> Vec<(AppId, String, PathBuf)> {
@@ -137,11 +142,18 @@ impl Apps for MacApps {
     fn open(&self, id: &AppId) -> Result<App> {
         let missing = || Problem::about(ErrorCode::AppNotFound, &id.0);
         let find = || self.running().into_iter().find(|app| app.id == *id);
+        // With a window of Helios' own the same browser runs twice, and the system would take either. If the user's own copy does not
+        // run, a new one is started, and if it does, that one is meant.
+        let has_own = NSWorkspace::sharedWorkspace().runningApplications().iter().filter_map(|app| describe(&app)).any(|app| app.id == *id && is_own(app.pid));
+        if has_own && let Some(app) = find() {
+            return self.activate(&app).map(|()| app);
+        }
         autoreleasepool(|_| {
             let workspace = NSWorkspace::sharedWorkspace();
             let url = workspace.URLForApplicationWithBundleIdentifier(&text(&id.0)).ok_or_else(missing)?;
             let configuration = NSWorkspaceOpenConfiguration::configuration();
             configuration.setActivates(true);
+            configuration.setCreatesNewApplicationInstance(has_own);
             workspace.openApplicationAtURL_configuration_completionHandler(&url, &configuration, None);
             Ok(())
         })?;
@@ -155,6 +167,10 @@ impl Apps for MacApps {
             thread::sleep(Duration::from_millis(20));
         }
         Err(Problem::about(ErrorCode::AppDidNotOpen, find().map_or_else(|| id.0.clone(), |app| app.name)))
+    }
+
+    fn arrange(&self, app: &App, to: Area) -> Result<bool> {
+        crate::reader::arrange(app, to)
     }
 
     fn open_file(&self, path: &Path) -> Result<()> {

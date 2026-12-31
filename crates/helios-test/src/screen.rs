@@ -382,6 +382,10 @@ impl Apps for FakeScreen {
         (world.front, world.tree.app) = (app.clone(), app.clone());
         Ok(app)
     }
+    fn arrange(&self, app: &App, to: helios_platform::window::Area) -> Result<bool> {
+        self.world().log.push(format!("arrange {}: {}", app.name, to.word()));
+        Ok(true)
+    }
     fn open_file(&self, path: &Path) -> Result<()> {
         self.world().log.push(format!("open file {}", path.display()));
         Ok(())

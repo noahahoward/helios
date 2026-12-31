@@ -5,6 +5,7 @@ use helios_actions::{
     text::{Pieces, words},
 };
 use helios_core::{ErrorCode, Json, Point, Problem, Rect, Result};
+use helios_platform::window::Area;
 use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +22,10 @@ pub enum Tool {
     Ask,
     Pointer,
     Volume,
+    /// Moves a whole window.
+    Arrange,
+    /// Plays one of the games Helios can play by itself.
+    Play,
     /// Asks a stronger model for a plan.
     Think,
 }
@@ -111,6 +116,8 @@ pub enum Call {
     Ask(String),
     Pointer(Spot),
     Volume(Loud),
+    Arrange { app: String, to: Area },
+    Play(&'static str),
     Think(String),
 }
 
@@ -129,6 +136,8 @@ impl Call {
             Call::Ask(question) => format!("You asked the user \"{question}\""),
             Call::Pointer(to) => format!("move_pointer {}", to.word()),
             Call::Volume(to) => format!("volume {}", to.word()),
+            Call::Arrange { app, to } => format!("arrange {app}: {}", to.word()),
+            Call::Play(game) => format!("play {game}"),
             Call::Think(question) => format!("think {question}"),
         }
     }
@@ -147,6 +156,8 @@ impl Call {
             Call::UseApp(name) => format!("work in {name}"),
             Call::Pointer(to) => format!("move the pointer to the {}", to.word()),
             Call::Volume(to) => format!("change the volume ({})", to.word()),
+            Call::Arrange { app, to } => format!("move the window of {app} ({})", to.word()),
+            Call::Play(game) => format!("play {game}"),
         }
     }
 }
@@ -202,6 +213,8 @@ impl Tool {
             Tool::Ask => "ask",
             Tool::Pointer => "move_pointer",
             Tool::Volume => "volume",
+            Tool::Arrange => "arrange",
+            Tool::Play => "play_game",
             Tool::Think => "think",
         }
     }
@@ -224,6 +237,12 @@ impl Tool {
                 "ask (question) only while you work in an app and cannot go on: the user has to choose between things you see there, or to type a password. Never to ask what they want"
             }
             Tool::Volume => "volume (to) changes how loud the whole computer is. to: up, down, mute, unmute, or a number from 0 to 100",
+            Tool::Arrange => {
+                "arrange (app, to) moves and resizes the window of an app: fill for the whole screen, left half, right half and so on. Only if the user wants a window somewhere or larger"
+            }
+            Tool::Play => {
+                "play_game (game) plays 2048, Tetris or Minecraft for the user, by itself and in a window of its own. You need no tab and no page for it. Only for these three games"
+            }
             Tool::Pointer => {
                 "move_pointer (to) moves the user's mouse pointer or cursor to a part of the screen: top, bottom, left, right, middle, top left and so on. To move it onto a button or a link, work in the app instead"
             }
@@ -252,6 +271,8 @@ impl Tool {
             Tool::Ask => &[("question", "long")],
             Tool::Pointer => &[("to", "places")],
             Tool::Volume => &[("to", "volumes")],
+            Tool::Arrange => &[("app", "short"), ("to", "areas")],
+            Tool::Play => &[("game", "games")],
             Tool::Think => &[("question", "long")],
         }
     }
@@ -272,6 +293,8 @@ pub fn grammar(tools: &[Tool], screen: Option<&Choices>) -> String {
     rules += "short ::= \"\\\"\" char{1,120} \"\\\"\"\nlong ::= \"\\\"\" char{1,400} \"\\\"\"\nminutes ::= [1-9] [0-9]{0,3}\n";
     rules += &format!("claims ::= {}\n", Claim::ALL.map(|claim| format!("\"\\\"{}\\\"\"", claim.word())).join(" | "));
     rules += &format!("places ::= {}\n", Spot::ALL.map(|spot| format!("\"\\\"{}\\\"\"", spot.word())).join(" | "));
+    rules += &format!("areas ::= {}\n", Area::ALL.map(|area| format!("\"\\\"{}\\\"\"", area.word())).join(" | "));
+    rules += &format!("games ::= {}\n", helios_fast::games::names().map(|name| format!("\"\\\"{name}\\\"\"")).join(" | "));
     rules += "volumes ::= \"\\\"\" (\"up\" | \"down\" | \"mute\" | \"unmute\" | \"100\" | [1-9]? [0-9]) \"\\\"\"\n";
     rules += "char ::= [^\"\\\\\\x7F\\x00-\\x1F] | [\\\\] ([\"\\\\bfnrt] | \"u\" [0-9a-fA-F]{4})\n";
     rules
@@ -311,6 +334,8 @@ fn fits(json: &Json, tool: Tool) -> bool {
             (_, Some((_, "short"))) => (1..=120).contains(&length),
             (_, Some((_, "long"))) => (1..=400).contains(&length),
             (_, Some((_, "places"))) => value.as_str().is_some_and(|word| Spot::ALL.iter().any(|spot| spot.word() == word)),
+            (_, Some((_, "areas"))) => value.as_str().is_some_and(|word| Area::ALL.iter().any(|area| area.word() == word)),
+            (_, Some((_, "games"))) => value.as_str().is_some_and(|word| helios_fast::games::names().contains(&word)),
             (_, Some((_, "volumes"))) => value.as_str().is_some_and(|word| Loud::read(word).is_some()),
             (_, Some((_, "claims"))) => *value == Json::Null || value.as_str().is_some_and(|word| Claim::read(word).is_some()),
             (_, Some(_)) => true,
@@ -375,6 +400,14 @@ pub fn parse(text: &str, tools: &[Tool]) -> Result<Reply> {
             Call::Pointer(Spot::ALL.into_iter().find(|spot| spot.word() == to).ok_or_else(|| bad("no such place"))?)
         }
         Tool::Think => Call::Think(word("question")?),
+        Tool::Arrange => {
+            let to = word("to")?;
+            Call::Arrange { app: word("app")?, to: Area::ALL.into_iter().find(|area| area.word() == to).ok_or_else(|| bad("no such place"))? }
+        }
+        Tool::Play => {
+            let game = word("game")?;
+            Call::Play(helios_fast::games::names().into_iter().find(|name| *name == game).ok_or_else(|| bad("no such game"))?)
+        }
         Tool::Timer => {
             let minutes = json.get("minutes").and_then(Json::as_int).and_then(|minutes| u32::try_from(minutes).ok());
             let minutes = minutes.filter(|minutes| (1..=MOST_MINUTES).contains(minutes)).ok_or_else(|| bad("minutes"))?;
@@ -500,7 +533,9 @@ impl Private {
 mod tests {
     use super::*;
 
-    const ALL: [Tool; 12] = [
+    const ALL: [Tool; 14] = [
+        Tool::Arrange,
+        Tool::Play,
         Tool::Volume,
         Tool::Pointer,
         Tool::Answer,

@@ -12,7 +12,7 @@ use crate::{
 use helios_actions::{Action, Choices, Group, Step, text::clean};
 use helios_core::{Epoch, ErrorCode, Hold, Problem, Result, StopToken, id::TaskId};
 use helios_fast::Takeover;
-use helios_platform::{Allowed, App, Element, Permission, Permissions, Role, State, Tree, Vault};
+use helios_platform::{Allowed, App, Element, Permission, Permissions, Role, State, Tree, Vault, window::is_own};
 use std::{
     collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
@@ -122,7 +122,7 @@ impl Screen {
         sees: bool,
         stop: StopToken,
     ) -> Result<(Option<Seat<'_>>, String, Option<Verdict>)> {
-        let front = || self.hand.apps.front().filter(|app| app.pid != self.hand.own_pid);
+        let front = || self.hand.apps.front().filter(|app| app.pid != self.hand.own_pid && !is_own(app.pid));
         let start = task.starting_app.clone().or_else(front);
         let is_meant = |app: &App| app.name.to_lowercase() == name.trim().to_lowercase();
         let is_here = start.as_ref().is_some_and(is_meant);
