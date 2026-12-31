@@ -4,6 +4,7 @@
 use crate::{
     NewTask, Phase, Question, Reply,
     act::{Hand, Verdict, Work, point},
+    allowance::how_to_give,
     eyes::{Eyes, Sight},
     habits::{Done, Trail},
     scene::Scene,
@@ -11,7 +12,7 @@ use crate::{
 use helios_actions::{Action, Choices, Group, Step, text::clean};
 use helios_core::{Epoch, ErrorCode, Hold, Problem, Result, StopToken, id::TaskId};
 use helios_fast::Takeover;
-use helios_platform::{App, Element, Role, State, Tree, Vault};
+use helios_platform::{Allowed, App, Element, Permission, Permissions, Role, State, Tree, Vault};
 use std::{
     collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
@@ -38,6 +39,7 @@ of the page, choose that one. To look something up, press cmd+t first and write 
 const TAB_IS_THERE: &str = "not done: this is a new tab already. Write where to go, or what to search for, into its address field, and press return.";
 const VAULT_OPEN: &str = "There is no picture: a password vault is open in this browser, or may be. You have only the list. If something is not in it, say that \
 you cannot see it and why.\n";
+const NOT_ALLOWED_THEN: &str = "not done, or not all of it: the permission to use this app was missing for a moment. Look at the screen as it is now.";
 const AGAIN: &str = "not done: you have tried exactly this on exactly this screen. Do something else, or ask the user.";
 
 /// What it takes to work in apps.
@@ -402,6 +404,26 @@ impl Seat<'_> {
         arbiter.wait_until_clear()
     }
 
+    /// Says what is missing and waits for it. False if it has not come.
+    fn wait_for(&self, what: Permission, report: &dyn Fn(Phase), stop: StopToken) -> Result<bool> {
+        let (hand, app) = (&self.screen.hand, &self.work.app);
+        // Whoever gives it uses the mouse and the keyboard, and takes nothing over by that.
+        if let Some(takeover) = &self.screen.takeover {
+            takeover.stop();
+        }
+        hand.allowance.permissions.ask(what, (what == Permission::Control).then_some(&app.id));
+        report(Phase::Helper(how_to_give(what, &app.name)));
+        let is_there = |permissions: &dyn Permissions| match what {
+            Permission::Screen => permissions.state(what) == Allowed::All,
+            _ => permissions.may_control(&app.id),
+        };
+        let has_come = hand.allowance.wait(is_there, &hand.signal, stop);
+        if let Some(takeover) = &self.screen.takeover {
+            takeover.start();
+        }
+        has_come
+    }
+
     /// The window as it is now, in words for the model. All of it comes from the screen.
     pub fn look(&mut self, report: &dyn Fn(Phase), stop: StopToken) -> Result<String> {
         self.now = None;
@@ -416,6 +438,10 @@ impl Seat<'_> {
         }
         if let Some(cursor) = &self.screen.hand.cursor {
             cursor.show(helios_platform::Cursor::Observing);
+        }
+        let may_control = self.screen.hand.allowance.permissions.may_control(&self.work.app.id);
+        if !may_control && !self.wait_for(Permission::Control, report, stop)? {
+            return Err(Problem::about(ErrorCode::ControlNotAllowed, &self.work.app.name));
         }
         if self.looked_at.replace(self.work.app.pid) != Some(self.work.app.pid) {
             self.screen.hand.wake(&self.work.app, stop)?;
@@ -432,6 +458,9 @@ impl Seat<'_> {
             scene.others = self.screen.hand.bars();
         }
         scene.ids = self.numbers.of(&scene);
+        if self.sight.as_mut().is_some_and(Sight::is_waiting_for_permission) {
+            self.wait_for(Permission::Screen, report, stop)?; // without it, it goes on with the list
+        }
         let hand = &self.screen.hand;
         if let Some(sight) = &mut self.sight
             && hand.vault(&self.work.app) == Vault::No
@@ -713,6 +742,12 @@ impl Seat<'_> {
                 self.is_own_tab = false;
                 self.last = Some(Verdict::NoEffect);
                 Ok("The user has taken over for a while. Your last action may not be finished. Look at the screen as it is now.".into())
+            }
+            // It is never done again by itself. The next look waits for the permission.
+            Err(problem) if problem.code == ErrorCode::ControlNotAllowed && !hand.allowance.permissions.may_control(&self.work.app.id) => {
+                self.is_own_tab = false;
+                self.last = Some(if matches!(step.action, Action::OpenApp(_)) { Verdict::Confirmed } else { Verdict::NoEffect });
+                Ok(NOT_ALLOWED_THEN.into())
             }
             Err(problem)
                 if matches!(problem.code, ErrorCode::ControlNotAllowed | ErrorCode::SessionLocked | ErrorCode::InputBlocked | ErrorCode::VaultInFront) =>

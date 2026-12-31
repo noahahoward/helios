@@ -30,6 +30,8 @@ pub struct World {
     pub vaults: Vec<AppId>,
     /// Whether a window of the app of `tree` shows a password vault. In front, it cannot be read.
     pub vault: Vault,
+    /// The permission to control apps is missing, as the reader notices it.
+    pub is_forbidden: bool,
     pub clipboard: Option<String>,
     pub secret: bool,
     /// Who gets a click. None: the app in front.
@@ -125,6 +127,7 @@ impl FakeScreen {
             installed: vec![],
             vaults: vec![],
             vault: Vault::No,
+            is_forbidden: false,
             clipboard: None,
             secret: false,
             owner: None,
@@ -216,6 +219,9 @@ impl ScreenReader for FakeScreen {
                 Some((left, page)) => world.asleep = Some((left - 1, page)),
                 None => {}
             }
+        }
+        if world.is_forbidden {
+            return Err(Problem::about(ErrorCode::ControlNotAllowed, &app.name));
         }
         if app.pid == world.tree.app.pid {
             if world.vault == Vault::InFront {

@@ -15,7 +15,8 @@ fn seeing(name: &str, elements: Vec<Element>, script: &[&str], has_vision: bool)
     let (feed, permissions) = (FakeFeed::new(), FakePermissions::default());
     permissions.set(|granted| granted.screen = true);
     let (gives, allows) = (feed.clone(), Arc::new(permissions.clone()));
-    let b = Bench::with(name, elements, script, has_vision.then(|| "/v".into()), |arbiter, signal| Some(Eyes::new(gives, allows, arbiter, signal)));
+    let eyes = |arbiter: &Arbiter, signal: &StopSignal| Some(Eyes::new(gives, allows, arbiter, signal));
+    let b = Bench::allowed(permissions.clone(), name, elements, script, has_vision.then(|| "/v".into()), eyes);
     Sees { b, feed, permissions }
 }
 /// On the button in place 0, in the picture of the pretended display of 1000 × 800 points.
@@ -85,6 +86,31 @@ fn says_that_it_cannot_see_without_the_permission() {
     let form = |asked: &str| asked.split("tool ::= ").nth(1).unwrap().split("short ::=").next().unwrap().to_string();
     assert!(!form(&asked[1]).contains("click_at"), "without a picture nobody points");
     assert_eq!((s.permissions.log(), s.feed.log().len()), (vec!["ask Screen".to_string()], 0));
+}
+
+#[test]
+fn waits_for_the_permission_to_see_and_then_looks() {
+    let s = seeing("waits-to-see", bold(), &[USE, CLICK, &says("It is bold.")], true);
+    ticks(&s.b);
+    s.permissions.set(|granted| granted.screen = false);
+    // The bench of these tests looks every 10 ms and gives up after 300.
+    let permissions = s.permissions.clone();
+    let grants = std::thread::spawn(move || {
+        until_asked(&permissions);
+        permissions.set(|granted| granted.screen = true);
+    });
+    s.b.ask("make it bold");
+    grants.join().unwrap();
+    assert!(s.b.asked()[1].contains("data:image"), "the first look has its picture");
+}
+
+#[test]
+fn waits_for_the_permission_to_see_only_the_first_time() {
+    let s = seeing("waits-once", bold(), &[USE, &says("Bold."), USE, &says("Bold.")], true);
+    s.permissions.set(|granted| granted.screen = false);
+    let waited = |phases: Vec<Phase>| phases.iter().any(|phase| matches!(phase, Phase::Helper(line) if line.contains("Screen Recording")));
+    assert!(waited(s.b.ask("make it bold")));
+    assert!(!waited(s.b.ask("is it bold?")), "nobody who does without pictures waits every time");
 }
 
 /// Nobody here can say which words the model has read in the picture. So none of them may leave, as with an attached picture.

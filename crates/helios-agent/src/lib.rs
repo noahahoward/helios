@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 #[cfg(unix)]
 pub mod act;
+#[cfg(unix)]
+pub mod allowance;
 pub mod answers;
 pub mod approval;
 #[cfg(unix)]
@@ -27,6 +29,8 @@ pub mod task;
 mod thinker;
 pub mod tools;
 
+#[cfg(unix)]
+pub use allowance::Allowance;
 #[cfg(unix)]
 pub use answers::{Answers, Hands};
 pub use approval::{Answer, Approvals, Asks, Card, Fact, Question, Reply, Request, Sign, Typed};

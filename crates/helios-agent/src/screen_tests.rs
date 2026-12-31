@@ -6,7 +6,7 @@ use helios_core::{Arbiter, Hold, Point, StopReason};
 use helios_engine::{Keeper, Model};
 use helios_fast::Fingers;
 use helios_platform::{App, AppId, Element, Input as _, State as Is};
-use helios_test::{FakeInput, FakeScreen, ScriptedEngine, control};
+use helios_test::{FakeInput, FakePermissions, FakeScreen, ScriptedEngine, control};
 use std::{
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering::SeqCst},
@@ -62,6 +62,7 @@ struct Bench {
     arbiter: Arbiter,
     approvals: Approvals,
     folder: PathBuf,
+    permissions: FakePermissions,
 }
 impl Bench {
     fn new(name: &str, elements: Vec<Element>, script: &[&str]) -> Self {
@@ -74,12 +75,23 @@ impl Bench {
         vision: Option<PathBuf>,
         eyes: impl FnOnce(&Arbiter, &StopSignal) -> Option<crate::Eyes>,
     ) -> Self {
+        Self::allowed(FakePermissions::default(), name, elements, script, vision, eyes)
+    }
+    fn allowed(
+        permissions: FakePermissions,
+        name: &str,
+        elements: Vec<Element>,
+        script: &[&str],
+        vision: Option<PathBuf>,
+        eyes: impl FnOnce(&Arbiter, &StopSignal) -> Option<crate::Eyes>,
+    ) -> Self {
         let folder = std::env::temp_dir().join(format!("helios-screen-{name}-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         let (engine, hands, signal, arbiter) = (ScriptedEngine::new(script), Arc::new(Log::default()), StopSignal::default(), Arbiter::default());
         let keeper = Keeper::new(Arc::new(engine.clone()), "/engine".into(), folder.clone(), |_| Ok(16_384));
         keeper.choose(Some(Model { name: "Holo".into(), weights: "/w".into(), vision, repairs: vec![] }));
         let screen = FakeScreen::new("com.apple.TextEdit", "TextEdit", elements);
+        permissions.set(|granted| granted.all = true);
         let approvals = Approvals::new(signal.clone());
         let input = Arc::new(FakeInput::at(Point { x: 5.0, y: 5.0 }));
         let hand = Hand {
@@ -93,13 +105,14 @@ impl Bench {
             signal: signal.clone(),
             goes_along: Arc::new(|| true),
             own_pid: 1,
+            allowance: allowance(&permissions),
         };
         let eyes = eyes(&arbiter, &signal);
         let settings = Settings::open(&folder.join("settings.json"));
         let habits = crate::habits::Habits::open(&folder.join("actions.json"));
         let answers = Answers::new(keeper, hands.clone(), signal.clone(), settings).with_screen(Screen { hand, takeover: None, eyes }).with_habits(habits);
         let answers = Arc::new(answers);
-        Self { answers, engine, screen, input, hands, signal, arbiter, approvals, folder }
+        Self { answers, engine, screen, input, hands, signal, arbiter, approvals, folder, permissions }
     }
     fn ask(&self, words: &str) -> Vec<Phase> {
         let phases = Mutex::new(vec![]);
@@ -123,6 +136,10 @@ impl Drop for Bench {
         self.answers.engines.keeper.end();
         let _ = fs::remove_dir_all(&self.folder);
     }
+}
+
+fn allowance(permissions: &FakePermissions) -> crate::Allowance {
+    crate::Allowance { permissions: Arc::new(permissions.clone()), every: Duration::from_millis(10), most: Duration::from_millis(300) }
 }
 
 #[path = "habits_tests.rs"]
@@ -1222,6 +1239,69 @@ fn a_vault_in_front_is_neither_read_nor_gone_on_with() {
     let end = b.last("what is my password for the bank?");
     assert!(matches!(&end, Phase::Failed(problem) if problem.code == ErrorCode::VaultInFront), "{end:?}");
     assert!(b.asked().iter().all(|asked| !asked.contains("hunter2")));
+}
+
+/// Until something was asked for, or the test has long failed anyway.
+fn until_asked(permissions: &FakePermissions) {
+    for _ in 0..1000 {
+        if !permissions.log().is_empty() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Grants the permission a little later, as a user does who has just been told.
+fn grants_later(b: &Bench, give: impl FnOnce(&mut helios_test::Granted) + Send + 'static) -> std::thread::JoinHandle<()> {
+    let permissions = b.permissions.clone();
+    std::thread::spawn(move || {
+        until_asked(&permissions);
+        std::thread::sleep(Duration::from_millis(30));
+        permissions.set(give);
+    })
+}
+
+#[test]
+fn waits_for_the_permission_to_control_and_goes_on() {
+    let b = Bench::new("waits", bold(), &[USE, CLICK, &says("It is bold.")]);
+    ticks(&b);
+    b.permissions.set(|granted| granted.all = false);
+    let grants = grants_later(&b, |granted| granted.all = true);
+    let phases = b.ask("make it bold");
+    grants.join().unwrap();
+    assert_eq!(phases.last(), Some(&done("It is bold.")), "{phases:?}");
+    assert!(phases.iter().any(|phase| matches!(phase, Phase::Helper(line) if line.contains("Accessibility"))), "{phases:?}");
+    assert_eq!(b.permissions.log(), ["ask Control com.apple.TextEdit"]);
+}
+
+#[test]
+fn ends_as_before_if_the_permission_does_not_come() {
+    let b = Bench::new("never", bold(), &[USE, &says("x")]);
+    b.permissions.set(|granted| granted.all = false);
+    let end = b.last("make it bold");
+    assert!(matches!(&end, Phase::Failed(problem) if problem.code == ErrorCode::ControlNotAllowed), "{end:?}");
+}
+
+#[test]
+fn an_action_cut_short_by_a_missing_permission_is_not_repeated() {
+    let b = Bench::new("cut-short", bold(), &[USE, CLICK, &says("It is bold.")]);
+    let (permissions, presses) = (b.permissions.clone(), Arc::new(std::sync::atomic::AtomicUsize::new(0)));
+    let counted = presses.clone();
+    b.screen.on_press("Bold", move |world| {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        world.is_forbidden = true;
+        permissions.set(|granted| granted.all = false);
+    });
+    let (screen, permissions) = (b.screen.clone(), b.permissions.clone());
+    let grants = std::thread::spawn(move || {
+        until_asked(&permissions);
+        screen.world().is_forbidden = false;
+        permissions.set(|granted| granted.all = true);
+    });
+    b.ask("make it bold");
+    grants.join().unwrap();
+    assert_eq!(presses.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert!(b.asked()[2].contains("missing for a moment"), "{}", b.asked()[2]);
 }
 
 /// A press that opens the vault: the page is not read, and nothing is taken for it.

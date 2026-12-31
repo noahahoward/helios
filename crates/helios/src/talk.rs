@@ -328,6 +328,7 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
             signal: signal.clone(),
             goes_along: Arc::new(|| true),
             own_pid: std::process::id(),
+            allowance: helios_agent::Allowance::new(Arc::new(helios_mac::MacPermissions)),
         };
         let answers = Answers::new(keeper.clone(), seen.clone(), signal.clone(), settings.clone()).with_screen(Screen { hand, takeover: None, eyes: None });
         // HELIOS_JOURNAL=<folder> writes down every step.

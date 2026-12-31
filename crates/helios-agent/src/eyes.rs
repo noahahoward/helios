@@ -32,6 +32,8 @@ pub struct Eyes {
     permissions: Arc<dyn Permissions>,
     /// macOS shows its question only once, and nobody wants to be asked with every task.
     was_asked: AtomicBool,
+    /// It was there, so that its loss is worth waiting for again.
+    was_there: AtomicBool,
     _ends_with_a_stop: Subscription,
 }
 
@@ -48,7 +50,13 @@ impl Eyes {
                 held.stop();
             }
         });
-        Self { feed, permissions, was_asked: AtomicBool::new(false), _ends_with_a_stop: signal.on_trip(move |_| stopped.stop()) }
+        Self {
+            feed,
+            permissions,
+            was_asked: AtomicBool::new(false),
+            was_there: AtomicBool::new(false),
+            _ends_with_a_stop: signal.on_trip(move |_| stopped.stop()),
+        }
     }
 
     /// For one task. The feed ends with it.
@@ -155,6 +163,20 @@ impl Drop for Sight<'_> {
 }
 
 impl Sight<'_> {
+    /// Whether it is worth waiting for the permission to see: when it was taken away, and otherwise only the first time, or every
+    /// task of a user who does not want pictures would stand still.
+    pub fn is_waiting_for_permission(&mut self) -> bool {
+        let Eyes { permissions, was_asked, was_there, .. } = self.eyes;
+        if self.is_over {
+            return false;
+        }
+        if permissions.state(Permission::Screen) == Allowed::All {
+            was_there.store(true, SeqCst);
+            return false;
+        }
+        was_there.swap(false, SeqCst) | !was_asked.swap(true, SeqCst)
+    }
+
     /// No pictures for now.
     pub fn close(&mut self) {
         self.eyes.feed.stop();
@@ -258,7 +280,8 @@ impl Sight<'_> {
     }
 
     fn failed(&mut self, problem: &Problem) -> &'static str {
-        self.is_over = problem.code == ErrorCode::ScreenNotAllowed;
+        // A permission that was taken away is waited for, and nobody has ended anything.
+        self.is_over = problem.code == ErrorCode::ScreenNotAllowed && self.eyes.permissions.state(Permission::Screen) == Allowed::All;
         // A window that has just moved or closed is there again with the next turn.
         if problem.code != ErrorCode::TargetGone {
             self.not_before = Some(Instant::now() + TRY_AGAIN);

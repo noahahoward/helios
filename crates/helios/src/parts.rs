@@ -165,6 +165,7 @@ pub fn screen(
         signal: signal.clone(),
         goes_along: Arc::new(move || settings.get(&helios_core::settings::POINTER_GOES_ALONG)),
         own_pid: std::process::id(),
+        allowance: helios_agent::Allowance::new(Arc::new(helios_mac::MacPermissions)),
     };
     Screen { hand, takeover: Some(takeover), eyes: Some(eyes) }
 }

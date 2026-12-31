@@ -143,6 +143,8 @@ pub struct Hand {
     /// Asked before every action, so that a change in the settings counts at once.
     pub goes_along: Arc<dyn Fn() -> bool + Send + Sync>,
     pub own_pid: u32,
+    /// For a permission that is missing in the middle of a task.
+    pub allowance: crate::Allowance,
 }
 
 /// Why something was not done, for the model.
@@ -848,7 +850,7 @@ impl Hand {
             self.follow(work, action, front);
             let scene = match self.read(&work.app) {
                 Ok(scene) => scene,
-                Err(problem) if problem.code == ErrorCode::VaultInFront => return Err(problem),
+                Err(problem) if matches!(problem.code, ErrorCode::VaultInFront | ErrorCode::ControlNotAllowed) => return Err(problem),
                 Err(_) => continue,
             };
             let now = Seen::of(&scene);
