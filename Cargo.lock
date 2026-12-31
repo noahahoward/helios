@@ -1759,6 +1759,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "helios-connect"
+version = "0.0.1"
+dependencies = [
+ "helios-core",
+ "ureq",
+]
+
+[[package]]
 name = "helios-core"
 version = "0.0.1"
 dependencies = [
@@ -1835,6 +1843,7 @@ version = "0.0.1"
 dependencies = [
  "helios-core",
  "helios-platform",
+ "helios-test",
  "sha2",
 ]
 

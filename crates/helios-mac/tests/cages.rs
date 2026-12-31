@@ -147,6 +147,33 @@ fn the_downloader_gets_no_files() {
     fs::remove_file(other).unwrap();
 }
 
+/// It holds a key and talks to a stranger. Only a server of this test is asked, on this computer.
+#[test]
+fn the_one_that_connects_gets_no_files_and_no_door_of_its_own() {
+    let place = Place::new("connect");
+    let secret = place.0.join("secret");
+    fs::write(&secret, "secret\n").unwrap();
+    let other = std::env::temp_dir().join(format!("helios-connect-secret-{}", std::process::id()));
+    fs::write(&other, "secret\n").unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let set = format!("MODEL=/etc/hosts; SECRET='{}'; OWN='{}'; PORT={port}\n{ESCAPE}", secret.display(), place.0.display());
+    let set = format!("{set}try other 'read -r x < \"{}\"'\ntry udp 'echo x > /dev/udp/127.0.0.1/{port}'\n", other.display());
+    let mut child = cages().start(Cage::Connect, "/bin/bash".as_ref(), &["-c".into(), set], &[], &place.0).unwrap();
+    let mut said = String::new();
+    child.output().unwrap().read_to_string(&mut said).unwrap();
+    fs::remove_file(other).unwrap();
+    assert_eq!(said, "model yes\nsecret no\nown no\noutside no\nrules no\nport yes\nprogram no\nend\nother no\nudp no\n");
+    // Nobody can come in through it.
+    let words = ["-l", "127.0.0.1", "0"].map(String::from);
+    let mut listens = cages().start(Cage::Connect, "/usr/bin/nc".as_ref(), &words, &[], &place.0).unwrap();
+    let end = Instant::now() + Duration::from_secs(3);
+    while listens.is_running() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!listens.is_running(), "it could open a door");
+}
+
 /// What `bash` can do in this cage, with a file it was given, a secret, its own folder and a port on this computer.
 fn tries(cage: Cage, name: &str) -> Vec<String> {
     let place = Place::new(name);

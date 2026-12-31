@@ -111,6 +111,11 @@ pub enum ErrorCode {
     OutsideKey,
     OutsideLimit,
     OutsideUnreachable,
+    OutsideNoKey,
+    OutsideBlocked,
+    OutsideMoved,
+    OutsideRefused,
+    OutsideNoPictures,
     ControllerStuck,
     Unsupported,
 }
@@ -182,6 +187,11 @@ impl ErrorCode {
         ErrorCode::OutsideKey,
         ErrorCode::OutsideLimit,
         ErrorCode::OutsideUnreachable,
+        ErrorCode::OutsideNoKey,
+        ErrorCode::OutsideBlocked,
+        ErrorCode::OutsideMoved,
+        ErrorCode::OutsideRefused,
+        ErrorCode::OutsideNoPictures,
         ErrorCode::ControllerStuck,
         ErrorCode::Unsupported,
     ];
@@ -254,6 +264,11 @@ impl ErrorCode {
             ErrorCode::OutsideKey => "outside_key",
             ErrorCode::OutsideLimit => "outside_limit",
             ErrorCode::OutsideUnreachable => "outside_unreachable",
+            ErrorCode::OutsideNoKey => "outside_no_key",
+            ErrorCode::OutsideBlocked => "outside_blocked",
+            ErrorCode::OutsideMoved => "outside_moved",
+            ErrorCode::OutsideRefused => "outside_refused",
+            ErrorCode::OutsideNoPictures => "outside_no_pictures",
             ErrorCode::ControllerStuck => "controller_stuck",
             ErrorCode::Unsupported => "unsupported",
         }
@@ -348,6 +363,15 @@ impl Problem {
             ErrorCode::OutsideKey => format!("{} did not accept the key.", self.the("The outside server")),
             ErrorCode::OutsideLimit => format!("{} takes no more requests right now.", self.the("The outside server")),
             ErrorCode::OutsideUnreachable => format!("{} cannot be reached.", self.the("The outside server")),
+            ErrorCode::OutsideNoKey => format!("The key for {} is not in your keychain any more. Enter it again.", self.the("the outside server")),
+            ErrorCode::OutsideBlocked => {
+                format!("Nothing was sent to {}, because only a server at home may work without https.", self.the("the outside server"))
+            }
+            ErrorCode::OutsideMoved => {
+                format!("{} wants to send Helios on to another address. Enter that one if you trust it.", self.the("The outside server"))
+            }
+            ErrorCode::OutsideRefused => format!("{} did not carry out the request. Check what you entered under Advanced.", self.the("The outside server")),
+            ErrorCode::OutsideNoPictures => format!("{} gets no pictures from Helios. You can change that under Advanced.", self.the("The outside model")),
             ErrorCode::ControllerStuck => "The fast part got stuck and was ended.".into(),
             ErrorCode::Unsupported => "This does not work on this computer.".into(),
         }
@@ -399,6 +423,11 @@ impl Problem {
             ErrorCode::OutsideKey => ("Open Settings".into(), ErrorAction::OpenOwnSettings),
             ErrorCode::OutsideLimit => ("Open Settings".into(), ErrorAction::OpenOwnSettings),
             ErrorCode::OutsideUnreachable => ("Open Settings".into(), ErrorAction::OpenOwnSettings),
+            ErrorCode::OutsideNoKey => ("Open Settings".into(), ErrorAction::OpenOwnSettings),
+            ErrorCode::OutsideBlocked => ("Open Settings".into(), ErrorAction::OpenOwnSettings),
+            ErrorCode::OutsideMoved => ("Open Settings".into(), ErrorAction::OpenOwnSettings),
+            ErrorCode::OutsideRefused => ("Open Settings".into(), ErrorAction::OpenOwnSettings),
+            ErrorCode::OutsideNoPictures => ("Open Settings".into(), ErrorAction::OpenOwnSettings),
             _ => return None,
         };
         Some(ErrorButton { title, action })

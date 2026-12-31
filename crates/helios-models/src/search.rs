@@ -1,6 +1,6 @@
 //! Web search on this computer: SearXNG without a server. One button fetches it from its makers, checks every file, tries it
 //! out and takes everything back if something is wrong. It runs only while it is needed and in a cage of its own.
-use crate::{Fetch, Progress};
+use crate::{Fetch, Outside, Progress};
 use helios_core::{ErrorCode, Json, Problem, Result, paths::private_folder};
 use helios_platform::{Cage, Cages, Child, Computer};
 use sha2::{Digest, Sha256};
@@ -9,7 +9,7 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, MutexGuard,
+        Arc, Mutex, MutexGuard, OnceLock,
         atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
         mpsc,
     },
@@ -31,7 +31,7 @@ const IDLE: Duration = Duration::from_secs(300);
 const START_LIMIT: Duration = Duration::from_secs(30);
 const ANSWER_LIMIT: Duration = Duration::from_secs(12);
 /// Any question everybody can answer. It shows that searching works on this computer.
-const FIRST_QUESTION: &str = "Helios sun god";
+pub(crate) const FIRST_QUESTION: &str = "Helios sun god";
 const LONGEST_QUESTION: usize = 200;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,6 +112,8 @@ struct Shared {
     wake: Mutex<Box<dyn Fn() + Send>>,
     idle: Duration,
     pause: Duration,
+    /// The server of the user, if they have entered one under Advanced.
+    outside: OnceLock<Outside>,
 }
 
 #[derive(Clone)]
@@ -156,7 +158,14 @@ impl Search {
             wake: Mutex::new(Box::new(|| {})),
             idle,
             pause,
+            outside: OnceLock::new(),
         }))
+    }
+
+    /// While this one is switched on, it is asked instead of the one on this computer.
+    pub fn with_outside(self, outside: Outside) -> Self {
+        let _ = self.0.outside.set(outside);
+        self
     }
 
     /// `wake` runs on any thread whenever the page has to be drawn again.
@@ -388,11 +397,15 @@ impl Search {
     /// The pages that fit best. The first search starts the program, which takes less than a second. When `is_stopped` says so,
     /// it ends in the same moment, with everything it was loading.
     pub fn search(&self, question: &str, is_stopped: &dyn Fn() -> bool) -> Result<Vec<Hit>> {
+        let question: String = question.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(LONGEST_QUESTION).collect();
+        // Never one after the other: if the one the user chose gives no answer, that is the answer.
+        if let Some(outside) = self.0.outside.get().filter(|outside| outside.on().is_some()) {
+            return outside.search(&question, is_stopped);
+        }
         if !self.is_installed() {
             self.0.was_missed.store(true, SeqCst);
             return Err(Problem::new(ErrorCode::SearchNotInstalled));
         }
-        let question: String = question.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(LONGEST_QUESTION).collect();
         let mut place = lock(&self.0.running);
         *lock(&self.0.until) = None;
         let mut old = place.take();
@@ -708,6 +721,30 @@ mod tests {
         }
         assert_eq!(b.alive(), 0);
         assert_eq!(b.search().unwrap().len(), 1, "and comes back");
+    }
+
+    /// Neither helps out for the other.
+    #[test]
+    fn no_fallback() {
+        let b = Bench::new("fallback", &["one"]);
+        b.install();
+        let server = helios_test::ScriptedServer::new(&["offline\n", "ok\n{\"results\":[]}"]);
+        let settings = helios_core::Settings::open(&b.folder.join("settings.json"));
+        let outside = Outside::new(crate::outside::Job::Search, Arc::new(server.clone()), "/x".into(), settings, Arc::new(helios_test::FakeSecrets::default()));
+        let search = b.search.clone().with_outside(outside.clone());
+        let asked_here = || b.cages.asked.lock().unwrap().len();
+        outside.set_address("https://search.example.com").unwrap();
+        *b.cages.says.lock().unwrap() = r#"{"problem":"x"}"#.into();
+        assert_eq!(search.search("sun", &|| false).unwrap_err().code, ErrorCode::SearchFailed);
+        assert_eq!((asked_here(), server.count()), (2, 0), "entered, but not switched on");
+        assert!(outside.agree(&outside.notice().unwrap()));
+        assert_eq!(search.search("sun", &|| false).unwrap_err().code, ErrorCode::OutsideUnreachable);
+        assert_eq!((search.search("  sun\n god ", &|| false), asked_here(), server.count()), (Ok(vec![]), 2, 2));
+        assert!(server.heard.lock().unwrap()[1].0.contains("q=sun%20god&"));
+        search.remove();
+        server.answers.lock().unwrap().push_back("limit\n".into());
+        assert_eq!(search.search("sun", &|| false).unwrap_err().code, ErrorCode::OutsideLimit);
+        assert!(!search.was_missed(), "nobody needs the one here");
     }
 
     #[test]

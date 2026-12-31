@@ -3,6 +3,8 @@
 #[cfg(unix)]
 mod engine;
 mod input;
+#[cfg(unix)]
+mod outside;
 
 #[cfg(unix)]
 pub use engine::ScriptedEngine;
@@ -12,6 +14,8 @@ use helios_platform::{
     Shortcuts,
 };
 pub use input::FakeInput;
+#[cfg(unix)]
+pub use outside::{FakeSecrets, ScriptedServer};
 use raw_window_handle::HasWindowHandle;
 use std::{
     cell::{Cell, RefCell},
