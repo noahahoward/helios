@@ -68,7 +68,8 @@ pub enum Phase {
     Stopping,
     Stopped,
     Done(String),
-    Unconfirmed,
+    /// With what the model says about it.
+    Unconfirmed(String),
     /// Something the user asked to be told now. It stays until somebody has seen it.
     Reminder(String),
     Failed(Problem),
@@ -91,7 +92,8 @@ impl Phase {
             Self::Done(answer) if answer.is_empty() => "Done".into(),
             Self::Done(answer) => answer.clone(),
             Self::Reminder(about) => format!("Reminder: {about}"),
-            Self::Unconfirmed => "Finished, but I could not confirm it".into(),
+            Self::Unconfirmed(answer) if answer.is_empty() => "Finished, but I could not confirm it".into(),
+            Self::Unconfirmed(answer) => format!("{answer}\n\nHelios could not see for sure that it worked."),
             Self::Failed(problem) => problem.message(),
         }
     }
@@ -102,7 +104,7 @@ impl Phase {
     }
 
     pub fn is_over(&self) -> bool {
-        matches!(self, Self::Stopped | Self::Done(_) | Self::Unconfirmed | Self::Reminder(_) | Self::Failed(_))
+        matches!(self, Self::Stopped | Self::Done(_) | Self::Unconfirmed(_) | Self::Reminder(_) | Self::Failed(_))
     }
 }
 
@@ -112,6 +114,8 @@ pub trait Runner: Send + Sync {
     fn run(&self, task: NewTask, stop: StopToken, report: &dyn Fn(Phase));
     /// The user adds something to the running task.
     fn add(&self, addition: NewTask);
+    /// The user has pressed a shortcut of Helios. That is not taking over.
+    fn shortcut(&self) {}
 }
 
 #[cfg(test)]
@@ -140,7 +144,7 @@ mod tests {
         for phase in [Phase::Thinking, Phase::Checking, Phase::WaitingForUser, Phase::Paused, Phase::Stopping] {
             assert!(phase.is_running() && !phase.is_over(), "{phase:?}");
         }
-        for phase in [Phase::Stopped, Phase::Done("x".into()), Phase::Unconfirmed, Phase::Failed(Problem::new(ErrorCode::Stuck))] {
+        for phase in [Phase::Stopped, Phase::Done("x".into()), Phase::Unconfirmed(String::new()), Phase::Failed(Problem::new(ErrorCode::Stuck))] {
             assert!(!phase.is_running() && phase.is_over(), "{phase:?}");
         }
         assert!(!Phase::Idle.is_running() && !Phase::Idle.is_over());

@@ -135,8 +135,8 @@ fn finds_a_control_that_has_moved() {
 fn asks_and_does_what_the_user_says() {
     for (answer, verdict, log) in [
         (Answer::Once, Verdict::NoEffect, vec!["press send"]),
-        (Answer::No, Verdict::Refused, vec![]),
-        (Answer::Instead("save it as a draft".into()), Verdict::Refused, vec![]),
+        (Answer::No, Verdict::Declined, vec![]),
+        (Answer::Instead("save it as a draft".into()), Verdict::Declined, vec![]),
     ] {
         let mut b = Bench::new(vec![control(Role::Button, "Send", 0)]);
         let titles = b.answers(answer.clone());
@@ -413,7 +413,7 @@ fn goes_on_in_the_app_that_was_opened() {
     // One that lies where anybody can put it, and the user has not named it.
     b.screen.world().installed = vec![(AppId("x.evil".into()), "Helper".into(), "/tmp/Helper.app".into())];
     let titles = b.answers(Answer::No);
-    assert_eq!((b.act(Action::OpenApp("Helper".into())).unwrap().verdict, titles.lock().unwrap().len()), (Verdict::Refused, 1));
+    assert_eq!((b.act(Action::OpenApp("Helper".into())).unwrap().verdict, titles.lock().unwrap().len()), (Verdict::Declined, 1));
 }
 
 /// The user works in one app while Helios presses buttons in another. That is no reason to go on in the app of the user.
@@ -437,5 +437,5 @@ fn chooses_from_the_menu_bar() {
     assert_eq!((b.act(menu("Bold")).unwrap().verdict, b.screen.log()), (Verdict::Confirmed, vec!["press bold".to_string()]));
     assert_eq!((b.act(menu("No such item")).unwrap().verdict, b.screen.log()), (Verdict::Refused, vec![]));
     let titles = b.answers(Answer::No);
-    assert_eq!((b.act(menu("Send")).unwrap().verdict, titles.lock().unwrap().len(), b.screen.log()), (Verdict::Refused, 1, vec![]));
+    assert_eq!((b.act(menu("Send")).unwrap().verdict, titles.lock().unwrap().len(), b.screen.log()), (Verdict::Declined, 1, vec![]));
 }

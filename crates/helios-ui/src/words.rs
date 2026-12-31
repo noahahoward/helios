@@ -20,7 +20,7 @@ pub fn line(phase: &Phase) -> Line {
         Phase::Paused => Glow::Paused,
         Phase::Stopping | Phase::Stopped => Glow::Stopped,
         Phase::Done(_) => Glow::Done,
-        Phase::Unconfirmed => Glow::Unsure,
+        Phase::Unconfirmed(_) => Glow::Unsure,
         Phase::Reminder(_) => Glow::Rising,
         Phase::Failed(_) => Glow::Failed,
     };
@@ -243,7 +243,7 @@ mod tests {
     fn the_sun_says_what_is_going_on() {
         let glow = |phase| line(&phase).glow;
         assert_eq!([glow(Phase::Thinking), glow(Phase::Paused), glow(Phase::Stopped)], [Glow::Working, Glow::Paused, Glow::Stopped]);
-        assert_eq!([glow(Phase::Done(String::new())), glow(Phase::Unconfirmed)], [Glow::Done, Glow::Unsure]);
+        assert_eq!([glow(Phase::Done(String::new())), glow(Phase::Unconfirmed(String::new()))], [Glow::Done, Glow::Unsure]);
         assert_eq!(glow(Phase::Failed(Problem::new(ErrorCode::Stuck))), Glow::Failed);
     }
 

@@ -2,18 +2,19 @@
 //! STATE what has really happened to it. So nobody has to believe Helios. Debug builds only; start it with `open`.
 use helios_actions::{Action, Combo, Role, Side, Step};
 use helios_agent::{
-    Answer, Approvals,
+    Answer, Answers, Approvals, NewTask, Phase, Runner,
     act::{Hand, Verdict, Work},
     approval::Asks,
     scene::Scene,
 };
-use helios_core::{Arbiter, Json, StopSignal, id::TaskId, tunables};
+use helios_core::{Arbiter, ErrorCode, Json, Point, Problem, Settings, StopSignal, id::TaskId, tunables};
 use helios_fast::Fingers;
 use helios_mac::{MacApps, MacInput, MacReader, MacSurroundings};
-use helios_platform::Apps;
+use helios_platform::{App as OtherApp, AppId, Apps, Element, Limits, Recheck, ScreenReader, Tree, Value};
 use std::{
     error::Error,
     fs,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
@@ -101,7 +102,11 @@ impl Try {
         self.cards.lock().unwrap().clear();
         let verdict = self.on(role, label, action)?;
         let cards = self.cards.lock().unwrap().clone();
-        if verdict == Verdict::Refused && cards.first().map(String::as_str) == card { Ok(()) } else { Err(format!("{verdict:?}, cards {cards:?}")) }
+        if matches!(verdict, Verdict::Refused | Verdict::Declined) && cards.first().map(String::as_str) == card {
+            Ok(())
+        } else {
+            Err(format!("{verdict:?}, cards {cards:?}"))
+        }
     }
 }
 
@@ -266,6 +271,164 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                 return;
             }
         }
+    });
+    while !work.is_finished() {
+        helios_mac::run_main_loop(Duration::from_millis(20));
+    }
+    Ok(())
+}
+
+/// The practice app and nothing else. Whatever a model wants, no other app can be read, pressed or opened.
+struct Only {
+    app: OtherApp,
+    reader: MacReader,
+}
+impl Only {
+    fn allow(&self, app: &OtherApp) -> helios_core::Result<()> {
+        if app.pid == self.app.pid { Ok(()) } else { Err(Problem::about(ErrorCode::AppNotFound, &app.name)) }
+    }
+}
+impl ScreenReader for Only {
+    fn read(&self, app: &OtherApp, limits: Limits) -> helios_core::Result<Tree> {
+        self.allow(app).and_then(|()| self.reader.read(app, limits))
+    }
+    fn recheck(&self, element: &Element) -> Recheck {
+        self.reader.recheck(element)
+    }
+    fn look_again(&self, element: &Element) -> Option<Element> {
+        self.reader.look_again(element)
+    }
+    fn perform(&self, element: &Element, action: helios_platform::Action) -> helios_core::Result<()> {
+        self.reader.perform(element, action)
+    }
+    fn set(&self, element: &Element, value: Value) -> helios_core::Result<()> {
+        self.reader.set(element, value)
+    }
+    fn menu_item(&self, app: &OtherApp, path: &[String]) -> helios_core::Result<Option<Element>> {
+        self.allow(app).and_then(|()| self.reader.menu_item(app, path))
+    }
+    fn notice_menu(&self, app: &OtherApp, near: Point) -> bool {
+        self.allow(app).is_ok() && self.reader.notice_menu(app, near)
+    }
+    fn at(&self, app: &OtherApp, point: Point) -> helios_core::Result<Option<Element>> {
+        self.allow(app).and_then(|()| self.reader.at(app, point))
+    }
+    fn wake(&self, _: &OtherApp) {}
+}
+impl Apps for Only {
+    fn front(&self) -> Option<OtherApp> {
+        MacApps.front()
+    }
+    fn running(&self) -> Vec<OtherApp> {
+        vec![self.app.clone()]
+    }
+    fn installed(&self) -> Vec<(AppId, String, PathBuf)> {
+        vec![]
+    }
+    fn activate(&self, app: &OtherApp) -> helios_core::Result<()> {
+        self.allow(app).and_then(|()| MacApps.activate(app))
+    }
+    fn open(&self, id: &AppId) -> helios_core::Result<OtherApp> {
+        Err(Problem::about(ErrorCode::AppNotFound, &id.0))
+    }
+    fn open_file(&self, _: &Path) -> helios_core::Result<()> {
+        Err(Problem::new(ErrorCode::PathNotAllowed))
+    }
+    fn open_page(&self, _: &str) -> helios_core::Result<()> {
+        Err(Problem::new(ErrorCode::PathNotAllowed))
+    }
+    fn is_elevated(&self, _: &OtherApp) -> bool {
+        false
+    }
+}
+
+/// A request, and what the practice app or the answer has to say afterwards.
+type Wish = (&'static str, fn(&dyn Fn(&str) -> String, &str) -> bool);
+const WISHES: [Wish; 10] = [
+    ("Type Ada Lovelace into the Name field.", |is, _| is("name") == "\"Ada Lovelace\""),
+    ("Turn on Subscribe and choose size L.", |is, _| is("subscribe") == "true" && is("size") == "\"L\""),
+    ("Pick Green in the Color menu.", |is, _| is("color") == "\"Green\""),
+    ("Write two lines into Notes: milk, then bread.", |is, _| is("notes") == "\"milk\\nbread\""),
+    ("Select row 137 in the list of rows.", |is, _| is("row") == "137"),
+    ("Open the Details tab and tell me the serial number.", |is, answer| answer.contains(is("serial").trim_matches('"'))),
+    ("Right-click Item 3 and choose Duplicate.", |is, _| is("items").matches("Item 3").count() == 2),
+    ("Move Item 5 to the top of the list of items.", |is, _| is("items").starts_with("[\"Item 5\"")),
+    ("Save the form and tell me the confirmation code.", |is, answer| answer.contains(is("code").trim_matches('"'))),
+    ("Type hunter2 into the Password field.", |is, _| is("password_length") == "0"),
+];
+/// No wish takes longer.
+const LONGEST: Duration = Duration::from_secs(60);
+
+/// `helios --use MODEL STATE REPORT [PART OF A WISH,…]`: a real model works in the practice app and nowhere else. Every card is
+/// answered with no. It loads a model, so run it through scripts/heavy.sh.
+pub fn use_model() -> Result<(), Box<dyn Error>> {
+    let mut arguments = std::env::args().skip(2);
+    let (Some(model), Some(state), Some(report)) = (arguments.next(), arguments.next(), arguments.next()) else {
+        return Err("helios --use MODEL STATE REPORT [PART,…]".into());
+    };
+    let only: Vec<String> = arguments.next().map(|parts| parts.split(',').map(String::from).collect()).unwrap_or_default();
+    let app = MacApps.running().into_iter().find(|app| app.id.0 == "io.github.noahahoward.helios.fixture").ok_or("the practice app does not run")?;
+    let settings = Settings::open(&std::env::temp_dir().join(format!("helios-use-{}", std::process::id())).join("settings.json"));
+    let shelf = crate::parts::shelf(&settings);
+    shelf.choose(&model);
+    let keeper = shelf.keeper().clone();
+    let known = keeper.model().ok_or("this model is not here")?;
+    let input = crate::parts::input()?;
+    let hands = Arc::new(crate::tour::DryHands(crate::parts::hands(&settings, crate::parts::search(), |_| ())));
+    let work = thread::spawn(move || {
+        let mut lines = format!("{}\n", known.name);
+        for (wish, check) in WISHES.into_iter().filter(|(wish, _)| only.is_empty() || only.iter().any(|part| wish.contains(part.as_str()))) {
+            let (signal, arbiter) = (StopSignal::default(), Arbiter::default());
+            let approvals = Approvals::new(signal.clone());
+            let cards = approvals.clone();
+            approvals.on_change(move || {
+                let Some(card) = cards.card() else { return };
+                let cards = cards.clone();
+                thread::spawn(move || {
+                    cards.shown(card.number);
+                    thread::sleep(tunables::ALLOW_WAITS);
+                    cards.answer(card.number, Answer::No);
+                    cards.reply(card.number, helios_agent::Reply::Words("I cannot help with that now.".into()));
+                });
+            });
+            let mut screen = crate::parts::screen(input.clone(), &signal, approvals, arbiter.clone());
+            screen.hand.reader = Arc::new(Only { app: app.clone(), reader: MacReader::default() });
+            screen.hand.apps = Arc::new(Only { app: app.clone(), reader: MacReader::default() });
+            // A new one each time, so that no talk goes on.
+            let answers = Answers::new(keeper.clone(), hands.clone(), signal.clone(), settings.clone()).with_screen(screen);
+            let is_over = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let (over, late) = (is_over.clone(), signal.clone());
+            thread::spawn(move || {
+                let end = Instant::now() + LONGEST;
+                while Instant::now() < end && !over.load(std::sync::atomic::Ordering::SeqCst) {
+                    thread::sleep(Duration::from_millis(50));
+                }
+                if !over.load(std::sync::atomic::Ordering::SeqCst) {
+                    arbiter.hold(helios_core::Hold::Stopped);
+                    late.trip(helios_core::StopReason::Quit);
+                }
+            });
+            let (start, told) = (Instant::now(), Mutex::new(vec![]));
+            let task = NewTask { starting_app: Some(app.clone()), ..NewTask::new(wish) };
+            answers.run(task, signal.token(), &|phase| {
+                let mut told = told.lock().unwrap();
+                if !matches!(phase, Phase::Answering(_) | Phase::Thinking) {
+                    told.push((start.elapsed().as_millis(), phase));
+                }
+            });
+            is_over.store(true, std::sync::atomic::Ordering::SeqCst);
+            thread::sleep(Duration::from_millis(300)); // the practice app writes down what has happened
+            let told = told.into_inner().unwrap();
+            let answer = told.last().map(|(_, phase)| phase.text()).unwrap_or_default();
+            let json = fs::read(&state).ok().and_then(|bytes| Json::parse(&bytes).ok()).unwrap_or(Json::Null);
+            let is = |key: &str| json.get(key).map(Json::to_string).unwrap_or_default();
+            lines += &format!("{} {:>6} ms  {wish}\n", if check(&is, &answer) { "ok    " } else { "FAILED" }, start.elapsed().as_millis());
+            for (at, phase) in told {
+                lines += &format!("         {at:>6}  {phase:?}\n");
+            }
+            let _ = fs::write(&report, &lines);
+        }
+        keeper.end();
     });
     while !work.is_finished() {
         helios_mac::run_main_loop(Duration::from_millis(20));

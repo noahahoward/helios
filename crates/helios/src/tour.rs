@@ -88,7 +88,7 @@ pub fn run(folder: &Path) -> Result<(), Box<dyn Error>> {
         voice: None, // nobody has asked for the microphone here
     };
     let shelf = crate::parts::shelf(&settings);
-    let app = App::new(system, settings, Some(shelf), None, |_, _| Some(Arc::new(Actor)))?;
+    let app = App::new(system, settings, Some(shelf), None, |_, _, _| Some(Arc::new(Actor)))?;
     app.start();
     let tour = Rc::new(Tour { app, desk, folder: folder.into(), notes: RefCell::default(), before });
     let opened = Rc::new(RefCell::new(Instant::now()));
@@ -179,7 +179,7 @@ fn next(tour: Rc<Tour>, mut steps: VecDeque<Step>) {
 }
 
 /// Says what the model wants to do and does only what nobody can see: a test must not open anything on somebody's computer.
-struct DryHands(Arc<helios_ui::AppHands>);
+pub struct DryHands(pub Arc<helios_ui::AppHands>);
 impl helios_agent::answers::Hands for DryHands {
     fn tools(&self) -> Vec<helios_agent::tools::Tool> {
         self.0.tools()

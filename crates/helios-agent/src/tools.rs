@@ -1,5 +1,6 @@
 //! What a model that talks can do besides answering. The tools belong to Helios and not to a model: every reply has the same
 //! strict form, which the engine enforces, so any model can use them.
+use helios_actions::Choices;
 use helios_core::{ErrorCode, Json, Problem, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11,6 +12,9 @@ pub enum Tool {
     Timer,
     Remember,
     Search,
+    /// Works in an app: reads its window and acts in it.
+    UseApp,
+    Ask,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +26,8 @@ pub enum Call {
     Timer { minutes: u32, about: String },
     Remember(String),
     Search(String),
+    UseApp(String),
+    Ask(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +49,8 @@ impl Tool {
             Tool::Timer => "timer",
             Tool::Remember => "remember",
             Tool::Search => "search",
+            Tool::UseApp => "use_app",
+            Tool::Ask => "ask",
         }
     }
 
@@ -55,6 +63,10 @@ impl Tool {
             Tool::OpenPage => {
                 "open_page (address) opens a web page for the user, beginning with https://, only if the user wants to see it. You cannot read it"
             }
+            Tool::UseApp => {
+                "use_app (name) shows you the window of an app and lets you work in it: read, click, type. For everything the user wants to know or have done in an app"
+            }
+            Tool::Ask => "ask (question) asks the user, if only they can decide it or have to do something themselves, such as typing a password",
             Tool::Timer => "timer (minutes, about) reminds the user later, only if the user asks for a reminder",
             Tool::Remember => "remember (text) keeps a fact for all later talks, only if the user asks for it",
             Tool::Search => {
@@ -73,6 +85,8 @@ impl Tool {
             Tool::Timer => &[("minutes", "minutes"), ("about", "short")],
             Tool::Remember => &[("text", "long")],
             Tool::Search => &[("query", "short")],
+            Tool::UseApp => &[("name", "short")],
+            Tool::Ask => &[("question", "long")],
         }
     }
 }
@@ -80,12 +94,15 @@ impl Tool {
 /// How every reply begins.
 pub const START: &str = "{\"say\":\"";
 
-/// The form of a reply in the language of the engine, after `START`. The model can write nothing else.
-pub fn grammar(tools: &[Tool]) -> String {
+/// The form of a reply in the language of the engine, after `START`. The model can write nothing else. With a window before it, it
+/// can also choose one of the actions that are possible there.
+pub fn grammar(tools: &[Tool], screen: Option<&Choices>) -> String {
     let mut rules = String::from("root ::= char{0,200} \"\\\",\\\"do\\\":\" tool \"}\"\n");
     let field = |(name, rule): &(&str, &str)| format!("\",\\\"{name}\\\":\" {rule}");
     let tool = |tool: &Tool| format!("\"\\\"{}\\\"\" {}", tool.word(), tool.fields().iter().map(field).collect::<Vec<_>>().join(" "));
-    rules += &format!("tool ::= {}\n", tools.iter().map(tool).collect::<Vec<_>>().join(" | "));
+    let actions = screen.map(Choices::alternatives).unwrap_or_default();
+    rules += &format!("tool ::= {}\n", tools.iter().map(tool).chain(actions).collect::<Vec<_>>().join(" | "));
+    rules += &screen.map(Choices::rules).unwrap_or_default();
     rules += "short ::= \"\\\"\" char{1,120} \"\\\"\"\nlong ::= \"\\\"\" char{1,400} \"\\\"\"\nminutes ::= [1-9] [0-9]{0,3}\n";
     rules += "char ::= [^\"\\\\\\x7F\\x00-\\x1F] | [\\\\] ([\"\\\\bfnrt] | \"u\" [0-9a-fA-F]{4})\n";
     rules
@@ -143,6 +160,8 @@ pub fn parse(text: &str, tools: &[Tool]) -> Result<Reply> {
         Tool::OpenPage => Call::OpenPage(word("address")?),
         Tool::Remember => Call::Remember(word("text")?),
         Tool::Search => Call::Search(word("query")?),
+        Tool::UseApp => Call::UseApp(word("name")?),
+        Tool::Ask => Call::Ask(word("question")?),
         Tool::Timer => {
             let minutes = json.get("minutes").and_then(Json::as_int).and_then(|minutes| u32::try_from(minutes).ok());
             let minutes = minutes.filter(|minutes| (1..=MOST_MINUTES).contains(minutes)).ok_or_else(|| bad("minutes"))?;
@@ -226,7 +245,7 @@ pub fn private_words(text: &str, private: &str, by_user: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
-    const ALL: [Tool; 7] = [Tool::Answer, Tool::Calculate, Tool::OpenApp, Tool::OpenPage, Tool::Timer, Tool::Remember, Tool::Search];
+    const ALL: [Tool; 9] = [Tool::Answer, Tool::Calculate, Tool::OpenApp, Tool::OpenPage, Tool::Timer, Tool::Remember, Tool::Search, Tool::UseApp, Tool::Ask];
 
     #[test]
     fn reads_every_tool() {
@@ -237,6 +256,8 @@ mod tests {
         assert_eq!(call(r#""timer","minutes":10,"about":"pizza""#), Ok(Call::Timer { minutes: 10, about: "pizza".into() }));
         assert_eq!(call(r#""remember","text":"locker 212""#), Ok(Call::Remember("locker 212".into())));
         assert_eq!(call(r#""search","query":"weather""#), Ok(Call::Search("weather".into())));
+        assert_eq!(call(r#""use_app","name":"Mail""#), Ok(Call::UseApp("Mail".into())));
+        assert_eq!(call(r#""ask","question":"Which one?""#), Ok(Call::Ask("Which one?".into())));
     }
 
     #[test]
@@ -260,7 +281,7 @@ mod tests {
 
     #[test]
     fn the_form_offers_only_these_tools() {
-        let rules = grammar(&[Tool::Answer, Tool::Timer]);
+        let rules = grammar(&[Tool::Answer, Tool::Timer], None);
         assert!(rules.contains(r#"tool ::= "\"answer\"" ",\"text\":" "\"" char* "\"" | "\"timer\"" ",\"minutes\":" minutes ",\"about\":" short"#), "{rules}");
         assert!(!rules.contains("search") && rules.starts_with("root ::= char{0,200}"));
         for tool in ALL {

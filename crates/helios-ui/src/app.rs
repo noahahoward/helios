@@ -6,7 +6,7 @@ use crate::{
 };
 use helios_agent::{Approvals, Phase, Runner};
 use helios_core::{
-    ErrorCode, Hold, Point, Problem, Rect, Settings, StopReason, StopSignal,
+    Arbiter, ErrorCode, Hold, Point, Problem, Rect, Settings, StopReason, StopSignal,
     emergency::StopPart,
     error::ErrorAction,
     log,
@@ -152,10 +152,10 @@ impl App {
         settings: Settings,
         shelf: Option<Shelf>,
         search: Option<Search>,
-        runner: impl FnOnce(StopSignal, Approvals) -> Option<Arc<dyn Runner>>,
+        runner: impl FnOnce(StopSignal, Approvals, Arbiter) -> Option<Arc<dyn Runner>>,
     ) -> Result<Rc<Self>, slint::PlatformError> {
         let mut model = Model::new(None);
-        model.set_runner(runner(model.signal.clone(), model.approvals.clone()));
+        model.set_runner(runner(model.signal.clone(), model.approvals.clone(), model.arbiter.clone()));
         if let Some(shelf) = &shelf {
             // A download tells of itself several times a second. One look at a time is enough.
             let waits = Arc::new(AtomicBool::new(false));
@@ -1464,7 +1464,7 @@ mod tests {
                 voice: Some(VoiceParts { sound: Arc::new(voice.clone()), listener: Box::new(voice.clone()), speaker: Box::new(voice.clone()) }),
             };
             let (shelf, runner) = make(&folder, &settings);
-            let app = App::new(system, settings, shelf, Some(crate::no_search(&folder)), |signal, _| match runner {
+            let app = App::new(system, settings, shelf, Some(crate::no_search(&folder)), |signal, _, _| match runner {
                 Some(runner) => Some(runner(signal)),
                 None => with_model.then(|| worker.clone() as Arc<dyn Runner>),
             })

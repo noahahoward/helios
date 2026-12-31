@@ -241,6 +241,9 @@ impl Model {
         let mut any = false;
         while let Ok(news) = self.news.try_recv() {
             any = true;
+            if let (News::Pressed(_), Some(runner)) = (&news, &self.runner) {
+                runner.shortcut();
+            }
             match news {
                 News::Holds => self.holds_changed(),
                 News::Card => self.card_changed(),
@@ -351,7 +354,7 @@ impl Model {
         } else if self.was_stopped() {
             self.stopped(Phase::Stopped);
         } else {
-            let last = if self.reported.is_over() { self.reported.clone() } else { Phase::Unconfirmed };
+            let last = if self.reported.is_over() { self.reported.clone() } else { Phase::Unconfirmed(String::new()) };
             self.could_say(Reply::Result, &last, self.was_spoken);
             self.show(last);
             if let Some(next) = self.waiting.pop_front() {
@@ -1204,7 +1207,7 @@ mod tests {
     fn a_task_that_ends_without_a_word_is_not_forgotten() {
         let mut b = Bench::working();
         b.script.finish(None);
-        b.until_phase(Phase::Unconfirmed);
+        b.until_phase(Phase::Unconfirmed(String::new()));
     }
 
     /// Typing into Helios is not grabbing the computer, and what was paused before stays paused.

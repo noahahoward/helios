@@ -5,6 +5,8 @@ pub mod act;
 pub mod answers;
 pub mod approval;
 pub mod scene;
+#[cfg(unix)]
+pub mod screen;
 pub mod sums;
 pub mod task;
 pub mod tools;
@@ -12,4 +14,6 @@ pub mod tools;
 #[cfg(unix)]
 pub use answers::{Answers, Hands};
 pub use approval::{Answer, Approvals, Asks, Card, Fact, Question, Reply, Request, Sign, Typed};
+#[cfg(unix)]
+pub use screen::Screen;
 pub use task::{Attachment, AttachmentKind, Brain, NewTask, Phase, Runner, TaskOrigin};

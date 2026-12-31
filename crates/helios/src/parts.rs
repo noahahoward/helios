@@ -1,7 +1,12 @@
 //! The parts for macOS, put together.
-use helios_core::{Settings, paths};
+use helios_agent::{Approvals, Screen, act::Hand};
+use helios_core::{Arbiter, Settings, StopSignal, paths};
 use helios_engine::{Engines, Keeper};
-use helios_mac::{Keychain, MacApps, MacCages, MacComputer, MacDesk, MacListener, MacOverlay, MacPermissions, MacSession, MacShortcuts, MacSound, MacSpeaker};
+use helios_fast::{Fingers, Takeover};
+use helios_mac::{
+    Keychain, MacApps, MacCages, MacComputer, MacDesk, MacInput, MacListener, MacOverlay, MacPermissions, MacReader, MacSession, MacShortcuts, MacSound,
+    MacSpeaker, MacSurroundings,
+};
 use helios_models::{CagedFetch, Library, Outside, Search, outside::Job};
 use helios_platform::AppId;
 use helios_ui::{AppHands, Shelf, System, VoiceParts, shelf};
@@ -64,4 +69,35 @@ pub fn search() -> Search {
 
 pub fn hands(settings: &Settings, search: Search, ring: impl Fn(String) + Send + Sync + 'static) -> Arc<AppHands> {
     Arc::new(AppHands::new(Arc::new(MacApps), Arc::new(MacComputer), search, settings.clone(), ring))
+}
+
+/// Mouse and keyboard. On the main thread, because only there macOS tells which key has which letter.
+pub fn input() -> Result<Arc<MacInput>, &'static str> {
+    Ok(Arc::new(MacInput::new(objc2::MainThreadMarker::new().ok_or("Helios has to start on the main thread")?)))
+}
+
+/// What it takes to work in apps.
+pub fn screen(input: Arc<MacInput>, signal: &StopSignal, approvals: Approvals, arbiter: Arbiter) -> Screen {
+    let fingers = Arc::new(Fingers::new(input.clone(), arbiter.clone()));
+    // Whatever holds Helios also takes its hands off the keys, on the thread that holds it.
+    let held = fingers.clone();
+    arbiter.on_change(move |hold| {
+        if hold.is_some_and(|hold| hold != helios_core::Hold::Voice) {
+            held.let_go();
+        }
+    });
+    let card = approvals.clone();
+    let takeover = Takeover::new(input, fingers.clone(), arbiter.clone(), move || !card.is_open());
+    let hand = Hand {
+        reader: Arc::new(MacReader::default()),
+        apps: Arc::new(MacApps),
+        around: Arc::new(MacSurroundings),
+        fingers,
+        approvals,
+        arbiter,
+        signal: signal.clone(),
+        puts_back: true,
+        own_pid: std::process::id(),
+    };
+    Screen { hand, takeover: Some(takeover) }
 }

@@ -31,6 +31,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return hands::run();
     }
     #[cfg(debug_assertions)]
+    if std::env::args().nth(1).as_deref() == Some("--use") {
+        return hands::use_model();
+    }
+    #[cfg(debug_assertions)]
     if std::env::args().nth(1).as_deref() == Some("--read") {
         return tour::read();
     }
@@ -56,7 +60,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let search = parts::search().with_outside(outside_search.clone());
     let known = engines.clone();
     let hands = parts::hands(&settings, search.clone(), helios_ui::App::remind);
-    let answers = move |signal, _| Some(std::sync::Arc::new(helios_agent::Answers::new(engines, hands, signal, kept)) as _);
+    let screen = parts::input()?;
+    let answers = move |signal: helios_core::StopSignal, approvals, arbiter| {
+        let screen = parts::screen(screen, &signal, approvals, arbiter);
+        Some(std::sync::Arc::new(helios_agent::Answers::new(engines, hands, signal, kept).with_screen(screen)) as _)
+    };
     let app = helios_ui::App::new(parts::system()?, settings, Some(shelf), Some(search), answers)?;
     app.connect_outside(known, outside_search);
     app.start();

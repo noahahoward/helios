@@ -39,6 +39,8 @@ pub enum Verdict {
     NoEffect,
     /// Not done, for a reason the model gets to know.
     Refused,
+    /// Not done, because the user did not want it.
+    Declined,
 }
 
 pub struct Outcome {
@@ -66,6 +68,10 @@ impl Work {
     pub fn new(task: TaskId, by_user: &str, app: App) -> Self {
         Self { task, by_user: by_user.into(), has_read_outside: false, app, used: HashSet::new(), typed: HashSet::new(), came_up: Cell::new(false) }
     }
+    /// The user has asked from this app, so nobody is surprised if something happens in it.
+    pub fn expects(&mut self, app: &App) {
+        self.used.insert(app.id.clone());
+    }
     fn window(&self, scene: &Scene) -> (AppId, String) {
         (scene.tree.app.id.clone(), scene.tree.window.as_ref().map(|window| window.title.clone()).unwrap_or_default())
     }
@@ -87,6 +93,9 @@ pub struct Hand {
 /// Why something was not done, for the model.
 fn refused(scene: Scene, why: impl Into<String>) -> Outcome {
     Outcome { verdict: Verdict::Refused, line: format!("not done: {}", why.into()), scene }
+}
+fn declined(scene: Scene, why: impl Into<String>) -> Outcome {
+    Outcome { verdict: Verdict::Declined, ..refused(scene, why) }
 }
 
 impl Hand {
@@ -138,14 +147,14 @@ impl Hand {
             Level::Ask => {
                 match self.approvals.ask(self.request(work, &scene, action, first), stop) {
                     Answer::Once | Answer::ForTask => {}
-                    Answer::No => return Ok(refused(scene, "the user said no to this")),
+                    Answer::No => return Ok(declined(scene, "the user said no to this")),
                     Answer::Instead(words) => {
                         work.by_user += &format!("\n{words}");
-                        return Ok(refused(scene, format!("the user said instead: \"{words}\"")));
+                        return Ok(declined(scene, format!("the user said instead: \"{words}\"")));
                     }
                     Answer::Expired => {
                         self.arbiter.hold(helios_core::Hold::Button);
-                        return Ok(refused(scene, "the user did not answer"));
+                        return Ok(declined(scene, "the user did not answer"));
                     }
                 }
                 self.signal.check(stop)?;

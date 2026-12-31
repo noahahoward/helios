@@ -1,0 +1,209 @@
+//! Works in the user's apps for a model that talks: shows it a window, carries out the one action it chooses, tells it what has
+//! happened, and begins anew. No window is read before the model has asked for an app. What is judged, asked and really done is
+//! decided in `act`.
+use crate::{
+    NewTask, Phase, Question, Reply,
+    act::{Hand, Verdict, Work},
+    scene::Scene,
+};
+use helios_actions::{Action, Choices, Step, text::clean};
+use helios_core::{Epoch, ErrorCode, Hold, Problem, Result, StopToken, id::TaskId};
+use helios_fast::Takeover;
+use helios_platform::{App, Tree};
+use std::{
+    collections::{HashMap, hash_map::DefaultHasher},
+    hash::{Hash, Hasher},
+};
+
+/// Actions before the user is asked whether it should go on.
+const MANY_STEPS: usize = 40;
+/// So often in a row nothing may come of it.
+const MOST_FAILURES: usize = 6;
+const AGAIN: &str = "not done: you have tried exactly this on exactly this screen. Do something else, or ask the user.";
+
+/// What it takes to work in apps.
+pub struct Screen {
+    pub hand: Hand,
+    /// Notices when the user takes the mouse or the keyboard. Runs only while Helios works in an app.
+    pub takeover: Option<Takeover>,
+}
+
+/// One task that works in an app. While it exists, the user's hands are watched.
+pub(crate) struct Seat<'a> {
+    screen: &'a Screen,
+    pub work: Work,
+    now: Option<(Scene, String, Epoch)>,
+    steps: usize,
+    limit: usize,
+    failures: usize,
+    last: Option<Verdict>,
+    /// How often an action was tried on the same screen, and whether something came of it.
+    tried: HashMap<u64, (usize, bool)>,
+    is_challenged: bool,
+}
+impl Drop for Seat<'_> {
+    fn drop(&mut self) {
+        if let Some(takeover) = &self.screen.takeover {
+            takeover.stop();
+        }
+    }
+}
+
+/// The actions there are, for the instructions. They are the same for the whole talk, so the engine has to read them only once.
+pub(crate) fn lines() -> Vec<&'static str> {
+    let one = || vec!["e1".to_string()];
+    let any = vec!["e1".to_string(), "e2".to_string()];
+    Choices { pressable: one(), editable: one(), scrollable: one(), any, has_menu: true, can_look: false, can_point: false }.lines()
+}
+
+impl Screen {
+    /// Begins to work in the app with this name. The app from which the user asked needs nothing opened. `find` knows the real
+    /// names of all others. Without a seat it was not to be, and the line says why.
+    pub(crate) fn sit(
+        &self,
+        name: &str,
+        find: &dyn Fn(&str) -> Option<String>,
+        task: &NewTask,
+        by_user: &str,
+        stop: StopToken,
+    ) -> Result<(Option<Seat<'_>>, String)> {
+        let front = || self.hand.apps.front().filter(|app| app.pid != self.hand.own_pid);
+        let start = task.starting_app.clone().or_else(front);
+        let is_meant = |app: &App| app.name.to_lowercase() == name.trim().to_lowercase();
+        let is_here = start.as_ref().is_some_and(is_meant);
+        let app = start.clone().ok_or_else(|| Problem::about(ErrorCode::AppNotFound, name))?;
+        let mut work = Work::new(TaskId::new(), by_user, app);
+        // From the first look on, everything is something from outside.
+        work.has_read_outside = true;
+        if let Some(app) = &task.starting_app {
+            work.expects(app); // the user has asked from there
+        }
+        let mut seat =
+            Seat { screen: self, work, now: None, steps: 0, limit: MANY_STEPS, failures: 0, last: None, tried: HashMap::new(), is_challenged: false };
+        if let Some(takeover) = &self.takeover {
+            takeover.start();
+        }
+        if is_here {
+            return Ok((Some(seat), format!("You work in {} now.", seat_name(&start))));
+        }
+        let line = seat.go_to(name, find, stop)?;
+        let has_come = seat.last == Some(Verdict::Confirmed);
+        seat.last = None;
+        Ok((has_come.then_some(seat), line))
+    }
+}
+
+fn seat_name(app: &Option<App>) -> String {
+    app.as_ref().map(|app| app.name.clone()).unwrap_or_default()
+}
+
+impl Seat<'_> {
+    /// To another app, by the same way and the same rules as every action.
+    pub fn go_to(&mut self, name: &str, find: &dyn Fn(&str) -> Option<String>, stop: StopToken) -> Result<String> {
+        if self.work.app.name.to_lowercase() == name.trim().to_lowercase() {
+            self.last = Some(Verdict::Confirmed);
+            return Ok(format!("You work in {} already.", self.work.app.name));
+        }
+        let real = find(name).ok_or_else(|| Problem::about(ErrorCode::AppNotFound, name))?;
+        self.wait(&|_| ())?;
+        let app = self.work.app.clone();
+        let empty = Tree { app, window: None, menu: vec![], elements: vec![], default_button: None, menu_is_open: false, truncated: false, is_unsure: false };
+        self.now = Some((Scene::new(empty), String::new(), self.screen.hand.arbiter.epoch()));
+        self.act(&Step { action: Action::OpenApp(real), expect: String::new() }, stop)
+    }
+
+    /// Until nothing holds Helios any more.
+    fn wait(&self, report: &dyn Fn(Phase)) -> Result<()> {
+        let arbiter = &self.screen.hand.arbiter;
+        if arbiter.current().is_some_and(|hold| hold != Hold::Voice) {
+            report(Phase::Paused);
+        }
+        arbiter.wait_until_clear()
+    }
+
+    /// The window as it is now, in words for the model. All of it comes from the screen.
+    pub fn look(&mut self, report: &dyn Fn(Phase)) -> Result<String> {
+        self.now = None;
+        self.wait(report)?;
+        // Before reading: whatever happens from here on makes the picture old.
+        let epoch = self.screen.hand.arbiter.epoch();
+        if self.steps == 0 {
+            report(Phase::Reading(self.work.app.name.clone()));
+        }
+        let scene = self.screen.hand.read(&self.work.app)?;
+        let window = scene.tree.window.as_ref().map(|window| format!("window \"{}\"\n", clean(&window.title))).unwrap_or_default();
+        let words = window + &scene.outline();
+        self.now = Some((scene, words.clone(), epoch));
+        Ok(words)
+    }
+
+    pub fn choices(&self) -> Option<Choices> {
+        self.now.as_ref().map(|(scene, ..)| scene.choices())
+    }
+
+    /// One action on the window the model has just seen. The line is for the model.
+    pub fn act(&mut self, step: &Step, stop: StopToken) -> Result<String> {
+        let (scene, words, epoch) = self.now.take().ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;
+        self.steps += 1;
+        // The numbers of the controls mean something only together with the screen they stand on.
+        let mut hasher = DefaultHasher::new();
+        (&words, format!("{:?}", step.action)).hash(&mut hasher);
+        let key = hasher.finish();
+        let is_wait = matches!(step.action, Action::Wait { .. });
+        if !is_wait && self.tried.get(&key).is_some_and(|(times, has_worked)| *times > 2 || !has_worked) {
+            self.failures += 1;
+            self.last = Some(Verdict::Refused);
+            return Ok(AGAIN.into());
+        }
+        let hand = &self.screen.hand;
+        match hand.act(&mut self.work, scene, step, epoch, stop) {
+            Ok(outcome) => {
+                let has_worked = matches!(outcome.verdict, Verdict::Confirmed | Verdict::Unexpected);
+                self.failures = if has_worked { 0 } else { self.failures + 1 };
+                let tried = self.tried.entry(key).or_insert((0, has_worked));
+                *tried = (tried.0 + 1, has_worked);
+                self.last = Some(outcome.verdict);
+                Ok(outcome.line)
+            }
+            // A pause also ends an action. Only a stop ends the task.
+            Err(problem) if problem.code == ErrorCode::Stopped => {
+                hand.signal.check(stop)?;
+                self.last = Some(Verdict::NoEffect);
+                Ok("The user has taken over for a while. Your last action was not finished. Look at the screen as it is now.".into())
+            }
+            Err(problem) if matches!(problem.code, ErrorCode::ControlNotAllowed | ErrorCode::SessionLocked | ErrorCode::InputBlocked) => Err(problem),
+            Err(problem) => {
+                self.failures += 1;
+                self.last = Some(Verdict::Refused);
+                Ok(format!("not done: {}", problem.message()))
+            }
+        }
+    }
+
+    /// Whether it may go on. After many steps the user decides.
+    pub fn may_go_on(&mut self, stop: StopToken) -> bool {
+        if self.failures >= MOST_FAILURES {
+            return false;
+        }
+        if self.steps < self.limit {
+            return true;
+        }
+        let question = Question { text: "This is taking long. Should Helios go on?".into(), options: vec!["Go on".into(), "End it here".into()] };
+        let goes_on = self.screen.hand.approvals.question(question, stop) == Reply::Option(0);
+        if goes_on {
+            self.limit += MANY_STEPS;
+        } else {
+            self.failures = MOST_FAILURES;
+        }
+        goes_on
+    }
+
+    /// The last thing it did has shown, or the user did not want it. If not, nobody may simply say that it is done.
+    pub fn is_settled(&self) -> bool {
+        matches!(self.last, None | Some(Verdict::Confirmed | Verdict::Declined))
+    }
+    /// True once: the model has to look again before its answer counts.
+    pub fn challenge(&mut self) -> bool {
+        !self.is_settled() && !std::mem::replace(&mut self.is_challenged, true)
+    }
+}
