@@ -65,6 +65,7 @@ pub fn system(settings: &Settings) -> Result<System, &'static str> {
         session: Box::new(MacSession::default()),
         shortcuts: Box::new(MacShortcuts::new(main)),
         files: Some((AppId("com.apple.finder".into()), "Finder".into())),
+        reader: Some(Arc::new(MacReader::default())),
         // Making them opens nothing and asks for nothing.
         voice: Some(voice(settings)),
         updater: updater(),

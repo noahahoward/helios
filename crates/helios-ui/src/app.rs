@@ -5,6 +5,7 @@ use crate::{
     shelf::{self, Standing},
     words,
 };
+use helios_actions::Group;
 use helios_agent::{Approvals, Phase, Runner};
 use helios_core::{
     ErrorCode, Hold, Point, Problem, Rect, Settings, StopReason,
@@ -21,7 +22,7 @@ use helios_core::{
 };
 use helios_models::{Fit, Progress, Search, search};
 use helios_platform::{
-    Allowed, App as OtherApp, AppId, Apps, Choice, Cursor, Desk, DeskNews, Overlay, Permission, Permissions, SessionNews, Shortcut, Shortcuts,
+    Allowed, App as OtherApp, AppId, Apps, Choice, Cursor, Desk, DeskNews, Overlay, Permission, Permissions, ScreenReader, SessionNews, Shortcut, Shortcuts,
 };
 use helios_screens::{
     Advanced, AppRow, BarWindow, CardWindow, Command, FileChip, KeyRow, MainWindow, ModelRow, SearchState, SettingsWindow, StatusWindow, Theme, Tray,
@@ -63,6 +64,8 @@ pub struct System {
     pub shortcuts: Box<dyn Shortcuts>,
     /// The app that shows files. It runs everywhere, so it is offered from the start.
     pub files: Option<(AppId, String)>,
+    /// For asking a browser for its page before a task needs it.
+    pub reader: Option<Arc<dyn ScreenReader>>,
     /// None where nobody can talk to Helios.
     pub voice: Option<VoiceParts>,
     /// None if this copy cannot renew itself.
@@ -80,6 +83,9 @@ struct Windows {
 
 pub struct App {
     me: Weak<App>,
+    reader: Option<Arc<dyn ScreenReader>>,
+    /// Looks now and then for browsers that were woken and are not used any more.
+    resting: Timer,
     desk: Rc<dyn Desk>,
     apps: Arc<dyn Apps>,
     settings: Settings,
@@ -231,6 +237,8 @@ impl App {
         let app = Rc::new_cyclic(|me| Self {
             me: me.clone(),
             desk: system.desk,
+            reader: system.reader,
+            resting: Timer::default(),
             apps: system.apps,
             settings,
             shelf,
@@ -321,6 +329,12 @@ impl App {
             keys.worst().cloned()
         };
         self.watch_corners();
+        let me = self.me.clone();
+        self.resting.start(TimerMode::Repeated, tunables::PAGES_CHECK, move || {
+            if let Some(app) = me.upgrade() {
+                app.let_browsers_rest();
+            }
+        });
         self.connect_orb();
         self.connect_update();
         self.guide.borrow_mut().movement = self.settings.get(&CURSOR_MOVEMENT);
@@ -546,6 +560,9 @@ impl App {
     /// Before the program ends. The microphone first.
     fn let_go_of_everything(&self) {
         self.end_voice();
+        if let Some(reader) = &self.reader {
+            reader.rest(Duration::ZERO);
+        }
         if let Some(shelf) = &self.shelf {
             shelf.end();
         }
@@ -628,6 +645,9 @@ impl App {
             self.access.borrow_mut().remember(app.id.clone(), app.name.clone());
         }
         *self.front.borrow_mut() = front.clone();
+        if let Some(app) = &front {
+            self.wake_browser(app);
+        }
         self.bar_is_open.set(true);
         self.bar_returns.set(None);
         self.cover_card();
@@ -654,6 +674,26 @@ impl App {
                 app.keep_keyboard(KEYBOARD_TRIES);
             }
         });
+    }
+
+    /// The first look at the page of a browser takes about two seconds, so it is asked while the user still types. Beside the
+    /// windows, because a browser that is busy answers late.
+    fn wake_browser(&self, app: &OtherApp) {
+        if let Some(reader) = self.reader.clone()
+            && Group::of(&app.id.0) == Some(Group::Browser)
+        {
+            let app = app.clone();
+            std::thread::spawn(move || reader.wake(&app));
+        }
+    }
+
+    /// Not during a task, which may wait a long time for the user and then read on.
+    fn let_browsers_rest(&self) {
+        if let Some(reader) = &self.reader
+            && !self.model.borrow().is_running()
+        {
+            reader.rest(tunables::PAGES_UNUSED);
+        }
     }
 
     /// Whoever opens the bar wants to type at once. macOS does not always let an app come to the front at the first try.
@@ -1768,6 +1808,7 @@ mod tests {
 
     thread_local!(static UPDATER: RefCell<Option<crate::update::Updater>> = const { RefCell::new(None) });
     thread_local!(static EARS: RefCell<Option<Shelf>> = const { RefCell::new(None) });
+    thread_local!(static PAGES: RefCell<Option<Arc<dyn ScreenReader>>> = const { RefCell::new(None) });
 
     struct Paper;
     impl Platform for Paper {
@@ -1896,6 +1937,7 @@ mod tests {
                     dictation: EARS.take(),
                     languages: vec!["en-US".into(), "de-DE".into()],
                 }),
+                reader: PAGES.take(),
                 updater: UPDATER.take(),
             };
             let (shelf, runner) = make(&folder, &settings);
@@ -1974,6 +2016,29 @@ mod tests {
         assert!(b.open().is_empty() && b.desk.take_log() == ["dock false"]);
         b.app.come_up(false);
         assert_eq!(b.open(), ["main"], "started by hand");
+    }
+
+    /// Only a browser is asked ahead, and it is let go again when nothing runs.
+    #[test]
+    fn a_browser_in_front_is_asked_for_its_page_when_the_bar_opens() {
+        let screen = FakeScreen::new("com.apple.Safari", "Safari", vec![]);
+        screen.world().asleep = Some((0, vec![]));
+        PAGES.set(Some(screen.clone()));
+        let b = Bench::known("pages");
+        b.app.open_bar();
+        assert!(!screen.world().is_waking, "Finder and the like are left alone");
+        b.app.close_bar(false);
+        *b.front.0.lock().unwrap() = OtherApp { pid: 7, id: AppId("com.apple.Safari".into()), name: "Safari".into() };
+        b.app.open_bar();
+        b.until("asked", |_| screen.world().is_waking);
+        b.app.let_browsers_rest();
+        assert_eq!(screen.world().log, ["rest 600"]);
+        b.app.close_bar(false);
+        b.ask("work", false);
+        b.app.let_browsers_rest();
+        assert_eq!(screen.world().log.len(), 1, "not while a task runs");
+        b.app.let_go_of_everything();
+        assert_eq!(screen.world().log.last().map(String::as_str), Some("rest 0"), "nothing stays awake behind Helios");
     }
 
     #[test]

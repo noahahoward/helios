@@ -291,6 +291,9 @@ impl ScreenReader for FakeScreen {
         let others = world.others.iter().filter(|other| pids.contains(&other.app.pid));
         others.flat_map(|other| other.elements.iter().map(|element| (other.app.pid, element.clone()))).collect()
     }
+    fn rest(&self, unused_for: std::time::Duration) {
+        self.world().log.push(format!("rest {}", unused_for.as_secs()));
+    }
     fn wake(&self, _: &App) -> bool {
         let mut world = self.world();
         let is_asleep = world.asleep.is_some() && !world.is_waking;

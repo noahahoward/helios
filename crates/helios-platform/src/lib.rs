@@ -163,6 +163,8 @@ pub trait ScreenReader: Send + Sync {
     /// Browsers and apps made like them show what is in their pages only to whoever asks for it once. True if that was done just
     /// now: then it takes them a moment.
     fn wake(&self, app: &App) -> bool;
+    /// Lets every app that was woken and not read for this long stop again. What somebody else woke stays as it is.
+    fn rest(&self, _unused_for: std::time::Duration) {}
 }
 /// What else the safety rules have to know, asked anew before every action.
 pub trait Surroundings: Send + Sync {
