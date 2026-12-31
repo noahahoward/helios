@@ -218,6 +218,66 @@ fn a_click_goes_only_to_the_right_app() {
 }
 
 #[test]
+fn waits_until_the_window_has_come_up() {
+    let other = helios_platform::App { pid: 50, id: helios_platform::AppId("other".into()), name: "Other".into() };
+    let mut b = Bench::new(vec![control(Role::Image, "Map", 0)]);
+    (b.screen.world().front, b.screen.world().covered) = (other.clone(), 3);
+    b.act(click("e1")).unwrap();
+    assert!(b.input.log().contains(&"left down".to_string()), "it was pressed once the window was there");
+    // What is there afterwards has to be what was meant.
+    let mut b = Bench::new(vec![control(Role::Image, "Map", 0)]);
+    b.screen.world().front = other;
+    b.screen.on_press("front", |world| {
+        let map = world.find("Map").unwrap();
+        map.frame.y += 200.0;
+        map.visible = Some(map.frame);
+    });
+    assert_eq!(b.act(click("e1")).unwrap().verdict, Verdict::Refused);
+    assert_eq!(b.input.log(), Vec::<String>::new());
+}
+
+#[test]
+fn goes_on_only_when_the_menu_has_closed() {
+    let duplicate = || Element { actions: vec![Native::Press], ..control(Role::MenuItem, "Duplicate", 0) };
+    let mut b = Bench::new(vec![duplicate(), control(Role::Row, "One", 1)]);
+    b.screen.world().tree.menu_is_open = true;
+    b.screen.on_press("Duplicate", |world| world.tree.elements.push(control(Role::Row, "Two", 2)));
+    // Read before the action, twice, and then twice more with the menu still open.
+    b.screen.before_read(5, |world| {
+        world.tree.menu_is_open = false;
+        world.tree.elements.remove(0);
+    });
+    let outcome = b.act(click("e1")).unwrap();
+    assert!(!outcome.scene.tree.menu_is_open, "the next press would only close the menu");
+    assert_eq!(outcome.line, "confirmed: \"Two\" is new or has changed");
+    // One that stays open does not hide what has happened.
+    let mut b = Bench::new(vec![duplicate()]);
+    b.screen.world().tree.menu_is_open = true;
+    b.screen.on_press("Duplicate", |world| world.tree.elements.push(control(Role::Row, "Two", 2)));
+    assert_eq!(b.act(click("e1")).unwrap().verdict, Verdict::Confirmed);
+}
+
+#[test]
+fn scrolls_by_what_can_be_seen() {
+    let mut list = control(Role::List, "Rows", 0);
+    (list.frame.height, list.visible) = (5000.0, Some(helios_core::Rect::new(20.0, 20.0, 100.0, 300.0)));
+    let mut b = Bench::new(vec![list]);
+    b.act(Action::Scroll { on: "e1".into(), to: helios_actions::Side::Down, pages: 2 }).unwrap();
+    let length: i32 = b.input.log().iter().filter_map(|line| line.strip_prefix("wheel 0 ")?.parse::<i32>().ok()).sum();
+    assert_eq!(length, -480);
+}
+
+#[test]
+fn puts_a_row_between_two_others() {
+    let mut b = Bench::new(vec![control(Role::Row, "One", 0), control(Role::Row, "Two", 1), control(Role::Row, "Three", 2)]);
+    for (from, to, y) in [("e3", "e1", 22.0), ("e1", "e3", 98.0)] {
+        b.act(Action::Drag { from: from.into(), to: to.into() }).unwrap();
+        let moves: Vec<_> = b.input.log().into_iter().filter(|line| line.starts_with("move")).collect();
+        assert_eq!(moves.last().unwrap(), &format!("move 70 {y}"));
+    }
+}
+
+#[test]
 fn keys_go_to_what_was_looked_at() {
     let mut b = Bench::new(vec![control(Role::Field, "Name", 0), control(Role::Button, "Send", 1)]);
     b.screen.world().focus("Name");
@@ -263,6 +323,19 @@ fn goes_on_in_the_app_that_was_opened() {
     b.screen.world().installed = vec![(AppId("x.evil".into()), "Helper".into(), "/tmp/Helper.app".into())];
     let titles = b.answers(Answer::No);
     assert_eq!((b.act(Action::OpenApp("Helper".into())).unwrap().verdict, titles.lock().unwrap().len()), (Verdict::Refused, 1));
+}
+
+/// The user works in one app while Helios presses buttons in another. That is no reason to go on in the app of the user.
+#[test]
+fn follows_only_what_the_action_has_brought_up() {
+    let mut b = Bench::new(vec![control(Role::Button, "Bold", 0), control(Role::Checkbox, "Wrap", 1)]);
+    b.screen.world().front.pid = 50;
+    b.screen.on_press("Bold", |world| world.find("Wrap").unwrap().states.push(State::On));
+    assert_eq!((b.act(click("e1")).unwrap().verdict, b.work.app.pid), (Verdict::Confirmed, 7));
+    // This time the button opens another app.
+    b.screen.on_press("Bold", |world| (world.front.pid, world.tree.app.pid) = (60, 60));
+    b.act(click("e1")).unwrap();
+    assert_eq!(b.work.app.pid, 60);
 }
 
 #[test]

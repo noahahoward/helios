@@ -17,6 +17,8 @@ pub struct World {
     pub secret: bool,
     /// Who gets a click. None: the app in front.
     pub owner: Option<u32>,
+    /// So many times another app still lies over everything, as right after an app was brought to the front.
+    pub covered: usize,
     /// Apps that do not take a text as a whole.
     pub only_keys: bool,
     pub log: Vec<String>,
@@ -75,6 +77,7 @@ impl FakeScreen {
             clipboard: None,
             secret: false,
             owner: None,
+            covered: 0,
             only_keys: false,
             log: vec![],
             on_press: vec![],
@@ -190,6 +193,7 @@ impl Apps for FakeScreen {
         let mut world = self.world();
         world.log.push(format!("front {}", app.name));
         world.front = app.clone();
+        world.press("front");
         Ok(())
     }
     fn open(&self, id: &AppId) -> Result<App> {
@@ -220,7 +224,11 @@ impl Surroundings for FakeScreen {
         self.world().secret
     }
     fn owner_at(&self, _: Point) -> Option<u32> {
-        let world = self.world();
+        let mut world = self.world();
+        if world.covered > 0 {
+            world.covered -= 1;
+            return Some(99);
+        }
         Some(world.owner.unwrap_or(world.front.pid))
     }
     fn is_english(&self) -> bool {

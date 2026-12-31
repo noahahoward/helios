@@ -67,7 +67,12 @@ impl Apps for MacApps {
     fn activate(&self, app: &App) -> Result<()> {
         #[allow(deprecated)] // the new way refuses to work while Helios is not in front itself
         running(app)?.activateWithOptions(NSApplicationActivationOptions::ActivateIgnoringOtherApps);
-        if self.wait_for_front(app.pid, Duration::from_millis(400)) { Ok(()) } else { Err(Problem::about(ErrorCode::AppDidNotOpen, &app.name)) }
+        if self.wait_for_front(app.pid, Duration::from_millis(250)) {
+            return Ok(());
+        }
+        // macOS does not let every app push itself forward. The permission to use apps includes this.
+        crate::reader::bring_forward(app.pid);
+        if self.wait_for_front(app.pid, Duration::from_millis(500)) { Ok(()) } else { Err(Problem::about(ErrorCode::AppDidNotOpen, &app.name)) }
     }
 
     fn open(&self, id: &AppId) -> Result<App> {

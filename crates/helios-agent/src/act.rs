@@ -22,6 +22,8 @@ use std::{
 const LIMITS: Limits = Limits { visited: 1500, listed: 220, depth: 30, children: 80, total: Duration::from_millis(600) };
 /// When Helios looks whether something has happened, in milliseconds after the action.
 const LOOKS: [u64; 7] = [40, 100, 200, 350, 600, 1000, 1500];
+/// How long a window may take to come up once its app is in front.
+const COMES_UP: Duration = Duration::from_millis(600);
 /// Letters that are typed before Helios checks that they still go where they should.
 const PIECE: usize = 12;
 const SAME_PLACE: f64 = 2.0;
@@ -159,6 +161,7 @@ impl Hand {
             return Ok(refused(now, "the screen changed. Look at it again."));
         }
         let before = Seen::of(&now);
+        let front = self.apps.front().map(|front| front.pid);
         if let Err(problem) = self.carry_out(work, &now, &action, epoch, stop) {
             return match problem.code {
                 ErrorCode::Stopped | ErrorCode::ControlNotAllowed | ErrorCode::SessionLocked => Err(problem),
@@ -166,7 +169,8 @@ impl Hand {
             };
         }
         work.used.insert(work.app.id.clone());
-        self.look(work, &action, &step.expect, &before, stop)
+        let leaves_menu = now.tree.menu_is_open && now.targets(&action).is_ok_and(|(element, _)| element.is_some_and(|element| element.role == Role::MenuItem));
+        self.look(work, &action, &step.expect, (&before, front, leaves_menu), stop)
     }
 
     fn judge(&self, work: &Work, scene: &Scene, action: &Action) -> Result<Assessment> {
@@ -285,11 +289,24 @@ impl Hand {
                     return (0..*pages).try_for_each(|_| check().and_then(|()| self.reader.perform(element, page)));
                 }
                 let at = self.place(work, element)?;
-                let size = if matches!(to, helios_actions::Side::Up | helios_actions::Side::Down) { element.frame.height } else { element.frame.width };
+                // A page is what can be seen. The list itself may be a hundred times as long.
+                let seen = element.visible.unwrap_or(element.frame);
+                let size = if matches!(to, helios_actions::Side::Up | helios_actions::Side::Down) { seen.height } else { seen.width };
                 self.fingers.scroll(at, *to, size * 0.8 * f64::from(*pages), self.puts_back, epoch)
             }
             Action::Drag { .. } => {
-                let (from, to) = (self.place(work, element.ok_or_else(gone)?)?, self.place(work, end.ok_or_else(gone)?)?);
+                let (element, end) = (element.ok_or_else(gone)?, end.ok_or_else(gone)?);
+                if self.to_front(work)? {
+                    for element in [element, end] {
+                        self.has_come_up(work, element, Scene::middle(element).ok_or_else(gone)?)?;
+                    }
+                }
+                let (from, mut to) = (self.place(work, element)?, self.place(work, end)?);
+                // In a list that is put in order, something goes between two rows and not onto one. Onto a folder it goes inside.
+                let puts_in_order = element.role == Role::Row && end.role == Role::Row && element.around == end.around && end.file.is_none();
+                if puts_in_order && let Some(row) = end.visible {
+                    to.y = if from.y > to.y { row.y + 2.0 } else { row.y + row.height - 2.0 };
+                }
                 self.fingers.drag(from, to, self.puts_back, epoch)
             }
             Action::Hover(_) => {
@@ -319,17 +336,32 @@ impl Hand {
         }
     }
 
-    fn to_front(&self, work: &Work) -> Result<()> {
-        if self.apps.front().is_none_or(|front| front.pid != work.app.pid) {
+    /// Whether it had to be brought there.
+    fn to_front(&self, work: &Work) -> Result<bool> {
+        let is_there = self.apps.front().is_some_and(|front| front.pid == work.app.pid);
+        if !is_there {
             self.apps.activate(&work.app)?;
         }
-        Ok(())
+        Ok(!is_there)
+    }
+
+    /// An app is in front a moment before its windows are. What is in them has to be the same afterwards.
+    fn has_come_up(&self, work: &Work, element: &Element, at: Point) -> Result<()> {
+        let end = Instant::now() + COMES_UP;
+        while self.around.owner_at(at) != Some(work.app.pid) && Instant::now() < end {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let is_same = self.fresh(element).is_some_and(|now| now.role == element.role && now.label == element.label && Scene::middle(&now) == Some(at));
+        if is_same { Ok(()) } else { Err(Problem::new(ErrorCode::TargetChanged)) }
     }
 
     /// Where the pointer has to go. Refused if another app would get the click: a question of the system may have come up.
     fn place(&self, work: &Work, element: &Element) -> Result<Point> {
-        self.to_front(work)?;
+        let came = self.to_front(work)?;
         let at = Scene::middle(element).ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;
+        if came {
+            self.has_come_up(work, element, at)?;
+        }
         if self.around.owner_at(at) == Some(work.app.pid) { Ok(at) } else { Err(Problem::new(ErrorCode::TargetChanged)) }
     }
 
@@ -386,7 +418,14 @@ impl Hand {
 
     // Looking what has happened
 
-    fn look(&self, work: &mut Work, action: &Action, expect: &str, before: &Seen, stop: StopToken) -> Result<Outcome> {
+    fn look(
+        &self,
+        work: &mut Work,
+        action: &Action,
+        expect: &str,
+        (before, front, leaves_menu): (&Seen, Option<u32>, bool),
+        stop: StopToken,
+    ) -> Result<Outcome> {
         let start = Instant::now();
         let (waits, wanted) = match action {
             Action::Wait { seconds, text } => (Duration::from_secs(u64::from(*seconds)), text.as_str()),
@@ -401,14 +440,15 @@ impl Hand {
                 self.signal.check(stop)?;
                 thread::sleep(Duration::from_millis(10).min(next.saturating_sub(start.elapsed())));
             }
-            self.follow(work, action);
+            self.follow(work, action, front);
             let Ok(scene) = self.read(&work.app) else { continue };
             let now = Seen::of(&scene);
             let is_done = match action {
                 Action::Wait { .. } if !wanted.is_empty() => now.has(wanted),
                 Action::Wait { .. } => start.elapsed() >= waits,
                 Action::OpenApp(_) => self.apps.front().is_some_and(|front| front.pid == work.app.pid),
-                _ => now != *before,
+                // An app closes its menu a good while after it has done what was chosen. The next press would only close it.
+                _ => now != *before && !(leaves_menu && scene.tree.menu_is_open),
             };
             if is_done {
                 return Ok(told(scene, before, &now, action, expect));
@@ -420,15 +460,21 @@ impl Hand {
             Action::Wait { seconds, text } => format!("\"{text}\" did not appear within {seconds} s"),
             Action::Hover(_) | Action::Look(_) => return Ok(Outcome { verdict: Verdict::Confirmed, line: "confirmed".into(), scene }),
             Action::Scroll { .. } => "nothing moved. This is the end of it".into(),
+            // A menu that stays open, or one that has opened another.
+            _ if leaves_menu && Seen::of(&scene) != *before => {
+                let now = Seen::of(&scene);
+                return Ok(told(scene, before, &now, action, expect));
+            }
             _ => "no change was seen".into(),
         };
         Ok(Outcome { verdict: Verdict::NoEffect, line, scene })
     }
 
-    /// If the action has brought another app to the front, the task goes on there. Never into Helios itself.
-    fn follow(&self, work: &mut Work, action: &Action) {
+    /// If the action has brought another app to the front, the task goes on there. Never into Helios itself, and not into the app
+    /// that was in front all the time: the user may be working in it.
+    fn follow(&self, work: &mut Work, action: &Action, before: Option<u32>) {
         let leads_on = matches!(action, Action::OpenPath(_) | Action::DoubleClick(_) | Action::Click(_) | Action::Menu(_) | Action::Press { .. });
-        if leads_on && let Some(front) = self.apps.front().filter(|front| front.pid != work.app.pid && front.pid != self.own_pid) {
+        if leads_on && let Some(front) = self.apps.front().filter(|front| front.pid != work.app.pid && front.pid != self.own_pid && Some(front.pid) != before) {
             work.app = front;
         }
     }

@@ -3,6 +3,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(all(debug_assertions, target_os = "macos"))]
+mod hands;
+#[cfg(all(debug_assertions, target_os = "macos"))]
 mod tour;
 
 #[cfg(target_os = "macos")]
@@ -23,6 +25,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(debug_assertions)]
     if std::env::args().nth(1).as_deref() == Some("--get") {
         return tour::get();
+    }
+    #[cfg(debug_assertions)]
+    if std::env::args().nth(1).as_deref() == Some("--hands") {
+        return hands::run();
     }
     #[cfg(debug_assertions)]
     if std::env::args().nth(1).as_deref() == Some("--read") {

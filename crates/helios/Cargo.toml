@@ -9,6 +9,7 @@ publish.workspace = true
 helios-actions = { path = "../helios-actions" }
 helios-agent = { path = "../helios-agent" }
 helios-core = { path = "../helios-core" }
+helios-fast = { path = "../helios-fast" }
 helios-engine = { path = "../helios-engine" }
 helios-models = { path = "../helios-models" }
 helios-platform = { path = "../helios-platform" }

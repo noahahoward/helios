@@ -19,6 +19,8 @@ const BETWEEN_CLICKS: Duration = ms(70);
 const KEY_PRESSED: Duration = ms(20);
 const BETWEEN_LETTERS: Duration = ms(8);
 const BEFORE_DRAG: Duration = ms(80);
+/// The place where something is dropped has to notice first that something is coming.
+const BEFORE_DROP: Duration = ms(120);
 const DRAG_STEPS: u32 = 16;
 /// Points per second, within these limits.
 const DRAG_SPEED: f64 = 1600.0;
@@ -109,6 +111,7 @@ impl Fingers {
             grip.move_to(Point { x: from.x + x * part, y: from.y + y * part })?;
             grip.wait(time / DRAG_STEPS)?;
         }
+        grip.wait(BEFORE_DROP)?;
         grip.up(Held::Left)?;
         grip.back(before, to, puts_back)
     }

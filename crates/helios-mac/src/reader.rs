@@ -345,6 +345,12 @@ impl Source for Reading {
     }
 }
 
+pub(crate) fn bring_forward(pid: u32) {
+    if let Some(root) = Ax::app(pid) {
+        let _ = root.set("AXFrontmost", CFBoolean::new(true)); // whether it has worked is looked at afterwards
+    }
+}
+
 /// What is around a single control, found from the inside out, in the words in which a whole window is read.
 fn context(node: &Ax) -> Context {
     let (mut outer, mut at) = (vec![], node.clone());
