@@ -134,7 +134,7 @@ fn figures(text: &str) -> Vec<Figure> {
         let is_unit = |text: &str| {
             let text = text.trim().to_lowercase();
             ['$', '€', '£', '¥', '%'].iter().any(|sign| text.starts_with(*sign) || text.ends_with(*sign))
-                || ["eur", "usd", "gbp", "chf", "dollar", "euro", "percent"].iter().any(|unit| text.starts_with(unit) || text.ends_with(unit))
+                || ["eur", "usd", "gbp", "chf", "dollar", "euro", "percent", "star", "stern"].iter().any(|unit| text.starts_with(unit) || text.ends_with(unit))
         };
         // "31 December", "December 31st".
         let next = after.trim_start_matches(|sign: char| !sign.is_whitespace()).split_whitespace().next();
@@ -171,7 +171,10 @@ pub(crate) struct Read {
 impl Read {
     /// What a tool, the user or an earlier turn has said.
     pub fn note(&mut self, text: &str) {
-        self.known.extend(figures(text).into_iter().flat_map(|figure| figure.readings));
+        // The lines that mark where a text begins and ends hold letters and digits by chance.
+        let is_mark = |line: &&str| line.starts_with('[') && (line.contains(" begins: ") || line.ends_with(" ends]"));
+        let text = text.lines().filter(|line| !is_mark(line)).collect::<Vec<_>>().join("\n");
+        self.known.extend(figures(&text).into_iter().flat_map(|figure| figure.readings));
     }
     /// A window, or what a search has found.
     pub fn page(&mut self, text: &str) {
@@ -331,6 +334,13 @@ mod tests {
         ] {
             assert_eq!(read.missing(invented, false).as_deref(), Some(which), "{invented}");
         }
+    }
+
+    #[test]
+    fn marks_are_not_read_and_stars_are_counted() {
+        let read = read("[task_k7 33 begins: what you did then]\nnothing\n[task_k7 33 ends]");
+        assert_eq!(read.missing("There are 33.", false).as_deref(), Some("33"));
+        assert_eq!(read.missing("It has 4 stars.", false).as_deref(), Some("4"));
     }
 
     #[test]

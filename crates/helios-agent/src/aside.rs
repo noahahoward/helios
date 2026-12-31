@@ -141,7 +141,7 @@ impl Aside {
             said += &marked("what came of the steps, read from the screen", &steps);
         }
         if let Some((_, asked, answered)) = self.last().as_ref().filter(|(beside, ..)| *beside == number) {
-            said += &format!("\nJust before, the user said: {} and you answered: {}", Json::text(asked), Json::text(answered));
+            said += &marked("what was just said", &[format!("The user: {asked}"), format!("You: {answered}")]);
         }
         said += &format!("\nThe user says: {}", Json::text(words));
         let messages = [Message::new(Speaker::System, ANSWERS), Message::new(Speaker::User, said)];
@@ -374,10 +374,10 @@ mod tests {
         answer("what are you doing?");
         let asked = b.asked();
         let steps = "begins: what came of the steps, read from the screen]\\nYou clicked";
-        assert!(asked[0].contains(steps) && asked[0].contains("12 photos stand there") && !asked[0].contains("Just before"), "{}", asked[0]);
-        assert!(asked[1].contains("Just before, the user said: \\\"how far are you?\\\"") && asked[1].contains("The page is loading."), "{}", asked[1]);
+        assert!(asked[0].contains(steps) && asked[0].contains("12 photos stand there") && !asked[0].contains("just said]"), "{}", asked[0]);
+        assert!(asked[1].contains("begins: what was just said]\\nThe user: how far are you?\\nYou: The page is loading."), "{}", asked[1]);
         assert!(asked[2].contains("how far are you?") && !asked[2].contains("They are sorted"), "what was not said is not kept: {}", asked[2]);
-        assert!(!asked[3].contains("Just before") && !asked[3].contains("12 photos"), "another task: {}", asked[3]);
+        assert!(!asked[3].contains("just said]") && !asked[3].contains("12 photos"), "another task: {}", asked[3]);
     }
 
     #[test]

@@ -1362,3 +1362,16 @@ fn what_comes_of_a_step_is_written_down_while_the_task_runs() {
     assert!(seen.iter().any(|step: &String| step.starts_with("You clicked \"Bold\"")), "{seen:?}");
     assert_eq!(progress.steps(), (1, vec![]), "nothing of it is kept afterwards");
 }
+
+/// What was invented and went out once is not "read" by that.
+#[test]
+fn an_invented_figure_stays_invented_in_the_next_question() {
+    let price = vec![control(Role::Button, "Lamp, 24.50 euros", 0)];
+    let wrong = claims("It costs 19.99 euros.", "nothing");
+    let b = Bench::new("laundered", price, &[USE, &wrong, &wrong, USE, &wrong, &wrong]);
+    b.ask("what does the lamp cost?");
+    b.ask("what does it cost again?");
+    let asked = b.asked();
+    assert_eq!(asked.len(), 6, "{}", asked[asked.len() - 1]);
+    assert!(asked[5].contains("stands nowhere"), "{}", asked[5]);
+}

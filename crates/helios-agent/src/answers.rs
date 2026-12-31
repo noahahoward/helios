@@ -270,13 +270,13 @@ impl Answers {
         self
     }
 
-    /// With them what has worked once is done again without the model.
     /// The answer beside a running task reads there what has come of its steps.
     pub fn with_progress(mut self, progress: Progress) -> Self {
         self.progress = progress;
         self
     }
 
+    /// With them what has worked once is done again without the model.
     pub fn with_habits(mut self, habits: Habits) -> Self {
         self.habits = Some(habits);
         self
@@ -995,7 +995,6 @@ impl Answers {
                 read.note(text);
             }
         }
-        talk.turns.iter().for_each(|turn| read.note(&turn.answer));
         read.note(by_user);
         read.note(&self.settings.get(&USER_NOTES));
     }
