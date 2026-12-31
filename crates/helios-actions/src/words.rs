@@ -24,7 +24,11 @@ pub const YES: &str = "ok|yes|done|get|confirm|continue";
 pub const PAGE_HARMLESS: &str = "next|previous|back|forward|close|cancel|menu|more|show more|load more|see more|read more|show less|search|add to cart|add to basket|\
                                  add to bag|filter|filters|apply filters|sort|sort order|sort by|play|pause|expand|collapse|zoom in|zoom out|accept all|reject all|\
                                  accept cookies|continue shopping|continue reading|reset filters|clear filters|details|next page|previous page|dismiss|not now|skip|\
-                                 mute|unmute|more actions|more options|action menu|full screen|exit full screen|theater mode|default view|captions|subtitles|replay|play video|pause video|miniplayer|play now|play game|play again|new game|restart game|resume game";
+                                 mute|unmute|more actions|more options|action menu|full screen|exit full screen|theater mode|default view|captions|subtitles|replay|play video|pause video|miniplayer|play now|play game|play again|new game|restart game|resume game\
+    |sort by date|newest first|oldest first|expand all|collapse all|dark mode|light mode|next question|previous question\
+    |next slide|previous slide|next image|previous image|reviews|view details|description|specifications|back to top\
+    |skip intro|skip recap|copy link|table of contents|contents|preview|view cart|view basket|reset zoom|show filters\
+    |hide filters|list view|grid view|today|english|deutsch|español|français|italiano|português|nederlands";
 /// What games draw on their buttons. Only for what is drawn on a page, where no control has a name.
 pub const DRAWN_HARMLESS: &str = "easy|medium|hard|normal|expert|beginner|play|start|start game|play game|play now|play again|new game|new round|try again|\
                                   next level|resume game|one player|1 player|single player|tap to start|click to start|how to play";

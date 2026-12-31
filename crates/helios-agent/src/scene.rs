@@ -359,7 +359,7 @@ impl Scene {
     }
 
     /// Texts close to a control, among them perhaps a price.
-    fn nearby(&self, element: &Element) -> Vec<String> {
+    pub(crate) fn nearby(&self, element: &Element) -> Vec<String> {
         let near = |other: &&Element| gap(element.frame, other.frame) <= NEAR && !std::ptr::eq(*other, element);
         let words = |other: &Element| [other.label.clone(), other.value.clone().unwrap_or_default()];
         self.tree.elements.iter().filter(near).flat_map(words).filter(|text| !text.is_empty()).collect()

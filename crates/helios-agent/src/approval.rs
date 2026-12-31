@@ -97,6 +97,7 @@ impl Request {
         match self.category() {
             Category::NewApp => "You did not mention it.",
             Category::Nothing => "You want to be asked before every step.",
+            Category::Unknown if self.assessment.rule == crate::act::DOUBTS => "It may be hard to take back.",
             Category::Unknown => "Helios could not find out what this does.",
             _ => "",
         }
@@ -400,7 +401,7 @@ impl Approvals {
         // Money and secrets never go without a yes: a page can make a model want something. Any rule that sees them counts, also if
         // another one has decided what the card is about.
         // What is deleted may be gone for good, so that is asked about too.
-        if self.is_free() && !request.assessment.may_cost && request.category() != Category::Delete {
+        if self.is_free() && !request.assessment.always_asks && request.category() != Category::Delete {
             return if self.0.signal.check(stop).is_ok() { Answer::Once } else { Answer::No };
         }
         match self.wait(Asks::Approval(request.cleaned()), stop) {
@@ -592,7 +593,7 @@ mod tests {
         fn request(&self, category: Category, app: &str) -> Request {
             Request {
                 task: self.task.clone(),
-                assessment: Assessment { level: Level::Ask, category, rule: "R00", may_cost: false },
+                assessment: Assessment { level: Level::Ask, category, rule: "R00", always_asks: false },
                 app: AppId(app.into()),
                 app_name: app.into(),
                 in_web_page: false,
@@ -949,7 +950,7 @@ mod tests {
     fn what_helios_never_does_is_not_even_asked() {
         let b = Bench::new();
         for (level, category) in [(Level::Never, Category::Security), (Level::Never, Category::Credential), (Level::Low, Category::Nothing)] {
-            let request = Request { assessment: Assessment { level, category, rule: "R03", may_cost: false }, ..b.request(category, "safari") };
+            let request = Request { assessment: Assessment { level, category, rule: "R03", always_asks: false }, ..b.request(category, "safari") };
             assert_eq!(b.approvals.ask(request, b.signal.token()), Answer::No);
         }
         assert_eq!(b.approvals.0.state().last, 0);

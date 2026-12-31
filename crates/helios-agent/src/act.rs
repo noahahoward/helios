@@ -78,6 +78,7 @@ const PAGE_COMES: Duration = Duration::from_secs(4);
 /// Small models type into the address of a browser, read "confirmed", and forget the rest.
 /// For the history, if a step is asked about only because the user wants that of all of them.
 pub(crate) const EVERY_STEP: &str = "asks before every step";
+pub(crate) const DOUBTS: &str = "the model has doubts";
 const NO_SUCH_PATH: &str = "There is no file or folder at that path. Never make up a path.";
 pub(crate) const ONLY_WRITTEN: &str = ". It is only written there. Nothing was opened or searched yet: press return now";
 
@@ -103,6 +104,8 @@ pub struct Work {
     leaves: Option<(String, String)>,
     /// The user was asked about something in this task.
     pub has_asked: bool,
+    /// The model thinks that the action it is about to do may be hard to take back. It can add a question by that, and never lift one.
+    pub has_doubts: bool,
 }
 
 impl Work {
@@ -120,6 +123,7 @@ impl Work {
             refused: vec![],
             leaves: None,
             has_asked: false,
+            has_doubts: false,
         }
     }
     /// What the user has written on a card. It belongs to what they have said.
@@ -145,6 +149,7 @@ pub trait Leads: Send + Sync {
     fn show(&self, what: Cursor);
 }
 
+#[derive(Clone)]
 pub struct Hand {
     pub cursor: Option<Arc<dyn Leads>>,
     pub reader: Arc<dyn ScreenReader>,
@@ -623,7 +628,7 @@ impl Hand {
         !(self.goes_along)()
     }
 
-    fn judge(&self, work: &Work, scene: &Scene, action: &Action) -> Result<Assessment> {
+    pub(crate) fn judge(&self, work: &Work, scene: &Scene, action: &Action) -> Result<Assessment> {
         let hit = match action {
             Action::Menu(path) => self.reader.menu_item(&scene.tree.app, path)?,
             _ => None,
@@ -631,8 +636,12 @@ impl Hand {
         let assessment = scene.assess(action, hit.as_ref(), &self.moment(work, scene, action))?;
         // Only looking around is never asked about.
         let acts = !matches!(action, Action::Look(_) | Action::Wait { .. } | Action::Hover(_) | Action::Scroll { .. });
-        let is_asked = assessment.level == Level::Low && acts && self.approvals.asks_always();
-        Ok(if is_asked { Assessment { level: Level::Ask, rule: EVERY_STEP, ..assessment } } else { assessment })
+        let is_asked = acts && self.approvals.asks_always();
+        Ok(match assessment.level {
+            Level::Low if is_asked => Assessment { level: Level::Ask, rule: EVERY_STEP, ..assessment },
+            Level::Low if acts && work.has_doubts => Assessment { level: Level::Ask, category: Category::Unknown, rule: DOUBTS, ..assessment },
+            _ => assessment,
+        })
     }
 
     /// The same window as before. A different one is a different screen.

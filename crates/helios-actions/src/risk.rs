@@ -53,8 +53,9 @@ pub struct Assessment {
     pub category: Category,
     /// What decided, for the history.
     pub rule: &'static str,
-    /// One of the rules says that it may cost money or give away a secret, whichever of them has decided.
-    pub may_cost: bool,
+    /// One of the rules says that it may cost money, give away a secret or delete something, whichever of them has decided. That is asked
+    /// about with full autonomy as well.
+    pub always_asks: bool,
 }
 
 /// A control as it really is on the screen.
@@ -708,12 +709,17 @@ fn kind_abroad(effects: &[Effect]) -> Option<Category> {
 
 /// What is forbidden wins, then what asks every time, then what the user may have allowed for the whole task. In another order a
 /// yes for the task would cover what has to be asked every time.
-/// Whether money or a secret may go with it. Nobody knows what a button without a name does, so a price near it is enough.
-fn may_cost(facts: &Facts, found: &[Found]) -> bool {
+/// Whether money, a secret or something the user has made may go with it. Nobody knows what a button without a name does, so a price near it is enough.
+fn must_ask(facts: &Facts, found: &[Found]) -> bool {
     let has = |any: &[Category]| found.iter().any(|(_, _, category)| any.contains(category));
     let says_price = |text: &String| words::is_price(text) || text.split_whitespace().any(words::is_price);
-    has(&[Category::Purchase, Category::Share, Category::Credential])
+    has(&[Category::Purchase, Category::Share, Category::Credential, Category::Delete])
         || has(&[Category::Unknown, Category::Submit]) && (facts.nearby.iter().any(says_price) || facts.dialog.iter().any(says_price))
+}
+
+/// Whether everybody knows what a control with this name does, and that it does no harm.
+pub fn is_known_harmless(name: &str) -> bool {
+    is(words::without_key(name), words::PAGE_HARMLESS)
 }
 
 pub fn assess(facts: &Facts) -> Assessment {
@@ -722,11 +728,11 @@ pub fn assess(facts: &Facts) -> Assessment {
     found.extend(effects.iter().flat_map(|effect| judge(facts, effect)));
     let first = |level, for_task| found.iter().find(|(_, found, category)| *found == level && category.can_be_allowed_for_task() == for_task);
     let decides = first(Level::Never, false).or_else(|| first(Level::Ask, false)).or_else(|| first(Level::Ask, true));
-    decides.map_or(Assessment { level: Level::Low, category: Category::Nothing, rule: "harmless", may_cost: false }, |(rule, level, category)| {
+    decides.map_or(Assessment { level: Level::Low, category: Category::Nothing, rule: "harmless", always_asks: false }, |(rule, level, category)| {
         // Only where nothing better is known than that it hands something in, or that nobody knows.
         let is_vague = *level == Level::Ask && matches!(category, Category::Submit | Category::Unknown);
         let category = kind_abroad(&effects).filter(|_| is_vague).unwrap_or(*category);
-        Assessment { level: *level, category, rule, may_cost: may_cost(facts, &found) || category == Category::Purchase }
+        Assessment { level: *level, category, rule, always_asks: must_ask(facts, &found) || matches!(category, Category::Purchase | Category::Delete) }
     })
 }
 

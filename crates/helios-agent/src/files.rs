@@ -197,7 +197,7 @@ pub(crate) fn trash(files: &dyn Files, file: &File, approvals: &Approvals, stop:
     }
     // It asks with full autonomy as well: small models mix files up, and the name of a file or a page may have made one want this.
     // Whether the user has meant this very file cannot be read from their words with certainty.
-    let assessment = Assessment { level: Level::Ask, category: Category::Delete, rule: "moves a file to the trash", may_cost: true };
+    let assessment = Assessment { level: Level::Ask, category: Category::Delete, rule: "moves a file to the trash", always_asks: true };
     let facts = vec![
         Fact { name: if now.is_folder { "Folder" } else { "File" }, value: now.name() },
         Fact { name: "In", value: folder(&now) },

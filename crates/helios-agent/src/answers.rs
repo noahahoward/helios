@@ -9,6 +9,7 @@ use crate::{
     act::Verdict,
     approval, checks,
     deeds::{self, Deeds},
+    doubt,
     files::{self, Shelf, Trashed, Use},
     habits::{self, Around, End, Habits},
     journal::Journal,
@@ -981,7 +982,16 @@ impl Answers {
                     report(Phase::Saying(say));
                 }
                 let what = sits.describe(&step.action);
+                if let Engine::Here(keeper) = &engine
+                    && keeper.has_beside()
+                    && let Some((app, label, around)) = sits.is_worth_a_look(&step.action)
+                {
+                    let control = doubt::Control { app: &app, label: &label, around: &around };
+                    sits.work.has_doubts = doubt::has_doubts(keeper, &control, (&self.signal, stop));
+                    self.journal.note("helios", || format!("a second look at \"{label}\": {}", if sits.work.has_doubts { "asks" } else { "fine" }));
+                }
                 let line = sits.act(&step, stop);
+                sits.work.has_doubts = false;
                 self.journal.note("helios", || format!("{what}: {}", line.as_ref().map_or_else(Problem::message, String::clone)));
                 record.deeds.acted(&step.action, sits.verdict().filter(|_| line.is_ok()));
                 record.note(&format!("You {what}: {}", line.as_deref().unwrap_or("it was broken off")));
@@ -1697,7 +1707,7 @@ fn is_a_step(call: &Call) -> bool {
 }
 
 fn step_request(call: &Call) -> approval::Request {
-    let assessment = Assessment { level: Level::Ask, category: Category::Nothing, rule: crate::act::EVERY_STEP, may_cost: false };
+    let assessment = Assessment { level: Level::Ask, category: Category::Nothing, rule: crate::act::EVERY_STEP, always_asks: false };
     let facts = vec![approval::Fact { name: "Step", value: call.plain() }];
     approval::Request {
         task: helios_core::id::TaskId::new(),

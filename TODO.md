@@ -7,8 +7,6 @@ what has changed for the user goes into `CHANGELOG.md`.
 
 - [ ] Merge into `main`, so that updates begin to arrive: Helios follows only that branch. The install line in the README works for everybody
       from then on.
-- [ ] Autonomy in three levels in place of one switch. Low: a card before every click, key and text. Medium, as it is now: the rules decide what
-      needs a yes, and the model may also ask for one, but never lift one. High: today's full autonomy.
 - [ ] Knowing the voice of the user, set up by reading a few sentences, as Siri does. Then what others say needs no guessing. The same sentences, kept
       only if the user wants that, show which dictation model hears this user best (Granite Speech, Cohere Transcribe, Nemotron against ours).
 - [ ] A better voice for answers than that of macOS. The engine knows the kind of Qwen3-TTS already; compare a few and let the ear decide.

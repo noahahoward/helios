@@ -14,7 +14,7 @@ pub use action::{Action, Choices, Side, Step};
 pub use files::File;
 pub use groups::Group;
 pub use keys::Combo;
-pub use risk::{Assessment, Category, Facts, Level, Save, Target, assess, is_known_control};
+pub use risk::{Assessment, Category, Facts, Level, Save, Target, assess, is_known_control, is_known_harmless};
 
 /// What a control is, on every system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]

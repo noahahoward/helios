@@ -4,6 +4,15 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.22.0 — 2026-12-31
+Still in progress, and still no app to download.
+- Autonomy has three levels in the settings. **Low** asks before every step Helios chooses. **Medium**, as before, asks before what is risky. **High**
+  hardly asks, but still before it spends money or deletes something.
+- With Medium the model takes a second look at buttons the rules know nothing about, and has you asked if one may be hard to take back. It can
+  only add a question, never skip one.
+- Helios no longer asks about harmless buttons on web pages such as "Sort by date", "Back to top" or "Copy link".
+- A card for dragging something says where it would go.
+
 ## 0.21.0 — 2026-12-31
 Still in progress, and still no app to download.
 - Helios learns where things belong. Say "show me my recipes in Notes" once, and "open my recipes" goes to Notes the next time. If it was the wrong

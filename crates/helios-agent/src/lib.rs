@@ -13,6 +13,8 @@ mod checks;
 mod coach;
 mod deeds;
 #[cfg(unix)]
+pub mod doubt;
+#[cfg(unix)]
 pub mod eyes;
 pub mod files;
 #[cfg(unix)]

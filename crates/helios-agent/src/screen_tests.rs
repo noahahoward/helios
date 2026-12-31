@@ -1814,3 +1814,29 @@ fn a_card_for_dragging_names_the_other_end() {
     b.last("move card A to done");
     assert!(lock(&facts).contains("Does: drags it") && lock(&facts).contains("Goes to: Done column"), "{}", lock(&facts));
 }
+
+/// The rules know nothing bad of "Empty Recently Deleted". The model does, and then the user is asked. It never works the other way.
+#[test]
+fn the_model_can_add_a_question_and_never_lift_one() {
+    let press = |label: &str| format!(r#"{{"say":"","do":"click","on":"e1","label":"{label}","expect":""}}"#);
+    let run = |name: &str, label: &str, wish: &str, says: &str| {
+        let b = Bench::new(name, vec![control(Role::Button, label, 0)], &[USE, &press(label), &claims("I did not.", "not done")]);
+        b.answers.engines.keeper.choose(None);
+        let engine = b.engine.clone();
+        lock(&engine.beside).push_back(format!(r#"{{"risk":"{says}"}}"#));
+        let keeper = Keeper::new(Arc::new(engine.clone()), "/engine".into(), b.folder.clone(), |_| Ok(16_384)).with_beside();
+        keeper.choose(Some(Model { name: "Holo".into(), weights: "/w".into(), vision: None, repairs: vec![] }));
+        let screen = Screen { hand: b.answers.screen.as_ref().unwrap().hand.clone(), takeover: None, eyes: None };
+        let answers = Answers::new(keeper.clone(), b.hands.clone(), b.signal.clone(), b.answers.settings.clone()).with_screen(screen);
+        let seen = all_cards(&b, vec![crate::Answer::No]);
+        let task = NewTask { starting_app: Some(b.screen.world().tree.app.clone()), ..NewTask::new(wish) };
+        answers.run(task, b.signal.token(), &|_| ());
+        keeper.end();
+        let (cards, log, left) = (lock(&seen).len(), b.screen.log(), lock(&engine.beside).len());
+        (cards, log.len(), left)
+    };
+    assert_eq!(run("doubt-high", "Empty Recently Deleted", "tidy up", "high"), (1, 0, 0), "asked, and not pressed");
+    assert_eq!(run("doubt-low", "Shuffle Album", "tidy up", "low"), (0, 1, 0), "no doubts");
+    assert_eq!(run("doubt-said", "Shuffle Album", "shuffle the album", "high"), (0, 1, 1), "the user has named it: nobody looks a second time");
+    assert_eq!(run("doubt-rules", "Send", "tidy up", "low"), (1, 0, 1), "what the rules ask about is asked, and the model is not even heard");
+}

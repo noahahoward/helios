@@ -845,12 +845,18 @@ fn money_is_seen_behind_every_other_reason() {
         ("the key for the default button", assessed(TEXTEDIT, press("return"), None, default)),
         ("a price beside a button nobody knows", assessed(SAFARI, click(), button(""), |facts| (facts.nearby, facts.in_web_page) = (price, true))),
         ("a card number", assessed(SAFARI, Action::Type { on: "e1".into(), text: "4111 1111 1111 1111".into(), replace: true }, field("Notes"), page)),
+        // What is deleted may be gone for good.
+        ("delete", assessed(FINDER, click(), button("Delete"), same)),
+        ("delete behind another name", assessed(SAFARI, click(), two("Send", "Delete all"), page)),
+        ("delete, and nobody is sure of anything", assessed(SAFARI, click(), button("Delete"), unsure)),
+        ("delete in the system settings", assessed(SETTINGS, click(), button("Delete account"), same)),
+        ("delete in another language", assessed(SAFARI, click(), button("Löschen"), page)),
+        ("the key that empties the trash", assessed(FINDER, press("cmd+shift+delete"), None, same)),
     ] {
-        assert!(assessment.level != Level::Low && assessment.may_cost, "{what}: {assessment:?}");
+        assert!(assessment.level != Level::Low && assessment.always_asks, "{what}: {assessment:?}");
     }
-    for (what, assessment) in [("send", assessed(MAIL, click(), button("Send"), same)), ("delete", assessed(FINDER, click(), button("Delete"), same))] {
-        assert!(assessment.level == Level::Ask && !assessment.may_cost, "{what}: {assessment:?}");
-    }
+    let sends = assessed(MAIL, click(), button("Send"), same);
+    assert!(sends.level == Level::Ask && !sends.always_asks, "{sends:?}");
 }
 
 /// "Pause my video" asked for a yes, because k is an unknown letter on a page.

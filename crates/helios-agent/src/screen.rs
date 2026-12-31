@@ -688,6 +688,19 @@ impl Seat<'_> {
         }
     }
 
+    /// What a second look should be taken at before this is pressed: its name and what stands beside it. None if the rules ask anyway, if
+    /// everybody knows that it is harmless, or if the user has named it themselves.
+    pub fn is_worth_a_look(&self, action: &Action) -> Option<(String, String, String)> {
+        let approvals = &self.screen.hand.approvals;
+        let (Action::Click(on) | Action::DoubleClick(on), false) = (action, approvals.is_free() || approvals.asks_always()) else { return None };
+        let (scene, ..) = self.now.as_ref()?;
+        let element = scene.element(on).filter(|element| matches!(element.role, Role::Button | Role::MenuItem | Role::SeenText | Role::Image | Role::Other))?;
+        let label = clean(&element.label);
+        let is_plain = label.trim().chars().count() < 3 || helios_actions::is_known_harmless(&label) || speaks_of(&self.work.by_user, &label);
+        let is_low = self.screen.hand.judge(&self.work, scene, action).is_ok_and(|assessment| assessment.level == helios_actions::Level::Low);
+        (is_low && !is_plain).then(|| (scene.tree.app.name.clone(), label, scene.nearby(element).join(", ")))
+    }
+
     /// One action on the window the model has just seen. The line is for the model.
     pub fn act(&mut self, step: &Step, stop: StopToken) -> Result<String> {
         let (scene, words, epoch) = self.now.take().ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;

@@ -1557,7 +1557,7 @@ mod tests {
         fn ask(&mut self) -> thread::JoinHandle<bool> {
             let request = Request {
                 task: TaskId::new(),
-                assessment: Assessment { level: Level::Ask, category: Category::Submit, rule: "R16", may_cost: false },
+                assessment: Assessment { level: Level::Ask, category: Category::Submit, rule: "R16", always_asks: false },
                 app: AppId("safari".into()),
                 app_name: "Safari".into(),
                 in_web_page: false,

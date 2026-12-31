@@ -317,6 +317,11 @@ impl Keeper {
         answer
     }
 
+    /// Whether there is a second place in the engine. Without it a question beside another one would push that one's memory out.
+    pub fn has_beside(&self) -> bool {
+        self.slot(1).is_some()
+    }
+
     /// A short question beside whatever is being asked. It loads nothing: without a model that is ready there is no answer.
     pub fn ask_beside(&self, messages: &[Message], limit: u32, form: &Form, stop: (&StopSignal, StopToken), tell: &mut dyn FnMut(&str)) -> Result<Answer> {
         let run = {

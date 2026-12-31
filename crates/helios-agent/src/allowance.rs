@@ -10,6 +10,7 @@ use std::{
 /// How often a waiting task looks whether a stop has come.
 const SLICE: Duration = Duration::from_millis(20);
 
+#[derive(Clone)]
 pub struct Allowance {
     pub permissions: Arc<dyn Permissions>,
     /// So often it looks.
