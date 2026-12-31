@@ -689,6 +689,11 @@ mod tests {
         shelf.download_anyway("large");
         shelf.download_anyway("large");
         assert_eq!(settings.get(&ANYWAY), "large\n", "remembered once, for starting it later");
+        // The download writes until it has given up.
+        let end = Instant::now() + Duration::from_secs(5);
+        while shelf.rows().iter().any(|row| matches!(row.standing, Standing::Coming(_))) && Instant::now() < end {
+            thread::sleep(Duration::from_millis(1));
+        }
         let _ = fs::remove_dir_all(&folder);
     }
 
