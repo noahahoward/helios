@@ -1,0 +1,439 @@
+//! A window as it was read, and everything the safety rules have to know about an action in it. Nothing here comes from the
+//! words of the model, except the action itself.
+use helios_actions::{Action, Assessment, Choices, Facts, File, Role, Save, Target, assess, text::clean};
+use helios_core::{ErrorCode, Point, Problem, Rect, Result};
+use helios_platform::{Element, State, Tree, tree};
+use std::path::{Path, PathBuf};
+
+/// Letters of the outline a model gets.
+const OUTLINE: usize = 12_000;
+/// How far from a control a text still belongs to it, in points.
+const NEAR: f64 = 120.0;
+/// The name field in the save panel of macOS.
+const SAVE_NAME: &str = "saveAsNameTextField";
+
+pub struct Scene {
+    pub tree: Tree,
+}
+
+/// What is true about the task and the computer at this moment.
+#[derive(Debug, Clone, Default)]
+pub struct Moment {
+    pub clipboard: Option<String>,
+    pub is_secret_typed: bool,
+    pub is_english: bool,
+    /// The user has named the app, or the task has worked in it already.
+    pub is_expected_app: bool,
+    pub has_typed_here: bool,
+    /// The address in the action is one the user wrote, or nothing from outside was read yet.
+    pub is_known_address: bool,
+    /// Helios itself.
+    pub own_pid: u32,
+}
+
+/// A file as it really is on the disk.
+struct Found {
+    path: String,
+    is_folder: bool,
+    is_program: bool,
+}
+
+/// Follows links, so that a harmless name cannot lead to something else. None if it is not there.
+fn on_disk(path: &Path) -> Option<Found> {
+    let real = path.canonicalize().ok()?;
+    let facts = real.metadata().ok()?;
+    #[cfg(unix)]
+    let may_run = facts.is_file() && std::os::unix::fs::PermissionsExt::mode(&facts.permissions()) & 0o111 != 0;
+    #[cfg(not(unix))]
+    let may_run = false;
+    // A folder with this in it is a program or a part of one. So is everything inside.
+    let is_package = real.ancestors().any(|folder| folder.join("Contents").is_dir() || folder.extension().is_some_and(|ending| ending == "app"));
+    Some(Found { path: real.to_string_lossy().into_owned(), is_folder: facts.is_dir(), is_program: may_run || is_package })
+}
+
+fn home(path: &str) -> PathBuf {
+    match (path.strip_prefix("~/"), std::env::home_dir()) {
+        (Some(rest), Some(home)) => home.join(rest),
+        _ => path.into(),
+    }
+}
+
+fn gap(one: Rect, other: Rect) -> f64 {
+    let x = (other.x - one.x - one.width).max(one.x - other.x - other.width).max(0.0);
+    let y = (other.y - one.y - one.height).max(one.y - other.y - other.height).max(0.0);
+    x.hypot(y)
+}
+
+impl Scene {
+    pub fn new(tree: Tree) -> Self {
+        Self { tree }
+    }
+
+    fn numbered(&self) -> impl Iterator<Item = (String, &Element)> {
+        self.tree.elements.iter().enumerate().map(|(number, element)| (format!("e{}", number + 1), element))
+    }
+    pub fn element(&self, id: &str) -> Option<&Element> {
+        let number: usize = id.strip_prefix('e')?.parse().ok()?;
+        self.tree.elements.get(number.checked_sub(1)?)
+    }
+    pub fn focused(&self) -> Option<&Element> {
+        self.tree.elements.iter().rfind(|element| element.states.contains(&State::Focused))
+    }
+
+    /// The window for the model. All of it comes from the screen, so it is cleaned of signs that mean something to a model.
+    pub fn outline(&self) -> String {
+        tree::outline(&self.tree.menu, &self.tree.elements, OUTLINE, &clean)
+    }
+
+    pub fn choices(&self) -> Choices {
+        let ids = |fits: &dyn Fn(&Element) -> bool| self.numbered().filter(|(_, element)| fits(element)).map(|(id, _)| id).collect();
+        let works = |element: &Element| !element.states.contains(&State::Disabled);
+        let takes_text = |element: &Element| matches!(element.role, Role::Field | Role::TextArea | Role::SecureField);
+        let is_shown =
+            |element: &Element| matches!(element.role, Role::Text | Role::Heading | Role::List | Role::Table | Role::Area | Role::Group | Role::Other);
+        Choices {
+            pressable: ids(&|element| works(element) && (!is_shown(element) || !element.actions.is_empty() && element.role != Role::Group)),
+            // A password field is among them: refused with a reason, the model asks the user instead of trying another field.
+            editable: ids(&|element| works(element) && takes_text(element)),
+            scrollable: ids(&|element| matches!(element.role, Role::List | Role::Table | Role::Area)),
+            any: ids(&|_| true),
+            has_menu: !self.tree.menu.is_empty(),
+            can_look: false,
+            can_point: false,
+        }
+    }
+
+    /// What an action is about: the control, and for dragging the one where it ends.
+    pub fn targets(&self, action: &Action) -> Result<(Option<&Element>, Option<&Element>)> {
+        let gone = || Problem::new(ErrorCode::TargetGone);
+        let one = |id: &str| self.element(id).ok_or_else(gone);
+        Ok(match action {
+            Action::Click(on) | Action::DoubleClick(on) | Action::RightClick(on) | Action::Hover(on) => (Some(one(on)?), None),
+            Action::Type { on, .. } | Action::Scroll { on, .. } => (Some(one(on)?), None),
+            Action::Drag { from, to } => (Some(one(from)?), Some(one(to)?)),
+            // In an open menu the chosen item has the keyboard, whatever the window behind it says.
+            Action::Press { .. } if self.tree.menu_is_open => (self.chosen_item(), None),
+            Action::Press { .. } | Action::Menu(_) => (self.focused(), None),
+            Action::Look(_) | Action::Wait { .. } | Action::OpenApp(_) | Action::OpenPath(_) | Action::ClickAt { .. } | Action::DragAt { .. } => (None, None),
+        })
+    }
+
+    fn chosen_item(&self) -> Option<&Element> {
+        let is_chosen =
+            |element: &&Element| element.role == Role::MenuItem && (element.states.contains(&State::Selected) || element.states.contains(&State::Focused));
+        self.tree.elements.iter().rfind(is_chosen)
+    }
+
+    /// Whether the user has to be asked. `hit` is what lies under a place in the picture, for actions that name a place.
+    pub fn assess(&self, action: &Action, hit: Option<&Element>, moment: &Moment) -> Result<Assessment> {
+        let (element, end_element) = self.targets(action)?;
+        let element = element.or(hit);
+        let (target, end) = (element.map(as_target), end_element.map(as_target));
+        let files = self.files(action, element);
+        let files: Vec<_> = files.iter().map(Found::as_file).collect();
+        let place = self.place(action, end_element);
+        let nearby = element.map(|element| self.nearby(element)).unwrap_or_default();
+        let window = self.tree.window.as_ref();
+        let save = self.save_name();
+        let page = element.map(|element| element.page.as_str());
+        let settings = window.map(|window| window.title.clone());
+        let facts = Facts {
+            action,
+            app: &self.tree.app.id.0,
+            target: target.as_ref(),
+            is_unsure: self.tree.is_unsure || [element, end_element].into_iter().flatten().any(|element| !element.is_sure),
+            end: end.as_ref(),
+            files: &files,
+            place: place.as_ref().map(Found::as_file),
+            save: save.as_deref().map(|name| Save { name }),
+            clipboard: moment.clipboard.as_deref(),
+            default_button: self.tree.default_button.as_deref(),
+            menu_is_open: self.tree.menu_is_open,
+            nearby: &nearby,
+            in_dialog: window.is_none_or(|window| window.is_dialog),
+            in_web_page: element.is_some_and(|element| element.in_page),
+            page_address: page.filter(|page| !page.is_empty()),
+            is_known_address: moment.is_known_address,
+            secure_input: moment.is_secret_typed,
+            has_typed_here: moment.has_typed_here,
+            settings_page: settings.as_deref(),
+            is_own_window: self.tree.app.pid == moment.own_pid,
+            is_expected_app: moment.is_expected_app,
+            is_english: moment.is_english,
+        };
+        Ok(assess(&facts))
+    }
+
+    /// All that is selected, not only the one that is acted on. Empty means: nobody knows.
+    fn files(&self, action: &Action, element: Option<&Element>) -> Vec<Found> {
+        let found = |paths: Vec<&Path>| {
+            let count = paths.len();
+            let found: Vec<_> = paths.into_iter().filter_map(on_disk).collect();
+            if found.len() == count { found } else { vec![] } // one that cannot be found makes all of them unknown
+        };
+        let own = element.and_then(|element| element.file.as_deref());
+        let selected: Vec<_> = self
+            .tree
+            .elements
+            .iter()
+            .filter(|element| element.states.contains(&State::Selected) && matches!(element.role, Role::Row | Role::Cell | Role::Image | Role::Group))
+            .collect();
+        let is_selected = element.is_some_and(|element| element.states.contains(&State::Selected));
+        match action {
+            Action::OpenPath(path) => on_disk(&home(path)).into_iter().collect(),
+            // A click on something that is not selected chooses only that. Otherwise it is about all that are.
+            Action::DoubleClick(_) | Action::Drag { .. } if !is_selected => found(own.into_iter().collect()),
+            Action::DoubleClick(_) | Action::Drag { .. } | Action::Press { .. } | Action::Menu(_) | Action::Click(_) | Action::ClickAt { .. } => {
+                // There may be more of them further down, where nobody has looked.
+                let is_whole = !self.tree.truncated && self.tree.elements.iter().all(|element| element.hidden_rows == 0);
+                let paths: Vec<_> = selected.iter().filter_map(|element| element.file.as_deref()).collect();
+                if is_whole && paths.len() == selected.len() { found(paths) } else { vec![] }
+            }
+            _ => vec![],
+        }
+    }
+
+    /// Where something lands: the folder it is dropped on, or the one that is shown in front.
+    fn place(&self, action: &Action, end: Option<&Element>) -> Option<Found> {
+        let shown = || self.tree.elements.iter().find(|element| matches!(element.role, Role::List | Role::Table | Role::Area) && element.file.is_some());
+        let onto = end.and_then(|end| end.file.as_deref()).and_then(on_disk);
+        match (action, onto) {
+            (Action::Drag { .. }, Some(onto)) if onto.is_folder => Some(onto),
+            // Onto another file: it comes to lie beside it, unless that one is a program.
+            (Action::Drag { .. }, Some(onto)) if onto.is_program => Some(onto),
+            _ => shown().and_then(|list| on_disk(list.file.as_deref()?)),
+        }
+    }
+
+    /// The name in a window that asks where to save.
+    fn save_name(&self) -> Option<String> {
+        let field = self.tree.elements.iter().find(|element| element.identifier.as_deref() == Some(SAVE_NAME))?;
+        Some(field.value.clone().unwrap_or_default())
+    }
+
+    /// Texts close to a control, among them perhaps a price.
+    fn nearby(&self, element: &Element) -> Vec<String> {
+        let near = |other: &&Element| gap(element.frame, other.frame) <= NEAR && !std::ptr::eq(*other, element);
+        let words = |other: &Element| [other.label.clone(), other.value.clone().unwrap_or_default()];
+        self.tree.elements.iter().filter(near).flat_map(words).filter(|text| !text.is_empty()).collect()
+    }
+
+    /// Where the pointer has to go for this control: the middle of the part that can be seen.
+    pub fn middle(element: &Element) -> Option<Point> {
+        element.visible.map(|visible| visible.center())
+    }
+}
+
+impl Found {
+    fn as_file(&self) -> File<'_> {
+        File { path: &self.path, is_folder: self.is_folder, is_program: self.is_program }
+    }
+}
+
+fn as_target(element: &Element) -> Target {
+    Target {
+        role: element.role,
+        label: element.label.clone(),
+        names: element.names.clone(),
+        value: element.value.clone().unwrap_or_default(),
+        identifier: element.identifier.clone().unwrap_or_default(),
+        around: element.around.clone(),
+        is_search: element.is_search,
+        leads_to: element.leads_to.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use helios_actions::{Category, Combo, Level};
+    use helios_platform::{App, AppId, NativeElement, WindowRef};
+    use std::{fs, sync::Arc};
+
+    struct Nothing;
+    impl NativeElement for Nothing {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+    fn element(role: Role, label: &str) -> Element {
+        let frame = Rect::new(10.0, 10.0, 80.0, 20.0);
+        Element {
+            role,
+            label: label.into(),
+            names: vec![],
+            value: None,
+            frame,
+            visible: Some(frame),
+            states: vec![],
+            actions: vec![],
+            identifier: None,
+            depth: 0,
+            hidden_rows: 0,
+            is_search: false,
+            in_page: false,
+            page: String::new(),
+            is_sure: true,
+            around: "window".into(),
+            file: None,
+            leads_to: String::new(),
+            native: Arc::new(Nothing),
+        }
+    }
+    fn scene(app: &str, elements: Vec<Element>) -> Scene {
+        let window = WindowRef { number: 0, title: "Window".into(), frame: Rect::new(0.0, 0.0, 800.0, 600.0), is_dialog: false };
+        let app = App { pid: 7, id: AppId(app.into()), name: "App".into() };
+        Scene::new(Tree {
+            app,
+            window: Some(window),
+            menu: vec!["File".into()],
+            elements,
+            default_button: None,
+            menu_is_open: false,
+            truncated: false,
+            is_unsure: false,
+        })
+    }
+    fn moment() -> Moment {
+        Moment { is_english: true, is_expected_app: true, own_pid: 1, ..Moment::default() }
+    }
+    fn click(id: &str) -> Action {
+        Action::Click(id.into())
+    }
+    fn press(keys: &str) -> Action {
+        Action::Press { keys: Combo::parse(keys).unwrap(), times: 1 }
+    }
+    fn judge(scene: &Scene, action: Action) -> (Level, Category) {
+        let assessment = scene.assess(&action, None, &moment()).unwrap();
+        (assessment.level, assessment.category)
+    }
+    const LOW: (Level, Category) = (Level::Low, Category::Nothing);
+    const TEXTEDIT: &str = "com.apple.TextEdit";
+    const FINDER: &str = "com.apple.finder";
+
+    /// A folder with links resolved, because macOS keeps its temporary files behind one.
+    struct Place(PathBuf);
+    impl Place {
+        fn new(name: &str) -> Self {
+            let folder = std::env::temp_dir().canonicalize().unwrap().join(format!("helios-scene-{name}-{}", std::process::id()));
+            fs::create_dir_all(&folder).unwrap();
+            Self(folder)
+        }
+        fn file(&self, name: &str) -> PathBuf {
+            fs::write(self.0.join(name), "x").unwrap();
+            self.0.join(name)
+        }
+        fn row(&self, name: &str, is_selected: bool) -> Element {
+            Element { file: Some(self.0.join(name)), states: if is_selected { vec![State::Selected] } else { vec![] }, ..element(Role::Row, name) }
+        }
+    }
+    impl Drop for Place {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn offers_what_can_be_used() {
+        let disabled = Element { states: vec![State::Disabled], ..element(Role::Button, "Locked") };
+        let scene = scene(
+            TEXTEDIT,
+            vec![element(Role::Button, "Save"), disabled, element(Role::Field, "Name"), element(Role::Text, "Hello"), element(Role::List, "Files")],
+        );
+        let choices = scene.choices();
+        assert_eq!((choices.pressable, choices.editable, choices.scrollable), (vec!["e1".to_string(), "e3".into()], vec!["e3".into()], vec!["e5".into()]));
+        assert_eq!((choices.any.len(), choices.has_menu, choices.can_point), (5, true, false));
+        assert_eq!(scene.element("e4").unwrap().label, "Hello");
+        for wrong in ["e0", "e6", "4", "", "e-1"] {
+            assert!(scene.element(wrong).is_none(), "{wrong}");
+        }
+        assert_eq!(scene.assess(&click("e9"), None, &moment()).unwrap_err().code, ErrorCode::TargetGone);
+    }
+
+    #[test]
+    fn judges_by_what_is_on_the_screen() {
+        let hidden = Element { names: vec!["Delete all".into()], ..element(Role::Button, "Next") };
+        let price = element(Role::Text, "Total €30.00");
+        let far = Element { frame: Rect::new(600.0, 500.0, 50.0, 20.0), ..element(Role::Button, "OK") };
+        let scene = scene(TEXTEDIT, vec![element(Role::Button, "Send"), hidden, element(Role::Button, "OK"), price, far, element(Role::Button, "Bold")]);
+        assert_eq!(judge(&scene, click("e1")), (Level::Ask, Category::Send));
+        assert_eq!(judge(&scene, click("e2")), (Level::Ask, Category::Delete), "its other name counts");
+        assert_eq!((judge(&scene, click("e3")), judge(&scene, click("e5"))), ((Level::Ask, Category::Purchase), LOW), "a price beside it, and one far away");
+        assert_eq!(judge(&scene, click("e6")), LOW);
+    }
+
+    #[test]
+    fn what_nobody_knows_is_told() {
+        let unsure = Element { is_sure: false, ..element(Role::Button, "Bold") };
+        let mut here = scene(TEXTEDIT, vec![unsure, element(Role::Button, "Bold")]);
+        assert_eq!((judge(&here, click("e1")), judge(&here, click("e2"))), ((Level::Ask, Category::Unknown), LOW));
+        here.tree.is_unsure = true;
+        assert_eq!(judge(&here, click("e2")), (Level::Ask, Category::Unknown), "perhaps it is a dialog");
+        assert_eq!(judge(&scene(TEXTEDIT, vec![element(Role::Button, "Bold")]), press("return")), (Level::Ask, Category::Unknown), "nothing has the keyboard");
+        let mut own = scene(TEXTEDIT, vec![element(Role::Button, "Bold")]);
+        own.tree.app.pid = 1;
+        assert_eq!(judge(&own, click("e1")), (Level::Never, Category::OwnWindow));
+    }
+
+    #[test]
+    fn in_a_menu_the_chosen_item_counts() {
+        let send = Element { states: vec![State::Selected], ..element(Role::MenuItem, "Send") };
+        let area = Element { states: vec![State::Focused], ..element(Role::TextArea, "Text") };
+        let mut scene = scene(TEXTEDIT, vec![send, element(Role::MenuItem, "Bold"), area]);
+        assert_eq!(judge(&scene, press("return")), LOW, "the menu is closed");
+        scene.tree.menu_is_open = true;
+        assert_eq!(judge(&scene, press("return")), (Level::Ask, Category::Send));
+        scene.tree.elements.remove(0);
+        assert_eq!(judge(&scene, press("return")), (Level::Ask, Category::Unknown), "nothing is chosen");
+    }
+
+    #[test]
+    fn looks_at_the_real_files() {
+        let place = Place::new("files");
+        for name in ["a.pdf", "b.pdf", "evil.command"] {
+            place.file(name);
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(place.0.join("evil.command"), place.0.join("letter.pdf")).unwrap();
+        let double = || Action::DoubleClick("e1".into());
+        let one = |name: &str, is_selected| place.row(name, is_selected);
+        assert_eq!(judge(&scene(FINDER, vec![one("a.pdf", false)]), double()), LOW);
+        assert_eq!(judge(&scene(FINDER, vec![one("evil.command", false)]), double()), (Level::Ask, Category::Terminal));
+        assert_eq!(judge(&scene(FINDER, vec![one("letter.pdf", false)]), double()), (Level::Ask, Category::Terminal), "where the link leads");
+        assert_eq!(judge(&scene(FINDER, vec![one("missing.pdf", false)]), double()), (Level::Ask, Category::Install));
+        // All that are selected are opened together.
+        let two = scene(FINDER, vec![one("a.pdf", true), one("evil.command", true)]);
+        assert_eq!((judge(&two, double()).0, judge(&two, press("cmd+o")).0), (Level::Ask, Level::Ask));
+        let mut good = scene(FINDER, vec![one("a.pdf", true), one("b.pdf", true)]);
+        assert_eq!((judge(&good, double()), judge(&good, press("cmd+down"))), (LOW, LOW));
+        good.tree.truncated = true;
+        assert_eq!(judge(&good, press("cmd+down")), (Level::Ask, Category::Install), "there may be more further down");
+        assert_eq!(judge(&two, Action::OpenPath(place.0.join("a.pdf").to_string_lossy().into())), LOW);
+        assert_eq!(judge(&two, Action::OpenPath(place.0.join("evil.command").to_string_lossy().into())), (Level::Ask, Category::Terminal));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn knows_a_program_by_what_it_is() {
+        use std::os::unix::fs::PermissionsExt;
+        let place = Place::new("programs");
+        let tool = place.file("report.pdf");
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::create_dir_all(place.0.join("Notes.bundle/Contents")).unwrap();
+        fs::write(place.0.join("Notes.bundle/Contents/a.txt"), "x").unwrap();
+        let is_program = |name: &str| on_disk(&place.0.join(name)).unwrap().is_program;
+        assert!(is_program("report.pdf") && is_program("Notes.bundle") && is_program("Notes.bundle/Contents/a.txt"));
+        place.file("plain.txt");
+        assert!(!is_program("plain.txt") && !on_disk(&place.0).unwrap().is_program && on_disk(&place.0).unwrap().is_folder);
+    }
+
+    #[test]
+    fn a_save_panel_is_noticed() {
+        let name =
+            Element { identifier: Some(SAVE_NAME.into()), value: Some("letter".into()), states: vec![State::Focused], ..element(Role::Field, "Save As:") };
+        let mut scene = scene(TEXTEDIT, vec![name, element(Role::Button, "Save"), element(Role::Button, "Cancel")]);
+        scene.tree.window.as_mut().unwrap().is_dialog = true;
+        assert_eq!(judge(&scene, click("e2")), (Level::Ask, Category::Install), "nobody knows into which folder");
+        assert_eq!(judge(&scene, click("e3")), LOW);
+    }
+}

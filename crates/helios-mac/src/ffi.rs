@@ -41,6 +41,7 @@ unsafe extern "C" {
     pub fn TISGetInputSourceProperty(source: Ref, key: Ref) -> Ref;
     pub static kTISPropertyUnicodeKeyLayoutData: Ref;
     pub fn LMGetKbdType() -> u8;
+    pub fn IsSecureEventInputEnabled() -> u8;
 }
 
 pub const kUCKeyActionDisplay: u16 = 3;
@@ -222,6 +223,7 @@ unsafe extern "C" {
     pub fn AXUIElementCreateApplication(pid: i32) -> Ref;
     pub fn AXUIElementCreateSystemWide() -> Ref;
     pub fn AXUIElementGetTypeID() -> usize;
+    pub fn AXUIElementGetPid(element: Ref, pid: *mut i32) -> i32;
     pub fn AXUIElementSetMessagingTimeout(element: Ref, seconds: f32) -> i32;
     pub fn AXUIElementCopyMultipleAttributeValues(element: Ref, names: Ref, options: u32, values: *mut Ref) -> i32;
     pub fn AXUIElementCopyAttributeValues(element: Ref, name: Ref, first: isize, most: isize, values: *mut Ref) -> i32;

@@ -65,6 +65,8 @@ pub struct Element {
     pub is_search: bool,
     /// It belongs to a web page and not to the app around it.
     pub in_page: bool,
+    /// The address of that page. Empty if there is none, or if nobody knows.
+    pub page: String,
     /// Whether `in_page` and `around` could be found out. If not, the rules ask.
     pub is_sure: bool,
     /// Kinds and names of what is around it, from the window inwards.
@@ -131,6 +133,17 @@ pub trait ScreenReader: Send + Sync {
     fn at(&self, app: &App, point: Point) -> Result<Option<Element>>;
     /// Electron and Chromium build their tree only when asked. Takes about 2 seconds, so call it as soon as a task names the app.
     fn wake(&self, app: &App);
+}
+/// What else the safety rules have to know, asked anew before every action.
+pub trait Surroundings: Send + Sync {
+    /// None if there is something that is no text, or if nobody knows.
+    fn clipboard(&self) -> Option<String>;
+    /// Some app is reading a password right now.
+    fn is_secret_typed(&self) -> bool;
+    /// The app that would get a click there, whatever Helios believes to lie there. None if nobody knows.
+    fn owner_at(&self, point: Point) -> Option<u32>;
+    /// Whether the names of controls are in English.
+    fn is_english(&self) -> bool;
 }
 pub struct Picture {
     pub rgba: Vec<u8>,

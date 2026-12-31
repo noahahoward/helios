@@ -122,6 +122,7 @@ pub fn add_seen(elements: &mut Vec<Element>, lines: Vec<(String, f32, Rect)>) {
     elements.extend(in_reading_order(lines.collect()).into_iter().take(MOST_LINES).map(|(label, frame)| Element {
         names: vec![],
         leads_to: String::new(),
+        page: String::new(),
         role: Role::SeenText,
         label,
         value: None,

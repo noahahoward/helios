@@ -33,7 +33,7 @@ pub struct Thing {
     pub is_broken: bool,
     /// The file it stands for.
     pub file: Option<PathBuf>,
-    /// Where a link leads.
+    /// Where a link leads, or the address of a page.
     pub leads_to: String,
     pub native: Arc<dyn NativeElement>,
 }
@@ -64,15 +64,17 @@ pub struct Context {
     /// Kinds and names from the window inwards. Never shortened as a whole.
     pub around: String,
     pub in_page: bool,
+    /// The address of the innermost page.
+    pub page: String,
     /// False if it could not be followed up to the window. Then nobody knows, and the rules have to ask.
     pub is_sure: bool,
 }
 impl Context {
     pub fn window() -> Self {
-        Self { around: "window".into(), in_page: false, is_sure: true }
+        Self { around: "window".into(), in_page: false, page: String::new(), is_sure: true }
     }
     pub fn unknown() -> Self {
-        Self { around: String::new(), in_page: false, is_sure: false }
+        Self { around: String::new(), in_page: false, page: String::new(), is_sure: false }
     }
     /// One step further in.
     pub fn enter(&mut self, thing: &Thing, label: &str) {
@@ -84,7 +86,10 @@ impl Context {
                 self.around += &format!(" {name}");
             }
         }
-        self.in_page |= thing.is_page;
+        if thing.is_page {
+            self.in_page = true;
+            self.page = thing.leads_to.clone();
+        }
         self.is_sure &= !thing.is_broken;
     }
 }
@@ -238,10 +243,11 @@ impl<S: Source> Walk<'_, S> {
                 hidden_rows,
                 is_search: thing.is_search,
                 in_page: place.within.in_page,
+                page: place.within.page.clone(),
                 is_sure: place.within.is_sure && !thing.is_broken,
                 around: place.within.around.clone(),
                 file: thing.file.clone(),
-                leads_to: thing.leads_to.clone(),
+                leads_to: if thing.is_page { String::new() } else { thing.leads_to.clone() },
                 native: thing.native.clone(),
             });
         }
@@ -696,9 +702,12 @@ mod tests {
     #[test]
     fn says_where_a_control_stands() {
         let button = fake(Role::Button, "Buy", vec![]);
-        let page = with(fake(Role::Area, "Shop", vec![fake(Role::Group, "", vec![button])]), |area| area.is_page = true);
+        let page = with(fake(Role::Area, "Shop", vec![fake(Role::Group, "", vec![button])]), |area| {
+            (area.is_page, area.leads_to) = (true, "https://shop.example.com/a".into())
+        });
         let found = walk(&page, LIMITS, &Pretend::default()).0;
         assert_eq!((found[1].around.as_str(), found[0].in_page, found[1].in_page), ("window/area/group", false, true), "no titles");
+        assert_eq!((found[1].page.as_str(), found[0].page.as_str(), found[0].leads_to.as_str()), ("https://shop.example.com/a", "", ""));
         // However long the names around it are, the nearest one is still there.
         let long = "very long name ".repeat(10);
         let shell = with(fake(Role::Group, "", vec![fake(Role::TextArea, "zsh", vec![])]), |group| group.identifier = "workbench.panel.terminal".into());

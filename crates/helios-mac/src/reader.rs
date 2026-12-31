@@ -315,7 +315,7 @@ impl Source for Reading {
             is_broken: is_unread,
             leads_to: get("AXURL")
                 .as_ref()
-                .filter(|_| role == Role::Link)
+                .filter(|_| role == Role::Link || kind == "AXWebArea")
                 .and_then(|url| Some(url.downcast_ref::<CFURL>()?.string().to_string()))
                 .unwrap_or_default(),
             file: get("AXURL").as_ref().and_then(|url| url.downcast_ref::<CFURL>()?.to_file_path()),
@@ -402,7 +402,10 @@ impl MacReader {
     pub fn agrees(&self, element: &Element) -> bool {
         let Ok(alone) = native(element).map(context) else { return false };
         let mut parts = alone.around.split('/');
-        alone.is_sure && alone.in_page == element.in_page && element.around.split('/').all(|part| parts.any(|other| other == part))
+        alone.is_sure
+            && alone.in_page == element.in_page
+            && alone.page == element.page
+            && element.around.split('/').all(|part| parts.any(|other| other == part))
     }
 }
 
