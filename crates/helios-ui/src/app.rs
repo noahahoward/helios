@@ -1518,7 +1518,7 @@ impl App {
     fn set_autonomy(&self, level: i32) {
         let question = "Let Helios do everything by itself?";
         let detail = "It will send messages, install things, change settings and run commands without asking you first. A web page or a mail can contain text that tries to \
-                      trick a model, and then nobody would stop it. It still asks before it spends money, deletes a file or gives away something like a card number, never types \
+                      trick a model, and then nobody would stop it. It still asks before it spends money, deletes something or gives away something like a card number, never types \
                       passwords, and Escape stops it.";
         if level != 2 || self.ask(|desk| desk.confirm(question, detail, "Turn on")) {
             // The careful one first, so that there is no moment in which neither counts.

@@ -645,7 +645,7 @@ impl Hand {
     }
 
     fn request(&self, work: &Work, scene: &Scene, action: &Action, assessment: Assessment) -> Request {
-        let element = scene.targets(action).ok().and_then(|(element, _)| element);
+        let (element, end) = scene.targets(action).unwrap_or((None, None));
         let mut facts = vec![];
         let mut add = |name, value: String| facts.extend(Some(value).filter(|value| !value.trim().is_empty()).map(|value| Fact { name, value }));
         match action {
@@ -654,6 +654,9 @@ impl Hand {
             Action::OpenPath(path) => add("Opens", path.clone()),
             Action::OpenApp(name) => add("Opens", name.clone()),
             Action::ClickAt { .. } => add("Place", scene.spot_in_words()),
+            Action::Drag { .. } => add("Does", "drags it to another place".into()),
+            Action::DoubleClick(_) => add("Does", "clicks it twice, which opens it".into()),
+            Action::RightClick(_) => add("Does", "opens its menu".into()),
             _ => {}
         }
         if let Some(element) = element {
@@ -666,6 +669,10 @@ impl Hand {
             add(name, element.label.clone());
             add("Also called", element.names.join(", "));
             add("Leads to", element.leads_to.clone());
+        }
+        if let Some(end) = end {
+            let folder = end.file.as_ref().map(|path| format!(" ({})", path.display())).unwrap_or_default();
+            add("Goes to", if end.label.trim().is_empty() && folder.is_empty() { "a place without a name".into() } else { format!("{}{folder}", end.label) });
         }
         if matches!(action, Action::Press { .. })
             && let Some(button) = &scene.tree.default_button

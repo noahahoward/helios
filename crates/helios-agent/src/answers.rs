@@ -1128,31 +1128,6 @@ impl Answers {
                 messages.push(Message::new(Speaker::User, told.0));
                 continue;
             }
-            // What is done in apps is asked about there, with the control it is about. These have no window.
-            if let Some(screen) = apps.filter(|screen| screen.hand.approvals.asks_always() && is_a_step(&call)) {
-                let answer = screen.hand.approvals.ask(step_request(&call), stop);
-                self.signal.check(stop)?;
-                if !answer.is_yes() {
-                    self.journal.note("helios", || format!("{}: the user did not want this step", call.words()));
-                    messages.push(Message::new(Speaker::Model, reply.text));
-                    circles += 1;
-                    match answer {
-                        approval::Answer::Instead(words) => {
-                            messages.push(self::result("Not done."));
-                            instead = Some(words);
-                        }
-                        _ => messages.push(Message::new(Speaker::User, NOT_THIS_STEP)),
-                    }
-                    continue;
-                }
-            }
-            // It is the end of this: nothing is left for the model, and the game tells how it went.
-            if let (Call::Play(game), Some(screen), Some(arcade)) = (&call, apps, &self.arcade)
-                && let Some(wish) = games::named(game)
-            {
-                self.journal.note("helios", || format!("{} (chosen by the model)", call.words()));
-                return self.play((screen, arcade, &engine), wish, task, stop, report, record);
-            }
             has_to_act = false;
             // While it works in an app, the next one is opened by the rules for that. The model need not know that these are two tools:
             // when only the other one was there, it said that it could not open anything.
@@ -1178,6 +1153,32 @@ impl Answers {
                 }
                 call => call,
             };
+            // Only now it is known what this really does: "open_app example.com" is a page.
+            // What is done in apps is asked about there, with the control it is about. These have no window.
+            if let Some(screen) = self.screen.as_ref().filter(|screen| screen.hand.approvals.asks_always() && is_a_step(&call)) {
+                let answer = screen.hand.approvals.ask(step_request(&call), stop);
+                self.signal.check(stop)?;
+                if !answer.is_yes() {
+                    self.journal.note("helios", || format!("{}: the user did not want this step", call.words()));
+                    messages.push(Message::new(Speaker::Model, reply.text));
+                    circles += 1;
+                    match answer {
+                        approval::Answer::Instead(words) => {
+                            messages.push(self::result("Not done."));
+                            instead = Some(words);
+                        }
+                        _ => messages.push(Message::new(Speaker::User, NOT_THIS_STEP)),
+                    }
+                    continue;
+                }
+            }
+            // It is the end of this: nothing is left for the model, and the game tells how it went.
+            if let (Call::Play(game), Some(screen), Some(arcade)) = (&call, apps, &self.arcade)
+                && let Some(wish) = games::named(game)
+            {
+                self.journal.note("helios", || format!("{} (chosen by the model)", call.words()));
+                return self.play((screen, arcade, &engine), wish, task, stop, report, record);
+            }
             let is_sum = matches!(call, Call::Calculate(_));
             let (is_search, is_question, is_app) = (matches!(call, Call::Search(_)), matches!(call, Call::Ask(_)), matches!(call, Call::UseApp(_)));
             // Small models like to do the same thing again and again. Once is enough.

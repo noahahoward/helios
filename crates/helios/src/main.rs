@@ -9,6 +9,8 @@ mod hands;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod heard;
 #[cfg(all(debug_assertions, target_os = "macos"))]
+mod risks;
+#[cfg(all(debug_assertions, target_os = "macos"))]
 mod talk;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod tour;
@@ -49,6 +51,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(debug_assertions)]
     if std::env::args().nth(1).as_deref() == Some("--hear-both") {
         return heard::run();
+    }
+    #[cfg(debug_assertions)]
+    if std::env::args().nth(1).as_deref() == Some("--risks") {
+        return risks::run();
     }
     #[cfg(debug_assertions)]
     if std::env::args().nth(1).as_deref() == Some("--files") {

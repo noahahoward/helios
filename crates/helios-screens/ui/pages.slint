@@ -752,7 +752,7 @@ export component SettingsView inherits Rectangle {
                     Setting {
                         name: "Autonomy";
                         warns: root.autonomy == 2;
-                        detail: root.autonomy == 0 ? "Helios asks before every step it chooses: each click, each key, each text." : root.autonomy == 1 ? "Helios asks before it sends, deletes, buys or installs something, and before anything else that is risky." : "Helios sends, installs, changes settings and runs commands without asking you. It still asks before it spends money or deletes a file, and never types passwords.";
+                        detail: root.autonomy == 0 ? "Helios asks before every step it chooses: each click, each key, each text." : root.autonomy == 1 ? "Helios asks before it sends, deletes, buys or installs something, and before anything else that is risky." : "Helios sends, installs, changes settings and runs commands without asking you. It still asks before it spends money or deletes something, and never types passwords.";
                         Segments { name: "Autonomy"; choices: ["Low", "Medium", "High"]; chosen: root.autonomy; choose(i) => { root.set-autonomy(i); } }
                     }
                     Rule { }

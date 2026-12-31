@@ -80,12 +80,21 @@ out=$(remove --yes --all); check "another app of the same name stays, and is not
 fresh; app_of "$work/system-apps/Helios.app" "$id" 0.18.1; out=$(remove --yes); check "both places, and an old one is not started" "$? $(ls "$work/system-apps") $(grep -c '^app 0.18' "$work/asked")" "0  0"
 
 # Running copies. The stand-in is a real program with the right place.
-runs() { mkdir -p "$(dirname "$1")"; cp "$work/stays" "$1"; "$1" "$2" & echo $! >> "$work/pids"; sleep 0.3; }
+# It says when it is ready. The first start of a new program takes macOS a while if the computer is busy, and until then every signal ends it.
+runs() {
+  mkdir -p "$(dirname "$1")"; cp "$work/stays" "$1"; rm -f "$work/ready"; "$1" "$2" "$work/ready" & echo $! >> "$work/pids"
+  for _ in $(seq 200); do [ ! -e "$work/ready" ] || break; sleep 0.05; done
+}
 cat > "$work/stays.c" <<'C'
+#include <fcntl.h>
 #include <signal.h>
 #include <string.h>
 #include <unistd.h>
-int main(int n, char **word) { if (n > 1 && !strcmp(word[1], "stubborn")) signal(SIGTERM, SIG_IGN); for (int i = 0; i < 60; i++) sleep(1); }
+int main(int n, char **word) {
+  if (n > 1 && !strcmp(word[1], "stubborn")) signal(SIGTERM, SIG_IGN);
+  if (n > 2) { int file = open(word[2], O_CREAT | O_WRONLY, 0600); if (file >= 0) close(file); }
+  for (int i = 0; i < 60; i++) sleep(1);
+}
 C
 cc -o "$work/stays" "$work/stays.c"
 fresh; runs "$HOME/Applications/Helios.app/Contents/MacOS/Helios" gentle; one=$(tail -1 "$work/pids")
@@ -96,7 +105,8 @@ out=$(remove --yes); check "nor is it quit" "$? $(kill -0 "$one" 2>/dev/null && 
 fresh; runs "$HOME/Applications/Helios.app/Contents/MacOS/Helios" stubborn; one=$(tail -1 "$work/pids"); before=$(all)
 out=$(HELIOS_PATIENCE=10 remove --yes --all); check "if it does not quit, nothing is removed" "$? $(all | cksum) $(grep -c 'did not quit' <<< "$out")" "1 $(cksum <<< "$before") 1"
 kill -9 "$one"; wait "$one" 2>/dev/null
-fresh; before=$(all); lockf -k "$support/running.lock" sleep 20 & lock=$!; sleep 0.3
+fresh; before=$(all); lockf -k "$support/running.lock" sleep 20 & lock=$!
+for _ in $(seq 200); do [ -e "$support/running.lock" ] && ! lockf -k -s -t 0 "$support/running.lock" true && break; sleep 0.05; done
 out=$(remove --yes --all); check "nor while a copy from another place runs" "$? $(all | cksum) $(grep -c 'Another copy' <<< "$out")" "1 $(cksum <<< "$before") 1"
 pkill -P "$lock"; kill "$lock" 2>/dev/null; wait "$lock" 2>/dev/null
 

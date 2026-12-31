@@ -399,7 +399,8 @@ impl Approvals {
         }
         // Money and secrets never go without a yes: a page can make a model want something. Any rule that sees them counts, also if
         // another one has decided what the card is about.
-        if self.is_free() && !request.assessment.may_cost {
+        // What is deleted may be gone for good, so that is asked about too.
+        if self.is_free() && !request.assessment.may_cost && request.category() != Category::Delete {
             return if self.0.signal.check(stop).is_ok() { Answer::Once } else { Answer::No };
         }
         match self.wait(Asks::Approval(request.cleaned()), stop) {

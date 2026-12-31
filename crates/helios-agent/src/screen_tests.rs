@@ -1767,3 +1767,50 @@ fn a_no_to_one_step_leaves_the_next_one() {
     b.last("make it stand out");
     assert_eq!((lock(&seen).clone(), b.screen.log()), (vec!["Do this? Bold".to_string(), "Do this? Italic".to_string()], vec!["press italic".to_string()]));
 }
+
+/// "Open the app example.com" is a page, and the card says so.
+#[test]
+fn a_card_is_about_what_really_happens() {
+    let page = r#"{"say":"","do":"open_app","name":"example.com"}"#;
+    let b = Bench::new("low-page", bold(), &[page, &claims("I did not open it.", "not done")]);
+    b.approvals.ask_always_if(|| true);
+    let seen = all_cards(&b, vec![crate::Answer::No]);
+    b.last("open example.com for me, would you");
+    assert_eq!((lock(&seen).clone(), b.did()), (vec!["Do this? open the page https://example.com".to_string()], vec![]));
+}
+
+/// With full autonomy too: what is deleted may be gone for good.
+#[test]
+fn deleting_always_asks() {
+    let click = r#"{"say":"","do":"click","on":"e1","label":"Delete all","expect":""}"#;
+    let b = Bench::new("free-delete", vec![control(Role::Button, "Delete all", 0)], &[USE, click, &claims("I did not.", "not done")]);
+    b.approvals.free_if(|| true);
+    let seen = all_cards(&b, vec![crate::Answer::No]);
+    b.last("tidy this up");
+    assert_eq!((lock(&seen).len(), b.screen.log()), (1, vec![]));
+}
+
+/// Whoever drags something wants to know where it goes.
+#[test]
+fn a_card_for_dragging_names_the_other_end() {
+    let drag = r#"{"say":"","do":"drag","from":"e1","to":"e2","expect":""}"#;
+    let all = vec![control(Role::Row, "Card A", 0), control(Role::Row, "Done column", 1)];
+    let b = Bench::new("low-drag", all, &[USE, drag, &claims("I did not.", "not done")]);
+    b.approvals.ask_always_if(|| true);
+    let (approvals, facts) = (b.approvals.clone(), Arc::new(Mutex::new(String::new())));
+    let notes = facts.clone();
+    b.approvals.on_change(move || {
+        let Some(card) = approvals.card() else { return };
+        if let crate::Asks::Approval(request) = &card.asks {
+            *lock(&notes) = request.facts.iter().map(|fact| format!("{}: {}; ", fact.name, fact.value)).collect();
+        }
+        let approvals = approvals.clone();
+        thread::spawn(move || {
+            approvals.shown(card.number);
+            thread::sleep(helios_core::tunables::ALLOW_WAITS + Duration::from_millis(20));
+            approvals.answer(card.number, crate::Answer::No);
+        });
+    });
+    b.last("move card A to done");
+    assert!(lock(&facts).contains("Does: drags it") && lock(&facts).contains("Goes to: Done column"), "{}", lock(&facts));
+}
