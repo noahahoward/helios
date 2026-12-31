@@ -132,11 +132,10 @@ mod tests {
         let entries = all();
         let size = |gb| recommended(&entries, mac(gb)).map_or(0, |entry| entry.bytes() / 1_000_000_000);
         assert_eq!(size(4), 0, "honest: none of them runs well there");
-        assert!(
-            (1..4).contains(&size(8)) && (3..8).contains(&size(16)) && (6..10).contains(&size(32)) && size(128) == size(32),
-            "{:?}",
-            [8, 16, 32, 128].map(size)
-        );
+        // Larger is not better: the one that did best in our tests comes first wherever it fits.
+        let best = |gb| recommended(&entries, mac(gb)).map(|entry| entry.name.as_str());
+        assert!((1..4).contains(&size(8)), "{}", size(8));
+        assert_eq!([16, 32, 128].map(best), [Some("Qwen3.5 4B"); 3]);
     }
 
     #[test]

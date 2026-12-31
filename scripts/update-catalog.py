@@ -16,19 +16,19 @@ ENGINE = Path(__file__).resolve().parent.parent / "Engines/out/engine-support.js
 
 # name, what it is good for, maker, what it can do, licence, weights, vision file
 MODELS = [
-    ("Qwen3.5 2B", "The smallest. For simple questions and old Macs.", "Alibaba", "sees", "Apache-2.0",
+    ("Qwen3.5 2B", "The smallest. For simple questions, not for using apps.", "Alibaba", "sees", "Apache-2.0",
      ("unsloth/Qwen3.5-2B-GGUF", "Qwen3.5-2B-Q4_K_M.gguf"), ("unsloth/Qwen3.5-2B-GGUF", "mmproj-F16.gguf")),
-    ("Holo 3.1 4B", "Small, and made for using apps.", "H Company", "sees", "Apache-2.0",
+    ("Holo 3.1 4B", "Small and quick. Finds things on the screen.", "H Company", "sees", "Apache-2.0",
      ("mradermacher/Holo-3.1-4B-GGUF", "Holo-3.1-4B.Q4_K_M.gguf"), ("mradermacher/Holo-3.1-4B-GGUF", "Holo-3.1-4B.mmproj-f16.gguf")),
-    ("Qwen3.5 4B", "Quick answers with little memory.", "Alibaba", "sees", "Apache-2.0",
+    ("Qwen3.5 4B", "The best small one in our tests. Quick, sees well and finds things on the screen.", "Alibaba", "sees", "Apache-2.0",
      ("unsloth/Qwen3.5-4B-GGUF", "Qwen3.5-4B-Q4_K_M.gguf"), ("unsloth/Qwen3.5-4B-GGUF", "mmproj-F16.gguf")),
-    ("Gemma 4 E4B", "A small all-rounder.", "Google", "sees hears", "Apache-2.0",
+    ("Gemma 4 E4B", "Quick and reads pictures, but does not find places on the screen.", "Google", "sees hears", "Apache-2.0",
      ("google/gemma-4-E4B-it-qat-q4_0-gguf", "gemma-4-E4B_q4_0-it.gguf"), ("google/gemma-4-E4B-it-qat-q4_0-gguf", "gemma-4-E4B-it-mmproj.gguf")),
-    ("Holo 3.1 9B", "Made for using apps, and still light.", "H Company", "sees", "Apache-2.0",
+    ("Holo 3.1 9B", "Sees well and finds things on the screen. Slower than the small ones.", "H Company", "sees", "Apache-2.0",
      ("mradermacher/Holo-3.1-9B-GGUF", "Holo-3.1-9B.Q4_K_M.gguf"), ("mradermacher/Holo-3.1-9B-GGUF", "Holo-3.1-9B.mmproj-f16.gguf")),
-    ("Qwen3.5 9B", "A good all-rounder.", "Alibaba", "sees", "Apache-2.0",
+    ("Qwen3.5 9B", "Good answers, but does not find places on the screen.", "Alibaba", "sees", "Apache-2.0",
      ("unsloth/Qwen3.5-9B-GGUF", "Qwen3.5-9B-Q4_K_M.gguf"), ("unsloth/Qwen3.5-9B-GGUF", "mmproj-F16.gguf")),
-    ("MiniCPM5 15B", "Very quick for its size. Reads text only.", "OpenBMB", "", "Apache-2.0",
+    ("MiniCPM5 15B", "The quickest. Reads text only.", "OpenBMB", "", "Apache-2.0",
      ("openbmb/MiniCPM5-15B-A2.5B-GGUF", "MiniCPM5-15B-A2.5B-Q4_K_M.gguf"), None),
     ("Muse-Glimmer 1.5 30B", "Careful and clever, but slow.", "Meta", "sees", "Apache-2.0",
      ("meta-models/Muse-Glimmer-1.5-30B-GGUF", "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"), ("meta-models/Muse-Glimmer-1.5-30B-GGUF", "mmproj-Muse-Glimmer-1.5-30B-INT4.gguf")),
@@ -37,7 +37,7 @@ MODELS = [
 ]
 
 # The first choice for its size, by the tests in docs/findings/models.md.
-FIRST = ["Holo 3.1 4B", "Holo 3.1 9B"]
+FIRST = ["Qwen3.5 4B"]
 
 
 def ask(address):
