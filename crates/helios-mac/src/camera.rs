@@ -344,6 +344,17 @@ mod tests {
         assert_eq!(blue(&camera), None);
     }
 
+    /// Without a session macOS says nothing back, so what it is told is looked at, and that it takes it without a throw.
+    #[test]
+    fn asks_for_frames_that_can_be_read() {
+        // SAFETY: a name that lives as long as the program, and the same thing as an NSString.
+        let key = unsafe { &*kCVPixelBufferPixelFormatTypeKey.cast::<NSString>() };
+        let format = settings().objectForKey(key).and_then(|value| value.downcast::<NSNumber>().ok()).map(|number| number.unsignedIntValue());
+        assert_eq!(format, Some(kCVPixelFormatType_32BGRA));
+        // SAFETY: an output on its own, with no session and no device.
+        unsafe { AVCaptureVideoDataOutput::new().setVideoSettings(Some(&settings())) };
+    }
+
     #[test]
     fn starts_nothing_without_the_permission() {
         let camera = MacCamera::default();

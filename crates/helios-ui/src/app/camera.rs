@@ -24,6 +24,8 @@ pub(super) struct Cameras {
     /// How often anything had been stopped at the click.
     stops: Cell<u64>,
     pictured: Cell<Instant>,
+    /// The cameras as the settings show them now, by their rows.
+    listed: RefCell<Vec<String>>,
     watching: Timer,
     send: mpsc::Sender<(u32, bool)>,
     answers: mpsc::Receiver<(u32, bool)>,
@@ -37,8 +39,8 @@ impl Cameras {
             stopped.wait_until_off();
         });
         let (send, answers) = mpsc::channel();
-        let (on, asks, clicks, stops) = Default::default();
-        Self { camera, on, asks, clicks, stops, pictured: Cell::new(Instant::now()), watching: Timer::default(), send, answers }
+        let (on, asks, clicks, stops, listed) = Default::default();
+        Self { camera, on, asks, clicks, stops, listed, pictured: Cell::new(Instant::now()), watching: Timer::default(), send, answers }
     }
 }
 
@@ -236,6 +238,7 @@ impl App {
         let (Some(cameras), Some(window)) = (&self.camera, &windows.settings) else { return };
         let devices = cameras.camera.devices();
         let chosen = self.settings.get(&CAMERA);
+        cameras.listed.replace(devices.iter().map(|device| device.id.clone()).collect());
         let state = window.global::<CameraState>();
         state.set_chosen(devices.iter().position(|device| device.id == chosen).map_or(0, |at| at as i32 + 1));
         state.set_devices(list(std::iter::once("System's default".into()).chain(devices.iter().map(|device| device.name.as_str().into()))));
@@ -244,7 +247,8 @@ impl App {
     /// Takes effect at the next click. One that is on goes off, so that none comes on by itself.
     fn choose_camera(&self, row: i32) {
         let Some(cameras) = &self.camera else { return };
-        let id = usize::try_from(row - 1).ok().and_then(|at| cameras.camera.devices().into_iter().nth(at)).map(|device| device.id);
+        // What the row showed, also if one has been plugged in or out since.
+        let id = usize::try_from(row - 1).ok().and_then(|at| cameras.listed.borrow().get(at).cloned());
         self.camera_off();
         self.keep(&CAMERA, id.unwrap_or_default());
         self.list_cameras();

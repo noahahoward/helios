@@ -268,3 +268,14 @@ fn the_chosen_camera_stays_chosen_and_a_gone_one_falls_back() {
     s.bench.app.show_settings();
     assert_eq!(state.get_chosen(), 0);
 }
+
+#[test]
+fn a_choice_means_the_camera_that_was_shown() {
+    let s = Seen::new("cam-shown");
+    s.bench.app.show_settings();
+    let window = s.bench.app.windows.borrow().settings.as_ref().unwrap().clone_strong();
+    // One goes away while the settings are open. The row the user picks still says "Desk camera".
+    s.camera.unplug("Built-in camera");
+    window.global::<CameraState>().invoke_choose(2);
+    assert_eq!(Settings::open(&s.bench.folder.join("settings.json")).get(&CAMERA), "Desk camera");
+}
