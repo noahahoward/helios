@@ -162,8 +162,16 @@ impl Hand {
 
     /// The same for pictures of the whole screen, where these apps may not be in them.
     pub(crate) fn hides(&self) -> Hides {
-        let own = self.own_pid;
-        Arc::new(move |pid, id| pid == own || matches!(Group::of(id), Some(Group::Passwords | Group::SystemPrompt)))
+        let (own, apps) = (self.own_pid, self.apps.clone());
+        Arc::new(move |pid, id| {
+            pid == own
+                || match Group::of(id) {
+                    Some(Group::Passwords | Group::SystemPrompt) => true,
+                    // They keep passwords as well, but nobody could work with a browser that is not seen.
+                    Some(Group::Browser) => false,
+                    _ => apps.keeps_passwords(&App { pid, id: AppId(id.into()), name: String::new() }),
+                }
+        })
     }
 
     pub fn read(&self, app: &App) -> Result<Scene> {

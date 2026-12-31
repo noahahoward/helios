@@ -590,7 +590,10 @@ fn whole_screen(file: &str) -> Result<(), Box<dyn Error>> {
     let around = MacSurroundings;
     let display = around.display_at(Point { x: 1.0, y: 1.0 }).ok_or("no display")?;
     let own = std::process::id();
-    let hides: helios_platform::feed::Hides = Arc::new(move |pid, id| pid == own || matches!(Group::of(id), Some(Group::Passwords | Group::SystemPrompt)));
+    let hides: helios_platform::feed::Hides = Arc::new(move |pid, id| {
+        let app = helios_platform::App { pid, id: helios_platform::AppId(id.into()), name: String::new() };
+        pid == own || matches!(Group::of(id), Some(Group::Passwords | Group::SystemPrompt)) || MacApps.keeps_passwords(&app)
+    });
     let hidden = MacApps.running().iter().filter(|app| hides(app.pid, &app.id.0)).count();
     let mut report = format!("display {} x {} points | {hidden} running apps are never shown\n", display.width, display.height);
     let feed = MacFeed::default();

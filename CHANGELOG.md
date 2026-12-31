@@ -4,6 +4,13 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.15.3 — 2026-12-31
+Still in progress, and still no app to download.
+- Helios leaves out every app that fills in passwords for other apps, whatever its name: macOS knows which ones do. It neither sees nor
+  reads them.
+- Windows whose app asks that nobody takes a picture of them are left out of the picture.
+- Not covered: passwords shown in plain letters on a web page or by an extension of the browser. Hide them before you give Helios a task.
+
 ## 0.15.2 — 2026-12-31
 Still in progress, and still no app to download.
 - If you go to another tab while Helios looks something up, it notices and does not write over that one.
@@ -20,7 +27,8 @@ Still in progress, and still no app to download.
 Still in progress, and still no app to download.
 - Helios sees the whole screen now and not only one window, and can click in the Dock, the menu bar and other windows.
 - It can move the volume and brightness sliders in Control Center, and asks before anything there that changes your Mac.
-- Password managers and the questions of the system never appear in what it sees.
+- The questions of the system and the password managers Helios knows by name do not appear in what it sees. (Corrected: this said all
+  password managers. Others are left out since 0.15.3.)
 - A yes for the whole task is checked against the site once more right before Helios acts.
 
 ## 0.14.1 — 2026-12-31

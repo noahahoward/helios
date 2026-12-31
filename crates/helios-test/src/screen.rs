@@ -25,6 +25,8 @@ pub struct World {
     pub others: Vec<Other>,
     pub front: App,
     pub installed: Vec<(AppId, String, PathBuf)>,
+    /// Apps that hand out passwords, as the system knows it.
+    pub vaults: Vec<AppId>,
     pub clipboard: Option<String>,
     pub secret: bool,
     /// Who gets a click. None: the app in front.
@@ -109,6 +111,7 @@ impl FakeScreen {
             others: vec![],
             front: app,
             installed: vec![],
+            vaults: vec![],
             clipboard: None,
             secret: false,
             owner: None,
@@ -297,6 +300,9 @@ impl ScreenReader for FakeScreen {
 }
 
 impl Apps for FakeScreen {
+    fn keeps_passwords(&self, app: &App) -> bool {
+        self.world().vaults.contains(&app.id)
+    }
     fn front(&self) -> Option<App> {
         Some(self.world().front.clone())
     }

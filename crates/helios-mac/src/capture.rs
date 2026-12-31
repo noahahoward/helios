@@ -16,7 +16,7 @@ use objc2_app_kit::NSRunningApplication;
 use objc2_core_foundation::{CFData, CFDictionary, CFMutableData, CFNumber, CFRetained, CFString, CFType, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGContext, CGDataProvider, CGImage, CGImageAlphaInfo,
-    CGWindowListCopyWindowInfo, CGWindowListOption, kCGColorSpaceSRGB, kCGWindowOwnerPID,
+    CGWindowListCopyWindowInfo, CGWindowListOption, kCGColorSpaceSRGB, kCGWindowNumber, kCGWindowOwnerPID, kCGWindowSharingState,
 };
 use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSError, NSNumber, NSObject, NSString};
 use objc2_image_io::{CGImageDestination, kCGImageDestinationLossyCompressionQuality};
@@ -228,22 +228,29 @@ impl Sight {
 impl Sight {
     /// The whole of this display with the Dock and the menu bar, without the windows of the apps that `hides` names, and without
     /// those of Helios. Also says which apps were left out. An app that comes up later is in the pictures, so whoever uses them
-    /// has to ask `has_new`.
-    pub(crate) fn screen(content: &Content, wanted: Rect, hides: &Hides, max_pixels: u32) -> Result<(Self, Vec<i32>)> {
+    /// has to ask `has_new`. A window that asks not to be captured is left out as well, and the others of its app stay.
+    pub(crate) fn screen(content: &Content, wanted: Rect, hides: &Hides, max_pixels: u32) -> Result<(Self, LeftOut)> {
         let own = content.own();
         // SAFETY: only reads.
         let facts = |one: &SCRunningApplication| unsafe { (one.processID(), one.bundleIdentifier().to_string()) };
         let is_own = |pid: i32| own.iter().any(|own| facts(own).0 == pid);
-        let out: Vec<&SCRunningApplication> = content
-            .apps
-            .iter()
-            .map(|one| &**one)
-            .filter(|one| {
-                let (pid, id) = facts(one);
-                is_own(pid) || u32::try_from(pid).is_ok_and(|pid| hides(pid, &id))
-            })
-            .collect();
-        let pids = out.iter().map(|one| facts(one).0).collect();
+        let is_hidden = |one: &SCRunningApplication| {
+            let (pid, id) = facts(one);
+            is_own(pid) || u32::try_from(pid).is_ok_and(|pid| hides(pid, &id))
+        };
+        let there = windows_there().ok_or_else(|| unsupported("nobody can say which windows there are"))?;
+        let has_private = |pid: i32| there.iter().any(|window| window.pid == pid && window.is_private);
+        let out: Vec<&SCRunningApplication> = content.apps.iter().map(|one| &**one).filter(|one| is_hidden(one) || has_private(facts(one).0)).collect();
+        // SAFETY: only reads.
+        let stays = |window: &SCWindow| unsafe {
+            let owner = window.owningApplication();
+            let is_private = there.iter().any(|one| one.number == window.windowID() && one.is_private);
+            owner.is_some_and(|owner| has_private(facts(&owner).0) && !is_hidden(&owner)) && !is_private
+        };
+        let stay: Vec<&SCWindow> = content.windows.iter().map(|one| &**one).filter(|one| stays(one)).collect();
+        // SAFETY: only reads.
+        let numbers = stay.iter().map(|window| unsafe { window.windowID() }).collect();
+        let left_out = LeftOut { pids: out.iter().map(|one| facts(one).0).collect(), stay: numbers };
         let (display, seen) = content.display(wanted)?;
         // SAFETY: valid objects of the kinds the header names. Excluding apps keeps the desktop, the Dock and the menu bar.
         let filter = unsafe {
@@ -251,24 +258,55 @@ impl Sight {
                 SCContentFilter::alloc(),
                 display,
                 &NSArray::from_slice(&out),
-                &NSArray::new(),
+                &NSArray::from_slice(&stay),
             )
         };
-        Ok((Self { how: how(display, &filter, seen, max_pixels), filter, seen }, pids))
+        Ok((Self { how: how(display, &filter, seen, max_pixels), filter, seen }, left_out))
     }
+}
+
+/// What the pictures of a display do not show.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct LeftOut {
+    /// Apps that are left out,
+    pids: Vec<i32>,
+    /// apart from these of their windows.
+    stay: Vec<u32>,
+}
+
+struct OnScreen {
+    pid: i32,
+    number: u32,
+    /// Its app has told macOS that nobody may take a picture of it.
+    is_private: bool,
+}
+
+/// Every window that is on screen now. None if macOS does not say, or leaves out whose it is.
+fn windows_there() -> Option<Vec<OnScreen>> {
+    let windows = CGWindowListCopyWindowInfo(CGWindowListOption::OptionOnScreenOnly, 0)?;
+    // SAFETY: a list of dictionaries with names for keys, as the header says. It is read the way Foundation reads it.
+    let windows: &NSArray<NSDictionary<NSString, NSObject>> = unsafe { &*CFRetained::as_ptr(&windows).as_ptr().cast() };
+    // SAFETY: names that live as long as the program.
+    let [pid, number, sharing]: [&NSString; 3] =
+        unsafe { [kCGWindowOwnerPID, kCGWindowNumber, kCGWindowSharingState].map(|key| &*std::ptr::from_ref(key).cast()) };
+    let read = |window: Retained<NSDictionary<NSString, NSObject>>| {
+        let get = |key: &NSString| window.objectForKey(key)?.downcast::<NSNumber>().ok();
+        Some(OnScreen {
+            pid: get(pid)?.intValue(),
+            number: get(number)?.unsignedIntValue(),
+            is_private: get(sharing).is_some_and(|state| state.intValue() == 0),
+        })
+    };
+    windows.iter().map(read).collect()
 }
 
 /// Whether an app that may not be seen has a window on screen which the pictures do not leave out. If nobody can say which
 /// windows there are, then yes.
-pub(crate) fn has_new(left_out: &[i32], hides: &Hides) -> bool {
+pub(crate) fn has_new(left_out: &LeftOut, hides: &Hides) -> bool {
     autoreleasepool(|_| {
-        let Some(windows) = CGWindowListCopyWindowInfo(CGWindowListOption::OptionOnScreenOnly, 0) else { return true };
-        // SAFETY: a list of dictionaries with names for keys, as the header says. It is read the way Foundation reads it.
-        let windows: &NSArray<NSDictionary<NSString, NSObject>> = unsafe { &*CFRetained::as_ptr(&windows).as_ptr().cast() };
-        // SAFETY: a name that lives as long as the program.
-        let key: &NSString = unsafe { &*std::ptr::from_ref(kCGWindowOwnerPID).cast() };
-        let pid = |window: Retained<NSDictionary<NSString, NSObject>>| window.objectForKey(key)?.downcast::<NSNumber>().ok().map(|pid| pid.intValue());
-        windows.iter().any(|window| pid(window).is_none_or(|pid| !left_out.contains(&pid) && is_hidden(pid, hides)))
+        let Some(windows) = windows_there() else { return true };
+        let is_shown = |window: &OnScreen| !left_out.pids.contains(&window.pid) || left_out.stay.contains(&window.number);
+        windows.iter().any(|window| is_shown(window) && (window.is_private || is_hidden(window.pid, hides)))
     })
 }
 
@@ -476,8 +514,8 @@ mod tests {
     #[test]
     fn finds_windows_that_are_not_left_out() {
         let hides = |all: bool| -> Hides { std::sync::Arc::new(move |_, _| all) };
-        assert!(!has_new(&[], &hides(false)));
-        assert!(has_new(&[], &hides(true)));
+        assert!(!has_new(&LeftOut::default(), &hides(false)));
+        assert!(has_new(&LeftOut::default(), &hides(true)));
     }
 
     #[test]

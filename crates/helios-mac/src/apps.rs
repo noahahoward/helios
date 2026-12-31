@@ -5,7 +5,9 @@ use objc2::rc::autoreleasepool;
 use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication, NSWorkspace, NSWorkspaceOpenConfiguration};
 use objc2_foundation::{NSBundle, NSURL};
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
+    sync::Mutex,
     thread,
     time::{Duration, Instant},
 };
@@ -49,6 +51,18 @@ pub(crate) fn shows_pages_only_when_asked(app: &App) -> bool {
     })
     .unwrap_or(false)
 }
+
+/// Whoever fills in passwords for other apps brings an extension for it, and says so in there.
+fn hands_out_passwords(app: &Path) -> bool {
+    let point = |extension: PathBuf| {
+        let about = std::fs::read(extension.join("Contents/Info.plist")).ok()?;
+        Some(about.windows(PASSWORDS.len()).any(|part| part == PASSWORDS))
+    };
+    let folders = ["Contents/PlugIns", "Contents/Extensions"].into_iter().filter_map(|folder| app.join(folder).read_dir().ok());
+    folders.flatten().flatten().any(|entry| point(entry.path()).unwrap_or(false))
+}
+/// Stands as it is in both forms of such a file, the written one and the packed one.
+const PASSWORDS: &[u8] = b"com.apple.authentication-services-credential-provider";
 
 impl Browsers for MacApps {
     fn usual(&self) -> Option<AppId> {
@@ -140,5 +154,38 @@ impl Apps for MacApps {
     /// macOS has no such programs with windows.
     fn is_elevated(&self, _app: &App) -> bool {
         false
+    }
+
+    fn keeps_passwords(&self, app: &App) -> bool {
+        static KNOWN: Mutex<BTreeMap<PathBuf, bool>> = Mutex::new(BTreeMap::new());
+        let place = autoreleasepool(|_| Some(PathBuf::from(running(app).ok()?.bundleURL()?.path()?.to_string())));
+        // A helper lies inside the app it belongs to.
+        let whole = place.and_then(|place| place.ancestors().filter(|part| part.extension().is_some_and(|kind| kind == "app")).last().map(PathBuf::from));
+        let Some(whole) = whole else { return false };
+        let mut known = KNOWN.lock().unwrap_or_else(|broken| broken.into_inner());
+        *known.entry(whole).or_insert_with_key(|whole| hands_out_passwords(whole))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn whoever_hands_out_passwords_is_known_by_what_it_brings() {
+        let folder = std::env::temp_dir().join(format!("helios-apps-{}", std::process::id()));
+        let app = |name: &str, place: &str, point: &str| {
+            let app = folder.join(name);
+            fs::create_dir_all(app.join(place)).unwrap();
+            fs::write(app.join(place).join("Info.plist"), format!("<key>NSExtensionPointIdentifier</key><string>{point}</string>")).unwrap();
+            app
+        };
+        let fills = "com.apple.authentication-services-credential-provider-ui";
+        assert!(hands_out_passwords(&app("Vault.app", "Contents/PlugIns/Fill.appex/Contents", fills)));
+        assert!(hands_out_passwords(&app("Other.app", "Contents/Extensions/Fill.appex/Contents", fills)));
+        assert!(!hands_out_passwords(&app("Notes.app", "Contents/PlugIns/Share.appex/Contents", "com.apple.share-services")));
+        assert!(!hands_out_passwords(&folder.join("Nowhere.app")));
+        fs::remove_dir_all(folder).unwrap();
     }
 }

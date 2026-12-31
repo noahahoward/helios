@@ -32,7 +32,9 @@ what has changed for the user goes into `CHANGELOG.md`.
 - [ ] Choose the language you speak in the settings. Until then it is the one of the Mac.
 - [ ] Started at login, Helios opens its window. It should come up as quietly as after an update.
 - [ ] The whole screen: try the Dock, Control Center and a question with a panel open on a real Mac.
-- [ ] List the menu bar symbols of other apps as well, and check the names of more password managers.
+- [ ] List the menu bar symbols of other apps as well.
+- [ ] Vaults open as a web page or as an extension of the browser: recognise the well-known ones and look away.
+- [ ] A window that asks not to be captured is left out of the picture, but its text can still be read. Try both with a real one.
 - [ ] Measure what a closer look costs in time.
 - [ ] Live picture: try it with a second display, a locked screen and Escape.
 - [ ] Find out for each model whether it points well before it may click in the picture.

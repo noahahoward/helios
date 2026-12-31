@@ -296,6 +296,20 @@ fn password_apps_are_not_even_read() {
     assert!(b.asked()[1].contains("cannot be read any more"));
 }
 
+/// Nobody can list them all by name. The system knows who hands out passwords.
+#[test]
+fn a_password_app_nobody_has_heard_of_is_not_read_either() {
+    for (id, is_read) in [("com.example.vault", false), ("com.example.notes", true), ("com.brave.Browser", true)] {
+        let b = Bench::new("vault", vec![control(Role::Row, "bank: hunter2", 0)], &[USE, &says("I may not look there.")]);
+        let mut world = b.screen.world();
+        world.tree.app.id = helios_platform::AppId(id.into());
+        world.vaults = ["com.example.vault", "com.brave.Browser"].map(|id| helios_platform::AppId(id.into())).into();
+        drop(world);
+        b.last("what is my password for the bank?");
+        assert_eq!(b.asked().iter().any(|asked| asked.contains("hunter2")), is_read, "{id}");
+    }
+}
+
 #[test]
 fn hears_the_user_while_it_works() {
     let b = Bench::new("adds", bold(), &[USE, CLICK, r#"{"say":"","do":"ask","question":"Which color?"}"#, &says("It is blue.")]);

@@ -5,7 +5,7 @@
 //! Every window, and every place of it, gets a stream of its own. So a frame always belongs to the part of the screen its stream
 //! was made for, whatever moves meanwhile.
 use crate::{
-    capture::{Content, Sight, has_new, jpeg, unsupported},
+    capture::{Content, LeftOut, Sight, has_new, jpeg, unsupported},
     ffi::*,
 };
 use block2::RcBlock;
@@ -199,7 +199,7 @@ impl Drop for Running {
 #[derive(Clone)]
 struct Screen {
     display: Rect,
-    left_out: Vec<i32>,
+    left_out: LeftOut,
     hides: Hides,
 }
 
@@ -343,7 +343,7 @@ impl Feed for MacFeed {
         if is_shown && is_running && !self.is_stale() {
             return Ok(());
         }
-        let left_out = Mutex::new(vec![]);
+        let left_out = Mutex::new(LeftOut::default());
         let make = |content: &Content| {
             let (sight, out) = Sight::screen(content, display, &hides, FRAME_PIXELS)?;
             *left_out.lock().unwrap_or_else(|broken| broken.into_inner()) = out;

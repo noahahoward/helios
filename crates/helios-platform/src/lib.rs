@@ -227,6 +227,10 @@ pub trait Apps: Send + Sync {
     /// In the user's own browser. Helios itself does not go online for it.
     fn open_page(&self, address: &str) -> Result<()>;
     fn is_elevated(&self, app: &App) -> bool;
+    /// It hands passwords to other apps, as the system knows it. So it is a password manager, whatever its name.
+    fn keeps_passwords(&self, _app: &App) -> bool {
+        false
+    }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Permission {
