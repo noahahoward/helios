@@ -7,8 +7,8 @@ use helios_core::{Arbiter, Settings, StopSignal, paths};
 use helios_engine::{Dictation, Engines, Keeper};
 use helios_fast::{Fingers, Takeover};
 use helios_mac::{
-    Keychain, MacApps, MacCages, MacComputer, MacDesk, MacFeed, MacInput, MacListener, MacOverlay, MacPermissions, MacReader, MacSession, MacShortcuts,
-    MacSound, MacSpeaker, MacSurroundings,
+    Keychain, MacApps, MacCages, MacCamera, MacComputer, MacDesk, MacFeed, MacInput, MacListener, MacOverlay, MacPermissions, MacReader, MacSession,
+    MacShortcuts, MacSound, MacSpeaker, MacSurroundings,
 };
 use helios_models::{CagedFetch, Library, Outside, Search, outside::Job};
 use helios_platform::AppId;
@@ -76,7 +76,7 @@ pub fn system(settings: &Settings) -> Result<System, &'static str> {
         reader: Some(Arc::new(MacReader::default())),
         // Making them opens nothing and asks for nothing.
         voice: Some(voice(settings)),
-        camera: None,
+        camera: Some(Arc::new(MacCamera::default())),
         updater: updater(),
     })
 }

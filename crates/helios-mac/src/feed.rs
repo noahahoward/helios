@@ -45,16 +45,16 @@ const FRAMES: isize = 3;
 
 /// The memory of one frame. macOS writes nothing more into it as long as somebody holds it.
 #[derive(Clone)]
-struct Frame {
-    buffer: CFRetained<CFType>,
-    seen: Rect,
+pub(crate) struct Frame {
+    pub(crate) buffer: CFRetained<CFType>,
+    pub(crate) seen: Rect,
 }
 // SAFETY: the counting of owners works from any thread, and the content is only read.
 unsafe impl Send for Frame {}
 
 impl Frame {
     /// Red, green, blue and 255, row by row. In memory macOS may put something behind every row.
-    fn picture(&self) -> Result<Picture> {
+    pub(crate) fn picture(&self) -> Result<Picture> {
         let buffer: Ref = CFRetained::as_ptr(&self.buffer).as_ptr().cast();
         // SAFETY: a valid buffer. Between locking and unlocking its memory has `row` bytes for each of its `height` rows.
         unsafe {
@@ -404,7 +404,7 @@ impl Drop for MacFeed {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use helios_platform::AppId;
     use objc2_foundation::NSMutableDictionary;
@@ -425,12 +425,12 @@ mod tests {
         // SAFETY: in these tests always something that was just made and belongs to us.
         unsafe { CFRetained::from_raw(NonNull::new(value.cast_mut().cast()).unwrap()) }
     }
-    fn raw(value: &CFRetained<CFType>) -> Ref {
+    pub(crate) fn raw(value: &CFRetained<CFType>) -> Ref {
         CFRetained::as_ptr(value).as_ptr().cast()
     }
 
     /// Five pixels wide, so that every row has something behind it. Each pixel says where it is.
-    fn buffer(blue: u8, format: u32) -> CFRetained<CFType> {
+    pub(crate) fn buffer(blue: u8, format: u32) -> CFRetained<CFType> {
         let mut made = std::ptr::null();
         // SAFETY: writes only inside the memory of the new buffer, while it is locked.
         unsafe {
@@ -448,7 +448,7 @@ mod tests {
     }
 
     /// As macOS sends it.
-    fn sample(image: &CFRetained<CFType>, status: Option<SCFrameStatus>) -> CFRetained<CFType> {
+    pub(crate) fn sample(image: &CFRetained<CFType>, status: Option<SCFrameStatus>) -> CFRetained<CFType> {
         let (mut description, mut made) = (std::ptr::null(), std::ptr::null());
         let now = CMTime { value: 0, timescale: 1, flags: 1, epoch: 0 };
         // SAFETY: valid objects, and lists that can be changed, as the header says.

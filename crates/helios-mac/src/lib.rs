@@ -4,6 +4,7 @@
 
 mod apps;
 mod cages;
+mod camera;
 mod capture;
 mod computer;
 mod desk;
@@ -25,6 +26,7 @@ mod volume;
 
 pub use apps::MacApps;
 pub use cages::MacCages;
+pub use camera::MacCamera;
 pub use capture::{MacCapture, jpeg};
 pub use computer::MacComputer;
 #[cfg(debug_assertions)]

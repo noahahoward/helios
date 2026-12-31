@@ -25,6 +25,7 @@ Rust crates of the new version, each with the crates it needs (exact versions in
 | objc2-vision | MIT, Zlib or Apache-2.0 | Reads the words in a picture, on the Mac itself |
 | objc2-image-io | MIT, Zlib or Apache-2.0 | Pictures as JPEG for the models, without a picture library of our own |
 | objc2-avf-audio | MIT, Zlib or Apache-2.0 | Microphone, loudspeaker and the voice of macOS |
+| objc2-av-foundation | MIT, Zlib or Apache-2.0 | The camera, only while the user has switched it on |
 | objc2-speech | MIT, Zlib or Apache-2.0 | Turns speech into text with the dictation of macOS, on this computer only |
 | objc2-exception-helper | MIT, Zlib or Apache-2.0 | Comes with objc2: the sound part of macOS throws at mistakes, which would end Helios |
 
