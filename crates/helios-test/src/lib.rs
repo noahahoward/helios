@@ -21,7 +21,7 @@ pub use input::FakeInput;
 #[cfg(unix)]
 pub use outside::{FakeSecrets, ScriptedServer};
 use raw_window_handle::HasWindowHandle;
-pub use screen::{FakeScreen, World, control};
+pub use screen::{FakeScreen, Other, World, control};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},

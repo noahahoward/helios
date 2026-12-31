@@ -7,7 +7,7 @@ use helios_actions::{
     words::{self, is_price},
 };
 use helios_core::{ErrorCode, Point, Problem, Rect, Result};
-use helios_platform::{AppId, Element, State, Tree, WindowMark, tree};
+use helios_platform::{App, AppId, Element, State, Tree, WindowMark, tree};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -30,6 +30,8 @@ pub struct Scene {
     pub view: Option<Arc<View>>,
     /// Where in this picture the model wants to click.
     pub spot: Option<Spot>,
+    /// What the Dock and the menu bar show, if the model has asked for it: the app of each, and the control. Numbered after the window.
+    pub others: Vec<(App, Element)>,
 }
 
 /// A place on the screen, and the control the app says lies there. None if nobody knows.
@@ -103,15 +105,22 @@ fn gap(one: Rect, other: Rect) -> f64 {
 
 impl Scene {
     pub fn new(tree: Tree) -> Self {
-        Self { tree, window: None, view: None, spot: None }
+        Self { tree, window: None, view: None, spot: None, others: vec![] }
     }
 
     fn numbered(&self) -> impl Iterator<Item = (String, &Element)> {
-        self.tree.elements.iter().enumerate().map(|(number, element)| (format!("e{}", number + 1), element))
+        let all = self.tree.elements.iter().chain(self.others.iter().map(|(_, element)| element));
+        all.enumerate().map(|(number, element)| (format!("e{}", number + 1), element))
     }
     pub fn element(&self, id: &str) -> Option<&Element> {
         let number: usize = id.strip_prefix('e')?.parse().ok()?;
-        self.tree.elements.get(number.checked_sub(1)?)
+        let number = number.checked_sub(1)?;
+        self.tree.elements.get(number).or_else(|| Some(&self.others.get(number - self.tree.elements.len())?.1))
+    }
+    /// The app and the control, if the id is one of the Dock or the menu bar.
+    pub fn other(&self, id: &str) -> Option<&(App, Element)> {
+        let number: usize = id.strip_prefix('e')?.parse().ok()?;
+        self.others.get(number.checked_sub(self.tree.elements.len() + 1)?)
     }
     /// The smallest control in the list that can be pressed at this place.
     pub fn pressable_at(&self, at: Point) -> Option<&Element> {
@@ -125,7 +134,25 @@ impl Scene {
 
     /// The window for the model. All of it comes from the screen, so it is cleaned of signs that mean something to a model.
     pub fn outline(&self) -> String {
-        tree::outline(&self.tree.menu, &self.tree.elements, OUTLINE, &clean)
+        let mut outline = tree::outline(&self.tree.menu, &self.tree.elements, OUTLINE, &clean);
+        for (title, is_dock) in [("In the Dock", true), ("At the right of the menu bar", false)] {
+            let here = |(app, _): &&(App, Element)| app.id.0.eq_ignore_ascii_case("com.apple.dock") == is_dock;
+            let first = self.tree.elements.len() + 1;
+            let names: Vec<_> = self
+                .others
+                .iter()
+                .enumerate()
+                .filter(|(_, other)| here(other))
+                // No quotation mark of its own, or a title could add entries that look like others.
+                .map(|(number, (_, element))| {
+                    format!("e{} \"{}\"", first + number, clean(&element.label).replace('"', "'").chars().take(60).collect::<String>())
+                })
+                .collect();
+            if !names.is_empty() {
+                outline += &format!("{title}: {}\n", names.join(", "));
+            }
+        }
+        outline
     }
 
     pub fn choices(&self) -> Choices {
@@ -141,9 +168,9 @@ impl Scene {
             scrollable: ids(&|element| matches!(element.role, Role::List | Role::Table | Role::Area)),
             any: ids(&|_| true),
             has_menu: !self.tree.menu.is_empty(),
-            can_look: false,
+            can_look: true,
             can_point: self.view.is_some(),
-            can_drag_at: false,
+            can_drag_at: self.view.as_ref().is_some_and(|view| view.is_screen),
         }
     }
 
@@ -158,8 +185,8 @@ impl Scene {
             // In an open menu the chosen item has the keyboard, whatever the window behind it says.
             Action::Press { .. } if self.tree.menu_is_open => (self.chosen_item(), None),
             Action::Press { .. } | Action::Menu(_) => (self.focused(), None),
-            Action::ClickAt { .. } => (self.spot.as_ref().and_then(|spot| spot.hit.as_ref()), None),
-            Action::Look(_) | Action::Wait { .. } | Action::OpenApp(_) | Action::OpenPath(_) | Action::DragAt { .. } => (None, None),
+            Action::ClickAt { .. } | Action::DragAt { .. } => (self.spot.as_ref().and_then(|spot| spot.hit.as_ref()), None),
+            Action::Look(_) | Action::Wait { .. } | Action::OpenApp(_) | Action::OpenPath(_) => (None, None),
         })
     }
 
@@ -340,7 +367,9 @@ impl Scene {
         let third = |place: f64, start: f64, length: f64| (((place - start) / length * 3.0).max(0.0) as usize).min(2);
         let (down, across) = (third(spot.at.y, window.frame.y, window.frame.height), third(spot.at.x, window.frame.x, window.frame.width));
         let words = [["top left", "top", "top right"], ["left", "middle", "right"], ["bottom left", "bottom", "bottom right"]][down][across];
-        format!("{words} of the window")
+        // A place in the Dock or the menu bar lies on no window.
+        let is_screen = self.view.as_ref().is_some_and(|view| view.is_screen && view.picture.captured == window.frame);
+        format!("{words} of the {}", if is_screen { "screen" } else { "window" })
     }
 
     /// Where the pointer has to go for this control: the middle of the part that can be seen.

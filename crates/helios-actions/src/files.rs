@@ -38,7 +38,8 @@ fn is_in(ending: &str, list: &str) -> bool {
 pub fn is_installed(file: File) -> bool {
     let path = file.path.to_lowercase();
     let is_direct = |folder: &str| path.strip_prefix(folder).is_some_and(|rest| !rest.trim_end_matches(".app").contains(".app/"));
-    ending(&path) == "app" && APP_FOLDERS.iter().any(|folder| is_direct(folder))
+    // Finder lies among the parts of the system.
+    path == "/system/library/coreservices/finder.app" || ending(&path) == "app" && APP_FOLDERS.iter().any(|folder| is_direct(folder))
 }
 
 pub fn opens(file: File) -> Opens {

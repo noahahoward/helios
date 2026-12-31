@@ -218,7 +218,10 @@ fn role(role: &str, subrole: &str) -> Role {
         ("AXCheckBox", _) => Role::Checkbox,
         ("AXRadioButton", _) => Role::Radio,
         ("AXPopUpButton" | "AXMenuButton", _) => Role::Popup,
+        // Until `extra_role` has seen more of it.
+        ("AXMenuBarItem", "AXMenuExtra") => Role::Symbol,
         ("AXMenuItem" | "AXMenuBarItem", _) => Role::MenuItem,
+        ("AXDockItem", _) => Role::Button,
         ("AXRow", _) => Role::Row,
         ("AXCell", _) => Role::Cell,
         ("AXSlider", _) => Role::Slider,
@@ -235,6 +238,26 @@ fn role(role: &str, subrole: &str) -> Role {
     }
 }
 
+/// Apple's own symbols in the menu bar that open a panel and do nothing else.
+const PANELS: [&str; 5] =
+    ["com.apple.menuextra.controlcenter", "com.apple.menuextra.clock", "com.apple.menuextra.battery", "com.apple.menuextra.sound", "com.apple.menuextra.wifi"];
+
+/// A symbol at the right of the menu bar counts as a list that opens only if that is sure: it has a menu, or it is one of
+/// Apple's few. `owner` is the app it belongs to.
+fn extra_role(owner: Option<&str>, identifier: &str, has_menu: bool) -> Role {
+    let is_system = matches!(owner, Some("com.apple.controlcenter" | "com.apple.systemuiserver"));
+    if has_menu || is_system && PANELS.contains(&identifier) { Role::Popup } else { Role::Symbol }
+}
+
+/// The identifier of the app this control belongs to.
+fn owner(node: &Ax) -> Option<String> {
+    let mut pid = 0;
+    // SAFETY: a valid element, and `pid` receives one number.
+    let status = unsafe { AXUIElementGetPid(raw(&node.0), &raw mut pid) };
+    let app = (status == kAXErrorSuccess).then(|| objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(pid))??;
+    app.bundleIdentifier().map(|id| id.to_string())
+}
+
 struct Reading;
 
 impl Source for Reading {
@@ -245,6 +268,10 @@ impl Source for Reading {
         let get = |wanted: &str| ASKED.iter().position(|name| *name == wanted).map_or(&None, |place| &answers[place]);
         let (kind, subrole) = (text(get("AXRole"))?, text(get("AXSubrole")).unwrap_or_default());
         let role = match role(&kind, &subrole) {
+            Role::Symbol => {
+                let has_menu = node.all("AXChildren", 4).iter().any(|child| self::kind(child).as_deref() == Some("AXMenu"));
+                extra_role(owner(node).as_deref(), &text(get("AXIdentifier")).unwrap_or_default(), has_menu)
+            }
             // Perhaps a password. Then its value is not even looked at.
             Role::Field if is_broken(get("AXSubrole")) => Role::SecureField,
             role => role,
@@ -732,6 +759,61 @@ impl ScreenReader for MacReader {
         is_there
     }
 
+    fn raise(&self, app: &App, point: Point) -> bool {
+        let Some(root) = Ax::app(app.pid) else { return false };
+        let mut found = std::ptr::null();
+        // SAFETY: a valid element, and the one that comes back belongs to us.
+        let found = unsafe {
+            let status = AXUIElementCopyElementAtPosition(raw(&root.0), point.x as f32, point.y as f32, &raw mut found);
+            own(found).filter(|_| status == kAXErrorSuccess)
+        };
+        let mut node = ax(&found);
+        for _ in 0..MOST_PARENTS {
+            let Some(here) = node else { break };
+            let Ok([role, parent]) = here.ask(["AXRole", "AXParent"]) else { break };
+            if text(&role).as_deref() == Some("AXWindow") {
+                // SAFETY: valid objects.
+                return unsafe { AXUIElementPerformAction(raw(&here.0), (&raw const *name("AXRaise")).cast()) } == kAXErrorSuccess;
+            }
+            node = ax(&parent);
+        }
+        false
+    }
+
+    fn bars(&self, pids: &[u32]) -> Vec<(u32, Element)> {
+        let mut found = vec![];
+        for &pid in pids {
+            // Each has time of its own, so that a full Dock does not leave the menu bar out.
+            let end = std::time::Instant::now() + std::time::Duration::from_millis(400);
+            let left = || end.saturating_duration_since(std::time::Instant::now());
+            let Some(root) = Ax::app(pid) else { continue };
+            // The icons of the Dock stand in a list, the symbols of the menu bar in a bar of their own.
+            let lists = root.all("AXChildren", 4).into_iter().filter(|part| kind(part).as_deref() == Some("AXList"));
+            let extras = root.ask(["AXExtrasMenuBar"]).ok().and_then(|[extras]| ax(&extras));
+            for holder in lists.chain(extras) {
+                let nodes = holder.all("AXChildren", 60);
+                // All of one holder have the same around them.
+                let Some(within) = nodes.first().map(context) else { continue };
+                for node in nodes {
+                    if left().is_zero() {
+                        break;
+                    }
+                    let alone = Limits { visited: 1, listed: 1, depth: 2, children: 30, total: std::time::Duration::from_millis(100) };
+                    let element = tree::read(&Reading, vec![node], EVERYWHERE, within.clone(), alone).0.pop();
+                    found.extend(element.map(|element| (pid, element)));
+                }
+            }
+            // A panel that is open, such as the one of Control Center.
+            for window in root.all("AXWindows", 4) {
+                let limits = Limits { visited: 300, listed: 40, depth: 12, children: 40, total: left() };
+                let elements = tree::read(&Reading, vec![window.clone()], EVERYWHERE, context(&window), limits).0;
+                let is_control = |element: &Element| !element.role.is_content() && !matches!(element.role, Role::Group | Role::Image | Role::Other);
+                found.extend(elements.into_iter().filter(is_control).map(|element| (pid, element)));
+            }
+        }
+        found
+    }
+
     fn wake(&self, app: &App) -> bool {
         let Some(root) = Ax::app(app.pid).filter(|_| crate::apps::shows_pages_only_when_asked(app)) else { return false };
         // The first is for apps made with Electron, the second for browsers. Neither knows the name of the other.
@@ -746,6 +828,16 @@ impl ScreenReader for MacReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_symbol_that_surely_just_opens_counts_as_a_list() {
+        let apple = Some("com.apple.controlcenter");
+        assert_eq!(extra_role(apple, "com.apple.menuextra.wifi", false), Role::Popup);
+        assert_eq!(extra_role(Some("com.example.awake"), "", true), Role::Popup, "it has a menu");
+        assert_eq!(extra_role(Some("com.example.awake"), "com.apple.menuextra.wifi", false), Role::Symbol, "anybody can call itself so");
+        assert_eq!(extra_role(apple, "com.apple.menuextra.airdrop", false), Role::Symbol);
+        assert_eq!(extra_role(None, "", false), Role::Symbol);
+    }
 
     /// Strings stand for windows here: macOS compares both by what they mean and not by where they are kept.
     #[test]

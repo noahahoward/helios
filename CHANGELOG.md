@@ -4,6 +4,12 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.15.0 — 2026-12-31
+Still in progress, and still no app to download.
+- Helios sees the whole screen now and not only one window, and can click in the Dock, the menu bar and other windows.
+- It can move the volume and brightness sliders in Control Center, and asks before anything there that changes your Mac.
+- Password managers and the questions of the system never appear in what it sees.
+
 ## 0.14.1 — 2026-12-31
 Still in progress, and still no app to download.
 - What Helios writes into the address of a browser or the search field of a page is opened at once. It makes sure that the field has the

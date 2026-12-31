@@ -20,7 +20,6 @@ what has changed for the user goes into `CHANGELOG.md`.
 - [ ] Other people talking near the microphone: better listening gets about one word in ten wrong then. A filter that knows the voice of
       the user would help.
 - [ ] Ask a browser for its page already when the bar opens over it. The first look at one takes about two seconds.
-- [ ] The whole display as live picture, so that Helios can use the Dock, the menu bar and several apps.
 - [ ] Talking during a task: the answer does not see what came of each step, and does not remember the last exchange.
 - [ ] Try the microphone of the Mac with Bluetooth headphones on, and with the lid closed.
 - [ ] Judging what was said, with Qwen3.5 4B: 36 of 40 right. A remark without a request is sometimes taken for mumbling.
@@ -31,6 +30,9 @@ what has changed for the user goes into `CHANGELOG.md`.
 - [ ] "Play" and the name of a game: search for it and start it, also with the smallest model.
 - [ ] The model's own ears and voice (MiniCPM-o 5.5), which need a second engine.
 - [ ] Started at login, Helios opens its window. It should come up as quietly as after an update.
+- [ ] The whole screen: try the Dock, Control Center and a question with a panel open on a real Mac.
+- [ ] List the menu bar symbols of other apps as well, and check the names of more password managers.
+- [ ] Measure what a closer look costs in time.
 - [ ] Live picture: try it with a second display, a locked screen and Escape.
 - [ ] Find out for each model whether it points well before it may click in the picture.
 - [ ] Drag between two places in the picture.

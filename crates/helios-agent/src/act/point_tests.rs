@@ -357,3 +357,6 @@ fn a_window_that_was_known_has_to_stay_known() {
         }
     }
 }
+
+#[path = "elsewhere_tests.rs"]
+mod elsewhere;

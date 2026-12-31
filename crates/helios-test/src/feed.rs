@@ -1,6 +1,6 @@
 //! A running picture that a test has painted.
 use helios_core::{ErrorCode, Problem, Rect, Result};
-use helios_platform::{App, Feed, Picture, WindowRef};
+use helios_platform::{App, Feed, Picture, WindowRef, feed::Hides};
 use std::{
     sync::{Arc, Mutex, MutexGuard},
     time::Instant,
@@ -12,6 +12,7 @@ type Then = Box<dyn FnOnce() + Send>;
 struct State {
     /// The part of the screen it shows, while it runs.
     shows: Option<Rect>,
+    hides: Option<Hides>,
     /// Parts of the screen with their brightness. Everything else is grey.
     painted: Vec<(Rect, u8)>,
     refuses: Option<ErrorCode>,
@@ -32,6 +33,10 @@ impl FakeFeed {
     }
     pub fn new() -> Arc<Self> {
         Arc::default()
+    }
+    /// Whether the picture of the screen that runs now leaves this app out.
+    pub fn hides(&self, pid: u32, id: &str) -> bool {
+        self.state().hides.as_ref().is_some_and(|hides| hides(pid, id))
     }
     pub fn is_on(&self) -> bool {
         self.state().shows.is_some()
@@ -79,6 +84,27 @@ impl Feed for FakeFeed {
             return Err(Problem::new(why));
         }
         state.shows = Some(window.frame);
+        Ok(())
+    }
+
+    fn watch_screen(&self, display: Rect, hides: Hides) -> Result<()> {
+        let then = self.state().then.take();
+        if let Some(run) = then {
+            run();
+        }
+        let mut state = self.state();
+        state.hides = Some(hides);
+        if state.shows == Some(display) && state.lost.is_none() && state.refuses.is_none() {
+            return Ok(());
+        }
+        let Rect { x, y, width, height } = display;
+        state.log.push(format!("screen {x} {y} {width} {height}"));
+        state.lost = None;
+        if let Some(why) = state.refuses {
+            state.shows = None;
+            return Err(Problem::new(why));
+        }
+        state.shows = Some(display);
         Ok(())
     }
 

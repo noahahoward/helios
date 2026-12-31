@@ -141,12 +141,16 @@ fn words(thing: &Thing, label: &str) -> String {
 
 fn is_control(role: Role) -> bool {
     use Role::*;
-    matches!(role, Button | Link | Field | TextArea | SecureField | Checkbox | Radio | Popup | MenuItem | Tab | Row | Slider | Stepper | Disclosure)
+    // No catch-all: a role that is added needs a decision here, or it is never listed and nobody learns its name.
+    match role {
+        Button | Link | Field | TextArea | SecureField | Checkbox | Radio | Popup | MenuItem | Tab | Row | Slider | Stepper | Disclosure | Symbol => true,
+        Cell | Image | Text | Heading | List | Table | Area | Group | SeenText | Other => false,
+    }
 }
 /// Controls whose inside is only their own face.
 fn is_closed(role: Role) -> bool {
     use Role::*;
-    matches!(role, Button | Link | Field | TextArea | SecureField | Checkbox | Radio | Tab | Slider | Stepper | Text | Heading)
+    matches!(role, Button | Link | Field | TextArea | SecureField | Checkbox | Radio | Tab | Slider | Stepper | Symbol | Text | Heading)
 }
 
 /// Kind, name and place of a single control, found in the same way as by `read`. None if it is gone.
@@ -413,6 +417,7 @@ fn word(role: Role) -> &'static str {
         Checkbox => "checkbox",
         Radio => "radio",
         Popup => "popup",
+        Symbol => "menu bar symbol",
         MenuItem => "menu item",
         Tab => "tab",
         Row => "row",
@@ -576,6 +581,12 @@ mod tests {
     }
     fn lines(root: &Fake) -> String {
         outline(&[], &walk(root, LIMITS, &Pretend::default()).0, 12_000, &|text| text.into())
+    }
+
+    /// Without a place in the list nobody would learn its name, and the rules would judge it blind.
+    #[test]
+    fn a_symbol_of_the_menu_bar_is_listed_with_its_name() {
+        assert_eq!(lines(&fake(Role::Symbol, "Pay €30", vec![])), "e1 menu bar symbol \"Pay €30\"\n");
     }
 
     /// The window that was used to try out the models.

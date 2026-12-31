@@ -72,6 +72,10 @@ pub(crate) struct Seat<'a> {
     looked_at: Option<u32>,
     /// What it has done, for saving it.
     pub trail: Trail,
+    /// What the model has asked to see next: the lists of the Dock and the menu bar, or the window alone.
+    closer: Option<String>,
+    /// The last thing it did was to ask for that.
+    has_looked: bool,
 }
 impl Drop for Seat<'_> {
     fn drop(&mut self) {
@@ -85,7 +89,7 @@ impl Drop for Seat<'_> {
 pub(crate) fn lines(sees: bool) -> Vec<&'static str> {
     let one = || vec!["e1".to_string()];
     let any = vec!["e1".to_string(), "e2".to_string()];
-    Choices { pressable: one(), editable: one(), scrollable: one(), any, has_menu: true, can_look: false, can_point: sees, can_drag_at: false }.lines()
+    Choices { pressable: one(), editable: one(), scrollable: one(), any, has_menu: true, can_look: true, can_point: sees, can_drag_at: sees }.lines()
 }
 
 impl Screen {
@@ -132,6 +136,8 @@ impl Screen {
             sat_by_itself: false,
             looked_at: None,
             trail: Trail::default(),
+            closer: None,
+            has_looked: false,
         };
         if let Some(takeover) = &self.takeover {
             takeover.start();
@@ -246,11 +252,25 @@ impl Seat<'_> {
         }
         let since = Instant::now();
         let mut scene = self.screen.hand.read(&self.work.app)?;
+        let closer = self.closer.take();
+        if closer.as_deref() == Some("screen") {
+            scene.others = self.screen.hand.bars();
+        }
         if let Some(sight) = &mut self.sight {
-            (scene.view, self.about_picture) = sight.see(&scene, since, &self.screen.hand.arbiter);
+            let hand = &self.screen.hand;
+            // The display the window is on, or else the one with the pointer.
+            let at = scene.tree.window.as_ref().map_or_else(|| hand.fingers.pointer(), |window| window.frame.center());
+            let display = hand.around.display_at(at).filter(|_| closer.as_deref() != Some("window"));
+            (scene.view, self.about_picture) = match display {
+                Some(display) => sight.see_screen(&scene, (display, hand.hides()), since, &hand.arbiter),
+                None => sight.see(&scene, since, &hand.arbiter),
+            };
         }
         let window = scene.tree.window.as_ref().map(|window| format!("window \"{}\"\n", clean(&window.title))).unwrap_or_default();
-        let words = window + &scene.outline();
+        let mut words = window + &scene.outline();
+        if closer.as_deref() == Some("screen") && scene.others.is_empty() {
+            words += "The Dock and the menu bar could not be read.\n";
+        }
         self.trail.seen(&scene.tree);
         self.now = Some((scene, words.clone(), epoch));
         Ok(words)
@@ -320,6 +340,15 @@ impl Seat<'_> {
         let mut hasher = DefaultHasher::new();
         (&words, format!("{:?}", step.action)).hash(&mut hasher);
         let key = hasher.finish();
+        if let Action::Look(at) = &step.action {
+            // Changes nothing. What came of the last action stays open, and looking for ever counts as failing.
+            if self.has_looked {
+                self.failures += SAME_AGAIN;
+            }
+            (self.has_looked, self.closer) = (true, Some(at.clone()));
+            return Ok("you see it now.".into());
+        }
+        self.has_looked = false;
         let is_wait = matches!(step.action, Action::Wait { .. });
         if !is_wait && self.tried.get(&key).is_some_and(|(times, has_worked)| *times > 2 || !has_worked) {
             self.failures += SAME_AGAIN;
@@ -329,7 +358,12 @@ impl Seat<'_> {
         let pointed = if let Action::ClickAt { x, y } = step.action { scene.view.clone().map(|view| (view.place(x, y), view)) } else { None };
         let presses = match &step.action {
             Action::Click(on) => scene.element(on).cloned(),
-            _ => pointed.as_ref().and_then(|(at, _)| scene.pressable_at(*at)).cloned(),
+            // In the picture of the screen something of another app may lie over the window.
+            _ => pointed
+                .as_ref()
+                .filter(|(at, view)| !view.is_screen || self.screen.hand.around.owner_at(*at) == Some(scene.tree.app.pid))
+                .and_then(|(at, _)| scene.pressable_at(*at))
+                .cloned(),
         };
         // Unless the user has said something meanwhile: "and now pause it".
         let has_flipped = |now: &Element| {
@@ -366,6 +400,11 @@ impl Seat<'_> {
         self.pressed = None;
         let target = presses.as_ref().or_else(|| scene.targets(&step.action).ok().and_then(|(element, _)| element));
         let done = Done::before(&scene.tree, &step.action, target);
+        // What lies in the Dock, the menu bar or another window is no step in this app, so such a way is not saved.
+        let is_elsewhere = match &step.action {
+            Action::Click(on) => scene.other(on).is_some(),
+            _ => pointed.is_some() && presses.is_none(),
+        };
         let hand = &self.screen.hand;
         match hand.act(&mut self.work, scene, step, epoch, stop) {
             Ok(mut outcome) => {
@@ -391,6 +430,7 @@ impl Seat<'_> {
                     let tried = self.tried.entry(key).or_insert((0, has_worked));
                     *tried = (tried.0 + 1, has_worked);
                 }
+                self.trail.is_spoiled |= is_elsewhere;
                 self.trail.after(done, &outcome.verdict, &outcome.line);
                 let more = if outcome.verdict == Verdict::Confirmed && !outcome.line.ends_with(crate::act::ONLY_WRITTEN) { DONE_YET } else { "" };
                 self.last = Some(outcome.verdict);

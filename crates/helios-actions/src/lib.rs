@@ -41,6 +41,8 @@ pub enum Role {
     Group,
     /// Text that was recognised in a picture.
     SeenText,
+    /// A symbol at the right of the menu bar that may do anything at once, and not only open a menu.
+    Symbol,
     #[default]
     Other,
 }

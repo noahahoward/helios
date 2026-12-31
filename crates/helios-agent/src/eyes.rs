@@ -1,9 +1,10 @@
-//! Lets a model that sees look at the window it works in: a running picture, of which it gets the newest frame with every turn.
+//! Lets a model that sees look at the screen it works on: a running picture, of which it gets the newest frame with every turn.
+//! If the whole screen cannot be had, it gets the window it works in.
 //! It runs only while a task works in an app. A stop, a pause and a locked screen end it on the spot, and it begins again with
 //! the next turn. Without the permission nothing is captured. No frame leaves the memory of Helios and of the engine here.
 use crate::scene::Scene;
 use helios_core::{Arbiter, ErrorCode, Hold, NormalizedPoint, Point, Problem, Rect, StopSignal, stop::Subscription};
-use helios_platform::{Allowed, Feed, Permission, Permissions, Picture, Role, displays::point_in, feed::same_around, picture::Fingerprint};
+use helios_platform::{Allowed, Feed, Permission, Permissions, Picture, Role, displays::point_in, feed::Hides, feed::same_around, picture::Fingerprint};
 use std::{
     sync::{
         Arc,
@@ -20,6 +21,7 @@ const TRY_AGAIN: Duration = Duration::from_secs(5);
 const SAME_PLACE: f64 = 2.0;
 
 const SHOWN: &str = "The picture shows this window as it is now.\n";
+const SHOWN_SCREEN: &str = "The picture shows the whole screen as it is now.\n";
 const NOT_ALLOWED: &str = "There is no picture: the user has not allowed Helios to see windows (System Settings, Privacy & Security, Screen Recording). You \
 have only the list. If something is not in it, say that you cannot see it and why.\n";
 const NO_PICTURE: &str = "There is no picture this time. You have only the list. If something is not in it, say that you cannot see it.\n";
@@ -56,17 +58,26 @@ impl Eyes {
 }
 
 /// One frame, and everything that has to be known to click on it.
+#[derive(Clone)]
 pub struct View {
     pub picture: Picture,
     pub jpeg: Vec<u8>,
     /// Where the window was.
     pub window: Rect,
+    /// The picture shows the whole display, so what it shows may belong to any app.
+    pub is_screen: bool,
+    /// The list was read after the model had chosen in this picture, so nothing in it has been seen.
+    pub(crate) is_unlisted: bool,
     /// The window looked like this then, or a little later.
     at: Instant,
     feed: Arc<dyn Feed>,
 }
 
 impl View {
+    /// The same picture, for a click into this window.
+    pub(crate) fn of_window(&self, window: Rect) -> Self {
+        Self { window, is_unlisted: true, ..self.clone() }
+    }
     pub fn is_old(&self) -> bool {
         self.at.elapsed() > TOO_OLD
     }
@@ -147,8 +158,20 @@ impl Sight<'_> {
     /// The window that was just read, as it is at `since` or later, and what to tell the model about it. Call it only for a window
     /// that Helios may read.
     pub fn see(&mut self, scene: &Scene, since: Instant, arbiter: &Arbiter) -> (Option<Arc<View>>, &'static str) {
-        match self.try_to_see(scene, since, arbiter) {
-            Ok(view) => (Some(Arc::new(view)), SHOWN),
+        self.show(scene, None, since, arbiter)
+    }
+
+    /// The whole of this display, without the apps that `hides` names. The window, if that cannot be had.
+    pub fn see_screen(&mut self, scene: &Scene, screen: (Rect, Hides), since: Instant, arbiter: &Arbiter) -> (Option<Arc<View>>, &'static str) {
+        self.show(scene, Some(screen), since, arbiter)
+    }
+
+    fn show(&mut self, scene: &Scene, screen: Option<(Rect, Hides)>, since: Instant, arbiter: &Arbiter) -> (Option<Arc<View>>, &'static str) {
+        match self.try_to_see(scene, screen, since, arbiter) {
+            Ok(view) => {
+                let shown = if view.is_screen { SHOWN_SCREEN } else { SHOWN };
+                (Some(Arc::new(view)), shown)
+            }
             Err(why) => {
                 self.eyes.feed.stop();
                 self.shows = None;
@@ -157,8 +180,8 @@ impl Sight<'_> {
         }
     }
 
-    fn try_to_see(&mut self, scene: &Scene, since: Instant, arbiter: &Arbiter) -> Result<View, &'static str> {
-        let Eyes { feed, permissions, was_asked, .. } = self.eyes;
+    fn try_to_see(&mut self, scene: &Scene, screen: Option<(Rect, Hides)>, since: Instant, arbiter: &Arbiter) -> Result<View, &'static str> {
+        let Eyes { permissions, was_asked, .. } = self.eyes;
         if self.is_over {
             return Err(ENDED);
         }
@@ -168,6 +191,33 @@ impl Sight<'_> {
             }
             return Err(NOT_ALLOWED);
         }
+        if let Some((display, hides)) = screen
+            && self.not_before.is_none_or(|then| Instant::now() >= then)
+        {
+            self.shows = None;
+            // A second time if a new app has come up that has to be left out.
+            for _ in 0..2 {
+                if let Err(problem) = self.eyes.feed.watch_screen(display, hides.clone()) {
+                    if problem.code == ErrorCode::ScreenNotAllowed {
+                        return Err(self.failed(&problem));
+                    }
+                    break;
+                }
+                let picture = self.eyes.feed.newest(since);
+                if is_held(arbiter.current()) {
+                    return Err(NO_PICTURE);
+                }
+                match picture {
+                    Ok(picture) => {
+                        let window = scene.tree.window.as_ref().map(|window| window.frame).unwrap_or_default();
+                        return self.view(picture, window, true, since);
+                    }
+                    Err(problem) if problem.code == ErrorCode::ScreenNotAllowed => return Err(self.failed(&problem)),
+                    Err(_) => {}
+                }
+            }
+        }
+        let feed = self.eyes.feed.clone();
         let window = scene.tree.window.as_ref().ok_or(NO_PICTURE)?;
         // A second time if the feed has ended by itself since the last turn.
         for _ in 0..2 {
@@ -186,16 +236,19 @@ impl Sight<'_> {
                 return Err(NO_PICTURE);
             }
             match picture {
-                Ok(picture) => {
-                    let jpeg = feed.jpeg(&picture).map_err(|_| NO_PICTURE)?;
-                    return Ok(View { picture, jpeg, window: window.frame, at: since, feed: feed.clone() });
-                }
+                Ok(picture) => return self.view(picture, window.frame, false, since),
                 Err(problem) if problem.code == ErrorCode::ScreenNotAllowed => return Err(self.failed(&problem)),
                 Err(_) => self.shows = None,
             }
         }
         self.not_before = Some(Instant::now() + TRY_AGAIN);
         Err(NO_PICTURE)
+    }
+
+    fn view(&self, picture: Picture, window: Rect, is_screen: bool, since: Instant) -> Result<View, &'static str> {
+        let feed = &self.eyes.feed;
+        let jpeg = feed.jpeg(&picture).map_err(|_| NO_PICTURE)?;
+        Ok(View { picture, jpeg, window, is_screen, is_unlisted: false, at: since, feed: feed.clone() })
     }
 
     fn failed(&mut self, problem: &Problem) -> &'static str {

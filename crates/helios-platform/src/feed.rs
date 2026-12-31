@@ -17,11 +17,17 @@ pub const FRAME_PIXELS: u32 = 1_024_000;
 /// If the system is silent for this long, nothing has changed: a change would have come by now.
 const QUIET: Duration = Duration::from_millis(1500 / FRAMES_A_SECOND as u64);
 
+/// Which apps may never be in a picture, by their process and identifier: Helios itself, password managers, questions of the system.
+pub type Hides = Arc<dyn Fn(u32, &str) -> bool + Send + Sync>;
+
 pub trait Feed: Send + Sync {
     /// From now on shows this window, with the menus of its app and without anything of any other app. What was shown before ends.
     /// Returns when it runs. A stop that comes meanwhile wins. `ScreenNotAllowed` without the permission, and nothing is asked.
     fn watch(&self, app: &App, window: &WindowRef) -> Result<()>;
-    /// The window as it is at `since` or later. `ScreenNotAllowed` if the user has ended the pictures.
+    /// From now on shows the whole of this display, with the Dock and the menu bar, and without anything of the apps that `hides`
+    /// names, also when they come up later. Otherwise like `watch`, except that one that already shows this goes on.
+    fn watch_screen(&self, display: Rect, hides: Hides) -> Result<()>;
+    /// What is shown, as it is at `since` or later. `ScreenNotAllowed` if the user has ended the pictures.
     fn newest(&self, since: Instant) -> Result<Picture>;
     /// The way models take it.
     fn jpeg(&self, picture: &Picture) -> Result<Vec<u8>>;
@@ -85,6 +91,10 @@ impl<T> Newest<T> {
             (state.run, state.is_on, state.heard, state.ended) = (state.run + 1, false, None, None);
             state.frame.take()
         });
+    }
+    /// Whether a feed runs that nobody has ended.
+    pub fn is_running(&self) -> bool {
+        self.state().is_on
     }
     /// False if it was stopped, or another one has begun.
     pub fn is_on(&self, run: u64) -> bool {
@@ -254,6 +264,7 @@ mod tests {
     fn a_feed_that_has_ended_shows_nothing() {
         let newest = Newest::default();
         assert_eq!(get(&newest, Instant::now()), Err(ErrorCode::TargetGone), "none has begun");
+        assert!(!newest.is_running());
         let first = newest.begin();
         newest.frame(first, 1, Instant::now());
         let second = newest.begin();
