@@ -397,8 +397,8 @@ fn numbers(shot: &dyn Fn() -> helios_platform::Shot, mut elements: Vec<helios_pl
     let print_time = since(start) / 2;
     let picture = &pictures[1];
     let (width, height) = (picture.width as usize, picture.height as usize);
-    // Rows and columns at the edges that are all black: top, bottom, left, right. A single one would mean that the picture does
-    // not begin and end where it says.
+    // Rows and columns at the edges that are all black: top, bottom, left, right. The menu bar of a display may be black, a
+    // window rarely is.
     let is_black = |x: usize, y: usize| picture.rgba[(y * width + x) * 4..][..3] == [0; 3];
     let (row, column) = (|y: &usize| (0..width).all(|x| is_black(x, *y)), |x: &usize| (0..height).all(|y| is_black(*x, y)));
     let (top, bottom) = ((0..height).take_while(row).count(), (0..height).rev().take_while(row).count());

@@ -132,7 +132,9 @@ impl Capture for MacCapture {
         take_if(unsafe { CGPreflightScreenCaptureAccess() }, shot, max_pixels)
     }
 
-    /// Places are places on the screen, sureness goes from 0 to 1. Everything stays on this computer.
+    /// Places are places on the screen, sureness goes from 0 to 1. Everything stays on this computer. In a picture of a whole
+    /// display a place can be 3 points off. The very first time macOS prepares itself for about 25 seconds, so call it once
+    /// before a task needs it.
     fn read_text(&self, picture: &Picture) -> Result<Vec<(String, f32, Rect)>> {
         let image = image(picture)?;
         autoreleasepool(|_| {
