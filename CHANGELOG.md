@@ -9,6 +9,7 @@ Still in progress, and still no app to download.
 - Helios has better voices. Under **Settings → Voice → Voice of Helios** you find seven of them. Press **Listen** to hear one, and choose it: it is
   downloaded if it is not here yet, and Helios speaks with it from then on. They run on your Mac only. What is not in English is still said by the
   voice of your Mac.
+- Helios can be removed from the settings, at the very bottom. You choose whether your data and the downloaded models go as well.
 - The second look at buttons that may be hard to take back now covers every way of pressing them: with the return key, in a picture, in a menu
   and in the window of another app.
 - What you allow on a card is only done if the same button is still there.

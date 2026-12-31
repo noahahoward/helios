@@ -248,7 +248,7 @@ pub fn dictation(row: &Row) -> (String, &'static str) {
 }
 
 /// A size as people say it.
-fn amount(bytes: u64) -> String {
+pub fn amount(bytes: u64) -> String {
     if bytes < 995_000_000 { format!("{} MB", (bytes + 500_000) / 1_000_000) } else { shelf::size(bytes) }
 }
 

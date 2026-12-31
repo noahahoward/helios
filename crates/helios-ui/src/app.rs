@@ -73,6 +73,8 @@ pub struct System {
     pub camera: Option<Arc<dyn Camera>>,
     /// None if this copy cannot renew itself.
     pub updater: Option<crate::update::Updater>,
+    /// None if this copy cannot take itself off this computer.
+    pub leaver: Option<Leaver>,
 }
 
 #[derive(Default)]
@@ -123,6 +125,7 @@ pub struct App {
     camera: Option<Cameras>,
     beside: OnceCell<Beside>,
     update: Update,
+    leaver: Option<Leaver>,
     tray: RefCell<Option<Tray>>,
     windows: RefCell<Windows>,
     bar_is_open: Cell<bool>,
@@ -180,11 +183,13 @@ mod aside;
 mod camera;
 mod card;
 mod history;
+mod leave;
 mod mouth;
 mod outside;
 mod update;
 mod voice;
 
+pub use leave::Leaver;
 pub use mouth::tone;
 
 use aside::Beside;
@@ -279,6 +284,7 @@ impl App {
             camera,
             beside: OnceCell::new(),
             update,
+            leaver: system.leaver,
             tray: RefCell::default(),
             windows: RefCell::default(),
             bar_is_open: Cell::new(false),
@@ -1285,6 +1291,7 @@ impl App {
                 on_remove_search => |app| if let Some(search) = &app.search { search.remove() };
             );
             self.connect_voice_settings(&window);
+            self.connect_leaving(&window);
             self.connect_camera_settings(&window);
             self.connect_advanced(window.global::<Advanced>());
             self.windows.borrow_mut().settings = Some(window);
@@ -1860,6 +1867,7 @@ mod tests {
     mod camera;
     mod card;
     mod history;
+    mod leave;
     mod mouth;
     mod outside;
     mod update;
@@ -1867,6 +1875,7 @@ mod tests {
 
     thread_local!(static CAMERA_THERE: RefCell<Option<Arc<FakeCamera>>> = const { RefCell::new(None) });
     thread_local!(static UPDATER: RefCell<Option<crate::update::Updater>> = const { RefCell::new(None) });
+    thread_local!(static LEAVER: RefCell<Option<Leaver>> = const { RefCell::new(None) });
     thread_local!(static EARS: RefCell<Option<Shelf>> = const { RefCell::new(None) });
     thread_local!(static MOUTH: RefCell<Option<Shelf>> = const { RefCell::new(None) });
     thread_local!(static PAGES: RefCell<Option<Arc<dyn ScreenReader>>> = const { RefCell::new(None) });
@@ -2002,6 +2011,7 @@ mod tests {
                 camera: CAMERA_THERE.take().map(|camera| camera as Arc<dyn Camera>),
                 reader: PAGES.take(),
                 updater: UPDATER.take(),
+                leaver: LEAVER.take(),
             };
             let (shelf, runner) = make(&folder, &settings);
             let app = App::new(system, settings, shelf, Some(crate::no_search(&folder)), |given: Given| match runner {

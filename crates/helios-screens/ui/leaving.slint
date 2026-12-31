@@ -1,0 +1,18 @@
+// What the settings know of taking Helios off this computer.
+export global Leaving {
+    // Only the installed app can do it.
+    in property <bool> possible;
+    in-out property <bool> unfolded;
+    // Off, so that nothing is lost by a hasty press.
+    in-out property <bool> data;
+    in-out property <bool> models;
+    // Empty while nobody has looked.
+    in property <string> models-size;
+    // It has begun. Helios is ended in a moment.
+    in property <bool> goes;
+    in property <string> problem;
+    // Somebody wants to see what there is.
+    callback look;
+    // With the data, with the models. Helios asks once more before it does anything.
+    callback go(bool, bool);
+}

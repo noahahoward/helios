@@ -1,3 +1,4 @@
+import { Leaving } from "leaving.slint";
 import { ScrollView } from "std-widgets.slint";
 import { Theme, Icon, Label, Quiet, Push, IconPush, Toggle, Segments, Keycap, Rule, Group, FocusRing, Field } from "theme.slint";
 import { Sun, Glow } from "sun.slint";
@@ -776,6 +777,7 @@ export component SettingsView inherits Rectangle {
     out property <length> whole: all.preferred-height;
     public function show-voice() { scroll.show(voice.y); }
     public function show-search() { scroll.show(web.y); }
+    public function show-end() { scroll.show(all.preferred-height); }
     public function show-updates() { scroll.show(updates.y); }
     scroll := ScrollView {
         function show(y: length) { self.content-y = -max(0px, min(y - 22px, self.content-height - self.visible-height)); }
@@ -937,6 +939,33 @@ export component SettingsView inherits Rectangle {
             }
             Rectangle { height: 26px; }
             advanced := AdvancedView { unfolded => { scroll.show(advanced.y); } }
+            if Leaving.possible: VerticalLayout {
+                padding-top: 26px;
+                spacing: 10px;
+                Heading { text: "Uninstall"; }
+                Group {
+                    VerticalLayout {
+                        Setting {
+                            name: "Remove Helios from this computer";
+                            warns: Leaving.problem != "";
+                            detail: Leaving.problem != "" ? Leaving.problem : Leaving.goes ? "Helios is being removed…" : "The app, the web search and everything they need to run. You choose what happens to the rest.";
+                            if !Leaving.goes: Push { text: Leaving.unfolded ? "Cancel" : "Uninstall…"; accessible-label: Leaving.unfolded ? "Do not remove Helios" : "Uninstall Helios"; clicked => { Leaving.unfolded = !Leaving.unfolded; if Leaving.unfolded { Leaving.look(); } } }
+                        }
+                        if Leaving.unfolded && !Leaving.goes: Rule { }
+                        if Leaving.unfolded && !Leaving.goes: Setting { name: "Delete my data too"; detail: "Settings, history, saved actions and what Helios has learned."; Toggle { name: "Delete my data too"; on: Leaving.data; toggled(on) => { Leaving.data = on; } } }
+                        if Leaving.unfolded && !Leaving.goes: Rule { }
+                        if Leaving.unfolded && !Leaving.goes: Setting { name: "Delete the downloaded models too"; detail: Leaving.models-size == "" ? "" : Leaving.models-size + " on the disk."; Toggle { name: "Delete the downloaded models too"; on: Leaving.models; toggled(on) => { Leaving.models = on; } } }
+                        if Leaving.unfolded && !Leaving.goes: Rule { }
+                        if Leaving.unfolded && !Leaving.goes: HorizontalLayout {
+                            padding: 14px;
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            alignment: end;
+                            Push { text: "Remove Helios"; on-purpose: true; main: true; clicked => { Leaving.go(Leaving.data, Leaving.models); } }
+                        }
+                    }
+                }
+            }
         }
     }
 }

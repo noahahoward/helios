@@ -823,6 +823,16 @@ fn every_screen() {
         settings.invoke_show_voice();
         draw("settings-voice", dark, 760, 560, &settings);
 
+        let leaving = settings.global::<Leaving>();
+        leaving.set_possible(true);
+        leaving.set_unfolded(true);
+        leaving.set_models_size("75.2 GB".into());
+        leaving.set_models(true);
+        settings.show().unwrap();
+        settings.window().set_size(slint::LogicalSize::new(560.0, 700.0));
+        settings.invoke_show_end();
+        draw("settings-uninstall", dark, 700, 560, &settings);
+
         outside(dark, scheme);
         camera(dark, scheme);
 

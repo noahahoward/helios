@@ -1,3 +1,4 @@
+import { Leaving } from "leaving.slint";
 import { Palette } from "std-widgets.slint";
 import { BarView, FileChip } from "bar.slint";
 import { StatusView, Line } from "status.slint";
@@ -11,7 +12,7 @@ import { Advanced, Source, SourceState, Trial } from "advanced.slint";
 import { Glow } from "sun.slint";
 import { HistoryRow } from "history.slint";
 import { CameraState } from "camera.slint";
-export { ActionRow, Palette, Theme, Advanced, Source, SourceState, Trial, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, LanguageRow, VoiceRow, SearchState, Fact, TypedPart, KeySign, OrbFace, HistoryRow, CameraState }
+export { ActionRow, Palette, Theme, Advanced, Source, SourceState, Trial, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, LanguageRow, VoiceRow, SearchState, Fact, TypedPart, KeySign, OrbFace, HistoryRow, CameraState, Leaving }
 
 export enum Command { ask, talk, open, settings, about, licences, updates, project, pause, resume, stop, quit }
 
@@ -320,6 +321,7 @@ export component SettingsWindow inherits Framed {
     // Brings this part of the page into view.
     public function show-voice() { view.show-voice(); }
     public function show-search() { view.show-search(); }
+    public function show-end() { view.show-end(); }
     public function show-privacy() { view.show-privacy(); }
     public function show-updates() { view.show-updates(); }
     in property <SearchState> search <=> view.search;

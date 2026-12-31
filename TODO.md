@@ -9,10 +9,8 @@ what has changed for the user goes into `CHANGELOG.md`.
       from then on.
 - [ ] Knowing the voice of the user, set up by reading a few sentences, as Siri does. Then what others say needs no guessing. The same sentences, kept
       only if the user wants that, show which dictation model hears this user best (Granite Speech, Cohere Transcribe, Nemotron against ours).
-- [x] A better voice for answers than that of macOS: seven to choose from in the settings, downloaded when chosen.
 - [ ] The net, second step: kinds of things and not only single words. All video players pause with the space bar, first person games move with
       the same keys. And which player and which site a game needs.
-- [ ] A button in the settings for uninstalling, as Anode has one. So far it is a command.
 - [ ] Signed updates: make the release key, put the public half into `App/update-signers`, and run `make-release.sh` once with it. Only the
       owner can do that. Until then Helios trusts GitHub and the rule that only the owner can change `main`.
 - [ ] Try talking into an answer, and answers with loudspeakers, with a real microphone. So far only tested with a pretended one.

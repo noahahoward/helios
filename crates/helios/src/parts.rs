@@ -43,6 +43,15 @@ fn updater() -> Option<helios_ui::update::Updater> {
     helios_ui::update::Updater::new(app.into(), paths::logs().join("update.log"), env!("CARGO_PKG_VERSION"))
 }
 
+/// Only the Helios that people use. One that is being developed keeps its files elsewhere, and the script would take away those of the
+/// other one.
+fn leaver() -> Option<helios_ui::Leaver> {
+    let own = std::env::current_exe().and_then(|path| path.canonicalize()).ok()?;
+    let app = own.ancestors().find(|folder| folder.extension().is_some_and(|kind| kind == "app"))?;
+    let script = app.join("Contents/Resources/uninstall.sh");
+    (!cfg!(debug_assertions) && script.is_file()).then(|| helios_ui::Leaver { script, app: app.into(), models: paths::models() })
+}
+
 /// The dictation of macOS listens until the user has fetched the model that does it better.
 pub fn voice(settings: &Settings) -> VoiceParts {
     let cages = Arc::new(MacCages::new(helper("helios-guard")));
@@ -85,6 +94,7 @@ pub fn system(settings: &Settings) -> Result<System, &'static str> {
         voice: Some(voice(settings)),
         camera: Some(Arc::new(MacCamera::default())),
         updater: updater(),
+        leaver: leaver(),
     })
 }
 
