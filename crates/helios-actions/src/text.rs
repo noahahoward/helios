@@ -144,6 +144,8 @@ pub struct Pieces(HashSet<String>);
 /// Bytes of a word that is taken apart. Of a longer one every part that says something counts as the word.
 const LONGEST_WORD: usize = 200;
 const SAYS_SOMETHING: usize = 5;
+/// So many letters of it, in small pieces, are enough to ask.
+const ENOUGH_OF_IT: usize = 12;
 
 impl Pieces {
     pub fn add(&mut self, text: &str) {
@@ -155,7 +157,9 @@ impl Pieces {
         let new: HashSet<_> = words(text).collect();
         among.into_iter().filter(|word| new.iter().any(|new| word.contains(new.as_str()))).any(|word| {
             if word.len() > LONGEST_WORD {
-                return new.iter().any(|new| new.chars().count() >= SAYS_SOMETHING && word.contains(new.as_str()));
+                let parts = self.0.union(&new).filter(|part| word.contains(part.as_str()));
+                let is_enough = parts.map(|part| part.chars().count()).sum::<usize>() >= ENOUGH_OF_IT;
+                return is_enough || new.iter().any(|new| new.chars().count() >= SAYS_SOMETHING && word.contains(new.as_str()));
             }
             let parts: Vec<_> = self.0.union(&new).filter(|part| word.contains(part.as_str())).collect();
             // How far the word can be put together from its beginning, only with old pieces and with at least one new one.
@@ -243,6 +247,17 @@ mod tests {
             pieces.complete(text, &words("ΟΔΥΣΣΕΑΣ").collect::<Vec<_>>())
         };
         assert!(greek("ΟΔΥΣ", "ΣΕΑΣ") && greek("οδυς", "σεας"), "one letter with two small forms");
+        // A key of 240 letters, four at a time: in one text, and one text after the other.
+        let key: String = (0..60).map(|number| format!("k{:03}", number * 37 % 1000)).collect();
+        let parts: Vec<_> = (0..60).map(|at| &key[at * 4..at * 4 + 4]).collect();
+        assert!(Pieces::default().complete(&parts.join(" "), [&key]));
+        let mut typed = Pieces::default();
+        let asked = parts.iter().position(|part| {
+            let is_enough = typed.complete(part, [&key]);
+            typed.add(part);
+            is_enough
+        });
+        assert!(asked.is_some_and(|at| at < 5), "long before all of it is gone: {asked:?}");
         // A page has a word of a million letters. Neither may it take long, nor may a part of it get through.
         let (long, start) = ("ab".repeat(500_000), std::time::Instant::now());
         let mut pieces = Pieces::default();
