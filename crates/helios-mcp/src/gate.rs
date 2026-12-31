@@ -1,7 +1,7 @@
 //! Who may use Helios from outside, and who has the screen. Only states and the rules between them: nothing here waits, asks,
 //! reads the clock or writes, so every rule can be tried in a test.
 use std::{
-    collections::{BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     time::{Duration, Instant},
 };
 
@@ -78,8 +78,8 @@ pub struct Gate {
     on: bool,
     stopped: bool,
     has_too_many: bool,
-    /// Connections the user has said yes to.
-    allowed: BTreeSet<u64>,
+    /// Connections the user has said yes to, with their `Program::key`.
+    allowed: BTreeMap<u64, String>,
     /// `Program::key` of those the user has said no to.
     refused: BTreeSet<String>,
     /// Open until its answer is here, so that there is never a second card.
@@ -110,7 +110,7 @@ impl Gate {
             () if !self.on => Refusal::Off,
             () if self.stopped => Refusal::Stopped,
             () if self.has_too_many => Refusal::TooMany,
-            () if self.allowed.contains(&connection) => match wants_screen {
+            () if self.allowed.contains_key(&connection) => match wants_screen {
                 Some(holder) if !self.take_screen(holder) => Refusal::Busy,
                 _ => return Admit::Run,
             },
@@ -136,11 +136,9 @@ impl Gate {
         let Some(question) = self.question.take_if(|question| question.number == number) else { return };
         match allow.filter(|_| !question.is_void) {
             Some(Allow::Yes) => {
-                self.allowed.insert(question.connection);
+                self.allowed.insert(question.connection, question.key);
             }
-            Some(Allow::No) => {
-                self.refused.insert(question.key);
-            }
+            Some(Allow::No) => self.refuse(question.key),
             None => {}
         }
     }
@@ -156,7 +154,13 @@ impl Gate {
     /// The user ends the use by this connection. It counts as a no.
     pub fn end(&mut self, connection: u64, key: &str) {
         self.close(connection);
-        self.refused.insert(key.into());
+        self.refuse(key.into());
+    }
+
+    /// A no also takes back every yes given to the same, so that lifting it later brings none of them back.
+    fn refuse(&mut self, key: String) {
+        self.allowed.retain(|_, allowed| *allowed != key);
+        self.refused.insert(key);
     }
 
     /// The stop key: every yes is gone, and nothing runs until `allow_again`.
@@ -277,6 +281,20 @@ mod tests {
         gate.answer(question, Some(Allow::Yes));
         gate.end(1, "a");
         assert_eq!(now(&mut gate, 1, "a"), Admit::Refuse(Refusal::Refused));
+    }
+
+    #[test]
+    fn a_no_takes_back_the_yes_of_the_others_of_that_kind() {
+        for key in [UNSIGNED, "a"] {
+            let mut gate = on();
+            let question = ask(&mut gate, 1, key);
+            gate.answer(question, Some(Allow::Yes));
+            let question = ask(&mut gate, 2, key);
+            gate.answer(question, Some(Allow::No));
+            assert_eq!(now(&mut gate, 1, key), Admit::Refuse(Refusal::Refused));
+            gate.allow_again();
+            assert!(matches!(now(&mut gate, 1, key), Admit::Ask(_)), "lifting the no does not bring the yes back");
+        }
     }
 
     #[test]

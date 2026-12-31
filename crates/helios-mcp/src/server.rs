@@ -175,13 +175,14 @@ impl Server {
         self.shared.state().gate.is_stopped()
     }
 
-    /// The user ends the use by one of those `connected`. It counts as a no.
+    /// The user ends the use by one of those `connected`. It counts as a no, so it ends all of the same `Program::key`.
     pub fn end(&self, connection: u64) {
         let ended = {
             let mut state = self.shared.state();
             let Some(key) = state.links.get(&connection).map(|link| link.who.program.key().to_string()) else { return };
             state.gate.end(connection, &key);
-            state.calls.get(&connection).cloned()
+            let same = state.links.iter().filter(|(_, link)| link.who.program.key() == key);
+            same.filter_map(|(number, _)| state.calls.get(number).cloned()).collect::<Vec<_>>()
         };
         ended.iter().for_each(Stop::trip);
     }

@@ -57,7 +57,7 @@ pub enum Content {
 /// Who asks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Who {
-    /// What has started `helios --mcp`, as far as it can be told. The question to the user shows `Program::shown`, which begins with
+    /// What has started `helios --mcp`, as far as it can be told. The question to the user shows `Program::shown`, which says
     /// "says it is": nothing about it is proved, and no yes rests on it.
     pub program: Program,
     /// What the other side calls itself. A claim and nothing more.
