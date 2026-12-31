@@ -12,10 +12,12 @@ helios-core = { path = "../helios-core" }
 helios-platform = { path = "../helios-platform" }
 objc2 = { version = "0.6", features = ["exception"] }
 objc2-app-kit = "0.3"
-objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "dispatch2", "AVCaptureDevice", "AVCaptureInput", "AVCaptureOutputBase", "AVCaptureSession", "AVCaptureSessionPreset", "AVCaptureVideoDataOutput", "AVMediaFormat"] }
-objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "AVAudioApplication", "AVAudioBuffer", "AVAudioEngine", "AVAudioFormat", "AVAudioIONode", "AVAudioMixerNode", "AVAudioNode", "AVAudioPlayerNode", "AVAudioTime", "AVAudioTypes", "AVSpeechSynthesis"] }
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "dispatch2", "AVAsset", "AVAssetImageGenerator", "AVAssetReader", "AVAssetReaderOutput", "AVAssetTrack", "AVAssetTrackSegment", "AVSampleCursor", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-media", "objc2-core-video", "AVCaptureDevice", "AVCaptureInput", "AVCaptureOutputBase", "AVCaptureSession", "AVCaptureSessionPreset", "AVCaptureVideoDataOutput", "AVMediaFormat"] }
+objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "AVAudioApplication", "AVAudioBuffer", "AVAudioEngine", "AVAudioFormat", "AVAudioSettings", "AVAudioIONode", "AVAudioMixerNode", "AVAudioNode", "AVAudioPlayerNode", "AVAudioTime", "AVAudioTypes", "AVSpeechSynthesis"] }
 objc2-core-foundation = "0.3"
 objc2-core-graphics = "0.3"
+objc2-core-media = { version = "0.3", default-features = false, features = ["std", "objc2-core-video", "CMBlockBuffer", "CMSampleBuffer", "CMTime", "CMTimeRange"] }
+objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"] }
 objc2-foundation = "0.3"
 objc2-image-io = { version = "0.3", default-features = false, features = ["CGImageDestination", "objc2-core-graphics"] }
 objc2-quartz-core = "0.3"
@@ -37,3 +39,7 @@ harness = false
 [[test]]
 name = "voice"
 harness = false
+
+# The film test makes a small film of its own.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["AVAssetWriter", "AVAssetWriterInput", "AVVideoSettings"] }

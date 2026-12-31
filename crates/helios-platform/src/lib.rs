@@ -7,6 +7,7 @@ pub mod diary;
 pub mod displays;
 pub mod feed;
 pub mod files;
+pub mod film;
 pub mod hear;
 pub mod picture;
 pub mod table;
@@ -19,6 +20,7 @@ pub use camera::{CAMERA_PIXELS, Camera, CameraDevice};
 pub use desk::{Choice, Desk, DeskNews, SystemPage};
 pub use displays::{Display, Displays, edge_strips, from_bottom_left};
 pub use feed::Feed;
+pub use film::{Films, Reel};
 pub use hear::{Hearing, Hears};
 pub use helios_core::{Point, Problem, Rect, Result, session::Away, settings::Keys};
 use std::{

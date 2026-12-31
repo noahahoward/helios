@@ -453,7 +453,7 @@ fn colors() -> Option<CFRetained<CGColorSpace>> {
 }
 
 /// Red, green, blue and 255, row by row from the top, whatever way macOS keeps the image.
-fn pixels(image: &CGImage, captured: Rect) -> Result<Picture> {
+pub(crate) fn pixels(image: &CGImage, captured: Rect) -> Result<Picture> {
     let (width, height) = (CGImage::width(Some(image)), CGImage::height(Some(image)));
     let mut rgba = vec![0; width * height * 4];
     // SAFETY: the memory has exactly this size and outlives the context, which ends in here.

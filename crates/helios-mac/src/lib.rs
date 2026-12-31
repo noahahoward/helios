@@ -14,6 +14,7 @@ mod displays;
 mod feed;
 mod ffi;
 mod files;
+mod film;
 mod hear;
 mod input;
 mod listen;
@@ -42,6 +43,7 @@ pub use diary::MacDiary;
 pub use displays::displays;
 pub use feed::MacFeed;
 pub use files::MacFiles;
+pub use film::MacFilms;
 pub use hear::MacHears;
 pub use input::MacInput;
 #[cfg(debug_assertions)]
