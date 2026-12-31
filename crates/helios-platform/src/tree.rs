@@ -239,6 +239,10 @@ impl<S: Source> Walk<'_, S> {
         if thing.is_page && !place.is_put_off {
             return self.pages.push((node.clone(), place));
         }
+        // A vault inside a page, such as the menu an extension lays over a field. Nothing in it is looked at.
+        if thing.is_page && helios_actions::vaults::is_vault(&thing.leads_to) {
+            return;
+        }
         if thing.is_overlay {
             place.seen = EVERYWHERE;
         }
@@ -673,6 +677,17 @@ mod tests {
         assert!(is_cut && found.len() == 20);
         assert_eq!((found[0].label.as_str(), found[0].in_page), ("New Tab", false));
         assert!(found[1..].iter().all(|element| element.in_page));
+    }
+
+    #[test]
+    fn nothing_in_a_vault_is_read() {
+        let page = |address: &str| {
+            let entry = fake(Role::Button, "Copy password of bank", vec![]);
+            with(fake(Role::Area, "", vec![entry]), |area| (area.is_page, area.leads_to) = (true, address.into()))
+        };
+        let window = |address| fake(Role::Group, "", vec![fake(Role::Button, "New Tab", vec![]), page(address)]);
+        assert_eq!(lines(&window("chrome-extension://nngceckbapebfimnlniiiahkandclblb/overlay/menu.html")), "e1 button \"New Tab\"\n");
+        assert!(lines(&window("https://example.com/")).contains("bank"));
     }
 
     #[test]

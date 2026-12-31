@@ -582,7 +582,9 @@ impl Answers {
                         }
                         choices = sits.choices().filter(|_| may_go_on && may != May::Answer);
                     }
-                    Err(problem) if matches!(problem.code, ErrorCode::Stopped | ErrorCode::ControlNotAllowed | ErrorCode::SessionLocked) => {
+                    Err(problem)
+                        if matches!(problem.code, ErrorCode::Stopped | ErrorCode::ControlNotAllowed | ErrorCode::SessionLocked | ErrorCode::VaultInFront) =>
+                    {
                         return Err(problem);
                     }
                     Err(problem) => {
@@ -870,7 +872,9 @@ impl Answers {
                     searches = MOST_SEARCHES;
                     NO_SEARCH.into()
                 }
-                Err(problem) if matches!(problem.code, ErrorCode::ControlNotAllowed | ErrorCode::SessionLocked) => return Err(problem),
+                Err(problem) if matches!(problem.code, ErrorCode::ControlNotAllowed | ErrorCode::SessionLocked | ErrorCode::VaultInFront) => {
+                    return Err(problem);
+                }
                 Err(problem) => {
                     searches += usize::from(is_search);
                     format!("It did not work: {}", problem.message())

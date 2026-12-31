@@ -3,14 +3,17 @@
 use crate::ffi::*;
 use helios_core::{ErrorCode, Point, Problem, Rect, Result};
 use helios_platform::{
-    Action, App, Element, Limits, NativeElement, Recheck, Role, ScreenReader, State, Tree, Value, WindowMark, WindowRef, WindowThere,
+    Action, App, Element, Limits, NativeElement, Recheck, Role, ScreenReader, State, Tree, Value, Vault, WindowMark, WindowRef, WindowThere,
     tree::{self, Context, EVERYWHERE, Source, Thing},
+    vaults,
 };
 use objc2_core_foundation::{CFArray, CFBoolean, CFNumber, CFRetained, CFString, CFType, CFURL, CGPoint, CGSize};
 use std::{
     any::Any,
+    collections::VecDeque,
     ptr::NonNull,
     sync::{Arc, Mutex, MutexGuard, Once},
+    time::{Duration, Instant},
 };
 
 /// How long an app may take for one answer, in seconds.
@@ -258,6 +261,60 @@ fn owner(node: &Ax) -> Option<String> {
     app.bundleIdentifier().map(|id| id.to_string())
 }
 
+/// What the question for a vault needs to know of one thing in a window.
+struct Part<T> {
+    role: String,
+    /// Of a page.
+    address: String,
+    /// What stands in it, if it is a text field.
+    value: String,
+    parts: Vec<T>,
+}
+/// More things than the frame of a browser has around its page.
+const MOST_LOOKED: usize = 600;
+
+/// Whether a window shows a password vault. Nothing inside a page is looked at, only its address. Only if no page tells one,
+/// as before a browser was asked for its pages, a vault in the line of the browser counts.
+fn holds_vault<T>(window: T, look: impl Fn(&T) -> Option<Part<T>>) -> bool {
+    let (mut waiting, mut looked) = (VecDeque::from([window]), 0);
+    let (mut has_address, mut is_written) = (false, false);
+    while let Some(node) = waiting.pop_front() {
+        looked += 1;
+        if looked > MOST_LOOKED {
+            break;
+        }
+        let Some(part) = look(&node) else { continue };
+        match part.role.as_str() {
+            "AXWebArea" if vaults::is_vault(&part.address) => return true,
+            "AXWebArea" => has_address |= !part.address.is_empty(),
+            role => {
+                is_written |= matches!(role, "AXTextField" | "AXComboBox") && vaults::is_vault(&part.value);
+                waiting.extend(part.parts);
+            }
+        }
+    }
+    !has_address && is_written
+}
+
+fn part(node: &Ax) -> Option<Part<Ax>> {
+    let [role, subrole] = node.ask(["AXRole", "AXSubrole"]).ok()?;
+    let role = text(&role)?;
+    let address = if role == "AXWebArea" {
+        let [url] = node.ask(["AXURL"]).ok()?;
+        url.as_ref().and_then(|url| Some(url.downcast_ref::<CFURL>()?.string().to_string())).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    // The value of a password field is not even asked for.
+    let is_field = matches!(role.as_str(), "AXTextField" | "AXComboBox") && text(&subrole).as_deref() != Some("AXSecureTextField");
+    let value = if is_field { node.ask(["AXValue"]).ok().and_then(|[value]| text(&value)) } else { None };
+    let parts = if role == "AXWebArea" { vec![] } else { node.all("AXChildren", 80) };
+    Some(Part { role, address, value: value.unwrap_or_default(), parts })
+}
+
+/// So long an answer about an app holds: macOS asks for it once for every window it has.
+const VAULT_HOLDS: Duration = Duration::from_millis(40);
+
 struct Reading;
 
 impl Source for Reading {
@@ -446,7 +503,7 @@ impl Windows {
 
 /// The context menu that was seen last, because an app says nowhere that it has one open. And the windows.
 #[derive(Clone, Default)]
-pub struct MacReader(Arc<Mutex<Option<Ax>>>, Arc<Mutex<Windows>>);
+pub struct MacReader(Arc<Mutex<Option<Ax>>>, Arc<Mutex<Windows>>, Arc<Mutex<Option<(u32, Instant, Vault)>>>);
 
 /// A window with the sheet that is open in it.
 struct Opened {
@@ -562,6 +619,10 @@ impl ScreenReader for MacReader {
             "AXSheet" => (window.ask(["AXParent"]).ok().and_then(|[parent]| ax(&parent)).unwrap_or_else(|| window.clone()), Some(window)),
             _ => (window, None),
         };
+        // Before anything in the window is read.
+        if vaults::shows_pages(&app.id.0) && holds_vault(window.clone(), part) {
+            return Err(Problem::new(ErrorCode::VaultInFront));
+        }
         let thing = Reading.look(&window).ok_or_else(gone)?;
         let Opened { sheet, is_dialog, is_unsure } = opened(&window, limits.children).map_err(|status| problem(status, &app.name))?;
         // What macOS calls the window is the sheet, whatever else hangs on it.
@@ -621,7 +682,25 @@ impl ScreenReader for MacReader {
     fn look_again(&self, element: &Element) -> Option<Element> {
         let node = native(element).ok()?;
         let alone = Limits { visited: 1, listed: 1, depth: 2, children: 80, total: std::time::Duration::from_millis(300) };
-        tree::read(&Reading, vec![node.clone()], EVERYWHERE, context(node), alone).0.pop()
+        tree::read(&Reading, vec![node.clone()], EVERYWHERE, context(node), alone).0.pop().filter(|now| !vaults::is_vault(&now.page))
+    }
+
+    fn vault(&self, app: &App) -> Vault {
+        let mut known = self.2.lock().unwrap_or_else(|broken| broken.into_inner());
+        if let Some((_, _, vault)) = known.filter(|(pid, when, _)| *pid == app.pid && when.elapsed() < VAULT_HOLDS) {
+            return vault;
+        }
+        let Some(root) = Ax::app(app.pid) else { return Vault::No };
+        let front = root.ask(["AXFocusedWindow", "AXMainWindow"]).ok().and_then(|[focused, main]| ax(&focused).or(ax(&main)));
+        let vault = if front.is_some_and(|window| holds_vault(window, part)) {
+            Vault::InFront
+        } else if root.all("AXWindows", 12).into_iter().any(|window| holds_vault(window, part)) {
+            Vault::Behind
+        } else {
+            Vault::No
+        };
+        *known = Some((app.pid, Instant::now(), vault));
+        vault
     }
 
     /// `Ok` also if the app did not answer in time: it may have done it, so the screen has to say.
@@ -676,6 +755,9 @@ impl ScreenReader for MacReader {
                 return Ok(words.map(|words: Element| Element { role: Role::SeenText, is_sure: words.is_sure && is_whole(&words), ..words }));
             }
             let element = look(&here).filter(|element| element.frame.contains(point));
+            if element.as_ref().is_some_and(|element| vaults::is_vault(&element.page)) {
+                return Err(Problem::new(ErrorCode::VaultInFront));
+            }
             match element.as_ref().map(|element| element.role) {
                 Some(Role::Text | Role::Image | Role::Heading) => words = words.or(element),
                 Some(Role::Group | Role::Area | Role::List | Role::Table) | None => {}
@@ -853,6 +935,23 @@ mod tests {
         assert_eq!(extra_role(Some("com.example.awake"), "com.apple.menuextra.wifi", false), Role::Symbol, "anybody can call itself so");
         assert_eq!(extra_role(apple, "com.apple.menuextra.airdrop", false), Role::Symbol);
         assert_eq!(extra_role(None, "", false), Role::Symbol);
+    }
+
+    #[test]
+    fn a_vault_is_noticed_without_looking_into_its_page() {
+        let has = |address: &str, line: &str| {
+            // A window with a toolbar that has the line, and a group with the page.
+            let parts = [("AXWindow", vec![1, 3]), ("AXToolbar", vec![2]), ("AXTextField", vec![]), ("AXGroup", vec![4]), ("AXWebArea", vec![5])];
+            holds_vault(0, |node: &usize| {
+                let (role, inside) = parts.get(*node).expect("nothing in a page is looked at");
+                let own = |wanted: &str, text: &str| if *role == wanted { text.to_string() } else { String::new() };
+                Some(Part { role: (*role).into(), address: own("AXWebArea", address), value: own("AXTextField", line), parts: inside.clone() })
+            })
+        };
+        assert!(has("https://vault.bitwarden.com/", "vault.bitwarden.com"));
+        assert!(has("", "lastpass.com/vault"), "before the browser tells its pages");
+        assert!(!has("https://example.com/", "vault.bitwarden.com"), "only written there so far");
+        assert!(!has("https://example.com/", "example.com"));
     }
 
     /// Strings stand for windows here: macOS compares both by what they mean and not by where they are kept.

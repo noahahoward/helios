@@ -43,7 +43,17 @@ pub struct WindowThere {
     /// Where it is, or whether it asks something, could not be read. Then only the mark counts.
     pub is_unsure: bool,
 }
-pub use helios_actions::Role;
+pub use helios_actions::{Role, vaults};
+
+/// Whether a password vault is the page in one of an app's windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Vault {
+    #[default]
+    No,
+    /// In a window that is not the one in front. It can be read, and no picture may show it.
+    Behind,
+    InFront,
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum State {
     Disabled,
@@ -163,6 +173,10 @@ pub trait ScreenReader: Send + Sync {
     /// Browsers and apps made like them show what is in their pages only to whoever asks for it once. True if that was done just
     /// now: then it takes them a moment.
     fn wake(&self, app: &App) -> bool;
+    /// Looks at the addresses of the pages only, never at what is in them.
+    fn vault(&self, _app: &App) -> Vault {
+        Vault::No
+    }
 }
 /// What else the safety rules have to know, asked anew before every action.
 pub trait Surroundings: Send + Sync {

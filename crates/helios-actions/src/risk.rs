@@ -8,6 +8,7 @@ use crate::{
     Action, Combo, Group, Role,
     files::{self, File, Opens},
     text::{self, Secret},
+    vaults,
     words::{self, is, says},
 };
 
@@ -623,6 +624,7 @@ fn guards(facts: &Facts, effects: &[Effect]) -> Vec<Found> {
     [
         ("Helios' own window", Never, OwnWindow, facts.is_own_window),
         ("passwords and questions of the system", Never, Security, matches!(group, Some(Group::Passwords | Group::SystemPrompt))),
+        ("a password vault", Never, Security, facts.page_address.is_some_and(vaults::is_vault)),
         ("a password", Never, Credential, writes && (facts.secure_input || role == Some(Role::SecureField) || is_secret_field && !looks)),
         ("the privacy page", Never, Security, settles && is_private_page),
         ("locks or logs out", Never, Security, is_key(LOCK_KEYS)),

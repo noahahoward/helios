@@ -155,6 +155,12 @@ impl Drop for Sight<'_> {
 }
 
 impl Sight<'_> {
+    /// No pictures for now.
+    pub fn close(&mut self) {
+        self.eyes.feed.stop();
+        self.shows = None;
+    }
+
     /// The window that was just read, as it is at `since` or later, and what to tell the model about it. Call it only for a window
     /// that Helios may read.
     pub fn see(&mut self, scene: &Scene, since: Instant, arbiter: &Arbiter) -> (Option<Arc<View>>, &'static str) {

@@ -11,7 +11,7 @@ use crate::{
 use helios_actions::{Action, Choices, Group, Step, text::clean};
 use helios_core::{Epoch, ErrorCode, Hold, Problem, Result, StopToken, id::TaskId};
 use helios_fast::Takeover;
-use helios_platform::{App, Element, Role, State, Tree};
+use helios_platform::{App, Element, Role, State, Tree, Vault};
 use std::{
     collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
@@ -36,6 +36,8 @@ another one. The title of a thing opens it.";
 const WRITES_OVER: &str = "not done: this is the address of the browser, and going somewhere else would take away the page that is open. If you meant a field \
 of the page, choose that one. To look something up, press cmd+t first and write into the address of the new tab.";
 const TAB_IS_THERE: &str = "not done: this is a new tab already. Write where to go, or what to search for, into its address field, and press return.";
+const VAULT_BEHIND: &str = "There is no picture: a password vault is open in another window of this browser. You have only the list. If something is not in it, \
+say that you cannot see it and why.\n";
 const AGAIN: &str = "not done: you have tried exactly this on exactly this screen. Do something else, or ask the user.";
 
 /// What it takes to work in apps.
@@ -420,8 +422,10 @@ impl Seat<'_> {
             scene.others = self.screen.hand.bars();
         }
         scene.ids = self.numbers.of(&scene);
-        if let Some(sight) = &mut self.sight {
-            let hand = &self.screen.hand;
+        let hand = &self.screen.hand;
+        if let Some(sight) = &mut self.sight
+            && hand.vault(&self.work.app) == Vault::No
+        {
             // The display the window is on, or else the one with the pointer.
             let at = scene.tree.window.as_ref().map_or_else(|| hand.fingers.pointer(), |window| window.frame.center());
             let display = hand.around.display_at(at).filter(|_| closer.as_deref() != Some("window"));
@@ -429,6 +433,17 @@ impl Seat<'_> {
                 Some(display) => sight.see_screen(&scene, (display, hand.hides()), since, &hand.arbiter),
                 None => sight.see(&scene, since, &hand.arbiter),
             };
+        }
+        // Also after the picture: a tab may have been changed while it was made.
+        match hand.vault(&self.work.app) {
+            Vault::No => {}
+            Vault::Behind => {
+                if let Some(sight) = &mut self.sight {
+                    sight.close();
+                    (scene.view, self.about_picture) = (None, VAULT_BEHIND);
+                }
+            }
+            Vault::InFront => return Err(Problem::new(ErrorCode::VaultInFront)),
         }
         let window = scene.tree.window.as_ref().map(|window| format!("window \"{}\"\n", clean(&window.title))).unwrap_or_default();
         let mut words = window + &scene.outline();
@@ -688,7 +703,11 @@ impl Seat<'_> {
                 self.last = Some(Verdict::NoEffect);
                 Ok("The user has taken over for a while. Your last action may not be finished. Look at the screen as it is now.".into())
             }
-            Err(problem) if matches!(problem.code, ErrorCode::ControlNotAllowed | ErrorCode::SessionLocked | ErrorCode::InputBlocked) => Err(problem),
+            Err(problem)
+                if matches!(problem.code, ErrorCode::ControlNotAllowed | ErrorCode::SessionLocked | ErrorCode::InputBlocked | ErrorCode::VaultInFront) =>
+            {
+                Err(problem)
+            }
             Err(problem) => {
                 self.failures += 1;
                 self.last = Some(Verdict::Refused);

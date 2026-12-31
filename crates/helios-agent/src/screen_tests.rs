@@ -1213,3 +1213,24 @@ fn tabs_and_games_are_for_the_browser() {
     assert_eq!(named_for_it("Play Tetris in that new Brave app.", &find).as_deref(), Some("Brave Browser"));
     assert!(needs_look("when was this built?", false) && !needs_look("when was the Eiffel Tower built?", false));
 }
+
+#[test]
+fn a_vault_in_front_is_neither_read_nor_gone_on_with() {
+    let b = Bench::new("vault", vec![control(Role::Row, "bank: hunter2", 0)], &[USE, &says("x")]);
+    b.screen.world().tree.app.id = AppId("com.google.Chrome".into());
+    b.screen.world().vault = helios_platform::Vault::InFront;
+    let end = b.last("what is my password for the bank?");
+    assert!(matches!(&end, Phase::Failed(problem) if problem.code == ErrorCode::VaultInFront), "{end:?}");
+    assert!(b.asked().iter().all(|asked| !asked.contains("hunter2")));
+}
+
+/// A press that opens the vault: the page is not read, and nothing is taken for it.
+#[test]
+fn a_press_that_leads_to_a_vault_ends_it() {
+    let b = Bench::new("to-vault", bold(), &[USE, CLICK, &says("x")]);
+    b.screen.world().tree.app.id = AppId("com.google.Chrome".into());
+    b.screen.on_press("Bold", |world| world.vault = helios_platform::Vault::InFront);
+    let end = b.last("make it bold");
+    assert!(matches!(&end, Phase::Failed(problem) if problem.code == ErrorCode::VaultInFront), "{end:?}");
+    assert_eq!(b.asked().len(), 2, "no model hears of what came after");
+}

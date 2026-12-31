@@ -1,7 +1,8 @@
 //! A screen with one window that does what the test says, also at the worst moment.
 use helios_core::{ErrorCode, Point, Problem, Rect, Result};
 use helios_platform::{
-    Action, App, AppId, Apps, Element, Limits, NativeElement, Recheck, Role, ScreenReader, State, Surroundings, Tree, Value, WindowMark, WindowRef, WindowThere,
+    Action, App, AppId, Apps, Element, Limits, NativeElement, Recheck, Role, ScreenReader, State, Surroundings, Tree, Value, Vault, WindowMark, WindowRef,
+    WindowThere,
 };
 use std::{
     path::{Path, PathBuf},
@@ -27,6 +28,8 @@ pub struct World {
     pub installed: Vec<(AppId, String, PathBuf)>,
     /// Apps that hand out passwords, as the system knows it.
     pub vaults: Vec<AppId>,
+    /// Whether a window of the app of `tree` shows a password vault. In front, it cannot be read.
+    pub vault: Vault,
     pub clipboard: Option<String>,
     pub secret: bool,
     /// Who gets a click. None: the app in front.
@@ -112,6 +115,7 @@ impl FakeScreen {
             front: app,
             installed: vec![],
             vaults: vec![],
+            vault: Vault::No,
             clipboard: None,
             secret: false,
             owner: None,
@@ -205,6 +209,9 @@ impl ScreenReader for FakeScreen {
             }
         }
         if app.pid == world.tree.app.pid {
+            if world.vault == Vault::InFront {
+                return Err(Problem::new(ErrorCode::VaultInFront));
+            }
             return Ok(world.tree.clone());
         }
         let other = world.other(app.pid).ok_or_else(|| Problem::about(ErrorCode::AppNotFound, &app.name))?;
@@ -290,6 +297,10 @@ impl ScreenReader for FakeScreen {
         let world = self.world();
         let others = world.others.iter().filter(|other| pids.contains(&other.app.pid));
         others.flat_map(|other| other.elements.iter().map(|element| (other.app.pid, element.clone()))).collect()
+    }
+    fn vault(&self, app: &App) -> Vault {
+        let world = self.world();
+        if app.pid == world.tree.app.pid { world.vault } else { Vault::No }
     }
     fn wake(&self, _: &App) -> bool {
         let mut world = self.world();

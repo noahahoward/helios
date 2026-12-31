@@ -11,7 +11,7 @@ use crate::{
 use helios_actions::{Action, Assessment, Category, Combo, Group, Level, Role, Step, text::Pieces};
 use helios_core::{Arbiter, Epoch, ErrorCode, Point, Problem, Rect, Result, StopSignal, StopToken, id::TaskId};
 use helios_fast::Fingers;
-use helios_platform::{Action as Native, App, AppId, Apps, Cursor, Element, Limits, ScreenReader, State, Surroundings, Value, feed::Hides};
+use helios_platform::{Action as Native, App, AppId, Apps, Cursor, Element, Limits, ScreenReader, State, Surroundings, Value, Vault, feed::Hides, vaults};
 use std::{
     cell::Cell,
     collections::HashSet,
@@ -156,7 +156,12 @@ fn declined(scene: Scene, why: impl Into<String>) -> Outcome {
 impl Hand {
     /// Not even looking is allowed there: a model would have the passwords in its text.
     fn is_closed(&self, app: &App) -> bool {
-        (self.hides())(app.pid, &app.id.0)
+        (self.never_shown())(app.pid, &app.id.0)
+    }
+
+    /// Whether a page with a password vault is open in one of its windows.
+    pub(crate) fn vault(&self, app: &App) -> Vault {
+        if vaults::shows_pages(&app.id.0) { self.reader.vault(app) } else { Vault::No }
     }
 
     /// The icons of the Dock, the symbols at the right of the menu bar and the controls of their open panels, each with its app.
@@ -172,8 +177,13 @@ impl Hand {
         self.reader.bars(&pids).into_iter().filter_map(owned).take(80).collect()
     }
 
-    /// The same for pictures of the whole screen, where these apps may not be in them.
+    /// What no picture of the whole screen may show: these apps, and a browser as long as one of its windows shows a vault.
     pub(crate) fn hides(&self) -> Hides {
+        let (never, reader) = (self.never_shown(), self.reader.clone());
+        Arc::new(move |pid, id| never(pid, id) || vaults::shows_pages(id) && reader.vault(&App { pid, id: AppId(id.into()), name: String::new() }) != Vault::No)
+    }
+
+    fn never_shown(&self) -> Hides {
         let (own, apps) = (self.own_pid, self.apps.clone());
         Arc::new(move |pid, id| {
             pid == own
@@ -242,8 +252,12 @@ impl Hand {
                 self.signal.check(stop)?;
                 thread::sleep(Duration::from_millis(10));
             }
-            let Ok(now) = self.read(&work.app) else { return Ok(scene) };
-            scene = now;
+            scene = match self.read(&work.app) {
+                Ok(now) => now,
+                // What was read before must not go on: a picture of the vault would be taken for it.
+                Err(problem) if problem.code == ErrorCode::VaultInFront => return Err(problem),
+                Err(_) => return Ok(scene),
+            };
             let after = about(&scene);
             is_new |= after.0 != before.0 || after.1.abs_diff(before.1) > MANY_NEW;
             quiet = if after.0 == before.0 && after.1.abs_diff(before.1) <= 3 && !scene.is_loading() { quiet + 1 } else { 0 };
@@ -260,7 +274,11 @@ impl Hand {
             return Ok(());
         }
         let end = Instant::now() + WAKES_UP;
-        while Instant::now() < end && !self.reader.read(app, LIMITS).is_ok_and(|tree| tree.elements.iter().any(|element| element.in_page)) {
+        let is_there = || match self.reader.read(app, LIMITS) {
+            Ok(tree) => tree.elements.iter().any(|element| element.in_page),
+            Err(problem) => problem.code == ErrorCode::VaultInFront,
+        };
+        while Instant::now() < end && !is_there() {
             self.signal.check(stop)?;
             thread::sleep(Duration::from_millis(100));
         }
@@ -828,7 +846,11 @@ impl Hand {
                 thread::sleep(Duration::from_millis(10).min(next.saturating_sub(start.elapsed())));
             }
             self.follow(work, action, front);
-            let Ok(scene) = self.read(&work.app) else { continue };
+            let scene = match self.read(&work.app) {
+                Ok(scene) => scene,
+                Err(problem) if problem.code == ErrorCode::VaultInFront => return Err(problem),
+                Err(_) => continue,
+            };
             let now = Seen::of(&scene);
             let is_done = match action {
                 Action::Wait { .. } if !wanted.is_empty() => now.has(wanted) || now.shows_most(wanted, before),
