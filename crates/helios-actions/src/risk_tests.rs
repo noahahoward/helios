@@ -74,6 +74,7 @@ fn check(app: &str, action: Action, target: Option<Target>, change: impl Fn(&mut
         settings_page: None,
         is_own_window: false,
         is_expected_app: true,
+        carries_private: false,
         is_english: true,
     };
     change(&mut facts);
@@ -422,6 +423,18 @@ fn asks_before_secrets_go_out() {
         assert_eq!(check(SAFARI, way.clone(), field("Notes"), page), ask(Share), "nobody knows what it is: {way:?}");
         assert_eq!(check(TEXTEDIT, way.clone(), area("Text"), same), LOW, "{way:?}");
     }
+}
+
+#[test]
+fn asks_before_something_read_elsewhere_goes_out() {
+    let private = |facts: &mut Facts| (facts.carries_private, facts.clipboard, facts.in_web_page) = (true, Some("Kowalski"), true);
+    let local = |facts: &mut Facts| (facts.carries_private, facts.clipboard) = (true, Some("Kowalski"));
+    for way in [write("Kowalski"), press("cmd+v"), menu(&["Edit", "Paste"])] {
+        assert_eq!(check(SAFARI, way.clone(), field("Notes"), private), ask(Share), "{way:?}");
+        assert_eq!(check(SAFARI, way.clone(), field("Notes"), local), ask(Share), "in the browser, outside of a page: {way:?}");
+        assert_eq!(check(TEXTEDIT, way.clone(), area("Text"), local), LOW, "it stays on this computer: {way:?}");
+    }
+    assert_eq!(check(SAFARI, press("down"), field("Notes"), private), LOW, "this key carries nothing");
 }
 
 #[test]

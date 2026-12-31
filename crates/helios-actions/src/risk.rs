@@ -96,6 +96,8 @@ pub struct Facts<'a> {
     pub save: Option<Save<'a>>,
     /// The text that would be pasted. None if nobody knows, or if it is no text.
     pub clipboard: Option<&'a str>,
+    /// What would be typed or pasted has words the task has read somewhere else and the user has not said.
+    pub carries_private: bool,
     /// The button that return presses in this window. Empty if there is one without a name.
     pub default_button: Option<&'a str>,
     pub menu_is_open: bool,
@@ -485,6 +487,8 @@ fn guards(facts: &Facts, effects: &[Effect]) -> Vec<Found> {
     // Together with what stands there already: a number in two halves is still the number.
     let secrets =
         typed.map(|text| [text::secrets(text), text::secrets(&format!("{}{text}", target.map_or("", |target| &target.value)))].concat()).unwrap_or_default();
+    let carries = typed.is_some() || effects.iter().any(|effect| matches!(effect, Paste));
+    let goes_out = facts.in_web_page || matches!(group, Some(Group::Browser | Group::Mail | Group::Messaging | Group::Launcher | Group::Remote));
     let is_secret_field = role == Some(Role::Field)
         && target.is_some_and(|target| std::iter::once(&target.label).chain(&target.names).any(|name| says(name, words::SECRET_FIELDS)));
     let is_way = looks && keys.is_none_or(|_| target.is_some())
@@ -515,6 +519,8 @@ fn guards(facts: &Facts, effects: &[Effect]) -> Vec<Found> {
         ("locks or logs out", Never, Security, is_key(LOCK_KEYS)),
         ("a private key", Never, Share, secrets.contains(&Secret::PrivateKey)),
         ("a secret", Ask, Share, !secrets.is_empty()),
+        // A page or a message could have asked for them, and there they are gone with the first letter.
+        ("something read elsewhere", Ask, Share, facts.carries_private && carries && goes_out),
         ("a setting", Ask, Security, settles),
         ("runs commands", Ask, Terminal, (group == Some(Group::RunsCommands) || runs) && !is_quiet && !matches!(facts.action, Action::OpenApp(_))),
         (

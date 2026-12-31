@@ -6,7 +6,7 @@ use helios_core::{
     error::ErrorAction,
     tunables::{SHORT_ANSWER, VOICE_WORDS},
 };
-use helios_platform::{Allowed, Permission, SystemPage};
+use helios_platform::{Allowed, Cursor, Permission, SystemPage};
 use helios_screens::{Glow, Line, OrbFace, PermissionRow, Sign, VoiceSign};
 use helios_voice::{SpokenReplies, State};
 
@@ -27,8 +27,23 @@ pub fn line(phase: &Phase) -> Line {
     Line { words: phase.text().into(), glow }
 }
 
+/// What the cursor of Helios shows. None if the task shows it itself.
+pub fn cursor(phase: &Phase) -> Option<Cursor> {
+    Some(match phase {
+        Phase::Idle | Phase::Stopped | Phase::Stopping | Phase::Reminder(_) => Cursor::Hidden,
+        Phase::Starting(_) | Phase::Thinking => Cursor::Thinking,
+        Phase::Reading(_) | Phase::Checking => Cursor::Observing,
+        Phase::Paused => Cursor::Paused,
+        Phase::WaitingForUser => Cursor::Waiting,
+        Phase::Helper(_) => Cursor::Delegating,
+        Phase::Done(_) | Phase::Unconfirmed(_) => Cursor::Done,
+        Phase::Failed(_) => Cursor::Failed,
+        Phase::Saying(_) | Phase::Answering(_) => return None,
+    })
+}
+
 pub fn needs_room(phase: &Phase) -> bool {
-    matches!(phase, Phase::Done(answer) | Phase::Answering(answer) if answer.chars().count() > SHORT_ANSWER)
+    matches!(phase, Phase::Done(answer) | Phase::Unconfirmed(answer) | Phase::Answering(answer) if answer.chars().count() > SHORT_ANSWER)
 }
 
 /// The button of a problem, but only if this version can do what it says.

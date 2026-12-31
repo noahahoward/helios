@@ -1,5 +1,8 @@
 //! The parts for macOS, put together.
-use helios_agent::{Approvals, Screen, act::Hand};
+use helios_agent::{
+    Approvals, Screen,
+    act::{Hand, Leads},
+};
 use helios_core::{Arbiter, Settings, StopSignal, paths};
 use helios_engine::{Engines, Keeper};
 use helios_fast::{Fingers, Takeover};
@@ -77,7 +80,7 @@ pub fn input() -> Result<Arc<MacInput>, &'static str> {
 }
 
 /// What it takes to work in apps.
-pub fn screen(input: Arc<MacInput>, signal: &StopSignal, approvals: Approvals, arbiter: Arbiter) -> Screen {
+pub fn screen(input: Arc<MacInput>, signal: &StopSignal, approvals: Approvals, arbiter: Arbiter, cursor: Option<Arc<dyn Leads>>) -> Screen {
     let fingers = Arc::new(Fingers::new(input.clone(), arbiter.clone()));
     // Whatever holds Helios also takes its hands off the keys, on the thread that holds it.
     let held = fingers.clone();
@@ -89,6 +92,7 @@ pub fn screen(input: Arc<MacInput>, signal: &StopSignal, approvals: Approvals, a
     let card = approvals.clone();
     let takeover = Takeover::new(input, fingers.clone(), arbiter.clone(), move || !card.is_open());
     let hand = Hand {
+        cursor,
         reader: Arc::new(MacReader::default()),
         apps: Arc::new(MacApps),
         around: Arc::new(MacSurroundings),

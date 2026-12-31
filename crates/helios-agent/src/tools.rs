@@ -2,6 +2,7 @@
 //! strict form, which the engine enforces, so any model can use them.
 use helios_actions::Choices;
 use helios_core::{ErrorCode, Json, Problem, Result};
+use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
@@ -233,12 +234,36 @@ pub fn is_said(text: &str, by_user: &str) -> bool {
     text.split_whitespace().map(bare).all(|word| word.is_empty() || EMPTY_WORDS.contains(&word.as_str()) || said.contains(&word))
 }
 
-/// The words of `text` that come from private things of the user and that the user has not used here. Short words and those
-/// everybody uses would only be in the way.
-pub fn private_words(text: &str, private: &str, by_user: &str) -> Vec<String> {
-    let (private, said): (Vec<_>, Vec<_>) = (words(private).collect(), words(by_user).collect());
-    let counts = |word: &String| word.chars().count() >= 5 || word.chars().any(char::is_numeric);
-    words(text).filter(|word| counts(word) && private.contains(word) && !said.contains(word)).collect()
+/// The words of private things: files, notes, windows. Each is kept once, however often it was read.
+#[derive(Debug, Clone, Default)]
+pub struct Private {
+    words: HashSet<String>,
+    /// There were too many to keep. From then on every word could be one of them.
+    is_full: bool,
+}
+const MOST_PRIVATE: usize = 100_000;
+
+impl Private {
+    /// Short words and those everybody uses would only be in the way.
+    fn counts(word: &str) -> bool {
+        word.chars().count() >= 5 || word.chars().any(char::is_numeric)
+    }
+
+    pub fn note(&mut self, text: &str) {
+        for word in words(text).filter(|word| Self::counts(word)) {
+            if self.words.len() >= MOST_PRIVATE && !self.words.contains(&word) {
+                self.is_full = true;
+                return;
+            }
+            self.words.insert(word);
+        }
+    }
+
+    /// Those in `text` that are private and that `known`, what the user has said, does not have.
+    pub fn words_in(&self, text: &str, known: &str) -> Vec<String> {
+        let known: HashSet<_> = words(known).collect();
+        words(text).filter(|word| Self::counts(word) && (self.is_full || self.words.contains(word)) && !known.contains(word)).collect()
+    }
 }
 
 #[cfg(test)]
@@ -383,8 +408,23 @@ mod tests {
         }
     }
 
+    /// A page that fills the memory with words must not push out what is worth keeping.
+    #[test]
+    fn nothing_private_is_ever_forgotten() {
+        let mut private = Private::default();
+        private.note("account DE4471");
+        (0..MOST_PRIVATE).for_each(|number| private.note(&format!("word{number}")));
+        assert_eq!(private.words_in("DE4471 lisbon", "lisbon"), ["de4471"]);
+        assert_eq!(private.words_in("weather", ""), ["weather"], "when it is full, nobody knows any more");
+    }
+
     #[test]
     fn private_words_do_not_go_into_a_search() {
+        let private_words = |text: &str, from: &str, by_user: &str| {
+            let mut private = Private::default();
+            private.note(from);
+            private.words_in(text, by_user)
+        };
         let private = "Contract with Müller GmbH, account DE4471, salary 5200, the usual terms";
         assert_eq!(private_words("Müller GmbH salary 5200", private, "what does this say"), ["müller", "salary", "5200"]);
         assert!(private_words("Müller company", private, "look up Müller for me").is_empty(), "the user has said it");

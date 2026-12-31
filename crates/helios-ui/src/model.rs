@@ -2,9 +2,9 @@
 //!
 //! Lives on the main thread. Other threads leave news in the mailbox and wake the main thread, which then calls `pump`.
 use crate::ShortcutKeys;
-use helios_agent::{Approvals, Card, NewTask, Phase, Runner, TaskOrigin};
-use helios_core::{Arbiter, EmergencyStop, ErrorCode, Hold, Problem, StopPart, StopReason, StopSignal, tunables};
-use helios_platform::Shortcut;
+use helios_agent::{Approvals, Card, NewTask, Phase, Runner, TaskOrigin, act::Leads};
+use helios_core::{Arbiter, EmergencyStop, ErrorCode, Hold, Point, Problem, Rect, StopPart, StopReason, StopSignal, tunables};
+use helios_platform::{Cursor, Shortcut};
 use helios_voice::Reply;
 use std::{
     collections::VecDeque,
@@ -50,6 +50,8 @@ enum News {
     /// A card for the user opened or closed.
     Card,
     Report(u64, Phase),
+    /// The cursor of Helios goes somewhere, or shows something else.
+    Lead(Lead),
     Ended(u64),
     Pressed(Shortcut),
     /// Everything has already been told to stop, by the shortcut or the watchdog.
@@ -58,6 +60,38 @@ enum News {
     TooLong(u64),
     /// The stop key was pressed while there was only voice to end.
     VoiceEnds,
+}
+
+/// Where the cursor of Helios goes, and what it shows.
+pub enum Lead {
+    /// Says when it has arrived.
+    To(Point, Rect, mpsc::SyncSender<()>),
+    Show(Cursor),
+}
+
+/// Leads the cursor from the thread of the task. The main thread moves it.
+struct Leader(Mailbox);
+impl Leads for Leader {
+    fn lead(&self, to: Point, around: Rect) {
+        let (tell, arrived) = mpsc::sync_channel(1);
+        self.0.leave(News::Lead(Lead::To(to, around, tell)));
+        // If the main thread has other things to do, the task does not wait for something that is only to be looked at.
+        let _ = arrived.recv_timeout(Duration::from_secs_f64(tunables::GLIDE_LONGEST) + Duration::from_millis(150));
+    }
+    fn show(&self, what: Cursor) {
+        self.0.leave(News::Lead(Lead::Show(what)));
+    }
+}
+
+/// What whoever works on the tasks gets from the interface.
+pub struct Given {
+    /// Every stop.
+    pub signal: StopSignal,
+    /// Every pause.
+    pub arbiter: Arbiter,
+    /// The user's yes.
+    pub approvals: Approvals,
+    pub cursor: Arc<dyn Leads>,
 }
 
 /// For other threads: leaves news and wakes the main thread.
@@ -111,6 +145,7 @@ pub struct Model {
     runner: Option<Arc<dyn Runner>>,
     mailbox: Mailbox,
     news: mpsc::Receiver<News>,
+    leads: Vec<Lead>,
     waiting: VecDeque<NewTask>,
     reminders: VecDeque<String>,
     /// The number of the task that runs. News from an earlier one do not count.
@@ -176,6 +211,7 @@ impl Model {
             runner,
             mailbox,
             news,
+            leads: vec![],
             waiting: VecDeque::new(),
             reminders: VecDeque::new(),
             running: None,
@@ -192,6 +228,15 @@ impl Model {
             was_spoken: false,
             to_say: vec![],
         }
+    }
+
+    pub fn given(&self) -> Given {
+        let (signal, arbiter, approvals) = (self.signal.clone(), self.arbiter.clone(), self.approvals.clone());
+        Given { signal, arbiter, approvals, cursor: Arc::new(Leader(self.mailbox.clone())) }
+    }
+
+    pub fn take_leads(&mut self) -> Vec<Lead> {
+        std::mem::take(&mut self.leads)
     }
 
     pub fn mailbox(&self) -> Mailbox {
@@ -247,6 +292,7 @@ impl Model {
             match news {
                 News::Holds => self.holds_changed(),
                 News::Card => self.card_changed(),
+                News::Lead(lead) => self.leads.push(lead),
                 News::Report(task, phase) if self.running == Some(task) => self.report(phase),
                 News::Ended(task) if self.running == Some(task) => self.ended(),
                 News::Pressed(Shortcut::Summon) => {

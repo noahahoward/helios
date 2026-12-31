@@ -21,7 +21,7 @@ pub use guide::{Freeze, Glide, Guide};
 #[cfg(unix)]
 pub use hands::AppHands;
 pub use keys::ShortcutKeys;
-pub use model::{Activity, Model};
+pub use model::{Activity, Given, Model};
 #[cfg(unix)]
 pub use shelf::Shelf;
 

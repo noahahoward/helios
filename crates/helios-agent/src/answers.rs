@@ -4,7 +4,7 @@ use crate::{
     Attachment, AttachmentKind, NewTask, Phase, Question, Runner, approval,
     screen::{self, Screen, Seat},
     sums,
-    tools::{self, Call, Reply, Tool},
+    tools::{self, Call, Private, Reply, Tool},
 };
 use helios_core::{
     ErrorCode, Problem, Settings, StopSignal, StopToken,
@@ -46,8 +46,6 @@ as the goal can be seen on the screen, answer. If you could not do something or 
 const LOOK_AGAIN: &str = "Before you answer: the last thing you did has not shown the effect you wanted. Look at the screen as it is now. If \
 the goal is not reached, go on. If you cannot reach it, say plainly what is missing.";
 const NOTHING_WORKS: &str = "You can do nothing more in apps now. Answer: say what was done and what was not.";
-/// Letters of what was seen on the screen that are kept in mind, so that they do not get into a search.
-const MOST_SEEN: usize = 200_000;
 
 const TOOLS: &str = "Reply with one JSON object. say: a few words the user hears now, about what you are doing; empty if you \
 answer. do: one tool, with its own fields:";
@@ -86,10 +84,9 @@ struct Talk {
     turns: Vec<Turn>,
     last: Option<Instant>,
     outside: String,
-    /// What the attached files say. It must not get into a search.
-    files: String,
-    /// What stood in the windows. It must not get there either.
-    seen: String,
+    has_files: bool,
+    /// What stood in files and windows. It must not get into a search or into a page.
+    private: Private,
     by_user: String,
     /// Who got the last question, if it was a model outside.
     recipient: Option<String>,
@@ -141,7 +138,7 @@ impl Answers {
             tools.extend([Tool::UseApp, Tool::Ask]);
         }
         let mut messages = vec![Message::new(Speaker::System, rules(&self.settings, &tools))];
-        let (mut by_user, mut outside, files) = {
+        let (mut by_user, mut outside) = {
             let mut talk = lock(&self.talk);
             if talk.last.is_some_and(|last| last.elapsed() > CONVERSATION) {
                 *talk = Talk::default();
@@ -158,9 +155,14 @@ impl Answers {
             }
             talk.by_user += &format!("{}\n", task.request);
             if !task.attachments.is_empty() {
-                talk.files += &question.parts.iter().map(|part| if let Part::Text(text) = part { text.as_str() } else { "a picture" }).collect::<String>();
+                talk.has_files = true;
+                for part in &question.parts {
+                    if let Part::Text(text) = part {
+                        talk.private.note(text);
+                    }
+                }
             }
-            (talk.by_user.clone(), talk.is_from_outside || !talk.outside.is_empty() || !talk.files.is_empty(), talk.files.clone())
+            (talk.by_user.clone(), talk.is_from_outside || !talk.outside.is_empty() || talk.has_files)
         };
         messages.push(question.clone());
         let bad = || Problem::about(ErrorCode::BadReply, &name);
@@ -180,6 +182,7 @@ impl Answers {
                         // From here on everything counts as something from outside, before the model has read a word of it.
                         outside = true;
                         self.has_seen(&window);
+                        sits.work.private = self.private();
                         now = messages.clone();
                         let mark = helios_core::id::TaskId::new().0;
                         let more = if may_go_on { "" } else { NOTHING_WORKS };
@@ -263,7 +266,7 @@ impl Answers {
                 report(Phase::Saying(say.trim().into()));
             }
             let (is_search, is_question) = (matches!(call, Call::Search(_)), matches!(call, Call::Ask(_)));
-            let known = Known { by_user: &by_user, files: &files, outside };
+            let known = Known { by_user: &by_user, outside };
             // Small models like to do the same thing again and again. Once is enough.
             let is_again = did.contains(&call);
             let done = match (&call, apps) {
@@ -336,15 +339,20 @@ impl Answers {
         lock(&self.talk).by_user += &format!("{words}\n");
     }
 
+    /// Everything that must not leave the computer without the user's yes.
+    fn private(&self) -> Private {
+        let mut private = lock(&self.talk).private.clone();
+        private.note(&self.settings.get(&USER_NOTES));
+        private.note(&self.settings.get(&USER_INSTRUCTIONS));
+        private
+    }
+
     fn has_seen(&self, window: &str) {
         let mut talk = lock(&self.talk);
         if talk.outside.is_empty() {
             talk.outside = "a window".into();
         }
-        talk.seen += window;
-        let surplus = talk.seen.len().saturating_sub(MOST_SEEN);
-        let from = (surplus..=talk.seen.len()).find(|at| talk.seen.is_char_boundary(*at)).unwrap_or(0);
-        talk.seen.drain(..from);
+        talk.private.note(window);
     }
 
     fn ask_user(&self, screen: &Screen, question: &str, by_user: &mut String, stop: StopToken) -> Result<String, Problem> {
@@ -389,9 +397,7 @@ impl Answers {
             }
             Call::Remember(text) => self.hands.remember(text),
             Call::Search(query) => {
-                let seen = lock(&self.talk).seen.clone();
-                let private = [known.files, &seen, &self.settings.get(&USER_NOTES), &self.settings.get(&USER_INSTRUCTIONS)].join("\n");
-                let words = tools::private_words(query, &private, known.by_user);
+                let words = self.private().words_in(query, known.by_user);
                 if words.is_empty() {
                     self.hands.search(query, &|| self.signal.check(stop).is_err())
                 } else {
@@ -418,7 +424,6 @@ fn say_more(messages: &mut [Message], more: &str) {
 /// What the rules for tools look at. None of it is written by the model.
 struct Known<'a> {
     by_user: &'a str,
-    files: &'a str,
     /// Something from a file, a page or a model outside is part of this talk.
     outside: bool,
 }

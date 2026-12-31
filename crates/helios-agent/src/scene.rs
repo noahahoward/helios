@@ -21,6 +21,8 @@ pub struct Scene {
 pub struct Moment {
     pub clipboard: Option<String>,
     pub is_secret_typed: bool,
+    /// See `Facts`.
+    pub carries_private: bool,
     pub is_english: bool,
     /// The user has named the app, or the task has worked in it already.
     pub is_expected_app: bool,
@@ -152,6 +154,7 @@ impl Scene {
             place: place.as_ref().map(Found::as_file),
             save: save.as_deref().map(|name| Save { name }),
             clipboard: moment.clipboard.as_deref(),
+            carries_private: moment.carries_private,
             default_button: self.tree.default_button.as_deref(),
             menu_is_open: self.tree.menu_is_open,
             nearby: &nearby,
@@ -214,6 +217,14 @@ impl Scene {
     fn save_name(&self) -> Option<String> {
         let field = self.tree.elements.iter().find(|element| element.identifier.as_deref() == Some(SAVE_NAME))?;
         Some(field.value.clone().unwrap_or_default())
+    }
+
+    /// What the place where something would be typed knows already: everything on the same page, otherwise only what stands in the
+    /// field itself.
+    pub fn known_there(&self, target: &Element) -> String {
+        let is_same_page = |element: &&Element| target.in_page && !target.page.is_empty() && element.in_page && element.page == target.page;
+        let page = self.tree.elements.iter().filter(is_same_page).flat_map(|element| [element.label.as_str(), element.value.as_deref().unwrap_or_default()]);
+        page.chain(target.value.as_deref()).collect::<Vec<_>>().join("\n")
     }
 
     /// Texts close to a control, among them perhaps a price.

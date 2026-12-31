@@ -28,8 +28,18 @@ impl Bench {
                 stopper.trip(helios_core::StopReason::Button);
             }
         });
-        let hand =
-            Hand { reader: screen.clone(), apps: screen.clone(), around: screen.clone(), fingers, approvals, arbiter, signal, puts_back: false, own_pid: 1 };
+        let hand = Hand {
+            cursor: None,
+            reader: screen.clone(),
+            apps: screen.clone(),
+            around: screen.clone(),
+            fingers,
+            approvals,
+            arbiter,
+            signal,
+            puts_back: false,
+            own_pid: 1,
+        };
         let app = screen.world().tree.app.clone();
         Self { screen, input, hand: Arc::new(hand), work: Work::new(TaskId::new(), "write a letter", app), is_answered }
     }
@@ -80,6 +90,49 @@ fn acts_and_tells_what_has_happened() {
     assert_eq!((b.screen.log(), b.input.log()), (vec!["press bold".to_string()], vec![]), "the pointer of the user stays where it is");
     let outcome = b.expecting(click("e1"), "Saved").unwrap();
     assert_eq!(outcome.verdict, Verdict::Unexpected, "{}", outcome.line);
+}
+
+/// Notes in the log of the screen when the cursor sets off, and the window changes while it is on its way.
+struct Glides(Arc<FakeScreen>, bool);
+impl Leads for Glides {
+    fn lead(&self, to: Point, _: Rect) {
+        let mut world = self.0.world();
+        world.log.push(format!("glides to {} {}", to.x, to.y));
+        if self.1 {
+            world.tree.elements.clear();
+        }
+    }
+    fn show(&self, what: Cursor) {
+        self.0.world().log.push(format!("{what:?}").to_lowercase());
+    }
+}
+
+#[test]
+fn shows_where_before_it_looks_for_the_last_time() {
+    for (changes, wanted) in [(false, vec!["glides to 70 30", "clicking", "press bold", "thinking"]), (true, vec!["glides to 70 30", "clicking"])] {
+        let mut b = Bench::new(vec![control(Role::Button, "Bold", 0)]);
+        Arc::get_mut(&mut b.hand).unwrap().cursor = Some(Arc::new(Glides(b.screen.clone(), changes)));
+        let outcome = b.act(click("e1")).unwrap();
+        assert_eq!((b.screen.log(), outcome.verdict == Verdict::Refused), (wanted.iter().map(|word| word.to_string()).collect(), changes));
+    }
+}
+
+/// It would hang over some other app and point at nothing.
+#[test]
+fn the_cursor_shows_only_what_can_be_seen() {
+    let mut b = Bench::new(vec![control(Role::Button, "Bold", 0)]);
+    Arc::get_mut(&mut b.hand).unwrap().cursor = Some(Arc::new(Glides(b.screen.clone(), false)));
+    b.screen.world().owner = Some(99);
+    b.act(click("e1")).unwrap();
+    assert_eq!(b.screen.log(), ["press bold", "thinking"]);
+}
+
+#[test]
+fn says_when_the_app_is_gone() {
+    let mut b = Bench::new(vec![control(Role::Button, "Bold", 0)]);
+    b.work.app = App { pid: 70, id: AppId("other".into()), name: "Preview".into() };
+    let problem = b.hand.read(&b.work.app).err().unwrap();
+    assert_eq!((problem.code, problem.message().as_str()), (ErrorCode::AppQuit, "Preview is no longer open."));
 }
 
 #[test]

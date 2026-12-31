@@ -88,7 +88,7 @@ pub fn run(folder: &Path) -> Result<(), Box<dyn Error>> {
         voice: None, // nobody has asked for the microphone here
     };
     let shelf = crate::parts::shelf(&settings);
-    let app = App::new(system, settings, Some(shelf), None, |_, _, _| Some(Arc::new(Actor)))?;
+    let app = App::new(system, settings, Some(shelf), None, |_| Some(Arc::new(Actor)))?;
     app.start();
     let tour = Rc::new(Tour { app, desk, folder: folder.into(), notes: RefCell::default(), before });
     let opened = Rc::new(RefCell::new(Instant::now()));

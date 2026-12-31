@@ -6,11 +6,12 @@
 use crate::{
     Answer, Approvals, Fact, Request,
     scene::{Moment, Scene},
+    tools::Private,
 };
-use helios_actions::{Action, Assessment, Category, Combo, Level, Role, Step};
-use helios_core::{Arbiter, Epoch, ErrorCode, Point, Problem, Result, StopSignal, StopToken, id::TaskId};
+use helios_actions::{Action, Assessment, Category, Combo, Group, Level, Role, Step};
+use helios_core::{Arbiter, Epoch, ErrorCode, Point, Problem, Rect, Result, StopSignal, StopToken, id::TaskId};
 use helios_fast::Fingers;
-use helios_platform::{Action as Native, App, AppId, Apps, Element, Limits, ScreenReader, State, Surroundings, Value};
+use helios_platform::{Action as Native, App, AppId, Apps, Cursor, Element, Limits, ScreenReader, State, Surroundings, Value};
 use std::{
     cell::Cell,
     collections::HashSet,
@@ -57,6 +58,8 @@ pub struct Work {
     pub by_user: String,
     /// Something from a page, a file or a window was read. From then on only what the user wrote is trusted.
     pub has_read_outside: bool,
+    /// What was read in files, notes and windows.
+    pub private: Private,
     pub app: App,
     used: HashSet<AppId>,
     typed: HashSet<(AppId, String)>,
@@ -66,7 +69,16 @@ pub struct Work {
 
 impl Work {
     pub fn new(task: TaskId, by_user: &str, app: App) -> Self {
-        Self { task, by_user: by_user.into(), has_read_outside: false, app, used: HashSet::new(), typed: HashSet::new(), came_up: Cell::new(false) }
+        Self {
+            task,
+            by_user: by_user.into(),
+            has_read_outside: false,
+            private: Private::default(),
+            app,
+            used: HashSet::new(),
+            typed: HashSet::new(),
+            came_up: Cell::new(false),
+        }
     }
     /// The user has asked from this app, so nobody is surprised if something happens in it.
     pub fn expects(&mut self, app: &App) {
@@ -77,7 +89,15 @@ impl Work {
     }
 }
 
+/// The cursor of Helios, which shows the user where something is about to happen. It is only for looking at.
+pub trait Leads: Send + Sync {
+    /// Glides there and marks what is meant. Returns when it has arrived, or soon after a stop.
+    fn lead(&self, to: Point, around: Rect);
+    fn show(&self, what: Cursor);
+}
+
 pub struct Hand {
+    pub cursor: Option<Arc<dyn Leads>>,
     pub reader: Arc<dyn ScreenReader>,
     pub apps: Arc<dyn Apps>,
     pub around: Arc<dyn Surroundings>,
@@ -99,8 +119,19 @@ fn declined(scene: Scene, why: impl Into<String>) -> Outcome {
 }
 
 impl Hand {
+    /// Not even looking is allowed there: a model would have the passwords in its text.
+    fn is_closed(&self, app: &App) -> bool {
+        app.pid == self.own_pid || matches!(Group::of(&app.id.0), Some(Group::Passwords | Group::SystemPrompt))
+    }
+
     pub fn read(&self, app: &App) -> Result<Scene> {
-        self.reader.read(app, LIMITS).map(Scene::new)
+        if self.is_closed(app) {
+            return Err(Problem::new(ErrorCode::BlockedByRule));
+        }
+        self.reader.read(app, LIMITS).map(Scene::new).map_err(|problem| {
+            // What macOS says about an app that has quit is of no use to anybody.
+            if self.apps.running().iter().any(|running| running.pid == app.pid) { problem } else { Problem::about(ErrorCode::AppQuit, &app.name) }
+        })
     }
 
     fn moment(&self, work: &Work, scene: &Scene, action: &Action) -> Moment {
@@ -111,8 +142,13 @@ impl Hand {
         };
         let opens = if let Action::OpenApp(name) = action { self.installed(name) } else { None };
         let (id, name) = opens.as_ref().map_or((&scene.tree.app.id, &scene.tree.app.name), |(id, name, _)| (id, name));
+        let clipboard = self.around.clipboard();
+        let carried = if let Action::Type { text, .. } = action { Some(text.as_str()) } else { clipboard.as_deref() };
+        let there = target.map(|target| scene.known_there(target)).unwrap_or_default();
+        let carries_private = carried.is_some_and(|text| !work.private.words_in(text, &format!("{}\n{there}", work.by_user)).is_empty());
         Moment {
-            clipboard: self.around.clipboard(),
+            carries_private,
+            clipboard,
             is_secret_typed: self.around.is_secret_typed(),
             is_english: self.around.is_english(),
             is_expected_app: work.used.contains(id) || crate::tools::is_named(name, &work.by_user),
@@ -161,6 +197,7 @@ impl Hand {
                 epoch = self.arbiter.epoch(); // the user has just been here, and everything is read anew below
             }
         }
+        self.show_where(&scene, action);
         // Now what is there in this very moment. A second time if the app had to be brought to the front for it.
         let mut has_come_up = false;
         let (now, action, front) = loop {
@@ -183,10 +220,39 @@ impl Hand {
                 Err(problem) => return Ok(refused(now, problem.message())),
             }
         };
+        if let (Some(cursor), Action::Drag { .. }, Ok((_, Some(end)))) = (&self.cursor, &action, now.targets(&action))
+            && let Some(at) = Scene::middle(end)
+        {
+            cursor.lead(at, end.visible.unwrap_or(end.frame));
+        }
         let before = Seen::of(&now);
         work.used.insert(work.app.id.clone());
         let leaves_menu = now.tree.menu_is_open && now.targets(&action).is_ok_and(|(element, _)| element.is_some_and(|element| element.role == Role::MenuItem));
-        self.look(work, &action, &step.expect, (&before, front, leaves_menu), stop)
+        let outcome = self.look(work, &action, &step.expect, (&before, front, leaves_menu), stop);
+        if let Some(cursor) = &self.cursor {
+            cursor.show(Cursor::Thinking);
+        }
+        outcome
+    }
+
+    /// Before the last look at the window, so that nothing has time to change between that look and the press.
+    fn show_where(&self, scene: &Scene, action: &Action) {
+        let Some(cursor) = &self.cursor else { return };
+        if let Ok((Some(element), _)) = scene.targets(action)
+            && let Some(at) = Scene::middle(element)
+        {
+            // Behind another window it would point at something else.
+            if self.around.owner_at(at) != Some(scene.tree.app.pid) {
+                return;
+            }
+            cursor.lead(at, element.visible.unwrap_or(element.frame));
+        }
+        cursor.show(match action {
+            Action::Type { .. } | Action::Press { .. } => Cursor::Typing,
+            Action::Wait { .. } => Cursor::Waiting,
+            Action::Look(_) => Cursor::Observing,
+            _ => Cursor::Clicking,
+        });
     }
 
     fn judge(&self, work: &Work, scene: &Scene, action: &Action) -> Result<Assessment> {
@@ -506,7 +572,7 @@ impl Hand {
     /// that was in front all the time: the user may be working in it.
     fn follow(&self, work: &mut Work, action: &Action, before: Option<u32>) {
         let leads_on = matches!(action, Action::OpenPath(_) | Action::DoubleClick(_) | Action::Click(_) | Action::Menu(_) | Action::Press { .. });
-        if leads_on && let Some(front) = self.apps.front().filter(|front| front.pid != work.app.pid && front.pid != self.own_pid && Some(front.pid) != before) {
+        if leads_on && let Some(front) = self.apps.front().filter(|front| front.pid != work.app.pid && !self.is_closed(front) && Some(front.pid) != before) {
             work.app = front;
         }
     }

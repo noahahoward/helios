@@ -3,19 +3,20 @@
 use helios_actions::{Action, Combo, Role, Side, Step};
 use helios_agent::{
     Answer, Answers, Approvals, NewTask, Phase, Runner,
-    act::{Hand, Verdict, Work},
+    act::{Hand, Leads, Verdict, Work},
     approval::Asks,
     scene::Scene,
 };
-use helios_core::{Arbiter, ErrorCode, Json, Point, Problem, Settings, StopSignal, id::TaskId, tunables};
+use helios_core::{Arbiter, ErrorCode, Json, Point, Problem, Rect, Settings, StopSignal, id::TaskId, tunables};
 use helios_fast::Fingers;
-use helios_mac::{MacApps, MacInput, MacReader, MacSurroundings};
-use helios_platform::{App as OtherApp, AppId, Apps, Element, Limits, Recheck, ScreenReader, Tree, Value};
+use helios_mac::{MacApps, MacDesk, MacInput, MacOverlay, MacReader, MacSurroundings};
+use helios_platform::{App as OtherApp, AppId, Apps, Cursor, Desk, Element, Limits, Recheck, ScreenReader, Tree, Value};
+use helios_ui::Guide;
 use std::{
     error::Error,
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -242,7 +243,9 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             asks.answer(card.number, Answer::No);
         });
     });
+    let (cursor, mut show) = shown(main);
     let hand = Hand {
+        cursor: Some(cursor),
         reader: Arc::new(MacReader::default()),
         apps: Arc::new(MacApps),
         around: Arc::new(MacSurroundings),
@@ -273,9 +276,53 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         }
     });
     while !work.is_finished() {
-        helios_mac::run_main_loop(Duration::from_millis(20));
+        helios_mac::run_main_loop(Duration::from_millis(8));
+        show();
     }
     Ok(())
+}
+
+/// The cursor as in the app, without its windows. The second part belongs on the main thread, again and again.
+fn shown(main: objc2::MainThreadMarker) -> (Arc<dyn Leads>, impl FnMut()) {
+    enum Way {
+        To(Point, Rect, mpsc::SyncSender<()>),
+        Show(Cursor),
+    }
+    struct Leader(Mutex<mpsc::Sender<Way>>);
+    impl Leads for Leader {
+        fn lead(&self, to: Point, around: Rect) {
+            let (tell, arrived) = mpsc::sync_channel(1);
+            let _ = self.0.lock().unwrap().send(Way::To(to, around, tell));
+            let _ = arrived.recv_timeout(Duration::from_millis(600));
+        }
+        fn show(&self, what: Cursor) {
+            let _ = self.0.lock().unwrap().send(Way::Show(what));
+        }
+    }
+    let (send, ways) = mpsc::channel();
+    let desk = MacDesk::new(main);
+    let mut guide = Guide::new(MacOverlay::new(main), desk.displays());
+    let (start, mut waits) = (Instant::now(), vec![]);
+    let show = move || {
+        let now = start.elapsed().as_secs_f64();
+        while let Ok(way) = ways.try_recv() {
+            match way {
+                Way::To(to, around, tell) => {
+                    if guide.position().is_none() {
+                        guide.show(Cursor::Moving, desk.mouse(), now);
+                    }
+                    guide.travel(to, Some(around), now);
+                    waits.push(tell);
+                }
+                Way::Show(what) => guide.show(what, desk.mouse(), now),
+            }
+        }
+        guide.tick(now);
+        if !guide.is_travelling() {
+            waits.drain(..).for_each(|tell: mpsc::SyncSender<()>| _ = tell.try_send(()));
+        }
+    };
+    (Arc::new(Leader(Mutex::new(send))), show)
 }
 
 /// The practice app and nothing else. Whatever a model wants, no other app can be read, pressed or opened.
@@ -391,7 +438,7 @@ pub fn use_model() -> Result<(), Box<dyn Error>> {
                     cards.reply(card.number, helios_agent::Reply::Words("I cannot help with that now.".into()));
                 });
             });
-            let mut screen = crate::parts::screen(input.clone(), &signal, approvals, arbiter.clone());
+            let mut screen = crate::parts::screen(input.clone(), &signal, approvals, arbiter.clone(), None);
             screen.hand.reader = Arc::new(Only { app: app.clone(), reader: MacReader::default() });
             screen.hand.apps = Arc::new(Only { app: app.clone(), reader: MacReader::default() });
             // A new one each time, so that no talk goes on.

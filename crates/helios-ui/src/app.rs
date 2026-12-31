@@ -1,12 +1,13 @@
 //! Connects the parts of Helios: shortcuts, corners, windows, menu bar and stop. Everything here lives on the main thread.
 use crate::{
-    Access, Bar, Corner, Corners, Guide, Model, Shelf, ShortcutKeys, keys,
+    Access, Bar, Corner, Corners, Given, Guide, Model, Shelf, ShortcutKeys, keys,
+    model::Lead,
     shelf::{self, Standing},
     words,
 };
 use helios_agent::{Approvals, Phase, Runner};
 use helios_core::{
-    Arbiter, ErrorCode, Hold, Point, Problem, Rect, Settings, StopReason, StopSignal,
+    ErrorCode, Hold, Point, Problem, Rect, Settings, StopReason,
     emergency::StopPart,
     error::ErrorAction,
     log,
@@ -19,7 +20,9 @@ use helios_core::{
     watchdog::Watchdog,
 };
 use helios_models::{Fit, Progress, Search, search};
-use helios_platform::{Allowed, App as OtherApp, AppId, Apps, Choice, Desk, DeskNews, Overlay, Permission, Permissions, SessionNews, Shortcut, Shortcuts};
+use helios_platform::{
+    Allowed, App as OtherApp, AppId, Apps, Choice, Cursor, Desk, DeskNews, Overlay, Permission, Permissions, SessionNews, Shortcut, Shortcuts,
+};
 use helios_screens::{
     Advanced, AppRow, BarWindow, CardWindow, Command, FileChip, KeyRow, MainWindow, ModelRow, SearchState, SettingsWindow, StatusWindow, Theme, Tray,
     WelcomeWindow,
@@ -81,6 +84,8 @@ pub struct App {
     access: RefCell<Access>,
     corners: RefCell<Corners>,
     guide: RefCell<Guide<Box<dyn Overlay>>>,
+    /// Whoever waits for the cursor to arrive.
+    arrivals: RefCell<Vec<std::sync::mpsc::SyncSender<()>>>,
     session: RefCell<Box<dyn SessionNews>>,
     watchdog: Watchdog,
     bar_window: BarWindow,
@@ -152,10 +157,10 @@ impl App {
         settings: Settings,
         shelf: Option<Shelf>,
         search: Option<Search>,
-        runner: impl FnOnce(StopSignal, Approvals, Arbiter) -> Option<Arc<dyn Runner>>,
+        runner: impl FnOnce(Given) -> Option<Arc<dyn Runner>>,
     ) -> Result<Rc<Self>, slint::PlatformError> {
         let mut model = Model::new(None);
-        model.set_runner(runner(model.signal.clone(), model.approvals.clone(), model.arbiter.clone()));
+        model.set_runner(runner(model.given()));
         if let Some(shelf) = &shelf {
             // A download tells of itself several times a second. One look at a time is enough.
             let waits = Arc::new(AtomicBool::new(false));
@@ -204,6 +209,7 @@ impl App {
             access: RefCell::new(Access::new(system.permissions, system.files)),
             corners: RefCell::default(),
             guide: RefCell::new(guide),
+            arrivals: RefCell::default(),
             session: RefCell::new(system.session),
             watchdog,
             bar_window,
@@ -291,7 +297,40 @@ impl App {
             self.end_voice();
         }
         if any {
+            self.lead();
             self.refresh();
+        }
+    }
+
+    /// Where the task that works sends the cursor.
+    fn lead(&self) {
+        let leads = self.model.try_borrow_mut().map_or(vec![], |mut model| model.take_leads());
+        for lead in leads {
+            match lead {
+                Lead::To(to, around, arrived) => {
+                    self.guide(|guide, mouse, now| {
+                        if guide.position().is_none() {
+                            guide.show(Cursor::Moving, mouse, now);
+                        }
+                        guide.travel(to, Some(around), now);
+                    });
+                    self.arrivals.borrow_mut().push(arrived);
+                    self.tell_arrival();
+                }
+                Lead::Show(what) => self.guide(|guide, mouse, now| {
+                    if !guide.freezer().is_frozen() {
+                        guide.show(what, mouse, now);
+                    }
+                }),
+            }
+        }
+    }
+
+    fn tell_arrival(&self) {
+        if !self.guide.borrow().is_travelling() {
+            for arrived in self.arrivals.borrow_mut().drain(..) {
+                let _ = arrived.try_send(());
+            }
         }
     }
 
@@ -693,6 +732,12 @@ impl App {
         if phase.is_running() && self.model.borrow().arbiter.current() != Some(Hold::Stopped) {
             self.guide.borrow().freezer().thaw();
         }
+        // It is there only while Helios works in an app, and then it shows how that goes.
+        if self.guide.borrow().position().is_some()
+            && let Some(cursor) = words::cursor(phase)
+        {
+            self.guide(|guide, mouse, now| guide.show(cursor, mouse, now));
+        }
         self.hiding.stop();
         if *phase == Phase::Idle {
             let _ = self.status.hide();
@@ -763,6 +808,7 @@ impl App {
         self.gliding.start(TimerMode::Repeated, FRAME, move || {
             let Some(app) = me.upgrade() else { return };
             let more = app.guide.borrow_mut().tick(app.now());
+            app.tell_arrival();
             if !more {
                 app.gliding.stop();
             }
@@ -1410,7 +1456,7 @@ mod tests {
         }
     }
 
-    type MakeRunner = Box<dyn FnOnce(StopSignal) -> Arc<dyn Runner>>;
+    type MakeRunner = Box<dyn FnOnce(helios_core::StopSignal) -> Arc<dyn Runner>>;
 
     struct Bench {
         app: Rc<App>,
@@ -1464,8 +1510,8 @@ mod tests {
                 voice: Some(VoiceParts { sound: Arc::new(voice.clone()), listener: Box::new(voice.clone()), speaker: Box::new(voice.clone()) }),
             };
             let (shelf, runner) = make(&folder, &settings);
-            let app = App::new(system, settings, shelf, Some(crate::no_search(&folder)), |signal, _, _| match runner {
-                Some(runner) => Some(runner(signal)),
+            let app = App::new(system, settings, shelf, Some(crate::no_search(&folder)), |given: Given| match runner {
+                Some(runner) => Some(runner(given.signal)),
                 None => with_model.then(|| worker.clone() as Arc<dyn Runner>),
             })
             .unwrap();
@@ -1817,6 +1863,32 @@ mod tests {
         b.permissions.allow("notes");
         b.desk.tell(DeskNews::CameToFront);
         assert!(row(&b).allowed);
+    }
+
+    /// The task waits until the cursor has arrived, and a stop does not leave it waiting.
+    #[test]
+    fn a_task_leads_the_cursor() {
+        let b = Bench::known("leads");
+        b.ask("first", false);
+        b.until("it runs", |b| b.seen().len() == 1);
+        let (cursor, button) = (b.app.model.borrow().given().cursor, Rect::new(300.0, 200.0, 80.0, 20.0));
+        let go = move || {
+            let cursor = cursor.clone();
+            std::thread::spawn(move || {
+                let start = std::time::Instant::now();
+                cursor.lead(Point::new(340.0, 210.0), button);
+                start.elapsed()
+            })
+        };
+        let way = go();
+        b.until("arrived", |b| b.app.cursor() == Some(Point::new(340.0, 210.0)) && way.is_finished());
+        b.app.command(Command::Stop);
+        b.until("it is gone", |b| b.app.cursor().is_none() || b.app.guide.borrow().freezer().is_frozen());
+        let way = go();
+        b.until("nobody waits for a cursor that stands still", |_| way.is_finished());
+        assert!(way.join().unwrap() < Duration::from_millis(400));
+        b.end.send(Phase::Stopped).unwrap();
+        b.until("hidden in the end", |b| b.app.cursor().is_none());
     }
 
     /// After a stop the cursor stands still until the user starts or continues something.
