@@ -21,6 +21,8 @@ use std::{
 pub const AWAY: &str = "Ask the user to open Helios and to turn on the use by other agents in its settings.";
 const FULL_UP: &str = "Helios already serves three agents; ask the user to close one of them.";
 const PATIENCE: Duration = Duration::from_secs(5);
+/// For the greeting: Helios reads the signature of the program that asks first.
+const GREETING: Duration = Duration::from_secs(20);
 
 type Output = Arc<Mutex<Box<dyn Write + Send>>>;
 /// The requests Helios has not answered yet, by their id, and whether each is a call. None once the connection is gone.
@@ -47,7 +49,7 @@ impl Link {
     fn new(socket: &Path, replay: Option<&[u8]>, output: &Output) -> Result<Link, &'static str> {
         let away = |_| AWAY;
         let stream = UnixStream::connect(socket).map_err(away)?;
-        let _ = stream.set_read_timeout(Some(PATIENCE));
+        let _ = stream.set_read_timeout(Some(GREETING));
         let _ = stream.set_write_timeout(Some(PATIENCE));
         let mut lines = Lines::new(BufReader::new(stream.try_clone().map_err(away)?));
         match said(&mut lines)?.get("method").and_then(Json::as_str) {

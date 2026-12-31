@@ -243,6 +243,7 @@ mod tests {
         let place = Place::new();
         let s = Settings::open(&place.file());
         let switches = [
+            (&OTHER_AGENTS, false),
             (&OPEN_AT_LOGIN, false),
             (&KEEP_IN_MENU_BAR, true),
             (&HOT_CORNERS, true),

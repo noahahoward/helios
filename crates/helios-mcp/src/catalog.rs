@@ -88,8 +88,8 @@ pub fn tools(games: &[&str]) -> Vec<Tool> {
             "find_moment",
             "Finds the moment in a film where something is seen or said.",
             form([("film", text("path or name of the film")), ("what", text("what to find"))], &["film", "what"]),
-            false,
             true,
+            false,
         ),
         tool("play_game", "Plays a game by itself in a window of its own.", form([("game", one_of(games.iter().copied()))], &["game"]), false, true),
         tool(
@@ -126,6 +126,6 @@ mod tests {
             assert!(Json::parse(tool.input_schema.to_string().as_bytes()).is_ok());
         }
         let reads: Vec<_> = all.iter().filter(|tool| tool.reads_only).map(|tool| tool.name).collect();
-        assert_eq!(reads, ["look", "find_files", "wait_for", "ask_user"]);
+        assert_eq!(reads, ["look", "find_files", "find_moment", "wait_for", "ask_user"]);
     }
 }

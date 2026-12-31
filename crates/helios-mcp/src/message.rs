@@ -7,6 +7,7 @@ use std::io::{self, BufRead};
 pub const VERSIONS: [&str; 2] = ["2025-11-25", "2025-06-18"];
 /// The longest line, either way.
 pub const MOST_BYTES: usize = 4_000_000;
+const MOST_SENTENCE: usize = 2000;
 
 const PARSE: i64 = -32700;
 const INVALID: i64 = -32600;
@@ -181,7 +182,8 @@ pub(crate) fn outcome(id: Json, done: Result<Vec<Content>, String>) -> Json {
                 Content::Jpeg(bytes) => picture(&bytes, "image/jpeg"),
             })
             .collect(),
-        Err(problem) => vec![text(problem)],
+        // It is a sentence. A longer one is cut, so that the reply is never too large to arrive.
+        Err(problem) => vec![text(problem.chars().take(MOST_SENTENCE).collect())],
     };
     let reply = result(id.clone(), object([("content", Json::List(content)), ("isError", Json::Bool(is_error))]));
     // An error is short, so this ends.
@@ -252,5 +254,6 @@ mod tests {
         let reply = outcome(Json::Int(1), Ok(vec![Content::Png(vec![0; MOST_BYTES])]));
         assert_eq!(reply.get("result").and_then(|r| r.get("isError")), Some(&Json::Bool(true)));
         assert!(reply.to_string().len() < 1000);
+        assert!(outcome(Json::Int(1), Err("x".repeat(MOST_BYTES))).to_string().len() < 3000);
     }
 }

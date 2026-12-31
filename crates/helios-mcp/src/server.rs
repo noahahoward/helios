@@ -1,6 +1,6 @@
 //! The side of the running Helios: listens while the switch is on, and puts every call through the gate.
 use crate::{
-    Admit, Allow, Gate, Holder, Refusal, Serves, Stop, Tool, UNKNOWN, Who,
+    Admit, Allow, Gate, Holder, Program, Refusal, Serves, Stop, Tool, Who,
     message::{self, Line, Lines, Message},
 };
 use helios_core::{Json, paths};
@@ -27,9 +27,9 @@ const MOST_WAITING: usize = 8;
 pub(crate) const HELLO: &str = "notifications/helios/hello";
 pub(crate) const FULL: &str = "notifications/helios/full";
 
-/// Who is at the other end: the name of the program that started `helios --mcp`, or an empty one if it cannot be told. None
-/// refuses the connection, as for another user. In the app this is `helios_mac::other_end`.
-pub type Callers = Box<dyn Fn(&UnixStream) -> Option<String> + Send + Sync>;
+/// What has started the `helios --mcp` at the other end. None refuses the connection: another user, or not Helios. In the app this
+/// is `helios_mac::other_end`.
+pub type Callers = Box<dyn Fn(&UnixStream) -> Option<Program> + Send + Sync>;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
@@ -76,6 +76,8 @@ struct State {
     /// The number of the listener while the switch is on.
     listening: Option<u64>,
     links: BTreeMap<u64, Link>,
+    /// The calls that run, by connection. They stay here until they return, also when their connection is long gone.
+    calls: BTreeMap<u64, (String, Stop)>,
     last: u64,
 }
 
@@ -108,7 +110,7 @@ pub struct Server {
 
 impl Server {
     /// `always`: the programs the user has allowed for good. `socket`: `helios_mcp::socket(&paths::run())`.
-    pub fn new(serves: Arc<dyn Serves>, callers: Callers, socket: PathBuf, always: Vec<String>, limits: Limits) -> Self {
+    pub fn new(serves: Arc<dyn Serves>, callers: Callers, socket: PathBuf, always: Vec<Program>, limits: Limits) -> Self {
         let state = State { gate: Gate::new(always), ..State::default() };
         Self { shared: Arc::new(Shared { state: Mutex::new(state), serves, callers, limits }), socket }
     }
@@ -132,7 +134,7 @@ impl Server {
         if state.listening.take().is_none() {
             return Ok(());
         }
-        let ended: Vec<Stop> = state.links.values().filter_map(|link| link.running.as_ref()).map(|running| running.stop.clone()).collect();
+        let ended = state.running(|_| true);
         for link in std::mem::take(&mut state.links).into_values() {
             let _ = link.stream.shutdown(Shutdown::Both);
         }
@@ -144,11 +146,12 @@ impl Server {
         Ok(())
     }
 
-    /// The stop key. Ends the running calls, and while somebody is connected, blocks them until `allow_again`.
+    /// The stop key. Ends the running calls and, while the switch is on, blocks all further ones, whoever is connected then, until
+    /// the user allows them again (`allow_again`). Neither connecting anew nor the switch lifts that.
     pub fn stop(&self) {
         let ended = {
             let mut state = self.shared.state();
-            if !state.links.is_empty() {
+            if state.gate.is_on() {
                 state.gate.stop();
             }
             state.running(|_| true)
@@ -156,6 +159,7 @@ impl Server {
         ended.iter().for_each(Stop::trip);
     }
 
+    /// Only the user does this, in Helios.
     pub fn allow_again(&self) {
         self.shared.state().gate.allow_again();
     }
@@ -165,23 +169,23 @@ impl Server {
         self.shared.state().gate.is_stopped()
     }
 
-    /// The user ends the use by this program.
-    pub fn end(&self, program: &str) {
+    /// The user ends the use by the program with this key.
+    pub fn end(&self, key: &str) {
         let ended = {
             let mut state = self.shared.state();
-            state.gate.end(program);
-            state.running(|who| who.program == program)
+            state.gate.end(key);
+            state.running(|running| running == key)
         };
         ended.iter().for_each(Stop::trip);
     }
 
     /// The user allows a program from the settings, also one that was ended.
-    pub fn allow(&self, program: &str, allow: Allow) {
+    pub fn allow(&self, program: &Program, allow: Allow) {
         self.shared.state().gate.allow(program, allow);
     }
 
     /// For the settings file.
-    pub fn always(&self) -> Vec<String> {
+    pub fn always(&self) -> Vec<Program> {
         self.shared.state().gate.always()
     }
 
@@ -222,8 +226,8 @@ fn listen(socket: &std::path::Path) -> io::Result<UnixListener> {
 }
 
 impl State {
-    fn running(&self, of: impl Fn(&Who) -> bool) -> Vec<Stop> {
-        self.links.values().filter(|link| of(&link.who)).filter_map(|link| link.running.as_ref()).map(|running| running.stop.clone()).collect()
+    fn running(&self, of: impl Fn(&str) -> bool) -> Vec<Stop> {
+        self.calls.values().filter(|(key, _)| of(key)).map(|(_, stop)| stop.clone()).collect()
     }
 }
 
@@ -242,12 +246,17 @@ impl Shared {
                 thread::sleep(Duration::from_millis(200));
                 continue;
             };
-            let Some(program) = (self.callers)(&stream) else { continue };
-            self.clone().welcome(stream, program, number);
+            // Reading a signature takes a moment, and the next one should not wait for it.
+            let shared = self.clone();
+            thread::spawn(move || {
+                if let Some(program) = (shared.callers)(&stream) {
+                    shared.welcome(stream, program, number);
+                }
+            });
         }
     }
 
-    fn welcome(self: Arc<Self>, stream: UnixStream, program: String, number: u64) {
+    fn welcome(self: Arc<Self>, stream: UnixStream, mut program: Program, number: u64) {
         let _ = stream.set_write_timeout(Some(self.limits.write));
         let _ = stream.set_read_timeout(Some(self.limits.hello));
         let (Ok(writes), Ok(reads)) = (stream.try_clone(), stream.try_clone()) else { return };
@@ -263,7 +272,10 @@ impl Shared {
         }
         state.last += 1;
         let connection = state.last;
-        let program = if program.is_empty() { UNKNOWN.into() } else { program };
+        // What cannot be told apart is allowed for one connection only.
+        if program.key.is_empty() {
+            program = Program { key: format!("unknown:{connection}"), can_be_always: false, ..program };
+        }
         let who = Who { program, claims: None, connection };
         let link = Link { who, stream, out: out.clone(), waiting: VecDeque::new(), running: None, is_busy: false, done_at: Instant::now() };
         state.links.insert(connection, link);
@@ -312,6 +324,8 @@ impl Shared {
                 Message::Notification { .. } | Message::Response | Message::Empty => {}
             }
         }
+        // The sending half by itself: macOS refuses to close both once the other end has closed one, and a running call still holds it.
+        let _ = stream.shutdown(Shutdown::Write);
         let _ = stream.shutdown(Shutdown::Both);
         let gone = self.state().links.remove(&connection);
         if let Some(running) = gone.and_then(|link| link.running) {
@@ -376,10 +390,16 @@ impl Shared {
                     return;
                 };
                 link.running = Some(Running { id: waiting.id.clone(), stop: stop.clone(), is_cancelled: false });
-                (waiting, link.who.clone(), link.out.clone())
+                let (who, out) = (link.who.clone(), link.out.clone());
+                state.calls.insert(connection, (who.program.key.clone(), stop.clone()));
+                (waiting, who, out)
             };
             let done = self.perform(&who, &waiting, &stop);
-            let was = self.state().links.get_mut(&connection).and_then(|link| link.running.take());
+            let was = {
+                let mut state = self.state();
+                state.calls.remove(&connection);
+                state.links.get_mut(&connection).and_then(|link| link.running.take())
+            };
             // A cancelled call gets no reply.
             if was.is_some_and(|running| !running.is_cancelled) {
                 out.send(&message::outcome(waiting.id, done));

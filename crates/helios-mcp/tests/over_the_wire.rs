@@ -1,7 +1,7 @@
 //! A pretended client talks to a pretended Helios: over real pipes to the relay, and over a real Unix socket to the server.
 #![cfg(unix)]
 use helios_core::Json;
-use helios_mcp::{AWAY, Allow, Content, Limits, MOST_BYTES, Refusal, Server, Serves, Stop, Tool, Who, relay, tools};
+use helios_mcp::{AWAY, Allow, Content, Limits, MOST_BYTES, Program, Refusal, Server, Serves, Stop, Tool, Who, relay, tools};
 use std::{
     fs,
     io::{BufRead, BufReader, PipeWriter, Write},
@@ -12,7 +12,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU32, Ordering::SeqCst},
+        atomic::{AtomicBool, AtomicU32, Ordering::SeqCst},
         mpsc,
     },
     thread,
@@ -25,6 +25,8 @@ struct Pretended {
     asked: AtomicU32,
     waits: AtomicU32,
     stopped: AtomicU32,
+    /// Lets `play_game` end, which takes its time about a stop.
+    is_released: AtomicBool,
     seen: Mutex<Vec<Who>>,
 }
 
@@ -47,6 +49,12 @@ impl Serves for Pretended {
                 until(|| stop.stopped());
                 self.stopped.fetch_add(1, SeqCst);
                 Ok(vec![Content::Text("seen".into())])
+            }
+            "play_game" => {
+                self.waits.fetch_add(1, SeqCst);
+                until(|| self.is_released.load(SeqCst));
+                self.stopped.fetch_add(u32::from(stop.stopped()), SeqCst);
+                Ok(vec![Content::Text("played".into())])
             }
             "open_app" => Err("There is no such app.".into()),
             _ => Ok(vec![Content::Text(arguments.to_string())]),
@@ -88,11 +96,16 @@ fn helios(folder: &Folder, limits: Limits) -> (Arc<Pretended>, Server) {
         asked: AtomicU32::new(0),
         waits: AtomicU32::new(0),
         stopped: AtomicU32::new(0),
+        is_released: AtomicBool::new(false),
         seen: Mutex::default(),
     });
-    let server = Server::new(pretended.clone(), Box::new(|_| Some("claude".into())), folder.socket(), vec![], limits);
+    let server = Server::new(pretended.clone(), Box::new(|_| Some(claude())), folder.socket(), vec![], limits);
     server.switch(true).unwrap();
     (pretended, server)
+}
+
+fn claude() -> Program {
+    Program { name: "claude".into(), path: "/x/claude".into(), key: "team:X:claude".into(), can_be_always: true }
 }
 
 /// The program that started `helios --mcp`.
@@ -194,7 +207,7 @@ fn handshake_list_and_calls_with_text_and_picture() {
     assert_eq!(client.call("open_app"), (true, "There is no such app.".into()));
     assert_eq!(pretended.asked.load(SeqCst), 1, "only the first time");
     let who = pretended.seen.lock().unwrap()[0].clone();
-    assert_eq!((who.program.as_str(), who.claims.as_deref()), ("claude", Some("tester")));
+    assert_eq!((who.program, who.claims.as_deref()), (claude(), Some("tester")));
     assert_eq!(server.connected().len(), 1);
     drop(client);
     until(|| server.connected().is_empty());
@@ -246,7 +259,7 @@ fn calls_of_one_connection_run_one_after_the_other() {
     until(|| pretended.waits.load(SeqCst) == 1);
     thread::sleep(Duration::from_millis(50));
     assert_eq!(pretended.seen.lock().unwrap().len(), 1);
-    server.end("claude");
+    server.end(&claude().key);
     for (id, sentence) in [(waiting, "The user ended this call."), (next, Refusal::Refused.sentence())] {
         let reply = client.reply();
         assert_eq!((reply.get("id"), said(&reply)), (Some(&Json::Int(id)), (true, sentence.into())));
@@ -311,6 +324,60 @@ fn a_client_that_goes_away_ends_its_call() {
 }
 
 #[test]
+fn a_stop_with_nobody_connected_holds_until_the_user_allows_again() {
+    let folder = Folder::new();
+    let (pretended, server) = helios(&folder, Limits::default());
+    server.allow(&claude(), Allow::Always);
+    server.stop();
+    let mut client = Client::new(&folder);
+    assert_eq!(client.call("look"), (true, Refusal::Stopped.sentence().into()));
+    drop(client);
+    server.switch(false).unwrap();
+    server.switch(true).unwrap();
+    let mut client = Client::new(&folder);
+    assert_eq!(client.call("look"), (true, Refusal::Stopped.sentence().into()), "neither connecting anew nor the switch lifts it");
+    assert!(pretended.seen.lock().unwrap().is_empty());
+    server.allow_again();
+    assert!(!client.call("look").0);
+}
+
+#[test]
+fn a_stop_reaches_a_call_whose_client_has_left() {
+    let folder = Folder::new();
+    let (pretended, server) = helios(&folder, Limits::default());
+    let mut client = Client::new(&folder);
+    client.send("tools/call", r#"{"name":"play_game","arguments":{"game":"2048"}}"#);
+    until(|| pretended.waits.load(SeqCst) == 1);
+    drop(client);
+    until(|| server.connected().is_empty());
+    server.stop();
+    assert!(!server.take_screen(), "it still runs");
+    pretended.is_released.store(true, SeqCst);
+    until(|| pretended.stopped.load(SeqCst) == 1 && server.take_screen());
+    server.give_screen();
+    let mut client = Client::new(&folder);
+    assert_eq!(client.call("look"), (true, Refusal::Stopped.sentence().into()));
+    server.allow_again();
+    assert!(!client.call("look").0);
+}
+
+#[test]
+fn a_program_that_cannot_be_told_is_asked_about_on_each_connection() {
+    let folder = Folder::new();
+    let (pretended, server) = helios(&folder, Limits::default());
+    drop(server);
+    let server = Server::new(pretended.clone(), Box::new(|_| Some(Program::unknown())), folder.socket(), vec![], Limits::default());
+    server.switch(true).unwrap();
+    *pretended.answer.lock().unwrap() = Allow::Always;
+    for asked in 1..=2 {
+        let mut client = Client::new(&folder);
+        assert!(!client.call("look").0 && !client.call("look").0);
+        assert_eq!(pretended.asked.load(SeqCst), asked);
+    }
+    assert!(server.always().is_empty());
+}
+
+#[test]
 fn without_helios_it_still_answers_and_says_what_to_do() {
     let folder = Folder::new();
     let mut client = Client::new(&folder);
@@ -361,7 +428,11 @@ fn an_idle_connection_is_closed_and_opened_again_when_needed() {
     assert_eq!(server.connected().len(), 1, "not during a call");
     server.stop();
     client.reply();
+    server.allow_again();
     until(|| server.connected().is_empty());
+    // Also a stop while it is away holds.
+    server.stop();
+    assert_eq!(client.call("look"), (true, Refusal::Stopped.sentence().into()));
     server.allow_again();
     assert!(!client.call("look").0);
 }

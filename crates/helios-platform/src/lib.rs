@@ -1,5 +1,6 @@
 //! helios-platform: what the shared code needs from a system. No implementation here.
 #![forbid(unsafe_code)]
+pub mod caller;
 pub mod camera;
 pub mod changes;
 pub mod desk;

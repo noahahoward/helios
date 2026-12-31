@@ -18,7 +18,8 @@ use helios_core::{Json, StopReason, StopSignal, StopToken};
 use std::path::{Path, PathBuf};
 
 pub use catalog::tools;
-pub use gate::{Admit, Allow, Gate, Holder, Refusal, UNKNOWN};
+pub use gate::{Admit, Allow, Gate, Holder, Refusal};
+pub use helios_platform::caller::{Program, UNKNOWN};
 pub use message::{MOST_BYTES, VERSIONS};
 pub use paste::{claude_code, codex};
 #[cfg(unix)]
@@ -53,12 +54,12 @@ pub enum Content {
     Jpeg(Vec<u8>),
 }
 
-/// Who asks. For showing to the user only: nothing here proves anything, and no permission may rest on it beyond the user's own
-/// choice for that name.
+/// Who asks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Who {
-    /// The program that started `helios --mcp`, as macOS names it. `UNKNOWN` if it cannot be told.
-    pub program: String,
+    /// What has started `helios --mcp`. The question to the user shows its name and its full path, and offers "always" only if
+    /// `can_be_always`. It says which program, not which script that program runs.
+    pub program: Program,
     /// What the other side calls itself. A claim and nothing more.
     pub claims: Option<String>,
     /// Another one for each connection.
