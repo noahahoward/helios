@@ -55,6 +55,13 @@ tools as building it yourself. If anything goes wrong, the Helios you have stays
 A Helios that carries the owner's public key builds only versions signed with the matching private key. No key is in the
 project yet, so for now updates follow the branch `main` unchecked.
 
+## Uninstall
+
+    ~/Applications/Helios.app/Contents/Resources/uninstall.sh
+
+(`/Applications/…` if you dragged it there.) It shows everything it would delete, with sizes, and asks first. Your settings,
+history and models stay unless you say otherwise. With `--list` it only shows. It needs no password.
+
 ## Privacy
 
 - The models run on your Mac. The app itself contains no networking code. Small separate programs go online, each only for its own job:

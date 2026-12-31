@@ -146,12 +146,13 @@
  },
  {
   "name": "Qwen3.5 9B",
-  "line": "Good answers, but does not find places on the screen.",
+  "line": "The best in our tests, also when a task has several steps. Slower, and does not find places on the screen.",
   "maker": "Alibaba",
   "sees": true,
   "hears": false,
   "licence": "Apache-2.0",
   "first": false,
+  "first_from": 24,
   "stronger": false,
   "architecture": "qwen35",
   "files": [

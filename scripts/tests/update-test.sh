@@ -32,6 +32,7 @@ check "the stages in their order" "$(grep '^›' <<< "$out" | tr -d '\n')" "› 
 check "and the app is still the old one" "$(ls "$app/Contents" | wc -l | tr -d ' ')" 0
 out=$(update install "$app"); check "puts it in its place" "$? $(cat "$app/Contents/version") $(ls "$work" | grep -c 'Helios.app')" "0 MARKETING_VERSION = 1.2.0 1"
 check "its stages" "$(grep '^›' <<< "$out" | tr -d '\n')" "› installing…› opening…"
+check "and what only the build needed is gone" "$(ls "$HELIOS_SOURCE" | tr '\n' ' ')" "Config README.md UPDATE-NOTE.md "
 publish 1.3.0 "Another. One."
 git -C "$work/origin" checkout -q -b other; publish 9.9.9 "Not for everybody."; git -C "$work/origin" checkout -q main
 update build "$app" > /dev/null; check "only what is on main" "$(tail -1 "$work/built")" "MARKETING_VERSION = 1.3.0"

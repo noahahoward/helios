@@ -26,7 +26,7 @@ MODELS = [
      ("google/gemma-4-E4B-it-qat-q4_0-gguf", "gemma-4-E4B_q4_0-it.gguf"), ("google/gemma-4-E4B-it-qat-q4_0-gguf", "gemma-4-E4B-it-mmproj.gguf")),
     ("Holo 3.1 9B", "Sees well and finds things on the screen. Slower than the small ones.", "H Company", "sees", "Apache-2.0",
      ("mradermacher/Holo-3.1-9B-GGUF", "Holo-3.1-9B.Q4_K_M.gguf"), ("mradermacher/Holo-3.1-9B-GGUF", "Holo-3.1-9B.mmproj-f16.gguf")),
-    ("Qwen3.5 9B", "Good answers, but does not find places on the screen.", "Alibaba", "sees", "Apache-2.0",
+    ("Qwen3.5 9B", "The best in our tests, also when a task has several steps. Slower, and does not find places on the screen.", "Alibaba", "sees", "Apache-2.0",
      ("unsloth/Qwen3.5-9B-GGUF", "Qwen3.5-9B-Q4_K_M.gguf"), ("unsloth/Qwen3.5-9B-GGUF", "mmproj-F16.gguf")),
     ("MiniCPM5 15B", "The quickest. Reads text only.", "OpenBMB", "", "Apache-2.0",
      ("openbmb/MiniCPM5-15B-A2.5B-GGUF", "MiniCPM5-15B-A2.5B-Q4_K_M.gguf"), None),
@@ -38,6 +38,8 @@ MODELS = [
 
 # The first choice for its size, by the tests in docs/findings/models.md.
 FIRST = ["Qwen3.5 4B"]
+# And the one that comes before it from so many GB of memory on: docs/findings/trials.md.
+FIRST_FROM = {"Qwen3.5 9B": 24}
 # The one Helios points to where a light model is on and there is room for this one.
 STRONGER = ["MiniCPM-o 5.5"]
 
@@ -69,7 +71,7 @@ def main():
         if architecture not in support["architectures"]:
             sys.exit(f"{name}: the engine does not know {architecture}")
         entries.append({"name": name, "line": line, "maker": maker, "sees": "sees" in can, "hears": "hears" in can, "licence": licence,
-                        "first": name in FIRST, "stronger": name in STRONGER, "architecture": architecture, "files": files})
+                        "first": name in FIRST, **({"first_from": FIRST_FROM[name]} if name in FIRST_FROM else {}), "stronger": name in STRONGER, "architecture": architecture, "files": files})
     TARGET.write_text(json.dumps(entries, indent=1, ensure_ascii=False) + "\n")
     for entry in entries:
         print(f"{sum(f['bytes'] for f in entry['files']) / 1e9:6.1f} GB  {entry['name']}")

@@ -140,7 +140,9 @@ if [ "$mode" = install ]; then
     mv "$app.old" "$app"; [ -n "${HELIOS_BUILD:-}" ] || open -g "$app" --args --quiet
     die "The new version could not be put in place. The old one is back."
   fi
-  rm -rf "$app.old" "$ready"
+  rm -rf "$app.old"
+  # Over two gigabytes that nobody needs any more. The next update takes the engine out of the app.
+  rm -rf "$source/target" "$source/Engines/src" "$source/Engines/build" "$source/Engines/out"
   say "opening…"
   [ -n "${HELIOS_BUILD:-}" ] || open -g "$app" --args --quiet
   exit 0

@@ -433,6 +433,13 @@ fn launched_at_login() -> bool {
     is_login_launch(id, property)
 }
 
+/// Takes Helios off the list of what opens at login, for uninstall.sh. If it is not on it, nothing happens.
+pub fn leave_login() {
+    let item = login_item();
+    // SAFETY: the method takes a place for an error and says whether it worked.
+    let _: std::result::Result<(), Retained<NSError>> = unsafe { msg_send![&*item, unregisterAndReturnError: _] };
+}
+
 /// This app in the system's list of things that open at login.
 fn login_item() -> Retained<AnyObject> {
     // SAFETY: the framework is linked in ffi.rs, and the class method gives an object that is always there.

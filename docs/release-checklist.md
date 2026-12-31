@@ -32,21 +32,22 @@ the old one:
 ## Every release
 
 1. Raise the version, write `CHANGELOG.md` and `UPDATE-NOTE.md`, and commit. This is the release commit.
-2. Make the disk image from that commit. It runs every test, also the one with a model, so agree on a time for it:
+2. `./test.sh --full` has to pass on that commit: also the real install and uninstall. Read what it says the install has put there.
+3. Make the disk image from that commit. It runs every test, also the one with a model, so agree on a time for it:
 
        HELIOS_HEAVY_OK="who agreed, when" ./make-release.sh
 
-3. Sign the version and commit the signature. The release commit stays as it is; the signature comes after it:
+4. Sign the version and commit the signature. The release commit stays as it is; the signature comes after it:
 
        ./sign-release.sh ~/.ssh/helios-release
        git add signed && git commit -m "signature of X.Y.Z"
 
-4. Tag the release commit (not the signature commit): `git tag -a vX.Y.Z -m "Helios X.Y.Z" HEAD~1`
-5. Try the disk image in `releases/` on another account or Mac: download it, open it, follow the first-open steps.
-6. Push `main` with the tag, and create the GitHub Release `Helios X.Y.Z` with the changelog entry as notes, the disk image
+5. Tag the release commit (not the signature commit): `git tag -a vX.Y.Z -m "Helios X.Y.Z" HEAD~1`
+6. Try the disk image in `releases/` on another account or Mac: download it, open it, follow the first-open steps.
+7. Push `main` with the tag, and create the GitHub Release `Helios X.Y.Z` with the changelog entry as notes, the disk image
    and its `.sha256`, marked Latest.
 
-Every push that is meant to reach users as an update needs steps 1, 3 and 6: what is pushed without a new signature is
+Every push that is meant to reach users as an update needs steps 1, 2, 4 and 7: what is pushed without a new signature is
 not offered to anybody.
 
 ## Open before the first release

@@ -29,7 +29,7 @@ app_of() {                                   # app_of <folder> <identifier> <wha
 cat > "$work/build" <<EOF2
 #!/bin/bash
 [ ! -e "$work/breaks" ] || { echo broken >&2; exit 3; }
-mkdir -p "\$1/Helios.app/Contents"
+mkdir -p "\$1/Helios.app/Contents" target/release Engines/{src,build,out}; echo much | tee target/release/a Engines/{src,build,out}/a > /dev/null
 /usr/libexec/PlistBuddy -c "Add CFBundleIdentifier string io.github.noahahoward.helios" "\$1/Helios.app/Contents/Info.plist" > /dev/null
 cp VERSION "\$1/Helios.app/Contents/what"
 EOF2
@@ -58,6 +58,7 @@ touch "$work/breaks"; out=$(install); check "a first build that fails leaves not
 rm "$work/breaks"
 
 out=$(install); check "installs" "$? $(what) $(left)" "0 one Helios.app "
+check "what only the build needed is gone, and the source is not" "$(cd "$HELIOS_SOURCE" && ls -d target Engines/src Engines/build Engines/out VERSION 2>/dev/null)" VERSION
 publish two
 out=$(install); check "and again brings it up to date" "$? $(what) $(left)" "0 two Helios.app "
 

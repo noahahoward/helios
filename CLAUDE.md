@@ -30,7 +30,17 @@ When several kinds are in one push, the biggest wins. Then, in the same push:
 4. Create the GitHub Release for that tag, titled `Helios X.Y.Z`, notes = that changelog entry, marked Latest, with
    the disk image and its checksum attached. Only after the owner says push.
 
-`cargo test -p xtask` (`xtask/src/release.rs`) fails if the version, the top changelog entry and the note disagree. Run `./test.sh --full` before a push.
+`cargo test -p xtask` (`xtask/src/release.rs`) fails if the version, the top changelog entry and the note disagree.
+
+## Install and uninstall (every update, before it goes out)
+
+- Run `./test.sh --full` before a push. It really installs Helios in a new folder beside this checkout, starts it and uninstalls it
+  while it runs (`scripts/tests/real-install-test.sh`). It fails on anything the uninstall leaves behind, on anything new on this Mac
+  that is named for Helios and not on the list of `uninstall.sh`, and on any change to this Mac's own Helios.
+- Read what it says the install has put there. What nobody needs after the install is a fault too: `install.sh` has to clear it away.
+- A fault it finds is fixed before the push, not noted for later. Whoever makes Helios write to a new place adds it to `uninstall.sh` and
+  to `scripts/tests/uninstall-test.sh` in the same commit.
+- `main` is where installs and updates come from. Nothing goes there that has not passed this.
 
 ## Rules the code must keep
 

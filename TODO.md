@@ -5,10 +5,11 @@ what has changed for the user goes into `CHANGELOG.md`.
 
 ## Wanted next
 
-- [ ] Merge into `main`, so that updates begin to arrive: Helios follows only that branch.
+- [ ] Merge into `main`, so that updates begin to arrive: Helios follows only that branch. The install line in the README works for everybody
+      from then on.
+- [ ] A button in the settings for uninstalling, as Anode has one. So far it is a command.
 - [ ] Signed updates: make the release key, put the public half into `App/update-signers`, and run `make-release.sh` once with it. Only the
       owner can do that. Until then Helios trusts GitHub and the rule that only the owner can change `main`.
-- [ ] `uninstall.sh`. The app has no way yet to take everything of itself away.
 - [ ] Try talking into an answer, and answers with loudspeakers, with a real microphone. So far only tested with a pretended one.
 - [ ] Grabbing the mouse while Helios moves it: try it with a real hand.
 
@@ -17,8 +18,6 @@ what has changed for the user goes into `CHANGELOG.md`.
 - [ ] Other people talking near the microphone: better listening gets about one word in ten wrong then. A filter that knows the voice of
       the user would help.
 - [ ] Try the microphone of the Mac with Bluetooth headphones on, and with the lid closed.
-- [ ] Which model to recommend: Helios suggests Qwen3.5 4B on every Mac. Over two rounds of tasks it did 33 of 39, mostly failing where
-      several steps are needed, and Qwen3.5 9B did 42 of 43. With 24 GB of memory or more, 9B may be the better one to suggest.
 - [ ] Judging what was said, with Qwen3.5 4B: 36 of 40 right. A remark without a request is sometimes taken for mumbling.
 - [ ] Saved actions: measure them in a real browser, and check the names of controls there.
 - [ ] The thinking model: measured with puzzles only. Try it with jobs in apps, and find out whether the model that talks should also think by

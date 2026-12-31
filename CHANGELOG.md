@@ -4,6 +4,13 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.19.0 — 2026-12-31
+Still in progress, and still no app to download.
+- Helios can be uninstalled: `~/Applications/Helios.app/Contents/Resources/uninstall.sh` shows everything it would delete, with sizes, and asks
+  first. Your data and your models stay unless you say otherwise.
+- On computers with 24 GB of memory or more, Helios now suggests Qwen3.5 9B first. It does tasks with several steps better than the smaller
+  one. What you have chosen stays as it is.
+
 ## 0.18.1 — 2026-12-31
 Still in progress, and still no app to download.
 - Fixed: after a pause in the middle of a house in Minecraft, Helios goes on with the right block. A remark like "nice" no longer makes it

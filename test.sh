@@ -3,8 +3,8 @@
 #
 #   ./test.sh --quick          Rust tests and rules, scripts, nothing personal, and an app that cannot go online. Before every push
 #   ./test.sh                  the same, and what is in a built and signed app
-#   ./test.sh --full           the same, and a real model in the engine. Before a release. Needs an agreed time for the GPU:
-#                              HELIOS_HEAVY_OK="who agreed, when" ./test.sh --full
+#   ./test.sh --full           the same, a real install and uninstall in a folder of its own beside this one, and a real model in the
+#                              engine. Before every push. Needs an agreed time: HELIOS_HEAVY_OK="who agreed, when" ./test.sh --full
 #   ./test.sh --install-hook   run the quick checks before every push from this clone
 #
 # Independent parts run side by side. The output of a part is shown only if it failed.
@@ -50,7 +50,7 @@ command -v cargo > /dev/null || PATH="$HOME/.rustup/toolchains/$(sed -n 's/^chan
 part "rust tests" rust_tests
 part "rust rules" rust_rules
 part "nothing personal" scripts/check-private.sh
-for script in check-private heavy check-offline update install make-release; do part "$script test" bash "scripts/tests/$script-test.sh"; done
+for script in check-private heavy check-offline update install uninstall make-release; do part "$script test" bash "scripts/tests/$script-test.sh"; done
 finish
 if [ "$level" = --quick ]; then
   part "rust app, offline" rust_app
@@ -58,6 +58,8 @@ else
   part "signing test" bash scripts/tests/signing-test.sh
   part "app test" bash scripts/tests/app-test.sh      # a debug and a release build, each checked to be offline
 fi
+# Builds everything once more from nothing, so it goes on while the others are at it.
+[ "$level" != --full ] || part "real install and uninstall" scripts/tests/real-install-test.sh
 finish
 
 if [ "$level" = --full ] && [ "$failed" -eq 0 ]; then

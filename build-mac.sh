@@ -43,7 +43,7 @@ strip -S "$staged/Contents/MacOS/Helios" "$staged/Contents/Helpers/"*          #
 cp Engines/out/llama-server "$staged/Contents/Helpers/llama-server"
 cp -R App/Resources/ThirdParty "$staged/Contents/Resources/ThirdParty"
 mkdir "$staged/Contents/Resources/Play"; cp Lab/web/2048.html "$staged/Contents/Resources/Play/"   # for playing without the internet
-cp Engines/out/engine-support.json update.sh "$staged/Contents/Resources/"   # what an update needs, see there
+cp Engines/out/engine-support.json update.sh uninstall.sh "$staged/Contents/Resources/"   # what an update needs, see there, and the way out
 [ ! -f App/update-signers ] || cp App/update-signers "$staged/Contents/Resources/"   # with it, updates have to be signed
 # Full paths: the tool goes on running and remembers the folder from which it was called first.
 said=$(xcrun actool "$PWD/App/AppIcon.icon" --compile "$PWD/$staged/Contents/Resources" --app-icon AppIcon --platform macosx \

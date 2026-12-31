@@ -108,8 +108,14 @@ build() {
     "$HELIOS_BUILD" "$staged"
   else
     if ! Engines/build.sh check main > /dev/null 2>&1; then
-      say "engine… (this takes a few minutes)"
-      Engines/build.sh main
+      # The one in the app that is here already will do if it is the right one.
+      mkdir -p Engines/out/licenses
+      cp "$target/Contents/Helpers/llama-server" "$target/Contents/Resources/engine-support.json" Engines/out/ 2>/dev/null || true
+      cp "$target/Contents/Resources/ThirdParty/"*.txt Engines/out/licenses/ 2>/dev/null || true
+      if ! Engines/build.sh check main > /dev/null 2>&1; then
+        say "engine… (this takes a few minutes)"
+        Engines/build.sh main
+      fi
     fi
     say "building…"
     HELIOS_PROGRESS=1 HELIOS_OUT="$staged" ./build-mac.sh release
@@ -131,7 +137,9 @@ put_in_place() {
   fi
   if [ -e "$target" ]; then mv "$target" "$target.old"; fi
   mv "$target.new" "$target" || die "Helios could not be put in place."
-  rm -rf "$target.old" "$staged"
+  rm -rf "$target.old"
+  # Over two gigabytes that nobody needs any more. The next update takes the engine out of the app and builds only what is Helios.
+  rm -rf "$source/target" "$source/Engines/src" "$source/Engines/build" "$source/Engines/out"
 }
 
 # Runs however this ends. After a failure everything goes back to how it was.

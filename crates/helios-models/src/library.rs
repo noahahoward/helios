@@ -145,6 +145,7 @@ pub(crate) mod tests {
             hears: false,
             licence: text(),
             first: false,
+            first_from: None,
             stronger: false,
             architecture: text(),
             files,

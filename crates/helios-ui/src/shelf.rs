@@ -451,6 +451,7 @@ mod tests {
             hears: false,
             licence: "MIT".into(),
             first: false,
+            first_from: None,
             stronger: name == "large",
             architecture: "qwen35".into(),
             files: vec![file(Role::Weights, "w"), file(Role::Vision, "v")],

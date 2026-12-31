@@ -32,7 +32,7 @@ pub use capture::{MacCapture, jpeg};
 pub use computer::MacComputer;
 #[cfg(debug_assertions)]
 pub use computer::busy;
-pub use desk::MacDesk;
+pub use desk::{MacDesk, leave_login};
 pub use displays::displays;
 pub use feed::MacFeed;
 pub use hear::MacHears;

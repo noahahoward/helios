@@ -37,6 +37,8 @@ pub struct Entry {
     pub licence: String,
     /// The first choice for its size.
     pub first: bool,
+    /// From so many GB of memory on it comes before all others, whatever is the first choice below that.
+    pub first_from: Option<u64>,
     /// The one to move up to on a computer with room for it.
     pub stronger: bool,
     pub architecture: String,
@@ -98,6 +100,7 @@ fn entry(json: &Json) -> Option<Entry> {
         hears: json.get("hears")?.as_bool()?,
         licence: text(json, "licence")?,
         first: json.get("first")?.as_bool()?,
+        first_from: json.get("first_from").and_then(Json::as_int).and_then(|gb| gb.try_into().ok()),
         stronger: json.get("stronger").and_then(Json::as_bool).unwrap_or(false),
         architecture: text(json, "architecture")?,
         files: files.iter().map(file).collect::<Option<_>>()?,
@@ -107,7 +110,10 @@ fn entry(json: &Json) -> Option<Entry> {
 /// The one to suggest first: the best light one that runs well here and sees. Light, because it shares the memory with the
 /// user's own apps.
 pub fn recommended(entries: &[Entry], machine: Memory) -> Option<&Entry> {
-    entries.iter().filter(|entry| entry.suits(machine) == Fit::Fits && entry.is_light() && entry.sees).max_by_key(|entry| (entry.first, entry.bytes()))
+    entries.iter().filter(|entry| entry.suits(machine) == Fit::Fits && entry.is_light() && entry.sees).max_by_key(|entry| {
+        let has_room = entry.first_from.is_some_and(|gb| machine.physical >= gb * memory::GB);
+        (has_room, entry.first, entry.bytes())
+    })
 }
 
 #[cfg(test)]
@@ -156,7 +162,8 @@ mod tests {
         // Larger is not better: the one that did best in our tests comes first wherever it fits.
         let best = |gb| recommended(&entries, mac(gb)).map(|entry| entry.name.as_str());
         assert!((1..4).contains(&size(8)), "{}", size(8));
-        assert_eq!([16, 32, 128].map(best), [Some("Qwen3.5 4B"); 3]);
+        assert_eq!([16, 18].map(best), [Some("Qwen3.5 4B"); 2]);
+        assert_eq!([24, 32, 128].map(best), [Some("Qwen3.5 9B"); 3], "it does tasks with several steps, and there is room");
     }
 
     #[test]

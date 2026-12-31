@@ -67,6 +67,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return tour::hear();
     }
 
+    if std::env::args().nth(1).as_deref() == Some("--leave-login") {
+        helios_mac::leave_login();
+        return Ok(());
+    }
     let is_quiet = std::env::args().any(|word| word == "--quiet");
     let Some(_only) = paths::only_one(&paths::support()) else {
         if !is_quiet {
