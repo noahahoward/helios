@@ -2,6 +2,7 @@
 use helios_agent::{
     Approvals, Eyes, Screen,
     act::{Hand, Leads},
+    history::History,
 };
 use helios_core::{Arbiter, Settings, StopSignal, paths};
 use helios_engine::{Dictation, Engines, Keeper};
@@ -78,6 +79,29 @@ pub fn system(settings: &Settings) -> Result<System, &'static str> {
         voice: Some(voice(settings)),
         updater: updater(),
     })
+}
+
+pub fn history() -> History {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64);
+    History::open(&paths::support().join("history.jsonl"), now)
+}
+
+pub fn computer() -> Arc<dyn helios_platform::Computer> {
+    Arc::new(MacComputer)
+}
+
+/// The version of the system and the model of the Mac, for the report of a bug. Read from the files of the system, because
+/// Helios starts no other programs.
+pub fn about() -> Vec<String> {
+    let value = |file: &str, key: &str| {
+        let text = std::fs::read_to_string(file).ok()?;
+        let after = text.split_once(&format!("<key>{key}</key>"))?.1.trim_start().strip_prefix("<string>")?;
+        Some(after.split_once('<')?.0.to_string())
+    };
+    let system = value("/System/Library/CoreServices/SystemVersion.plist", "ProductVersion");
+    let model = value("/Library/Preferences/SystemConfiguration/preferences.plist", "Model");
+    let unknown = || "unknown".to_string();
+    vec![format!("macOS {}", system.unwrap_or_else(unknown)), format!("Model {}", model.unwrap_or_else(unknown))]
 }
 
 pub fn shelf(settings: &Settings) -> Shelf {
@@ -182,6 +206,12 @@ mod tests {
     use super::*;
     use helios_agent::approval::{Question, Reply};
     use std::{thread, time::Duration};
+
+    #[test]
+    fn the_system_tells_about_itself() {
+        let about = about();
+        assert!(about[0].starts_with("macOS 2") && about[1].starts_with("Model Mac"), "{about:?}");
+    }
 
     /// The hand that has just pressed "Allow" still moves. That is no reason to stop what was allowed.
     #[test]

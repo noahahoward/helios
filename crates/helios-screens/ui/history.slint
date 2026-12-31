@@ -1,0 +1,170 @@
+// The history of tasks on the page with the tasks, and the privacy part of the settings.
+import { ListView, ScrollView } from "std-widgets.slint";
+import { Theme, Label, Quiet, Push, Segments, Rule, Group, Field, Pressable, FocusRing } from "theme.slint";
+
+// One line of the list: the heading of a day, or one task.
+export struct HistoryRow { id: int, heading: string, request: string, answer: string, detail: string, state: string, tone: int, can-copy: bool, can-unfold: bool, unfolded: bool, over: bool }
+
+// A small thing to do with one task.
+component Small inherits Pressable {
+    in property <string> text;
+    height: 24px;
+    horizontal-stretch: 0;
+    border-radius: 6px;
+    background: self.down ? Theme.pressed : self.hovered ? Theme.pressed.transparentize(35%) : transparent;
+    HorizontalLayout {
+        padding-left: 7px;
+        padding-right: 7px;
+        Text { text: root.text; color: Theme.quiet; font-size: 12px; font-weight: 600; vertical-alignment: center; accessible-role: none; }
+    }
+    FocusRing { on: root.focused; round: 6px; }
+}
+
+component Task inherits VerticalLayout {
+    in property <HistoryRow> entry;
+    callback copy;
+    callback again;
+    callback remove;
+    callback unfold;
+    padding-left: 32px;
+    padding-right: 32px;
+    padding-top: 11px;
+    padding-bottom: 8px;
+    spacing: 4px;
+    Label { text: root.entry.request; font-weight: 600; }
+    if root.entry.answer != "": Label { text: root.entry.answer; }
+    HorizontalLayout {
+        spacing: 8px;
+        Quiet { text: root.entry.state; color: root.entry.tone == 1 ? Theme.good : root.entry.tone == 2 ? Theme.ember : root.entry.tone == 3 ? Theme.bad : Theme.quiet; font-weight: 600; font-size: 12px; horizontal-stretch: 0; wrap: no-wrap; vertical-alignment: center; }
+        Quiet { text: root.entry.detail; font-size: 12px; horizontal-stretch: 1; overflow: elide; wrap: no-wrap; vertical-alignment: center; min-width: 40px; }
+        if root.entry.can-unfold: Small { name: (root.entry.unfolded ? "Show less of the answer to " : "Show the whole answer to ") + root.entry.request; text: root.entry.unfolded ? "Show less" : "Show all"; clicked => { root.unfold(); } }
+        if root.entry.can-copy: Small { name: "Copy the answer to " + root.entry.request; text: "Copy answer"; clicked => { root.copy(); } }
+        if root.entry.over: Small { name: "Ask again: " + root.entry.request; text: "Ask again"; clicked => { root.again(); } }
+        if root.entry.over: Small { name: "Delete " + root.entry.request; text: "Delete"; clicked => { root.remove(); } }
+    }
+}
+
+export component HistoryView inherits Rectangle {
+    in property <[HistoryRow]> rows;
+    in-out property <string> query;
+    in property <string> problem;
+    callback search(string);
+    callback copy(int);
+    callback again(int);
+    callback remove(int);
+    callback remove-all;
+    callback unfold(int);
+    VerticalLayout {
+        VerticalLayout {
+            vertical-stretch: 0;
+            alignment: start;
+            padding-left: 32px;
+            padding-right: 32px;
+            padding-top: 28px;
+            padding-bottom: 8px;
+            spacing: 14px;
+            HorizontalLayout {
+                Label { text: "Tasks"; font-size: 26px; font-weight: 700; letter-spacing: -0.3px; horizontal-stretch: 1; wrap: no-wrap; }
+                VerticalLayout { alignment: center; Push { text: "Delete all"; accessible-label: "Delete all tasks"; clicked => { root.remove-all(); } } }
+            }
+            Field { name: "Search tasks"; example: "Search"; text <=> root.query; edited(text) => { root.search(text); } }
+            if root.problem != "": Quiet { text: root.problem; color: Theme.bad; }
+        }
+        if root.rows.length == 0: VerticalLayout {
+            vertical-stretch: 1;
+            alignment: start;
+            padding: 32px;
+            Quiet { text: root.query == "" ? "No tasks." : "Nothing found."; horizontal-alignment: center; }
+        }
+        if root.rows.length > 0: ListView {
+            vertical-stretch: 1;
+            for row[i] in root.rows: VerticalLayout {
+                if row.heading != "": VerticalLayout {
+                    padding-left: 32px;
+                    padding-right: 32px;
+                    padding-top: 18px;
+                    padding-bottom: 2px;
+                    Label { text: row.heading; font-size: 13px; font-weight: 700; color: Theme.quiet; }
+                }
+                if row.heading == "": VerticalLayout {
+                    if i > 0 && root.rows[i - 1].heading == "": HorizontalLayout { padding-left: 32px; padding-right: 32px; Rule { } }
+                    Task {
+                        entry: row;
+                        copy => { root.copy(row.id); }
+                        again => { root.again(row.id); }
+                        remove => { root.remove(row.id); }
+                        unfold => { root.unfold(row.id); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component PrivacyView inherits VerticalLayout {
+    // 0 not at all, then 7, 30 and 90 days, and forever.
+    in property <int> keep;
+    // The text of the report, while it is shown.
+    in property <string> report;
+    in property <string> report-note;
+    in property <string> problem;
+    callback set-keep(int);
+    callback show-report;
+    callback save-report;
+    callback close-report;
+    Label { text: "Privacy"; font-size: 15px; font-weight: 600; }
+    Rectangle { height: 10px; }
+    Group {
+        VerticalLayout {
+            VerticalLayout {
+                padding: 16px;
+                padding-top: 11px;
+                padding-bottom: 13px;
+                spacing: 9px;
+                VerticalLayout {
+                    spacing: 2px;
+                    Label { text: "Keep history for"; }
+                    Quiet { text: root.keep == 0 ? "Nothing about your tasks is saved. The list is gone when you quit Helios." : "What you ask and what Helios answers stays on this computer. Passwords you type into a request are not recognised."; }
+                }
+                if root.problem != "": Quiet { text: root.problem; color: Theme.bad; }
+                HorizontalLayout { alignment: start; Segments { name: "Keep history for"; choices: ["Do not keep", "7 days", "30 days", "90 days", "Forever"]; chosen: root.keep; choose(i) => { root.set-keep(i); } } }
+            }
+            Rule { }
+            HorizontalLayout {
+                padding: 16px;
+                padding-top: 11px;
+                padding-bottom: 11px;
+                spacing: 16px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    Label { text: "Report for a bug"; }
+                    Quiet { text: "A text file about Helios and this computer, without your requests, answers or names. Nothing is sent."; }
+                }
+                VerticalLayout { alignment: center; Push { text: "Save a report for a bug"; clicked => { root.show-report(); } } }
+            }
+        }
+    }
+    if root.report != "": VerticalLayout {
+        padding-top: 10px;
+        spacing: 10px;
+        Quiet { text: "This is the whole report. Read it, then save it where you like."; }
+        Group {
+            height: 280px;
+            ScrollView {
+                VerticalLayout {
+                    padding: 12px;
+                    alignment: start;
+                    Label { text: root.report; font-size: 11px; font-family: "Menlo"; wrap: word-wrap; accessible-label: root.report; }
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: start;
+            spacing: 8px;
+            Push { text: "Choose a folder and save…"; main: true; clicked => { root.save-report(); } }
+            Push { text: "Close"; accessible-label: "Close the report"; clicked => { root.close-report(); } }
+        }
+    }
+    if root.report-note != "": VerticalLayout { padding-top: 8px; Quiet { text: root.report-note; } }
+}

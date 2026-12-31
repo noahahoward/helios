@@ -54,6 +54,26 @@ choices! {
     AnswerLength { Short = "short", Normal = "normal", Detailed = "detailed" }
 }
 
+choices! {
+    /// How long the history of tasks stays on this computer.
+    KeepHistory { Never = "never", Week = "7", Month = "30", Quarter = "90", Forever = "forever" }
+}
+
+impl KeepHistory {
+    pub const ALL: [Self; 5] = [Self::Never, Self::Week, Self::Month, Self::Quarter, Self::Forever];
+
+    /// After this many days a task is removed. None: never. For `Never` nothing is written in the first place.
+    pub fn days(self) -> Option<u32> {
+        match self {
+            Self::Never => Some(0),
+            Self::Week => Some(7),
+            Self::Month => Some(30),
+            Self::Quarter => Some(90),
+            Self::Forever => None,
+        }
+    }
+}
+
 /// A key press as this keyboard names it. Modifiers: 1 command or Windows key, 2 shift, 4 option or alt, 8 control.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Keys {
@@ -102,6 +122,7 @@ pub const CURSOR_MOVEMENT: Key<CursorMovement> = Key { name: "agent.cursor", fal
 pub const SAVE_ACTIONS: Key<bool> = Key { name: "agent.saveActions", fallback: || true };
 /// Whole conversations are written into a file on this computer. Off until the user says yes.
 pub const KEEP_TALKS: Key<bool> = Key { name: "user.keepTalks", fallback: || false };
+pub const KEEP_HISTORY: Key<KeepHistory> = Key { name: "history.keep", fallback: || KeepHistory::Month };
 /// Helios looks once a day for a new version and puts it in place by itself. Off until the user says yes.
 pub const AUTO_UPDATE: Key<bool> = Key { name: "update.automatic", fallback: || false };
 /// The question about it was asked, whatever the answer was.
@@ -237,8 +258,9 @@ mod tests {
         assert_eq!(s.get(&SHORTCUT_OPENS), Opens::Typing);
         assert_eq!(s.get(&USER_ANSWERS), AnswerLength::Short);
         assert_eq!(s.get(&CURSOR_MOVEMENT), CursorMovement::Natural);
+        assert_eq!(s.get(&KEEP_HISTORY), KeepHistory::Month);
         let all = include_str!("settings.rs").lines().filter(|line| line.starts_with("pub const ") && line.contains(": Key<")).count();
-        assert_eq!(switches.len() + texts.len() + 3, all, "a new setting belongs in this list");
+        assert_eq!(switches.len() + texts.len() + 4, all, "a new setting belongs in this list");
     }
 
     #[test]

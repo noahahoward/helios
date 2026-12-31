@@ -57,8 +57,15 @@ project yet, so for now updates follow the branch `main` unchecked.
     there also gets the pictures of your screen. Both are off until you switch them on.
 - What you ask Helios to do in your browser goes online through your browser, as if you had done it.
 - Helios does not save pictures of your screen or sound.
-- The list of your tasks is gone when you quit Helios. Whole conversations are written to a file on your Mac only if you
-  switch that on. What has worked once is saved there too, so it can be done again without the model.
+- The list of your tasks is kept in one file on your Mac that only your user account can read: what you asked, what
+  Helios answered, how it ended, when, which app and how long it took. No pictures, sound, text read from your screen or
+  files. Access keys and card numbers that Helios recognises are replaced by dots; a password you type into a request is
+  not recognised. Tasks are removed after 30 days. Under **Privacy** you can choose 7 or 90 days or forever, delete
+  them, or keep none: then nothing is written and the list is gone when you quit.
+- Whole conversations are written to a file on your Mac only if you switch that on. What has worked once is saved there
+  too, so it can be done again without the model.
+- **Save a report for a bug** writes a text file you read first. It has no requests, answers or names, and Helios sends
+  it nowhere.
 - No account, no analytics.
 
 ## Requirements

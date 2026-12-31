@@ -65,7 +65,7 @@ export component FocusRing inherits Rectangle {
 }
 
 // What everything that can be pressed has in common: mouse, keyboard, screen reader.
-component Pressable inherits Rectangle {
+export component Pressable inherits Rectangle {
     in property <string> name;
     in property <bool> enabled: true;
     // For what needs a clear yes: the return key alone does not press it.

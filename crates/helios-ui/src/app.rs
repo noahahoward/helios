@@ -93,6 +93,7 @@ pub struct App {
     search: Option<Search>,
     talks: OnceCell<PathBuf>,
     actions: actions::Actions,
+    past: history::Past,
     sources: OnceCell<outside::Sources>,
     model: RefCell<Model>,
     approvals: Approvals,
@@ -173,6 +174,7 @@ macro_rules! connect {
 mod actions;
 mod aside;
 mod card;
+mod history;
 mod outside;
 mod update;
 mod voice;
@@ -246,6 +248,7 @@ impl App {
             sources: OnceCell::new(),
             talks: OnceCell::new(),
             actions: actions::Actions::default(),
+            past: history::Past::default(),
             approvals: model.approvals.clone(),
             model: RefCell::new(model),
             bar: RefCell::default(),
@@ -541,6 +544,7 @@ impl App {
         }
         if !asks {
             self.model.borrow_mut().bar_closed(false);
+            self.end_history();
             self.let_go_of_everything();
             return true;
         }
@@ -553,6 +557,7 @@ impl App {
         let emergency = self.model.borrow().emergency.clone();
         emergency.trigger(StopReason::Quit);
         emergency.confirmed(tunables::QUIT_LIMIT);
+        self.end_history();
         self.let_go_of_everything();
         true
     }
@@ -886,6 +891,7 @@ impl App {
 
     /// Brings everything on the screen in line with the model.
     fn refresh(&self) {
+        self.record_history();
         self.refresh_voice(); // first, because voice has to know of a card before anybody sees it
         let model = self.model.borrow();
         let (activity, running) = (model.activity(), model.activity().phase.is_running());
@@ -898,7 +904,6 @@ impl App {
         }
         if let Some(main) = &self.windows.borrow().main {
             main.set_has_model(self.has_model());
-            main.set_requests(list(model.requests().iter().map(|request| request.as_str().into())));
         }
         self.status.set_now(words::line(phase));
         self.status.set_has_earlier(activity.earlier.is_some());
@@ -1128,6 +1133,12 @@ impl App {
             connect!(self, main,
                 on_command => |app, command| app.command(command);
                 on_new_task => |app| app.command(Command::Ask);
+                on_search_history => |app, words| app.search_history(words.into());
+                on_copy_answer => |app, id| app.copy_answer(id);
+                on_ask_again => |app, id| app.ask_again(id);
+                on_delete_task => |app, id| app.delete_task(id);
+                on_delete_tasks => |app| app.delete_tasks();
+                on_unfold_task => |app, id| app.unfold_task(id);
                 on_settings => |app| app.command(Command::Settings);
                 on_act => |app, row| app.ask_permission(row);
                 on_help => |app, row| app.help_permission(row);
@@ -1160,6 +1171,7 @@ impl App {
         self.refresh_outside();
         self.refresh_account();
         self.refresh_actions();
+        self.refresh_history();
         if let Some(main) = &self.windows.borrow().main {
             // Only when the window opens: whoever is writing must not have the text put back under their hands.
             main.set_name(self.settings.get(&USER_NAME).into());
@@ -1236,6 +1248,10 @@ impl App {
                 on_press_update => |app| app.press_update();
                 on_set_auto_update => |app, on| app.set_auto_update(on);
                 on_record => |app, row| app.start_recording(row);
+                on_set_keep_history => |app, index| app.set_keep_history(index);
+                on_show_report => |app| app.show_report();
+                on_save_report => |app| app.save_report();
+                on_close_report => |app| app.close_report();
                 on_install_search => |app| if let Some(search) = &app.search { search.install() };
                 on_cancel_search => |app| if let Some(search) = &app.search { search.cancel() };
                 on_remove_search => |app| if let Some(search) = &app.search { search.remove() };
@@ -1245,6 +1261,7 @@ impl App {
             self.windows.borrow_mut().settings = Some(window);
         }
         self.settings_problem.borrow_mut().clear();
+        self.close_report();
         self.refresh_settings();
         self.refresh_search();
         self.refresh_outside();
@@ -1413,6 +1430,8 @@ impl App {
         });
         self.refresh_voice_settings(window);
         window.set_problem(self.settings_problem.borrow().as_str().into());
+        window.set_keep_history(self.kept_for());
+        window.set_history_problem(self.history_problem().into());
         let row = |which: Shortcut| {
             let name = match which {
                 Shortcut::Summon => "Open Helios",
@@ -1805,6 +1824,7 @@ mod tests {
     use std::sync::mpsc;
 
     mod card;
+    mod history;
     mod outside;
     mod update;
     mod voice;

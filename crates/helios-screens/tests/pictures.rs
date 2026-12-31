@@ -294,6 +294,135 @@ fn cards(dark: bool, scheme: slint::language::ColorScheme) {
     });
 }
 
+fn day(heading: &str) -> HistoryRow {
+    HistoryRow { heading: heading.into(), ..Default::default() }
+}
+
+fn task(request: &str, answer: &str, state: &str, tone: i32, detail: &str) -> HistoryRow {
+    HistoryRow {
+        request: request.into(),
+        answer: answer.into(),
+        state: state.into(),
+        tone,
+        detail: detail.into(),
+        can_copy: !answer.is_empty(),
+        over: state != "Working…",
+        ..Default::default()
+    }
+}
+
+/// A day of each kind, and every way a task can end.
+fn some_tasks() -> Vec<HistoryRow> {
+    let long = "The library on the corner of the market square is open from Monday to Friday between nine and six, on Saturday until one, \
+                and closed on Sunday. In July it closes an hour earlier on every day, and the reading room upstairs is being painted until…";
+    vec![
+        day("Today"),
+        task("Put this month's invoices into a folder called Receipts", "", "Working…", 2, "14:12"),
+        task("What is 18% of 2,450?", "18% of 2,450 is 441.", "Done", 1, "14:05 · 3 s"),
+        HistoryRow { can_unfold: true, ..task("When is the library open?", long, "Done", 1, "11:40 · Brave Browser · 48 s · spoken") },
+        day("Yesterday"),
+        task("Make the heading bold", "I pressed the button, but I could not see that the heading changed.", "Not sure", 2, "17:30 · TextEdit · 12 s"),
+        task("Send the report to Anna", "Nothing was sent: there is no address for Anna.", "Not done", 3, "16:02 · Mail · 1 min 4 s"),
+        task(
+            "Sort the photos of the summer by the place where they were taken and tell me how many there are of each",
+            "",
+            "Stopped",
+            0,
+            "09:15 · Photos · 2 min 30 s",
+        ),
+        day("29 December"),
+        task("Weather in Lisbon tomorrow?", "No internet connection.", "Failed", 3, "08:00 · spoken"),
+    ]
+}
+
+/// The page with the tasks with almost nothing and with five thousand, and the privacy part of the settings.
+fn history(dark: bool, scheme: slint::language::ColorScheme) {
+    let open = || {
+        let main = MainWindow::new().unwrap();
+        main.global::<Palette>().set_color_scheme(scheme);
+        main.global::<Theme>().set_still(true);
+        main.set_has_history(true);
+        main.set_has_model(true);
+        main
+    };
+    let main = open();
+    main.set_history(list(vec![day("Today"), task("What is 18% of 2,450?", "18% of 2,450 is 441.", "Done", 1, "14:05 · 3 s")]));
+    draw("tasks-one", dark, 600, 900, &main);
+    main.set_history(list(vec![]));
+    main.set_history_query("invoices from 2019".into());
+    draw("tasks-nothing-found", dark, 600, 900, &main);
+    let main = open();
+    main.set_history(list(some_tasks()));
+    main.set_history_problem(
+        "Helios could not change the file of the history. What you deleted may come back, and new tasks may be gone when you quit.".into(),
+    );
+    draw("tasks-small-window", dark, 560, 820, &main);
+
+    // Five thousand. Only what is seen is made, so it takes about as long as a few.
+    let many: Vec<HistoryRow> = (0..5000)
+        .flat_map(|n| {
+            let heading = (n % 20 == 0).then(|| day(&format!("Day {}", n / 20 + 1)));
+            heading.into_iter().chain([HistoryRow {
+                id: n,
+                ..task(&format!("Request number {n}"), "An answer of a usual length, about like this one.", "Done", 1, "14:05 · Safari · 3 s")
+            }])
+        })
+        .collect();
+    let main = open();
+    let began = std::time::Instant::now();
+    main.set_history(list(many));
+    draw("tasks-many", dark, 600, 900, &main);
+    let took = began.elapsed();
+    eprintln!("5000 tasks drawn in {took:?}");
+    assert!(took < std::time::Duration::from_secs(1), "{took:?}");
+
+    // Scrolled down, a row further down changes: what is at the top stays where it is.
+    let rows = Rc::new(VecModel::from(
+        (0..5000).map(|n| task(&format!("Request number {n}"), "A line of an answer.\n".repeat(1 + n % 4).trim_end(), "Done", 1, "14:05")).collect::<Vec<_>>(),
+    ));
+    let main = open();
+    main.set_history(rows.clone().into());
+    draw("tasks-scrolled", dark, 600, 900, &main);
+    for _ in 0..8 {
+        let position = slint::LogicalPosition::new(500.0, 400.0);
+        main.window().dispatch_event(slint::platform::WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: -1000.0 });
+        draw("tasks-scrolled", dark, 600, 900, &main);
+    }
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw("tasks-scrolled", dark, 600, 900, &main);
+    let picture = |name: &str| {
+        fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../target/pictures/{name}-{}.ppm", if dark { "dark" } else { "light" }))).unwrap()
+    };
+    let before = picture("tasks-scrolled");
+    for at in [4000, 100] {
+        let mut row = slint::Model::row_data(&*rows, at).unwrap();
+        row.answer = "Another answer.\n".repeat(9).into();
+        slint::Model::set_row_data(&*rows, at, row);
+    }
+    rows.remove(4500);
+    draw("tasks-scrolled", dark, 600, 900, &main);
+    assert!(picture("tasks-scrolled") == before, "the list moved");
+
+    let report = "Helios 0.17.0\nmacOS 27.3.1\nModel Mac16,1\nMemory 64 GB\n\nSettings\ngeneral.menuBar = true\nhistory.keep = \"30\"\n\nHow the last 20 tasks ended\n\
+                  2026-12-31 14:05  done  3.0 s\n2026-12-31 11:40  failed  48.0 s  stuck\n\nLog\n2026-12-31T11:40:00.000Z stop reason=hotkey took=12.3ms parts=8 idle=true\n";
+    for (name, keep, report, note) in [("settings-privacy", 2, "", ""), ("settings-report", 0, report, "Saved as “Helios report 2026-12-31.txt”.")] {
+        let settings = SettingsWindow::new().unwrap();
+        settings.global::<Palette>().set_color_scheme(scheme);
+        settings.global::<Theme>().set_still(true);
+        settings.set_menu_bar_name("Keep Helios in the menu bar".into());
+        settings.set_keep_history(keep);
+        settings.set_report(report.into());
+        settings.set_report_note(note.into());
+        draw(name, dark, 700, 560, &settings);
+        // Brought into sight, which takes a moment.
+        for _ in 0..3 {
+            settings.invoke_show_privacy();
+            std::thread::sleep(std::time::Duration::from_millis(40));
+            draw(name, dark, 700, 560, &settings);
+        }
+    }
+}
+
 fn list<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(items))
 }
@@ -344,6 +473,7 @@ fn every_screen() {
         bar.set_files(list(vec![FileChip { name: "march.pdf".into() }, FileChip { name: "april.pdf".into() }]));
         draw("bar-adding", dark, 180, 640, &bar);
 
+        history(dark, scheme);
         cards(dark, scheme);
         orbs(dark, scheme);
         updates(dark, scheme);
@@ -431,9 +561,9 @@ fn every_screen() {
         }
 
         for (name, page, requests) in [
-            ("tasks-empty", 0, vec![]),
+            ("tasks-empty", 0, Vec::<HistoryRow>::new()),
             ("tasks-no-model", 0, vec![]),
-            ("tasks", 0, vec!["Make a folder called Receipts".into(), "What is 18% of 2,450?".into()]),
+            ("tasks", 0, some_tasks()),
             ("models", 1, vec![]),
             ("permissions", 2, vec![]),
             ("account", 3, vec![]),
@@ -485,7 +615,8 @@ fn every_screen() {
             ]));
             main.set_instructions(if dark { "I am a teacher. Use metric units.\nExplain things without technical words." } else { "" }.into());
             main.set_counts(list(vec![4, 1, 1]));
-            main.set_requests(list(requests));
+            main.set_has_history(!requests.is_empty());
+            main.set_history(list(requests));
             main.set_has_model(name != "tasks-no-model");
             main.set_shortcut("⌃ Space".into());
             main.set_rows(list(vec![
