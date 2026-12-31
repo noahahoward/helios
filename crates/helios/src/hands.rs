@@ -10,7 +10,7 @@ use helios_agent::{
 use helios_core::{Arbiter, ErrorCode, Json, Point, Problem, Rect, Settings, StopSignal, id::TaskId, tunables};
 use helios_fast::Fingers;
 use helios_mac::{MacApps, MacDesk, MacInput, MacOverlay, MacReader, MacSurroundings};
-use helios_platform::{App as OtherApp, AppId, Apps, Cursor, Desk, Element, Limits, Recheck, ScreenReader, Tree, Value};
+use helios_platform::{App as OtherApp, AppId, Apps, Cursor, Desk, Element, Limits, Recheck, ScreenReader, Tree, Value, WindowMark, WindowThere};
 use helios_ui::Guide;
 use std::{
     error::Error,
@@ -386,6 +386,12 @@ impl ScreenReader for Only {
     }
     fn at(&self, app: &OtherApp, point: Point) -> helios_core::Result<Option<Element>> {
         self.allow(app).and_then(|()| self.reader.at(app, point))
+    }
+    fn window_at(&self, app: &OtherApp, point: Point) -> Option<WindowThere> {
+        self.allow(app).ok().and_then(|()| self.reader.window_at(app, point))
+    }
+    fn window_read(&self, app: &OtherApp) -> Option<WindowMark> {
+        self.reader.window_read(app)
     }
     fn wake(&self, _: &OtherApp) -> bool {
         false

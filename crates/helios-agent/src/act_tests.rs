@@ -3,6 +3,9 @@ use crate::approval::Asks;
 use helios_core::Hold;
 use helios_test::{FakeInput, FakeScreen, control};
 
+#[path = "act/point_tests.rs"]
+mod point;
+
 const TEXTEDIT: &str = "com.apple.TextEdit";
 
 struct Bench {

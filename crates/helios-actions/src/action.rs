@@ -50,8 +50,10 @@ pub struct Choices {
     pub any: Vec<String>,
     pub has_menu: bool,
     pub can_look: bool,
-    /// There is a picture, and the model has shown that it finds places in it.
+    /// The model has the picture that belongs to this list.
     pub can_point: bool,
+    /// And it may drag from one place in it to another.
+    pub can_drag_at: bool,
 }
 
 /// Its word, its fields with the names of their rules, and its line in the instructions.
@@ -72,7 +74,11 @@ const MENU: Row = ("menu", &[("path", "path")], "menu (path) chooses from the me
 const OPEN_PATH: Row = ("open_path", &[("path", "text-400")], "open_path (path) opens a file or folder");
 const LOOK: Row = ("look", &[("at", "look-id")], "look (at) gets a picture of \"window\", \"screen\" or one item");
 const WAIT: Row = ("wait", &[("seconds", "to-30"), ("for", "text-60")], "wait (seconds, for) waits until this text appears");
-const CLICK_AT: Row = ("click_at", &[("x", "to-1000"), ("y", "to-1000")], "click_at (x, y) clicks a place in the picture, from 0 to 1000 from its top left");
+const CLICK_AT: Row = (
+    "click_at",
+    &[("x", "to-1000"), ("y", "to-1000")],
+    "click_at (x, y) clicks a place in the picture. x runs from 0 at its left edge to 1000 at its right edge, y from 0 at the top to 1000 at the bottom",
+);
 const DRAG_AT: Row =
     ("drag_at", &[("x", "to-1000"), ("y", "to-1000"), ("x2", "to-1000"), ("y2", "to-1000")], "drag_at (x, y, x2, y2) drags between two places in the picture");
 
@@ -108,7 +114,7 @@ impl Choices {
             (self.can_look, LOOK),
             (true, WAIT),
             (self.can_point, CLICK_AT),
-            (self.can_point, DRAG_AT),
+            (self.can_drag_at, DRAG_AT),
         ];
         offered.into_iter().filter(|(is_offered, _)| *is_offered).map(|(_, row)| row).collect()
     }
@@ -216,6 +222,7 @@ mod tests {
             has_menu: true,
             can_look: true,
             can_point: true,
+            can_drag_at: true,
         }
     }
     fn read(choices: &Choices, fields: &str) -> Option<Step> {
@@ -290,6 +297,9 @@ mod tests {
         let nothing = Choices::default();
         assert_eq!(nothing.rows().iter().map(|row| row.0).collect::<Vec<_>>(), ["press", "open_path", "wait"]);
         assert_eq!(read(&nothing, r#""do":"click_at","x":5,"y":5"#), None, "without a picture nobody points");
+        let points = Choices { can_point: true, ..Choices::default() };
+        assert_eq!(points.rows().iter().map(|row| row.0).collect::<Vec<_>>(), ["press", "open_path", "wait", "click_at"]);
+        assert_eq!(read(&points, r#""do":"drag_at","x":1,"y":2,"x2":3,"y2":4"#), None, "dragging is something else");
         let (rules, words) = (all().rules(), all().alternatives().join(" | "));
         assert!(rules.contains("press-id ::= \"\\\"e1\\\"\" | \"\\\"e3\\\"\"\n") && !nothing.rules().contains("-id"));
         // Every rule that is used exists, and `expect` is always last.

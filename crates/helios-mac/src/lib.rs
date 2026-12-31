@@ -8,6 +8,7 @@ mod capture;
 mod computer;
 mod desk;
 mod displays;
+mod feed;
 mod ffi;
 mod input;
 mod listen;
@@ -20,13 +21,17 @@ mod shortcuts;
 mod sound;
 mod speak;
 mod surroundings;
+mod volume;
 
 pub use apps::MacApps;
 pub use cages::MacCages;
 pub use capture::{MacCapture, jpeg};
 pub use computer::MacComputer;
+#[cfg(debug_assertions)]
+pub use computer::busy;
 pub use desk::MacDesk;
 pub use displays::displays;
+pub use feed::MacFeed;
 pub use input::MacInput;
 #[cfg(debug_assertions)]
 pub use input::press_like_the_user;

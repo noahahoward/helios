@@ -5,7 +5,7 @@ use std::{
     collections::VecDeque,
     fs,
     io::{BufRead, BufReader, Read, Write},
-    os::unix::net::UnixListener,
+    os::unix::net::{UnixListener, UnixStream},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -19,6 +19,12 @@ use std::{
 pub struct ScriptedEngine {
     /// What it says next, one text for each question.
     pub answers: Arc<Mutex<VecDeque<String>>>,
+    /// The same for questions to the second slot.
+    pub beside: Arc<Mutex<VecDeque<String>>>,
+    /// While true, answers to the first slot do not come.
+    pub busy: Arc<AtomicBool>,
+    /// While this is set, answers to questions that contain it do not come.
+    pub slow: Arc<Mutex<Option<String>>>,
     /// What it was asked, as sent.
     pub asked: Arc<Mutex<Vec<String>>>,
     /// So many questions end in an error of the engine first.
@@ -58,7 +64,7 @@ impl Drop for Program {
 
 impl ScriptedEngine {
     pub fn new(answers: &[&str]) -> Self {
-        Self { answers: Arc::new(Mutex::new(answers.iter().map(|text| text.to_string()).collect())), asked: Arc::default(), fails: Arc::default() }
+        Self { answers: Arc::new(Mutex::new(answers.iter().map(|text| text.to_string()).collect())), ..Self::default() }
     }
 
     fn reply(&self, body: String) -> String {
@@ -66,8 +72,46 @@ impl ScriptedEngine {
         if body.contains("Answer with JSON") {
             return "{\"say\":\"hello\",\"ok\":true}".into();
         }
+        let is_beside = body.contains("\"id_slot\":1,");
         self.asked.lock().unwrap().push(body);
-        self.answers.lock().unwrap().pop_front().unwrap_or_default()
+        let answers = if is_beside { &self.beside } else { &self.answers };
+        answers.lock().unwrap().pop_front().unwrap_or_default()
+    }
+
+    fn serve(&self, mut stream: UnixStream, runs: &AtomicBool) {
+        stream.set_nonblocking(false).unwrap();
+        let mut from = BufReader::new(stream.try_clone().unwrap());
+        let (mut first, mut line, mut length) = (String::new(), String::new(), 0);
+        from.read_line(&mut first).unwrap();
+        while from.read_line(&mut line).unwrap() > 2 {
+            if let Some(value) = line.strip_prefix("Content-Length: ") {
+                length = value.trim().parse().unwrap();
+            }
+            line.clear();
+        }
+        if first.contains("/health") {
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+            return;
+        }
+        let mut body = vec![0; length];
+        from.read_exact(&mut body).unwrap();
+        if self.fails.load(SeqCst) > 0 {
+            self.fails.fetch_sub(1, SeqCst);
+            let _ = stream.write_all(b"HTTP/1.1 500 Oh\r\nContent-Length: 0\r\n\r\n");
+            return;
+        }
+        let body = String::from_utf8(body).unwrap();
+        let waits = !body.contains("\"id_slot\":1,");
+        let text = self.reply(body.clone());
+        let is_slow = || self.slow.lock().unwrap().as_ref().is_some_and(|words| body.contains(words.as_str()));
+        while (waits && self.busy.load(SeqCst) || is_slow()) && runs.load(SeqCst) {
+            thread::sleep(Duration::from_millis(1));
+        }
+        if !runs.load(SeqCst) {
+            return; // an engine that was ended says nothing any more
+        }
+        let event = format!("data: {{\"choices\":[{{\"delta\":{{\"content\":{}}}}}]}}\n\ndata: [DONE]\n\n", Json::text(text));
+        let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\n\r\n{event}").as_bytes());
     }
 }
 
@@ -82,34 +126,13 @@ impl Cages for ScriptedEngine {
         let (engine, runs) = (self.clone(), alive.clone());
         thread::spawn(move || {
             while runs.load(SeqCst) {
-                let Ok((mut stream, _)) = listener.accept() else {
+                let Ok((stream, _)) = listener.accept() else {
                     thread::sleep(Duration::from_millis(1));
                     continue;
                 };
-                stream.set_nonblocking(false).unwrap();
-                let mut from = BufReader::new(stream.try_clone().unwrap());
-                let (mut first, mut line, mut length) = (String::new(), String::new(), 0);
-                from.read_line(&mut first).unwrap();
-                while from.read_line(&mut line).unwrap() > 2 {
-                    if let Some(value) = line.strip_prefix("Content-Length: ") {
-                        length = value.trim().parse().unwrap();
-                    }
-                    line.clear();
-                }
-                if first.contains("/health") {
-                    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
-                    continue;
-                }
-                let mut body = vec![0; length];
-                from.read_exact(&mut body).unwrap();
-                if engine.fails.load(SeqCst) > 0 {
-                    engine.fails.fetch_sub(1, SeqCst);
-                    let _ = stream.write_all(b"HTTP/1.1 500 Oh\r\nContent-Length: 0\r\n\r\n");
-                    continue;
-                }
-                let text = engine.reply(String::from_utf8(body).unwrap());
-                let event = format!("data: {{\"choices\":[{{\"delta\":{{\"content\":{}}}}}]}}\n\ndata: [DONE]\n\n", Json::text(text));
-                let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\n\r\n{event}").as_bytes());
+                let (engine, runs) = (engine.clone(), runs.clone());
+                // A thread for each, like the slots of a real one.
+                thread::spawn(move || engine.serve(stream, &runs));
             }
         });
         Ok(Box::new(Program(alive)))

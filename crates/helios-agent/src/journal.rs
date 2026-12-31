@@ -1,16 +1,21 @@
-//! Whole conversations in a file of their own, to find out why one of them went wrong. Off, and no switch in the app: whoever
-//! wants it writes `"debug.keepTalks": true` into the settings of Helios. The usual log never holds a word of the user.
+//! Whole conversations in a file of their own, if the user wants to keep them. Off until then. The usual log never holds a word
+//! of the user.
 //!
 //! What stands in a window is not written down, only how much of it there was.
 use helios_core::{Settings, settings::KEEP_TALKS};
 use std::{
     fs::{self, OpenOptions},
     io::Write as _,
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 /// Then the file begins anew, and the one before it is kept as `talks.1.txt`.
 const LARGEST: u64 = 5_000_000;
+
+/// The files there are, the newest first.
+pub fn files(folder: &Path) -> Vec<PathBuf> {
+    ["talks.txt", "talks.1.txt"].map(|name| folder.join(name)).into_iter().filter(|file| file.exists()).collect()
+}
 
 pub(crate) struct Journal {
     settings: Settings,
@@ -64,6 +69,7 @@ mod tests {
         assert!(text.contains(" user: open the browser\n") && text.ends_with(" model: one\n    two\n"), "{text}");
         #[cfg(unix)]
         assert_eq!(std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&file).unwrap().permissions()) & 0o777, 0o600);
+        assert_eq!(files(&place.join("logs")), [file]);
         Journal::new(settings).note("user", || panic!("it has no folder"));
         fs::remove_dir_all(place).unwrap();
     }

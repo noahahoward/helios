@@ -1,13 +1,17 @@
 //! A window as it was read, and everything the safety rules have to know about an action in it. Nothing here comes from the
 //! words of the model, except the action itself.
+use crate::eyes::View;
 use helios_actions::{
     Action, Assessment, Choices, Facts, File, Role, Save, Target, assess,
     text::clean,
     words::{self, is_price},
 };
 use helios_core::{ErrorCode, Point, Problem, Rect, Result};
-use helios_platform::{AppId, Element, State, Tree, tree};
-use std::path::{Path, PathBuf};
+use helios_platform::{AppId, Element, State, Tree, WindowMark, tree};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 /// Letters of the outline a model gets.
 const OUTLINE: usize = 12_000;
@@ -20,6 +24,29 @@ const SAVE_NAME: &str = "saveAsNameTextField";
 
 pub struct Scene {
     pub tree: Tree,
+    /// Which window it is. None if nobody knows.
+    pub window: Option<WindowMark>,
+    /// The picture the model got with it, if any.
+    pub view: Option<Arc<View>>,
+    /// Where in this picture the model wants to click.
+    pub spot: Option<Spot>,
+}
+
+/// A place on the screen, and the control the app says lies there. None if nobody knows.
+pub struct Spot {
+    pub at: Point,
+    pub hit: Option<Element>,
+    /// It is a real control with a name, and the model has seen it in the list, at this place.
+    pub is_known: bool,
+    /// It lies in the very window that was read. False if nobody knows; in another one there is no spot at all.
+    pub is_ours: bool,
+}
+impl Spot {
+    /// What the cursor marks.
+    pub fn around(&self) -> Rect {
+        let small = Rect::new(self.at.x - 12.0, self.at.y - 12.0, 24.0, 24.0);
+        self.hit.as_ref().and_then(|hit| hit.visible).unwrap_or(small)
+    }
 }
 
 /// What is true about the task and the computer at this moment.
@@ -76,7 +103,7 @@ fn gap(one: Rect, other: Rect) -> f64 {
 
 impl Scene {
     pub fn new(tree: Tree) -> Self {
-        Self { tree }
+        Self { tree, window: None, view: None, spot: None }
     }
 
     fn numbered(&self) -> impl Iterator<Item = (String, &Element)> {
@@ -85,6 +112,12 @@ impl Scene {
     pub fn element(&self, id: &str) -> Option<&Element> {
         let number: usize = id.strip_prefix('e')?.parse().ok()?;
         self.tree.elements.get(number.checked_sub(1)?)
+    }
+    /// The smallest control in the list that can be pressed at this place.
+    pub fn pressable_at(&self, at: Point) -> Option<&Element> {
+        let area = |element: &&Element| element.frame.width * element.frame.height;
+        let is_there = |element: &&Element| !element.role.is_content() && element.role != Role::Group && element.visible.is_some_and(|part| part.contains(at));
+        self.tree.elements.iter().filter(is_there).min_by(|one, other| area(one).total_cmp(&area(other)))
     }
     pub fn focused(&self) -> Option<&Element> {
         self.tree.elements.iter().rfind(|element| element.states.contains(&State::Focused))
@@ -109,7 +142,8 @@ impl Scene {
             any: ids(&|_| true),
             has_menu: !self.tree.menu.is_empty(),
             can_look: false,
-            can_point: false,
+            can_point: self.view.is_some(),
+            can_drag_at: false,
         }
     }
 
@@ -124,7 +158,8 @@ impl Scene {
             // In an open menu the chosen item has the keyboard, whatever the window behind it says.
             Action::Press { .. } if self.tree.menu_is_open => (self.chosen_item(), None),
             Action::Press { .. } | Action::Menu(_) => (self.focused(), None),
-            Action::Look(_) | Action::Wait { .. } | Action::OpenApp(_) | Action::OpenPath(_) | Action::ClickAt { .. } | Action::DragAt { .. } => (None, None),
+            Action::ClickAt { .. } => (self.spot.as_ref().and_then(|spot| spot.hit.as_ref()), None),
+            Action::Look(_) | Action::Wait { .. } | Action::OpenApp(_) | Action::OpenPath(_) | Action::DragAt { .. } => (None, None),
         })
     }
 
@@ -283,7 +318,9 @@ impl Scene {
             let is_kept = |state: &&State| !matches!(state, State::Focused);
             let mut states: Vec<_> = element.states.iter().filter(is_kept).map(|state| format!("{state:?}")).collect();
             states.sort();
-            format!("{:?} {:?} {:?} {:?} {states:?}", element.role, element.label, element.value, element.file)
+            // A film goes on while the user reads the card.
+            let value = element.value.as_deref().filter(|value| element.role != Role::Slider || !is_time(value));
+            format!("{:?} {:?} {value:?} {:?} {states:?}", element.role, element.label, element.file)
         };
         let counts = |element: &&Element| match element.role {
             Role::Field | Role::TextArea | Role::SecureField | Role::Checkbox | Role::Radio | Role::Popup | Role::Slider | Role::Stepper => true,
@@ -295,6 +332,15 @@ impl Scene {
         all.extend(nearby.into_iter().filter(|text| is_price(text)));
         all.extend(self.question(target));
         all
+    }
+
+    /// Where in the window the chosen place lies, for the user, who has to decide about it.
+    pub fn spot_in_words(&self) -> String {
+        let (Some(spot), Some(window)) = (&self.spot, &self.tree.window) else { return String::new() };
+        let third = |place: f64, start: f64, length: f64| (((place - start) / length * 3.0).max(0.0) as usize).min(2);
+        let (down, across) = (third(spot.at.y, window.frame.y, window.frame.height), third(spot.at.x, window.frame.x, window.frame.width));
+        let words = [["top left", "top", "top right"], ["left", "middle", "right"], ["bottom left", "bottom", "bottom right"]][down][across];
+        format!("{words} of the window")
     }
 
     /// Where the pointer has to go for this control: the middle of the part that can be seen.
@@ -309,7 +355,7 @@ impl Found {
     }
 }
 
-fn as_target(element: &Element) -> Target {
+pub(crate) fn as_target(element: &Element) -> Target {
     Target {
         role: element.role,
         label: element.label.clone(),
@@ -322,8 +368,28 @@ fn as_target(element: &Element) -> Target {
     }
 }
 
+/// "2:14" or "2 minutes 14 seconds of 10 minutes", and no other number.
+fn is_time(value: &str) -> bool {
+    let value = value.to_lowercase();
+    let mut words = value.split(|sign: char| sign.is_whitespace() || sign == ':' || sign == '/').filter(|word| !word.is_empty()).peekable();
+    let is_word = |word: &str| matches!(word, "hour" | "hours" | "minute" | "minutes" | "second" | "seconds" | "of");
+    words.peek().is_some()
+        && words.clone().all(|word| word.bytes().all(|sign| sign.is_ascii_digit()) || is_word(word.trim_end_matches(',')))
+        && (value.contains(':') || words.any(|word| is_word(word.trim_end_matches(','))))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_film_that_goes_on_changes_nothing_the_user_agreed_to() {
+        for value in ["2:14", "0:03 / 10:00", "2 minutes 14 seconds of 10 minutes, 5 seconds", "1 hour, 2 minutes"] {
+            assert!(is_time(value), "{value}");
+        }
+        for value in ["", "50", "5 dollars", "$2:14", "12 of them", "2 minutes for 5 euros"] {
+            assert!(!is_time(value), "{value}");
+        }
+    }
+
     use super::*;
     use helios_actions::{Category, Combo, Level};
     use helios_platform::{App, NativeElement, WindowRef};

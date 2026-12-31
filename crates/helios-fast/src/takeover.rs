@@ -21,8 +21,13 @@ const MOVES_WITHIN: Duration = Duration::from_millis(200);
 const RESTS: Duration = Duration::from_millis(150);
 pub(crate) const SETTLES: Duration = Duration::from_millis(1500);
 
+/// macOS tells of keys and clicks up to half a second late, several at once. What comes this soon after the beginning was done
+/// before it: the Return that has sent the request, or the click on "Continue". Escape does not come this way and stops at once.
+const LATE: Duration = Duration::from_millis(800);
+
 /// Decides from what is counted. Knows nothing of threads and systems.
 struct Watch {
+    began: Instant,
     last: UserEvents,
     moves: VecDeque<(Instant, u32)>,
     /// Keys from the looks before, the oldest first. They count two looks later, so that a shortcut of Helios can say first that
@@ -38,7 +43,7 @@ struct Watch {
 
 impl Watch {
     fn new(seen: UserEvents, pointer: Point, put: Option<Point>, now: Instant) -> Self {
-        Self { last: seen, moves: VecDeque::new(), waiting_keys: [0; 2], home: pointer, put, settles_until: Some(now + SETTLES), moved: now }
+        Self { began: now, last: seen, moves: VecDeque::new(), waiting_keys: [0; 2], home: pointer, put, settles_until: Some(now + SETTLES), moved: now }
     }
 
     /// `claimed` is how many of the pressed keys belonged to shortcuts of Helios since the last look.
@@ -72,6 +77,10 @@ impl Watch {
         }
         let is_away = (pointer.x - self.home.x).hypot(pointer.y - self.home.y) > FAR;
         let is_moving = self.moves.iter().map(|(_, count)| count).sum::<u32>() >= MOVES;
+        if now.duration_since(self.began) < LATE {
+            self.waiting_keys = [0; 2];
+            return is_away && is_moving;
+        }
         oldest > 0 || seen.buttons != last.buttons || seen.wheel != last.wheel || is_away && is_moving
     }
 }
@@ -183,6 +192,7 @@ mod tests {
     fn looks(steps: &[(UserEvents, u32, f64)]) -> Option<usize> {
         let (mut all, start) = (UserEvents::default(), Instant::now());
         let mut watch = Watch::new(all, PUT, Some(PUT), start);
+        watch.began = start.checked_sub(LATE).unwrap(); // it has watched for a while
         steps.iter().enumerate().position(|(number, (new, claimed, away))| {
             all.keys += new.keys;
             all.buttons += new.buttons;
@@ -205,6 +215,18 @@ mod tests {
         assert_eq!(looks(&[NOTHING, (UserEvents { buttons: 1, ..keys(0) }, 0, 0.0)]), Some(1));
         assert_eq!(looks(&[NOTHING, (UserEvents { wheel: 1, ..keys(0) }, 0, 0.0)]), Some(1));
         assert_eq!(looks(&[NOTHING; 50]), None);
+    }
+
+    /// Seen by the owner: "You are in control" right after Return, although nobody touched anything.
+    #[test]
+    fn late_news_of_what_was_before_do_not_count() {
+        let start = Instant::now();
+        let mut watch = Watch::new(UserEvents::default(), PUT, Some(PUT), start);
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut look = |seen, ms| watch.look(seen, 0, PUT, Some(PUT), at(ms));
+        assert!(!look(keys(1), 480) && !look(keys(1), 513) && !look(keys(1), 546) && !look(keys(1), 900), "the Return");
+        let clicked = UserEvents { buttons: 1, wheel: 1, ..keys(1) };
+        assert!(look(clicked, 1000), "that was done now");
     }
 
     #[test]
@@ -275,6 +297,7 @@ mod tests {
         let fingers = Arc::new(Fingers::new(input.clone(), arbiter.clone()));
         let takeover = Takeover::new(input.clone(), fingers.clone(), arbiter.clone(), || true);
         takeover.start();
+        thread::sleep(LATE);
         let (dragging, epoch) = (fingers.clone(), arbiter.epoch());
         let drag = thread::spawn(move || dragging.drag(PUT, Point { x: 900.0, y: 100.0 }, true, epoch, &|| true));
         thread::sleep(Duration::from_millis(250));
@@ -305,7 +328,7 @@ mod tests {
         takeover.start();
         assert_eq!(press(), None, "the user is writing to Helios");
         wanted.store(true, SeqCst);
-        thread::sleep(LOOK * 2);
+        thread::sleep(LATE + LOOK * 2);
         assert_eq!(arbiter.current(), None, "what was before does not count");
         assert_eq!(press(), Some(Hold::User));
         arbiter.release(Hold::User);

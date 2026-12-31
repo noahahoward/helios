@@ -1,5 +1,6 @@
 //! How much memory and disk there is.
 use crate::ffi::*;
+use helios_core::Result;
 use helios_platform::{Computer, Memory, Moment};
 use objc2::{msg_send, rc::Retained, runtime::AnyObject};
 use std::{ffi::CString, os::unix::ffi::OsStrExt, path::Path, sync::OnceLock};
@@ -27,6 +28,13 @@ fn graphics() -> u64 {
 }
 
 impl Computer for MacComputer {
+    fn volume(&self) -> Result<(f32, bool)> {
+        crate::volume::volume()
+    }
+    fn set_volume(&self, to: f32, is_mute: bool) -> Result<()> {
+        crate::volume::set_volume(to, is_mute)
+    }
+
     fn now(&self) -> Moment {
         let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64);
         let mut clock = Clock::default();
@@ -60,6 +68,16 @@ impl Computer for MacComputer {
         }
         0
     }
+}
+
+/// How long this program has kept the processor busy so far. For `helios --feed`.
+#[cfg(debug_assertions)]
+pub fn busy() -> std::time::Duration {
+    let mut usage = RUsage::default();
+    // SAFETY: the structure is as long as the one in the header, and 0 means this program.
+    unsafe { getrusage(0, &raw mut usage) };
+    let time = |time: &TimeVal| std::time::Duration::from_micros(time.seconds as u64 * 1_000_000 + time.micros as u64);
+    time(&usage.user) + time(&usage.system)
 }
 
 #[cfg(test)]

@@ -2,12 +2,14 @@
 #![forbid(unsafe_code)]
 pub mod desk;
 pub mod displays;
+pub mod feed;
 pub mod picture;
 pub mod tree;
 pub mod voice;
 
 pub use desk::{Choice, Desk, DeskNews, SystemPage};
 pub use displays::{Display, Displays, edge_strips, from_bottom_left};
+pub use feed::Feed;
 pub use helios_core::{Point, Problem, Rect, Result, session::Away, settings::Keys};
 use std::{
     path::{Path, PathBuf},
@@ -30,6 +32,16 @@ pub struct WindowRef {
     pub title: String,
     pub frame: Rect,
     pub is_dialog: bool,
+}
+/// Tells one window from every other for as long as Helios runs, also from one of the same name at the same place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct WindowMark(pub u64);
+#[derive(Debug, Clone, PartialEq)]
+pub struct WindowThere {
+    pub mark: WindowMark,
+    pub window: WindowRef,
+    /// Where it is, or whether it asks something, could not be read. Then only the mark counts.
+    pub is_unsure: bool,
 }
 pub use helios_actions::Role;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -135,6 +147,10 @@ pub trait ScreenReader: Send + Sync {
     fn notice_menu(&self, app: &App, near: Point) -> bool;
     /// The control of this app that lies there.
     fn at(&self, app: &App, point: Point) -> Result<Option<Element>>;
+    /// The window that `read` has read last in this app. None if there was none.
+    fn window_read(&self, app: &App) -> Option<WindowMark>;
+    /// The window of this app that lies uppermost there, as it is now. A sheet belongs to its window. None if nobody knows.
+    fn window_at(&self, app: &App, point: Point) -> Option<WindowThere>;
     /// Browsers and apps made like them show what is in their pages only to whoever asks for it once. True if that was done just
     /// now: then it takes them a moment.
     fn wake(&self, app: &App) -> bool;
@@ -149,7 +165,10 @@ pub trait Surroundings: Send + Sync {
     fn owner_at(&self, point: Point) -> Option<u32>;
     /// Whether the names of controls are in English.
     fn is_english(&self) -> bool;
+    /// The display on which this place lies.
+    fn display_at(&self, point: Point) -> Option<Rect>;
 }
+#[derive(Clone)]
 pub struct Picture {
     pub rgba: Vec<u8>,
     pub width: u32,
@@ -353,4 +372,11 @@ pub trait Computer: Send + Sync {
     fn memory(&self) -> Memory;
     /// Bytes free on the disk this folder is or will be on.
     fn free_disk(&self, folder: &Path) -> u64;
+    /// How loud it is, from 0 to 1, and whether the sound is switched off.
+    fn volume(&self) -> Result<(f32, bool)> {
+        Err(Problem::new(helios_core::ErrorCode::Unsupported))
+    }
+    fn set_volume(&self, _to: f32, _is_mute: bool) -> Result<()> {
+        Err(Problem::new(helios_core::ErrorCode::Unsupported))
+    }
 }

@@ -49,6 +49,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return tour::look();
     }
     #[cfg(debug_assertions)]
+    if std::env::args().nth(1).as_deref() == Some("--feed") {
+        return tour::feed();
+    }
+    #[cfg(debug_assertions)]
     if std::env::args().nth(1).as_deref() == Some("--search") {
         return tour::search();
     }
@@ -77,9 +81,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(std::sync::Arc::new(answers) as _)
     };
     let system = parts::system(&settings)?;
+    let beside = helios_agent::aside::Aside::new(shelf.keeper().clone(), settings.clone()).with_journal(paths::logs());
     let app = helios_ui::App::new(system, settings, Some(shelf), Some(search), answers)?;
+    app.set_aside(beside);
+    app.keep_talks_in(paths::logs());
     app.connect_outside(known, outside_search);
-    app.start();
+    app.start(std::env::args().any(|word| word == "--quiet"));
     slint::run_event_loop_until_quit()?;
     Ok(())
 }

@@ -2,6 +2,7 @@
 //!
 //! The rule above all others: the microphone is never open and Helios never speaks without the orb on the screen. So the orb
 //! comes first and goes last, and whether it is there follows only from what voice really does.
+use super::aside::Back;
 use super::*;
 use helios_agent::{Asks, NewTask, Reply, TaskOrigin};
 use helios_core::{Arbiter, settings::VOICE_CORNER};
@@ -186,12 +187,32 @@ impl App {
             let order = voice.control.borrow_mut().take(news, now);
             self.carry_out(voice, order);
         }
+        // What the model made of something heard.
+        while let Some(back) = self.beside.get().and_then(Beside::take) {
+            self.follow(voice);
+            let order = match back {
+                Back::Judged(number, judged) => voice.control.borrow_mut().judged(number, judged, now),
+                Back::Answered(said, answer) if self.beside.get().is_some_and(|beside| beside.is_wanted(said.number)) => match answer {
+                    Some(answer) => {
+                        *voice.note.borrow_mut() = Some((answer.clone(), now + tunables::ASIDE_NOTE));
+                        self.say(helios_voice::Reply::Result, &answer, true);
+                        None
+                    }
+                    None => Some(Order::AddToTask(said.words)),
+                },
+                Back::Answered(..) => None,
+            };
+            self.carry_out(voice, order);
+        }
         self.refresh_voice();
     }
 
     pub(super) fn tick_voice(&self, now: Instant) {
         let Some(voice) = &self.voice else { return };
         self.follow(voice);
+        if let Some(beside) = self.beside.get() {
+            beside.break_off_late(now);
+        }
         let order = voice.control.borrow_mut().tick(now);
         self.carry_out(voice, order);
         self.refresh_voice();
@@ -201,17 +222,25 @@ impl App {
     /// Tells voice what Helios is busy with, and ends it behind a locked screen, where nobody sees the orb. A stop
     /// ends only what is being said.
     fn follow(&self, voice: &Voice) {
-        let (stops, is_locked, is_running) = {
+        let (stops, is_locked, is_running, asked_back) = {
             let model = self.model.borrow();
-            (model.arbiter.stops(), model.arbiter.is_locked(), model.is_running())
+            // A question in words: what is said next is its answer.
+            let asked_back =
+                matches!(&model.activity().phase, Phase::Done(text) | Phase::Unconfirmed(text) | Phase::NotDone(text) if text.trim_end().ends_with('?'));
+            (model.arbiter.stops(), model.arbiter.is_locked(), model.is_running(), asked_back && !model.is_running())
         };
         let mut control = voice.control.borrow_mut();
         let was_stopped = voice.stops.replace(stops) != stops;
+        if let Some(beside) = self.beside.get().filter(|_| was_stopped || is_locked) {
+            beside.drop_answer();
+        }
         if is_locked && control.state() != State::Off {
             control.end(Instant::now());
         } else if was_stopped {
             control.quiet(Instant::now());
         }
+        control.set_expects_answer(asked_back);
+        control.set_can_judge(self.beside.get().is_some_and(Beside::is_ready));
         // The card itself and not what the windows know of it: it counts from the moment in which it is there.
         control.set_scene(match self.approvals.card().map(|card| matches!(card.asks, Asks::Question(_))) {
             Some(true) => Scene::Question,
@@ -227,17 +256,37 @@ impl App {
         let note = |words: &str| *voice.note.borrow_mut() = Some((words.into(), Instant::now() + tunables::VOICE_NOTE));
         match order {
             // First what Helios is doing, and if that is nothing, the talk itself.
-            Order::Command(Said::Stop) if self.model.borrow().can_stop() => {
-                self.model.borrow_mut().stop_because(StopReason::Voice);
-                // Voice knows of its own stop. Taken for news, it would swallow the sentence after "stop". Any other stop still counts.
-                let stops = self.model.borrow().arbiter.stops();
-                if stops == voice.stops.get() + 1 {
-                    voice.stops.set(stops);
-                }
-            }
+            Order::Command(Said::Stop) if self.model.borrow().can_stop() => self.stop_by_voice(voice),
             Order::Command(Said::Stop) => self.end_voice(),
             Order::Command(Said::Pause) => self.model.borrow_mut().pause(),
             Order::Command(Said::Continue) => self.model.borrow_mut().resume(),
+            Order::Judge { number, words } => {
+                if let Some(beside) = self.beside.get() {
+                    // While a card is open, the task waits, and what is said is not about how it goes on.
+                    let model = self.model.borrow();
+                    let task = model.wish().filter(|_| self.approvals.card().is_none());
+                    beside.judge(number, words, task.map(Into::into));
+                }
+            }
+            Order::Talk(words) => {
+                let task = self.model.borrow().wish().map(String::from);
+                match (self.beside.get(), task) {
+                    (Some(beside), Some(task)) => beside.answer(words, task, self.announced()),
+                    // The task has ended meanwhile, so this is a question like any other.
+                    _ => {
+                        let task = self.spoken(words);
+                        self.model.borrow_mut().send(task);
+                    }
+                }
+            }
+            Order::Instead(words) => {
+                // First the stop, which also drops what waits.
+                if self.model.borrow().can_stop() {
+                    self.stop_by_voice(voice);
+                }
+                let task = self.spoken(words);
+                self.model.borrow_mut().send(task);
+            }
             Order::Command(Said::Helper) => note(&Problem::new(ErrorCode::NoHelper).message()),
             Order::NewTask(words) => {
                 let task = self.spoken(words);
@@ -260,6 +309,30 @@ impl App {
             Order::Failed(problem) => self.voice_failed(problem),
         }
         self.refresh();
+    }
+
+    fn stop_by_voice(&self, voice: &Voice) {
+        if let Some(beside) = self.beside.get() {
+            beside.drop_answer();
+        }
+        self.model.borrow_mut().stop_because(StopReason::Voice);
+        // Voice knows of its own stop. Taken for news, it would swallow the sentence after "stop". Any other stop still counts.
+        let stops = self.model.borrow().arbiter.stops();
+        if stops == voice.stops.get() + 1 {
+            voice.stops.set(stops);
+        }
+    }
+
+    /// The last things the running task has said of itself. A model that may have read a window wrote them, so they go only
+    /// into the answer and never to the judge.
+    fn announced(&self) -> Vec<String> {
+        let model = self.model.borrow();
+        let activity = model.activity();
+        let mut lines: Vec<String> = activity.recent.iter().rev().take(5).rev().cloned().collect();
+        if !matches!(activity.phase, Phase::Answering(_) | Phase::Saying(_)) {
+            lines.push(activity.phase.text());
+        }
+        lines
     }
 
     fn spoken(&self, request: String) -> NewTask {
@@ -400,6 +473,7 @@ impl App {
         let heard = if let State::Hearing(words) = voice.state() { words } else { String::new() };
         self.open_bar();
         if self.bar_is_open.get() && !heard.trim().is_empty() {
+            voice.control.borrow_mut().forget(); // it is in the bar now
             // After what stands in the bar from the last time.
             let draft = self.bar.borrow().text.trim().to_string();
             self.bar_window.set_words(format!("{draft} {} ", heard.trim()).trim_start().into());
@@ -411,7 +485,14 @@ impl App {
     pub(super) fn refresh_voice(&self) {
         let Some(voice) = &self.voice else { return };
         self.follow(voice);
+        let judging = voice.control.borrow().judging();
+        if let Some(beside) = self.beside.get() {
+            beside.keep_only(judging);
+        }
         let is_on = voice.state() != State::Off;
+        if let Some(beside) = self.beside.get().filter(|_| !voice.is_open()) {
+            beside.drop_answer();
+        }
         self.model.borrow_mut().set_voice(is_on);
         if is_on {
             if !self.show_orb(voice, false) {

@@ -64,6 +64,8 @@ struct Shared {
     folder: PathBuf,
     /// Asked just before loading: whether the model fits into memory right now, and how much of a conversation it can keep.
     fits: Fits,
+    /// The engine gets a second slot.
+    beside: bool,
     inner: Mutex<Inner>,
     changed: Condvar,
 }
@@ -81,7 +83,13 @@ impl Keeper {
     /// `folder` is for the socket, the key and the log; `engine` is the program.
     pub fn new(cages: Arc<dyn Cages>, engine: PathBuf, folder: PathBuf, fits: impl Fn(&Model) -> Result<u64> + Send + Sync + 'static) -> Self {
         let inner = Inner { model: None, state: State::Off, run: 0, child: None, users: 0, until: Instant::now(), way: None, rooms: 0 };
-        Self(Arc::new(Shared { cages, engine, folder, fits: Box::new(fits), inner: Mutex::new(inner), changed: Condvar::new() }))
+        Self(Arc::new(Shared { cages, engine, folder, fits: Box::new(fits), beside: false, inner: Mutex::new(inner), changed: Condvar::new() }))
+    }
+
+    /// With a second slot, `ask_beside` is answered while `ask` still writes. Set it before the keeper is handed to anybody.
+    pub fn with_beside(mut self) -> Self {
+        Arc::get_mut(&mut self.0).expect("nobody else has it yet").beside = true;
+        self
     }
 
     fn inner(&self) -> MutexGuard<'_, Inner> {
@@ -195,8 +203,15 @@ impl Keeper {
         let _ = fs::remove_file(&key_file);
         let key = secret();
         private_file(&key_file).and_then(|mut file| file.write_all(key.as_bytes())).map_err(broken)?;
-        let launch =
-            Launch { weights: &model.weights, vision: model.vision.as_deref(), socket: &socket, key: &key_file, context, repairs: model.repairs.clone() };
+        let launch = Launch {
+            weights: &model.weights,
+            vision: model.vision.as_deref(),
+            socket: &socket,
+            key: &key_file,
+            context,
+            beside: self.0.beside,
+            repairs: model.repairs.clone(),
+        };
         let readable: Vec<_> = [Some(&model.weights), model.vision.as_ref(), Some(&key_file)].into_iter().flatten().cloned().collect();
         let child = self.0.cages.start(Cage::Engine, &self.0.engine, &arguments(&launch), &readable, &self.own())?;
         {
@@ -247,11 +262,8 @@ impl Keeper {
     pub fn ask(&self, messages: &[Message], limit: u32, form: Option<&Form>, stop: (&StopSignal, StopToken), tell: &mut dyn FnMut(&str)) -> Result<Answer> {
         self.open();
         let answer = self.ready(stop).and_then(|()| match form {
-            None => self.talk(chat::body(messages, limit, None), limit, None, stop, tell),
-            Some(form) => {
-                let way = self.way(stop)?.ok_or_else(|| Problem::new(ErrorCode::BadReply).because("takes no form"))?;
-                self.talk(chat::body(messages, limit, Some((form, way))), limit, Some((form, way)), stop, tell)
-            }
+            None => self.talk(chat::body(messages, limit, None, self.slot(0)), limit, None, stop, tell),
+            Some(form) => self.formed(messages, limit, form, self.slot(0), stop, tell),
         });
         self.close(helios_core::tunables::MODEL_IDLE);
         // Closing the connection looks like a dead engine from here. What counts is why.
@@ -262,10 +274,44 @@ impl Keeper {
     /// Asks the model to think before it answers, in its own words and in no form.
     pub fn think(&self, messages: &[Message], limit: u32, stop: (&StopSignal, StopToken)) -> Result<Answer> {
         self.open();
-        let answer = self.ready(stop).and_then(|()| self.talk(chat::thinking(messages, limit), limit, None, stop, &mut |_| ()));
+        let answer = self.ready(stop).and_then(|()| self.talk(chat::thinking(messages, limit, self.slot(0)), limit, None, stop, &mut |_| ()));
         self.close(helios_core::tunables::MODEL_IDLE);
         stop.0.check(stop.1)?;
         answer
+    }
+
+    /// A short question beside whatever is being asked. It loads nothing: without a model that is ready there is no answer.
+    pub fn ask_beside(&self, messages: &[Message], limit: u32, form: &Form, stop: (&StopSignal, StopToken), tell: &mut dyn FnMut(&str)) -> Result<Answer> {
+        let run = {
+            let mut inner = self.inner();
+            if inner.state != State::Ready {
+                return Err(Problem::new(ErrorCode::NoModel));
+            }
+            inner.users += 1;
+            inner.run
+        };
+        let answer = self.formed(messages, limit, form, self.slot(1), stop, tell);
+        self.close(helios_core::tunables::MODEL_IDLE);
+        stop.0.check(stop.1)?;
+        // Let go meanwhile, to make room for another model: then there was no model for this, and nothing has crashed.
+        answer.map_err(|problem| if self.inner().run == run { problem } else { Problem::new(ErrorCode::NoModel) })
+    }
+
+    fn slot(&self, slot: u8) -> Option<u8> {
+        self.0.beside.then_some(slot)
+    }
+
+    fn formed(
+        &self,
+        messages: &[Message],
+        limit: u32,
+        form: &Form,
+        slot: Option<u8>,
+        stop: (&StopSignal, StopToken),
+        tell: &mut dyn FnMut(&str),
+    ) -> Result<Answer> {
+        let way = self.way(slot, stop)?.ok_or_else(|| Problem::new(ErrorCode::BadReply).because("takes no form"))?;
+        self.talk(chat::body(messages, limit, Some((form, way)), slot), limit, Some((form, way)), stop, tell)
     }
 
     /// Waits until the model is loaded.
@@ -288,7 +334,7 @@ impl Keeper {
     }
 
     /// Tries out once how this model takes a form.
-    fn way(&self, stop: (&StopSignal, StopToken)) -> Result<Option<Way>> {
+    fn way(&self, slot: Option<u8>, stop: (&StopSignal, StopToken)) -> Result<Option<Way>> {
         if let Some(way) = self.inner().way {
             return Ok(way);
         }
@@ -296,7 +342,7 @@ impl Keeper {
         let question = [Message::new(Speaker::User, "Answer with JSON: {\"say\":\"hello\",\"ok\":true}")];
         let (mut found, mut failed) = (None, None);
         for way in [Way::Direct, Way::Continued] {
-            let reply = self.talk(chat::body(&question, 40, Some((&form, way))), 40, Some((&form, way)), stop, &mut |_| ());
+            let reply = self.talk(chat::body(&question, 40, Some((&form, way)), slot), 40, Some((&form, way)), stop, &mut |_| ());
             stop.0.check(stop.1)?;
             match reply {
                 Ok(reply) if helios_core::Json::parse(reply.text.trim().as_bytes()).is_ok_and(|json| json.get("ok").is_some()) => {

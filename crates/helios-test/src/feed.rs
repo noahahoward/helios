@@ -1,0 +1,122 @@
+//! A running picture that a test has painted.
+use helios_core::{ErrorCode, Problem, Rect, Result};
+use helios_platform::{App, Feed, Picture, WindowRef};
+use std::{
+    sync::{Arc, Mutex, MutexGuard},
+    time::Instant,
+};
+
+type Then = Box<dyn FnOnce() + Send>;
+
+#[derive(Default)]
+struct State {
+    /// The part of the screen it shows, while it runs.
+    shows: Option<Rect>,
+    /// Parts of the screen with their brightness. Everything else is grey.
+    painted: Vec<(Rect, u8)>,
+    refuses: Option<ErrorCode>,
+    lost: Option<ErrorCode>,
+    then: Option<Then>,
+    /// Runs before the look with this number, counted from the beginning.
+    later: Option<(usize, Then)>,
+    looks: usize,
+    log: Vec<String>,
+}
+
+#[derive(Default)]
+pub struct FakeFeed(Mutex<State>);
+
+impl FakeFeed {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.0.lock().unwrap_or_else(|broken| broken.into_inner())
+    }
+    pub fn new() -> Arc<Self> {
+        Arc::default()
+    }
+    pub fn is_on(&self) -> bool {
+        self.state().shows.is_some()
+    }
+    pub fn paint(&self, part: Rect, brightness: u8) {
+        self.state().painted.push((part, brightness));
+    }
+    /// Runs this just before somebody looks for the `number`th time.
+    pub fn before_look(&self, number: usize, run: impl FnOnce() + Send + 'static) {
+        self.state().later = Some((number, Box::new(run)));
+    }
+    pub fn looks(&self) -> usize {
+        self.state().looks
+    }
+    /// It cannot begin, for this reason. None: it can again.
+    pub fn refuses(&self, why: Option<ErrorCode>) {
+        self.state().refuses = why;
+    }
+    /// The system or the user ends the one that runs.
+    pub fn ends(&self, why: ErrorCode) {
+        self.state().lost = Some(why);
+    }
+    /// Runs this the next time it begins, just before it does.
+    pub fn before_it_begins(&self, run: impl FnOnce() + Send + 'static) {
+        self.state().then = Some(Box::new(run));
+    }
+    /// What has happened since the last look.
+    pub fn log(&self) -> Vec<String> {
+        std::mem::take(&mut self.state().log)
+    }
+}
+
+impl Feed for FakeFeed {
+    fn watch(&self, app: &App, window: &WindowRef) -> Result<()> {
+        let then = self.state().then.take();
+        if let Some(run) = then {
+            run();
+        }
+        let mut state = self.state();
+        let Rect { x, y, width, height } = window.frame;
+        state.log.push(format!("watch {} {x} {y} {width} {height}", app.name));
+        state.lost = None;
+        if let Some(why) = state.refuses {
+            state.shows = None;
+            return Err(Problem::new(why));
+        }
+        state.shows = Some(window.frame);
+        Ok(())
+    }
+
+    /// One pixel for every point.
+    fn newest(&self, _: Instant) -> Result<Picture> {
+        let mut state = self.state();
+        state.looks += 1;
+        let looks = state.looks;
+        if let Some((_, run)) = state.later.take_if(|(number, _)| *number == looks) {
+            drop(state);
+            run();
+            state = self.state();
+        }
+        if let Some(why) = state.lost.take() {
+            state.shows = None;
+            return Err(Problem::new(why));
+        }
+        let captured = state.shows.ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;
+        let (width, height) = (captured.width as usize, captured.height as usize);
+        let mut rgba = [128, 128, 128, 255].repeat(width * height);
+        for (part, brightness) in &state.painted {
+            let Some(part) = part.overlap(&captured) else { continue };
+            for y in (part.y - captured.y) as usize..((part.y + part.height - captured.y) as usize).min(height) {
+                let row = (part.x - captured.x) as usize..((part.x + part.width - captured.x) as usize).min(width);
+                rgba[(y * width + row.start) * 4..(y * width + row.end) * 4].as_chunks_mut::<4>().0.fill([*brightness, *brightness, *brightness, 255]);
+            }
+        }
+        Ok(Picture { rgba, width: width as u32, height: height as u32, captured })
+    }
+
+    fn jpeg(&self, _: &Picture) -> Result<Vec<u8>> {
+        Ok(b"\xff\xd8\xfffake".to_vec())
+    }
+
+    fn stop(&self) {
+        let mut state = self.state();
+        if state.shows.take().is_some() {
+            state.log.push("stop".into());
+        }
+    }
+}

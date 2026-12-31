@@ -67,12 +67,12 @@ if [ "$mode" = install ]; then
   fi
   mv "$app" "$app.old"
   if ! mv "$app.new" "$app"; then
-    mv "$app.old" "$app"; [ -n "${HELIOS_BUILD:-}" ] || open "$app"
+    mv "$app.old" "$app"; [ -n "${HELIOS_BUILD:-}" ] || open -g "$app" --args --quiet
     die "The new version could not be put in place. The old one is back."
   fi
   rm -rf "$app.old" "$ready"
   say "opening…"
-  [ -n "${HELIOS_BUILD:-}" ] || open "$app"
+  [ -n "${HELIOS_BUILD:-}" ] || open -g "$app" --args --quiet
   exit 0
 fi
 

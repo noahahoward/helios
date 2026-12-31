@@ -20,8 +20,18 @@ what has changed for the user goes into `CHANGELOG.md`.
 - [ ] Other people talking near the microphone: better listening gets about one word in ten wrong then. A filter that knows the voice of
       the user would help.
 - [ ] Ask a browser for its page already when the bar opens over it. The first look at one takes about two seconds.
-- [ ] MiniCPM5 15B said once that it had written a text and had done nothing. An answer that claims something was done should be
-      compared with what was done.
+- [ ] The whole display as live picture, so that Helios can use the Dock, the menu bar and several apps.
+- [ ] Saved actions: what has worked once is done the next time without the model, checked at every step, with a list to delete from.
+- [ ] Talking during a task: the answer does not see what came of each step, and does not remember the last exchange.
+- [ ] Try the microphone of the Mac with Bluetooth headphones on, and with the lid closed.
+- [ ] Judging what was said, with Qwen3.5 4B: 36 of 40 right. A remark without a request is sometimes taken for mumbling.
+- [ ] Started at login, Helios opens its window. It should come up as quietly as after an update.
+- [ ] Live picture: try it with a second display, a locked screen and Escape.
+- [ ] Find out for each model whether it points well before it may click in the picture.
+- [ ] Drag between two places in the picture.
+- [ ] Two wishes in one sentence: Qwen3.5 4B often does only the first ("open the page and remind me").
+- [ ] An answer that claims more than was done (one of two things) is not noticed.
+- [ ] Measure how often small models are wrong about what their answer claims, and whether the list of English words is still needed.
 - [ ] Qwen3.5 2B looks into the app in front too often (19 of 26 everyday sentences right, the others 22 to 26).
 - [ ] What is said into an answer can begin with up to 0.8 s of Helios' own words.
 - [ ] Text scrolled out of sight in a dialog of the system is not noticed.
@@ -30,8 +40,8 @@ what has changed for the user goes into `CHANGELOG.md`.
 
 - [ ] The separate browser window and small controllers for fast jobs, connected to the app. Before that: ask the browser itself
       whether anything on the page was not read (closed parts of a page, text made by its style sheet).
-- [ ] A bigger helper model for big jobs.
-- [ ] Pictures: look at a window whose controls cannot be read, and click there.
+- [ ] A stronger model that thinks for the quick one: for big jobs, deep analysis and after repeated errors.
+- [ ] Small programs the model writes for games and other fast things, with a list where they can be ended.
 - [ ] Wait for a missing permission instead of ending the task.
 - [ ] Rules for names of buttons in other languages than English.
 - [ ] Push to talk.

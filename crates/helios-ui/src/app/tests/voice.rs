@@ -2,6 +2,8 @@
 use super::*;
 use helios_actions::Category;
 use helios_agent::{Answer, Reply, TaskOrigin};
+use helios_core::StopSignal;
+use helios_engine::{Keeper, Model};
 use helios_platform::Mic;
 use helios_screens::{OrbFace, VoiceSign};
 use helios_voice::{SPOKEN_REPLIES, SpokenReplies};
@@ -710,4 +712,172 @@ fn a_broken_microphone_hides_nothing() {
         b.hear();
         assert_eq!((b.status().as_str(), b.app.status.get_aside().as_str()), ("No microphone found.", ""), "said once is enough");
     }
+}
+
+// Whether what was said is meant for Helios
+
+/// A model that judges, loaded, whose second slot says these things one after the other.
+struct Judge {
+    engine: helios_test::ScriptedEngine,
+    keeper: Keeper,
+    folder: std::path::PathBuf,
+}
+impl Drop for Judge {
+    fn drop(&mut self) {
+        self.keeper.end();
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+impl Judge {
+    fn of(b: &Bench, name: &str, says: &[&str]) -> Self {
+        let engine = helios_test::ScriptedEngine::default();
+        engine.beside.lock().unwrap().extend(says.iter().map(|text| text.to_string()));
+        let folder = std::env::temp_dir().join(format!("hv-{name}-{}", std::process::id()));
+        let keeper = Keeper::new(Arc::new(engine.clone()), "/engine".into(), folder.clone(), |_| Ok(16_384)).with_beside();
+        keeper.choose(Some(Model { name: "Holo".into(), weights: "/w".into(), vision: None, repairs: vec![] }));
+        keeper.open();
+        let signal = StopSignal::default();
+        keeper.ready((&signal, signal.token())).unwrap();
+        b.app.set_aside(helios_agent::aside::Aside::new(keeper.clone(), b.app.settings.clone()));
+        Self { engine, keeper, folder }
+    }
+    fn asked(&self) -> usize {
+        self.engine.asked.lock().unwrap().len()
+    }
+}
+
+#[test]
+fn a_mumble_is_dropped_without_a_word() {
+    let b = Bench::working("voice-mumble").talking();
+    let judge = Judge::of(&b, "mumble", &[r#"{"heard":"ignore"}"#]);
+    b.says("hmm where did I put that");
+    b.until("judged", |b| judge.asked() == 1 && b.hold().is_none());
+    b.hear();
+    assert_eq!((b.seen().len(), b.orb(), b.app.status.window().is_visible()), (1, (OrbFace::Thinking, String::new()), true));
+}
+
+#[test]
+fn a_request_goes_and_an_unfinished_one_waits() {
+    let b = Bench::known("voice-judged").talking();
+    let judge = Judge::of(&b, "judged", &[r#"{"heard":"wait"}"#, r#"{"heard":"go"}"#]);
+    b.says("open the");
+    b.until("judged", |b| judge.asked() == 1 && b.hold().is_none());
+    assert_eq!((b.seen().len(), b.orb().1.as_str()), (0, "open the"), "it keeps listening");
+    b.says("browser");
+    b.until("it runs", |b| b.seen().last() == Some(&("run", "open the browser".into())));
+}
+
+/// Nothing about it says that the model is missing. The words count.
+#[test]
+fn without_an_answer_from_the_model_the_words_count() {
+    let b = Bench::known("voice-unjudged").talking();
+    let judge = Judge::of(&b, "unjudged", &["nonsense"]);
+    b.says("open the browser");
+    b.until("it runs", |b| b.seen().len() == 1);
+    judge.keeper.end();
+    b.says("and the mail");
+    assert_eq!(b.seen().last(), Some(&("add", "and the mail".into())), "at once");
+}
+
+#[test]
+fn the_answer_to_a_question_in_words_is_not_judged() {
+    let b = Bench::known("voice-asked-back").talking();
+    let judge = Judge::of(&b, "asked-back", &[r#"{"heard":"go"}"#]);
+    b.says("open it");
+    b.until("it runs", |b| b.seen().len() == 1);
+    b.end.send(Phase::Done("Which one do you mean?".into())).unwrap();
+    b.until("the question", |b| b.status() == "Which one do you mean?");
+    while b.voice.is_playing() {
+        b.played();
+    }
+    sleep(NO_ECHO);
+    b.says("the blue one");
+    b.until("it runs", |b| b.seen().last() == Some(&("run", "the blue one".into())));
+    assert_eq!(judge.asked(), 1);
+}
+
+// Talking while it works
+
+#[test]
+fn a_question_is_answered_while_the_task_goes_on() {
+    let b = Bench::working("voice-aside").talking();
+    let judge = Judge::of(&b, "aside", &[r#"{"heard":"talk"}"#, r#"{"say":"Yes, I can hear you.","claims":"nothing"}"#]);
+    b.says("can you hear me");
+    b.until("the answer", |b| b.orb().1 == "Yes, I can hear you.");
+    b.hear();
+    assert_eq!((b.said(), b.hold(), b.seen().len()), (vec!["Yes, I can hear you.".to_string()], None, 1), "nothing went to the task");
+    assert!(b.app.model.borrow().is_running());
+    let asked = judge.engine.asked.lock().unwrap().clone();
+    assert!(asked[0].contains("first") && asked[1].contains("first"), "it knows what the task is");
+}
+
+#[test]
+fn an_answer_that_claims_something_is_not_said_and_the_task_gets_the_words() {
+    let b = Bench::working("voice-claim").talking();
+    let _judge = Judge::of(&b, "claim", &[r#"{"heard":"talk"}"#, r#"{"say":"I've sent it.","claims":"done"}"#]);
+    b.says("did you send it");
+    b.until("noted", |b| b.seen().last() == Some(&("add", "did you send it".into())));
+    assert!(b.said().is_empty());
+}
+
+#[test]
+fn another_wish_takes_the_place_of_the_task() {
+    let b = Bench::working("voice-instead").talking();
+    let _judge = Judge::of(&b, "instead", &[r#"{"heard":"instead"}"#]);
+    let stops = b.stops();
+    b.says("forget that, open my mail");
+    b.until("stopping", |b| b.stops() == stops + 1);
+    b.end.send(Phase::Stopped).unwrap();
+    b.until("the new one", |b| b.seen().last() == Some(&("run", "forget that, open my mail".into())));
+    b.check();
+    assert!(b.voice.is_open(), "the talk goes on");
+}
+
+/// A stop after the question: no answer comes after it.
+#[test]
+fn no_answer_after_a_stop() {
+    let b = Bench::working("voice-late-answer").talking();
+    let judge = Judge::of(&b, "late-answer", &[r#"{"heard":"talk"}"#, r#"{"say":"Yes.","claims":"nothing"}"#]);
+    b.says("can you hear me");
+    b.until("asked", |_| judge.asked() >= 1);
+    b.app.model.borrow_mut().stop();
+    b.end.send(Phase::Stopped).unwrap();
+    b.until("stopped", |b| b.status() == "Stopped" && b.hold().is_none());
+    sleep(Duration::from_millis(50));
+    b.hear();
+    assert!(b.said().is_empty() && b.seen().len() == 1);
+}
+
+/// Also a stop that was spoken, which voice does not count as news.
+#[test]
+fn no_answer_after_a_spoken_stop() {
+    let b = Bench::working("voice-stop-answer").talking();
+    let judge = Judge::of(&b, "stop-answer", &[r#"{"heard":"talk"}"#, r#"{"say":"Yes.","claims":"nothing"}"#]);
+    *judge.engine.slow.lock().unwrap() = Some("what you announced".into());
+    b.says("can you hear me");
+    b.until("the answer is being written", |_| judge.asked() == 2);
+    b.says("stop");
+    b.end.send(Phase::Stopped).unwrap();
+    b.until("stopped", |b| b.status() == "Stopped" && b.hold().is_none());
+    *judge.engine.slow.lock().unwrap() = None;
+    sleep(Duration::from_millis(50));
+    b.hear();
+    assert!(b.said().is_empty() && b.seen().len() == 1 && b.orb().1 != "Yes.");
+}
+
+#[test]
+fn a_hum_after_a_question_in_words_is_an_answer() {
+    let b = Bench::known("voice-hum").talking();
+    let judge = Judge::of(&b, "hum", &[r#"{"heard":"go"}"#, r#"{"heard":"ignore"}"#]);
+    b.says("open it");
+    b.until("it runs", |b| b.seen().len() == 1);
+    b.end.send(Phase::Done("Should I open it?".into())).unwrap();
+    b.until("the question", |b| b.status() == "Should I open it?");
+    while b.voice.is_playing() {
+        b.played();
+    }
+    sleep(NO_ECHO);
+    b.says("Mm-hmm.");
+    b.until("it runs", |b| b.seen().last() == Some(&("run", "Mm-hmm.".into())));
+    assert_eq!(judge.asked(), 1);
 }

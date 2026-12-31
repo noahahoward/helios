@@ -7,6 +7,7 @@ publish.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
+dispatch2 = { version = "0.3", default-features = false, features = ["alloc", "objc2"] }
 helios-core = { path = "../helios-core" }
 helios-platform = { path = "../helios-platform" }
 objc2 = { version = "0.6", features = ["exception"] }
@@ -17,7 +18,7 @@ objc2-core-graphics = "0.3"
 objc2-foundation = "0.3"
 objc2-image-io = { version = "0.3", default-features = false, features = ["CGImageDestination", "objc2-core-graphics"] }
 objc2-quartz-core = "0.3"
-objc2-screen-capture-kit = { version = "0.3", default-features = false, features = ["SCError", "SCScreenshotManager", "SCShareableContent", "SCStream", "block2", "libc", "objc2-core-foundation", "objc2-core-graphics"] }
+objc2-screen-capture-kit = { version = "0.3", default-features = false, features = ["SCError", "SCScreenshotManager", "SCShareableContent", "SCStream", "block2", "dispatch2", "libc", "objc2-core-foundation", "objc2-core-graphics"] }
 objc2-vision = { version = "0.3", default-features = false, features = ["VNObservation", "VNRecognizeTextRequest", "VNRequest", "VNRequestHandler", "VNTypes", "objc2-core-foundation", "objc2-core-graphics"] }
 objc2-speech = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-avf-audio", "SFErrors", "SFSpeechRecognitionMetadata", "SFSpeechRecognitionRequest", "SFSpeechRecognitionResult", "SFSpeechRecognitionTask", "SFSpeechRecognitionTaskHint", "SFSpeechRecognizer", "SFTranscription"] }
 raw-window-handle = "0.6"

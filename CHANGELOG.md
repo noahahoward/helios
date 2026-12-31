@@ -4,6 +4,56 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.13.0 — 2026-12-31
+Still in progress, and still no app to download.
+- You can talk to Helios while it works. It answers questions at once and goes on, takes new directions, or drops the task for another.
+- With Bluetooth headphones on, Helios listens through the microphone of the Mac, so that music and films keep their good sound.
+- Full autonomy: a button that sends and pays at once still asks, and so does one nobody knows beside a price. The question before you
+  switch it on names everything it allows.
+
+## 0.12.0 — 2026-12-31
+Still in progress, and still no app to download.
+- Helios knows which app is for what: "send a text to Ada that dinner is ready" goes to Messages, writes it and asks before it sends.
+- Full autonomy, a switch in the settings that is off until you turn it on: Helios then sends, deletes and installs without asking. It
+  still asks before it spends money and never types passwords.
+- A no is enough: it does not ask for the same thing again in another way.
+- What is written into a message is no longer taken for sent.
+
+## 0.11.1 — 2026-12-31
+Still in progress, and still no app to download.
+- "You are in control" no longer comes up right after Return or a click on Continue, although nobody has touched anything.
+- Everything that is to be done in an app begins with a look at its window, and Helios says nothing about your screen that it has not
+  just seen.
+- Talk that was not meant for Helios is not kept, not even if you save your conversations.
+
+## 0.11.0 — 2026-12-31
+Still in progress, and still no app to download.
+- Told to press, play or look at something, Helios looks at the window before it says a word. It no longer answers "it is already
+  playing" without having looked.
+- "Turn the volume down", "mute", "volume to 30": Helios changes how loud your Mac is.
+- It ignores mumbling and talk that is not meant for it, and waits if you stop in the middle of a sentence.
+- Pausing and playing a video takes one step instead of three: a button that has changed from Pause to Play is proof enough.
+
+## 0.10.0 — 2026-12-31
+Still in progress, and still no app to download.
+- Helios sees the window it works in. A model that can see gets a live picture with every step and can click what is in no list of
+  controls, such as buttons on a video. The pictures stay in memory on this computer, and only while Helios works in an app. Escape, a
+  pause or a locked screen ends them at once.
+- If nobody knows what lies at a place, Helios asks. If the window has moved or looks different, it looks again before it clicks.
+- Play, pause, mute and full screen on video pages need no yes any more.
+- After an update Helios comes back quietly, without opening its window.
+- You decide whether Helios saves your conversations: what you say, what it answers and what it does, in a file on your computer. It
+  asks on the first pages and is off until you switch it on. Under your name you can look at them and delete them.
+
+## 0.9.0 — 2026-12-31
+Still in progress, and still no app to download.
+- When Helios says it will do something, it does it, or tells you plainly that it was not done. It no longer calls something done when it
+  only looked, when it failed, or when you said no.
+- "Open Mail" works at once, without asking the model.
+- Helios can move your pointer to a part of the screen when you ask for it.
+- In browsers it always sees the tabs and buttons, however long the page is, and knows the shortcuts for tabs and addresses.
+- After a stop it no longer forgets which apps there are, and it does not repeat an old "I cannot" for ever.
+
 ## 0.8.0 — 2026-12-31
 Still in progress, and still no app to download.
 - Helios can understand you far better than with the dictation of the Mac, also with noise and other people talking. Get it once under

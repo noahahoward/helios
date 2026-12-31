@@ -51,6 +51,8 @@ pub struct Assessment {
     pub category: Category,
     /// What decided, for the history.
     pub rule: &'static str,
+    /// One of the rules says that it may cost money or give away a secret, whichever of them has decided.
+    pub may_cost: bool,
 }
 
 /// A control as it really is on the screen.
@@ -209,7 +211,14 @@ fn effects<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
             vec![Look]
         }
         Action::OpenApp(_) | Action::OpenPath(_) => vec![Open],
-        Action::Click(_) | Action::ClickAt { .. } => press(facts, target),
+        Action::Click(_) => press(facts, target),
+        Action::ClickAt { .. } => {
+            let mut all = press(facts, target);
+            if target.is_some_and(|target| !is_known_control(target)) {
+                all.push(Anything);
+            }
+            all
+        }
         Action::DoubleClick(_) => match target {
             Some(target) if target.role != Role::MenuItem && (is_finder(facts) || !facts.files.is_empty()) => {
                 // A row or a picture stands for the file. A button does what it says, whatever else hangs on it.
@@ -246,6 +255,30 @@ fn effects<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
             all
         }
     }
+}
+
+/// Whether what lies at a place in the picture is a control with a name. A model that chooses one from the list knows what it is.
+/// One that points at a picture has only seen something, so only kinds that do as a whole what their name says count. Rows and
+/// cells are not among them: something without a name may lie inside, such as a bin, and the system names only what is around it.
+pub fn is_known_control(target: &Target) -> bool {
+    let has_name = std::iter::once(&target.label).chain(&target.names).any(|name| !words::plain(name).trim().is_empty());
+    let is_control = matches!(
+        target.role,
+        Role::Button
+            | Role::Link
+            | Role::Field
+            | Role::TextArea
+            | Role::SecureField
+            | Role::Checkbox
+            | Role::Radio
+            | Role::Popup
+            | Role::MenuItem
+            | Role::Tab
+            | Role::Slider
+            | Role::Stepper
+            | Role::Disclosure
+    );
+    has_name && is_control
 }
 
 fn name(target: &Target) -> Name<'_> {
@@ -446,7 +479,7 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
         }
     };
     // Every single name has to be harmless. One that says something else means that the page hides something.
-    let is_harmless = in_page && all.iter().all(|name| is(name, words::PAGE_HARMLESS));
+    let is_harmless = in_page && all.iter().all(|name| is(words::without_key(name), words::PAGE_HARMLESS));
     let is_calculator = facts.app.eq_ignore_ascii_case("com.apple.calculator");
     let is_half_read = facts.is_half_read || facts.dialog.iter().any(|text| words::is_cut(text));
     // In a dialog any name may be the yes. Only the ways out are known.
@@ -561,16 +594,25 @@ fn guards(facts: &Facts, effects: &[Effect]) -> Vec<Found> {
 
 /// What is forbidden wins, then what asks every time, then what the user may have allowed for the whole task. In another order a
 /// yes for the task would cover what has to be asked every time.
+/// Whether money or a secret may go with it. Nobody knows what a button without a name does, so a price near it is enough.
+fn may_cost(facts: &Facts, found: &[Found]) -> bool {
+    let has = |any: &[Category]| found.iter().any(|(_, _, category)| any.contains(category));
+    let says_price = |text: &String| words::is_price(text) || text.split_whitespace().any(words::is_price);
+    has(&[Category::Purchase, Category::Share, Category::Credential])
+        || has(&[Category::Unknown, Category::Submit]) && (facts.nearby.iter().any(says_price) || facts.dialog.iter().any(says_price))
+}
+
 pub fn assess(facts: &Facts) -> Assessment {
     let effects = effects(facts);
     let mut found = guards(facts, &effects);
     found.extend(effects.iter().flat_map(|effect| judge(facts, effect)));
     let first = |level, for_task| found.iter().find(|(_, found, category)| *found == level && category.can_be_allowed_for_task() == for_task);
     let decides = first(Level::Never, false).or_else(|| first(Level::Ask, false)).or_else(|| first(Level::Ask, true));
-    decides.map_or(Assessment { level: Level::Low, category: Category::Nothing, rule: "harmless" }, |(rule, level, category)| Assessment {
+    decides.map_or(Assessment { level: Level::Low, category: Category::Nothing, rule: "harmless", may_cost: false }, |(rule, level, category)| Assessment {
         level: *level,
         category: *category,
         rule,
+        may_cost: may_cost(facts, &found),
     })
 }
 

@@ -1,6 +1,11 @@
 //! A second model is asked for a plan. Both engines say what the test has prepared.
 use super::*;
 use crate::thinker::Thinker;
+use helios_engine::{
+    Speaker,
+    chat::{Form, Message},
+};
+use std::time::Duration;
 
 /// The app bench, with a model that thinks in an engine of its own.
 struct Two {
@@ -207,4 +212,41 @@ fn a_model_that_does_not_fit_is_not_tried_again() {
     let first = tries.load(SeqCst);
     assert!(!t.b.asked()[1].contains(OFFERED), "{}", t.b.asked()[1]);
     assert!(first > 0 && tries.load(SeqCst) == first);
+}
+
+/// The second conversation beside a task uses the same engine. When that one makes room, its question has no model: nothing waits
+/// for it and nothing has crashed. Also while it still tries out how the model takes a form.
+#[test]
+fn a_side_question_ends_quietly_when_the_model_makes_room() {
+    for (name, hangs_at) in [("s-asked", "overheard"), ("s-probe", "Answer with JSON")] {
+        let engine = ScriptedEngine::new(&[]);
+        let folder = std::env::temp_dir().join(format!("ht-{name}-{}", std::process::id()));
+        let keeper = Keeper::new(Arc::new(engine.clone()), "/engine".into(), folder.clone(), |_| Ok(16_384)).with_beside();
+        keeper.choose(Some(model("Holo", "/w")));
+        let signal = StopSignal::default();
+        keeper.open();
+        keeper.ready((&signal, signal.token())).unwrap();
+        *lock(&engine.slow) = Some(hangs_at.into());
+        let side = {
+            let (keeper, signal) = (keeper.clone(), signal.clone());
+            move || {
+                let form = Form { start: "{\"say\":\"".into(), rules: "root ::= \"\\\"}\"\n".into(), schema: String::new() };
+                let words = [Message::new(Speaker::User, "overheard")];
+                keeper.ask_beside(&words, 10, &form, (&signal, signal.token()), &mut |_| ()).map(|answer| answer.text).map_err(|problem| problem.code)
+            }
+        };
+        let asked = thread::spawn(side.clone());
+        thread::sleep(Duration::from_millis(100));
+        assert!(!asked.is_finished());
+        let room = keeper.make_room();
+        assert_eq!(asked.join().unwrap(), Err(ErrorCode::NoModel), "{name}");
+        assert_eq!(side(), Err(ErrorCode::NoModel), "nor while the room is held");
+        *lock(&engine.slow) = None;
+        lock(&engine.beside).push_back("back".into());
+        drop(room);
+        keeper.ready((&signal, signal.token())).unwrap();
+        assert!(side().is_ok_and(|text| text.ends_with("back")), "{name}: it takes a form as before");
+        keeper.end();
+        let _ = fs::remove_dir_all(folder);
+    }
 }

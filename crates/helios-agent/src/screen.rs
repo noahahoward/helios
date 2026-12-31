@@ -3,7 +3,8 @@
 //! decided in `act`.
 use crate::{
     NewTask, Phase, Question, Reply,
-    act::{Hand, Verdict, Work},
+    act::{Hand, Verdict, Work, point},
+    eyes::{Eyes, Sight},
     scene::Scene,
 };
 use helios_actions::{Action, Choices, Group, Step, text::clean};
@@ -13,6 +14,7 @@ use helios_platform::{App, Element, State, Tree};
 use std::{
     collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
+    time::Instant,
 };
 
 /// Actions before the user is asked whether it should go on.
@@ -33,6 +35,8 @@ pub struct Screen {
     pub hand: Hand,
     /// Notices when the user takes the mouse or the keyboard. Runs only while Helios works in an app.
     pub takeover: Option<Takeover>,
+    /// For models that see. Without them every model works from the list of controls alone.
+    pub eyes: Option<Eyes>,
 }
 
 /// One task that works in an app. While it exists, the user's hands are watched.
@@ -47,8 +51,14 @@ pub(crate) struct Seat<'a> {
     /// How often an action was tried on the same screen, and whether something came of it.
     tried: HashMap<u64, (usize, bool)>,
     is_challenged: bool,
+    /// None if the model cannot see.
+    sight: Option<Sight<'a>>,
+    /// What the model is told about the picture, or about why there is none. Empty if it cannot see.
+    about_picture: &'static str,
     /// The control it has just pressed with success, as it was before, and how much the user had said by then.
     pressed: Option<(Element, usize)>,
+    /// The model has not asked for this app.
+    pub sat_by_itself: bool,
     /// The app it has looked at last.
     looked_at: Option<u32>,
 }
@@ -61,22 +71,23 @@ impl Drop for Seat<'_> {
 }
 
 /// The actions there are, for the instructions. They are the same for the whole talk, so the engine has to read them only once.
-pub(crate) fn lines() -> Vec<&'static str> {
+pub(crate) fn lines(sees: bool) -> Vec<&'static str> {
     let one = || vec!["e1".to_string()];
     let any = vec!["e1".to_string(), "e2".to_string()];
-    Choices { pressable: one(), editable: one(), scrollable: one(), any, has_menu: true, can_look: false, can_point: false }.lines()
+    Choices { pressable: one(), editable: one(), scrollable: one(), any, has_menu: true, can_look: false, can_point: sees, can_drag_at: false }.lines()
 }
 
 impl Screen {
     /// Begins to work in the app with this name. The app from which the user asked needs nothing opened. `find` knows the real
     /// names of all others. Without a seat it was not to be, and the line says why. The verdict is about opening the app, if that was
-    /// tried.
+    /// tried. A model that `sees` gets the picture as well.
     pub(crate) fn sit(
         &self,
         name: &str,
         find: &dyn Fn(&str) -> Option<String>,
         task: &NewTask,
         by_user: &str,
+        sees: bool,
         stop: StopToken,
     ) -> Result<(Option<Seat<'_>>, String, Option<Verdict>)> {
         let front = || self.hand.apps.front().filter(|app| app.pid != self.hand.own_pid);
@@ -102,7 +113,10 @@ impl Screen {
             last: None,
             tried: HashMap::new(),
             is_challenged: false,
+            sight: self.eyes.as_ref().filter(|_| sees).map(Eyes::open),
+            about_picture: "",
             pressed: None,
+            sat_by_itself: false,
             looked_at: None,
         };
         if let Some(takeover) = &self.takeover {
@@ -136,6 +150,14 @@ pub(crate) fn hint(app: &App) -> &'static str {
             "In a browser press these keys: cmd+t opens a new tab, cmd+w closes the tab, ctrl+tab goes to the next one, cmd+left goes back, and \
              cmd+l goes to the address, where you write a page or words to search for and press return.\n"
         }
+        Some(Group::Messaging) if app.id.0 == "com.apple.MobileSMS" => {
+            "In Messages: choose the talk with that person if it is in the list and not selected. First write the text into the field Message, and only then press return to send it. If there is no such talk, \
+             press cmd+n, write the name into To, press return, and then write the message.\n"
+        }
+        Some(Group::Mail) if app.id.0 == "com.apple.mail" => {
+            "In Mail: cmd+n begins a new mail. Write into To, press tab, write the subject, press tab until you are in the text, and write it. \
+             cmd+shift+d sends it.\n"
+        }
         _ => "",
     }
 }
@@ -150,8 +172,10 @@ impl Seat<'_> {
         let is_front = self.screen.hand.apps.front().is_some_and(|front| front.pid == self.work.app.pid);
         // If something else lies over it, it has to be opened once more to be seen.
         if is_front && self.work.app.name.to_lowercase() == name.trim().to_lowercase() {
-            // It costs a step and counts as a failure, or a model could go on like this for ever.
-            (self.steps, self.failures) = (self.steps + 1, self.failures + SAME_AGAIN);
+            // It costs a step and counts as a failure, or a model could go on like this for ever. But if Helios has sat down here by
+            // itself, asking for it once is only polite.
+            let is_polite = std::mem::take(&mut self.sat_by_itself);
+            (self.steps, self.failures) = (self.steps + 1, self.failures + if is_polite { 0 } else { SAME_AGAIN });
             let line =
                 format!("You work in {} already, and see its window. Choose an action there. If the user has what they wanted, answer.", self.work.app.name);
             return Ok((line, None));
@@ -189,11 +213,20 @@ impl Seat<'_> {
         if self.looked_at.replace(self.work.app.pid) != Some(self.work.app.pid) {
             self.screen.hand.wake(&self.work.app, stop)?;
         }
-        let scene = self.screen.hand.read(&self.work.app)?;
+        let since = Instant::now();
+        let mut scene = self.screen.hand.read(&self.work.app)?;
+        if let Some(sight) = &mut self.sight {
+            (scene.view, self.about_picture) = sight.see(&scene, since, &self.screen.hand.arbiter);
+        }
         let window = scene.tree.window.as_ref().map(|window| format!("window \"{}\"\n", clean(&window.title))).unwrap_or_default();
         let words = window + &scene.outline();
         self.now = Some((scene, words.clone(), epoch));
         Ok(words)
+    }
+
+    /// The picture that belongs to it, as a JPEG, and a line about it. Both are empty if the model cannot see.
+    pub fn picture(&self) -> (Option<Vec<u8>>, &'static str) {
+        (self.now.as_ref().and_then(|(scene, ..)| scene.view.as_ref()).map(|view| view.jpeg.clone()), self.about_picture)
     }
 
     pub fn choices(&self) -> Option<Choices> {
@@ -222,7 +255,8 @@ impl Seat<'_> {
             Action::Drag { from, to } => format!("dragged {} to {}", name(from), name(to)),
             Action::Menu(path) => format!("chose {} from the menu", path.join(" > ")),
             Action::OpenApp(what) | Action::OpenPath(what) => format!("opened {what}"),
-            Action::Look(_) | Action::Wait { .. } | Action::ClickAt { .. } | Action::DragAt { .. } => "looked and waited".into(),
+            Action::ClickAt { .. } => "clicked a place in the picture".into(),
+            Action::Look(_) | Action::Wait { .. } | Action::DragAt { .. } => "looked and waited".into(),
         }
     }
 
@@ -240,9 +274,10 @@ impl Seat<'_> {
             self.last = Some(Verdict::Refused);
             return Ok(AGAIN.into());
         }
+        let pointed = if let Action::ClickAt { x, y } = step.action { scene.view.clone().map(|view| (view.place(x, y), view)) } else { None };
         let presses = match &step.action {
             Action::Click(on) => scene.element(on).cloned(),
-            _ => None,
+            _ => pointed.as_ref().and_then(|(at, _)| scene.pressable_at(*at)).cloned(),
         };
         // Unless the user has said something meanwhile: "and now pause it".
         let has_flipped = |now: &Element| {
@@ -260,12 +295,18 @@ impl Seat<'_> {
         self.pressed = None;
         let hand = &self.screen.hand;
         match hand.act(&mut self.work, scene, step, epoch, stop) {
-            Ok(outcome) => {
+            Ok(mut outcome) => {
+                if let Some((at, view)) = pointed {
+                    point::weigh(&mut outcome, &view, at);
+                }
                 let has_worked = matches!(outcome.verdict, Verdict::Confirmed | Verdict::Unexpected);
                 self.failures = if has_worked { 0 } else { self.failures + 1 };
                 self.pressed = presses.filter(|_| has_worked).map(|element| (element, self.work.by_user.len()));
-                let tried = self.tried.entry(key).or_insert((0, has_worked));
-                *tried = (tried.0 + 1, has_worked);
+                // The list may be the same although the picture is another one. Whoever is told to look again may point there again.
+                if !(outcome.verdict == Verdict::Refused && matches!(step.action, Action::ClickAt { .. })) {
+                    let tried = self.tried.entry(key).or_insert((0, has_worked));
+                    *tried = (tried.0 + 1, has_worked);
+                }
                 let more = if outcome.verdict == Verdict::Confirmed { DONE_YET } else { "" };
                 self.last = Some(outcome.verdict);
                 Ok(outcome.line + more)

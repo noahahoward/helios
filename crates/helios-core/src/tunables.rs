@@ -45,6 +45,14 @@ pub const MODEL_UNUSED: Duration = Duration::from_secs(20);
 /// Voice. How long somebody has to be quiet until the utterance is over, and how long one may be.
 pub const UTTERANCE_PAUSE: Duration = Duration::from_millis(700);
 pub const UTTERANCE_LONGEST: Duration = Duration::from_secs(60);
+/// How long the model may take to say whether words are finished and meant for Helios. Then they count.
+pub const JUDGE_LIMIT: Duration = Duration::from_millis(1500);
+/// After an unfinished sentence, so long without another word and what was said goes as it is.
+pub const UNFINISHED_WAIT: Duration = Duration::from_secs(4);
+/// How long an answer beside a task may take. After that the words go to the task.
+pub const ASIDE_ANSWER: Duration = Duration::from_secs(20);
+/// How long that answer stays beside the orb.
+pub const ASIDE_NOTE: Duration = Duration::from_secs(10);
 /// Shorter sounds are a click or a cough. What was heard just before counts as part of the utterance.
 pub const UTTERANCE_START: Duration = Duration::from_millis(100);
 pub const UTTERANCE_BEFORE: Duration = Duration::from_millis(600);

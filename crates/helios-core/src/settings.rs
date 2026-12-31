@@ -94,14 +94,16 @@ pub const USER_NOTES: Key<String> = Key { name: "user.notes", fallback: String::
 pub const USER_INSTRUCTIONS: Key<String> = Key { name: "user.instructions", fallback: String::new };
 pub const KNOWS_HELIOS: Key<bool> = Key { name: "general.knowsHelios", fallback: || false };
 pub const CURSOR_MOVEMENT: Key<CursorMovement> = Key { name: "agent.cursor", fallback: || CursorMovement::Natural };
-/// Whole conversations are written into a file, to find out what went wrong. There is no switch for it in the app.
-pub const KEEP_TALKS: Key<bool> = Key { name: "debug.keepTalks", fallback: || false };
+/// Whole conversations are written into a file on this computer. Off until the user says yes.
+pub const KEEP_TALKS: Key<bool> = Key { name: "user.keepTalks", fallback: || false };
 /// Helios looks once a day for a new version and puts it in place by itself. Off until the user says yes.
 pub const AUTO_UPDATE: Key<bool> = Key { name: "update.automatic", fallback: || false };
 /// The question about it was asked, whatever the answer was.
 pub const UPDATE_ASKED: Key<bool> = Key { name: "update.asked", fallback: || false };
 /// The version that could not be built or put in place the last time.
 pub const UPDATE_FAILED: Key<String> = Key { name: "update.failed", fallback: String::new };
+/// Helios sends, deletes and installs without asking. It still asks before it spends money, and what it never does stays so.
+pub const FULL_AUTONOMY: Key<bool> = Key { name: "agent.fullAutonomy", fallback: || false };
 /// The pointer of the user glides to where Helios acts. If not, Helios shows a cursor of its own and only borrows the pointer.
 pub const POINTER_GOES_ALONG: Key<bool> = Key { name: "agent.pointerGoesAlong", fallback: || true };
 

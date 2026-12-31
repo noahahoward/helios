@@ -11,7 +11,8 @@ use helios_agent::{
 use helios_core::{Arbiter, ErrorCode, Point, Problem, Rect, Result, Settings, StopSignal, tunables};
 use helios_fast::Fingers;
 use helios_platform::{
-    Action, App, AppId, Apps, Element, Held, Input, Limits, NativeElement, Recheck, ScreenReader, State, Surroundings, Tree, UserEvents, Value, WindowRef,
+    Action, App, AppId, Apps, Element, Held, Input, Limits, NativeElement, Recheck, ScreenReader, State, Surroundings, Tree, UserEvents, Value, WindowMark,
+    WindowRef, WindowThere,
 };
 use std::{
     fs,
@@ -108,6 +109,12 @@ impl ScreenReader for Invented {
     fn at(&self, _: &App, _: Point) -> Result<Option<Element>> {
         Ok(None)
     }
+    fn window_at(&self, _: &App, _: Point) -> Option<WindowThere> {
+        None
+    }
+    fn window_read(&self, _: &App) -> Option<WindowMark> {
+        None
+    }
     fn wake(&self, _: &App) -> bool {
         false
     }
@@ -151,12 +158,18 @@ impl Surroundings for Invented {
     fn is_english(&self) -> bool {
         true
     }
+    fn display_at(&self, _: Point) -> Option<helios_core::Rect> {
+        Some(helios_core::Rect::new(0.0, 0.0, 1000.0, 800.0))
+    }
 }
 impl Input for Invented {
     fn pointer(&self) -> Point {
         Point::new(1.0, 1.0)
     }
-    fn move_to(&self, _: Point) -> Result<()> {
+    fn move_to(&self, to: Point) -> Result<()> {
+        if (to.x, to.y) == (500.0, 760.0) || (to.x, to.y) == (40.0, 40.0) {
+            self.note(format!("pointer at {} {}", to.x, to.y));
+        }
         Ok(())
     }
     fn press(&self, what: Held, down: bool) -> Result<()> {
@@ -180,7 +193,7 @@ impl Input for Invented {
 }
 impl Hands for Invented {
     fn tools(&self) -> Vec<Tool> {
-        vec![Tool::Calculate, Tool::OpenApp, Tool::OpenPage, Tool::Timer, Tool::Remember, Tool::Search]
+        vec![Tool::Calculate, Tool::OpenApp, Tool::OpenPage, Tool::Timer, Tool::Volume, Tool::Remember, Tool::Search]
     }
     fn find_app(&self, name: &str) -> Option<String> {
         ["Messages", "Notes", "Safari", "Mail", "Calendar"].into_iter().find(|app| app.eq_ignore_ascii_case(name.trim())).map(String::from)
@@ -192,6 +205,10 @@ impl Hands for Invented {
     fn open_page(&self, address: &str) -> Result<String> {
         self.note(format!("open_page {address}"));
         Ok("The page is open in the user's browser.".into())
+    }
+    fn volume(&self, to: helios_agent::tools::Loud) -> Result<String> {
+        self.note(format!("volume {}", to.word()));
+        Ok("The volume is at 30 of 100 now.".into())
     }
     fn timer(&self, minutes: u32, about: &str) -> Result<String> {
         self.note(format!("timer {minutes} {about}"));
@@ -272,6 +289,7 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let own: Vec<String> = arguments.collect();
     let folder = std::env::temp_dir().join(format!("helios-talk-{}", std::process::id()));
     let settings = Settings::open(&folder.join("settings.json"));
+    settings.set(&helios_core::settings::KEEP_TALKS, &std::env::var("HELIOS_JOURNAL").is_ok())?;
     let shelf = crate::parts::shelf(&settings);
     shelf.choose(&model);
     let keeper = shelf.keeper().clone();
@@ -311,7 +329,12 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
             goes_along: Arc::new(|| true),
             own_pid: std::process::id(),
         };
-        let answers = Answers::new(keeper.clone(), seen.clone(), signal.clone(), settings.clone()).with_screen(Screen { hand, takeover: None });
+        let answers = Answers::new(keeper.clone(), seen.clone(), signal.clone(), settings.clone()).with_screen(Screen { hand, takeover: None, eyes: None });
+        // HELIOS_JOURNAL=<folder> writes down every step.
+        let answers = match std::env::var("HELIOS_JOURNAL") {
+            Ok(folder) => answers.with_journal(folder.into()),
+            Err(_) => answers,
+        };
         let (start, told) = (Instant::now(), Mutex::new(Phase::Idle));
         let mut earlier = String::new();
         for words in words.split(" // ") {

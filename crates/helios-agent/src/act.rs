@@ -6,7 +6,7 @@
 use crate::{
     Answer, Approvals, Fact, Request,
     scene::{Moment, Scene},
-    tools::Private,
+    tools::{Private, Spot},
 };
 use helios_actions::{Action, Assessment, Category, Combo, Group, Level, Role, Step, text::Pieces};
 use helios_core::{Arbiter, Epoch, ErrorCode, Point, Problem, Rect, Result, StopSignal, StopToken, id::TaskId};
@@ -20,6 +20,8 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+
+pub(crate) mod point;
 
 const LIMITS: Limits = Limits { visited: 1500, listed: 220, depth: 30, children: 80, total: Duration::from_millis(600) };
 /// When Helios looks whether something has happened, in milliseconds after the action.
@@ -72,6 +74,8 @@ pub struct Work {
     written: Pieces,
     /// The app had to be brought to the front, and nothing was done yet.
     came_up: Cell<bool>,
+    /// What the user has said no to in this app, and how much they had said by then.
+    refused: Vec<(AppId, Category, usize)>,
 }
 
 impl Work {
@@ -86,6 +90,7 @@ impl Work {
             typed: HashSet::new(),
             written: Pieces::default(),
             came_up: Cell::new(false),
+            refused: vec![],
         }
     }
     /// The user has asked from this app, so nobody is surprised if something happens in it.
@@ -137,10 +142,21 @@ impl Hand {
         if self.is_closed(app) {
             return Err(Problem::new(ErrorCode::BlockedByRule));
         }
-        self.reader.read(app, LIMITS).map(Scene::new).map_err(|problem| {
+        let named = |tree| Scene { window: self.reader.window_read(app), ..Scene::new(tree) };
+        self.reader.read(app, LIMITS).map(named).map_err(|problem| {
             // What macOS says about an app that has quit is of no use to anybody.
             if self.apps.running().iter().any(|running| running.pid == app.pid) { problem } else { Problem::about(ErrorCode::AppQuit, &app.name) }
         })
+    }
+
+    /// Leads the pointer of the user to a part of the display it is on.
+    pub fn point(&self, to: Spot) -> Result<()> {
+        let from = self.fingers.pointer();
+        let display = self.around.display_at(from).ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;
+        let at = to.on(display);
+        let way: f64 = (at.x - from.x).hypot(at.y - from.y);
+        let seconds = (0.15 + way / 3200.0).min(0.45);
+        self.fingers.glide(at, seconds, self.arbiter.epoch())
     }
 
     /// Before the first look at an app. A browser shows what is in its page only after it was asked for it.
@@ -188,7 +204,9 @@ impl Hand {
             clipboard,
             is_secret_typed: self.around.is_secret_typed(),
             is_english: self.around.is_english(),
-            is_expected_app: work.used.contains(id) || crate::tools::is_named(name, &work.by_user),
+            is_expected_app: work.used.contains(id)
+                || crate::tools::is_named(name, &work.by_user)
+                || crate::looks::apps_for(&work.by_user).contains(&name.as_str()),
             has_typed_here: work.typed.contains(&work.window(scene)),
             is_known_address: crate::tools::may_open(&address, &work.by_user, work.has_read_outside),
             opens: opens.map(|(id, _, path)| (id, path)),
@@ -201,7 +219,7 @@ impl Hand {
     }
 
     /// `scene` is what the model saw. `epoch` is from the moment it was read.
-    pub fn act(&self, work: &mut Work, scene: Scene, step: &Step, epoch: Epoch, stop: StopToken) -> Result<Outcome> {
+    pub fn act(&self, work: &mut Work, mut scene: Scene, step: &Step, epoch: Epoch, stop: StopToken) -> Result<Outcome> {
         self.signal.check(stop)?;
         let action = &step.action;
         if self.approvals.is_open() {
@@ -212,15 +230,24 @@ impl Hand {
         {
             return Ok(refused(scene, Problem::about(ErrorCode::AppNotFound, name).message()));
         }
+        if let Err(why) = self.aim(&mut scene, action) {
+            return Ok(refused(scene, why));
+        }
         let first = self.judge(work, &scene, action)?;
         let mut epoch = epoch;
         match first.level {
             Level::Low => {}
             Level::Never => return Ok(refused(scene, never(first.category))),
+            Level::Ask if work.refused.contains(&(work.app.id.clone(), first.category, work.by_user.len())) => {
+                return Ok(declined(scene, "the user has said no to this already. Do not try it again, and answer"));
+            }
             Level::Ask => {
                 match self.approvals.ask(self.request(work, &scene, action, first), stop) {
                     Answer::Once | Answer::ForTask => {}
-                    Answer::No => return Ok(declined(scene, "the user said no to this")),
+                    Answer::No => {
+                        work.refused.push((work.app.id.clone(), first.category, work.by_user.len()));
+                        return Ok(declined(scene, "the user said no to this"));
+                    }
                     Answer::Instead(words) => {
                         work.by_user += &format!("\n{words}");
                         return Ok(declined(scene, format!("the user said instead: \"{words}\"")));
@@ -232,17 +259,23 @@ impl Hand {
                 }
                 self.signal.check(stop)?;
                 epoch = self.arbiter.epoch(); // the user has just been here, and everything is read anew below
+                if let Err(why) = point::looks_the_same(&scene, Instant::now()) {
+                    return Ok(refused(scene, why));
+                }
             }
         }
         self.show_where(&scene, action, epoch, stop)?;
         // Now what is there in this very moment. A second time if the app had to be brought to the front for it.
         let mut has_come_up = false;
         let (now, action, front) = loop {
-            let now = if matches!(action, Action::OpenApp(_) | Action::OpenPath(_)) {
+            let mut now = if matches!(action, Action::OpenApp(_) | Action::OpenPath(_)) {
                 self.read(&work.app).unwrap_or_else(|_| Scene::new(scene.tree.clone()))
             } else {
                 self.again(work, &scene)?
             };
+            if let Err(why) = self.aim_again(&scene, &mut now) {
+                return Ok(refused(now, why));
+            }
             let Some(action) = moved(&scene, &now, action) else { return Ok(refused(now, "the screen changed. Look at it again.")) };
             let second = self.judge(work, &now, &action)?;
             // The user has said yes to what stood on the screen then, and not to what stands there now.
@@ -277,6 +310,27 @@ impl Hand {
         let leaves_menu = now.tree.menu_is_open && now.targets(&action).is_ok_and(|(element, _)| element.is_some_and(|element| element.role == Role::MenuItem));
         let home = work.app.clone();
         let mut outcome = self.look(work, &action, &step.expect, (&before, front, leaves_menu), stop);
+        if let (Ok(outcome), Action::Click(on)) = (&mut outcome, &action)
+            && outcome.verdict == Verdict::Unexpected
+            && let Some(news) = now.element(on).and_then(|pressed| flipped(pressed, &outcome.scene))
+        {
+            (outcome.verdict, outcome.line) = (Verdict::Confirmed, format!("confirmed: {news}"));
+        }
+        if let (Ok(outcome), Action::Type { on, text, .. }) = (&mut outcome, &action)
+            && matches!(outcome.verdict, Verdict::Confirmed | Verdict::Unexpected)
+            && let Some(field) = now.element(on)
+        {
+            let holds_it = |element: &Element| {
+                element.role == field.role && is_at(field, element) && element.value.as_deref().is_some_and(|value| value.contains(text.trim()))
+            };
+            if outcome.verdict == Verdict::Unexpected && outcome.scene.tree.elements.iter().any(holds_it) {
+                (outcome.verdict, outcome.line) = (Verdict::Confirmed, "confirmed: the text stands there now".into());
+            }
+            // Small models take what is written for sent.
+            if matches!(Group::of(&work.app.id.0), Some(Group::Messaging | Group::Mail)) {
+                outcome.line += ". It is only written and not sent yet";
+            }
+        }
         if self.arbiter.epoch() != epoch {
             // The user has taken over meanwhile. Whatever came to the front since then is theirs.
             work.app = home;
@@ -294,14 +348,16 @@ impl Hand {
         let Some(cursor) = &self.cursor else { return Ok(()) };
         // Keys and the menu bar have no place of their own.
         let element = if matches!(action, Action::Press { .. } | Action::Menu(_)) { None } else { scene.targets(action).ok().and_then(|(element, _)| element) };
-        if let Some(element) = element
-            && let Some(at) = Scene::middle(element)
-        {
+        let place = match &scene.spot {
+            Some(spot) => Some((spot.at, spot.around())),
+            None => element.and_then(|element| Some((Scene::middle(element)?, element.visible.unwrap_or(element.frame)))),
+        };
+        if let Some((at, around)) = place {
             // Behind another window it would point at something else.
             if self.around.owner_at(at) != Some(scene.tree.app.pid) {
                 return Ok(());
             }
-            let seconds = cursor.lead(at, element.visible.unwrap_or(element.frame));
+            let seconds = cursor.lead(at, around);
             if (self.goes_along)() {
                 // On its way through an open menu it would open others.
                 self.fingers.glide(at, if scene.tree.menu_is_open { 0.0 } else { seconds }, epoch)?;
@@ -337,9 +393,8 @@ impl Hand {
     /// The same window as before. A different one is a different screen.
     fn again(&self, work: &Work, before: &Scene) -> Result<Scene> {
         let now = self.read(&work.app)?;
-        let facts = |scene: &Scene| scene.tree.window.as_ref().map(|window| (window.title.clone(), window.is_dialog));
-        if facts(&now) != facts(before) || now.tree.default_button != before.tree.default_button || now.tree.menu_is_open != before.tree.menu_is_open {
-            return Ok(Scene::new(helios_platform::Tree { elements: vec![], ..now.tree })); // nothing in it is what was meant
+        if !point::is_same_screen(before, &now) {
+            return Ok(Scene { window: now.window, ..Scene::new(helios_platform::Tree { elements: vec![], ..now.tree }) }); // nothing in it is what was meant
         }
         Ok(now)
     }
@@ -352,6 +407,7 @@ impl Hand {
             Action::Press { keys, times } => add("Keys", if *times > 1 { format!("{keys}, {times} times") } else { keys.to_string() }),
             Action::Menu(path) => add("Menu", path.join(" > ")),
             Action::OpenPath(path) => add("Opens", path.clone()),
+            Action::ClickAt { .. } => add("Place", scene.spot_in_words()),
             _ => {}
         }
         if let Some(element) = element {
@@ -485,8 +541,9 @@ impl Hand {
                 Ok(())
             }
             Action::Wait { .. } | Action::Look(_) => Ok(()),
-            // Places in a picture come when there are pictures.
-            Action::ClickAt { .. } | Action::DragAt { .. } => Err(Problem::new(ErrorCode::Unsupported)),
+            Action::ClickAt { .. } => self.click_spot(work, scene, epoch),
+            // Never offered: nobody would know what is taken and where it lands.
+            Action::DragAt { .. } => Err(Problem::new(ErrorCode::Unsupported)),
         }
     }
 
@@ -508,7 +565,9 @@ impl Hand {
 
     /// Where the pointer has to go. Refused if another app would get the click: a question of the system may have come up.
     fn place(&self, work: &Work, element: &Element) -> Result<Point> {
-        let at = Scene::middle(element).ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;
+        self.free(work, Scene::middle(element).ok_or_else(|| Problem::new(ErrorCode::TargetGone))?)
+    }
+    fn free(&self, work: &Work, at: Point) -> Result<Point> {
         self.to_front(work, Some(at))?;
         if self.around.owner_at(at) == Some(work.app.pid) { Ok(at) } else { Err(Problem::new(ErrorCode::TargetChanged)) }
     }
@@ -668,7 +727,8 @@ impl Hand {
     /// If the action has brought another app to the front, the task goes on there. Never into Helios itself, and not into the app
     /// that was in front all the time: the user may be working in it.
     fn follow(&self, work: &mut Work, action: &Action, before: Option<u32>) {
-        let leads_on = matches!(action, Action::OpenPath(_) | Action::DoubleClick(_) | Action::Click(_) | Action::Menu(_) | Action::Press { .. });
+        let leads_on =
+            matches!(action, Action::OpenPath(_) | Action::DoubleClick(_) | Action::Click(_) | Action::ClickAt { .. } | Action::Menu(_) | Action::Press { .. });
         // If another app was in front already, it was not the action that has changed that, but the user.
         let was_in_front = before == Some(work.app.pid);
         if leads_on
@@ -695,14 +755,30 @@ fn same_text(one: &str, other: &str) -> bool {
 
 /// Everything a control is called and where it belongs, except for its place and what stands in it.
 fn is_the_same(one: &Element, other: &Element) -> bool {
+    // "Pause (k)" and "Pause keyboard shortcut k" take turns as the name of one button.
+    let called = |element: &Element| {
+        let names = std::iter::once(&element.label).chain(&element.names).map(|name| helios_actions::words::without_key(name).to_string());
+        names.collect::<std::collections::BTreeSet<_>>()
+    };
     one.role == other.role
-        && one.label == other.label
-        && one.names == other.names
+        && (one.label == other.label && one.names == other.names || called(one) == called(other))
         && one.identifier == other.identifier
         && one.around == other.around
         && (one.in_page, &one.page, &one.leads_to, &one.file) == (other.in_page, &other.page, &other.leads_to, &other.file)
         && one.is_sure == other.is_sure
 }
+/// "Pause" that has become "Play", or a box that is ticked now: the press has done what it is for.
+fn flipped(pressed: &Element, after: &Scene) -> Option<String> {
+    let now = after.tree.elements.iter().find(|element| element.role == pressed.role && is_at(pressed, element))?;
+    let name = |element: &Element| helios_actions::text::clean(helios_actions::words::without_key(&element.label));
+    let is_on = |element: &Element| element.states.contains(&State::On);
+    if is_on(pressed) != is_on(now) {
+        return Some(format!("\"{}\" is {} now", name(now), if is_on(now) { "on" } else { "off" }));
+    }
+    let is_button = matches!(now.role, Role::Button | Role::Checkbox);
+    (is_button && !name(now).is_empty() && name(pressed) != name(now)).then(|| format!("the button \"{}\" has become \"{}\"", name(pressed), name(now)))
+}
+
 /// A box that was ticked meanwhile would be unticked by the same press.
 fn stands_as_before(one: &Element, other: &Element) -> bool {
     let states = |element: &Element| {
@@ -716,6 +792,11 @@ fn stands_as_before(one: &Element, other: &Element) -> bool {
 fn is_at(one: &Element, other: &Element) -> bool {
     let gaps = [one.frame.x - other.frame.x, one.frame.y - other.frame.y, one.frame.width - other.frame.width, one.frame.height - other.frame.height];
     gaps.iter().all(|gap| gap.abs() <= SAME_PLACE)
+}
+
+/// "cmd+t" is for the app, whatever has the keyboard. What pastes, sends or deletes is not.
+fn is_for_the_app(keys: &Combo) -> bool {
+    keys.cmd && !matches!(keys.key.as_str(), "v" | "x" | "return" | "delete" | "forwarddelete")
 }
 
 /// The same action for the window as it is now. None if the control is no longer there, or if there are several that could be it
@@ -739,6 +820,7 @@ fn moved(before: &Scene, now: &Scene, action: &Action) -> Option<Action> {
         Action::Scroll { on, to, pages } => Action::Scroll { on: find(on)?, to: *to, pages: *pages },
         Action::Drag { from, to } => Action::Drag { from: find(from)?, to: find(to)? },
         // The keys go to whatever has the keyboard, so that has to be the same.
+        Action::Press { keys, .. } if is_for_the_app(keys) => action.clone(),
         Action::Press { .. } => {
             let (old, new) = (before.targets(action).ok()?.0, now.targets(action).ok()?.0);
             let is_same = match (old, new) {
@@ -748,6 +830,7 @@ fn moved(before: &Scene, now: &Scene, action: &Action) -> Option<Action> {
             };
             return is_same.then(|| action.clone());
         }
+        Action::ClickAt { .. } => return point::is_same_spot(before, now).then(|| action.clone()),
         _ => action.clone(),
     })
 }

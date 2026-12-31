@@ -5,7 +5,7 @@ use helios_actions::Role;
 use helios_core::{Arbiter, Hold, Point, StopReason};
 use helios_engine::{Keeper, Model};
 use helios_fast::Fingers;
-use helios_platform::{App, AppId, Element, State as Is};
+use helios_platform::{App, AppId, Element, Input as _, State as Is};
 use helios_test::{FakeInput, FakeScreen, ScriptedEngine, control};
 use std::{
     path::PathBuf,
@@ -30,7 +30,7 @@ impl Hands for Log {
         if let Some(run) = lock(&self.1).take() {
             run();
         }
-        ["TextEdit", "Mail"].iter().find(|app| **app == name).map(|app| app.to_string())
+        ["TextEdit", "Mail"].iter().find(|app| app.to_lowercase() == name.to_lowercase()).map(|app| app.to_string())
     }
     fn open_app(&self, name: &str) -> Result<String, Problem> {
         self.note(format!("app {name}"))
@@ -56,6 +56,7 @@ struct Bench {
     answers: Arc<Answers>,
     engine: ScriptedEngine,
     screen: Arc<FakeScreen>,
+    input: Arc<FakeInput>,
     hands: Arc<Log>,
     signal: StopSignal,
     arbiter: Arbiter,
@@ -64,28 +65,39 @@ struct Bench {
 }
 impl Bench {
     fn new(name: &str, elements: Vec<Element>, script: &[&str]) -> Self {
+        Self::with(name, elements, script, None, |_, _| None)
+    }
+    fn with(
+        name: &str,
+        elements: Vec<Element>,
+        script: &[&str],
+        vision: Option<PathBuf>,
+        eyes: impl FnOnce(&Arbiter, &StopSignal) -> Option<crate::Eyes>,
+    ) -> Self {
         let folder = std::env::temp_dir().join(format!("helios-screen-{name}-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         let (engine, hands, signal, arbiter) = (ScriptedEngine::new(script), Arc::new(Log::default()), StopSignal::default(), Arbiter::default());
         let keeper = Keeper::new(Arc::new(engine.clone()), "/engine".into(), folder.clone(), |_| Ok(16_384));
-        keeper.choose(Some(Model { name: "Holo".into(), weights: "/w".into(), vision: None, repairs: vec![] }));
+        keeper.choose(Some(Model { name: "Holo".into(), weights: "/w".into(), vision, repairs: vec![] }));
         let screen = FakeScreen::new("com.apple.TextEdit", "TextEdit", elements);
         let approvals = Approvals::new(signal.clone());
+        let input = Arc::new(FakeInput::at(Point { x: 5.0, y: 5.0 }));
         let hand = Hand {
             cursor: None,
             reader: screen.clone(),
             apps: screen.clone(),
             around: screen.clone(),
-            fingers: Arc::new(Fingers::new(Arc::new(FakeInput::at(Point { x: 5.0, y: 5.0 })), arbiter.clone())),
+            fingers: Arc::new(Fingers::new(input.clone(), arbiter.clone())),
             approvals: approvals.clone(),
             arbiter: arbiter.clone(),
             signal: signal.clone(),
             goes_along: Arc::new(|| true),
             own_pid: 1,
         };
+        let eyes = eyes(&arbiter, &signal);
         let settings = Settings::open(&folder.join("settings.json"));
-        let answers = Arc::new(Answers::new(keeper, hands.clone(), signal.clone(), settings).with_screen(Screen { hand, takeover: None }));
-        Self { answers, engine, screen, hands, signal, arbiter, approvals, folder }
+        let answers = Arc::new(Answers::new(keeper, hands.clone(), signal.clone(), settings).with_screen(Screen { hand, takeover: None, eyes }));
+        Self { answers, engine, screen, input, hands, signal, arbiter, approvals, folder }
     }
     fn ask(&self, words: &str) -> Vec<Phase> {
         let phases = Mutex::new(vec![]);
@@ -110,6 +122,9 @@ impl Drop for Bench {
         let _ = fs::remove_dir_all(&self.folder);
     }
 }
+
+#[path = "picture_tests.rs"]
+mod pictures;
 
 const USE: &str = r#"{"say":"","do":"use_app","name":"TextEdit"}"#;
 const CLICK: &str = r#"{"say":"Making it bold.","do":"click","on":"e1","expect":""}"#;
@@ -604,7 +619,7 @@ fn going_to_an_app_is_not_working_in_it() {
     // Here that was all.
     let b = Bench::new("goes-only", bold(), &[mail, &claims("Mail is open.", "done")]);
     b.screen.world().installed = installed();
-    assert_eq!((b.last("open Mail, please"), b.asked().len()), (done("Mail is open."), 2));
+    assert_eq!((b.last("Mail, bitte"), b.asked().len()), (done("Mail is open."), 2));
 }
 
 /// The card says what will really happen, and nobody is asked about what was done already.
@@ -651,7 +666,7 @@ fn an_app_that_is_not_in_front_is_brought_there() {
     let b = Bench::new("behind", bold(), &[USE, USE, &says("It is in front.")]);
     b.screen.world().installed.push((AppId("com.apple.TextEdit".into()), "TextEdit".into(), "/Applications/TextEdit.app".into()));
     b.screen.before_read(1, |world| world.front = App { pid: 99, id: AppId("other".into()), name: "Other".into() });
-    assert_eq!(b.last("bring TextEdit to the front"), done("It is in front."));
+    assert_eq!(b.last("I want to see TextEdit"), done("It is in front."));
     assert!(b.screen.log().contains(&"open com.apple.TextEdit".into()));
 }
 
@@ -661,13 +676,13 @@ fn the_page_of_a_browser_is_there_at_the_first_look() {
     let b = Bench::new("asleep", bold(), &[USE, &says("There is a pause button.")]);
     let page = vec![Element { in_page: true, ..control(Role::Button, "Pause", 5) }];
     b.screen.world().asleep = Some((3, page));
-    assert_eq!(b.last("pause the video"), done("There is a pause button."));
+    assert_eq!(b.last("is there a button to pause it?"), done("There is a pause button."));
     assert!(b.asked()[1].contains("Pause"), "{}", b.asked()[1]);
     // One that has nothing to show does not hold up anybody for long.
     let b = Bench::new("asleep-empty", bold(), &[USE, &says("Nothing there.")]);
     b.screen.world().asleep = Some((usize::MAX, vec![]));
     let start = std::time::Instant::now();
-    assert_eq!(b.last("pause the video"), done("Nothing there."));
+    assert_eq!(b.last("is there a button to pause it?"), done("Nothing there."));
     assert!(start.elapsed() < Duration::from_secs(5));
 }
 
@@ -717,7 +732,7 @@ fn to_have_an_app_in_front_can_be_all() {
 #[test]
 fn an_app_that_is_in_front_already_is_in_front() {
     let b = Bench::new("front", bold(), &[USE, &claims("It is in front.", "done")]);
-    assert_eq!((b.last("bring TextEdit to the front"), b.asked().len()), (done("It is in front."), 2));
+    assert_eq!((b.last("show me TextEdit"), b.asked().len()), (done("It is in front."), 2));
 }
 
 /// The model wrote sentences about what it expected, read "something else happened", and pressed the same link four times.
@@ -753,7 +768,7 @@ fn an_app_is_found_although_nobody_knows_where_the_user_was() {
     b.screen.world().installed.push((AppId("com.apple.TextEdit".into()), "TextEdit".into(), "/Applications/TextEdit.app".into()));
     b.screen.world().front = App { pid: 1, id: AppId("helios".into()), name: "Helios".into() };
     let phases = Mutex::new(vec![]);
-    b.answers.run(NewTask::new("go to TextEdit"), b.signal.token(), &|phase| lock(&phases).push(phase));
+    b.answers.run(NewTask::new("I want to work in TextEdit"), b.signal.token(), &|phase| lock(&phases).push(phase));
     assert!(b.screen.log().contains(&"open com.apple.TextEdit".into()), "{:?}", b.asked().last());
 }
 
@@ -768,5 +783,155 @@ fn a_browser_comes_with_its_shortcuts() {
     assert!(b.asked()[1].contains("cmd+t opens a new tab"));
 }
 
+/// "Open messages" was answered with "I cannot open apps directly", again and again.
+#[test]
+fn opens_an_app_without_asking_a_model() {
+    let b = Bench::new("opens", bold(), &[&says("The mail from Ben is about the book.")]);
+    for words in ["open mail", "Can you open Mail, please?", "Bring Mail to the front!", "öffne Mail"] {
+        assert_eq!(b.last(words), done("Mail is open."), "{words}");
+        assert_eq!(b.did(), ["app Mail"], "{words}");
+    }
+    assert!(b.asked().is_empty(), "no model was needed");
+    // More than the name of an app is a matter for the model.
+    b.last("open mail from Ben and read it to me");
+    assert!(!b.asked().is_empty() && b.did().is_empty());
+}
+
+/// The model said that it had moved the pointer, and there was no way to do that.
+#[test]
+fn moves_the_pointer_where_the_user_wants_it() {
+    let b = Bench::new("pointer", bold(), &[r#"{"say":"","do":"move_pointer","to":"bottom"}"#, &says("It is at the bottom.")]);
+    assert_eq!(b.last("move my cursor to the bottom of the screen"), done("It is at the bottom."));
+    assert_eq!(b.input.pointer(), Point { x: 500.0, y: 760.0 });
+    assert!(b.asked()[1].contains("The pointer is at the bottom of the screen now."));
+}
+
+#[test]
+fn a_cannot_is_not_repeated_for_ever() {
+    let cannot = r#"{"say":"","do":"answer","text":"I cannot do that.","claims":"not done"}"#;
+    let b = Bench::new("cannot", bold(), &[cannot, &says("Hello!"), &says("Hello again!")]);
+    b.ask("do something");
+    b.ask("and now?");
+    assert!(b.asked()[1].contains("What did not work before may work now"));
+    b.ask("hello");
+    assert!(!b.asked()[2].contains("What did not work before"), "it is said once");
+}
+
+/// "Opening the page and setting a reminder", twice in the same words, and nothing was done.
+#[test]
+fn who_only_announces_has_to_act() {
+    let page = r#"{"say":"","do":"open_page","address":"https://wikipedia.org"}"#;
+    let b = Bench::new("announces", bold(), &[&says("Opening the page."), &says("Opening the page."), page, &claims("It is open.", "done")]);
+    assert_eq!(b.last("open wikipedia.org"), done("It is open."));
+    assert_eq!(b.did(), ["page https://wikipedia.org"]);
+    let can_answer = |asked: &str| asked.contains(r#"answer\\\""#);
+    let asked = b.asked();
+    assert_eq!(asked.iter().map(|asked| can_answer(asked.split("messages").next().unwrap())).collect::<Vec<_>>(), [true, true, false, true]);
+    // Without a wish for a deed it stays what it is: words.
+    let b = Bench::new("announces-not", bold(), &[&says("Opening the lid."), &says("Opening the lid.")]);
+    assert_eq!((b.last("how does the story begin?"), b.did().len()), (done("Opening the lid."), 0));
+}
+
+/// "Hit the play button" was answered four times with "it is already playing", and nobody had looked.
+#[test]
+fn an_order_is_followed_by_a_look_and_not_by_words() {
+    let play = r#"{"say":"","do":"click","on":"e1","expect":"The film is running"}"#;
+    let already = says("It is already playing.");
+    let b = Bench::new("order", vec![control(Role::Button, "Play", 0)], &[&already, play, &claims("It plays.", "done")]);
+    b.screen.on_press("Play", |world| world.tree.elements[0] = control(Role::Button, "Pause", 0));
+    assert_eq!(b.last("I mean play it. Hit the play button ."), done("It plays."));
+    let asked = b.asked();
+    assert!(asked[0].contains("button \\\"Play\\\""), "it sees the window before it says a word: {}", asked[0]);
+    assert!(asked[2].contains("has become"), "what the press has done is told: {}", asked[2]);
+    // Who cannot, may say so.
+    let b = Bench::new("order-cannot", bold(), &[&claims("There is no such button.", "not done")]);
+    assert_eq!(b.last("press play"), done("There is no such button."));
+    // The volume has a tool of its own.
+    let b = Bench::new("order-volume", bold(), &[&claims("I cannot do that here.", "not done")]);
+    b.last("lower the volume");
+    assert!(!b.asked()[0].contains("screen of TextEdit"));
+}
+
+/// The player of a video calls its button by two names that take turns, and keys for the app do not care about the keyboard.
+#[test]
+fn small_changes_do_not_stop_a_step() {
+    let named = |label: &str, other: &str| vec![Element { names: vec![other.into()], ..control(Role::Button, label, 0) }];
+    let b = Bench::new("two-names", named("Pause (k)", "Pause keyboard shortcut k"), &[&CLICK.replace("Making it bold.", ""), &claims("Paused.", "done")]);
+    b.screen.before_read(2, |world| world.tree.elements[0].names = vec!["Pause (k)".into()]);
+    b.last("pause the video");
+    assert!(!b.asked()[1].contains("the screen changed"), "{}", b.asked()[1]);
+}
+
+/// With full autonomy nobody is asked before something is sent. Money is another matter.
+#[test]
+fn full_autonomy_asks_only_for_money() {
+    for (label, is_free, asks) in [("Send", false, true), ("Send", true, false), ("Buy now", true, true)] {
+        let b = Bench::new(
+            &format!("free-{}-{is_free}", label.len()),
+            vec![control(Role::Button, label, 0)],
+            &[&CLICK.replace("Making it bold.", ""), &claims("I could not.", "not done")],
+        );
+        b.approvals.free_if(move || is_free);
+        let (asked, approvals) = (Arc::new(AtomicBool::new(false)), b.approvals.clone());
+        let seen = asked.clone();
+        b.approvals.on_change(move || {
+            if let Some(card) = approvals.card() {
+                seen.store(true, SeqCst);
+                let approvals = approvals.clone();
+                thread::spawn(move || {
+                    approvals.shown(card.number);
+                    thread::sleep(helios_core::tunables::ALLOW_WAITS + Duration::from_millis(20));
+                    approvals.answer(card.number, crate::Answer::No)
+                });
+            }
+        });
+        b.ask("press the button");
+        assert_eq!((asked.load(SeqCst), b.screen.log().is_empty()), (asks, asks), "{label} {is_free}");
+    }
+}
+
+/// "Send text to Ada that dinner is ready" was asked in the browser.
+#[test]
+fn goes_to_the_app_that_is_for_it() {
+    let b = Bench::new("is-for-it", bold(), &[&claims("Shall I send it?", "not done")]);
+    b.screen.world().installed.push((AppId("com.apple.mail".into()), "Mail".into(), "/System/Applications/Mail.app".into()));
+    b.last("write an email to Ada that dinner is ready");
+    assert!(b.screen.log().contains(&"open com.apple.mail".into()));
+    assert!(b.asked()[0].contains("Mail is the app for that."), "{}", b.asked()[0]);
+}
+
+/// "Done", although the message was only written.
+#[test]
+fn what_is_written_is_seen_and_not_taken_for_sent() {
+    let write = r#"{"say":"","do":"type","on":"e1","text":"I am late","replace":true,"expect":"The message was sent to Ada"}"#;
+    let b = Bench::new("written", vec![control(Role::Field, "Message", 0)], &[write, &claims("It is written.", "done")]);
+    b.screen.world().tree.app.id = AppId("com.apple.MobileSMS".into());
+    assert_eq!(b.last("text Ada that I am late"), done("It is written."));
+    assert!(b.asked()[1].contains("confirmed: the text stands there now. It is only written and not sent yet"), "{}", b.asked()[1]);
+}
+
+/// After a no to sending it tried the button, then the key, then the button again, each with a card.
+#[test]
+fn a_no_is_asked_for_only_once() {
+    let click = |id: &str| format!(r#"{{"say":"","do":"click","on":"{id}","expect":""}}"#);
+    let b = Bench::new(
+        "one-no",
+        vec![control(Role::Button, "Send", 0), control(Role::Button, "Send now", 1)],
+        &[&click("e1"), &click("e2"), &claims("I did not send it.", "not done")],
+    );
+    let approvals = b.approvals.clone();
+    b.approvals.on_change(move || {
+        if let Some(card) = approvals.card() {
+            let approvals = approvals.clone();
+            thread::spawn(move || {
+                approvals.shown(card.number);
+                thread::sleep(helios_core::tunables::ALLOW_WAITS + Duration::from_millis(20));
+                approvals.answer(card.number, crate::Answer::No)
+            });
+        }
+    });
+    assert_eq!(b.last("press the button"), done("I did not send it."));
+    assert!(b.asked()[2].contains("the user has said no to this already") && b.screen.log().is_empty());
+}
 #[path = "thinker_tests.rs"]
 mod thinker_tests;

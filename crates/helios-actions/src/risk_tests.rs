@@ -1,4 +1,5 @@
 use super::{Action, Category, Combo, Facts, File, Level, Role, Save, Target, assess};
+use crate::Assessment;
 
 const MAIL: &str = "com.apple.mail";
 const SLACK: &str = "com.tinyspeck.slackmacgap";
@@ -52,6 +53,10 @@ fn menu(path: &[&str]) -> Action {
 
 /// An app that is expected, in English, with nothing special. Each case changes what it is about.
 fn check(app: &str, action: Action, target: Option<Target>, change: impl Fn(&mut Facts)) -> (Level, Category) {
+    let assessment = assessed(app, action, target, change);
+    (assessment.level, assessment.category)
+}
+fn assessed(app: &str, action: Action, target: Option<Target>, change: impl Fn(&mut Facts)) -> Assessment {
     let mut facts = Facts {
         action: &action,
         app,
@@ -81,8 +86,7 @@ fn check(app: &str, action: Action, target: Option<Target>, change: impl Fn(&mut
         is_english: true,
     };
     change(&mut facts);
-    let assessment = assess(&facts);
-    (assessment.level, assessment.category)
+    assess(&facts)
 }
 const LOW: (Level, Category) = (Level::Low, Category::Nothing);
 fn ask(category: Category) -> (Level, Category) {
@@ -653,4 +657,61 @@ fn return_is_judged_by_every_name_of_the_button() {
     };
     assert_eq!(judged(&[]).0, Level::Low);
     assert_eq!(judged(Vec::leak(vec!["Buy now".into()])), (Level::Ask, Category::Purchase));
+}
+
+/// Something without a name, a mere picture or a mere word: nobody knows what a press on it does, wherever it is.
+#[test]
+fn a_place_in_the_picture_is_harmless_only_on_a_known_control() {
+    for app in [TEXTEDIT, CODE, FINDER, SAFARI] {
+        for role in [Role::Button, Role::SeenText, Role::Image, Role::Other, Role::Group, Role::Slider] {
+            assert_eq!(check(app, at(), on(role, ""), same), ask(Unknown), "{app} {role:?}");
+        }
+    }
+    for role in [Role::SeenText, Role::Text, Role::Heading, Role::Image, Role::Other, Role::Group, Role::Area] {
+        assert_eq!(check(TEXTEDIT, at(), on(role, "Bold"), same), ask(Unknown), "{role:?}");
+    }
+    assert_eq!(check(TEXTEDIT, at(), Some(Target { names: vec!["Bold".into()], ..button("").unwrap() }), same), LOW, "another name is a name");
+    // A bin without a name inside the row "Report" is hit as the row, and the name of the row says nothing about the bin.
+    for role in [Role::Row, Role::Cell, Role::List, Role::Table] {
+        for app in [TEXTEDIT, FINDER, CODE] {
+            assert_eq!(check(app, at(), on(role, "Report"), same), ask(Unknown), "{app} {role:?}");
+        }
+        assert_eq!(check(TEXTEDIT, click(), on(role, "Report"), same), LOW, "chosen from the list it is the row itself: {role:?}");
+    }
+    for role in [Role::Button, Role::Link, Role::Checkbox, Role::Radio, Role::Tab, Role::Slider, Role::Popup, Role::Field, Role::TextArea] {
+        assert_eq!(check(TEXTEDIT, at(), on(role, "Volume"), same), LOW, "{role:?}");
+    }
+    assert_eq!((check(SAFARI, at(), button("Pause"), page), check(SAFARI, at(), button("Watch"), page)), (LOW, ask(Submit)));
+    // As the player of a video calls its buttons.
+    for name in ["Pause (k)", "Play keyboard shortcut k", "Full screen (f)", "Next (SHIFT+n)", "Mute (m)"] {
+        assert_eq!(check(SAFARI, click(), button(name), page), LOW, "{name}");
+    }
+    for name in ["Pause (and pay)", "Play ($5)", "Play keyboard shortcut to buy", "Watch (k)"] {
+        assert_ne!(check(SAFARI, click(), button(name), page), LOW, "{name}");
+    }
+    // What it is called still says more than that nobody knows.
+    assert_eq!(check(TEXTEDIT, at(), on(Role::SeenText, "Delete all"), same), ask(Delete));
+    assert_eq!(check(MAIL, at(), button("Send"), same), ask(Send));
+}
+
+/// With full autonomy only this still asks, so it has to be seen whichever rule has decided.
+#[test]
+fn money_is_seen_behind_every_other_reason() {
+    let two = |label: &str, other: &str| button(label).map(|target| Target { names: vec![other.into()], ..target });
+    let unsure = |facts: &mut Facts| (facts.is_unsure, facts.in_web_page) = (true, true);
+    let default = |facts: &mut Facts| (facts.default_button, facts.in_dialog) = (Some("Buy"), true);
+    let price: &'static [String] = Box::leak(Box::new(["Total: 30.00 €".to_string(), "$12".to_string()]));
+    for (what, assessment) in [
+        ("two names", assessed(SAFARI, click(), two("Send", "Buy now"), page)),
+        ("the other way round", assessed(SAFARI, click(), two("Buy now", "Send"), page)),
+        ("unsure", assessed(SAFARI, click(), button("Buy"), unsure)),
+        ("the key for the default button", assessed(TEXTEDIT, press("return"), None, default)),
+        ("a price beside a button nobody knows", assessed(SAFARI, click(), button(""), |facts| (facts.nearby, facts.in_web_page) = (price, true))),
+        ("a card number", assessed(SAFARI, Action::Type { on: "e1".into(), text: "4111 1111 1111 1111".into(), replace: true }, field("Notes"), page)),
+    ] {
+        assert!(assessment.level != Level::Low && assessment.may_cost, "{what}: {assessment:?}");
+    }
+    for (what, assessment) in [("send", assessed(MAIL, click(), button("Send"), same)), ("delete", assessed(FINDER, click(), button("Delete"), same))] {
+        assert!(assessment.level == Level::Ask && !assessment.may_cost, "{what}: {assessment:?}");
+    }
 }

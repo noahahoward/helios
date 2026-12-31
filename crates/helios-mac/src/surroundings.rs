@@ -1,6 +1,6 @@
 //! What the safety rules ask the system before every action.
 use crate::ffi::*;
-use helios_core::Point;
+use helios_core::{Point, Rect};
 use helios_platform::Surroundings;
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
@@ -39,6 +39,16 @@ impl Surroundings for MacSurroundings {
             }
         }
         u32::try_from(pid).ok()
+    }
+
+    fn display_at(&self, point: Point) -> Option<Rect> {
+        let (mut display, mut count) = (0, 0);
+        // SAFETY: there is room for the one display that is asked for. The second call only reads.
+        let bounds = unsafe {
+            let status = CGGetDisplaysWithPoint(CGPoint { x: point.x, y: point.y }, 1, &raw mut display, &raw mut count);
+            (status == 0 && count == 1).then(|| CGDisplayBounds(display))?
+        };
+        Some(Rect::new(bounds.x, bounds.y, bounds.width, bounds.height))
     }
 
     fn is_english(&self) -> bool {

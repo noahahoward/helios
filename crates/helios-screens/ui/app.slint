@@ -199,10 +199,15 @@ export component MainWindow inherits Framed {
     in property <string> name <=> view.name;
     in property <string> initial <=> view.initial;
     in property <int> answers <=> view.answers;
+    in property <bool> keeps-talks <=> view.keeps-talks;
+    in property <bool> has-talks <=> view.has-talks;
     in property <string> instructions <=> view.instructions;
     in property <string> account-problem <=> view.account-problem;
     callback set-name <=> view.set-name;
     callback set-answers <=> view.set-answers;
+    callback set-keeps-talks <=> view.set-keeps-talks;
+    callback show-talks <=> view.show-talks;
+    callback delete-talks <=> view.delete-talks;
     callback set-instructions <=> view.set-instructions;
     in property <string> notes <=> view.notes;
     callback set-notes <=> view.set-notes;
@@ -241,6 +246,8 @@ export component SettingsWindow inherits Framed {
     callback set-cursor <=> view.set-cursor;
     in property <bool> goes-along <=> view.goes-along;
     callback set-goes-along <=> view.set-goes-along;
+    in property <bool> is-free <=> view.is-free;
+    callback set-is-free <=> view.set-is-free;
     in property <bool> can-update <=> view.can-update;
     in property <string> version <=> view.version;
     in property <string> update-detail <=> view.update-detail;
@@ -292,10 +299,12 @@ export component WelcomeWindow inherits Framed {
     in property <string> steps <=> view.steps;
     in property <string> name <=> view.name;
     in property <int> answers <=> view.answers;
+    in property <bool> keeps-talks <=> view.keeps-talks;
     in property <[ModelRow]> models <=> view.models;
     in property <bool> has-model <=> view.has-model;
     callback set-name <=> view.set-name;
     callback set-answers <=> view.set-answers;
+    callback set-keeps-talks <=> view.set-keeps-talks;
     callback download <=> view.download;
     callback pause <=> view.pause;
     callback use <=> view.use;
