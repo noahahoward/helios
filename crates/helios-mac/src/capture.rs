@@ -483,6 +483,21 @@ fn image(picture: &Picture) -> Result<CFRetained<CGImage>> {
     image.ok_or_else(|| unsupported("no image"))
 }
 
+/// The picture as a PNG, for those a person looks at.
+#[cfg(debug_assertions)]
+pub fn png(picture: &Picture) -> Result<Vec<u8>> {
+    let image = image(picture)?;
+    let failed = || unsupported("no PNG");
+    let data = CFMutableData::new(None, 0).ok_or_else(failed)?;
+    // SAFETY: a valid image and a file of the kind that is named.
+    let is_done = unsafe {
+        let file = CGImageDestination::with_data(&data, &CFString::from_str("public.png"), 1, None).ok_or_else(failed)?;
+        file.add_image(&image, None);
+        file.finalize()
+    };
+    if is_done { Ok(data.to_vec()) } else { Err(failed()) }
+}
+
 /// The picture as a JPEG, the way models take it.
 pub fn jpeg(picture: &Picture) -> Result<Vec<u8>> {
     let image = image(picture)?;

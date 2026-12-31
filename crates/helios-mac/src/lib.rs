@@ -18,6 +18,7 @@ mod film;
 mod hear;
 mod input;
 mod listen;
+mod marks;
 mod overlay;
 mod pdf;
 mod permissions;
@@ -33,6 +34,8 @@ mod volume;
 pub use apps::{MacApps, show_the_first};
 pub use cages::MacCages;
 pub use camera::MacCamera;
+#[cfg(debug_assertions)]
+pub use capture::png;
 pub use capture::{MacCapture, jpeg};
 pub use changes::MacChanges;
 pub use computer::MacComputer;
@@ -49,6 +52,9 @@ pub use input::MacInput;
 #[cfg(debug_assertions)]
 pub use input::press_like_the_user;
 pub use listen::MacListener;
+#[cfg(debug_assertions)]
+pub use marks::marks_picture;
+pub use marks::{MacMarks, marks_width};
 pub use overlay::MacOverlay;
 pub use pdf::MacPdfs;
 pub use permissions::MacPermissions;

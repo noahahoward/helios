@@ -29,6 +29,7 @@ fn main() {
     let displays = displays(main);
     assert!(displays.0.iter().filter(|d| d.is_main).count() == 1 && displays.0.iter().all(|d| d.bounds.width > 0.0 && d.scale >= 1.0), "{displays:?}");
     overlay(main, &displays);
+    marks(main, &displays);
     desk(main, &displays);
     println!("main thread: ok");
 }
@@ -161,6 +162,27 @@ fn overlay(main: objc2::MainThreadMarker, displays: &helios_platform::Displays) 
     assert_eq!(frames.ring, Rect::new(96.0, 46.0, 88.0, 38.0));
     assert_eq!(frames.edges, helios_platform::edge_strips(&display.bounds));
     assert!(overlay.lets_everything_through());
+}
+
+/// Nothing appears. The windows of the marks are only as large as what is in them, take nothing, and go when there is nothing.
+#[cfg(target_os = "macos")]
+fn marks(main: objc2::MainThreadMarker, displays: &helios_platform::Displays) {
+    use helios_core::Rect;
+    use helios_mac::{MacMarks, marks_width};
+    use helios_platform::marks::{Mark, Marks, Shape, Target};
+    use std::sync::Arc;
+
+    assert!(marks_width("Save", 15.0) > 20.0 && marks_width("Save all of it", 15.0) > marks_width("Save", 15.0));
+    let (mut marks, mut windows) = (Marks::new(displays.clone(), Arc::new(marks_width)), MacMarks::hidden(main));
+    let bounds = displays.0.iter().find(|display| display.is_main).expect("one is").bounds;
+    let button = Rect::new(bounds.x + 200.0, bounds.y + 200.0, 90.0, 30.0);
+    marks.add(Mark::new(Shape::Step(1), Target::Area(button)).saying("Press Save"), 0.0).expect("something to show");
+    marks.tick(1.0, &mut windows);
+    let frames = windows.frames();
+    assert!(frames.len() == 1 && frames[0].1.overlap(&button).is_some() && frames[0].1.width < bounds.width / 2.0, "{frames:?}");
+    assert!(windows.lets_everything_through());
+    marks.tick(60.0, &mut windows);
+    assert!(windows.frames().is_empty());
 }
 
 #[cfg(target_os = "macos")]

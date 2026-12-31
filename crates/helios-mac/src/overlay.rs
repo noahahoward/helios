@@ -78,10 +78,8 @@ impl MacOverlay {
         }
     }
 
-    /// macOS measures from the bottom left of the main display, Helios from its top left.
     fn turned(&self, r: Rect) -> CGRect {
-        let height = NSScreen::screens(self.main).firstObject().map_or(0.0, |main| main.frame().size.height);
-        CGRect::new(CGPoint::new(r.x, height - r.y - r.height), CGSize::new(r.width, r.height))
+        turned(self.main, r)
     }
 
     pub fn frames(&self) -> Frames {
@@ -184,8 +182,14 @@ impl Drop for MacOverlay {
     }
 }
 
+/// macOS measures from the bottom left of the main display, Helios from its top left.
+pub(crate) fn turned(main: MainThreadMarker, r: Rect) -> CGRect {
+    let height = NSScreen::screens(main).firstObject().map_or(0.0, |main| main.frame().size.height);
+    CGRect::new(CGPoint::new(r.x, height - r.y - r.height), CGSize::new(r.width, r.height))
+}
+
 /// A clear window on every Space and next to full-screen apps that takes no click and no focus.
-fn panel(main: MainThreadMarker, width: f64, height: f64, layer: Option<&CALayer>) -> Retained<NSPanel> {
+pub(crate) fn panel(main: MainThreadMarker, width: f64, height: f64, layer: Option<&CALayer>) -> Retained<NSPanel> {
     let size = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(width, height));
     let style = NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel;
     let panel = NSPanel::initWithContentRect_styleMask_backing_defer(NSPanel::alloc(main), size, style, NSBackingStoreType::Buffered, true);
@@ -232,7 +236,7 @@ fn blue() -> Retained<NSColor> {
 }
 
 /// Changes layers without the fading macOS adds by itself.
-fn at_once(change: impl FnOnce()) {
+pub(crate) fn at_once(change: impl FnOnce()) {
     CATransaction::begin();
     CATransaction::setDisableActions(true);
     change();
