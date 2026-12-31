@@ -151,7 +151,16 @@ impl Scene {
         let goes_somewhere = bar().any(|element| element.role == Role::Field && element.value.as_deref().is_some_and(|value| !value.trim().is_empty()));
         let has_page = self.tree.elements.iter().any(|element| element.in_page);
         let is_new = self.tree.window.as_ref().is_some_and(|window| window.title.starts_with("New Tab"));
-        stops || goes_somewhere && !has_page && !is_new
+        stops || goes_somewhere && !has_page && !is_new || self.waits_for_a_film()
+    }
+
+    /// Chrome calls a player that has no film yet "Unable to play media". For a second that is so on every page of a video, and a model takes
+    /// it for a fault and goes to look for another one. Once the page is there it is what it says.
+    fn waits_for_a_film(&self) -> bool {
+        const HARDLY_ANY: usize = 40;
+        let mut in_page = self.tree.elements.iter().filter(|element| element.in_page);
+        let is_empty = in_page.any(|element| element.label.to_lowercase().starts_with("unable to play media"));
+        is_empty && self.tree.elements.iter().filter(|element| element.in_page).count() < HARDLY_ANY
     }
 
     fn numbered(&self) -> impl Iterator<Item = (String, &Element)> {
@@ -464,6 +473,20 @@ fn is_time(value: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_player_without_a_film_is_still_loading() {
+        let page = |label: &str| Element { in_page: true, ..helios_test::control(Role::Group, label, 3) };
+        let address = Element { value: Some("youtube.com/watch?v=x".into()), ..helios_test::control(Role::Field, "Address and search bar", 1) };
+        let is_loading = |more: Vec<Element>| {
+            let mut scene = scene("com.google.Chrome", vec![address.clone(), page("YouTube Video Player")]);
+            scene.tree.elements.extend(more);
+            scene.is_loading()
+        };
+        assert!(is_loading(vec![page("Unable to play media.")]));
+        assert!(!is_loading(vec![page("Play")]));
+        assert!(!is_loading((0..50).map(|_| page("Comment")).chain([page("Unable to play media.")]).collect()), "the page is there: now it is so");
+    }
+
     #[test]
     fn a_film_that_goes_on_changes_nothing_the_user_agreed_to() {
         for value in ["2:14", "0:03 / 10:00", "2 minutes 14 seconds of 10 minutes, 5 seconds", "1 hour, 2 minutes"] {

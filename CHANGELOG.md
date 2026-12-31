@@ -12,6 +12,7 @@ Still in progress, and still no app to download.
   only add a question, never skip one.
 - Helios no longer asks about harmless buttons on web pages such as "Sort by date", "Back to top" or "Copy link".
 - A card for dragging something says where it would go.
+- Fixed: Helios took the moment in which a YouTube video loads for a fault, and went to look for another one.
 
 ## 0.21.0 — 2026-12-31
 Still in progress, and still no app to download.
