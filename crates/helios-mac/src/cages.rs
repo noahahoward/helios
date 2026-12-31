@@ -34,11 +34,19 @@ const LOCK: &str = "/usr/bin/sandbox-exec";
 pub struct MacCages {
     /// `helios-guard`, beside Helios itself.
     guard: PathBuf,
+    /// Where macOS keeps the caches of this user. The engine's folder for compiled shaders lies in it.
+    caches: PathBuf,
 }
 
 impl MacCages {
     pub fn new(guard: PathBuf) -> Self {
-        Self { guard }
+        Self { guard, caches: user_caches() }
+    }
+
+    /// For tests, which must not touch the shaders the real engine has compiled.
+    #[doc(hidden)]
+    pub fn with_caches_in(guard: PathBuf, caches: PathBuf) -> Self {
+        Self { guard, caches }
     }
 }
 
@@ -72,12 +80,12 @@ fn own_folder(path: &Path) -> PathBuf {
     }
 }
 
-fn shader_cache() -> PathBuf {
+fn user_caches() -> PathBuf {
     let mut buffer = [0u8; 1024];
     // SAFETY: the buffer has the length that is named, and macOS ends the text with a zero inside it.
     let length = unsafe { confstr(_CS_DARWIN_USER_CACHE_DIR, buffer.as_mut_ptr().cast(), buffer.len()) };
     let text = String::from_utf8_lossy(&buffer[..length.saturating_sub(1).min(buffer.len())]).into_owned();
-    real(Path::new(&text)).join(ENGINE_ID)
+    text.into()
 }
 
 /// Every place where files of users lie. The home folder is named as well, in case it lies somewhere else.
@@ -86,8 +94,9 @@ fn private_places() -> String {
     format!(r#"(subpath {home}) (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/folders")"#)
 }
 
-fn engine_rules(program: &Path, readable: &[PathBuf], own: &Path) -> String {
-    let (own, cache) = (quoted(&own_folder(own)), quoted(&shader_cache()));
+fn engine_rules(program: &Path, readable: &[PathBuf], own: &Path, caches: &Path) -> String {
+    // Like the own folder: a link in place of the cache is not followed.
+    let (own, cache) = (quoted(&own_folder(own)), quoted(&own_folder(&caches.join(ENGINE_ID))));
     let (program, private) = (quoted(&real(program)), private_places());
     let files: String = readable.iter().map(|path| format!("(allow file-read-data (literal {}))\n", quoted(&real(path)))).collect();
     format!(
@@ -276,7 +285,7 @@ impl Cages for MacCages {
                 fresh(own).and_then(|()| fs::create_dir(own.join("tmp"))).map_err(missing)?;
                 // The rules lie outside the folder, or the engine could replace them.
                 let rules = beside(own, ".sb");
-                write_private(&rules, &engine_rules(program, readable, own)).map_err(missing)?;
+                write_private(&rules, &engine_rules(program, readable, own, &self.caches)).map_err(missing)?;
                 let log = File::create(beside(own, ".log")).map_err(missing)?;
                 command = Command::new(&self.guard);
                 command.arg(LOCK).arg("-f").arg(rules).arg(program).args(arguments).stderr(log);
