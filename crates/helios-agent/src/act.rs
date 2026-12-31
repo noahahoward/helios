@@ -5,7 +5,7 @@
 //! anything happen.
 use crate::{
     Answer, Approvals, Fact, Request,
-    scene::{Moment, Scene},
+    scene::{Moment, Scene, is_system_part},
     tools::{Private, Spot},
 };
 use helios_actions::{Action, Assessment, Category, Combo, Group, Level, Role, Step, text::Pieces};
@@ -147,6 +147,10 @@ pub struct Hand {
     pub allowance: crate::Allowance,
 }
 
+/// For the symbols of all other apps together, and so many of them at most.
+const SYMBOLS_TAKE: Duration = Duration::from_millis(150);
+const MOST_SYMBOLS: usize = 20;
+
 /// Why something was not done, for the model.
 fn refused(scene: Scene, why: impl Into<String>) -> Outcome {
     Outcome { verdict: Verdict::Refused, line: format!("not done: {}", why.into()), scene }
@@ -172,16 +176,21 @@ impl Hand {
     }
 
     /// The icons of the Dock, the symbols at the right of the menu bar and the controls of their open panels, each with its app.
+    /// After them the symbols of other apps, also those without a name.
     pub(crate) fn bars(&self) -> Vec<(App, helios_platform::Element)> {
-        const PARTS: [&str; 4] = ["com.apple.dock", "com.apple.MenuBarAgent", "com.apple.controlcenter", "com.apple.systemuiserver"];
-        let is_part = |app: &App| PARTS.iter().any(|part| app.id.0.eq_ignore_ascii_case(part)) && !self.is_closed(app);
-        let apps: Vec<_> = self.apps.running().into_iter().filter(is_part).collect();
-        let pids: Vec<_> = apps.iter().map(|app| app.pid).collect();
-        let owned = |(pid, element): (u32, helios_platform::Element)| {
-            let app = apps.iter().find(|app| app.pid == pid)?;
-            (!element.label.trim().is_empty()).then(|| (app.clone(), element))
-        };
-        self.reader.bars(&pids).into_iter().filter_map(owned).take(80).collect()
+        let (parts, others): (Vec<_>, Vec<_>) = self.apps.running().into_iter().filter(|app| !self.is_closed(app)).partition(is_system_part);
+        let pids = |apps: &[App]| apps.iter().map(|app| app.pid).collect::<Vec<_>>();
+        let owned = |apps: &[App], (pid, element): (u32, helios_platform::Element)| Some((apps.iter().find(|app| app.pid == pid)?.clone(), element));
+        let listed = self.reader.bars(&pids(&parts)).into_iter().filter(|(_, element)| !element.label.trim().is_empty());
+        let mut all: Vec<_> = listed.filter_map(|found| owned(&parts, found)).take(80).collect();
+        let symbols = self.reader.symbols(&pids(&others), SYMBOLS_TAKE, MOST_SYMBOLS);
+        for found in symbols.into_iter().filter_map(|found| owned(&others, found)).take(MOST_SYMBOLS) {
+            // The program that draws the menu bar may show it already.
+            if !all.iter().any(|(_, element)| element.frame == found.1.frame) {
+                all.push(found);
+            }
+        }
+        all
     }
 
     /// The other browsers that a picture of this display, made from now on, may show: those with a window there that are not

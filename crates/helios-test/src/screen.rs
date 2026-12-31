@@ -322,6 +322,12 @@ impl ScreenReader for FakeScreen {
         let others = world.others.iter().filter(|other| pids.contains(&other.app.pid));
         others.flat_map(|other| other.elements.iter().map(|element| (other.app.pid, element.clone()))).collect()
     }
+    fn symbols(&self, pids: &[u32], _: std::time::Duration, most: usize) -> Vec<(u32, Element)> {
+        let world = self.world();
+        let others = world.others.iter().filter(|other| other.window.is_none() && pids.contains(&other.app.pid));
+        let symbols = others.flat_map(|other| other.elements.iter().map(|element| (other.app.pid, element.clone())));
+        symbols.filter(|(_, element)| matches!(element.role, Role::Symbol | Role::Popup)).take(most).collect()
+    }
     fn rest(&self, unused_for: std::time::Duration) {
         self.world().log.push(format!("rest {}", unused_for.as_secs()));
     }

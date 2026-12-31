@@ -268,18 +268,28 @@ fn aim(scene: &Scene, action: &Action, meant: Option<&str>) -> Aim {
     if wanted.is_empty() {
         return Aim::Right;
     }
-    let called = |element: &Element| {
+    // "symbol of Slack" names a symbol by its app, and nothing but such a symbol.
+    let whole = meant.to_ascii_lowercase();
+    let of_app = whole.find("symbol of ").map(|at| meant[at + "symbol of ".len()..].trim_end_matches(')'));
+    let wanted = of_app.map_or(wanted, telling);
+    let meant = of_app.unwrap_or(meant);
+    let called = |id: &str, element: &Element| {
+        let app = scene.symbol_of(id);
+        if of_app.is_some() && app.is_none() {
+            return 0;
+        }
         let value = element.value.iter().filter(|_| element.role != Role::Field);
-        let all = std::iter::once(&element.label).chain(&element.names).chain(value).chain(&element.identifier);
+        let all = std::iter::once(&element.label).chain(&element.names).chain(value).chain(&element.identifier).chain(&app);
         let known: Vec<_> = all.flat_map(|name| telling(name)).collect();
         wanted.iter().filter(|word| known.iter().any(|known| known == *word || word.len() > 3 && known.contains(word.as_str()))).count()
     };
-    if called(element) * 2 >= wanted.len() {
+    if called(on, element) * 2 >= wanted.len() {
         return Aim::Right;
     }
-    let fits: Vec<_> = list.iter().filter_map(|id| Some((id, scene.element(id)?))).filter(|(_, other)| called(other) == wanted.len()).collect();
+    let fits: Vec<_> = list.iter().filter_map(|id| Some((id, scene.element(id)?))).filter(|(id, other)| called(id, other) == wanted.len()).collect();
     // "Play" is the button that says just that, before "Play" anything else.
-    let exact: Vec<_> = fits.iter().filter(|(_, other)| other.label.trim().eq_ignore_ascii_case(meant.trim())).copied().collect();
+    let is_named = |name: &str| name.trim().eq_ignore_ascii_case(meant.trim());
+    let exact: Vec<_> = fits.iter().filter(|(id, other)| is_named(&other.label) || scene.symbol_of(id).is_some_and(|app| is_named(&app))).copied().collect();
     let fits = if exact.is_empty() { fits } else { exact };
     if let [(on, first), rest @ ..] = &fits[..]
         && rest.iter().all(|(_, other)| !first.leads_to.is_empty() && other.leads_to == first.leads_to)
@@ -294,8 +304,15 @@ fn aim(scene: &Scene, action: &Action, meant: Option<&str>) -> Aim {
         return Aim::At(place);
     }
     let label = clean(&element.label);
-    let is_called = if label.trim().is_empty() { "has no name".to_string() } else { format!("is called \"{}\"", label.chars().take(60).collect::<String>()) };
-    let name = |(id, other): &(&String, &Element)| format!("{id} \"{}\"", clean(&other.label).chars().take(60).collect::<String>());
+    let is_called = match scene.symbol_of(on) {
+        _ if !label.trim().is_empty() => format!("is called \"{}\"", label.chars().take(60).collect::<String>()),
+        Some(app) => format!("is the symbol of {app}"),
+        None => "has no name".to_string(),
+    };
+    let name = |(id, other): &(&String, &Element)| {
+        let whose = scene.symbol_of(id).map_or_else(String::new, |app| format!(" (symbol of {app})"));
+        format!("{id} \"{}\"{whose}", clean(&other.label).chars().take(60).collect::<String>())
+    };
     let more = if fits.is_empty() {
         "Nothing in the list is called what you wrote.".to_string()
     } else {
@@ -565,6 +582,9 @@ impl Seat<'_> {
     /// The action in words that still mean something when the window is gone.
     pub fn describe(&self, action: &Action) -> String {
         let name = |id: &String| {
+            if let Some(app) = self.now.as_ref().and_then(|(scene, ..)| scene.symbol_of(id)) {
+                return format!("the symbol of {app}");
+            }
             let label = self.now.as_ref().and_then(|(scene, ..)| scene.element(id)).map(|element| clean(&element.label)).unwrap_or_default();
             format!("\"{}\"", label.chars().take(80).collect::<String>())
         };

@@ -7,7 +7,7 @@ use helios_platform::{
     tree::{self, Context, EVERYWHERE, Source, Thing},
     vaults,
 };
-use objc2_app_kit::NSWorkspace;
+use objc2_app_kit::{NSApplicationActivationPolicy, NSWorkspace};
 use objc2_core_foundation::{CFArray, CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType, CFURL, CGPoint, CGSize};
 use std::{
     any::Any,
@@ -19,6 +19,8 @@ use std::{
 
 /// How long an app may take for one answer, in seconds.
 const PATIENCE: f32 = 0.25;
+/// The same while the symbols of other apps are asked for, which are many.
+const SYMBOL_PATIENCE: Duration = Duration::from_millis(40);
 /// Deeper than any window. A chain that is longer than this goes in a circle.
 const MOST_PARENTS: usize = 60;
 /// Two frames closer than this, in points, are the same.
@@ -135,6 +137,14 @@ impl Ax {
         });
         // SAFETY: gives an element that belongs to us.
         Some(Self(unsafe { own(AXUIElementCreateApplication(i32::try_from(pid).ok()?)) }?))
+    }
+
+    /// How long a question to exactly this one may take. None at all means as long as usual.
+    fn wait_at_most(&self, time: Duration) {
+        // SAFETY: a valid element, and a number of seconds.
+        unsafe {
+            AXUIElementSetMessagingTimeout(raw(&self.0), time.as_secs_f32());
+        }
     }
 
     /// Several attributes with one question. Those it does not have are None.
@@ -503,6 +513,75 @@ fn part(node: &Ax) -> Option<Part<Ax>> {
 const FRAMED_HOLDS: Duration = Duration::from_millis(300);
 /// So long an answer about an app holds: macOS asks for it once for every window it has.
 const VAULT_HOLDS: Duration = Duration::from_millis(40);
+
+/// Those that can have a symbol in the menu bar at all, first those that live there: an app without a Dock icon.
+fn may_have_symbols(pids: &[u32]) -> Vec<u32> {
+    let mut all: Vec<_> = pids
+        .iter()
+        .filter_map(|&pid| {
+            let app = objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(i32::try_from(pid).ok()?)?;
+            let policy = app.activationPolicy();
+            (policy != NSApplicationActivationPolicy::Prohibited).then_some((policy != NSApplicationActivationPolicy::Accessory, pid))
+        })
+        .collect();
+    all.sort_by_key(|(is_usual, _)| *is_usual);
+    all.into_iter().map(|(_, pid)| pid).collect()
+}
+
+/// Asks one app after the other until the time they have together is over, or enough has been found. `ask` gets the time that
+/// is left and how many are still wanted.
+fn within<T>(pids: &[u32], budget: Duration, most: usize, mut ask: impl FnMut(u32, &dyn Fn() -> Duration, usize) -> Vec<T>) -> Vec<(u32, T)> {
+    let end = Instant::now() + budget;
+    let left = || end.saturating_duration_since(Instant::now());
+    let mut found = vec![];
+    for &pid in pids {
+        if found.len() >= most || left().is_zero() {
+            break;
+        }
+        let room = most - found.len();
+        found.extend(ask(pid, &left, room).into_iter().take(room).map(|one| (pid, one)));
+    }
+    found
+}
+
+/// The symbols of one app. It is asked for them and for nothing else.
+fn symbols_of(pid: u32, left: &dyn Fn() -> Duration, room: usize) -> Vec<Element> {
+    // No question to it takes longer than is left, and one that hangs does not take everything from the others.
+    let hurry = |node: &Ax| node.wait_at_most(left().min(SYMBOL_PATIENCE).max(Duration::from_millis(1)));
+    let Some(app) = Ax::app(pid) else { return vec![] };
+    hurry(&app);
+    let Some(bar) = app.ask(["AXExtrasMenuBar"]).ok().and_then(|[extras]| ax(&extras)) else { return vec![] };
+    hurry(&bar);
+    let mut nodes = vec![];
+    for part in bar.all("AXChildren", 20) {
+        if left().is_zero() {
+            break;
+        }
+        hurry(&part);
+        // Since macOS 27 each symbol lies in a wrapping of its own.
+        let is_wrapping = kind(&part).as_deref() == Some("AXGroup");
+        nodes.extend(if is_wrapping { part.all("AXChildren", 4) } else { vec![part] });
+    }
+    let mut found = vec![];
+    let mut within = None;
+    for node in nodes.into_iter().take(room) {
+        if left().is_zero() {
+            break;
+        }
+        hurry(&node);
+        let around = within.get_or_insert_with(|| context(&node)).clone();
+        let alone = Limits { visited: 1, listed: 1, depth: 2, children: 30, total: left() };
+        let element = tree::read(&Reading, vec![node], EVERYWHERE, around, alone).0.pop();
+        // Whoever presses it later waits as long as usual.
+        if let Some(element) = &element
+            && let Ok(kept) = native(element)
+        {
+            kept.wait_at_most(Duration::ZERO);
+        }
+        found.extend(element.filter(|element| matches!(element.role, Role::Symbol | Role::Popup)));
+    }
+    found
+}
 
 struct Reading;
 
@@ -1230,6 +1309,10 @@ impl ScreenReader for MacReader {
         once
     }
 
+    fn symbols(&self, pids: &[u32], budget: Duration, most: usize) -> Vec<(u32, Element)> {
+        within(&may_have_symbols(pids), budget, most, |pid, left, room| symbols_of(pid, left, room))
+    }
+
     fn wake(&self, app: &App) -> bool {
         let Some(root) = Ax::app(app.pid).filter(|_| crate::apps::shows_pages_only_when_asked(app)) else { return false };
         // The first is for apps made with Electron, the second for browsers. Neither knows the name of the other.
@@ -1263,6 +1346,20 @@ impl ScreenReader for MacReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_apps_together_get_one_time_for_their_symbols() {
+        let slow = Duration::from_millis(30);
+        let mut asked = vec![];
+        let found = within(&[1, 2, 3, 4, 5], Duration::from_millis(50), 20, |pid, _, _| {
+            asked.push(pid);
+            std::thread::sleep(slow);
+            vec![pid]
+        });
+        assert_eq!((asked, found.len()), (vec![1, 2], 2), "after that the time is over");
+        let found = within(&[1, 2, 3], Duration::from_secs(5), 3, |pid, _, room| vec![(pid, room); 2]);
+        assert_eq!(found.iter().map(|(pid, (_, room))| (*pid, *room)).collect::<Vec<_>>(), [(1, 3), (1, 3), (2, 1)], "no more than wanted");
+    }
 
     #[test]
     fn only_a_symbol_that_surely_just_opens_counts_as_a_list() {
