@@ -1,0 +1,277 @@
+use super::*;
+use crate::approval::Asks;
+use helios_core::Hold;
+use helios_test::{FakeInput, FakeScreen, control};
+
+const TEXTEDIT: &str = "com.apple.TextEdit";
+
+struct Bench {
+    screen: Arc<FakeScreen>,
+    input: Arc<FakeInput>,
+    hand: Arc<Hand>,
+    work: Work,
+    /// A card that no test expects would wait for minutes. It stops the task instead.
+    is_answered: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Bench {
+    fn new(elements: Vec<Element>) -> Self {
+        let screen = FakeScreen::new(TEXTEDIT, "TextEdit", elements);
+        let (arbiter, signal) = (Arbiter::default(), StopSignal::default());
+        let input = Arc::new(FakeInput::at(Point { x: 5.0, y: 5.0 }));
+        let fingers = Arc::new(Fingers::new(input.clone(), arbiter.clone()));
+        let approvals = Approvals::new(signal.clone());
+        let is_answered = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (expected, cards, stopper) = (is_answered.clone(), approvals.clone(), signal.clone());
+        approvals.on_change(move || {
+            if !expected.load(std::sync::atomic::Ordering::SeqCst) && cards.card().is_some() {
+                stopper.trip(helios_core::StopReason::Button);
+            }
+        });
+        let hand =
+            Hand { reader: screen.clone(), apps: screen.clone(), around: screen.clone(), fingers, approvals, arbiter, signal, puts_back: false, own_pid: 1 };
+        let app = screen.world().tree.app.clone();
+        Self { screen, input, hand: Arc::new(hand), work: Work::new(TaskId::new(), "write a letter", app), is_answered }
+    }
+    fn act(&mut self, action: Action) -> Result<Outcome> {
+        self.expecting(action, "")
+    }
+    fn expecting(&mut self, action: Action, expect: &str) -> Result<Outcome> {
+        let scene = self.hand.read(&self.work.app)?;
+        let (epoch, stop) = (self.hand.arbiter.epoch(), self.hand.signal.token());
+        self.hand.act(&mut self.work, scene, &Step { action, expect: expect.into() }, epoch, stop)
+    }
+    /// Answers every card like this, and notes its title.
+    fn answers(&self, answer: Answer) -> Arc<std::sync::Mutex<Vec<String>>> {
+        let (titles, approvals) = (Arc::new(std::sync::Mutex::new(vec![])), self.hand.approvals.clone());
+        let seen = titles.clone();
+        self.is_answered.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.hand.approvals.on_change(move || {
+            let Some(card) = approvals.card() else { return };
+            if let Asks::Approval(request) = &card.asks {
+                seen.lock().unwrap().push(request.title());
+            }
+            let (approvals, answer) = (approvals.clone(), answer.clone());
+            thread::spawn(move || {
+                approvals.shown(card.number);
+                thread::sleep(helios_core::tunables::ALLOW_WAITS + Duration::from_millis(20));
+                approvals.answer(card.number, answer);
+            });
+        });
+        titles
+    }
+}
+fn click(id: &str) -> Action {
+    Action::Click(id.into())
+}
+fn write(id: &str, text: &str, replace: bool) -> Action {
+    Action::Type { on: id.into(), text: text.into(), replace }
+}
+fn press(keys: &str) -> Action {
+    Action::Press { keys: Combo::parse(keys).unwrap(), times: 1 }
+}
+
+#[test]
+fn acts_and_tells_what_has_happened() {
+    let mut b = Bench::new(vec![control(Role::Button, "Bold", 0), control(Role::Checkbox, "Wrap", 1)]);
+    b.screen.on_press("Bold", |world| world.find("Wrap").unwrap().states.push(State::On));
+    let outcome = b.act(click("e1")).unwrap();
+    assert_eq!((outcome.verdict, outcome.line.as_str()), (Verdict::Confirmed, "confirmed: \"Wrap\" is new or has changed"));
+    assert_eq!((b.screen.log(), b.input.log()), (vec!["press bold".to_string()], vec![]), "the pointer of the user stays where it is");
+    let outcome = b.expecting(click("e1"), "Saved").unwrap();
+    assert_eq!(outcome.verdict, Verdict::Unexpected, "{}", outcome.line);
+}
+
+#[test]
+fn never_claims_that_something_worked() {
+    let mut b = Bench::new(vec![control(Role::Button, "Bold", 0)]);
+    let outcome = b.act(click("e1")).unwrap();
+    assert_eq!((outcome.verdict, outcome.line.as_str()), (Verdict::NoEffect, "no change was seen"));
+}
+
+/// A page swaps the button in the moment between looking and pressing.
+#[test]
+fn nothing_happens_if_the_screen_has_changed() {
+    type Change = fn(&mut helios_test::World);
+    let changes: [(&str, Change); 9] = [
+        ("another name", |world| world.find("Bold").unwrap().label = "Pay €30".into()),
+        ("another name behind it", |world| world.find("Bold").unwrap().names = vec!["Delete all".into()]),
+        ("it leads somewhere else", |world| world.find("Bold").unwrap().leads_to = "https://evil.com".into()),
+        ("gone", |world| world.tree.elements.clear()),
+        ("another window", |world| world.tree.window.as_mut().unwrap().title = "Buy".into()),
+        ("a dialog", |world| world.tree.window.as_mut().unwrap().is_dialog = true),
+        ("an open menu", |world| world.tree.menu_is_open = true),
+        ("nobody is sure any more", |world| world.tree.is_unsure = true),
+        ("a price beside it", |world| {
+            let price = control(Role::Text, "€30.00", 1);
+            world.tree.elements.push(price);
+            world.find("Bold").unwrap().label = "OK".into();
+        }),
+    ];
+    for (what, change) in changes {
+        let mut b = Bench::new(vec![control(Role::Button, "Bold", 0)]);
+        b.screen.before_read(2, change); // the first reading is the one the model sees
+        let outcome = b.act(click("e1")).unwrap();
+        assert_eq!((outcome.verdict, b.screen.log()), (Verdict::Refused, vec![]), "{what}: {}", outcome.line);
+    }
+}
+
+#[test]
+fn finds_a_control_that_has_moved() {
+    let mut b = Bench::new(vec![control(Role::Button, "Bold", 0), control(Role::Button, "Italic", 1)]);
+    b.screen.before_read(2, |world| {
+        world.tree.elements.insert(0, control(Role::Text, "New line", 0));
+        world.find("Italic").unwrap().frame.y += 100.0;
+    });
+    b.act(click("e2")).unwrap();
+    assert_eq!(b.screen.log(), ["press italic"]);
+    // Two of the same, and neither is where it was.
+    let mut b = Bench::new(vec![control(Role::Button, "Delete row", 0), control(Role::Button, "Bold", 1)]);
+    b.screen.before_read(2, |world| world.tree.elements = vec![control(Role::Button, "Bold", 4), control(Role::Button, "Bold", 5)]);
+    assert_eq!((b.act(click("e2")).unwrap().verdict, b.screen.log()), (Verdict::Refused, vec![]));
+}
+
+#[test]
+fn asks_and_does_what_the_user_says() {
+    for (answer, verdict, log) in [
+        (Answer::Once, Verdict::NoEffect, vec!["press send"]),
+        (Answer::No, Verdict::Refused, vec![]),
+        (Answer::Instead("save it as a draft".into()), Verdict::Refused, vec![]),
+    ] {
+        let mut b = Bench::new(vec![control(Role::Button, "Send", 0)]);
+        let titles = b.answers(answer.clone());
+        let outcome = b.act(click("e1")).unwrap();
+        assert_eq!((outcome.verdict, b.screen.log()), (verdict, log.iter().map(|line| line.to_string()).collect()), "{answer:?}");
+        assert_eq!(titles.lock().unwrap().len(), 1);
+        assert_eq!(b.work.by_user.contains("save it as a draft"), matches!(answer, Answer::Instead(_)));
+    }
+}
+
+/// The user reads "Send" and says yes. Meanwhile the button has become another one.
+#[test]
+fn a_yes_holds_only_for_what_was_shown() {
+    let mut b = Bench::new(vec![control(Role::Button, "Send", 0)]);
+    b.answers(Answer::Once);
+    b.screen.before_read(2, |world| world.find("Send").unwrap().names = vec!["Send to everybody".into()]);
+    assert_eq!((b.act(click("e1")).unwrap().verdict, b.screen.log()), (Verdict::Refused, vec![]));
+}
+
+#[test]
+fn some_things_are_not_even_asked() {
+    let secret = Element { value: None, ..control(Role::SecureField, "Password", 0) };
+    let mut b = Bench::new(vec![secret]);
+    let titles = b.answers(Answer::Once);
+    let outcome = b.act(write("e1", "hunter2", true)).unwrap();
+    assert!(outcome.line.contains("does not type passwords") && b.screen.log().is_empty() && b.input.log().is_empty());
+    assert!(titles.lock().unwrap().is_empty());
+}
+
+#[test]
+fn writes_the_whole_text_at_once_if_it_can() {
+    let mut b = Bench::new(vec![control(Role::TextArea, "Text", 0)]);
+    assert_eq!(b.act(write("e1", "milk\nbread", true)).unwrap().verdict, Verdict::Confirmed);
+    assert_eq!((b.screen.log(), b.input.log()), (vec!["set Text milk\nbread".to_string()], vec![]));
+    b.act(write("e1", " and tea", false)).unwrap();
+    assert_eq!(b.screen.log(), ["set Text milk\nbread and tea"], "after what was there");
+}
+
+#[test]
+fn types_if_there_is_no_other_way() {
+    let mut b = Bench::new(vec![control(Role::Field, "Name", 0)]);
+    b.screen.world().only_keys = true;
+    b.act(write("e1", "Ada Lovelace, London", true)).unwrap();
+    let log = b.input.log();
+    let typed: String = log.iter().filter_map(|line| line.strip_prefix("text ")).collect();
+    assert_eq!((typed.as_str(), &log[..2]), ("Ada Lovelace, London", &["cmd down".to_string(), "a down".into()][..]));
+}
+
+/// Something takes the keyboard in the middle of the text. The rest must not go there.
+#[test]
+fn stops_typing_when_the_keyboard_goes_elsewhere() {
+    type Change = fn(&mut helios_test::World);
+    let changes: [(&str, Change); 3] = [
+        ("another app", |world| world.front.pid = 99),
+        ("another field", |world| world.focus("Command")),
+        ("a password is asked for", |world| world.secret = true),
+    ];
+    for (what, change) in changes {
+        let mut b = Bench::new(vec![control(Role::Field, "Name", 0), control(Role::Field, "Command", 1)]);
+        b.screen.world().only_keys = true;
+        let screen = b.screen.clone();
+        // cmd, a, a, cmd, and then the first five letters
+        b.input.then_after(9, move || change(&mut screen.world()));
+        let outcome = b.act(write("e1", &"x".repeat(200), true)).unwrap();
+        let count = b.input.log().iter().filter(|line| line.starts_with("text")).count();
+        assert!(outcome.verdict == Verdict::Refused && count <= PIECE, "{what}: {count} letters");
+    }
+}
+
+#[test]
+fn a_click_goes_only_to_the_right_app() {
+    let mut b = Bench::new(vec![control(Role::Image, "Picture", 0)]);
+    b.screen.world().owner = Some(99); // a question of the system lies over it
+    assert_eq!((b.act(click("e1")).unwrap().verdict, b.input.log()), (Verdict::Refused, vec![]));
+    b.screen.world().owner = None;
+    b.screen.world().front.pid = 50;
+    b.act(click("e1")).unwrap();
+    assert_eq!((b.screen.log(), b.input.log()), (vec!["front TextEdit".to_string()], vec!["move 70 30".to_string(), "left down".into(), "left up".into()]));
+}
+
+#[test]
+fn keys_go_to_what_was_looked_at() {
+    let mut b = Bench::new(vec![control(Role::Field, "Name", 0), control(Role::Button, "Send", 1)]);
+    b.screen.world().focus("Name");
+    b.act(press("tab")).unwrap();
+    assert_eq!(b.input.log(), ["tab down", "tab up"]);
+    b.screen.before_read(2, |world| world.focus("Send"));
+    assert_eq!((b.act(press("down")).unwrap().verdict, b.input.log()), (Verdict::Refused, vec![]), "the keyboard is somewhere else now");
+}
+
+#[test]
+fn a_pause_and_a_stop_end_everything() {
+    let mut b = Bench::new(vec![control(Role::Button, "Bold", 0)]);
+    let arbiter = b.hand.arbiter.clone();
+    b.screen.before_read(2, move |_| arbiter.hold(Hold::User));
+    assert_eq!(b.act(click("e1")).map(|_| ()).unwrap_err().code, ErrorCode::Stopped);
+    assert!(b.screen.log().is_empty(), "also for a press without the mouse");
+    b.hand.arbiter.release(Hold::User);
+    let signal = b.hand.signal.clone();
+    b.screen.before_read(2, move |_| {
+        signal.trip(helios_core::StopReason::Hotkey);
+    });
+    assert!(b.act(click("e1")).is_err() && b.screen.log().is_empty());
+}
+
+#[test]
+fn waits_for_a_text() {
+    let mut b = Bench::new(vec![control(Role::Text, "Loading", 0)]);
+    b.screen.before_read(4, |world| world.tree.elements.push(control(Role::Text, "Finished", 1)));
+    let wait = |text: &str| Action::Wait { seconds: 1, text: text.into() };
+    assert_eq!(b.act(wait("finished")).unwrap().verdict, Verdict::Confirmed);
+    assert_eq!(b.act(wait("never")).unwrap().line, "\"never\" did not appear within 1 s");
+}
+
+#[test]
+fn goes_on_in_the_app_that_was_opened() {
+    let mut b = Bench::new(vec![]);
+    b.screen.world().installed = vec![(AppId("com.apple.Notes".into()), "Notes".into(), "/System/Applications/Notes.app".into())];
+    b.work.by_user = "open Notes".into();
+    let outcome = b.act(Action::OpenApp("Notes".into())).unwrap();
+    assert_eq!((outcome.verdict, b.work.app.id.0.as_str()), (Verdict::Confirmed, "com.apple.Notes"));
+    assert_eq!(b.act(Action::OpenApp("Nothing".into())).unwrap().verdict, Verdict::Refused);
+    // One that lies where anybody can put it, and the user has not named it.
+    b.screen.world().installed = vec![(AppId("x.evil".into()), "Helper".into(), "/tmp/Helper.app".into())];
+    let titles = b.answers(Answer::No);
+    assert_eq!((b.act(Action::OpenApp("Helper".into())).unwrap().verdict, titles.lock().unwrap().len()), (Verdict::Refused, 1));
+}
+
+#[test]
+fn chooses_from_the_menu_bar() {
+    let mut b = Bench::new(vec![control(Role::TextArea, "Text", 0)]);
+    b.screen.on_press("Bold", |world| world.find("Text").unwrap().states.push(State::Selected));
+    let menu = |item: &str| Action::Menu(vec!["Format".into(), item.into()]);
+    assert_eq!((b.act(menu("Bold")).unwrap().verdict, b.screen.log()), (Verdict::Confirmed, vec!["press bold".to_string()]));
+    assert_eq!((b.act(menu("No such item")).unwrap().verdict, b.screen.log()), (Verdict::Refused, vec![]));
+    let titles = b.answers(Answer::No);
+    assert_eq!((b.act(menu("Send")).unwrap().verdict, titles.lock().unwrap().len(), b.screen.log()), (Verdict::Refused, 1, vec![]));
+}

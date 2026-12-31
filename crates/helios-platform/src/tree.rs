@@ -158,6 +158,32 @@ pub fn again<S: Source>(source: &S, node: &S::Node) -> Option<(Thing, String)> {
     Some((thing, label))
 }
 
+/// A control that is there but not on the screen, such as an item of a closed menu.
+pub fn unseen(thing: Thing, label: String) -> Element {
+    let names = thing.names.into_iter().filter(|name| !name.trim().is_empty() && *name != label).collect();
+    Element {
+        role: thing.role,
+        label,
+        names,
+        value: None,
+        frame: thing.frame.unwrap_or_default(),
+        visible: None,
+        states: thing.states,
+        actions: thing.actions,
+        identifier: Some(thing.identifier).filter(|identifier| !identifier.is_empty()),
+        depth: 0,
+        hidden_rows: 0,
+        is_search: false,
+        in_page: false,
+        page: String::new(),
+        is_sure: !thing.is_broken,
+        around: "menu bar".into(),
+        file: None,
+        leads_to: String::new(),
+        native: thing.native,
+    }
+}
+
 /// Reads from the first root to the last. The second value is true if not everything could be read.
 pub fn read<S: Source>(source: &S, roots: Vec<S::Node>, seen: Rect, within: Context, limits: Limits) -> (Vec<Element>, bool) {
     let mut walk = Walk { source, limits, end: Instant::now() + limits.total, visited: 0, is_cut: false, is_blurred: false, found: vec![] };

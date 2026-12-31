@@ -1,0 +1,229 @@
+//! A screen with one window that does what the test says, also at the worst moment.
+use helios_core::{ErrorCode, Point, Problem, Rect, Result};
+use helios_platform::{Action, App, AppId, Apps, Element, Limits, NativeElement, Recheck, Role, ScreenReader, State, Surroundings, Tree, Value, WindowRef};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard},
+};
+
+type Change = Box<dyn FnMut(&mut World) + Send>;
+
+/// Everything there is. Tests change it directly.
+pub struct World {
+    pub tree: Tree,
+    pub front: App,
+    pub installed: Vec<(AppId, String, PathBuf)>,
+    pub clipboard: Option<String>,
+    pub secret: bool,
+    /// Who gets a click. None: the app in front.
+    pub owner: Option<u32>,
+    /// Apps that do not take a text as a whole.
+    pub only_keys: bool,
+    pub log: Vec<String>,
+    /// What happens when a control with this name is pressed.
+    pub on_press: Vec<(String, Change)>,
+    /// Runs before the reading with this number, counted from now.
+    pub before_read: Vec<(usize, Change)>,
+}
+
+pub struct FakeScreen(Mutex<World>);
+
+struct Name(String);
+impl NativeElement for Name {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// A control at a place of its own. Its name is also how the screen finds it again.
+pub fn control(role: Role, label: &str, place: u16) -> Element {
+    let frame = Rect::new(20.0, 20.0 + 30.0 * f64::from(place), 100.0, 20.0);
+    Element {
+        role,
+        label: label.into(),
+        names: vec![],
+        value: matches!(role, Role::Field | Role::TextArea).then(String::new),
+        frame,
+        visible: Some(frame),
+        states: vec![],
+        actions: if role == Role::Button { vec![Action::Press] } else { vec![] },
+        identifier: None,
+        depth: 0,
+        hidden_rows: 0,
+        is_search: false,
+        in_page: false,
+        page: String::new(),
+        is_sure: true,
+        around: "window/group".into(),
+        file: None,
+        leads_to: String::new(),
+        native: Arc::new(Name(label.into())),
+    }
+}
+
+impl FakeScreen {
+    pub fn new(app: &str, name: &str, elements: Vec<Element>) -> Arc<Self> {
+        let app = App { pid: 7, id: AppId(app.into()), name: name.into() };
+        let window = WindowRef { number: 0, title: "Window".into(), frame: Rect::new(0.0, 0.0, 800.0, 600.0), is_dialog: false };
+        let menu = vec!["File".into()];
+        let tree =
+            Tree { app: app.clone(), window: Some(window), menu, elements, default_button: None, menu_is_open: false, truncated: false, is_unsure: false };
+        let world = World {
+            tree,
+            front: app,
+            installed: vec![],
+            clipboard: None,
+            secret: false,
+            owner: None,
+            only_keys: false,
+            log: vec![],
+            on_press: vec![],
+            before_read: vec![],
+        };
+        Arc::new(Self(Mutex::new(world)))
+    }
+    pub fn world(&self) -> MutexGuard<'_, World> {
+        self.0.lock().unwrap_or_else(|broken| broken.into_inner())
+    }
+    pub fn log(&self) -> Vec<String> {
+        std::mem::take(&mut self.world().log)
+    }
+    pub fn on_press(&self, name: &str, change: impl FnMut(&mut World) + Send + 'static) {
+        self.world().on_press.push((name.into(), Box::new(change)));
+    }
+    /// 1 is the next reading.
+    pub fn before_read(&self, number: usize, change: impl FnMut(&mut World) + Send + 'static) {
+        self.world().before_read.push((number, Box::new(change)));
+    }
+}
+
+impl World {
+    pub fn find(&mut self, name: &str) -> Option<&mut Element> {
+        self.tree.elements.iter_mut().find(|element| element.label == name)
+    }
+    pub fn focus(&mut self, name: &str) {
+        for element in &mut self.tree.elements {
+            element.states.retain(|state| *state != State::Focused);
+            if element.label == name {
+                element.states.push(State::Focused);
+            }
+        }
+    }
+    fn press(&mut self, name: &str) {
+        let mut all = std::mem::take(&mut self.on_press);
+        for (_, change) in all.iter_mut().filter(|(wanted, _)| wanted == name) {
+            change(self);
+        }
+        all.append(&mut self.on_press);
+        self.on_press = all;
+    }
+}
+
+fn name(element: &Element) -> &str {
+    element.native.as_any().downcast_ref::<Name>().map_or("", |name| &name.0)
+}
+
+impl ScreenReader for FakeScreen {
+    fn read(&self, app: &App, _: Limits) -> Result<Tree> {
+        let mut world = self.world();
+        let mut all = std::mem::take(&mut world.before_read);
+        all.iter_mut().for_each(|(number, _)| *number -= 1);
+        let (now, later): (Vec<_>, Vec<_>) = all.into_iter().partition(|(number, _)| *number == 0);
+        world.before_read = later;
+        for (_, mut change) in now {
+            change(&mut world);
+        }
+        if app.pid != world.tree.app.pid { Err(Problem::about(ErrorCode::AppNotFound, &app.name)) } else { Ok(world.tree.clone()) }
+    }
+    fn recheck(&self, element: &Element) -> Recheck {
+        if self.look_again(element).is_some() { Recheck::Same } else { Recheck::Gone }
+    }
+    fn look_again(&self, element: &Element) -> Option<Element> {
+        self.world().find(name(element)).cloned()
+    }
+    fn perform(&self, element: &Element, action: Action) -> Result<()> {
+        let mut world = self.world();
+        world.log.push(format!("{action:?} {}", name(element)).to_lowercase());
+        world.press(name(element));
+        Ok(())
+    }
+    fn set(&self, element: &Element, value: Value) -> Result<()> {
+        let mut world = self.world();
+        match value {
+            Value::Text(_) if world.only_keys => return Err(Problem::new(ErrorCode::Unsupported)),
+            Value::Text(text) => {
+                world.log.push(format!("set {} {text}", name(element)));
+                world.find(name(element)).ok_or(Problem::new(ErrorCode::TargetGone))?.value = Some(text);
+            }
+            _ => {
+                world.log.push(format!("focus {}", name(element)));
+                world.focus(name(element));
+            }
+        }
+        Ok(())
+    }
+    fn menu_item(&self, _: &App, path: &[String]) -> Result<Option<Element>> {
+        let last = path.last().cloned().unwrap_or_default();
+        Ok((!last.starts_with("No ")).then(|| Element { visible: None, ..control(Role::MenuItem, &last, 0) }))
+    }
+    fn notice_menu(&self, _: &App, _: Point) -> bool {
+        self.world().log.push("notice menu".into());
+        true
+    }
+    fn at(&self, _: &App, point: Point) -> Result<Option<Element>> {
+        Ok(self.world().tree.elements.iter().find(|element| element.frame.contains(point)).cloned())
+    }
+    fn wake(&self, _: &App) {}
+}
+
+impl Apps for FakeScreen {
+    fn front(&self) -> Option<App> {
+        Some(self.world().front.clone())
+    }
+    fn running(&self) -> Vec<App> {
+        vec![self.world().tree.app.clone()]
+    }
+    fn installed(&self) -> Vec<(AppId, String, PathBuf)> {
+        self.world().installed.clone()
+    }
+    fn activate(&self, app: &App) -> Result<()> {
+        let mut world = self.world();
+        world.log.push(format!("front {}", app.name));
+        world.front = app.clone();
+        Ok(())
+    }
+    fn open(&self, id: &AppId) -> Result<App> {
+        let mut world = self.world();
+        world.log.push(format!("open {}", id.0));
+        let app = App { pid: 8, id: id.clone(), name: id.0.clone() };
+        (world.front, world.tree.app) = (app.clone(), app.clone());
+        Ok(app)
+    }
+    fn open_file(&self, path: &Path) -> Result<()> {
+        self.world().log.push(format!("open file {}", path.display()));
+        Ok(())
+    }
+    fn open_page(&self, address: &str) -> Result<()> {
+        self.world().log.push(format!("open page {address}"));
+        Ok(())
+    }
+    fn is_elevated(&self, _: &App) -> bool {
+        false
+    }
+}
+
+impl Surroundings for FakeScreen {
+    fn clipboard(&self) -> Option<String> {
+        self.world().clipboard.clone()
+    }
+    fn is_secret_typed(&self) -> bool {
+        self.world().secret
+    }
+    fn owner_at(&self, _: Point) -> Option<u32> {
+        let world = self.world();
+        Some(world.owner.unwrap_or(world.front.pid))
+    }
+    fn is_english(&self) -> bool {
+        true
+    }
+}

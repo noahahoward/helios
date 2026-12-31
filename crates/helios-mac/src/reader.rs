@@ -508,6 +508,12 @@ impl ScreenReader for MacReader {
         }
     }
 
+    fn look_again(&self, element: &Element) -> Option<Element> {
+        let node = native(element).ok()?;
+        let alone = Limits { visited: 1, listed: 1, depth: 2, children: 80, total: std::time::Duration::from_millis(300) };
+        tree::read(&Reading, vec![node.clone()], EVERYWHERE, context(node), alone).0.pop()
+    }
+
     /// `Ok` also if the app did not answer in time: it may have done it, so the screen has to say.
     fn perform(&self, element: &Element, action: Action) -> Result<()> {
         let node = native(element)?;
@@ -569,6 +575,28 @@ impl ScreenReader for MacReader {
             node = Some(ax(&parent).ok_or_else(gone)?);
         }
         Err(gone())
+    }
+
+    fn menu_item(&self, app: &App, path: &[String]) -> Result<Option<Element>> {
+        let Some(root) = Ax::app(app.pid) else { return Ok(None) };
+        let [bar] = root.ask(["AXMenuBar"]).map_err(|status| problem(status, &app.name))?;
+        let Some(mut inside) = ax(&bar).map(|bar| bar.all("AXChildren", 40)) else { return Ok(None) };
+        // "Save As…" and "Save As..." are the same to whoever writes them.
+        let plain = |name: &str| name.replace('…', "...").trim().trim_end_matches("...").to_lowercase();
+        let mut found = None;
+        for part in path {
+            let is_it = |item: &Ax| item.ask(["AXTitle"]).is_ok_and(|[title]| text(&title).is_some_and(|title| plain(&title) == plain(part)));
+            let Some(item) = inside.into_iter().find(is_it) else { return Ok(None) };
+            // Below an item is one menu, and in it the next items.
+            inside = item.all("AXChildren", 1).first().map(|menu| menu.all("AXChildren", 200)).unwrap_or_default();
+            found = Some(item);
+        }
+        let alone = Limits { visited: 1, listed: 1, depth: 2, children: 30, total: std::time::Duration::from_millis(300) };
+        // A closed menu has no place on the screen, and what has no place is not listed.
+        Ok(found.and_then(|item| {
+            let (thing, label) = tree::again(&Reading, &item)?;
+            tree::read(&Reading, vec![item.clone()], EVERYWHERE, Context::window(), alone).0.pop().or_else(|| Some(tree::unseen(thing, label)))
+        }))
     }
 
     fn notice_menu(&self, app: &App, near: Point) -> bool {

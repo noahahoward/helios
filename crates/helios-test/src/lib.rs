@@ -3,6 +3,7 @@
 #[cfg(unix)]
 mod engine;
 mod input;
+mod screen;
 
 #[cfg(unix)]
 pub use engine::ScriptedEngine;
@@ -13,6 +14,7 @@ use helios_platform::{
 };
 pub use input::FakeInput;
 use raw_window_handle::HasWindowHandle;
+pub use screen::{FakeScreen, World, control};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},

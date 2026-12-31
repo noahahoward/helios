@@ -2,7 +2,7 @@
 //! words of the model, except the action itself.
 use helios_actions::{Action, Assessment, Choices, Facts, File, Role, Save, Target, assess, text::clean};
 use helios_core::{ErrorCode, Point, Problem, Rect, Result};
-use helios_platform::{Element, State, Tree, tree};
+use helios_platform::{AppId, Element, State, Tree, tree};
 use std::path::{Path, PathBuf};
 
 /// Letters of the outline a model gets.
@@ -27,6 +27,8 @@ pub struct Moment {
     pub has_typed_here: bool,
     /// The address in the action is one the user wrote, or nothing from outside was read yet.
     pub is_known_address: bool,
+    /// The app that would be opened, and where it lies.
+    pub opens: Option<(AppId, PathBuf)>,
     /// Helios itself.
     pub own_pid: u32,
 }
@@ -129,7 +131,10 @@ impl Scene {
         let (element, end_element) = self.targets(action)?;
         let element = element.or(hit);
         let (target, end) = (element.map(as_target), end_element.map(as_target));
-        let files = self.files(action, element);
+        let files = match (action, &moment.opens) {
+            (Action::OpenApp(_), opens) => opens.iter().filter_map(|(_, path)| on_disk(path)).collect(),
+            _ => self.files(action, element),
+        };
         let files: Vec<_> = files.iter().map(Found::as_file).collect();
         let place = self.place(action, end_element);
         let nearby = element.map(|element| self.nearby(element)).unwrap_or_default();
@@ -139,7 +144,7 @@ impl Scene {
         let settings = window.map(|window| window.title.clone());
         let facts = Facts {
             action,
-            app: &self.tree.app.id.0,
+            app: moment.opens.as_ref().map_or(&self.tree.app.id.0, |(id, _)| &id.0),
             target: target.as_ref(),
             is_unsure: self.tree.is_unsure || [element, end_element].into_iter().flatten().any(|element| !element.is_sure),
             end: end.as_ref(),
@@ -247,7 +252,7 @@ fn as_target(element: &Element) -> Target {
 mod tests {
     use super::*;
     use helios_actions::{Category, Combo, Level};
-    use helios_platform::{App, AppId, NativeElement, WindowRef};
+    use helios_platform::{App, NativeElement, WindowRef};
     use std::{fs, sync::Arc};
 
     struct Nothing;

@@ -3,7 +3,7 @@ use helios_core::{Point, Result};
 use helios_platform::{Held, Input, UserEvents};
 use std::sync::{Mutex, MutexGuard};
 
-const KEYS: [&str; 9] = ["cmd", "shift", "opt", "ctrl", "return", "s", "down", "tab", "delete"];
+const KEYS: [&str; 10] = ["cmd", "shift", "opt", "ctrl", "return", "s", "down", "tab", "delete", "a"];
 
 #[derive(Default)]
 struct State {

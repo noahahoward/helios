@@ -1754,6 +1754,7 @@ dependencies = [
  "helios-actions",
  "helios-core",
  "helios-engine",
+ "helios-fast",
  "helios-platform",
  "helios-test",
 ]

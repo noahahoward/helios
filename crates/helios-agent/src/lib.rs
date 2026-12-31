@@ -1,8 +1,9 @@
 //! Tasks: what the user asks for, and whoever works on it.
 #![forbid(unsafe_code)]
+#[cfg(unix)]
+pub mod act;
 pub mod answers;
 pub mod approval;
-#[cfg(unix)]
 pub mod scene;
 pub mod sums;
 pub mod task;

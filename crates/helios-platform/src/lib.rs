@@ -125,8 +125,12 @@ pub enum Value {
 pub trait ScreenReader: Send + Sync {
     fn read(&self, app: &App, limits: Limits) -> Result<Tree>;
     fn recheck(&self, element: &Element) -> Recheck;
+    /// How this control is now, with its value and states. None if it is gone.
+    fn look_again(&self, element: &Element) -> Option<Element>;
     fn perform(&self, element: &Element, action: Action) -> Result<()>;
     fn set(&self, element: &Element, value: Value) -> Result<()>;
+    /// The item of the menu bar with this path, whether the menu is open or not. None if there is none.
+    fn menu_item(&self, app: &App, path: &[String]) -> Result<Option<Element>>;
     /// After a right click: remembers the menu that has opened there, so that `read` finds it. False if there is none.
     fn notice_menu(&self, app: &App, near: Point) -> bool;
     /// The control of this app that lies there.

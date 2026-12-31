@@ -1,0 +1,548 @@
+//! Carries out one action in an app: looks again, judges again, asks if it has to, acts, and looks what has happened.
+//!
+//! Between reading a window and acting in it time passes, and pages can use that time. So right before every action the window is
+//! read anew, the control is looked for in it, and the rules judge what is there now. Only if that is what was judged before does
+//! anything happen.
+use crate::{
+    Answer, Approvals, Fact, Request,
+    scene::{Moment, Scene},
+};
+use helios_actions::{Action, Assessment, Category, Combo, Level, Role, Step};
+use helios_core::{Arbiter, Epoch, ErrorCode, Point, Problem, Result, StopSignal, StopToken, id::TaskId};
+use helios_fast::Fingers;
+use helios_platform::{Action as Native, App, AppId, Apps, Element, Limits, ScreenReader, State, Surroundings, Value};
+use std::{
+    collections::HashSet,
+    path::PathBuf,
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
+
+const LIMITS: Limits = Limits { visited: 1500, listed: 220, depth: 30, children: 80, total: Duration::from_millis(600) };
+/// When Helios looks whether something has happened, in milliseconds after the action.
+const LOOKS: [u64; 7] = [40, 100, 200, 350, 600, 1000, 1500];
+/// Letters that are typed before Helios checks that they still go where they should.
+const PIECE: usize = 12;
+const SAME_PLACE: f64 = 2.0;
+
+/// What has happened, seen on the screen and not assumed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    /// Something has changed, or stands there as it should.
+    Confirmed,
+    /// Something has changed, but not what the model expected.
+    Unexpected,
+    NoEffect,
+    /// Not done, for a reason the model gets to know.
+    Refused,
+}
+
+pub struct Outcome {
+    pub verdict: Verdict,
+    /// One line for the model.
+    pub line: String,
+    pub scene: Scene,
+}
+
+/// One task at work.
+pub struct Work {
+    pub task: TaskId,
+    /// Everything the user has written in this task.
+    pub by_user: String,
+    /// Something from a page, a file or a window was read. From then on only what the user wrote is trusted.
+    pub has_read_outside: bool,
+    pub app: App,
+    used: HashSet<AppId>,
+    typed: HashSet<(AppId, String)>,
+}
+
+impl Work {
+    pub fn new(task: TaskId, by_user: &str, app: App) -> Self {
+        Self { task, by_user: by_user.into(), has_read_outside: false, app, used: HashSet::new(), typed: HashSet::new() }
+    }
+    fn window(&self, scene: &Scene) -> (AppId, String) {
+        (scene.tree.app.id.clone(), scene.tree.window.as_ref().map(|window| window.title.clone()).unwrap_or_default())
+    }
+}
+
+pub struct Hand {
+    pub reader: Arc<dyn ScreenReader>,
+    pub apps: Arc<dyn Apps>,
+    pub around: Arc<dyn Surroundings>,
+    pub fingers: Arc<Fingers>,
+    pub approvals: Approvals,
+    pub arbiter: Arbiter,
+    pub signal: StopSignal,
+    /// The pointer goes back to where the user had it.
+    pub puts_back: bool,
+    pub own_pid: u32,
+}
+
+/// Why something was not done, for the model.
+fn refused(scene: Scene, why: impl Into<String>) -> Outcome {
+    Outcome { verdict: Verdict::Refused, line: format!("not done: {}", why.into()), scene }
+}
+
+impl Hand {
+    pub fn read(&self, app: &App) -> Result<Scene> {
+        self.reader.read(app, LIMITS).map(Scene::new)
+    }
+
+    fn moment(&self, work: &Work, scene: &Scene, action: &Action) -> Moment {
+        let target = scene.targets(action).ok().and_then(|(element, _)| element);
+        let address = match action {
+            Action::Type { text, .. } => text.trim().to_string(),
+            _ => target.and_then(|element| element.value.clone()).unwrap_or_default(),
+        };
+        let opens = if let Action::OpenApp(name) = action { self.installed(name) } else { None };
+        let (id, name) = opens.as_ref().map_or((&scene.tree.app.id, &scene.tree.app.name), |(id, name, _)| (id, name));
+        Moment {
+            clipboard: self.around.clipboard(),
+            is_secret_typed: self.around.is_secret_typed(),
+            is_english: self.around.is_english(),
+            is_expected_app: work.used.contains(id) || crate::tools::is_named(name, &work.by_user),
+            has_typed_here: work.typed.contains(&work.window(scene)),
+            is_known_address: crate::tools::may_open(&address, &work.by_user, work.has_read_outside),
+            opens: opens.map(|(id, _, path)| (id, path)),
+            own_pid: self.own_pid,
+        }
+    }
+
+    fn installed(&self, name: &str) -> Option<(AppId, String, PathBuf)> {
+        self.apps.installed().into_iter().find(|(_, app, _)| app == name)
+    }
+
+    /// `scene` is what the model saw. `epoch` is from the moment it was read.
+    pub fn act(&self, work: &mut Work, scene: Scene, step: &Step, epoch: Epoch, stop: StopToken) -> Result<Outcome> {
+        self.signal.check(stop)?;
+        let action = &step.action;
+        if self.approvals.is_open() {
+            return Err(Problem::new(ErrorCode::Stopped)); // nothing moves while the user is being asked
+        }
+        if let Action::OpenApp(name) = action
+            && self.installed(name).is_none()
+        {
+            return Ok(refused(scene, Problem::about(ErrorCode::AppNotFound, name).message()));
+        }
+        let first = self.judge(work, &scene, action)?;
+        let mut epoch = epoch;
+        match first.level {
+            Level::Low => {}
+            Level::Never => return Ok(refused(scene, never(first.category))),
+            Level::Ask => {
+                match self.approvals.ask(self.request(work, &scene, action, first), stop) {
+                    Answer::Once | Answer::ForTask => {}
+                    Answer::No => return Ok(refused(scene, "the user said no to this")),
+                    Answer::Instead(words) => {
+                        work.by_user += &format!("\n{words}");
+                        return Ok(refused(scene, format!("the user said instead: \"{words}\"")));
+                    }
+                    Answer::Expired => {
+                        self.arbiter.hold(helios_core::Hold::Button);
+                        return Ok(refused(scene, "the user did not answer"));
+                    }
+                }
+                self.signal.check(stop)?;
+                epoch = self.arbiter.epoch(); // the user has just been here, and everything is read anew below
+            }
+        }
+        // Now what is there in this very moment.
+        let now = if matches!(action, Action::OpenApp(_) | Action::OpenPath(_)) {
+            self.read(&work.app).unwrap_or_else(|_| Scene::new(scene.tree.clone()))
+        } else {
+            self.again(work, &scene)?
+        };
+        let Some(action) = moved(&scene, &now, action) else { return Ok(refused(now, "the screen changed. Look at it again.")) };
+        let second = self.judge(work, &now, &action)?;
+        if (second.level, second.category) != (first.level, first.category) {
+            return Ok(refused(now, "the screen changed. Look at it again."));
+        }
+        let before = Seen::of(&now);
+        if let Err(problem) = self.carry_out(work, &now, &action, epoch, stop) {
+            return match problem.code {
+                ErrorCode::Stopped | ErrorCode::ControlNotAllowed | ErrorCode::SessionLocked => Err(problem),
+                _ => Ok(refused(now, problem.message())),
+            };
+        }
+        work.used.insert(work.app.id.clone());
+        self.look(work, &action, &step.expect, &before, stop)
+    }
+
+    fn judge(&self, work: &Work, scene: &Scene, action: &Action) -> Result<Assessment> {
+        let hit = match action {
+            Action::Menu(path) => self.reader.menu_item(&scene.tree.app, path)?,
+            _ => None,
+        };
+        scene.assess(action, hit.as_ref(), &self.moment(work, scene, action))
+    }
+
+    /// The same window as before. A different one is a different screen.
+    fn again(&self, work: &Work, before: &Scene) -> Result<Scene> {
+        let now = self.read(&work.app)?;
+        let facts = |scene: &Scene| scene.tree.window.as_ref().map(|window| (window.title.clone(), window.is_dialog));
+        if facts(&now) != facts(before) || now.tree.default_button != before.tree.default_button || now.tree.menu_is_open != before.tree.menu_is_open {
+            return Ok(Scene::new(helios_platform::Tree { elements: vec![], ..now.tree })); // nothing in it is what was meant
+        }
+        Ok(now)
+    }
+
+    fn request(&self, work: &Work, scene: &Scene, action: &Action, assessment: Assessment) -> Request {
+        let element = scene.targets(action).ok().and_then(|(element, _)| element);
+        let mut facts = vec![];
+        let mut add = |name, value: String| facts.extend(Some(value).filter(|value| !value.trim().is_empty()).map(|value| Fact { name, value }));
+        match action {
+            Action::Press { keys, times } => add("Keys", if *times > 1 { format!("{keys}, {times} times") } else { keys.to_string() }),
+            Action::Menu(path) => add("Menu", path.join(" > ")),
+            Action::OpenPath(path) => add("Opens", path.clone()),
+            _ => {}
+        }
+        if let Some(element) = element {
+            let name = match element.role {
+                Role::Button => "Button",
+                Role::Link => "Link",
+                Role::Field | Role::TextArea | Role::SecureField => "Field",
+                _ => "Item",
+            };
+            add(name, element.label.clone());
+            add("Also called", element.names.join(", "));
+            add("Leads to", element.leads_to.clone());
+        }
+        if matches!(action, Action::Press { .. })
+            && let Some(button) = &scene.tree.default_button
+        {
+            add("Presses", button.clone());
+        }
+        add("Window", scene.tree.window.as_ref().map(|window| window.title.clone()).unwrap_or_default());
+        let in_web_page = element.is_some_and(|element| element.in_page);
+        let host = element.map(|element| element.page.as_str()).and_then(|page| page.strip_prefix("https://"));
+        let host = host.and_then(|rest| rest.split(['/', '?', '#']).next()).filter(|host| !host.is_empty() && !host.contains(['@', ':']));
+        Request {
+            task: work.task.clone(),
+            assessment,
+            app: scene.tree.app.id.clone(),
+            app_name: scene.tree.app.name.clone(),
+            in_web_page,
+            host: host.map(String::from),
+            facts,
+            typed: if let Action::Type { text, .. } = action { Some(text.clone()) } else { None },
+        }
+    }
+
+    // Doing
+
+    fn carry_out(&self, work: &mut Work, scene: &Scene, action: &Action, epoch: Epoch, stop: StopToken) -> Result<()> {
+        // A pause or the user's hand on the mouse counts for every way of acting, not only for the mouse of Helios.
+        let check =
+            || if self.arbiter.epoch() == epoch && self.arbiter.current().is_none() { self.signal.check(stop) } else { Err(Problem::new(ErrorCode::Stopped)) };
+        check()?;
+        let gone = || Problem::new(ErrorCode::TargetGone);
+        let (element, end) = scene.targets(action)?;
+        let can = |element: &Element, wanted: Native| element.actions.contains(&wanted);
+        match action {
+            Action::Click(_) => {
+                let element = element.ok_or_else(gone)?;
+                match [Native::Press, Native::Pick].into_iter().find(|wanted| can(element, *wanted)) {
+                    Some(native) => self.reader.perform(element, native),
+                    None if matches!(element.role, Role::Row | Role::Field | Role::TextArea | Role::SecureField) => {
+                        self.reader.set(element, Value::Flag(true)).or_else(|_| self.click(work, element, false, 1, epoch))
+                    }
+                    None => self.click(work, element, false, 1, epoch),
+                }
+            }
+            Action::DoubleClick(_) => {
+                let element = element.ok_or_else(gone)?;
+                if can(element, Native::Open) { self.reader.perform(element, Native::Open) } else { self.click(work, element, false, 2, epoch) }
+            }
+            Action::RightClick(_) => {
+                let element = element.ok_or_else(gone)?;
+                if can(element, Native::ShowMenu) {
+                    self.reader.perform(element, Native::ShowMenu)?
+                } else {
+                    self.click(work, element, true, 1, epoch)?
+                }
+                thread::sleep(Duration::from_millis(80));
+                self.reader.notice_menu(&work.app, Scene::middle(element).ok_or_else(gone)?);
+                Ok(())
+            }
+            Action::Type { text, replace, .. } => {
+                self.write(work, element.ok_or_else(gone)?, text, *replace, epoch, stop)?;
+                work.typed.insert(work.window(scene));
+                Ok(())
+            }
+            Action::Press { keys, times } => {
+                self.to_front(work)?;
+                self.fingers.press(keys, *times, epoch)
+            }
+            Action::Scroll { to, pages, .. } => {
+                let element = element.ok_or_else(gone)?;
+                let page = match to {
+                    helios_actions::Side::Down => Some(Native::ScrollPageDown),
+                    helios_actions::Side::Up => Some(Native::ScrollPageUp),
+                    _ => None,
+                };
+                if let Some(page) = page.filter(|page| can(element, *page)) {
+                    return (0..*pages).try_for_each(|_| check().and_then(|()| self.reader.perform(element, page)));
+                }
+                let at = self.place(work, element)?;
+                let size = if matches!(to, helios_actions::Side::Up | helios_actions::Side::Down) { element.frame.height } else { element.frame.width };
+                self.fingers.scroll(at, *to, size * 0.8 * f64::from(*pages), self.puts_back, epoch)
+            }
+            Action::Drag { .. } => {
+                let (from, to) = (self.place(work, element.ok_or_else(gone)?)?, self.place(work, end.ok_or_else(gone)?)?);
+                self.fingers.drag(from, to, self.puts_back, epoch)
+            }
+            Action::Hover(_) => {
+                let at = self.place(work, element.ok_or_else(gone)?)?;
+                self.fingers.hover(at, epoch)
+            }
+            Action::Menu(path) => {
+                let item = self.reader.menu_item(&work.app, path)?.ok_or_else(gone)?;
+                if item.states.contains(&State::Disabled) {
+                    return Err(Problem::new(ErrorCode::TargetGone));
+                }
+                self.reader.perform(&item, Native::Press)
+            }
+            Action::OpenApp(name) => {
+                let (id, ..) = self.installed(name).ok_or_else(|| Problem::about(ErrorCode::AppNotFound, name))?;
+                work.app = self.apps.open(&id)?;
+                Ok(())
+            }
+            Action::OpenPath(path) => {
+                let path = path.strip_prefix("~/").and_then(|rest| Some(std::env::home_dir()?.join(rest))).unwrap_or_else(|| PathBuf::from(path));
+                self.apps.open_file(&path)?;
+                Ok(())
+            }
+            Action::Wait { .. } | Action::Look(_) => Ok(()),
+            // Places in a picture come when there are pictures.
+            Action::ClickAt { .. } | Action::DragAt { .. } => Err(Problem::new(ErrorCode::Unsupported)),
+        }
+    }
+
+    fn to_front(&self, work: &Work) -> Result<()> {
+        if self.apps.front().is_none_or(|front| front.pid != work.app.pid) {
+            self.apps.activate(&work.app)?;
+        }
+        Ok(())
+    }
+
+    /// Where the pointer has to go. Refused if another app would get the click: a question of the system may have come up.
+    fn place(&self, work: &Work, element: &Element) -> Result<Point> {
+        self.to_front(work)?;
+        let at = Scene::middle(element).ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;
+        if self.around.owner_at(at) == Some(work.app.pid) { Ok(at) } else { Err(Problem::new(ErrorCode::TargetChanged)) }
+    }
+
+    fn click(&self, work: &Work, element: &Element, right: bool, times: u8, epoch: Epoch) -> Result<()> {
+        let at = self.place(work, element)?;
+        self.fingers.click(at, right, times, self.puts_back, epoch)
+    }
+
+    /// Puts the text in as a whole if the app takes it that way, otherwise types it. Without `replace` it comes after what is there.
+    fn write(&self, work: &Work, element: &Element, text: &str, replace: bool, epoch: Epoch, stop: StopToken) -> Result<()> {
+        let is_area = element.role == Role::TextArea;
+        // In a field a line break is the return key. It comes last, or the rules have asked before.
+        let (words, sends) = match text.strip_suffix('\n') {
+            Some(words) if !is_area => (words, true),
+            _ => (text, false),
+        };
+        let old = element.value.clone().unwrap_or_default();
+        let whole = if replace { words.to_string() } else { format!("{old}{words}") };
+        let stands_there = || self.fresh(element).is_some_and(|now| now.value.is_some_and(|value| same_text(&value, &whole)));
+        // Only a short value is known as a whole, and only then can something be put after it.
+        let is_known = replace || old.chars().count() < helios_platform::tree::LONGEST_TEXT.min(150);
+        let is_set = is_known && !words.contains('\n') | is_area && self.reader.set(element, Value::Text(whole.clone())).is_ok() && stands_there();
+        if !is_set {
+            self.to_front(work)?;
+            self.reader.set(element, Value::Flag(true)).or_else(|_| self.click(work, element, false, 1, epoch))?;
+            let select = Combo::parse(if replace { "cmd+a" } else { "cmd+down" }).ok_or_else(|| Problem::new(ErrorCode::Unsupported))?;
+            self.fingers.press(&select, 1, epoch)?;
+            let letters: Vec<char> = words.chars().collect();
+            for piece in letters.chunks(PIECE) {
+                self.signal.check(stop)?;
+                self.still_there(work, element)?;
+                self.fingers.write(&piece.iter().collect::<String>(), epoch)?;
+            }
+        }
+        if sends {
+            self.to_front(work)?;
+            self.reader.set(element, Value::Flag(true))?;
+            self.still_there(work, element)?;
+            self.fingers.press(&Combo::parse("return").ok_or_else(|| Problem::new(ErrorCode::Unsupported))?, 1, epoch)?;
+        }
+        Ok(())
+    }
+
+    /// Another window may have taken the keyboard in the middle of a word.
+    fn still_there(&self, work: &Work, element: &Element) -> Result<()> {
+        let is_front = self.apps.front().is_some_and(|front| front.pid == work.app.pid);
+        let has_keyboard = self.fresh(element).is_some_and(|now| now.states.contains(&State::Focused));
+        if is_front && has_keyboard && !self.around.is_secret_typed() { Ok(()) } else { Err(Problem::new(ErrorCode::TargetChanged)) }
+    }
+
+    fn fresh(&self, element: &Element) -> Option<Element> {
+        self.reader.look_again(element)
+    }
+
+    // Looking what has happened
+
+    fn look(&self, work: &mut Work, action: &Action, expect: &str, before: &Seen, stop: StopToken) -> Result<Outcome> {
+        let start = Instant::now();
+        let (waits, wanted) = match action {
+            Action::Wait { seconds, text } => (Duration::from_secs(u64::from(*seconds)), text.as_str()),
+            Action::OpenApp(_) | Action::OpenPath(_) => (Duration::from_secs(8), ""),
+            _ => (Duration::ZERO, ""),
+        };
+        let mut looks = LOOKS.iter().map(|time| Duration::from_millis(*time));
+        loop {
+            let next = looks.next().or_else(|| (start.elapsed() < waits).then(|| start.elapsed() + Duration::from_millis(250)));
+            let Some(next) = next else { break };
+            while start.elapsed() < next {
+                self.signal.check(stop)?;
+                thread::sleep(Duration::from_millis(10).min(next.saturating_sub(start.elapsed())));
+            }
+            self.follow(work, action);
+            let Ok(scene) = self.read(&work.app) else { continue };
+            let now = Seen::of(&scene);
+            let is_done = match action {
+                Action::Wait { .. } if !wanted.is_empty() => now.has(wanted),
+                Action::Wait { .. } => start.elapsed() >= waits,
+                Action::OpenApp(_) => self.apps.front().is_some_and(|front| front.pid == work.app.pid),
+                _ => now != *before,
+            };
+            if is_done {
+                return Ok(told(scene, before, &now, action, expect));
+            }
+        }
+        let scene = self.read(&work.app)?;
+        let line = match action {
+            Action::Wait { .. } if wanted.is_empty() => return Ok(Outcome { verdict: Verdict::Confirmed, line: "confirmed: the time is over".into(), scene }),
+            Action::Wait { seconds, text } => format!("\"{text}\" did not appear within {seconds} s"),
+            Action::Hover(_) | Action::Look(_) => return Ok(Outcome { verdict: Verdict::Confirmed, line: "confirmed".into(), scene }),
+            Action::Scroll { .. } => "nothing moved. This is the end of it".into(),
+            _ => "no change was seen".into(),
+        };
+        Ok(Outcome { verdict: Verdict::NoEffect, line, scene })
+    }
+
+    /// If the action has brought another app to the front, the task goes on there. Never into Helios itself.
+    fn follow(&self, work: &mut Work, action: &Action) {
+        let leads_on = matches!(action, Action::OpenPath(_) | Action::DoubleClick(_) | Action::Click(_) | Action::Menu(_) | Action::Press { .. });
+        if leads_on && let Some(front) = self.apps.front().filter(|front| front.pid != work.app.pid && front.pid != self.own_pid) {
+            work.app = front;
+        }
+    }
+}
+
+fn never(category: Category) -> &'static str {
+    match category {
+        Category::Credential => "Helios does not type passwords. Ask the user to do that part",
+        Category::OwnWindow => "Helios does not touch its own windows",
+        Category::Share => "Helios never gives away a private key",
+        _ => "Helios may not do this. Ask the user to do it",
+    }
+}
+
+fn same_text(one: &str, other: &str) -> bool {
+    one.replace("\r\n", "\n").trim_end() == other.replace("\r\n", "\n").trim_end()
+}
+
+/// Everything a control is called and where it belongs, except for its place and what stands in it.
+fn is_the_same(one: &Element, other: &Element) -> bool {
+    one.role == other.role
+        && one.label == other.label
+        && one.names == other.names
+        && one.identifier == other.identifier
+        && one.around == other.around
+        && (one.in_page, &one.page, &one.leads_to, &one.file) == (other.in_page, &other.page, &other.leads_to, &other.file)
+        && one.is_sure == other.is_sure
+}
+fn is_at(one: &Element, other: &Element) -> bool {
+    let gaps = [one.frame.x - other.frame.x, one.frame.y - other.frame.y, one.frame.width - other.frame.width, one.frame.height - other.frame.height];
+    gaps.iter().all(|gap| gap.abs() <= SAME_PLACE)
+}
+
+/// The same action for the window as it is now. None if the control is no longer there, or if there are several that could be it
+/// and none of them stands where it stood.
+fn moved(before: &Scene, now: &Scene, action: &Action) -> Option<Action> {
+    let find = |id: &String| {
+        let old = before.element(id)?;
+        let same: Vec<_> = now.tree.elements.iter().enumerate().filter(|(_, element)| is_the_same(old, element)).collect();
+        let (number, _) = match same[..] {
+            [one] => one,
+            _ => *same.iter().find(|(_, element)| is_at(old, element))?,
+        };
+        Some(format!("e{}", number + 1))
+    };
+    Some(match action {
+        Action::Click(on) => Action::Click(find(on)?),
+        Action::DoubleClick(on) => Action::DoubleClick(find(on)?),
+        Action::RightClick(on) => Action::RightClick(find(on)?),
+        Action::Hover(on) => Action::Hover(find(on)?),
+        Action::Type { on, text, replace } => Action::Type { on: find(on)?, text: text.clone(), replace: *replace },
+        Action::Scroll { on, to, pages } => Action::Scroll { on: find(on)?, to: *to, pages: *pages },
+        Action::Drag { from, to } => Action::Drag { from: find(from)?, to: find(to)? },
+        // The keys go to whatever has the keyboard, so that has to be the same.
+        Action::Press { .. } => {
+            let (old, new) = (before.targets(action).ok()?.0, now.targets(action).ok()?.0);
+            let is_same = match (old, new) {
+                (Some(old), Some(new)) => is_the_same(old, new),
+                (None, None) => true,
+                _ => false,
+            };
+            return is_same.then(|| action.clone());
+        }
+        _ => action.clone(),
+    })
+}
+
+/// What can be seen of a window, in a form that can be compared.
+#[derive(Debug, Clone, PartialEq)]
+struct Seen {
+    app: u32,
+    window: String,
+    lines: Vec<String>,
+}
+
+impl Seen {
+    fn of(scene: &Scene) -> Self {
+        let line = |element: &Element| {
+            // Which one has the keyboard changes by itself and says little, but for a field it is what a click is for.
+            let states: Vec<_> = element.states.iter().map(|state| format!("{state:?}")).collect();
+            let place = if element.role == Role::Row { (element.frame.y / SAME_PLACE).round() } else { 0.0 };
+            format!("{:?} \"{}\" {} {} {place}", element.role, element.label, element.value.as_deref().unwrap_or_default(), states.join(","))
+        };
+        let window = scene.tree.window.as_ref().map(|window| window.title.clone()).unwrap_or_default();
+        Self { app: scene.tree.app.pid, window, lines: scene.tree.elements.iter().map(line).collect() }
+    }
+    fn has(&self, text: &str) -> bool {
+        let text = text.to_lowercase();
+        self.window.to_lowercase().contains(&text) || self.lines.iter().any(|line| line.to_lowercase().contains(&text))
+    }
+}
+
+/// What has changed, in one line for the model. The words come from the screen and are cleaned.
+fn told(scene: Scene, before: &Seen, now: &Seen, action: &Action, expect: &str) -> Outcome {
+    let name = |line: &String| line.split('"').nth(1).unwrap_or_default().to_string();
+    let news = if now.app != before.app {
+        format!("{} is in front", scene.tree.app.name)
+    } else if now.window != before.window {
+        format!("the window \"{}\" is in front", now.window)
+    } else if let Some(line) = now.lines.iter().find(|line| !before.lines.contains(line)) {
+        format!("\"{}\" is new or has changed", name(line))
+    } else {
+        "something has gone from the screen".into()
+    };
+    let news = helios_actions::text::clean(&news);
+    let is_as_expected = expect.trim().is_empty() || now.has(expect.trim()) || matches!(action, Action::Wait { .. });
+    let (verdict, line) = if is_as_expected {
+        (Verdict::Confirmed, format!("confirmed: {news}"))
+    } else {
+        (Verdict::Unexpected, format!("something else happened: {news}. \"{expect}\" is not on the screen"))
+    };
+    Outcome { verdict, line, scene }
+}
+
+#[cfg(test)]
+#[path = "act_tests.rs"]
+mod tests;
