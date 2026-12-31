@@ -99,9 +99,43 @@ pub(crate) fn needs_look(wish: &str, was_there: bool) -> bool {
 fn has_its_own_tool(wish: &str, orders: &[String]) -> bool {
     let has = |any: &[&str]| any.iter().any(|word| wish.contains(word));
     let is_one_thing = orders.len() < 2;
+    if is_one_thing && matches!(orders.first().map(String::as_str), Some("mute" | "unmute")) && !has(&["video", "tab", "this", "call", "that"]) {
+        return true;
+    }
     let is_opened = matches!(orders.first().map(String::as_str), Some("open" | "launch" | "switch"))
         && !has(&["tab", "menu", "link", "video", "here", "this", "first", "last"]);
     is_one_thing && (is_opened || has(&["volume", "sound", "louder", "quieter", "pointer", "cursor", "mouse", "timer", "remind", "remember"]))
+}
+
+/// Which apps are for that, the first that is installed counts: "text Noah that dinner is ready" is for Messages.
+pub(crate) fn apps_for(wish: &str) -> &'static [&'static str] {
+    let wish = wish.to_lowercase();
+    let orders = orders(&wish);
+    let does = |any: &[&str]| orders.iter().any(|order| any.contains(&order.as_str()));
+    let has = |any: &[&str]| words(&wish).any(|word| any.contains(&word));
+    let sends = does(&["send", "write", "reply", "answer", "compose", "draft", "shoot"]);
+    match () {
+        () if does(&["email", "mail"]) || sends && has(&["email", "mail", "e"]) && !has(&["text", "message"]) => &["Mail", "Microsoft Outlook", "Spark"],
+        () if does(&["text", "message", "imessage", "sms"]) || sends && has(&["text", "message", "imessage", "sms"]) => &["Messages"],
+        () if does(&["facetime", "call"]) => &["FaceTime"],
+        () if does(&["add", "create", "make", "schedule", "put"]) && has(&["appointment", "meeting", "calendar", "event"]) => &["Calendar"],
+        () if does(&["play"]) && has(&["song", "music", "album", "playlist"]) => &["Spotify", "Music"],
+        () if wish.contains("directions to") || wish.contains("how do i get to") || does(&["navigate"]) => &["Maps"],
+        () => &[],
+    }
+}
+
+/// The app the user has named for it, as in "in WhatsApp" or "with Spotify".
+pub(crate) fn named_for_it(wish: &str, find: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    let all: Vec<_> = words(wish).collect();
+    let after = |(at, word): (usize, &&str)| {
+        let is_link = matches!(word.to_lowercase().as_str(), "in" | "on" | "with" | "via" | "using" | "through");
+        let one = all.get(at + 1).filter(|next| is_link && next.chars().count() > 2)?;
+        all.get(at + 2)
+            .and_then(|two| find(&format!("{one} {two}")))
+            .or_else(|| find(one).filter(|app| app.to_lowercase().split(' ').any(|part| part == one.to_lowercase())))
+    };
+    all.iter().enumerate().find_map(after)
 }
 
 /// Whether an answer tells something about the screen. Who has not looked cannot know that.
@@ -152,6 +186,7 @@ mod tests {
             "what is 18% of 2450",
             "open Mail",
             "lower the volume",
+            "mute",
             "move my cursor to the top",
             "remind me in 10 minutes to call Ben",
             "who are you?",
@@ -159,6 +194,28 @@ mod tests {
         ] {
             assert!(!needs_look(wish, false), "{wish}");
         }
+    }
+
+    #[test]
+    fn knows_which_app_is_for_it() {
+        for (wish, app) in [
+            ("send text to ada lovelace that dinner is ready", "Messages"),
+            ("text mom I'm late", "Messages"),
+            ("can you send Ben a message", "Messages"),
+            ("write an email to Ada about the invoice", "Mail"),
+            ("play some music", "Spotify"),
+            ("add a meeting with Ben tomorrow at 3", "Calendar"),
+        ] {
+            assert_eq!(apps_for(wish).first(), Some(&app), "{wish}");
+        }
+        for wish in ["write a poem", "what is the text about?", "play the video", "send it", "put that in the folder"] {
+            assert!(apps_for(wish).is_empty(), "{wish}");
+        }
+        let find = |name: &str| {
+            ["WhatsApp", "TextEdit", "Visual Studio Code"].iter().find(|app| app.to_lowercase().starts_with(&name.to_lowercase())).map(|app| app.to_string())
+        };
+        assert_eq!(named_for_it("send Ben a message in WhatsApp", &find).as_deref(), Some("WhatsApp"));
+        assert_eq!(named_for_it("write it with text", &find), None, "TextEdit was not meant");
     }
 
     #[test]

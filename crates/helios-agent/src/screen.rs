@@ -150,6 +150,14 @@ pub(crate) fn hint(app: &App) -> &'static str {
             "In a browser press these keys: cmd+t opens a new tab, cmd+w closes the tab, ctrl+tab goes to the next one, cmd+left goes back, and \
              cmd+l goes to the address, where you write a page or words to search for and press return.\n"
         }
+        Some(Group::Messaging) if app.id.0 == "com.apple.MobileSMS" => {
+            "In Messages: choose the talk with that person if it is in the list and not selected. First write the text into the field Message, and only then press return to send it. If there is no such talk, \
+             press cmd+n, write the name into To, press return, and then write the message.\n"
+        }
+        Some(Group::Mail) if app.id.0 == "com.apple.mail" => {
+            "In Mail: cmd+n begins a new mail. Write into To, press tab, write the subject, press tab until you are in the text, and write it. \
+             cmd+shift+d sends it.\n"
+        }
         _ => "",
     }
 }

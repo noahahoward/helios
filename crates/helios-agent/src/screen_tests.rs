@@ -861,3 +861,75 @@ fn small_changes_do_not_stop_a_step() {
     b.last("pause the video");
     assert!(!b.asked()[1].contains("the screen changed"), "{}", b.asked()[1]);
 }
+
+/// With full autonomy nobody is asked before something is sent. Money is another matter.
+#[test]
+fn full_autonomy_asks_only_for_money() {
+    for (label, is_free, asks) in [("Send", false, true), ("Send", true, false), ("Buy now", true, true)] {
+        let b = Bench::new(
+            &format!("free-{}-{is_free}", label.len()),
+            vec![control(Role::Button, label, 0)],
+            &[&CLICK.replace("Making it bold.", ""), &claims("I could not.", "not done")],
+        );
+        b.approvals.free_if(move || is_free);
+        let (asked, approvals) = (Arc::new(AtomicBool::new(false)), b.approvals.clone());
+        let seen = asked.clone();
+        b.approvals.on_change(move || {
+            if let Some(card) = approvals.card() {
+                seen.store(true, SeqCst);
+                let approvals = approvals.clone();
+                thread::spawn(move || {
+                    approvals.shown(card.number);
+                    thread::sleep(helios_core::tunables::ALLOW_WAITS + Duration::from_millis(20));
+                    approvals.answer(card.number, crate::Answer::No)
+                });
+            }
+        });
+        b.ask("press the button");
+        assert_eq!((asked.load(SeqCst), b.screen.log().is_empty()), (asks, asks), "{label} {is_free}");
+    }
+}
+
+/// "Send text to Ada that dinner is ready" was asked in the browser.
+#[test]
+fn goes_to_the_app_that_is_for_it() {
+    let b = Bench::new("is-for-it", bold(), &[&claims("Shall I send it?", "not done")]);
+    b.screen.world().installed.push((AppId("com.apple.mail".into()), "Mail".into(), "/System/Applications/Mail.app".into()));
+    b.last("write an email to Ada that dinner is ready");
+    assert!(b.screen.log().contains(&"open com.apple.mail".into()));
+    assert!(b.asked()[0].contains("Mail is the app for that."), "{}", b.asked()[0]);
+}
+
+/// "Done", although the message was only written.
+#[test]
+fn what_is_written_is_seen_and_not_taken_for_sent() {
+    let write = r#"{"say":"","do":"type","on":"e1","text":"I am late","replace":true,"expect":"The message was sent to Ada"}"#;
+    let b = Bench::new("written", vec![control(Role::Field, "Message", 0)], &[write, &claims("It is written.", "done")]);
+    b.screen.world().tree.app.id = AppId("com.apple.MobileSMS".into());
+    assert_eq!(b.last("text Ada that I am late"), done("It is written."));
+    assert!(b.asked()[1].contains("confirmed: the text stands there now. It is only written and not sent yet"), "{}", b.asked()[1]);
+}
+
+/// After a no to sending it tried the button, then the key, then the button again, each with a card.
+#[test]
+fn a_no_is_asked_for_only_once() {
+    let click = |id: &str| format!(r#"{{"say":"","do":"click","on":"{id}","expect":""}}"#);
+    let b = Bench::new(
+        "one-no",
+        vec![control(Role::Button, "Send", 0), control(Role::Button, "Send now", 1)],
+        &[&click("e1"), &click("e2"), &claims("I did not send it.", "not done")],
+    );
+    let approvals = b.approvals.clone();
+    b.approvals.on_change(move || {
+        if let Some(card) = approvals.card() {
+            let approvals = approvals.clone();
+            thread::spawn(move || {
+                approvals.shown(card.number);
+                thread::sleep(helios_core::tunables::ALLOW_WAITS + Duration::from_millis(20));
+                approvals.answer(card.number, crate::Answer::No)
+            });
+        }
+    });
+    assert_eq!(b.last("press the button"), done("I did not send it."));
+    assert!(b.asked()[2].contains("the user has said no to this already") && b.screen.log().is_empty());
+}

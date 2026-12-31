@@ -74,6 +74,8 @@ pub struct Work {
     written: Pieces,
     /// The app had to be brought to the front, and nothing was done yet.
     came_up: Cell<bool>,
+    /// What the user has said no to in this app, and how much they had said by then.
+    refused: Vec<(AppId, Category, usize)>,
 }
 
 impl Work {
@@ -88,6 +90,7 @@ impl Work {
             typed: HashSet::new(),
             written: Pieces::default(),
             came_up: Cell::new(false),
+            refused: vec![],
         }
     }
     /// The user has asked from this app, so nobody is surprised if something happens in it.
@@ -201,7 +204,9 @@ impl Hand {
             clipboard,
             is_secret_typed: self.around.is_secret_typed(),
             is_english: self.around.is_english(),
-            is_expected_app: work.used.contains(id) || crate::tools::is_named(name, &work.by_user),
+            is_expected_app: work.used.contains(id)
+                || crate::tools::is_named(name, &work.by_user)
+                || crate::looks::apps_for(&work.by_user).contains(&name.as_str()),
             has_typed_here: work.typed.contains(&work.window(scene)),
             is_known_address: crate::tools::may_open(&address, &work.by_user, work.has_read_outside),
             opens: opens.map(|(id, _, path)| (id, path)),
@@ -233,10 +238,16 @@ impl Hand {
         match first.level {
             Level::Low => {}
             Level::Never => return Ok(refused(scene, never(first.category))),
+            Level::Ask if work.refused.contains(&(work.app.id.clone(), first.category, work.by_user.len())) => {
+                return Ok(declined(scene, "the user has said no to this already. Do not try it again, and answer"));
+            }
             Level::Ask => {
                 match self.approvals.ask(self.request(work, &scene, action, first), stop) {
                     Answer::Once | Answer::ForTask => {}
-                    Answer::No => return Ok(declined(scene, "the user said no to this")),
+                    Answer::No => {
+                        work.refused.push((work.app.id.clone(), first.category, work.by_user.len()));
+                        return Ok(declined(scene, "the user said no to this"));
+                    }
                     Answer::Instead(words) => {
                         work.by_user += &format!("\n{words}");
                         return Ok(declined(scene, format!("the user said instead: \"{words}\"")));
@@ -304,6 +315,21 @@ impl Hand {
             && let Some(news) = now.element(on).and_then(|pressed| flipped(pressed, &outcome.scene))
         {
             (outcome.verdict, outcome.line) = (Verdict::Confirmed, format!("confirmed: {news}"));
+        }
+        if let (Ok(outcome), Action::Type { on, text, .. }) = (&mut outcome, &action)
+            && matches!(outcome.verdict, Verdict::Confirmed | Verdict::Unexpected)
+            && let Some(field) = now.element(on)
+        {
+            let holds_it = |element: &Element| {
+                element.role == field.role && is_at(field, element) && element.value.as_deref().is_some_and(|value| value.contains(text.trim()))
+            };
+            if outcome.verdict == Verdict::Unexpected && outcome.scene.tree.elements.iter().any(holds_it) {
+                (outcome.verdict, outcome.line) = (Verdict::Confirmed, "confirmed: the text stands there now".into());
+            }
+            // Small models take what is written for sent.
+            if matches!(Group::of(&work.app.id.0), Some(Group::Messaging | Group::Mail)) {
+                outcome.line += ". It is only written and not sent yet";
+            }
         }
         if self.arbiter.epoch() != epoch {
             // The user has taken over meanwhile. Whatever came to the front since then is theirs.

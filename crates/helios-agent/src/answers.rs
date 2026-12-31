@@ -323,8 +323,25 @@ impl Answers {
         let mut seat: Option<Seat> = None;
         // Who is told to press something looks first. A small model would rather say that it is done already.
         let order = wish(&by_user, said_before);
-        if let (Some(screen), Some(app)) = (apps, &task.starting_app)
-            && looks::needs_look(&order, was_in_app)
+        let find = |name: &str| self.hands.find_app(name);
+        let is_for = || looks::named_for_it(&order, &find).or_else(|| looks::apps_for(&order).iter().find_map(|name| find(name)));
+        if let (Some(screen), Some(app)) = (apps, is_for())
+            && task.starting_app.as_ref().is_none_or(|here| here.name != app)
+            && (looks::needs_look(&order, false) || !looks::apps_for(&order).is_empty())
+        {
+            let (sits, line, verdict) = screen.sit(&app, &find, task, &by_user, sees, stop)?;
+            self.journal.note("helios", || format!("goes to {app}, because it is for that: {line}"));
+            if verdict == Some(Verdict::Declined) {
+                record.deeds.is_declined = true;
+                declined.push((app.clone(), by_user.len()));
+            }
+            if let Some(sits) = &sits {
+                let line = format!("{app} is the app for that. {}", here(&sits.work.app));
+                say_more(&mut messages, &line);
+            }
+            seat = sits;
+        } else if let (Some(screen), Some(app)) = (apps, &task.starting_app)
+            && (looks::needs_look(&order, was_in_app) || !looks::apps_for(&order).is_empty())
         {
             seat = self.sit_here(screen, app, task, &by_user, sees, stop)?;
             say_more(&mut messages, &here(app));
@@ -725,7 +742,10 @@ impl Answers {
     /// The answer promised something, and now the model wants to do it. The user decides whether that is what they want.
     fn ask_to_go_on(&self, what: &str, messages: &mut [Message], stop: StopToken) -> May {
         let question = Question { text: format!("{NOT_DONE_YET} {what}. Should Helios do it now?"), options: vec!["Do it".into(), "Leave it".into()] };
-        let agrees = self.screen.as_ref().is_some_and(|screen| screen.hand.approvals.question(question, stop) == approval::Reply::Option(0));
+        let agrees = self.screen.as_ref().is_some_and(|screen| {
+            let approvals = &screen.hand.approvals;
+            approvals.is_free() || approvals.question(question, stop) == approval::Reply::Option(0)
+        });
         say_more(messages, if agrees { "The user agrees: do it now." } else { "The user does not want that now. Answer." });
         if agrees { May::Act } else { May::Answer }
     }

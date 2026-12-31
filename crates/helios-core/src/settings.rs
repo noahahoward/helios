@@ -102,6 +102,8 @@ pub const AUTO_UPDATE: Key<bool> = Key { name: "update.automatic", fallback: || 
 pub const UPDATE_ASKED: Key<bool> = Key { name: "update.asked", fallback: || false };
 /// The version that could not be built or put in place the last time.
 pub const UPDATE_FAILED: Key<String> = Key { name: "update.failed", fallback: String::new };
+/// Helios sends, deletes and installs without asking. It still asks before it spends money, and what it never does stays so.
+pub const FULL_AUTONOMY: Key<bool> = Key { name: "agent.fullAutonomy", fallback: || false };
 /// The pointer of the user glides to where Helios acts. If not, Helios shows a cursor of its own and only borrows the pointer.
 pub const POINTER_GOES_ALONG: Key<bool> = Key { name: "agent.pointerGoesAlong", fallback: || true };
 

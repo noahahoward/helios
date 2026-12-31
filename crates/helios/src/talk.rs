@@ -193,7 +193,7 @@ impl Input for Invented {
 }
 impl Hands for Invented {
     fn tools(&self) -> Vec<Tool> {
-        vec![Tool::Calculate, Tool::OpenApp, Tool::OpenPage, Tool::Timer, Tool::Remember, Tool::Search]
+        vec![Tool::Calculate, Tool::OpenApp, Tool::OpenPage, Tool::Timer, Tool::Volume, Tool::Remember, Tool::Search]
     }
     fn find_app(&self, name: &str) -> Option<String> {
         ["Messages", "Notes", "Safari", "Mail", "Calendar"].into_iter().find(|app| app.eq_ignore_ascii_case(name.trim())).map(String::from)
@@ -205,6 +205,10 @@ impl Hands for Invented {
     fn open_page(&self, address: &str) -> Result<String> {
         self.note(format!("open_page {address}"));
         Ok("The page is open in the user's browser.".into())
+    }
+    fn volume(&self, to: helios_agent::tools::Loud) -> Result<String> {
+        self.note(format!("volume {}", to.word()));
+        Ok("The volume is at 30 of 100 now.".into())
     }
     fn timer(&self, minutes: u32, about: &str) -> Result<String> {
         self.note(format!("timer {minutes} {about}"));
@@ -285,6 +289,7 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let own: Vec<String> = arguments.collect();
     let folder = std::env::temp_dir().join(format!("helios-talk-{}", std::process::id()));
     let settings = Settings::open(&folder.join("settings.json"));
+    settings.set(&helios_core::settings::KEEP_TALKS, &std::env::var("HELIOS_JOURNAL").is_ok())?;
     let shelf = crate::parts::shelf(&settings);
     shelf.choose(&model);
     let keeper = shelf.keeper().clone();
@@ -325,6 +330,11 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
             own_pid: std::process::id(),
         };
         let answers = Answers::new(keeper.clone(), seen.clone(), signal.clone(), settings.clone()).with_screen(Screen { hand, takeover: None, eyes: None });
+        // HELIOS_JOURNAL=<folder> writes down every step.
+        let answers = match std::env::var("HELIOS_JOURNAL") {
+            Ok(folder) => answers.with_journal(folder.into()),
+            Err(_) => answers,
+        };
         let (start, told) = (Instant::now(), Mutex::new(Phase::Idle));
         let mut earlier = String::new();
         for words in words.split(" // ") {
