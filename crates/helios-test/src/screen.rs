@@ -1,6 +1,8 @@
 //! A screen with one window that does what the test says, also at the worst moment.
 use helios_core::{ErrorCode, Point, Problem, Rect, Result};
-use helios_platform::{Action, App, AppId, Apps, Element, Limits, NativeElement, Recheck, Role, ScreenReader, State, Surroundings, Tree, Value, WindowRef};
+use helios_platform::{
+    Action, App, AppId, Apps, Element, Limits, NativeElement, Recheck, Role, ScreenReader, State, Surroundings, Tree, Value, WindowMark, WindowRef,
+};
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
@@ -25,6 +27,8 @@ pub struct World {
     pub is_mute: bool,
     /// Another window of the same app lies over its own part of the first one.
     pub window_above: Option<WindowRef>,
+    /// Which window it is that is read.
+    pub window_mark: u64,
     /// Another app lies over this part.
     pub covers: Option<Rect>,
     /// Apps that do not take a text as a whole.
@@ -99,6 +103,7 @@ impl FakeScreen {
             tidies: false,
             is_mute: false,
             window_above: None,
+            window_mark: 1,
             covers: None,
             only_keys: false,
             late: 0,
@@ -233,10 +238,14 @@ impl ScreenReader for FakeScreen {
         }
         Ok(world.tree.elements.iter().find(|element| element.frame.contains(point)).cloned())
     }
-    fn window_at(&self, _: &App, point: Point) -> Option<WindowRef> {
+    fn window_read(&self, _: &App) -> Option<WindowMark> {
         let world = self.world();
-        let above = world.window_above.clone().filter(|above| above.frame.contains(point));
-        above.or(world.tree.window.clone()).filter(|_| !world.is_mute)
+        world.tree.window.as_ref().map(|_| WindowMark(world.window_mark))
+    }
+    fn window_at(&self, _: &App, point: Point) -> Option<(WindowMark, WindowRef)> {
+        let world = self.world();
+        let above = world.window_above.clone().filter(|above| above.frame.contains(point)).map(|above| (WindowMark(99), above));
+        above.or_else(|| Some((WindowMark(world.window_mark), world.tree.window.clone()?))).filter(|_| !world.is_mute)
     }
     fn wake(&self, _: &App) -> bool {
         let mut world = self.world();

@@ -116,3 +116,14 @@ fn does_not_undo_what_it_has_just_pressed() {
     assert_eq!(s.b.screen.log(), ["press pause"]);
     assert!(s.b.asked()[3].contains("Pressing it once more would undo it"));
 }
+
+/// "Look at it again" has to be possible: the list often says nothing about what has changed, and the model points at the same place.
+#[test]
+fn a_place_that_was_refused_can_be_tried_again() {
+    let s = seeing("again-point", vec![control(Role::Slider, "Position", 0)], &[USE, POINT, POINT, &says("Done.")], true);
+    s.b.screen.before_read(2, |world| world.tree.window.as_mut().unwrap().frame.height = 700.0);
+    s.b.last("go to the beginning");
+    let asked = s.b.asked();
+    assert!(asked[2].contains("the window has moved"), "{}", asked[2]);
+    assert!(!asked[3].contains("tried exactly this"), "{}", asked[3]);
+}

@@ -7,7 +7,7 @@ use helios_actions::{
     words::{self, is_price},
 };
 use helios_core::{ErrorCode, Point, Problem, Rect, Result};
-use helios_platform::{AppId, Element, State, Tree, tree};
+use helios_platform::{AppId, Element, State, Tree, WindowMark, tree};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -24,6 +24,8 @@ const SAVE_NAME: &str = "saveAsNameTextField";
 
 pub struct Scene {
     pub tree: Tree,
+    /// Which window it is. None if nobody knows.
+    pub window: Option<WindowMark>,
     /// The picture the model got with it, if any.
     pub view: Option<Arc<View>>,
     /// Where in this picture the model wants to click.
@@ -99,7 +101,7 @@ fn gap(one: Rect, other: Rect) -> f64 {
 
 impl Scene {
     pub fn new(tree: Tree) -> Self {
-        Self { tree, view: None, spot: None }
+        Self { tree, window: None, view: None, spot: None }
     }
 
     fn numbered(&self) -> impl Iterator<Item = (String, &Element)> {

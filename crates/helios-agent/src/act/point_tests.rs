@@ -242,7 +242,8 @@ fn an_unknown_place_is_compared_until_the_very_last_moment() {
     for number in 2..=5 {
         let mut s = Sees::new(vec![]);
         s.answers(Answer::Once, |_| ());
-        s.feed.paint_before(number, WINDOW, 255);
+        let feed = s.feed.clone();
+        s.feed.before_look(number, move || feed.paint(WINDOW, 255));
         refused(&mut s, MIDDLE, |_| (), |view| view, "");
     }
 }
@@ -296,4 +297,35 @@ fn another_window_of_the_app_may_lie_above() {
     let mut s = Sees::new(play());
     s.point(PLAY, |s| s.b.screen.world().window_above = above(-500.0, "Other"), |view| view).unwrap();
     assert!(s.has_clicked(), "it lies beside the place");
+}
+
+/// Two letters without a name, one exactly over the other.
+#[test]
+fn a_window_that_only_looks_like_the_one_that_was_read_is_another_one() {
+    let twin = |s: &Sees| s.b.screen.world().tree.window.clone();
+    let play = || vec![there(Role::Button, "Play", 0)];
+    refused(&mut Sees::new(play()), PLAY, |s| s.b.screen.world().window_above = twin(s), |view| view, "another window");
+    // It has come to the front, and is the one that is read now.
+    refused(&mut Sees::new(play()), PLAY, |s| s.b.screen.before_read(1, |world| world.window_mark = 2), |view| view, "another window");
+    let asks = |s: &Sees| s.b.screen.world().window_above = twin(s).map(|window| helios_platform::WindowRef { is_dialog: true, ..window });
+    refused(&mut Sees::new(play()), PLAY, asks, |view| view, "another window");
+}
+
+/// The last comparison of the pictures takes a moment. What comes up in it is noticed all the same.
+#[test]
+fn who_owns_the_place_is_asked_last() {
+    let last: [fn(&mut helios_test::World); 4] = [
+        |world| world.covers = Some(WINDOW),
+        |world| world.window_above = Some(helios_platform::WindowRef { number: 0, title: "Other".into(), frame: WINDOW, is_dialog: false }),
+        |world| world.tree.window.as_mut().unwrap().is_dialog = true,
+        |world| world.tree.elements.push(there(Role::Button, "Pay", 0)),
+    ];
+    for (number, change) in last.into_iter().enumerate() {
+        let mut s = Sees::new(vec![]);
+        s.answers(Answer::Once, |_| ());
+        let screen = s.b.screen.clone();
+        s.feed.before_look(5, move || change(&mut screen.world()));
+        let outcome = s.click(PLAY);
+        assert_eq!((outcome.verdict, s.has_clicked(), s.feed.looks()), (Verdict::Refused, false, 5), "{number}: {}", outcome.line);
+    }
 }

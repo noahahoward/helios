@@ -3,14 +3,14 @@
 use crate::ffi::*;
 use helios_core::{ErrorCode, Point, Problem, Rect, Result};
 use helios_platform::{
-    Action, App, Element, Limits, NativeElement, Recheck, Role, ScreenReader, State, Tree, Value, WindowRef,
+    Action, App, Element, Limits, NativeElement, Recheck, Role, ScreenReader, State, Tree, Value, WindowMark, WindowRef,
     tree::{self, Context, EVERYWHERE, Source, Thing},
 };
 use objc2_core_foundation::{CFArray, CFBoolean, CFNumber, CFRetained, CFString, CFType, CFURL, CGPoint, CGSize};
 use std::{
     any::Any,
     ptr::NonNull,
-    sync::{Arc, Mutex, Once},
+    sync::{Arc, Mutex, MutexGuard, Once},
 };
 
 /// How long an app may take for one answer, in seconds.
@@ -387,9 +387,55 @@ fn context(node: &Ax) -> Context {
     Context::unknown()
 }
 
-/// The context menu that was seen last. An app says nowhere that it has one open.
+/// Every window that was met, with a number of its own. macOS says whether two elements stand for the same window, and that is
+/// the only public way to tell two of the same name at the same place apart.
+#[derive(Default)]
+struct Windows {
+    met: Vec<(CFRetained<CFType>, WindowMark)>,
+    count: u64,
+    /// The app, and its window that was read last.
+    read: Option<(u32, WindowMark)>,
+}
+// SAFETY: as for `Ax`.
+unsafe impl Send for Windows {}
+const MOST_WINDOWS: usize = 64;
+
+impl Windows {
+    fn mark(&mut self, window: &CFRetained<CFType>) -> WindowMark {
+        if let Some((_, mark)) = self.met.iter().find(|(met, _)| met == window) {
+            return *mark;
+        }
+        self.count += 1;
+        if self.met.len() == MOST_WINDOWS {
+            self.met.remove(0); // met again it gets a new number, and is refused once
+        }
+        self.met.push((window.clone(), WindowMark(self.count)));
+        WindowMark(self.count)
+    }
+}
+
+/// The context menu that was seen last, because an app says nowhere that it has one open. And the windows.
 #[derive(Clone, Default)]
-pub struct MacReader(Arc<Mutex<Option<Ax>>>);
+pub struct MacReader(Arc<Mutex<Option<Ax>>>, Arc<Mutex<Windows>>);
+
+/// A window with the sheet that is open in it.
+struct Opened {
+    sheet: Option<Ax>,
+    is_dialog: bool,
+    /// Something could not be read, and it may be a dialog after all.
+    is_unsure: bool,
+}
+fn kind(node: &Ax) -> Option<String> {
+    node.ask(["AXRole"]).ok().and_then(|[role]| text(&role))
+}
+fn opened(window: &Ax, most: u32) -> std::result::Result<Opened, i32> {
+    let inside: Vec<_> = window.all("AXChildren", most).into_iter().map(|child| (kind(&child), child)).collect();
+    let is_half_read = inside.iter().any(|(kind, _)| kind.is_none());
+    let sheet = inside.into_iter().find(|(kind, _)| kind.as_deref() == Some("AXSheet")).map(|(_, sheet)| sheet);
+    let [subrole, modal] = window.ask(["AXSubrole", "AXModal"])?;
+    let is_dialog = sheet.is_some() || flag(&modal) == Some(true) || matches!(text(&subrole).as_deref(), Some("AXDialog" | "AXSystemDialog"));
+    Ok(Opened { sheet, is_dialog, is_unsure: is_half_read || is_broken(&subrole) || is_broken(&modal) })
+}
 
 fn native(element: &Element) -> Result<&Ax> {
     element.native.as_any().downcast_ref().ok_or_else(|| Problem::new(ErrorCode::TargetGone))
@@ -409,6 +455,10 @@ fn is_same(one: Rect, other: Rect) -> bool {
 }
 
 impl MacReader {
+    fn windows(&self) -> MutexGuard<'_, Windows> {
+        self.1.lock().unwrap_or_else(|broken| broken.into_inner())
+    }
+
     /// The context menu, as long as it is really open.
     fn open_menu(&self) -> Option<Ax> {
         let mut menu = self.0.lock().unwrap_or_else(|broken| broken.into_inner());
@@ -434,6 +484,7 @@ impl ScreenReader for MacReader {
     fn read(&self, app: &App, limits: Limits) -> Result<Tree> {
         let gone = || Problem::about(ErrorCode::AppNotFound, &app.name);
         let root = Ax::app(app.pid).ok_or_else(gone)?;
+        self.windows().read = None;
         let asked = root.ask(["AXFocusedWindow", "AXMainWindow", "AXMenuBar", "AXFocusedUIElement"]);
         let [focused, main, bar, keyboard] = asked.map_err(|status| problem(status, &app.name))?;
         let mut tree = Tree {
@@ -468,21 +519,17 @@ impl ScreenReader for MacReader {
             (tree.elements, tree.truncated) = ([above.0, below].concat(), above.1 || is_cut);
             return Ok(tree);
         };
-        let kind = |node: &Ax| node.ask(["AXRole"]).ok().and_then(|[role]| text(&role));
         // While a sheet is open, macOS calls the sheet the window.
-        let (window, sheet) = match kind(&window).ok_or_else(gone)?.as_str() {
+        let (window, called) = match kind(&window).ok_or_else(gone)?.as_str() {
             "AXSheet" => (window.ask(["AXParent"]).ok().and_then(|[parent]| ax(&parent)).unwrap_or_else(|| window.clone()), Some(window)),
-            _ => {
-                let inside: Vec<_> = window.all("AXChildren", limits.children).into_iter().map(|child| (kind(&child), child)).collect();
-                tree.is_unsure |= inside.iter().any(|(kind, _)| kind.is_none());
-                let sheet = inside.into_iter().find(|(kind, _)| kind.as_deref() == Some("AXSheet")).map(|(_, sheet)| sheet);
-                (window, sheet)
-            }
+            _ => (window, None),
         };
         let thing = Reading.look(&window).ok_or_else(gone)?;
-        let [subrole, modal, default] = window.ask(["AXSubrole", "AXModal", "AXDefaultButton"]).map_err(|status| problem(status, &app.name))?;
-        tree.is_unsure |= is_broken(&subrole) || is_broken(&modal);
-        let is_dialog = sheet.is_some() || flag(&modal) == Some(true) || matches!(text(&subrole).as_deref(), Some("AXDialog" | "AXSystemDialog"));
+        let Opened { sheet, is_dialog, is_unsure } = opened(&window, limits.children).map_err(|status| problem(status, &app.name))?;
+        // What macOS calls the window is the sheet, whatever else hangs on it.
+        let (sheet, is_dialog) = (called.clone().or(sheet), is_dialog || called.is_some());
+        tree.is_unsure |= is_unsure;
+        let [default] = window.ask(["AXDefaultButton"]).map_err(|status| problem(status, &app.name))?;
         let default = match &sheet {
             Some(sheet) => sheet.ask(["AXDefaultButton"]).map_or((None, true), |[button]| (ax(&button), is_broken(&button))),
             None => (ax(&default), is_broken(&default)),
@@ -493,6 +540,10 @@ impl ScreenReader for MacReader {
         };
         let (title, frame) = (thing.names.first().cloned().unwrap_or_default(), thing.frame.unwrap_or_default());
         tree.window = Some(WindowRef { number: 0, title, frame, is_dialog });
+        let mut windows = self.windows();
+        let mark = windows.mark(&window.0);
+        windows.read = Some((app.pid, mark));
+        drop(windows);
         // Behind a sheet nothing can be pressed.
         roots.push(sheet.unwrap_or(window));
         let (below, is_cut) = tree::read(&Reading, roots, frame, Context::window(), limits);
@@ -598,7 +649,11 @@ impl ScreenReader for MacReader {
         Err(gone())
     }
 
-    fn window_at(&self, app: &App, point: Point) -> Option<WindowRef> {
+    fn window_read(&self, app: &App) -> Option<WindowMark> {
+        self.windows().read.filter(|(pid, _)| *pid == app.pid).map(|(_, mark)| mark)
+    }
+
+    fn window_at(&self, app: &App, point: Point) -> Option<(WindowMark, WindowRef)> {
         let root = Ax::app(app.pid)?;
         let mut found = std::ptr::null();
         // SAFETY: a valid element, and the one that comes back belongs to us.
@@ -610,9 +665,11 @@ impl ScreenReader for MacReader {
         for _ in 0..MOST_PARENTS {
             let [role, parent] = node.ask(["AXRole", "AXParent"]).ok()?;
             if text(&role)? == "AXWindow" {
-                // In the same words as `read`.
-                let thing = Reading.look(&node)?;
-                return Some(WindowRef { number: 0, title: thing.names.first().cloned().unwrap_or_default(), frame: thing.frame?, is_dialog: false });
+                // In the same words as `read`, and as many children.
+                let (thing, opened) = (Reading.look(&node)?, opened(&node, 80).ok().filter(|opened| !opened.is_unsure)?);
+                let title = thing.names.first().cloned().unwrap_or_default();
+                let window = WindowRef { number: 0, title, frame: thing.frame?, is_dialog: opened.is_dialog };
+                return Some((self.windows().mark(&node.0), window));
             }
             node = ax(&parent)?;
         }
@@ -673,5 +730,34 @@ impl ScreenReader for MacReader {
             // Browsers answer that they cannot do it, and do it.
             !is_awake() && (root.set(name, CFBoolean::new(true)).is_ok() || is_awake())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Strings stand for windows here: macOS compares both by what they mean and not by where they are kept.
+    #[test]
+    fn every_window_has_a_mark_of_its_own() {
+        let window = |name: &str| -> CFRetained<CFType> { CFString::from_str(name).into() };
+        let mut windows = Windows::default();
+        let (one, other) = (windows.mark(&window("one")), windows.mark(&window("other")));
+        assert_ne!(one, other);
+        assert_eq!((windows.mark(&window("one")), windows.mark(&window("other"))), (one, other), "met again, in another copy of its element");
+        for number in 0..MOST_WINDOWS {
+            windows.mark(&window(&format!("{number}")));
+        }
+        assert_eq!(windows.met.len(), MOST_WINDOWS);
+        assert!(windows.mark(&window("one")).0 > other.0, "forgotten, and never mistaken for another one");
+    }
+
+    #[test]
+    fn knows_only_what_was_read_in_this_app() {
+        let app = |pid| App { pid, id: helios_platform::AppId("a".into()), name: "A".into() };
+        let reader = MacReader::default();
+        assert_eq!(reader.window_read(&app(7)), None);
+        reader.windows().read = Some((7, WindowMark(3)));
+        assert_eq!((reader.window_read(&app(7)), reader.window_read(&app(8))), (Some(WindowMark(3)), None));
     }
 }

@@ -270,8 +270,11 @@ impl Seat<'_> {
                 let has_worked = matches!(outcome.verdict, Verdict::Confirmed | Verdict::Unexpected);
                 self.failures = if has_worked { 0 } else { self.failures + 1 };
                 self.pressed = presses.filter(|_| has_worked).map(|element| (element, self.work.by_user.len()));
-                let tried = self.tried.entry(key).or_insert((0, has_worked));
-                *tried = (tried.0 + 1, has_worked);
+                // The list may be the same although the picture is another one. Whoever is told to look again may point there again.
+                if !(outcome.verdict == Verdict::Refused && matches!(step.action, Action::ClickAt { .. })) {
+                    let tried = self.tried.entry(key).or_insert((0, has_worked));
+                    *tried = (tried.0 + 1, has_worked);
+                }
                 let more = if outcome.verdict == Verdict::Confirmed { DONE_YET } else { "" };
                 self.last = Some(outcome.verdict);
                 Ok(outcome.line + more)

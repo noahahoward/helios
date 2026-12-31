@@ -605,7 +605,10 @@ pub fn feed() -> Result<(), Box<dyn Error>> {
         };
         // A click on a place counts only if the uppermost window there is the one that was read.
         let middles: Vec<_> = elements.iter().filter_map(|element| element.visible).map(|part| part.center()).take(40).collect();
-        let is_this = |at: &helios_core::Point| reader.window_at(&app, *at).is_some_and(|there| there.title == window.title && there.frame == window.frame);
+        let read = reader.window_read(&app);
+        let is_this = |at: &helios_core::Point| {
+            reader.window_at(&app, *at).is_some_and(|(mark, there)| Some(mark) == read && there.frame == window.frame && there.is_dialog == window.is_dialog)
+        };
         let start = Instant::now();
         let (all, ours) = (middles.len(), middles.iter().filter(|at| is_this(at)).count());
         let asked = since(start);

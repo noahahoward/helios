@@ -264,10 +264,11 @@ impl MacFeed {
             // SAFETY: null or valid during this call.
             let code = unsafe { error.as_ref() }.map(NSError::code);
             // Too late: the user has answered macOS' question long after the task, or has stopped it.
+            // Told first and looked at afterwards: so either it is ended here, or whoever has given up finds the message.
+            let _ = tell.send(code);
             if code.is_none() && !newest.is_on(run) {
                 end(&held.0);
             }
-            let _ = tell.send(code);
         });
         // SAFETY: the block holds everything it needs.
         unsafe { stream.startCaptureWithCompletionHandler(Some(&begun)) };
@@ -277,7 +278,13 @@ impl MacFeed {
                 Ok(None) => return Ok(Running { stream, _frames: frames }),
                 Ok(Some(code)) => return Err(why(code)),
                 Err(_) if !self.newest.is_on(run) => return Err(Problem::new(ErrorCode::TargetGone).because("stopped meanwhile")),
-                Err(_) if start.elapsed() > PATIENCE => return Err(unsupported("no answer")),
+                Err(_) if start.elapsed() > PATIENCE => {
+                    self.newest.stop();
+                    if let Ok(None) = told.try_recv() {
+                        end(&stream);
+                    }
+                    return Err(unsupported("no answer"));
+                }
                 Err(_) => {}
             }
         }

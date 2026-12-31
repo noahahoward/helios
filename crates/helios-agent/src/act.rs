@@ -139,7 +139,8 @@ impl Hand {
         if self.is_closed(app) {
             return Err(Problem::new(ErrorCode::BlockedByRule));
         }
-        self.reader.read(app, LIMITS).map(Scene::new).map_err(|problem| {
+        let named = |tree| Scene { window: self.reader.window_read(app), ..Scene::new(tree) };
+        self.reader.read(app, LIMITS).map(named).map_err(|problem| {
             // What macOS says about an app that has quit is of no use to anybody.
             if self.apps.running().iter().any(|running| running.pid == app.pid) { problem } else { Problem::about(ErrorCode::AppQuit, &app.name) }
         })
@@ -351,7 +352,7 @@ impl Hand {
     fn again(&self, work: &Work, before: &Scene) -> Result<Scene> {
         let now = self.read(&work.app)?;
         if !point::is_same_screen(before, &now) {
-            return Ok(Scene::new(helios_platform::Tree { elements: vec![], ..now.tree })); // nothing in it is what was meant
+            return Ok(Scene { window: now.window, ..Scene::new(helios_platform::Tree { elements: vec![], ..now.tree }) }); // nothing in it is what was meant
         }
         Ok(now)
     }

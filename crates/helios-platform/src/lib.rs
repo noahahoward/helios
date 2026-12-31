@@ -33,6 +33,9 @@ pub struct WindowRef {
     pub frame: Rect,
     pub is_dialog: bool,
 }
+/// Tells one window from every other for as long as Helios runs, also from one of the same name at the same place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct WindowMark(pub u64);
 pub use helios_actions::Role;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum State {
@@ -137,8 +140,10 @@ pub trait ScreenReader: Send + Sync {
     fn notice_menu(&self, app: &App, near: Point) -> bool;
     /// The control of this app that lies there.
     fn at(&self, app: &App, point: Point) -> Result<Option<Element>>;
-    /// The window of this app that lies uppermost there. A sheet belongs to its window. None if nobody knows.
-    fn window_at(&self, app: &App, point: Point) -> Option<WindowRef>;
+    /// The window that `read` has read last in this app. None if there was none.
+    fn window_read(&self, app: &App) -> Option<WindowMark>;
+    /// The window of this app that lies uppermost there, as it is now. A sheet belongs to its window. None if nobody knows.
+    fn window_at(&self, app: &App, point: Point) -> Option<(WindowMark, WindowRef)>;
     /// Browsers and apps made like them show what is in their pages only to whoever asks for it once. True if that was done just
     /// now: then it takes them a moment.
     fn wake(&self, app: &App) -> bool;

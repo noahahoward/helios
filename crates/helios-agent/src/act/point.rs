@@ -23,7 +23,9 @@ pub(super) fn is_same_screen(one: &Scene, other: &Scene) -> bool {
 /// Whether the same lies under the place as before. Two unknown things are the same here; whether they look the same is
 /// another question, see `looks_the_same`.
 pub(super) fn is_same_spot(before: &Scene, now: &Scene) -> bool {
-    let (Some(before), Some(now)) = (&before.spot, &now.spot) else { return false };
+    before.spot.as_ref().zip(now.spot.as_ref()).is_some_and(|(before, now)| is_same_hit(before, now))
+}
+fn is_same_hit(before: &Spot, now: &Spot) -> bool {
     before.at == now.at
         && match (&before.hit, &now.hit) {
             (Some(one), Some(other)) => is_the_same(one, other) && is_at(one, other) && stands_as_before(one, other),
@@ -57,6 +59,9 @@ impl Hand {
         if !now.tree.window.as_ref().is_some_and(|window| view.is_at(&window.frame)) {
             return Err(format!("the window has moved. {LOOK_AGAIN}"));
         }
+        if now.window != before.window {
+            return Err(format!("another window lies there. {LOOK_AGAIN}"));
+        }
         if !is_same_screen(before, now) {
             return Err(format!("the screen changed. {LOOK_AGAIN}"));
         }
@@ -76,23 +81,34 @@ impl Hand {
         let listed = hit.as_ref().is_some_and(|hit| scene.tree.elements.iter().any(|element| is_same(element, hit)));
         // An open menu lies above all windows and belongs to none.
         let is_in_menu = listed && scene.tree.menu_is_open && hit.as_ref().is_some_and(|hit| hit.role == Role::MenuItem);
-        let is_ours = match (self.reader.window_at(app, at), &scene.tree.window) {
+        let is_ours = match (self.reader.window_at(app, at), scene.window, &scene.tree.window) {
             _ if is_in_menu => true,
-            (Some(there), Some(read)) if there.title == read.title && is_same_frame(&there.frame, &read.frame) => true,
-            (Some(there), Some(read)) if there.title == read.title => return Err(format!("the window has moved. {LOOK_AGAIN}")),
-            (Some(_), _) => return Err(format!("another window lies there. {LOOK_AGAIN}")),
-            (None, _) => false,
+            // The name and the place say nothing: two letters without a name may lie one over the other.
+            (Some((there, now)), Some(mark), Some(read)) if there == mark && now.is_dialog == read.is_dialog => {
+                if !is_same_frame(&now.frame, &read.frame) {
+                    return Err(format!("the window has moved. {LOOK_AGAIN}"));
+                }
+                true
+            }
+            (Some(_), ..) => return Err(format!("another window lies there. {LOOK_AGAIN}")),
+            (None, ..) => false,
         };
         let hit = hit.filter(|_| is_ours);
         let is_known = listed && hit.as_ref().is_some_and(|hit| is_known_control(&as_target(hit)));
         Ok(Spot { at, hit, is_known })
     }
 
+    /// The slow comparison comes first. Whose window lies there, what is in it and whose app it is are asked after it, right before
+    /// the click.
     pub(super) fn click_spot(&self, work: &Work, scene: &Scene, epoch: Epoch) -> Result<()> {
-        let at = scene.spot.as_ref().ok_or_else(|| Problem::new(ErrorCode::TargetGone))?.at;
-        let at = self.free(work, at)?;
-        looks_the_same(scene).map_err(|_| Problem::new(ErrorCode::TargetChanged))?;
-        self.fingers.click(at, false, 1, self.puts_back(), epoch)
+        let changed = || Problem::new(ErrorCode::TargetChanged);
+        let spot = scene.spot.as_ref().ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;
+        self.to_front(work, Some(spot.at))?;
+        looks_the_same(scene).map_err(|_| changed())?;
+        if !is_same_hit(spot, &self.spot(scene, spot.at).map_err(|_| changed())?) {
+            return Err(changed());
+        }
+        self.fingers.click(self.free(work, spot.at)?, false, 1, self.puts_back(), epoch)
     }
 }
 

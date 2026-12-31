@@ -17,8 +17,8 @@ struct State {
     refuses: Option<ErrorCode>,
     lost: Option<ErrorCode>,
     then: Option<Then>,
-    /// Painted before the look with this number, counted from the beginning.
-    later: Option<(usize, Rect, u8)>,
+    /// Runs before the look with this number, counted from the beginning.
+    later: Option<(usize, Then)>,
     looks: usize,
     log: Vec<String>,
 }
@@ -39,9 +39,9 @@ impl FakeFeed {
     pub fn paint(&self, part: Rect, brightness: u8) {
         self.state().painted.push((part, brightness));
     }
-    /// The same, but only just before somebody looks for the `number`th time.
-    pub fn paint_before(&self, number: usize, part: Rect, brightness: u8) {
-        self.state().later = Some((number, part, brightness));
+    /// Runs this just before somebody looks for the `number`th time.
+    pub fn before_look(&self, number: usize, run: impl FnOnce() + Send + 'static) {
+        self.state().later = Some((number, Box::new(run)));
     }
     pub fn looks(&self) -> usize {
         self.state().looks
@@ -87,8 +87,10 @@ impl Feed for FakeFeed {
         let mut state = self.state();
         state.looks += 1;
         let looks = state.looks;
-        if let Some((_, part, brightness)) = state.later.take_if(|(number, ..)| *number == looks) {
-            state.painted.push((part, brightness));
+        if let Some((_, run)) = state.later.take_if(|(number, _)| *number == looks) {
+            drop(state);
+            run();
+            state = self.state();
         }
         if let Some(why) = state.lost.take() {
             state.shows = None;
