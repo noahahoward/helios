@@ -68,6 +68,8 @@ export component FocusRing inherits Rectangle {
 component Pressable inherits Rectangle {
     in property <string> name;
     in property <bool> enabled: true;
+    // For what needs a clear yes: the return key alone does not press it.
+    in property <bool> on-purpose;
     out property <bool> hovered: touch.has-hover && enabled;
     out property <bool> down: touch.pressed;
     out property <bool> focused: focus.has-focus;
@@ -81,7 +83,8 @@ component Pressable inherits Rectangle {
         enabled: root.enabled;
         focus-on-click: false;
         key-pressed(event) => {
-            if event.text == " " || event.text == Key.Return { root.clicked(); return accept; }
+            if event.repeat { return reject; }
+            if event.text == " " || (event.text == Key.Return && !root.on-purpose) { root.clicked(); return accept; }
             reject
         }
     }
@@ -91,6 +94,8 @@ component Pressable inherits Rectangle {
 export component Push inherits Pressable {
     in property <string> text <=> root.name;
     in property <bool> main;
+    // Shows that Cmd and return, or Ctrl and return, press it too.
+    in property <bool> has-keys;
     height: 30px;
     min-width: 64px;
     horizontal-stretch: 0;
@@ -102,7 +107,14 @@ export component Push inherits Pressable {
     HorizontalLayout {
         padding-left: 14px;
         padding-right: 14px;
+        spacing: 7px;
         Text { text: root.text; color: root.main ? Theme.on-sun : Theme.text; font-size: 13px; font-weight: root.main ? 600 : 500; vertical-alignment: center; horizontal-alignment: center; accessible-role: none; }
+        if root.has-keys: HorizontalLayout {
+            spacing: 1px;
+            opacity: 0.7;
+            Text { text: Platform.os == OperatingSystemType.macos ? "⌘" : "Ctrl "; color: root.main ? Theme.on-sun : Theme.text; font-size: 12px; vertical-alignment: center; accessible-role: none; }
+            VerticalLayout { alignment: center; Icon { source: @image-url("icons/return.svg"); size: 12px; colorize: root.main ? Theme.on-sun : Theme.text; } }
+        }
     }
     FocusRing { on: root.focused; }
 }

@@ -2,8 +2,8 @@
 //!
 //! Lives on the main thread. Other threads leave news in the mailbox and wake the main thread, which then calls `pump`.
 use crate::ShortcutKeys;
-use helios_agent::{NewTask, Phase, Runner};
-use helios_core::{Arbiter, EmergencyStop, ErrorCode, Hold, Problem, StopReason, StopSignal, tunables};
+use helios_agent::{Approvals, Card, NewTask, Phase, Runner};
+use helios_core::{Arbiter, EmergencyStop, ErrorCode, Hold, Problem, StopPart, StopReason, StopSignal, tunables};
 use helios_platform::Shortcut;
 use std::{
     collections::VecDeque,
@@ -31,6 +31,8 @@ impl Default for Activity {
 enum News {
     /// The mouse, the screen lock or a sentence held Helios or let it go.
     Holds,
+    /// A card for the user opened or closed.
+    Card,
     Report(u64, Phase),
     Ended(u64),
     Pressed(Shortcut),
@@ -77,6 +79,10 @@ pub struct Model {
     pub arbiter: Arbiter,
     pub signal: StopSignal,
     pub emergency: EmergencyStop,
+    /// Where a task waits for the user's yes.
+    pub approvals: Approvals,
+    /// The card the windows show.
+    card: Option<Arc<Card>>,
     pub keys: Option<ShortcutKeys>,
     /// Called when the summon shortcut was pressed.
     pub on_summon: Option<Box<dyn Fn()>>,
@@ -118,11 +124,24 @@ impl Model {
         let mailbox = Mailbox { news: sender, wake: Arc::new(Mutex::new(Box::new(|| {}))) };
         let (arbiter, signal) = (Arbiter::default(), StopSignal::default());
         let tell = mailbox.clone();
-        arbiter.on_change(move |_| tell.leave(News::Holds));
+        let approvals = Approvals::new(signal.clone());
+        let locked = approvals.clone();
+        arbiter.on_change(move |hold| {
+            if hold == Some(Hold::Locked) {
+                locked.close(); // nobody sits in front of it any more
+            }
+            tell.leave(News::Holds)
+        });
+        let (tell, prompts) = (mailbox.clone(), approvals.clone());
+        approvals.on_change(move || tell.leave(News::Card));
+        let emergency = EmergencyStop::new(signal.clone(), arbiter.clone());
+        emergency.register(StopPart::Prompts, move || prompts.close());
         Self {
             activity: Activity::default(),
             requests: vec![],
-            emergency: EmergencyStop::new(signal.clone(), arbiter.clone()),
+            emergency,
+            approvals,
+            card: None,
             arbiter,
             signal,
             keys: None,
@@ -169,9 +188,17 @@ impl Model {
     pub fn is_running(&self) -> bool {
         self.running.is_some()
     }
-    /// The user is typing to Helios, so key presses are not a sign that they took over.
+    /// The user is typing to Helios or answers a card, so mouse and keys are not a sign that they took over.
     pub fn ignores_input(&self) -> bool {
+        self.ignores_input || self.approvals.is_open()
+    }
+    /// The bar or a dialog holds the task already. A card holds nothing.
+    pub fn is_talking(&self) -> bool {
         self.ignores_input
+    }
+    /// What the user has to decide right now.
+    pub fn card(&self) -> Option<&Arc<Card>> {
+        self.card.as_ref()
     }
     /// Whether there is a task that can still take something in.
     pub fn takes_additions(&self) -> bool {
@@ -185,6 +212,7 @@ impl Model {
             any = true;
             match news {
                 News::Holds => self.holds_changed(),
+                News::Card => self.card_changed(),
                 News::Report(task, phase) if self.running == Some(task) => self.report(phase),
                 News::Ended(task) if self.running == Some(task) => self.ended(),
                 News::Pressed(Shortcut::Summon) => {
@@ -277,6 +305,8 @@ impl Model {
 
     fn ended(&mut self) {
         self.running = None;
+        self.approvals.close(); // nobody waits for the answer any more
+        self.card = None;
         if self.stopping.is_some() {
             self.finish_stop();
         } else if self.was_stopped() {
@@ -466,7 +496,26 @@ impl Model {
 
     fn holds_changed(&mut self) {
         if self.is_running() && self.activity.phase.is_running() && self.stopping.is_none() && self.arbiter.current() != Some(Hold::Stopped) {
-            self.show(if self.is_held() { Phase::Paused } else { self.reported.clone() });
+            self.show(self.present(self.reported.clone()));
+        }
+    }
+
+    fn card_changed(&mut self) {
+        if self.arbiter.current() == Some(Hold::Locked) {
+            self.approvals.close(); // it opened in the moment in which the screen was locked
+        }
+        self.card = self.approvals.card();
+        self.holds_changed();
+    }
+
+    /// What the user has to know is more important than what the task says about itself.
+    fn present(&self, reported: Phase) -> Phase {
+        if self.is_held() {
+            Phase::Paused
+        } else if self.card.is_some() {
+            Phase::WaitingForUser
+        } else {
+            reported
         }
     }
 
@@ -476,7 +525,7 @@ impl Model {
             self.reported = phase.clone();
             // How it ended is shown when it really has. Until then it can be stopped.
             if !phase.is_over() {
-                self.show(if self.is_held() { Phase::Paused } else { phase });
+                self.show(self.present(phase));
             }
         }
     }
@@ -515,8 +564,10 @@ impl Model {
 mod tests {
     use super::*;
     use crate::keys;
-    use helios_agent::{Attachment, AttachmentKind, Brain};
-    use helios_core::{Settings, StopToken};
+    use helios_actions::{Assessment, Category, Level};
+    use helios_agent::{Attachment, AttachmentKind, Brain, Request};
+    use helios_core::{Settings, StopToken, id::TaskId};
+    use helios_platform::AppId;
     use helios_test::FakeShortcuts;
     use std::{sync::Condvar, time::Instant};
 
@@ -1065,6 +1116,101 @@ mod tests {
         b.system.press(stop_key());
         b.script.finish(None);
         b.until_phase(Phase::Stopped);
+    }
+
+    impl Bench {
+        /// The task asks for a yes. True at the end if it got one.
+        fn ask(&mut self) -> thread::JoinHandle<bool> {
+            let request = Request {
+                task: TaskId::new(),
+                assessment: Assessment { level: Level::Ask, category: Category::Submit, rule: "R16" },
+                app: AppId("safari".into()),
+                app_name: "Safari".into(),
+                host: None,
+                facts: vec![],
+                typed: None,
+            };
+            let (approvals, token) = (self.model.approvals.clone(), self.model.signal.token());
+            let asked = thread::spawn(move || approvals.ask(request, token).is_yes());
+            self.until(|b| b.model.card().is_some());
+            asked
+        }
+    }
+
+    /// The status display says that it is the user's turn, whatever the task goes on telling. Nothing is paused by it.
+    #[test]
+    fn an_open_card_waits_for_the_user() {
+        let mut b = Bench::working();
+        assert!(!b.model.ignores_input());
+        let asked = b.ask();
+        assert!(*b.phase() == Phase::WaitingForUser && b.hold().is_none() && b.armed(), "Escape stops the task");
+        b.script.say(Phase::Saying("clicking".into()));
+        b.settle();
+        assert_eq!(*b.phase(), Phase::WaitingForUser);
+        b.model.pause();
+        assert_eq!(*b.phase(), Phase::Paused);
+        b.model.resume();
+        assert_eq!(*b.phase(), Phase::WaitingForUser);
+        b.model.approvals.close();
+        assert!(!asked.join().unwrap());
+        b.until(|b| b.model.card().is_none());
+        assert_eq!(*b.phase(), Phase::Saying("clicking".into()));
+        b.script.finish(None);
+    }
+
+    /// Using the card is not grabbing the computer, whatever else opens and closes meanwhile.
+    #[test]
+    fn using_a_card_is_not_taking_over() {
+        let mut b = Bench::working();
+        let asked = b.ask();
+        assert!(b.model.ignores_input() && !b.model.is_talking());
+        b.model.bar_opened();
+        b.model.bar_closed(false);
+        assert!(b.model.ignores_input() && b.hold().is_none(), "the bar has gone, the card has not");
+        b.model.approvals.close();
+        asked.join().unwrap();
+        assert!(!b.model.ignores_input());
+        b.script.finish(None);
+    }
+
+    #[test]
+    fn stopping_and_locking_close_the_card_with_no() {
+        for way in ["key", "button", "lock", "lock before"] {
+            let mut b = Bench::working();
+            if way == "lock before" {
+                b.model.arbiter.session(true);
+            }
+            let asked = if way == "lock before" {
+                let (approvals, token) = (b.model.approvals.clone(), b.model.signal.token());
+                let question = helios_agent::Question { text: "?".into(), options: vec![] };
+                thread::spawn(move || approvals.question(question, token) != helios_agent::Reply::Nothing)
+            } else {
+                b.ask()
+            };
+            match way {
+                "key" => b.system.press(stop_key()),
+                "button" => b.model.stop(),
+                "lock" => b.model.arbiter.session(true),
+                _ => {}
+            }
+            b.until(|_| asked.is_finished());
+            assert!(!asked.join().unwrap(), "{way}");
+            b.until(|b| b.model.card().is_none());
+            assert!(!b.model.approvals.is_open());
+            b.script.finish(None);
+        }
+    }
+
+    /// A card that is left over from a task would be a question about nothing.
+    #[test]
+    fn a_card_ends_with_its_task() {
+        let mut b = Bench::working();
+        let asked = b.ask();
+        b.script.finish(Some(done("ok")));
+        b.until(|b| !b.model.is_running());
+        assert!(!asked.join().unwrap() && b.model.card().is_none());
+        b.settle();
+        assert_eq!(*b.phase(), done("ok"));
     }
 
     /// The main thread sleeps until somebody has news for it.

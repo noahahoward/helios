@@ -41,6 +41,79 @@ fn draw<T: ComponentHandle>(name: &str, dark: bool, height: u32, width: u32, scr
     assert!(picture.as_slice().iter().any(|pixel| *pixel != first), "{name} is empty");
 }
 
+/// The cards with which Helios asks for a yes, and one with a question.
+fn cards(dark: bool, scheme: slint::language::ColorScheme) {
+    let card = |name: &str, height, set: &dyn Fn(&CardWindow)| {
+        let card = CardWindow::new().unwrap();
+        card.global::<Palette>().set_color_scheme(scheme);
+        card.global::<Theme>().set_still(true);
+        card.set_ready(true);
+        set(&card);
+        draw(name, dark, height, 520, &card);
+    };
+    let facts = |rows: &[(&str, &str)]| list(rows.iter().map(|(name, value)| Fact { name: (*name).into(), value: (*value).into() }).collect());
+    let mail = "Hi Anna,\n\nhere is the report you asked for. The numbers on page 3 are final now.\n\nSee you on Monday\nAda";
+    let to_anna = |card: &CardWindow, text: &str| {
+        card.set_headline("Send this message?".into());
+        card.set_facts(facts(&[("App", "Mail"), ("Button", "Send"), ("To", "anna@example.com"), ("Subject", "Report for March")]));
+        card.set_has_typed(true);
+        card.set_typed(text.into());
+    };
+    card("card-send", 438, &|card| to_anna(card, mail));
+    card("card-long", 480, &|card| to_anna(card, &format!("{mail}\n\n").repeat(9)));
+    card("card-instead", 438, &|card| {
+        to_anna(card, mail);
+        card.set_words("Send it to Ben as well".into());
+    });
+    card("card-buy", 305, &|card| {
+        card.set_headline("Buy this?".into());
+        card.set_facts(facts(&[("App", "Safari"), ("Site", "shop.example.com"), ("Button", "Buy now"), ("Page", "Desk lamp, black"), ("Price", "€49.90")]));
+    });
+    card("card-unknown", 262, &|card| {
+        card.set_headline("Allow this anyway?".into());
+        card.set_reason("Helios could not find out what this does.".into());
+        card.set_facts(facts(&[("App", "Preview"), ("Press", "A button without a name"), ("Window", "Scan 12.pdf")]));
+        card.set_ready(false);
+    });
+    card("card-submit", 320, &|card| {
+        card.set_headline("Submit this form?".into());
+        card.set_facts(facts(&[("App", "Safari"), ("Site", "example.com"), ("Button", "Save changes"), ("Page", "Your profile")]));
+        card.set_for_task("Allow on example.com for this task".into());
+    });
+    // With the keyboard on a button.
+    card("card-keyboard", 262, &|card| {
+        card.set_headline("Use Slack?".into());
+        card.set_reason("You did not mention it.".into());
+        card.set_facts(facts(&[("App", "Slack")]));
+        card.set_for_task("Allow in Slack for this task".into());
+        card.show().unwrap();
+        card.invoke_begin();
+        card.window().dispatch_event(slint::platform::WindowEvent::WindowActiveChanged(true));
+        for _ in 0..5 {
+            card.window().dispatch_event(slint::platform::WindowEvent::KeyPressed { text: slint::platform::Key::Tab.into() });
+        }
+    });
+    card("card-command", 284, &|card| {
+        card.set_headline("Run this in Terminal?".into());
+        card.set_facts(facts(&[("App", "Terminal")]));
+        card.set_has_typed(true);
+        card.set_is_command(true);
+        card.set_typed("cd ~/Desktop/Receipts && zip -r march.zip *.pdf [Return]".into());
+    });
+    card("card-question", 328, &|card| {
+        card.set_is_question(true);
+        card.set_headline("Helios has a question".into());
+        card.set_question("Which file do you mean?".into());
+        card.set_options(list(vec!["report-final.pdf".into(), "report-final-2.pdf".into(), "Both of them".into()]));
+        card.set_chosen(0);
+    });
+    card("card-question-open", 210, &|card| {
+        card.set_is_question(true);
+        card.set_headline("Helios has a question".into());
+        card.set_question("What should the new folder be called?".into());
+    });
+}
+
 fn list<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(items))
 }
@@ -81,6 +154,8 @@ fn every_screen() {
         bar.set_adds(true);
         bar.set_files(list(vec![FileChip { name: "march.pdf".into() }, FileChip { name: "april.pdf".into() }]));
         draw("bar-adding", dark, 180, 640, &bar);
+
+        cards(dark, scheme);
 
         let line = |words: &str, glow| Line { words: words.into(), glow };
         for (name, height, set) in [

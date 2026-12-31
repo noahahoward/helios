@@ -361,3 +361,24 @@ impl Drop for MacDesk {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use objc2_core_foundation::CGPoint;
+    use objc2_core_graphics::{CGEventType, CGMouseButton};
+
+    /// A press by Helios never arrives in one of its own windows, so it cannot allow itself anything. Nothing is posted here.
+    #[test]
+    fn a_click_by_helios_presses_none_of_its_buttons() {
+        for kind in [CGEventType::LeftMouseDown, CGEventType::LeftMouseUp, CGEventType::RightMouseDown] {
+            let click = |tag: i64| {
+                let event = CGEvent::new_mouse_event(None, kind, CGPoint { x: 5.0, y: 5.0 }, CGMouseButton::Left).expect("an event");
+                CGEvent::set_integer_value_field(Some(&event), CGEventField::EventSourceUserData, tag);
+                NSEvent::eventWithCGEvent(&event).expect("the same for windows")
+            };
+            assert!(!lets_through(&click(EVENT_TAG)), "{kind:?} by Helios");
+            assert!(lets_through(&click(0)), "{kind:?} by the user");
+        }
+    }
+}

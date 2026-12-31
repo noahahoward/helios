@@ -4,7 +4,7 @@ use crate::{
     shelf::{self, Standing},
     words,
 };
-use helios_agent::{Phase, Runner};
+use helios_agent::{Approvals, Phase, Runner};
 use helios_core::{
     ErrorCode, Hold, Point, Problem, Rect, Settings, StopReason, StopSignal,
     emergency::StopPart,
@@ -21,7 +21,7 @@ use helios_core::{
 use helios_models::{Fit, Progress, Search, search};
 use helios_platform::{Allowed, App as OtherApp, AppId, Apps, Choice, Desk, DeskNews, Overlay, Permissions, SessionNews, Shortcut, Shortcuts};
 use helios_screens::{
-    AppRow, BarWindow, Command, FileChip, KeyRow, MainWindow, ModelRow, SearchState, SettingsWindow, StatusWindow, Theme, Tray, WelcomeWindow,
+    AppRow, BarWindow, CardWindow, Command, FileChip, KeyRow, MainWindow, ModelRow, SearchState, SettingsWindow, StatusWindow, Theme, Tray, WelcomeWindow,
 };
 use slint::{CloseRequestResponse, ComponentHandle, LogicalPosition, ModelRc, Timer, TimerMode, VecModel};
 use std::{
@@ -80,6 +80,11 @@ pub struct App {
     watchdog: Watchdog,
     bar_window: BarWindow,
     status: StatusWindow,
+    card_window: CardWindow,
+    /// The number of the card on the screen.
+    card_shown: Cell<Option<u64>>,
+    /// The app the card took the keyboard from.
+    card_front: RefCell<Option<OtherApp>>,
     tray: RefCell<Option<Tray>>,
     windows: RefCell<Windows>,
     bar_is_open: Cell<bool>,
@@ -96,6 +101,7 @@ pub struct App {
     shown: RefCell<Option<Phase>>,
     hiding: Timer,
     asking: Timer,
+    allowing: Timer,
     gliding: Timer,
     began: Instant,
 }
@@ -123,17 +129,19 @@ macro_rules! connect {
     )+};
 }
 
+mod card;
+
 impl App {
-    /// `runner` works on the tasks. It is made here, because it has to hear every stop.
+    /// `runner` works on the tasks. It is made here, because it has to hear every stop and to ask for the user's yes.
     pub fn new(
         system: System,
         settings: Settings,
         shelf: Option<Shelf>,
         search: Option<Search>,
-        runner: impl FnOnce(StopSignal) -> Option<Arc<dyn Runner>>,
+        runner: impl FnOnce(StopSignal, Approvals) -> Option<Arc<dyn Runner>>,
     ) -> Result<Rc<Self>, slint::PlatformError> {
         let mut model = Model::new(None);
-        model.set_runner(runner(model.signal.clone()));
+        model.set_runner(runner(model.signal.clone(), model.approvals.clone()));
         if let Some(shelf) = &shelf {
             // A download tells of itself several times a second. One look at a time is enough.
             let waits = Arc::new(AtomicBool::new(false));
@@ -166,7 +174,7 @@ impl App {
                 mailbox.stopped();
             },
         );
-        let (bar_window, status) = (BarWindow::new()?, StatusWindow::new()?);
+        let (bar_window, status, card_window) = (BarWindow::new()?, StatusWindow::new()?, CardWindow::new()?);
         let app = Rc::new_cyclic(|me| Self {
             me: me.clone(),
             desk: system.desk,
@@ -183,6 +191,9 @@ impl App {
             watchdog,
             bar_window,
             status,
+            card_window,
+            card_shown: Cell::new(None),
+            card_front: RefCell::default(),
             tray: RefCell::default(),
             windows: RefCell::default(),
             bar_is_open: Cell::new(false),
@@ -196,6 +207,7 @@ impl App {
             shown: RefCell::default(),
             hiding: Timer::default(),
             asking: Timer::default(),
+            allowing: Timer::default(),
             gliding: Timer::default(),
             began: Instant::now(),
         });
@@ -221,6 +233,7 @@ impl App {
             on_act => |app| app.act();
             on_resized => |app| app.place_status();
         );
+        self.connect_card();
     }
 
     /// Call it once, when the windows can be made.
@@ -412,12 +425,15 @@ impl App {
     /// Something of the system that waits for the user. The main thread is busy with it, which is not the same as hanging. The
     /// task waits as well, so that Escape belongs to the question.
     fn ask<T>(&self, question: impl FnOnce(&dyn Desk) -> T) -> T {
-        let holds = !self.model.borrow().ignores_input();
+        let holds = !self.model.borrow().is_talking();
         if holds {
             self.model.borrow_mut().bar_opened();
             self.refresh();
         }
         self.asks.set(true);
+        if self.card_shown.get().is_some() {
+            self.desk.sink(&self.card_window.window().window_handle()); // it would stand in front of the dialog
+        }
         self.watchdog.stop();
         let answer = question(&*self.desk);
         self.asks.set(false);
@@ -427,6 +443,7 @@ impl App {
         *self.shown.borrow_mut() = None; // so that the watchdog starts again if there is something to watch
         self.pump();
         self.refresh();
+        self.raise_card();
         answer
     }
 
@@ -474,7 +491,9 @@ impl App {
     fn close_bar(&self, sent: bool) {
         if self.bar_is_open.get() {
             self.hide_bar(sent);
-            if let Some(app) = &*self.front.borrow() {
+            if self.card_shown.get().is_some() {
+                self.raise_card();
+            } else if let Some(app) = &*self.front.borrow() {
                 self.desk.step_back(app);
             }
         }
@@ -609,6 +628,7 @@ impl App {
         if before.as_ref() != Some(&phase) {
             self.phase_changed(before.as_ref(), &phase);
         }
+        self.refresh_card();
     }
 
     fn phase_changed(&self, before: Option<&Phase>, phase: &Phase) {
@@ -663,20 +683,25 @@ impl App {
     }
 
     fn status_frame(&self) -> Rect {
-        let window = self.status.window();
-        let scale = window.scale_factor();
-        let (size, place) = (window.size().to_logical(scale), window.position().to_logical(scale));
-        Rect::new(place.x.into(), place.y.into(), size.width.into(), size.height.into())
+        frame(self.status.window())
     }
 
-    /// At the bottom of the display Helios works on, or of the one with the mouse.
-    fn place_status(&self) {
+    /// The display Helios works on, or the one with the mouse.
+    fn status_area(&self) -> Option<Rect> {
         let guide = self.guide.borrow();
         let working = guide.position().and_then(|at| guide.displays.containing(at)).and_then(|display| self.desk.work_area(display.id));
-        if let Some(area) = working.or_else(|| self.area_with_mouse()) {
+        working.or_else(|| self.area_with_mouse())
+    }
+
+    /// At the bottom of its display. An open card stands on it and moves along.
+    fn place_status(&self) {
+        if let Some(area) = self.status_area() {
             let size = self.status_frame();
             let place = Point::new(area.x + (area.width - size.width) / 2.0, area.y + area.height - STATUS_GAP - size.height);
             self.status.window().set_position(LogicalPosition::new(place.x as f32, place.y as f32));
+        }
+        if self.card_shown.get().is_some() {
+            self.place_card();
         }
     }
 
@@ -1222,6 +1247,9 @@ impl App {
         if self.shown.borrow().as_ref().is_some_and(|phase| *phase != Phase::Idle) {
             add("status", self.status.window());
         }
+        if self.card_shown.get().is_some() {
+            add("card", self.card_window.window());
+        }
         pictures
     }
     pub fn close_windows(&self) {
@@ -1259,6 +1287,12 @@ fn taken(problem: &Problem) -> String {
     if problem.code == ErrorCode::ShortcutTaken { format!("Another app already uses {keys}.") } else { problem.message() }
 }
 
+fn frame(window: &slint::Window) -> Rect {
+    let scale = window.scale_factor();
+    let (size, place) = (window.size().to_logical(scale), window.position().to_logical(scale));
+    Rect::new(place.x.into(), place.y.into(), size.width.into(), size.height.into())
+}
+
 /// Runs when the present event is over.
 fn later_here(app: &App, run: impl FnOnce(&App) + 'static) {
     let me = app.me.clone();
@@ -1281,6 +1315,8 @@ mod tests {
         software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
     };
     use std::sync::mpsc;
+
+    mod card;
 
     struct Paper;
     impl Platform for Paper {
@@ -1350,7 +1386,7 @@ mod tests {
                 shortcuts: Box::new(shortcuts.clone()),
                 files: None,
             };
-            let app = App::new(system, settings, None, Some(crate::no_search(&folder)), |_| with_model.then(|| worker.clone() as Arc<dyn Runner>)).unwrap();
+            let app = App::new(system, settings, None, Some(crate::no_search(&folder)), |_, _| with_model.then(|| worker.clone() as Arc<dyn Runner>)).unwrap();
             app.start();
             Self { app, desk, front, shortcuts, permissions, worker, end, folder }
         }

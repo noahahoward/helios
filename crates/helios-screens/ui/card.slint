@@ -1,0 +1,236 @@
+import { Theme, Label, Quiet, Push, Field, FocusRing } from "theme.slint";
+import { Sun, Glow } from "sun.slint";
+
+export struct Fact { name: string, value: string }
+
+// Grows with what is inside up to a height, then scrolls. A bar and a fading edge say that there is more.
+component Scroll inherits Rectangle {
+    in property <length> most;
+    in property <string> name;
+    property <length> hidden-below: flick.content-height + flick.content-y - flick.height;
+    property <bool> overflows: inner.preferred-height > most;
+    public function to-start() { flick.content-y = 0; }
+    function move(by: length) { flick.content-y = min(0px, max(flick.height - flick.content-height, flick.content-y - by)); }
+    height: min(most, inner.preferred-height);
+    vertical-stretch: 0;
+    flick := Flickable {
+        width: parent.width;
+        height: parent.height;
+        content-width: self.width;
+        content-height: inner.preferred-height;
+        interactive: root.overflows;
+        inner := VerticalLayout {
+            width: parent.width;
+            alignment: start;
+            @children
+        }
+    }
+    if root.overflows && root.hidden-below > 1px: Rectangle {
+        y: parent.height - self.height;
+        height: 28px;
+        background: @linear-gradient(180deg, Theme.floating.with-alpha(0) 0%, Theme.floating.with-alpha(1) 100%);
+    }
+    if root.overflows: Rectangle {
+        // In the margin, so that the text keeps its width.
+        x: parent.width + 7px;
+        y: -flick.content-y / flick.content-height * parent.height;
+        width: 5px;
+        height: max(24px, parent.height * (flick.height / flick.content-height));
+        border-radius: 2.5px;
+        background: Theme.quiet.transparentize(45%);
+    }
+    keys := FocusScope {
+        enabled: root.overflows;
+        focus-on-click: false;
+        accessible-role: groupbox;
+        accessible-label: root.name;
+        key-pressed(event) => {
+            if event.text == Key.DownArrow { root.move(40px); return accept; }
+            if event.text == Key.UpArrow { root.move(-40px); return accept; }
+            if event.text == Key.PageDown || event.text == " " { root.move(root.height - 30px); return accept; }
+            if event.text == Key.PageUp { root.move(30px - root.height); return accept; }
+            reject
+        }
+    }
+    if keys.has-focus: Rectangle { border-radius: Theme.round-control; border-width: 2px; border-color: Theme.sun; }
+}
+
+component FactLine inherits HorizontalLayout {
+    in property <Fact> fact;
+    spacing: 12px;
+    Quiet { text: root.fact.name; width: 64px; font-size: 14px; accessible-role: none; }
+    Label { text: root.fact.value; horizontal-stretch: 1; wrap: word-wrap; accessible-label: root.fact.name + ": " + root.fact.value; }
+}
+
+component Choice inherits Rectangle {
+    in property <string> text;
+    in property <bool> chosen;
+    callback choose;
+    border-radius: Theme.round-control;
+    background: chosen ? Theme.sun.transparentize(Theme.dark ? 80% : 84%) : touch.has-hover ? Theme.pressed.transparentize(50%) : transparent;
+    animate background { duration: Theme.quick; }
+    accessible-role: radio-button;
+    accessible-label: text;
+    accessible-checkable: true;
+    accessible-checked: chosen;
+    accessible-action-default => { root.choose(); }
+    touch := TouchArea { clicked => { root.choose(); } }
+    HorizontalLayout {
+        padding: 9px;
+        padding-left: 10px;
+        spacing: 11px;
+        VerticalLayout {
+            alignment: start;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: 9px;
+                background: root.chosen ? Theme.sun : Theme.raised;
+                border-width: root.chosen ? 0px : 1.5px;
+                border-color: Theme.edge;
+                Rectangle { visible: root.chosen; width: 8px; height: 8px; border-radius: 4px; background: Theme.on-sun; }
+            }
+        }
+        Label { text: root.text; horizontal-stretch: 1; accessible-role: none; }
+    }
+}
+
+// Asks for a yes to one action, or shows a question of the model. One at a time.
+export component CardView inherits Rectangle {
+    in property <bool> is-question;
+    in property <string> title;
+    in property <string> reason;
+    // What the action is about, from the screen. The names are ours.
+    in property <[Fact]> facts;
+    // All of what would be typed.
+    in property <bool> has-typed;
+    in property <string> typed;
+    in property <bool> is-command;
+    // The words on the button that allows it for the whole task. Empty if there is none.
+    in property <string> for-task;
+    // False for a moment after the card appeared.
+    in property <bool> ready;
+    in property <string> question;
+    in property <[string]> options;
+    in-out property <int> chosen: -1;
+    in-out property <string> words <=> field.text;
+    callback allow(bool);
+    callback refuse;
+    callback instead(string);
+    callback pick(int);
+    callback stop;
+    callback resized;
+    property <bool> writes: words != "";
+    property <bool> has-answer: writes || chosen >= 0;
+    // Nothing is chosen at the start: whoever types on in another app must not press anything here.
+    public function begin() { root.words = ""; root.chosen = -1; body.to-start(); keys.focus(); }
+    public function take-focus() { keys.focus(); }
+    function answer() {
+        if root.writes { root.instead(root.words); } else if root.chosen >= 0 { root.pick(root.chosen); }
+    }
+    changed height => { root.resized(); }
+    border-radius: Theme.round-window;
+    background: Theme.floating;
+    border-width: 1px;
+    border-color: Theme.edge;
+    accessible-role: groupbox;
+    accessible-label: "Helios asks: " + title;
+
+    keys := FocusScope {
+        focus-on-click: false;
+        capture-key-pressed(event) => {
+            if event.text == Key.Escape { root.stop(); return accept; }
+            if event.text == Key.Return && event.modifiers.control {
+                // A key that is held down since before the card came says nothing about it.
+                if !event.repeat && !event.modifiers.shift && !event.modifiers.alt {
+                    if root.is-question { root.answer(); } else if root.ready && !root.writes { root.allow(false); }
+                }
+                return accept;
+            }
+            reject
+        }
+        VerticalLayout {
+            padding: 20px;
+            spacing: 16px;
+            HorizontalLayout {
+                spacing: 14px;
+                // The disc is smaller than the sun with its rays, and it should begin where the text below begins.
+                VerticalLayout { alignment: center; Rectangle { width: 30px; height: 38px; Sun { x: -4px; glow: Glow.asking; size: 38px; } } }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    Label { text: root.title; font-size: 18px; font-weight: 700; letter-spacing: -0.2px; accessible-live-region: assertive; }
+                    if root.reason != "": Quiet { text: root.reason; font-size: 14px; }
+                }
+            }
+            body := Scroll {
+                most: 290px;
+                name: root.is-question ? "Question" : "What it is about";
+                VerticalLayout {
+                    spacing: 9px;
+                    if root.is-question: Label { text: root.question; font-size: 15px; }
+                    if root.is-question && root.options.length > 0: options := FocusScope {
+                        focus-on-click: false;
+                        key-pressed(event) => {
+                            if event.text == Key.DownArrow { root.chosen = min(root.options.length - 1, root.chosen + 1); root.words = ""; return accept; }
+                            if event.text == Key.UpArrow { root.chosen = max(0, root.chosen - 1); root.words = ""; return accept; }
+                            if event.text == Key.Return { root.answer(); return accept; }
+                            reject
+                        }
+                        VerticalLayout {
+                            accessible-role: radio-group;
+                            accessible-label: root.question;
+                            spacing: 2px;
+                            for option[i] in root.options: Choice { text: option; chosen: root.chosen == i && !root.writes; choose => { root.words = ""; root.chosen = i; } }
+                        }
+                        FocusRing { on: options.has-focus; }
+                    }
+                    if !root.is-question: VerticalLayout {
+                        spacing: 7px;
+                        for fact in root.facts: FactLine { fact: fact; }
+                    }
+                    if !root.is-question && root.has-typed: VerticalLayout {
+                        spacing: 6px;
+                        padding-top: 3px;
+                        Quiet { text: root.is-command ? "Helios would type this command" : "Helios would type this text"; accessible-role: none; }
+                        Rectangle {
+                            border-radius: Theme.round-group;
+                            background: Theme.pressed.transparentize(Theme.dark ? 45% : 40%);
+                            VerticalLayout {
+                                padding: 12px;
+                                Label {
+                                    text: root.typed;
+                                    font-family: !root.is-command ? "" : Platform.os == OperatingSystemType.windows ? "Consolas" : "Menlo";
+                                    font-size: root.is-command ? 13px : 14px;
+                                    accessible-label: "Text to type: " + root.typed;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                field := Field {
+                    horizontal-stretch: 1;
+                    name: root.is-question ? "Another answer" : "Tell Helios what to do instead";
+                    example: root.is-question ? (root.options.length > 0 ? "Something else…" : "Your answer") : "Tell Helios what to do instead…";
+                    accepted => { if root.writes { root.instead(root.words); } }
+                }
+                if root.writes && !root.is-question: VerticalLayout { alignment: center; Push { text: "Tell Helios"; main: true; clicked => { root.instead(root.words); } } }
+            }
+            VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Push { text: "Stop task"; clicked => { root.stop(); } }
+                    Rectangle { }
+                    if root.is-question: Push { text: "Answer"; main: true; enabled: root.has-answer; clicked => { root.answer(); } }
+                    if !root.is-question: Push { text: "Don't allow"; clicked => { root.refuse(); } }
+                    if !root.is-question: Push { text: "Allow once"; main: true; on-purpose: true; has-keys: true; enabled: root.ready && !root.writes; clicked => { root.allow(false); } }
+                }
+                if !root.is-question && root.for-task != "": Push { text: root.for-task; on-purpose: true; enabled: root.ready && !root.writes; clicked => { root.allow(true); } }
+            }
+        }
+    }
+}
