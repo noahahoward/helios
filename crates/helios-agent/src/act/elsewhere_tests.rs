@@ -269,3 +269,17 @@ fn a_no_in_the_dock_or_control_center_is_enough() {
     }
     assert_eq!(asked.lock().unwrap().len(), 1);
 }
+
+/// By their names. A symbol in the menu bar asks anyway. "Pay" says on top of that that it may cost money, so it asks even a
+/// user who has allowed everything.
+#[test]
+fn a_symbol_that_says_pay_or_share_asks() {
+    for (name, is_free) in [("Pay €30", true), ("Share Screen", false)] {
+        let symbol = item(Role::Symbol, name, 200.0, 2.0);
+        let mut s = sees(vec![bar(vec![symbol.clone()])]);
+        s.b.hand.approvals.free_if(move || is_free);
+        let asked = s.asked(Answer::No);
+        let outcome = s.look_and(at(&symbol), |_| ());
+        assert_eq!((outcome.verdict, s.has_clicked(), s.pressed(), asked.lock().unwrap().len()), (Verdict::Declined, false, vec![], 1), "{name}");
+    }
+}
