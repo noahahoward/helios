@@ -326,6 +326,7 @@ impl Scene {
             target: target.as_ref(),
             drawn: self.spot.as_ref().filter(|_| matches!(action, Action::ClickAt { .. })).and_then(|spot| spot.drawn.as_deref()),
             drawn_around: self.spot.as_ref().map_or(&[], |spot| &spot.beside),
+            is_only_drawn: self.is_only_drawn(),
             is_drawing_read: self.spot.as_ref().is_some_and(|spot| spot.was_read),
             is_half_read,
             is_unsure: self.tree.is_unsure || [element, end_element].into_iter().flatten().any(|element| !element.is_sure),

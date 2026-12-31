@@ -853,7 +853,13 @@ impl Answers {
         if let (Some(screen), Some(app)) = (apps, browser_here(&seat))
             && seat.is_some()
             && looks::asks_what_the_page_says(&order)
-            && let Ok(text) = screen.hand.page_text(&app)
+            && let Some(text) = {
+                let text = screen.hand.page_text(&app);
+                if let Err(problem) = &text {
+                    self.journal.note("helios", || format!("the whole page could not be read: {}", problem.message()));
+                }
+                text.ok()
+            }
         {
             self.signal.check(stop)?;
             let text = pages::passages(&text, &order);

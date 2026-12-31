@@ -119,6 +119,7 @@ fn facts<'a>(action: &'a Action, app: &'a str, target: &'a Target, nearby: &'a [
         drawn: None,
         drawn_around: &[],
         is_drawing_read: true,
+        is_only_drawn: false,
         is_unsure: false,
         end: None,
         files: &[],

@@ -159,6 +159,7 @@ impl<'a> Gate<'a> {
             drawn: None,
             drawn_around: &[],
             is_drawing_read: false,
+            is_only_drawn: false,
             is_unsure: here.is_unsure,
             end: None,
             files: &[],

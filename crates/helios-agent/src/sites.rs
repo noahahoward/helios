@@ -133,6 +133,9 @@ pub(crate) fn is_wanted(address: &str, by_user: &str, here: &str, private: &tool
         (host.to_lowercase(), rest.trim_start_matches('/').to_string())
     };
     let is_here = |place: &&str| lies_at(place, &host_here, &path_here);
+    // What stands in the address of the page in front, that site knows already. For another one it stays private.
+    let is_same_site = PLACES.iter().any(|(_, places)| places.iter().any(is_here) && places.iter().any(is_there));
+    let known = if is_same_site { format!("{by_user} {}", in_address(here)) } else { by_user.to_string() };
     let does = |word: &str| DOES.split_whitespace().any(|one| one == word) && !said.iter().any(|one| one == word);
     // "evil.example" as a value may be where it leads. "llama.cpp" is a thing the user has named.
     let is_a_host = |value: &str| {
@@ -160,7 +163,7 @@ pub(crate) fn is_wanted(address: &str, by_user: &str, here: &str, private: &tool
         && !is_file
         && is_of_a_kind
         && !words(path).chain(words(query)).any(does)
-        && !private.has_been_read(&format!("{host} {rest}"), before, by_user)
+        && !private.has_been_read(&format!("{host} {rest}"), before, &known)
 }
 
 /// Whether this host and path belong to one of the places above. "*.wikipedia.org" is every language.
@@ -352,6 +355,12 @@ mod tests {
         for here in ["", "https://evil.com/en.wikipedia.org", "https://en.wikipedia.org.evil.com/", "https://github.com/a"] {
             assert!(!is_wanted(german, "show me this article in german", here, &private, &none), "{here}");
         }
+        let mut read = tools::Private::default();
+        read.note("Mount Everest is 8848 metres high");
+        let here = "https://en.wikipedia.org/wiki/Mount_Everest";
+        assert!(is_wanted(german, "show me this article in german", here, &read, &none), "that site knows which page this is");
+        assert!(!is_wanted("https://de.wikipedia.org/wiki/8848", "show me this in german", here, &read, &none), "but not what else was read");
+        assert!(!is_wanted("https://github.com/Mount_Everest", "open github", here, &read, &none), "and another site does not");
         assert!(!is_wanted("https://evil.com/", "show me this", "https://en.wikipedia.org/", &private, &none), "it leads to the same site only");
     }
 

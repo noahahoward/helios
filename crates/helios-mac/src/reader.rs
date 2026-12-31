@@ -1082,6 +1082,61 @@ impl Lines {
     }
 }
 
+/// What is around a thing, found out once for each thing around it and kept while one window is read: on a page hundreds of things lie in the same
+/// twenty boxes, and to ask for each of them again takes longer than all the rest.
+#[derive(Default)]
+struct Surroundings(Vec<(Ax, Around)>);
+#[derive(Clone)]
+enum Around {
+    Known(Context),
+    /// A password vault. Nothing in it is read.
+    Vault,
+    Unknown,
+}
+impl Surroundings {
+    /// For whatever lies in `node`.
+    fn inside(&mut self, node: &Ax) -> Around {
+        // Outwards first, and only what kind of thing each is, so that nothing in a vault is looked at.
+        let (mut way, mut at, mut start) = (vec![], node.clone(), None);
+        for _ in 0..MOST_PARENTS {
+            if let Some((_, known)) = self.0.iter().find(|(one, _)| *one == at) {
+                start = Some(known.clone());
+                break;
+            }
+            let Some(kind) = kind(&at) else { break };
+            let is_outermost = matches!(kind.as_str(), "AXWindow" | "AXApplication");
+            way.push((at.clone(), kind));
+            if is_outermost {
+                start = Some(Around::Known(Context::window()));
+                break;
+            }
+            let Some(parent) = at.ask(["AXParent"]).ok().and_then(|[parent]| ax(&parent)) else { break };
+            at = parent;
+        }
+        let mut now = start.unwrap_or(Around::Unknown);
+        for (node, kind) in way.into_iter().rev() {
+            if kind != "AXApplication"
+                && let Around::Known(within) = &mut now
+            {
+                now = match tree::again(&Reading, &node) {
+                    None => Around::Unknown,
+                    Some((thing, _)) if thing.is_page && (vaults::is_vault(&thing.leads_to) || thing.is_broken && thing.leads_to.is_empty()) => Around::Vault,
+                    Some((thing, label)) => {
+                        within.enter(&thing, &label);
+                        Around::Known(within.clone())
+                    }
+                };
+            }
+            self.0.push((node, now.clone()));
+        }
+        now
+    }
+    /// For this thing itself.
+    fn of(&mut self, node: &Ax) -> Around {
+        node.ask(["AXParent"]).ok().and_then(|[parent]| ax(&parent)).map_or(Around::Unknown, |parent| self.inside(&parent))
+    }
+}
+
 /// How far apart the places are at which it is asked what lies there, in points: about a line of text, and a short word.
 const DOWN_APART: f64 = 24.0;
 const ACROSS_APART: f64 = 90.0;
@@ -1094,6 +1149,7 @@ fn on_top(pid: u32, window: Rect, known: &[Element]) -> (Vec<Element>, bool) {
     let Some(app) = Ax::app(pid) else { return (vec![], false) };
     let end = std::time::Instant::now() + LOOKS_ON_TOP;
     let (mut found, mut seen, mut has_vault): (Vec<Element>, Vec<Ax>, bool) = (vec![], vec![], false);
+    let mut surroundings = Surroundings::default();
     let holds = |element: &Element, at: Point| {
         !matches!(element.role, Role::Group | Role::Area | Role::List | Role::Table) && element.visible.is_some_and(|part| part.contains(at))
     };
@@ -1118,9 +1174,13 @@ fn on_top(pid: u32, window: Rect, known: &[Element]) -> (Vec<Element>, bool) {
             };
             let Some(hit) = ax(&hit).filter(|hit| !seen.contains(hit)) else { continue };
             // Before anything of it is read.
-            let is_vault = is_in_vault(&hit);
-            if is_vault != Some(false) {
-                has_vault |= is_vault == Some(true);
+            if matches!(kind(&hit).as_deref(), None | Some("AXWebArea" | "AXWindow" | "AXApplication")) {
+                seen.push(hit);
+                continue;
+            }
+            let around = surroundings.of(&hit);
+            if !matches!(around, Around::Known(_)) {
+                has_vault |= matches!(around, Around::Vault);
                 seen.push(hit);
                 continue;
             }
@@ -1150,7 +1210,7 @@ fn on_top(pid: u32, window: Rect, known: &[Element]) -> (Vec<Element>, bool) {
             if known.iter().any(|element| native(element).is_ok_and(|one| *one == best)) {
                 continue;
             }
-            let within = context(&best);
+            let Around::Known(within) = surroundings.of(&best) else { continue };
             if !within.is_sure {
                 continue;
             }

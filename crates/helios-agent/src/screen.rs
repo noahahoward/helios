@@ -250,7 +250,8 @@ pub(crate) fn hint(app: &App) -> &'static str {
         Some(Group::Browser) => {
             "In a browser press these keys: cmd+t opens a new tab, cmd+w closes the tab, ctrl+tab goes to the next one, cmd+left goes back, cmd+shift+j shows the \
              downloads, cmd+y the history, and cmd+l goes to the address, where you write a page or words to search for and press return. If the user names a site and you know the \
-             address of the page they want, use open_url, once for each page: it opens in a new tab. For a game or anything else on the web, search for it \
+             address of the page they want, use open_url, once for each page: it opens in a new tab. Many sites take \
+             what is wanted in the address, such as https://translate.google.com/?sl=auto&tl=es&text=good%20morning for a translation. For a game or anything else on the web, search for it \
              and click a result. Videos on every page: space pauses and plays, right and left skip 5 or 10 seconds, home goes to the start, m mutes, f fills the screen. Games: the arrow keys \
              move, in some w a s d, and space jumps.\n"
         }

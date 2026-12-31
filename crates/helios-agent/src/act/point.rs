@@ -6,8 +6,7 @@ use crate::{
     eyes::{View, is_same as is_same_frame},
     scene::{Scene, Spot, as_target},
 };
-use helios_actions::{Action, Role, is_known_control};
-
+use helios_actions::{Action, Group, Role, is_known_control};
 use helios_core::{Epoch, ErrorCode, Point, Problem, Result};
 use helios_platform::Element;
 use std::time::Instant;
@@ -15,9 +14,19 @@ use std::time::Instant;
 const LOOK_AGAIN: &str = "Look at it again.";
 
 /// Whether nothing has changed that could make the same place mean something else: the window, whether it asks something, the
-/// button that return presses, and whether a menu is open.
+/// button that return presses, and whether a menu is open. In the title of a page a clock may run, or messages be counted: "playing 0:47". So the
+/// numbers in it do not count as long as it is the same window of a browser with the same address, and nothing asks there.
 pub(super) fn is_same_screen(one: &Scene, other: &Scene) -> bool {
-    let facts = |scene: &Scene| scene.tree.window.as_ref().map(|window| (window.title.clone(), window.is_dialog));
+    let is_dialog = |scene: &Scene| scene.tree.window.as_ref().is_some_and(|window| window.is_dialog);
+    let is_same_page = Group::of(&one.tree.app.id.0) == Some(Group::Browser)
+        && one.window.is_some()
+        && one.window == other.window
+        && !one.whereabouts().1.is_empty()
+        && one.whereabouts().1 == other.whereabouts().1
+        && !is_dialog(one)
+        && !is_dialog(other);
+    let called = |title: &str| if is_same_page { title.chars().filter(|sign| !sign.is_ascii_digit()).collect() } else { title.to_string() };
+    let facts = |scene: &Scene| scene.tree.window.as_ref().map(|window| (called(&window.title), window.is_dialog));
     facts(one) == facts(other) && one.tree.default_button == other.tree.default_button && one.tree.menu_is_open == other.tree.menu_is_open
 }
 

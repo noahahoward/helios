@@ -20,7 +20,8 @@ pub struct Table {
 
 /// A spreadsheet works out what begins like this as a sum, and the text of a file may be anybody's. A plain number stays.
 fn is_sum(cell: &str) -> bool {
-    let cell = cell.trim_start_matches(' ');
+    // Whoever parts the cells elsewhere takes a quote at the beginning for one of its own.
+    let cell = cell.trim_start_matches([' ', '"']);
     let number = |rest: &str| rest.chars().any(|sign| sign.is_ascii_digit()) && rest.chars().all(|sign| sign.is_ascii_digit() || " .,%€$£".contains(sign));
     match cell.chars().next() {
         Some('=' | '@' | '\t' | '\r') => true,
@@ -34,6 +35,11 @@ fn harmless(cell: &str) -> String {
     if is_sum(cell) { format!("'{cell}") } else { cell.to_string() }
 }
 
+/// Every piece of a cell that another program may take for a cell of its own, made harmless.
+fn parted(cell: &str) -> String {
+    cell.split_inclusive([';', '\t', '\n', '\r']).map(harmless).collect()
+}
+
 impl Table {
     /// To type or to paste into a spreadsheet: a tab between cells, a line break between rows, none at the end. What would be
     /// a formula there is made a plain text, unless formulas are wanted.
@@ -45,9 +51,9 @@ impl Table {
         self.rows.iter().map(|row| row.iter().map(cell).collect::<Vec<_>>().join("\t")).collect::<Vec<_>>().join("\n")
     }
     /// Every cell in quotes, and never a formula. Programs in many countries part the cells at ";" and not at ",", so what
-    /// follows a ";" inside of a cell is looked at like the beginning of one.
+    /// follows a ";", a tab or a line break inside of a cell is looked at like the beginning of one.
     pub fn as_csv(&self) -> String {
-        let cell = |cell: &String| format!("\"{}\"", cell.split(';').map(harmless).collect::<Vec<_>>().join(";").replace('"', "\"\""));
+        let cell = |cell: &String| format!("\"{}\"", parted(cell).replace('"', "\"\""));
         self.rows.iter().map(|row| row.iter().map(cell).collect::<Vec<_>>().join(",") + "\r\n").collect()
     }
 }
@@ -215,6 +221,8 @@ mod tests {
     fn a_cell_of_a_file_is_no_formula() {
         let table = one_row(&["x;=1+1", "-5", "-5+1", "=HYPERLINK(\"a\")", "@a", "+4,50 €", " =1", "-"]);
         assert_eq!(table.as_csv(), "\"x;'=1+1\",\"-5\",\"'-5+1\",\"'=HYPERLINK(\"\"a\"\")\",\"'@a\",\"+4,50 €\",\"' =1\",\"'-\"\r\n");
+        let hidden = one_row(&["a", "x;\"=1+1;y", "one\n=2+2", " \"=3"]).as_csv();
+        assert!(!hidden.contains(";\"\"=") && hidden.contains(";'\"\"=1+1") && hidden.contains("\n'=2+2") && hidden.contains("' \"\"=3"), "{hidden}");
         assert_eq!(table.as_tabs(false), "x;=1+1\t-5\t'-5+1\t\"'=HYPERLINK(\"\"a\"\")\"\t'@a\t+4,50 €\t' =1\t'-");
         assert_eq!(one_row(&["=A1+1", "-5"]).as_tabs(true), "=A1+1\t-5");
     }

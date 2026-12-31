@@ -95,6 +95,8 @@ pub struct Facts<'a> {
     pub drawn_around: &'a [String],
     /// The picture could be read at that place, and at most one text stands there.
     pub is_drawing_read: bool,
+    /// The whole page is one drawing with no control in it, as games are. What is drawn in it is not known.
+    pub is_only_drawn: bool,
     /// Something around the target, or whether this is a dialog, could not be found out.
     pub is_unsure: bool,
     /// Where something is dropped.
@@ -195,6 +197,15 @@ fn plays_with(letter: &str, page: Option<&str>) -> bool {
 fn is_youtube(page: Option<&str>) -> bool {
     let host = page.and_then(|page| page.strip_prefix("https://")).map(|rest| rest.split(['/', '?', '#']).next().unwrap_or_default());
     matches!(host, Some("www.youtube.com" | "youtube.com" | "m.youtube.com" | "music.youtube.com"))
+}
+fn moves_in_a_game(facts: &Facts) -> bool {
+    facts.is_only_drawn
+        && Group::of(facts.app) == Some(Group::Browser)
+        && !facts.in_dialog
+        && !facts.menu_is_open
+        && !facts.is_unsure
+        && facts.default_button.is_none()
+        && facts.target.is_none_or(|target| matches!(target.role, Role::Area | Role::Group))
 }
 fn is_one_of(keys: &Combo, list: &str) -> bool {
     list.split_whitespace().any(|combo| keys.is(combo))
@@ -373,6 +384,8 @@ fn on_key<'a>(facts: &Facts<'a>, keys: &'a Combo) -> Vec<Effect<'a>> {
         // With cmd or ctrl it sends in most apps that send anything.
         "return" if keys.cmd || keys.ctrl && keys.key == "return" => vec![Anything].into_iter().chain(on_return(facts)).collect(),
         "return" => on_return(facts),
+        // A game moves with these. Where nothing can be chosen with the keyboard, they press no button.
+        "space" | "w" | "a" | "s" | "d" if is_plain && !keys.shift && !in_text && moves_in_a_game(facts) => vec![Game],
         "space" if is_plain && !in_text => press(facts, facts.target),
         "delete" | "forwarddelete" if keys.cmd && keys.shift => vec![Remove], // empties the trash, wherever the keyboard is
         "delete" | "forwarddelete" if in_text || role == Some(Role::Cell) && !facts.in_web_page && !talks && !is_finder(facts) => vec![Write],

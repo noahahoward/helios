@@ -1,5 +1,6 @@
 //! Clicks on a place in a picture: they go where the model means, only onto what it has seen, and never past the rules.
 use super::*;
+use crate::act::point::is_same_screen;
 use crate::{Eyes, eyes::View};
 use helios_test::{FakeFeed, FakePermissions};
 
@@ -402,4 +403,34 @@ fn a_place_in_the_picture_gets_a_second_look() {
     let outcome = s.point_unless(PLAY, |_| (), |view| view, &doubts).unwrap();
     assert_eq!((outcome.verdict, s.has_clicked()), (Verdict::Declined, false), "{}", outcome.line);
     assert_eq!(*shown.lock().unwrap(), ["Go live"]);
+}
+
+/// A film counts its seconds in the title of its page. Until this was seen, no key and no button worked on such a page.
+#[test]
+fn a_clock_in_the_title_is_the_same_screen() {
+    use helios_platform::{AppId, WindowMark};
+    let scene = |app: &str, title: &str, address: &str, mark: u64, is_dialog: bool| {
+        let line = Element { value: Some(address.into()), ..there(Role::Field, "Address and search bar", 1) };
+        let s = Sees::new(vec![line]);
+        let mut tree = s.b.screen.world().tree.clone();
+        tree.app.id = AppId(app.into());
+        let window = tree.window.as_mut().unwrap();
+        (window.title, window.is_dialog) = (title.into(), is_dialog);
+        Scene { window: Some(WindowMark(mark)), ..Scene::new(tree) }
+    };
+    let (chrome, film) = ("com.google.Chrome", "film.example/a");
+    let before = scene(chrome, "playing 0:47", film, 1, false);
+    assert!(is_same_screen(&before, &scene(chrome, "playing 0:48", film, 1, false)));
+    for (now, why) in [
+        (scene(chrome, "PAUSED 0:48", film, 1, false), "it says something else"),
+        (scene(chrome, "playing 0:48", "film.example/b", 1, false), "another page"),
+        (scene(chrome, "playing 0:48", film, 2, false), "another window"),
+        (scene(chrome, "playing 0:48", film, 1, true), "it asks something"),
+    ] {
+        assert!(!is_same_screen(&before, &now), "{why}");
+    }
+    let asks = |number: u32| scene(chrome, &format!("Delete file {number}?"), film, 1, true);
+    assert!(!is_same_screen(&asks(1), &asks(2)), "in a question every sign counts");
+    let paper = |number: u32| scene("com.apple.TextEdit", &format!("Untitled {number}"), "", 1, false);
+    assert!(!is_same_screen(&paper(1), &paper(2)), "two papers");
 }

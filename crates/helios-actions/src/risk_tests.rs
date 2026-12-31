@@ -67,6 +67,7 @@ fn assessed(app: &str, action: Action, target: Option<Target>, change: impl Fn(&
         drawn: None,
         drawn_around: &[],
         is_drawing_read: true,
+        is_only_drawn: false,
         is_unsure: false,
         end: None,
         files: &[],
@@ -1015,4 +1016,21 @@ fn a_foreign_yes_or_send_still_asks() {
         each("Weiter|OK|Einreichen", change, ask(Category::Unknown));
         each("Senden", change, ask(Category::Send));
     }
+}
+
+/// A page that is one drawing has nothing the keyboard could choose, so the keys that move in a game press no button. A click may still hit a
+/// drawn one.
+#[test]
+fn the_keys_of_a_game_press_nothing_on_a_page_that_is_one_drawing() {
+    let drawn = |facts: &mut Facts| (facts.is_only_drawn, facts.in_web_page) = (true, true);
+    let area = || on(Role::Area, "Corridor, 3 steps in");
+    for key in ["space", "w", "a", "s", "d"] {
+        assert_eq!((check(SAFARI, press(key), area(), drawn), check(SAFARI, press(key), None, drawn)), (LOW, LOW), "{key}");
+        assert_ne!(check(SAFARI, press(key), on(Role::Button, "Pay now"), drawn), LOW, "{key}: something has the keyboard");
+        let dialog = |facts: &mut Facts| (facts.is_only_drawn, facts.in_web_page, facts.in_dialog) = (true, true, true);
+        assert_ne!(check(SAFARI, press(key), None, dialog), LOW, "{key}: something asks");
+    }
+    assert_ne!(check(SAFARI, press("e"), area(), drawn), LOW, "in a mail it archives");
+    assert_ne!(check(SAFARI, press("w"), area(), page), LOW, "a page with controls may do anything with a letter");
+    assert_ne!(check(SAFARI, at(), None, drawn), LOW, "nobody knows what is drawn there");
 }

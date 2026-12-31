@@ -501,6 +501,10 @@ impl Hand {
             return Ok(refused(scene, why));
         }
         let (first, looked_at) = self.weigh(work, &scene, action, has_doubts)?;
+        #[cfg(debug_assertions)]
+        if first.rule == "not sure" {
+            tell_what_differs(&scene, &scene, action);
+        }
         self.signal.check(stop)?;
         let mut epoch = epoch;
         // A yes for the whole task was not about what stands there in one moment.
