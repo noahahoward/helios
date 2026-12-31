@@ -767,3 +767,6 @@ fn a_browser_comes_with_its_shortcuts() {
     b.last("can you open a new tab?");
     assert!(b.asked()[1].contains("cmd+t opens a new tab"));
 }
+
+#[path = "thinker_tests.rs"]
+mod thinker_tests;

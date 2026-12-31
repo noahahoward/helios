@@ -13,6 +13,8 @@ pub mod scene;
 pub mod screen;
 pub mod sums;
 pub mod task;
+#[cfg(unix)]
+mod thinker;
 pub mod tools;
 
 #[cfg(unix)]

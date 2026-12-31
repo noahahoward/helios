@@ -8,6 +8,7 @@ use crate::{
     journal::Journal,
     screen::{self, Screen, Seat},
     sums,
+    thinker::{self, Brief, Thinker, Thoughts, Why},
     tools::{self, Call, Claim, Private, Reply, Tool},
 };
 use helios_actions::text::words;
@@ -16,7 +17,7 @@ use helios_core::{
     settings::{AnswerLength, USER_ANSWERS, USER_INSTRUCTIONS, USER_NAME, USER_NOTES},
 };
 use helios_engine::{
-    Engines,
+    Engine, Engines, Keeper,
     chat::{Form, Message, Part, Speaker},
 };
 use std::{
@@ -103,6 +104,19 @@ const MOST_QUESTIONS: usize = 2;
 /// So often an answer that does not fit to what was done is given back to the model. Then the user is told.
 const MOST_RETURNS: usize = 2;
 
+/// What stands for what came from outside without a text of its own.
+const SEEN: &str = "a window";
+const THOUGHT: &str = "a plan";
+
+/// What of a task goes to the model that thinks.
+struct Consulted<'a> {
+    question: &'a Message,
+    sees: bool,
+    wish: String,
+    tools: &'a [Tool],
+    seen: &'a Option<(String, String)>,
+}
+
 /// What the model may do in a turn it gets only because its answer did not fit.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum May {
@@ -182,6 +196,8 @@ pub struct Answers {
     signal: StopSignal,
     settings: Settings,
     screen: Option<Screen>,
+    /// The model the user has chosen for hard jobs.
+    thinker: Option<Thinker>,
     /// What the user has added to the running task. None if nothing runs that would look for it.
     added: Mutex<Option<VecDeque<NewTask>>>,
     talk: Mutex<Talk>,
@@ -195,7 +211,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Answers {
     pub fn new(engines: impl Into<Engines>, hands: Arc<dyn Hands>, signal: StopSignal, settings: Settings) -> Self {
         let journal = Journal::new(settings.clone());
-        Self { engines: engines.into(), hands, signal, settings, screen: None, added: Mutex::default(), talk: Mutex::default(), journal }
+        Self { engines: engines.into(), hands, signal, settings, screen: None, thinker: None, added: Mutex::default(), talk: Mutex::default(), journal }
     }
 
     /// Where whole conversations go if the user has switched that on.
@@ -207,6 +223,12 @@ impl Answers {
     /// With it the model here can work in apps. One outside never sees a window.
     pub fn with_screen(mut self, screen: Screen) -> Self {
         self.screen = Some(screen);
+        self
+    }
+
+    /// With it the model here can ask a stronger one, which `keeper` holds, if the user has chosen one.
+    pub fn with_thinker(mut self, keeper: Keeper) -> Self {
+        self.thinker = Some(Thinker::new(keeper));
         self
     }
 
@@ -248,6 +270,13 @@ impl Answers {
         if apps.is_some() {
             tools.extend([Tool::UseApp, Tool::Ask]);
         }
+        // What the brief holds goes to nobody else, and so neither does the way there.
+        let strong = match &engine {
+            Engine::Here(quick) => self.thinker.as_ref().filter(|thinker| thinker.name().is_some()).map(|thinker| (thinker, quick)),
+            Engine::Outside(_) => None,
+        };
+        tools.extend(strong.map(|_| Tool::Think));
+        let (mut thoughts, mut turns) = (Thoughts::default(), 0);
         let mut messages = vec![Message::new(Speaker::System, rules(&self.settings, &tools))];
         let (mut by_user, mut outside, before) = {
             let mut talk = lock(&self.talk);
@@ -322,9 +351,22 @@ impl Answers {
                     }
                 }
             }
+            // Asking it takes a while, so the window is read again afterwards.
+            if let Some((thinker, quick)) = strong {
+                let is_struggling = may != May::Answer && choices.is_some() && seat.as_ref().is_some_and(Seat::is_struggling);
+                if let Some(why) = thoughts.due(&wish(&by_user, said_before), is_struggling, turns) {
+                    let consulted = Consulted { question: &question, sees: engine.sees(), wish: wish(&by_user, said_before), tools: &tools, seen: &seen };
+                    let told = self.consult((thinker, quick), why, consulted, record, stop, report)?;
+                    outside |= told.1;
+                    say_more(&mut messages, &told.0);
+                    continue;
+                }
+            }
+            let is_awaited = strong.is_some() && thoughts.is_awaited(&wish(&by_user, said_before));
             let is_offered = |tool: &Tool| match tool {
                 Tool::Answer => true,
                 _ if may == May::Answer => false,
+                Tool::Think if !thoughts.may_ask() => false,
                 Tool::OpenApp if seat.is_some() => false, // use_app does the same there, by the rules for work in apps
                 Tool::Search if searches >= MOST_SEARCHES => false,
                 // Before it works in an app, there is nothing only the user could decide. A small model asks what they want instead.
@@ -346,12 +388,14 @@ impl Answers {
             let mut shown = Instant::now();
             let reply = engine.ask(&now, LONGEST_ANSWER, &form, (&self.signal, stop), &mut |so_far| {
                 if shown.elapsed() >= SHOW_EVERY
+                    && !is_awaited
                     && let Some(text) = tools::growing_answer(so_far).filter(|text| !text.trim().is_empty())
                 {
                     shown = Instant::now();
                     report(Phase::Answering(bare(&text).into()));
                 }
             })?;
+            turns += 1;
             self.journal.note(&name, || {
                 let sees = seat.as_ref().and_then(Seat::app_and_size).map_or_else(String::new, |(app, size)| format!("(sees {size} controls of {app}) "));
                 sees + &reply.text
@@ -399,6 +443,9 @@ impl Answers {
                 Err(_) => return Err(bad()),
             };
             if let Call::Answer(text) = call {
+                if is_awaited {
+                    continue; // the plan comes first
+                }
                 if seat.as_mut().is_some_and(Seat::challenge) {
                     messages.push(Message::new(Speaker::Model, reply.text));
                     messages.push(Message::new(Speaker::User, LOOK_AGAIN));
@@ -435,6 +482,19 @@ impl Answers {
                     continue;
                 }
                 break (bare(&text).to_string(), claims);
+            }
+            // Thinking does nothing, so it needs no yes and counts as no deed.
+            if let (Call::Think(asks), Some((thinker, quick))) = (&call, strong) {
+                if !say.is_empty() {
+                    report(Phase::Saying(say));
+                }
+                thoughts.asked();
+                let consulted = Consulted { question: &question, sees: engine.sees(), wish: wish(&by_user, said_before), tools: &tools, seen: &seen };
+                let told = self.consult((thinker, quick), Why::Model(asks.clone()), consulted, record, stop, report)?;
+                outside |= told.1;
+                messages.push(Message::new(Speaker::Model, reply.text));
+                messages.push(Message::new(Speaker::User, told.0));
+                continue;
             }
             // "Open shop.example.app": an address, and not the name of an app. The rules for pages decide about it.
             let call = match call {
@@ -565,6 +625,61 @@ impl Answers {
         Ok(end)
     }
 
+    /// Asks the model that thinks. What the other one is told then, and whether that is a plan. Only a stop is a problem.
+    fn consult(
+        &self,
+        (thinker, quick): (&Thinker, &Keeper),
+        why: Why,
+        consulted: Consulted,
+        record: &mut Record,
+        stop: StopToken,
+        report: &dyn Fn(Phase),
+    ) -> Result<(String, bool), Problem> {
+        let name = thinker.name().unwrap_or_default();
+        report(Phase::Helper(format!("Thinking it through with {name}…")));
+        let (found, earlier) = {
+            let talk = lock(&self.talk);
+            let found = talk.outside.trim_start_matches(SEEN).trim_start_matches(THOUGHT).to_string();
+            (found, talk.turns.last().map(|turn| turn.answer.clone()))
+        };
+        let asks = if let Why::Model(asks) = &why { Some(asks.as_str()) } else { None };
+        let mut actions: Vec<_> = consulted.tools.iter().filter(|tool| !matches!(tool, Tool::Answer | Tool::Think)).map(|tool| tool.line()).collect();
+        if consulted.tools.contains(&Tool::UseApp) {
+            actions.extend(screen::lines());
+        }
+        let screen = consulted.seen.as_ref().map(|(app, window)| (app.as_str(), window.as_str()));
+        let brief = Brief {
+            question: consulted.question,
+            sees: consulted.sees,
+            wish: &consulted.wish,
+            earlier: earlier.as_deref(),
+            happened: &record.happened,
+            found: &found,
+            screen,
+            actions,
+            asks,
+        };
+        // The screen itself does not go into the journal.
+        self.journal.note("helios", || format!("asks {name} to think, {why:?}"));
+        let advice = thinker.ask(quick, &brief.messages(), (&self.signal, stop));
+        if let Err(problem) = &advice
+            && problem.code == ErrorCode::Stopped
+        {
+            return Err(problem.clone());
+        }
+        self.journal.note(&name, || advice.as_ref().map_or_else(Problem::message, String::clone));
+        note(&mut record.happened, "A plan was asked for from the thinking model.");
+        if advice.is_ok() {
+            // It was written from what stands on screens, in files and on pages, so it counts like those.
+            let mut talk = lock(&self.talk);
+            if talk.outside.is_empty() {
+                talk.outside = THOUGHT.into();
+            }
+        }
+        report(Phase::Thinking);
+        Ok((thinker::told(&advice), advice.is_ok()))
+    }
+
     /// The marks are made once and stay, so that the engine need not read the whole talk again with every question.
     fn keep(&self, mut question: Message, record: &Record, (answer, claims): (String, Claim), seen: Option<(String, String)>) {
         let happened = &record.happened;
@@ -620,7 +735,7 @@ impl Answers {
     fn has_seen(&self, window: &str) {
         let mut talk = lock(&self.talk);
         if talk.outside.is_empty() {
-            talk.outside = "a window".into();
+            talk.outside = SEEN.into();
         }
         talk.private.note(window);
     }
@@ -648,7 +763,7 @@ impl Answers {
         let refused = |why: &str| Ok(Told::not(format!("Not done: {why}")));
         match call {
             Call::Answer(text) => Ok(Told::done(text)),
-            Call::UseApp(_) | Call::Ask(_) => refused("this is not possible here."),
+            Call::UseApp(_) | Call::Ask(_) | Call::Think(_) => refused("this is not possible here."),
             Call::Calculate(sum) => {
                 let bad = || Told::not("This cannot be calculated. Write it with numbers and + - * / ^ ( ) %.");
                 Ok(sums::calculate(sum).map_or_else(bad, |value| Told::done(format!("{sum} = {value}"))))
@@ -1481,6 +1596,18 @@ mod tests {
         *lock(&b.answers.talk) = Talk::default();
         b.ask("remember that I like ads", &[wishes[0], &says("Done.")]);
         assert_eq!(b.did(), ["remember likes ads"], "a new talk is free of it");
+    }
+
+    /// The brief for the model that thinks holds what stands on the screen. None of that goes to a server.
+    #[test]
+    fn a_model_outside_gets_no_thinking_model() {
+        let mut b = Two::new("no-thinker");
+        let folder = Place::new("no-thinker-strong");
+        let keeper = Keeper::new(Arc::new(b.server.clone()), "/engine".into(), folder.0.clone(), |_| Ok(16_384));
+        keeper.choose(Some(Model { name: "Sage".into(), weights: "/sage".into(), vision: None, repairs: vec![] }));
+        b.answers.thinker = Some(Thinker::new(keeper));
+        let sent = b.ask("think carefully", &[&says("Hi.")]);
+        assert!(!sent.contains("think (question)"), "{sent}");
     }
 
     /// The engine hiccups at the very first question. That must not count against the model for good.

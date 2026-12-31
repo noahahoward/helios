@@ -78,7 +78,7 @@ pub fn shelf(settings: &Settings) -> Shelf {
 fn thinker() -> Keeper {
     let cages = Arc::new(MacCages::new(helper("helios-guard")));
     let fits = |model: &helios_engine::Model| shelf::fits_beside(&MacComputer, model).map(|context| context.min(shelf::THINKING_CONTEXT));
-    Keeper::new(cages, helper("llama-server"), paths::run().join("think"), fits)
+    Keeper::new(cages, helper("llama-server"), paths::run().join("t"), fits) // a socket path has little room
 }
 
 /// A server the user may connect under Advanced. Off until they do.

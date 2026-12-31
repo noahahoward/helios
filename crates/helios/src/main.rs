@@ -61,6 +61,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let settings = Settings::open(&paths::support().join("settings.json"));
     let shelf = parts::shelf(&settings);
     let engines = parts::engines(&settings, shelf.keeper().clone());
+    let thinker = shelf.thinker();
     let outside_search = parts::outside_search(&settings);
     let kept = settings.clone();
     let search = parts::search().with_outside(outside_search.clone());
@@ -69,7 +70,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let screen = parts::input()?;
     let answers = move |given: helios_ui::Given| {
         let screen = parts::screen(&kept, screen, &given.signal, given.approvals, given.arbiter, Some(given.cursor));
-        Some(std::sync::Arc::new(helios_agent::Answers::new(engines, hands, given.signal, kept).with_screen(screen).with_journal(paths::logs())) as _)
+        let mut answers = helios_agent::Answers::new(engines, hands, given.signal, kept).with_screen(screen).with_journal(paths::logs());
+        if let Some(thinker) = thinker {
+            answers = answers.with_thinker(thinker);
+        }
+        Some(std::sync::Arc::new(answers) as _)
     };
     let system = parts::system(&settings)?;
     let app = helios_ui::App::new(system, settings, Some(shelf), Some(search), answers)?;

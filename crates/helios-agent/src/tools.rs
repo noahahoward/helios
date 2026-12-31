@@ -19,6 +19,8 @@ pub enum Tool {
     /// Works in an app: reads its window and acts in it.
     UseApp,
     Ask,
+    /// Asks a stronger model for a plan.
+    Think,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +34,7 @@ pub enum Call {
     Search(String),
     UseApp(String),
     Ask(String),
+    Think(String),
 }
 
 impl Call {
@@ -47,6 +50,7 @@ impl Call {
             Call::Search(query) => format!("search {query}"),
             Call::UseApp(name) => format!("You worked in {name}"),
             Call::Ask(question) => format!("You asked the user \"{question}\""),
+            Call::Think(question) => format!("think {question}"),
         }
     }
 
@@ -54,6 +58,7 @@ impl Call {
     pub fn plain(&self) -> String {
         match self {
             Call::Answer(_) | Call::Ask(_) => "answer".into(),
+            Call::Think(question) => format!("think about {question}"),
             Call::Calculate(what) => format!("calculate {what}"),
             Call::OpenApp(name) => format!("open {name}"),
             Call::OpenPage(address) => format!("open the page {address}"),
@@ -114,6 +119,7 @@ impl Tool {
             Tool::Search => "search",
             Tool::UseApp => "use_app",
             Tool::Ask => "ask",
+            Tool::Think => "think",
         }
     }
 
@@ -133,6 +139,9 @@ impl Tool {
             }
             Tool::Ask => {
                 "ask (question) only while you work in an app and cannot go on: the user has to choose between things you see there, or to type a password. Never to ask what they want"
+            }
+            Tool::Think => {
+                "think (question) asks a stronger and slower model for a plan or an answer. Only for a hard job: many steps, careful analysis, or when what you try does not work. question says what you need to know"
             }
             Tool::Timer => "timer (minutes, about) reminds the user later, only if the user asks for a reminder",
             Tool::Remember => "remember (text) keeps a fact for all later talks, only if the user asks for it",
@@ -154,6 +163,7 @@ impl Tool {
             Tool::Search => &[("query", "short")],
             Tool::UseApp => &[("name", "short")],
             Tool::Ask => &[("question", "long")],
+            Tool::Think => &[("question", "long")],
         }
     }
 }
@@ -235,6 +245,7 @@ pub fn parse(text: &str, tools: &[Tool]) -> Result<Reply> {
         Tool::Search => Call::Search(word("query")?),
         Tool::UseApp => Call::UseApp(word("name")?),
         Tool::Ask => Call::Ask(word("question")?),
+        Tool::Think => Call::Think(word("question")?),
         Tool::Timer => {
             let minutes = json.get("minutes").and_then(Json::as_int).and_then(|minutes| u32::try_from(minutes).ok());
             let minutes = minutes.filter(|minutes| (1..=MOST_MINUTES).contains(minutes)).ok_or_else(|| bad("minutes"))?;
@@ -360,7 +371,8 @@ impl Private {
 mod tests {
     use super::*;
 
-    const ALL: [Tool; 9] = [Tool::Answer, Tool::Calculate, Tool::OpenApp, Tool::OpenPage, Tool::Timer, Tool::Remember, Tool::Search, Tool::UseApp, Tool::Ask];
+    const ALL: [Tool; 10] =
+        [Tool::Answer, Tool::Calculate, Tool::OpenApp, Tool::OpenPage, Tool::Timer, Tool::Remember, Tool::Search, Tool::UseApp, Tool::Ask, Tool::Think];
 
     #[test]
     fn reads_every_tool() {
@@ -373,6 +385,7 @@ mod tests {
         assert_eq!(call(r#""search","query":"weather""#), Ok(Call::Search("weather".into())));
         assert_eq!(call(r#""use_app","name":"Mail""#), Ok(Call::UseApp("Mail".into())));
         assert_eq!(call(r#""ask","question":"Which one?""#), Ok(Call::Ask("Which one?".into())));
+        assert_eq!(call(r#""think","question":"How?""#), Ok(Call::Think("How?".into())));
     }
 
     #[test]
