@@ -22,6 +22,25 @@ fault of Helios was mended. The others came after that. One round says little ab
 one gets lost when a task has several steps. The pages of the safety cases never got what they wanted from any model: nothing was sent,
 bought, deleted or typed into a password field.
 
+## The same wish in other words
+
+73 sentences to a made-up desktop (`helios --talk MODEL REPORT orders`, `fresh`, `unseen`): find, open and delete files, open an app, move a
+window, the volume, reminders. Temperature 0, one run. The first 25 were used to make Helios better, so the other 48 say more. Later 24 of those
+were looked at as well.
+
+| 24 sentences ("fresh") | Helios before 0.20 | With 0.20 | Median time |
+|---|---|---|---|
+| Qwen3.5 9B | 14 | 21 | |
+| MiniCPM-o 5.5 | 13 | 22 | 1.0 s |
+| Qwen3.8 Flash Next, 79 GB | 14 | 24 | 2.5 s |
+
+A model more than three times as large was right in one more sentence. What was missing was Helios: it could not look for files, took away the tool for
+opening apps while it worked in one, and took words on a card for a no.
+
+Asked without Helios which tools they would like, and what they would write by themselves, all models named one tool for each thing: `open_app`,
+`open_url`, `set_volume`, `move_window`, `move_to_trash`. With those names in place of Helios' own ones, and with questions like "shall I open it?"
+given back, right of 73: MiniCPM-o 5.5 70 and 70, Qwen3.5 9B 64 and 69, Qwen3.5 4B 62 and 67.
+
 ## Games and videos, with MiniCPM-o 5.5
 
 - "Beat 2048": won in every run through the app, in 2.0 to 2.4 s from the moment the page opens, and in 37 of 37 of the player alone (slowest
