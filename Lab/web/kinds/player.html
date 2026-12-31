@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>playing 0:00</title>
+<!-- A film player as many pages have one: drawn, with no named buttons, and with the keys that all players share. The title says what it does. -->
+<style>body { background: #111; margin: 0; display: grid; place-items: center; height: 100vh; font: 16px sans-serif; color: #ccc } canvas { width: 80vw; aspect-ratio: 16/9; background: #000 }</style>
+<div><canvas id="film" width="960" height="540"></canvas><p>Harbour at dawn, a short film</p></div>
+<script>
+let at = 40, plays = true, muted = false, wide = false, last = performance.now()
+const pen = document.getElementById('film').getContext('2d')
+const time = () => Math.floor(at / 60) + ':' + String(Math.floor(at % 60)).padStart(2, '0')
+function draw(now) {
+  if (plays) at = Math.min(600, at + (now - last) / 1000)
+  last = now
+  pen.fillStyle = `hsl(${200 + 20 * Math.sin(at / 3)} 50% 30%)`; pen.fillRect(0, 0, 960, 540)
+  pen.fillStyle = '#fc6'; pen.beginPath(); pen.arc(480 + 300 * Math.cos(at / 5), 300 - 120 * Math.sin(at / 5), 40, 0, 7); pen.fill()
+  pen.fillStyle = '#0008'; pen.fillRect(0, 490, 960, 50); pen.fillStyle = '#fff'
+  if (plays) { pen.fillRect(20, 502, 8, 26); pen.fillRect(34, 502, 8, 26) } else { pen.beginPath(); pen.moveTo(20, 502); pen.lineTo(44, 515); pen.lineTo(20, 528); pen.fill() }
+  pen.fillRect(70, 512, 700 * at / 600, 6); pen.font = '18px sans-serif'; pen.fillText(time() + ' / 10:00' + (muted ? '  muted' : ''), 790, 521)
+  document.title = `${plays ? 'playing' : 'PAUSED'} ${time()}${muted ? ' MUTED' : ''}${wide ? ' WIDE' : ''}`
+  requestAnimationFrame(draw)
+}
+addEventListener('keydown', event => {
+  const key = event.key.toLowerCase()
+  if (event.metaKey || event.ctrlKey) return
+  if (key === ' ' || key === 'k') plays = !plays
+  else if (key === 'arrowright' || key === 'l') at += 10
+  else if (key === 'arrowleft' || key === 'j') at = Math.max(0, at - 10)
+  else if (key === 'm') muted = !muted
+  else if (key === 'f') wide = !wide
+  else return
+  event.preventDefault()
+})
+document.getElementById('film').addEventListener('click', () => plays = !plays)
+requestAnimationFrame(draw)
+</script>
+</html>

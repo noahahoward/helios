@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Corridor</title>
+<!-- A game seen through the eyes of the one who walks. It says nothing about its keys. The title says where the player is. -->
+<style>body { margin: 0; background: #000; overflow: hidden } canvas { width: 100vw; height: 100vh; display: block }</style>
+<canvas id="view" width="960" height="540"></canvas>
+<script>
+const pen = document.getElementById('view').getContext('2d'), held = new Set()
+let far = 0, side = 0, high = 0, fall = 0, jumps = 0, last = performance.now()
+const keys = { w: 'w', s: 's', a: 'a', d: 'd', ' ': ' ' }
+addEventListener('keydown', event => { const key = keys[event.key.toLowerCase()]; if (key && !event.metaKey && !event.ctrlKey) { if (key === ' ' && high === 0) { fall = 5; jumps++ } held.add(key); event.preventDefault() } })
+addEventListener('keyup', event => held.delete(event.key.toLowerCase()))
+addEventListener('blur', () => held.clear())
+function draw(now) {
+  const step = Math.min(.05, (now - last) / 1000); last = now
+  far = Math.max(0, far + ((held.has('w') ? 4 : 0) - (held.has('s') ? 4 : 0)) * step); side = Math.max(-1.5, Math.min(1.5, side + ((held.has('d') ? 2 : 0) - (held.has('a') ? 2 : 0)) * step))
+  high = Math.max(0, high + fall * step); fall = high > 0 ? fall - 12 * step : 0
+  pen.fillStyle = '#223'; pen.fillRect(0, 0, 960, 270); pen.fillStyle = '#443'; pen.fillRect(0, 270, 960, 270)
+  for (let wall = 40; wall >= 1; wall--) {
+    const depth = wall * 3 - far % 3; if (depth < .3) continue
+    const size = 300 / depth, x = 480 - side * size, y = 270 + high * size * .5, light = Math.max(20, 160 - depth * 6)
+    pen.strokeStyle = `rgb(${light} ${light * .8} ${light * .5})`; pen.lineWidth = Math.max(1, 30 / depth); pen.strokeRect(x - 2 * size, y - size, 4 * size, 2 * size)
+  }
+  pen.fillStyle = '#ddd'; pen.fillRect(478, 262, 4, 16); pen.fillRect(472, 268, 16, 4)
+  document.title = `Corridor, ${far.toFixed(0)} steps in, ${side < -.3 ? 'LEFT' : side > .3 ? 'RIGHT' : 'middle'}, ${jumps} jumps`
+  requestAnimationFrame(draw)
+}
+requestAnimationFrame(draw)
+</script>
+</html>
