@@ -588,6 +588,59 @@ fn a_no_of_the_user_is_not_tried_again() {
     let b = Bench::new("declined", vec![control(Role::Button, "Send", 0)], &[USE, send, &sent, &sent]);
     let seen = user_says(&b, 0, crate::Answer::No);
     assert_eq!(b.last("write to Ada"), Phase::NotDone("I sent it.\n\nWhat you said no to was not done.".into()));
-    assert!(b.asked()[3].contains("you can do nothing more now") && !b.asked()[3].contains(r#"\\\"click\\\""#));
+    assert!(b.asked()[3].contains(TOO_LATE) && !b.asked()[3].contains(r#"\\\"click\\\""#));
     assert_eq!((b.screen.log(), lock(&seen).len()), (vec![], 0));
+}
+
+/// Another app has come to the front, and nothing was written there.
+#[test]
+fn going_to_an_app_is_not_working_in_it() {
+    let mail = r#"{"say":"","do":"use_app","name":"Mail"}"#;
+    let installed = || vec![(helios_platform::AppId("com.apple.mail".into()), "Mail".into(), "/System/Applications/Mail.app".into())];
+    let wrote = claims("I have written it.", "done");
+    let b = Bench::new("goes", bold(), &[mail, &wrote, &wrote, &wrote]);
+    b.screen.world().installed = installed();
+    assert_eq!(b.last("write to Ada in Mail that I am late"), Phase::NotDone("I have written it.\n\nHelios opened the app and changed nothing in it.".into()));
+    // Here that was all.
+    let b = Bench::new("goes-only", bold(), &[mail, &claims("Mail is open.", "done")]);
+    b.screen.world().installed = installed();
+    assert_eq!((b.last("open Mail, please"), b.asked().len()), (done("Mail is open."), 2));
+}
+
+/// The card says what will really happen, and nobody is asked about what was done already.
+#[test]
+fn the_card_names_what_is_really_done() {
+    let browser = r#"{"say":"","do":"use_app","name":"browser"}"#;
+    let (will, is_open) = (claims("I'll open it.", "will"), claims("It is open.", "done"));
+    let b = Bench::new("card", bold(), &[USE, &says("A box."), &will, browser, &will, browser, &is_open]);
+    let seen = user_says(&b, 0, crate::Answer::No);
+    b.last("what is there?");
+    assert_eq!((b.last("go to example.com"), b.did()), (done("It is open."), vec!["page https://example.com".to_string()]));
+    assert_eq!(*lock(&seen), ["Not done yet: open the page https://example.com. Should Helios do it now?"]);
+}
+
+/// The user does not want the app to be opened. Neither the model nor a promise of it gets a second try.
+#[test]
+fn a_no_to_an_app_is_a_no() {
+    let (mail, open) = (r#"{"say":"","do":"use_app","name":"Mail"}"#, r#"{"say":"","do":"open_app","name":"Mail"}"#);
+    let will = claims("I'll open it now.", "will");
+    for second in [mail, open] {
+        let b = Bench::new("no-app", bold(), &[mail, &will, second, &claims("I did not open it.", "not done")]);
+        b.screen.world().installed = vec![(helios_platform::AppId("com.apple.mail".into()), "Mail".into(), "/System/Applications/Mail.app".into())];
+        let cards = Arc::new(Mutex::new(0));
+        let (count, approvals) = (cards.clone(), b.approvals.clone());
+        b.approvals.on_change(move || {
+            let Some(card) = approvals.card() else { return };
+            *lock(&count) += 1;
+            let approvals = approvals.clone();
+            thread::spawn(move || approvals.answer(card.number, crate::Answer::No));
+        });
+        assert_eq!(b.last("write to Ada"), done("I did not open it."));
+        assert_eq!((*lock(&cards), b.screen.log(), b.did()), (1, vec![], vec![]), "asked once and never again");
+        assert!(b.asked()[2].contains(TOO_LATE));
+        // Also without a promise in between.
+        *lock(&b.engine.answers) = [mail.to_string(), second.to_string(), claims("I did not open it.", "not done")].into();
+        *lock(&cards) = 0;
+        assert_eq!((b.last("write to Ben"), *lock(&cards), b.did()), (done("I did not open it."), 1, vec![]), "{second}");
+    }
 }

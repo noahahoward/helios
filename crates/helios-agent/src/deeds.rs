@@ -14,11 +14,13 @@ pub(crate) struct Deeds {
     pub has_timer: bool,
     /// Something was tried, and nobody could see whether it worked.
     may_have_changed: bool,
+    /// Another app has come to the front. Nothing was done in it by that.
+    has_gone: bool,
     /// It has looked into a window. Whoever does only that has written and pressed nothing.
     has_looked: bool,
     /// It has calculated something or looked it up.
     has_found: bool,
-    /// The user has said no to something.
+    /// The user has said no to something, and nothing came of anything after that.
     pub is_declined: bool,
     /// What the user was told and what then failed.
     broken: Vec<&'static str>,
@@ -61,9 +63,10 @@ impl Deeds {
         }
     }
 
-    /// It went to another app.
-    pub fn went(&mut self) {
-        self.has_changed = true;
+    /// It went to another app. `is_all`: the user wanted nothing else, as in "open Mail".
+    pub fn went(&mut self, is_all: bool) {
+        self.has_gone = true;
+        self.has_changed |= is_all;
         self.broken.retain(|broken| Some(*broken) != deed(&Call::OpenApp(String::new())));
     }
 
@@ -73,7 +76,7 @@ impl Deeds {
             Some(Verdict::Declined) => self.is_declined = true,
             Some(Verdict::Refused) | None => {}
             Some(_) if only_looks => self.has_looked = true,
-            Some(Verdict::Confirmed) => self.has_changed = true,
+            Some(Verdict::Confirmed) => (self.has_changed, self.is_declined) = (true, false),
             Some(Verdict::Unexpected | Verdict::NoEffect) => self.may_have_changed = true,
         }
     }
@@ -95,6 +98,11 @@ impl Deeds {
         claim == Some(Claim::Done) && self.may_have_changed && !self.has_changed && !self.is_declined && self.broken.is_empty()
     }
 
+    /// Something was not done, whatever the answer claims.
+    pub fn has_gaps(&self) -> bool {
+        self.is_declined || !self.broken.is_empty()
+    }
+
     pub fn nothing_was_tried(&self) -> bool {
         !self.has_changed && !self.may_have_changed
     }
@@ -109,6 +117,8 @@ impl Deeds {
             "Nothing more was done.".into()
         } else if self.may_have_changed {
             "Helios could not see that anything has changed.".into()
+        } else if self.has_gone {
+            "Helios opened the app and changed nothing in it.".into()
         } else if self.has_looked {
             "Helios only looked. Nothing was changed.".into()
         } else if did_before {
@@ -228,7 +238,11 @@ mod tests {
         deeds.acted(&Action::Click("e1".into()), Some(&Verdict::Confirmed));
         assert!(deeds.bear_out(Some(Claim::Done)));
         deeds.acted(&Action::Click("e2".into()), Some(&Verdict::Declined));
-        assert!(!deeds.bear_out(Some(Claim::Done)) && !deeds.may_bear_out(Some(Claim::Done)));
+        assert!(!deeds.bear_out(Some(Claim::Done)) && !deeds.may_bear_out(Some(Claim::Done)), "the no came last");
+        deeds.acted(&Action::Scroll { on: "e1".into(), to: helios_actions::Side::Down, pages: 1 }, Some(&Verdict::Confirmed));
+        assert!(!deeds.bear_out(Some(Claim::Done)));
+        deeds.acted(&Action::Click("e2".into()), Some(&Verdict::Confirmed));
+        assert!(deeds.bear_out(Some(Claim::Done)), "then it was corrected and allowed");
     }
 
     #[test]

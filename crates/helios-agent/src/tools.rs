@@ -121,7 +121,7 @@ impl Tool {
     pub fn line(self) -> &'static str {
         match self {
             Tool::Answer => {
-                "answer (text, claims) says the answer. Use it as soon as you know it. claims is what text says about your own work now: \"done\" you opened, wrote, set or changed something, \"will\" you are going to, \"not done\" you did not or cannot, and for everything else \"nothing\""
+                "answer (text, claims) says the answer. Use it as soon as you know it. claims is what text says about your work on this request: \"done\" you did it with a tool, \"will\" you are going to, \"not done\" you did not or cannot, and \"nothing\" for everything else, also for a text you write here or what you did earlier"
             }
             Tool::Calculate => "calculate (expression) for every calculation, for example \"18% of 2450\"",
             Tool::OpenApp => "open_app (name) opens an app or brings it to the front, only if the user wants the app. You cannot see what is in it",
