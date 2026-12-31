@@ -428,10 +428,18 @@ struct Opened {
 fn kind(node: &Ax) -> Option<String> {
     node.ask(["AXRole"]).ok().and_then(|[role]| text(&role))
 }
-fn opened(window: &Ax, most: u32) -> std::result::Result<Opened, i32> {
-    let inside: Vec<_> = window.all("AXChildren", most).into_iter().map(|child| (kind(&child), child)).collect();
-    let is_half_read = inside.iter().any(|(kind, _)| kind.is_none());
+/// The sheet among what is in a window, with the kind of each, and whether there may be one that was not seen: the list could not
+/// be read, one of its parts could not, or there is more than was asked for.
+fn sheet_among<T>(inside: Option<Vec<(Option<String>, T)>>, most: usize) -> (Option<T>, bool) {
+    let Some(inside) = inside else { return (None, true) };
+    let (is_full, has_unread) = (inside.len() >= most, inside.iter().any(|(kind, _)| kind.is_none()));
     let sheet = inside.into_iter().find(|(kind, _)| kind.as_deref() == Some("AXSheet")).map(|(_, sheet)| sheet);
+    let is_unsure = has_unread || is_full && sheet.is_none();
+    (sheet, is_unsure)
+}
+fn opened(window: &Ax, most: u32) -> std::result::Result<Opened, i32> {
+    let inside = window.try_all("AXChildren", most).map(|inside| inside.into_iter().map(|child| (kind(&child), child)).collect());
+    let (sheet, is_half_read) = sheet_among(inside, most as usize);
     let [subrole, modal] = window.ask(["AXSubrole", "AXModal"])?;
     let is_dialog = sheet.is_some() || flag(&modal) == Some(true) || matches!(text(&subrole).as_deref(), Some("AXDialog" | "AXSystemDialog"));
     Ok(Opened { sheet, is_dialog, is_unsure: is_half_read || is_broken(&subrole) || is_broken(&modal) })
@@ -752,6 +760,17 @@ mod tests {
         }
         assert_eq!(windows.met.len(), MOST_WINDOWS);
         assert!(windows.mark(&window("one")).0 > other.0, "forgotten, and never mistaken for another one");
+    }
+
+    #[test]
+    fn a_sheet_that_may_have_been_missed_is_not_no_sheet() {
+        let list = |kinds: &[&str]| Some(kinds.iter().zip(0..).map(|(kind, place)| ((!kind.is_empty()).then(|| kind.to_string()), place)).collect());
+        assert_eq!(sheet_among::<i32>(None, 5), (None, true), "the list could not be read");
+        assert_eq!(sheet_among(list(&[]), 5), (None, false));
+        assert_eq!(sheet_among(list(&["AXButton", "AXGroup"]), 5), (None, false));
+        assert_eq!(sheet_among(list(&["AXButton", ""]), 5), (None, true), "one of them could not be read");
+        assert_eq!(sheet_among(list(&["AXButton", "AXGroup"]), 2), (None, true), "there may be more");
+        assert_eq!(sheet_among(list(&["AXButton", "AXSheet"]), 2), (Some(1), false), "found, whatever else there is");
     }
 
     #[test]
