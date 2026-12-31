@@ -13,6 +13,8 @@ pub enum Group {
     /// The window shows another computer, so nobody here can tell what a press does.
     Remote,
     Installer,
+    /// Whatever is typed or clicked there may start something.
+    Launcher,
     /// Dock, control center and the like: they belong to no app and change the whole computer.
     System,
 }
@@ -63,9 +65,6 @@ const APPS: &[(Group, &[&str])] = &[
             "org.alacritty",
             "com.github.wez.wezterm",
             "co.zeit.hyper",
-            "com.apple.Spotlight",
-            "com.raycast.macos",
-            "com.runningwithcrayons.Alfred",
             "com.apple.osascript",
             "com.stairways.keyboardmaestro.engine",
         ],
@@ -133,6 +132,7 @@ const APPS: &[(Group, &[&str])] = &[
             "com.utmapp.UTM",
         ],
     ),
+    (Group::Launcher, &["com.apple.Spotlight", "com.raycast.macos", "com.runningwithcrayons.Alfred"]),
     (Group::Installer, &["com.apple.installer", "com.apple.appstore.SoftwareUpdate"]),
     (Group::System, &["com.apple.dock", "com.apple.controlcenter", "com.apple.systemuiserver", "com.apple.notificationcenterui"]),
 ];

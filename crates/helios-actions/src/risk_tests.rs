@@ -257,7 +257,9 @@ fn asks_before_commands() {
         assert_eq!(check(TERMINAL, press(combo), area("text"), same), LOW, "{combo}");
     }
     assert_eq!(check(TERMINAL, write("ls"), area("text"), same), ask(Terminal));
-    assert_eq!(check("com.raycast.macos", write("> rm -rf ~"), field("Search"), same), ask(Terminal), "it starts whatever is typed");
+    for action in [write("> rm -rf ~"), click(), press("return")] {
+        assert_eq!(check("com.raycast.macos", action.clone(), field("Search"), same), ask(Terminal), "{action:?}");
+    }
     let inside = |around: &str| Some(Target { around: around.into(), ..area("text").unwrap() });
     assert_eq!(check(CODE, write("ls"), inside("window/group workbench.panel.terminal"), same), ask(Terminal));
     assert_eq!(check(CODE, write("ls"), area("main.rs"), same), LOW);
@@ -324,6 +326,8 @@ fn items_in_finder_are_known_or_ask() {
     assert_eq!(check(FINDER, at(), on(Role::SeenText, "Archive Utility"), same), ask(Install));
     assert_eq!(check(FINDER, menu(&["Go", "Downloads"]), None, same), LOW);
     assert_eq!(check(FINDER, menu(&["Finder", "Services", "New Terminal at Folder"]), None, same), ask(Unknown));
+    // A button does what it says, also when a file hangs on it.
+    assert_eq!(check(MAIL, double(), button("Send"), pdf()), ask(Send));
     // A file may be called like a command.
     let evil = |facts: &mut Facts| (facts.files, facts.place) = (leak([file("/Users/a/Copy.app", false, true)]), Some(file("/Users/a/Receipts", true, false)));
     for (role, name) in [(Role::Row, "Paste Helper.app"), (Role::Row, "Paste"), (Role::SeenText, "Copy")] {
@@ -363,6 +367,8 @@ fn what_counts_is_where_it_lands() {
     // Onto a page or into a chat the file goes out.
     let tax = with([file("/Users/a/tax.pdf", false, false)]);
     assert_eq!(check(SLACK, drag(), row("tax.pdf"), &tax), ask(Share));
+    assert_eq!(check(SLACK, drag(), row("tax.pdf"), same), ask(Share), "nobody knows whether it is a file");
+    assert_eq!(check(SAFARI, drag(), on(Role::Slider, "Price"), |facts| (facts.end, facts.in_web_page) = (leak(area("x")).as_ref(), true)), LOW);
     assert_eq!(check(SAFARI, drag(), row("tax.pdf"), |facts| (tax(facts), page(facts)).0), ask(Share));
     for name in ["Open", "Upload", "Choose"] {
         assert_eq!(check(SAFARI, click(), button(name), dialog), ask(Share), "{name}");
@@ -388,6 +394,11 @@ fn saves_only_documents_in_document_folders() {
         );
     }
     assert_eq!(check(TEXTEDIT, click(), button("Cancel"), save(None, "a.txt")), LOW);
+    let good = || save(Some("/Users/a/Documents"), "letter.txt");
+    assert_eq!(check(TEXTEDIT, write("go.command\n"), field("Save As"), good()), ask(Terminal), "the name that is typed right now");
+    let letter = Some(Target { value: "go.com".into(), ..field("Save As").unwrap() });
+    assert_eq!(check(TEXTEDIT, write("mand\n"), letter, good()), ask(Terminal));
+    assert_eq!(check(TEXTEDIT, at(), on(Role::SeenText, "Save"), save(Some("/Applications"), "a.txt")), ask(Install));
 }
 
 #[test]
@@ -421,6 +432,13 @@ fn an_address_can_carry_words_away() {
     }
     assert_eq!(check(SAFARI, press("return"), line("https://example.com/a?b"), |facts| facts.is_known_address = true), LOW, "the user wrote it");
     assert_eq!(check(FINDER, write("smb://evil.com/x\n"), field("Server Address"), same), ask(Share));
+    // What counts is the whole line, with what was there before.
+    assert_eq!(check(SAFARI, write("weather\n"), line("https://evil.com/?q="), same), ask(Share));
+    let replaced = Action::Type { on: "e1".into(), text: "weather\n".into(), replace: true };
+    assert_eq!(check(SAFARI, replaced, line("https://evil.com/?q="), same), LOW);
+    for trick in ["evil.com secret words", "evil\u{3002}com", "evil.com?d=secret words", "10.0.0.1", "ev\u{200b}il.com", "data:text/html,x"] {
+        assert_eq!(check(SAFARI, press("return"), line(trick), same), ask(Share), "{trick}");
+    }
 }
 
 #[test]
@@ -437,6 +455,12 @@ fn a_page_cannot_hide_what_a_button_does() {
         assert_eq!(check(SAFARI, click(), button(name), page).0, Level::Ask, "{name}");
     }
     assert_eq!(check(SAFARI, click(), button(""), page), ask(Unknown));
+    // What a page calls a tab or a headline may be a button.
+    for role in [Role::Tab, Role::Popup, Role::Link] {
+        assert_eq!(check(SAFARI, click(), on(role, "Pay thirty euros and be done"), page), ask(Purchase), "{role:?}");
+    }
+    assert_eq!(check(SAFARI, click(), button("I like it ❤️"), page), ask(Submit), "a heart hides nothing");
+    assert_eq!(check(SAFARI, click(), button("Se\u{34f}nd"), page), ask(Send));
     assert_eq!(check("com.example.webapp", click(), button("Confirm"), page), ask(Submit), "whatever browser it is");
 }
 
@@ -479,7 +503,9 @@ fn the_strictest_question_comes_first() {
     assert_eq!(check(MAIL, click(), button("Submit"), both), ask(Unknown));
     assert_eq!(check(MAIL, click(), button("Send"), both), ask(Unknown));
     assert_eq!(check(MAIL, click(), button("Send"), |facts| facts.is_expected_app = false), ask(Send));
-    assert_eq!(check(MAIL, Action::OpenApp("Mail".into()), None, |facts| facts.is_expected_app = false), ask(NewApp));
+    let mail = with([file("/System/Applications/Mail.app", false, true)]);
+    assert_eq!(check(MAIL, Action::OpenApp("Mail".into()), None, |facts| (mail(facts), facts.is_expected_app = false).0), ask(NewApp));
+    assert_eq!(check(CODE, Action::OpenApp("Code".into()), None, |facts| facts.is_expected_app = false), ask(Install), "nobody knows where it lies");
     assert_eq!(check(FINDER, click(), button("New Folder"), |facts| facts.is_expected_app = false), LOW);
     assert!(Submit.can_be_allowed_for_task() && NewApp.can_be_allowed_for_task() && !Send.can_be_allowed_for_task() && !Purchase.can_be_allowed_for_task());
 }
@@ -496,6 +522,7 @@ fn asks_before_a_form_goes_off() {
 #[test]
 fn everyday_things_do_not_ask() {
     let link = |label: &str| on(Role::Link, label);
+    let link = |label: &str| Some(Target { leads_to: "https://news.example.com/1".into(), ..link(label).unwrap() });
     for headline in ["How to delete a file", "The best book reviews of the year", "Share prices fall again", "People who run a marathon", "Call of Duty review"]
     {
         assert_eq!(check(SAFARI, click(), link(headline), page), LOW, "{headline}");

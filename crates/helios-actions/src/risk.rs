@@ -67,6 +67,8 @@ pub struct Target {
     pub around: String,
     /// A field for searching.
     pub is_search: bool,
+    /// Where a link leads, if the system knows.
+    pub leads_to: String,
 }
 
 /// A window that asks where to save.
@@ -118,7 +120,7 @@ pub struct Facts<'a> {
 }
 
 /// What an action really does.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum Effect<'a> {
     Look,
     Write,
@@ -129,9 +131,10 @@ enum Effect<'a> {
     Open,
     /// Files come to rest somewhere.
     Land,
-    Save(Save<'a>),
+    /// Under this name.
+    Save(String),
     /// To what stands in an address field.
-    Go(&'a str),
+    Go(String),
     Remove,
     Anything,
 }
@@ -143,6 +146,11 @@ struct Name<'a> {
     label: &'a str,
     others: &'a [String],
     role: Role,
+    leads_to: &'a str,
+}
+
+fn leads_to_a_page(address: &str) -> bool {
+    address.starts_with("https://") || address.starts_with("http://")
 }
 
 /// The key it really is. With ctrl held, some letters are other keys in another dress, since the days of typewriters.
@@ -184,11 +192,18 @@ fn effects<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
     let target = facts.target;
     match facts.action {
         Action::RightClick(_) | Action::Hover(_) | Action::Scroll { .. } | Action::Look(_) | Action::Wait { .. } => vec![Look],
-        Action::OpenApp(_) if facts.is_expected_app || facts.files.iter().all(|file| files::is_installed(*file)) => vec![Look],
+        Action::OpenApp(_) if facts.is_expected_app || !facts.files.is_empty() && facts.files.iter().all(|file| files::is_installed(*file)) => {
+            vec![Look]
+        }
         Action::OpenApp(_) | Action::OpenPath(_) => vec![Open],
         Action::Click(_) | Action::ClickAt { .. } => press(facts, target),
         Action::DoubleClick(_) => match target {
-            Some(target) if target.role != Role::MenuItem && (is_finder(facts) || !facts.files.is_empty()) => vec![Open],
+            Some(target) if target.role != Role::MenuItem && (is_finder(facts) || !facts.files.is_empty()) => {
+                // A row or a picture stands for the file. A button does what it says, whatever else hangs on it.
+                let mut all = if target.role.is_content() || matches!(target.role, Role::Image | Role::SeenText) { vec![] } else { press(facts, Some(target)) };
+                all.push(Open);
+                all
+            }
             target => press(facts, target),
         },
         Action::Drag { .. } | Action::DragAt { .. } => {
@@ -201,7 +216,7 @@ fn effects<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
             let breaks = text.matches(['\n', '\r']).count();
             let mut all = vec![Write];
             if breaks > 0 {
-                all.extend(on_return(facts, text));
+                all.extend(on_return(facts));
             }
             // The first one may have put something else under the keyboard.
             if breaks > 1 && target.is_none_or(|target| target.role != Role::TextArea) {
@@ -220,7 +235,7 @@ fn effects<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
 }
 
 fn name(target: &Target) -> Name<'_> {
-    Name { label: &target.label, others: &target.names, role: target.role }
+    Name { label: &target.label, others: &target.names, role: target.role, leads_to: &target.leads_to }
 }
 
 fn press<'a>(facts: &Facts<'a>, target: Option<&'a Target>) -> Vec<Effect<'a>> {
@@ -229,13 +244,13 @@ fn press<'a>(facts: &Facts<'a>, target: Option<&'a Target>) -> Vec<Effect<'a>> {
         return vec![if is_finder(facts) { Land } else { Paste }];
     }
     let mut all = vec![Press(name(target))];
-    if let Some(save) = facts.save.filter(|_| target.role == Role::Button && !is(&target.label, "cancel|new folder")) {
-        all.push(Save(save));
+    if let Some(save) = facts.save.filter(|_| !target.role.is_content() && !is(&target.label, "cancel|new folder")) {
+        all.push(Save(save.name.into()));
     }
     all
 }
 
-fn on_return<'a>(facts: &Facts<'a>, typed: &'a str) -> Vec<Effect<'a>> {
+fn on_return<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
     if facts.menu_is_open && facts.target.is_none_or(|target| target.role != Role::MenuItem) {
         return vec![Anything];
     }
@@ -243,15 +258,29 @@ fn on_return<'a>(facts: &Facts<'a>, typed: &'a str) -> Vec<Effect<'a>> {
     let default = facts.default_button.filter(|_| facts.target.is_none_or(|target| target.role != Role::TextArea && target.role != Role::MenuItem));
     match facts.target {
         None => all.push(Anything),
-        Some(target) if is_address(facts, target) => all.push(Go(if typed.is_empty() { &target.value } else { typed })),
+        Some(target) if is_address(facts, target) => all.push(Go(result(facts, target))),
         Some(target) if takes_text(Some(target)) => all.extend(default.is_none().then_some(Enter(target))),
         Some(target) => all.extend(press(facts, Some(target))),
     }
     if let Some(label) = default {
-        all.push(Press(Name { label, others: &[], role: Role::Button }));
-        all.extend(facts.save.map(Save));
+        all.push(Press(Name { label, others: &[], role: Role::Button, leads_to: "" }));
+        if let Some(save) = facts.save {
+            all.push(Save(save.name.into()));
+            // The name that is being typed in this very moment.
+            all.extend(facts.target.filter(|_| matches!(facts.action, Action::Type { .. })).map(|target| Save(result(facts, target))));
+        }
     }
     all
+}
+
+/// What stands in the field when the action is done.
+fn result(facts: &Facts, target: &Target) -> String {
+    let text = match facts.action {
+        Action::Type { text, replace: true, .. } => text.clone(),
+        Action::Type { text, .. } => format!("{}{text}", target.value),
+        _ => target.value.clone(),
+    };
+    text.trim_matches(['\n', '\r']).into()
 }
 
 fn on_key<'a>(facts: &Facts<'a>, keys: &'a Combo) -> Vec<Effect<'a>> {
@@ -260,8 +289,8 @@ fn on_key<'a>(facts: &Facts<'a>, keys: &'a Combo) -> Vec<Effect<'a>> {
     let talks = matches!(Group::of(facts.app), Some(Group::Mail | Group::Messaging));
     match key(keys) {
         // With cmd or ctrl it sends in most apps that send anything.
-        "return" if keys.cmd || keys.ctrl && keys.key == "return" => vec![Anything].into_iter().chain(on_return(facts, "")).collect(),
-        "return" => on_return(facts, ""),
+        "return" if keys.cmd || keys.ctrl && keys.key == "return" => vec![Anything].into_iter().chain(on_return(facts)).collect(),
+        "return" => on_return(facts),
         "space" if is_plain && !in_text => press(facts, facts.target),
         "delete" | "forwarddelete" if keys.cmd && keys.shift => vec![Remove], // empties the trash, wherever the keyboard is
         "delete" | "forwarddelete" if in_text || role == Some(Role::Cell) && !facts.in_web_page && !talks => vec![Write],
@@ -291,7 +320,7 @@ fn menu<'a>(facts: &Facts<'a>, path: &'a [String]) -> Vec<Effect<'a>> {
     if is(last, words::PASTE) {
         return vec![if is_finder(facts) && !takes_text(facts.target) { Land } else { Paste }];
     }
-    let mut all = vec![Press(Name { label: last, others: &[], role: Role::MenuItem })];
+    let mut all = vec![Press(Name { label: last, others: &[], role: Role::MenuItem, leads_to: "" })];
     // Services are programs of other apps, one of them runs any text as a script. The others start what is being written.
     if path.iter().any(|part| is(part, "services|quick actions")) || is(&path[0], "run|terminal|debug|product|scripts|script|develop") && path.len() > 1 {
         all.push(Anything);
@@ -326,8 +355,7 @@ fn judge(facts: &Facts, effect: &Effect) -> Vec<Found> {
             None => vec![],
         },
         Go(address) => {
-            // A search has no address in it.
-            let is_search = !address.is_empty() && !address.contains(['/', ':', '\\']) && (!address.contains('.') || address.trim().contains(' '));
+            let is_search = !words::is_address(address);
             if is_search && !says(facts.target.map_or("", |target| &target.label), "server") || facts.is_known_address {
                 vec![]
             } else {
@@ -350,13 +378,16 @@ fn judge(facts: &Facts, effect: &Effect) -> Vec<Found> {
             Some(place) if !files::is_for_documents(place) => ask("lands where things get started", Install),
             Some(place) if files::is_shared(place) => ask("lands where others see it", Share),
             Some(_) if is_finder(facts) => vec![],
-            _ if !facts.files.is_empty() && (facts.in_web_page || group.is_some()) => ask("a file goes out", Share),
+            // Perhaps a file, perhaps only a card on a board. A slider is neither.
+            _ if (facts.in_web_page || group.is_some()) && !is_finder(facts) && facts.target.is_none_or(|target| target.role != Role::Slider) => {
+                ask("a file goes out", Share)
+            }
             None if is_finder(facts) => ask("lands somewhere", Install),
             _ if facts.end.is_none() => ask("lands somewhere", Category::Unknown),
             _ => vec![],
         },
-        Effect::Save(save) => match facts.place {
-            Some(place) if files::is_for_documents(place) => by_file("saves", files::will_be(save.name)),
+        Effect::Save(name) => match facts.place {
+            Some(place) if files::is_for_documents(place) => by_file("saves", files::will_be(name)),
             _ => ask("saves where things get started", Install),
         },
         Press(name) => judge_name(facts, name),
@@ -376,8 +407,9 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
         return if matters && !is_content { vec![("no name", Ask, Category::Unknown)] } else { vec![] };
     }
     // The name of a file, a headline or a tab is only a name, unless it is nothing but a command.
-    let is_only_name =
-        is_content || matches!(role, Role::Tab | Role::Popup | Role::Disclosure) || role == Role::Link && all.iter().all(|name| words::count(name) > 2);
+    // What a page calls a tab may be anything. A longer link is a headline only if it really leads somewhere.
+    let is_headline = role == Role::Link && all.iter().all(|name| words::count(name) > 2) && leads_to_a_page(name.leads_to);
+    let is_only_name = is_content || !in_page && matches!(role, Role::Tab | Role::Popup | Role::Disclosure) || is_headline;
     let hits = |list: &str| all.iter().any(|name| if is_only_name { is(name, list) } else { says(name, list) });
     let has_price = all.iter().any(|name| words::is_price(name)) || facts.nearby.iter().any(|text| words::is_price(text));
     let is_switch = matches!(role, Role::Checkbox | Role::Radio);
@@ -467,6 +499,7 @@ fn guards(facts: &Facts, effects: &[Effect]) -> Vec<Found> {
         ("a secret", Ask, Share, !secrets.is_empty()),
         ("a setting", Ask, Security, settles),
         ("runs commands", Ask, Terminal, (group == Some(Group::RunsCommands) || runs) && !is_quiet && !matches!(facts.action, Action::OpenApp(_))),
+        ("starts whatever is typed", Ask, Terminal, group == Some(Group::Launcher) && acts),
         ("installs", Ask, Install, group == Some(Group::Installer) && acts),
         ("another computer", Ask, Category::Unknown, group == Some(Group::Remote) && acts),
         ("a part of the system", Ask, Security, group == Some(Group::System) && acts),

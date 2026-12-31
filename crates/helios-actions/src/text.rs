@@ -100,11 +100,15 @@ pub fn hidden(text: &str) -> String {
 const MARKS: [&str; 10] =
     ["<tool_call>", "</tool_call>", "<think>", "</think>", "</screen>", "<screen>", "</file>", "<tool_response>", "</tool_response>", "<image>"];
 
+/// Signs nobody sees. They can hide a word from a rule or turn a text around.
+pub fn is_invisible(sign: char) -> bool {
+    matches!(sign, '\u{AD}' | '\u{34F}' | '\u{61C}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}' | '\u{180B}'..='\u{180F}' | '\u{200B}'..='\u{200F}'
+        | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{3164}' | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}' | '\u{FFA0}' | '\u{E0000}'..='\u{E0FFF}')
+}
+
 /// Text from the screen, a file or a page in a form in which it stays text: without the signs models use among themselves,
 /// without invisible ones, on one line.
 pub fn clean(text: &str) -> String {
-    let is_invisible =
-        |sign: char| matches!(sign, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}' | '\u{E0000}'..='\u{E007F}');
     let mut text: String = text.chars().filter(|sign| !is_invisible(*sign)).map(|sign| if sign.is_control() { ' ' } else { sign }).collect();
     // Again and again, because taking one mark away can put another one together.
     loop {

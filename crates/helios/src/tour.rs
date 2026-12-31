@@ -290,6 +290,7 @@ pub fn search() -> Result<(), Box<dyn Error>> {
 pub fn read() -> Result<(), Box<dyn Error>> {
     use helios_platform::{Apps, Limits, ScreenReader};
 
+    let reader = helios_mac::MacReader::default();
     let mut arguments = std::env::args().skip(2);
     let file = arguments.next().ok_or("helios --read FILE APP…")?;
     let limits = Limits { visited: 1500, listed: 220, depth: 30, children: 80, total: Duration::from_millis(600) };
@@ -302,7 +303,7 @@ pub fn read() -> Result<(), Box<dyn Error>> {
         let mut times = vec![];
         let tree = loop {
             let start = Instant::now();
-            let tree = helios_mac::MacReader.read(&app, limits);
+            let tree = reader.read(&app, limits);
             times.push(start.elapsed().as_millis());
             if times.len() == 5 {
                 break tree;
@@ -313,13 +314,13 @@ pub fn read() -> Result<(), Box<dyn Error>> {
             Err(problem) => report += &format!("## {name}: {}\n", problem.message()),
             Ok(tree) => {
                 let words = helios_platform::tree::outline(&tree.menu, &tree.elements, 12_000, &helios_actions::text::clean);
-                let same = tree.elements.iter().filter(|element| helios_mac::MacReader.recheck(element) == helios_platform::Recheck::Same).count();
-                let agree = tree.elements.iter().filter(|element| helios_mac::MacReader.agrees(element)).count();
+                let same = tree.elements.iter().filter(|element| reader.recheck(element) == helios_platform::Recheck::Same).count();
+                let agree = tree.elements.iter().filter(|element| reader.agrees(element)).count();
                 // What lies in the middle of each control: it, something else, only words, nothing, a problem.
                 let mut hits = [0; 5];
                 for element in &tree.elements {
                     let place = element.visible.unwrap_or(element.frame).center();
-                    let hit = match helios_mac::MacReader.at(&app, place) {
+                    let hit = match reader.at(&app, place) {
                         Ok(Some(hit)) if hit.label == element.label && hit.frame == element.frame => 0,
                         Ok(Some(hit)) if hit.role == helios_platform::Role::SeenText => 2,
                         Ok(Some(_)) => 1,
@@ -350,6 +351,7 @@ pub fn read() -> Result<(), Box<dyn Error>> {
 pub fn look() -> Result<(), Box<dyn Error>> {
     use helios_platform::{Limits, ScreenReader, Shot};
 
+    let reader = helios_mac::MacReader::default();
     let mut arguments = std::env::args().skip(2);
     let file = arguments.next().ok_or("helios --look FILE APP…")?;
     let main = objc2::MainThreadMarker::new().ok_or("not the main thread")?;
@@ -360,7 +362,7 @@ pub fn look() -> Result<(), Box<dyn Error>> {
             report += &format!("## {name}: does not run\n");
             continue;
         };
-        match helios_mac::MacReader.read(&app, limits) {
+        match reader.read(&app, limits) {
             Err(problem) => report += &format!("## {name}: not read, {:?}\n", problem.code),
             Ok(helios_platform::Tree { window: None, .. }) => report += &format!("## {name}: no window\n"),
             Ok(helios_platform::Tree { window: Some(window), elements, .. }) => {

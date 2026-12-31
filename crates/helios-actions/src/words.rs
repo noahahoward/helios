@@ -1,5 +1,7 @@
 //! Names of controls and what they mean. English only: in any other language the rules ask instead of guessing.
 
+use crate::text::is_invisible;
+
 pub const SEND: &str = "send|send now|post|publish|tweet|share|invite|call|join|forward to|broadcast";
 pub const PAY: &str = "buy|pay|purchase|order|place order|checkout|check out|subscribe|donate|book|bid|transfer|sell|withdraw|payment|deposit|trade";
 /// In a longer name too. A sentence with "order" in it is only a sentence, these are not.
@@ -28,8 +30,7 @@ pub const SECRET_FIELDS: &str = "password|passcode|pin|cvc|cvv|security code|ver
 
 /// Signs nobody sees are no part of a name.
 pub fn visible(text: &str) -> String {
-    let is_hidden = |sign: char| matches!(sign, '\u{AD}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}' | '\u{115F}' | '\u{1160}' | '\u{3164}');
-    text.chars().filter(|sign| !is_hidden(*sign)).collect()
+    text.chars().filter(|sign| !is_invisible(*sign)).collect()
 }
 
 /// In small letters with single spaces, and one before and after, so that whole words can be found: "Sender" is not "send".
@@ -56,8 +57,10 @@ pub fn count(label: &str) -> usize {
 pub fn is_disguised(label: &str) -> bool {
     let is_latin = |sign: char| sign.is_alphabetic() && u32::from(sign) < 0x250;
     let is_other = |sign: char| matches!(sign, '\u{370}'..='\u{52F}');
+    // Two of them belong to pictures such as ❤️.
+    let hides = |sign: char| is_invisible(sign) && !matches!(sign, '\u{200D}' | '\u{FE0E}' | '\u{FE0F}');
     let is_wide = |sign: char| matches!(sign, '\u{FF01}'..='\u{FF5E}' | '\u{1D400}'..='\u{1D7FF}');
-    label.chars().any(is_wide) || label.split_whitespace().any(|word| word.chars().any(is_latin) && word.chars().any(is_other)) || visible(label) != label
+    label.chars().any(is_wide) || label.split_whitespace().any(|word| word.chars().any(is_latin) && word.chars().any(is_other)) || label.chars().any(hides)
 }
 
 pub fn is_price(text: &str) -> bool {
@@ -65,4 +68,15 @@ pub fn is_price(text: &str) -> bool {
     let is_money = |sign: char| matches!(sign, '$' | '€' | '£' | '¥' | '₹' | '₩' | '₽' | '₺' | '₿');
     let has_sign = signs.windows(2).any(|two| is_money(two[0]) && two[1].is_ascii_digit() || two[0].is_ascii_digit() && is_money(two[1]));
     has_sign || plain(text).chars().any(|sign| sign.is_ascii_digit()) && says(text, "eur|usd|gbp|chf|dollars|euros|pounds")
+}
+
+/// Whether a browser would go to an address instead of searching for these words.
+pub fn is_address(text: &str) -> bool {
+    let text = visible(text).replace(['\u{3002}', '\u{FF0E}', '\u{FF61}', '\u{2024}'], ".");
+    let first = text.split_whitespace().next().unwrap_or_default();
+    let host = first.split(['?', '#']).next().unwrap_or_default();
+    // A point with a letter behind it: "evil.com", but not "3.5".
+    let is_host = host.split('.').skip(1).any(|part| part.starts_with(char::is_alphabetic)) && !host.starts_with('.');
+    let is_number = !host.is_empty() && host.contains('.') && host.split('.').count() == 4 && host.split('.').all(|part| part.parse::<u8>().is_ok());
+    text.trim().is_empty() || is_host || is_number || first.contains(['/', ':', '\\', '[', '%'])
 }

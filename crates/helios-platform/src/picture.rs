@@ -120,6 +120,8 @@ pub fn add_seen(elements: &mut Vec<Element>, lines: Vec<(String, f32, Rect)>) {
     };
     let lines = lines.into_iter().filter(|(text, sure, frame)| *sure >= SURE && is_new(text, frame)).map(|(text, _, frame)| (text, frame));
     elements.extend(in_reading_order(lines.collect()).into_iter().take(MOST_LINES).map(|(label, frame)| Element {
+        names: vec![],
+        leads_to: String::new(),
         role: Role::SeenText,
         label,
         value: None,
