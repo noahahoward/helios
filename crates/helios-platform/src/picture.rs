@@ -48,7 +48,7 @@ impl Fingerprint {
                 for row in rows {
                     let pixels = &picture.rgba[(row * width + columns.start) * 4..(row * width + columns.end) * 4];
                     // How bright each colour looks to people, in thousandths.
-                    sum += pixels.chunks_exact(4).map(|p| u64::from(p[0]) * 299 + u64::from(p[1]) * 587 + u64::from(p[2]) * 114).sum::<u64>();
+                    sum += pixels.as_chunks::<4>().0.iter().map(|p| u64::from(p[0]) * 299 + u64::from(p[1]) * 587 + u64::from(p[2]) * 114).sum::<u64>();
                 }
                 cells.push((sum / count / 1000 / 16) as u8);
             }

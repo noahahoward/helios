@@ -344,3 +344,83 @@ pub fn read() -> Result<(), Box<dyn Error>> {
     fs::write(file, report)?;
     Ok(())
 }
+
+/// `helios --look FILE APP…`: takes pictures of the front window of these running apps and of the main display, and writes only
+/// numbers about them into the file, never what is in them. Presses nothing. Started with `open`, like `--read`.
+pub fn look() -> Result<(), Box<dyn Error>> {
+    use helios_platform::{Limits, ScreenReader, Shot};
+
+    let mut arguments = std::env::args().skip(2);
+    let file = arguments.next().ok_or("helios --look FILE APP…")?;
+    let main = objc2::MainThreadMarker::new().ok_or("not the main thread")?;
+    let limits = Limits { visited: 1500, listed: 220, depth: 30, children: 80, total: Duration::from_millis(600) };
+    let mut report = String::new();
+    for name in arguments {
+        let Some(app) = MacApps.running().into_iter().find(|app| app.name == name) else {
+            report += &format!("## {name}: does not run\n");
+            continue;
+        };
+        match helios_mac::MacReader.read(&app, limits) {
+            Err(problem) => report += &format!("## {name}: not read, {:?}\n", problem.code),
+            Ok(helios_platform::Tree { window: None, .. }) => report += &format!("## {name}: no window\n"),
+            Ok(helios_platform::Tree { window: Some(window), elements, .. }) => {
+                report += &format!("## {name}: {}\n", numbers(&|| Shot::Window(app.clone(), window.clone()), elements));
+            }
+        }
+    }
+    for display in helios_mac::displays(main).0.iter().filter(|display| display.is_main) {
+        report += &format!("## main display: {}\n", numbers(&|| Shot::Display(display.id), vec![]));
+    }
+    fs::write(file, report)?;
+    Ok(())
+}
+
+fn numbers(shot: &dyn Fn() -> helios_platform::Shot, mut elements: Vec<helios_platform::Element>) -> String {
+    use helios_mac::{MacCapture, jpeg};
+    use helios_platform::{Capture, picture};
+
+    let since = |start: Instant| start.elapsed().as_millis();
+    let (mut times, mut pictures) = (vec![], vec![]);
+    for _ in 0..11 {
+        let start = Instant::now();
+        match MacCapture.take(shot(), 1_806_336) {
+            Ok(picture) => pictures.push(picture),
+            Err(problem) => return format!("no picture, {:?} {} after {} ms", problem.code, problem.detail, since(start)),
+        }
+        times.push(since(start));
+        pictures.drain(..pictures.len().saturating_sub(2));
+    }
+    let first = times[0];
+    times.sort();
+    let start = Instant::now();
+    let prints: Vec<_> = pictures.iter().map(picture::Fingerprint::of).collect();
+    let print_time = since(start) / 2;
+    let picture = &pictures[1];
+    let (width, height) = (picture.width as usize, picture.height as usize);
+    // An edge that is all black would mean that the picture does not begin and end where it says.
+    let is_black = |x: usize, y: usize| picture.rgba[(y * width + x) * 4..][..3] == [0; 3];
+    let rows = [0, height - 1].map(|y| (0..width).all(|x| is_black(x, y)));
+    let columns = [0, width - 1].map(|x| (0..height).all(|y| is_black(x, y)));
+    let start = Instant::now();
+    let bytes = jpeg(picture).map_or(0, |bytes| bytes.len());
+    let jpeg_time = since(start);
+    let read = || {
+        let start = Instant::now();
+        (MacCapture.read_text(picture), since(start))
+    };
+    let ((_, first_read), (lines, second_read)) = (read(), read());
+    let lines = lines.unwrap_or_default();
+    let (count, sure, before) = (lines.len(), lines.iter().filter(|line| line.1 >= 0.4).count(), elements.len());
+    picture::add_seen(&mut elements, lines);
+    format!(
+        "{width} x {height} pixels of {} x {} points | picture: first {first} ms, median {} ms, longest {} ms | two in a row the same: {}, {print_time} ms \
+         each | black edges {rows:?} {columns:?} | JPEG {bytes} bytes, {jpeg_time} ms | {count} lines read, {sure} of them sure, first time {first_read} ms, \
+         then {second_read} ms | {before} controls, {} lines new to them",
+        picture.captured.width,
+        picture.captured.height,
+        times[5],
+        times[10],
+        prints[0].is_some() && !prints[0].as_ref().zip(prints[1].as_ref()).is_some_and(|(one, other)| one.differs(other)),
+        elements.len() - before,
+    )
+}
