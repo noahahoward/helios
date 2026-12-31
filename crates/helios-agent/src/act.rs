@@ -246,7 +246,13 @@ impl Hand {
         let before = Seen::of(&now);
         work.used.insert(work.app.id.clone());
         let leaves_menu = now.tree.menu_is_open && now.targets(&action).is_ok_and(|(element, _)| element.is_some_and(|element| element.role == Role::MenuItem));
-        let outcome = self.look(work, &action, &step.expect, (&before, front, leaves_menu), stop);
+        let home = work.app.clone();
+        let mut outcome = self.look(work, &action, &step.expect, (&before, front, leaves_menu), stop);
+        if self.arbiter.epoch() != epoch {
+            // The user has taken over meanwhile. Whatever came to the front since then is theirs.
+            work.app = home;
+            outcome = outcome.and(Err(Problem::new(ErrorCode::Stopped)));
+        }
         if let Some(cursor) = &self.cursor {
             cursor.show(Cursor::Thinking);
         }
@@ -592,7 +598,12 @@ impl Hand {
     /// that was in front all the time: the user may be working in it.
     fn follow(&self, work: &mut Work, action: &Action, before: Option<u32>) {
         let leads_on = matches!(action, Action::OpenPath(_) | Action::DoubleClick(_) | Action::Click(_) | Action::Menu(_) | Action::Press { .. });
-        if leads_on && let Some(front) = self.apps.front().filter(|front| front.pid != work.app.pid && !self.is_closed(front) && Some(front.pid) != before) {
+        // If another app was in front already, it was not the action that has changed that, but the user.
+        let was_in_front = before == Some(work.app.pid);
+        if leads_on
+            && was_in_front
+            && let Some(front) = self.apps.front().filter(|front| front.pid != work.app.pid && !self.is_closed(front))
+        {
             work.app = front;
         }
     }

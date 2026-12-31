@@ -129,14 +129,21 @@ pub fn clean(text: &str) -> String {
     }
 }
 
-/// The words of a text, in small letters.
+/// The words of a text, in small letters. Letter by letter, so that a piece of a word looks as it does within the word: Greek has
+/// another small s at the end.
 pub fn words(text: &str) -> impl Iterator<Item = String> {
-    text.split(|sign: char| !sign.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_lowercase)
+    text.split(|sign: char| !sign.is_alphanumeric()).filter(|word| !word.is_empty()).map(small)
+}
+fn small(word: &str) -> String {
+    word.chars().flat_map(char::to_lowercase).map(|letter| if letter == 'ς' { 'σ' } else { letter }).collect()
 }
 
 /// All pieces of text that were typed so far. A word that is typed in pieces, in whatever order and wherever, is still the word.
 #[derive(Debug, Clone, Default)]
 pub struct Pieces(HashSet<String>);
+/// Bytes of a word that is taken apart. Of a longer one every part that says something counts as the word.
+const LONGEST_WORD: usize = 200;
+const SAYS_SOMETHING: usize = 5;
 
 impl Pieces {
     pub fn add(&mut self, text: &str) {
@@ -145,24 +152,26 @@ impl Pieces {
 
     /// Whether `text` together with what was typed before is enough to put one of these words together.
     pub fn complete<'a>(&self, text: &str, among: impl IntoIterator<Item = &'a String>) -> bool {
-        let new: Vec<_> = words(text).collect();
-        let is_part = |piece: &str| self.0.contains(piece) || new.iter().any(|new| new == piece);
+        let new: HashSet<_> = words(text).collect();
         among.into_iter().filter(|word| new.iter().any(|new| word.contains(new.as_str()))).any(|word| {
-            // Which beginnings of the word can be put together, without and with one of the new pieces.
-            let ends: Vec<_> = word.char_indices().map(|(at, _)| at).chain([word.len()]).collect();
-            let mut reached = vec![(false, false); ends.len()];
+            if word.len() > LONGEST_WORD {
+                return new.iter().any(|new| new.chars().count() >= SAYS_SOMETHING && word.contains(new.as_str()));
+            }
+            let parts: Vec<_> = self.0.union(&new).filter(|part| word.contains(part.as_str())).collect();
+            // How far the word can be put together from its beginning, only with old pieces and with at least one new one.
+            let mut reached = vec![(false, false); word.len() + 1];
             reached[0].0 = true;
-            for to in 1..ends.len() {
-                for from in 0..to {
-                    let piece = &word[ends[from]..ends[to]];
-                    if (reached[from].0 || reached[from].1) && is_part(piece) {
-                        let is_new = new.iter().any(|new| new == piece);
-                        reached[to].0 |= reached[from].0 && (!is_new || self.0.contains(piece));
-                        reached[to].1 |= reached[from].1 || is_new;
+            for from in 0..word.len() {
+                let (by_old, by_new) = reached[from];
+                if by_old || by_new {
+                    for part in parts.iter().filter(|part| word[from..].starts_with(part.as_str())) {
+                        let to = &mut reached[from + part.len()];
+                        to.0 |= by_old && self.0.contains(*part);
+                        to.1 |= by_new || new.contains(*part);
                     }
                 }
             }
-            reached[ends.len() - 1].1
+            reached[word.len()].1
         })
     }
 }
@@ -228,6 +237,21 @@ mod tests {
         };
         assert!(after(&[], "Mr. Kowalski") && after(&["my Kowal"], "ski") && after(&["ski"], "KOWAL") && after(&["k", "hello", "ow", "ski"], "al"));
         assert!(after(&["Überwei"], "sung"), "letters of more than one byte");
+        let greek = |typed: &str, text: &str| {
+            let mut pieces = Pieces::default();
+            pieces.add(typed);
+            pieces.complete(text, &words("ΟΔΥΣΣΕΑΣ").collect::<Vec<_>>())
+        };
+        assert!(greek("ΟΔΥΣ", "ΣΕΑΣ") && greek("οδυς", "σεας"), "one letter with two small forms");
+        // A page has a word of a million letters. Neither may it take long, nor may a part of it get through.
+        let (long, start) = ("ab".repeat(500_000), std::time::Instant::now());
+        let mut pieces = Pieces::default();
+        pieces.add("a b ab aba");
+        assert!(pieces.complete("babab", [&long]) && !pieces.complete("hello", [&long]));
+        let many: Vec<_> = (0..20_000).map(|number| format!("{number:0>190}")).collect();
+        pieces.add(&"0".repeat(180));
+        assert!(!pieces.complete("0000", &many) || start.elapsed().as_millis() < 1500);
+        assert!(start.elapsed().as_millis() < 1500, "{:?}", start.elapsed());
         assert!(!after(&["hello"], "Kowal") && !after(&[], "ski") && !after(&["kowal", "ski"], "hello"), "nothing new comes together");
     }
 }

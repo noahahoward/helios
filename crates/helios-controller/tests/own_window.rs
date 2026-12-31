@@ -234,7 +234,7 @@ fn what_a_button_hides_in_an_xhtml_page() {
     let mut setting = Setting::new("hidden-xhtml", "hidden.xhtml");
     let mut hears = |name: &str| setting.done(&format!("{FIND} try {{ click(get('{name}')); done('pressed') }} catch (problem) {{ done(problem.message) }}"));
     assert_eq!(hears("Next"), "pressed");
-    assert!(["Details", "Back"].map(&mut hears).iter().all(|heard| heard.contains("lies over")));
+    assert!(["Details", "Back", "Previous"].map(&mut hears).iter().all(|heard| heard.contains("lies over")));
 }
 
 /// The same with the keyboard: on the button itself, and in a field whose form has such a button.

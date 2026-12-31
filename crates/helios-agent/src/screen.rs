@@ -169,7 +169,7 @@ impl Seat<'_> {
             Err(problem) if problem.code == ErrorCode::Stopped => {
                 hand.signal.check(stop)?;
                 self.last = Some(Verdict::NoEffect);
-                Ok("The user has taken over for a while. Your last action was not finished. Look at the screen as it is now.".into())
+                Ok("The user has taken over for a while. Your last action may not be finished. Look at the screen as it is now.".into())
             }
             Err(problem) if matches!(problem.code, ErrorCode::ControlNotAllowed | ErrorCode::SessionLocked | ErrorCode::InputBlocked) => Err(problem),
             Err(problem) => {

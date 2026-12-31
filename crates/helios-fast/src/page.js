@@ -81,7 +81,7 @@ globalThis.helios = (doc => {
     const isNothing = at === null || at === whole(document) || at === body(document) && !isEditable(at), isElement = at instanceof Element;
     return {
       address: location.href, english: /^en\b/i.test(attribute(whole(document), 'lang')),
-      unsure: !isNothing && (!isElement || ['IFRAME', 'FRAME', 'OBJECT', 'EMBED'].includes(tag(at).toUpperCase())), focus: isNothing || !isElement ? null : describe(at),
+      unsure: !isNothing && (!isElement || ['IFRAME', 'FRAME', 'OBJECT', 'EMBED'].includes(tag(at).toUpperCase().split(':').pop())), focus: isNothing || !isElement ? null : describe(at),
     };
   };
 

@@ -354,7 +354,8 @@ const DEEPEST: i64 = 12;
 
 /// In the words of the browser. Its own parts of a field or a video ("user-agent") are no secret of the page.
 fn is_blind(node: &Json) -> bool {
-    let name = text(node, "nodeName");
+    // Without the part before the colon that some pages put there.
+    let name = text(node, "nodeName").rsplit(':').next().unwrap_or_default().to_string();
     let list = |name: &str| node.get(name).and_then(Json::as_list).unwrap_or_default();
     let is_deeper = list("children").is_empty() && matches!(node.get("childNodeCount"), Some(Json::Int(1..)));
     ["IFRAME", "FRAME", "OBJECT", "EMBED", "CANVAS"].iter().any(|frame| name.eq_ignore_ascii_case(frame))

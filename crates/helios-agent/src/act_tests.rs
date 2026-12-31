@@ -193,6 +193,33 @@ fn what_was_half_written_counts() {
     assert_eq!(titles.lock().unwrap().len(), 1);
 }
 
+/// Helios works in a window that is covered, and meanwhile the user goes from one app to another.
+#[test]
+fn does_not_follow_the_user() {
+    let app = |pid: u32, name: &str| App { pid, id: AppId(name.into()), name: name.into() };
+    let mut b = Bench::new(vec![control(Role::Button, "Bold", 0), control(Role::Checkbox, "Wrap", 1)]);
+    b.screen.world().front = app(50, "Notes");
+    b.screen.on_press("Bold", move |world| {
+        world.front = app(60, "Bank");
+        world.find("Wrap").unwrap().states.push(State::On);
+    });
+    b.act(click("e1")).unwrap();
+    assert_eq!(b.work.app.name, "TextEdit");
+}
+
+/// The user switches to another app while Helios works in front. That holds Helios, and afterwards it goes on where it was.
+#[test]
+fn stays_in_its_app_when_the_user_takes_over() {
+    let mut b = Bench::new(vec![control(Role::Button, "Bold", 0)]);
+    let arbiter = b.hand.arbiter.clone();
+    b.screen.on_press("Bold", move |world| {
+        arbiter.hold(Hold::User);
+        (world.front.pid, world.tree.app.pid) = (60, 60);
+    });
+    assert_eq!(b.act(click("e1")).err().unwrap().code, ErrorCode::Stopped);
+    assert_eq!(b.work.app.pid, 7);
+}
+
 #[test]
 fn never_claims_that_something_worked() {
     let mut b = Bench::new(vec![control(Role::Button, "Bold", 0)]);
@@ -534,7 +561,8 @@ fn follows_only_what_the_action_has_brought_up() {
     b.screen.world().front.pid = 50;
     b.screen.on_press("Bold", |world| world.find("Wrap").unwrap().states.push(State::On));
     assert_eq!((b.act(click("e1")).unwrap().verdict, b.work.app.pid), (Verdict::Confirmed, 7));
-    // This time the button opens another app.
+    // This time its own app is in front, and the button opens another one.
+    b.screen.world().front.pid = 7;
     b.screen.on_press("Bold", |world| (world.front.pid, world.tree.app.pid) = (60, 60));
     b.act(click("e1")).unwrap();
     assert_eq!(b.work.app.pid, 60);

@@ -1,6 +1,9 @@
 //! What a model that talks can do besides answering. The tools belong to Helios and not to a model: every reply has the same
 //! strict form, which the engine enforces, so any model can use them.
-use helios_actions::{Choices, text::Pieces};
+use helios_actions::{
+    Choices,
+    text::{Pieces, words},
+};
 use helios_core::{ErrorCode, Json, Problem, Result};
 use std::collections::HashSet;
 
@@ -208,10 +211,6 @@ pub fn may_open(address: &str, by_user: &str, read_from_outside: bool) -> bool {
     let ends = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '(' | ')' | '[' | ']' | ',' | ';');
     let mut written = by_user.split(ends).map(|word| word.trim_end_matches(['.', '!', '?']));
     is_plain && is_name && (!read_from_outside || written.any(|word| word == address || format!("https://{word}") == address))
-}
-
-fn words(text: &str) -> impl Iterator<Item = String> {
-    text.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_lowercase).collect::<Vec<_>>().into_iter()
 }
 
 /// Whether the user has named this app: with one whole word of its real name, not with a piece of some other word.
