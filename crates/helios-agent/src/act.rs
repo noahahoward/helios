@@ -344,6 +344,13 @@ impl Hand {
                 };
                 return Ok(refused(now, why));
             }
+            // Every tab has the same address field.
+            if let Action::Type { on, .. } = &action
+                && now.element(on).is_some_and(|field| !field.in_page && leads_somewhere(&work.app, field))
+                && crate::screen::tab_place(&now) != crate::screen::tab_place(&scene)
+            {
+                return Ok(refused(now, "the screen changed. Look at it again."));
+            }
             // A slow app may have taken the text of the first round only now.
             let value = |scene: &Scene, action: &Action| scene.targets(action).ok().and_then(|(element, _)| element?.value.clone());
             if has_come_up && matches!(action, Action::Type { .. }) && value(&now, &action) != value(&scene, &step.action) {

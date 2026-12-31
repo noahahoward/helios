@@ -4,6 +4,10 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.15.2 — 2026-12-31
+Still in progress, and still no app to download.
+- If you go to another tab while Helios looks something up, it notices and does not write over that one.
+
 ## 0.15.1 — 2026-12-31
 Still in progress, and still no app to download.
 - Better listening writes only in the languages you have set on your Mac. No more foreign letters when you pause.

@@ -1062,6 +1062,32 @@ fn the_page_that_is_open_is_not_replaced() {
     b.last("play the game, and look up rare ores");
     let told: Vec<_> = b.asked().iter().map(|one| one.rsplit("begins: result]").next().unwrap_or_default().chars().take(230).collect::<String>()).collect();
     assert!(told[3].contains("take away the page") && kept(&b), "{told:#?} {:?}", b.screen.log());
+    // Nor if the user has gone to another tab meanwhile.
+    let chosen = |x: f64| {
+        let tab = control(Role::Tab, "One of them", 5);
+        Element { states: vec![Is::Selected], frame: helios_core::Rect { x, ..tab.frame }, ..tab }
+    };
+    let again = write.replace("rare ores", "rarest ores");
+    // At any moment: before, between and after the two texts. Whatever is written comes before the user goes to their tab.
+    let mut refused = 0;
+    for reading in 4..14 {
+        let elements = [game(), vec![chosen(100.0)]].concat();
+        let b = browser("over-user", "Quiz - Brave", elements, &[&click("e3"), write, &again, &says("I cannot.")]);
+        b.screen.on_press("New Tab", move |world| {
+            titled("Rare ores - Brave")(world);
+            *world.tree.elements.last_mut().unwrap() = chosen(300.0);
+        });
+        b.screen.before_read(reading, move |world| {
+            *world.tree.elements.last_mut().unwrap() = chosen(100.0);
+            world.log.push("the user goes".into());
+        });
+        b.last("play the game, and look up rare ores");
+        let log = b.screen.log();
+        let went = log.iter().position(|did| did == "the user goes").unwrap_or(log.len());
+        assert!(!log[went..].iter().any(|did| did.starts_with("set Address")), "{reading}: {log:?}");
+        refused += usize::from(b.asked().last().unwrap().contains("take away the page"));
+    }
+    assert!(refused > 0);
     // Whoever asks for it gets it.
     let b = browser("over-asked", "Quiz - Brave", game(), &[write, &says("Here it is.")]);
     b.last("look up rare ores in this tab");

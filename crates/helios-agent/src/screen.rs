@@ -69,6 +69,8 @@ pub(crate) struct Seat<'a> {
     in_vain: HashMap<String, (usize, usize)>,
     /// The tab in front is one that this task has opened, so nothing of the user's is lost when it goes elsewhere.
     pub is_own_tab: bool,
+    /// Where that tab is, from the first look at it on. In any other place it is not known whose tab is in front.
+    own_place: Option<TabPlace>,
     /// The model has not asked for this app.
     pub sat_by_itself: bool,
     /// The app it has looked at last.
@@ -136,6 +138,7 @@ impl Screen {
             pressed: None,
             in_vain: HashMap::new(),
             is_own_tab: false,
+            own_place: None,
             sat_by_itself: false,
             looked_at: None,
             trail: Trail::default(),
@@ -185,6 +188,16 @@ pub(crate) fn hint(app: &App) -> &'static str {
         _ => "",
     }
 }
+
+/// The app, its window, and where the chosen tab stands in it, in whole points.
+pub(crate) type TabPlace = (u32, Option<helios_platform::WindowMark>, Option<(i64, i64)>);
+pub(crate) fn tab_place(scene: &Scene) -> TabPlace {
+    let is_on = |element: &Element| element.states.iter().any(|state| matches!(state, State::Selected | State::On));
+    let tab = scene.tree.elements.iter().find(|element| element.role == Role::Tab && !element.in_page && is_on(element));
+    (scene.tree.app.pid, scene.window, tab.map(|tab| (tab.frame.x.round() as i64, tab.frame.y.round() as i64)))
+}
+/// Shortcuts of a browser that surely stay in the tab.
+const STAYS: &str = "cmd+l cmd+a cmd+c cmd+v cmd+x cmd+z cmd+f cmd+g cmd+r cmd+left cmd+right cmd+up cmd+down cmd+equal cmd+minus cmd+0";
 
 /// Whether the user wants the page in front to go: "go to example.com in this tab".
 fn may_replace(by_user: &str) -> bool {
@@ -404,6 +417,11 @@ impl Seat<'_> {
             return Ok(WRONG_ONE.into());
         }
         let is_browser = Group::of(&self.work.app.id.0) == Some(Group::Browser);
+        // The user may have gone to another tab meanwhile.
+        if self.is_own_tab {
+            let place = tab_place(&scene);
+            self.is_own_tab = is_browser && *self.own_place.get_or_insert(place) == place;
+        }
         let opens_tab = is_browser
             && match &step.action {
                 Action::Press { keys, .. } => keys.is("cmd+t"),
@@ -430,11 +448,12 @@ impl Seat<'_> {
         }
         let changes_tab = is_browser
             && match &step.action {
-                Action::Press { keys, .. } => {
-                    ["ctrl+tab", "ctrl+shift+tab", "cmd+w", "cmd+shift+t"].iter().any(|combo| keys.is(combo)) || keys.cmd && keys.key.parse::<u8>().is_ok()
-                }
+                Action::Press { keys, .. } => (keys.cmd || keys.ctrl) && !STAYS.split(' ').any(|combo| keys.is(combo)),
+                Action::Menu(_) => true,
+                Action::ClickAt { .. } => presses.as_ref().is_none_or(|element| !element.in_page),
                 _ => presses.as_ref().is_some_and(|element| !element.in_page && element.role == Role::Tab),
             };
+        let place_before = tab_place(&scene);
         let label = presses.as_ref().map(|element| element.label.clone()).unwrap_or_default();
         self.pressed = None;
         let target = presses.as_ref().or_else(|| scene.targets(&step.action).ok().and_then(|(element, _)| element));
@@ -453,7 +472,14 @@ impl Seat<'_> {
                 let has_worked = matches!(outcome.verdict, Verdict::Confirmed | Verdict::Unexpected);
                 self.failures = if has_worked { 0 } else { self.failures + 1 };
                 // Also if nobody could see that it has worked: whose tab is in front is not known then.
-                self.is_own_tab = opens_tab && has_worked || self.is_own_tab && !changes_tab;
+                if opens_tab {
+                    // The look that shows the new tab. If the same one is chosen as before, it is the user's.
+                    let place = tab_place(&outcome.scene);
+                    let is_another = place.2.is_none() || place != place_before;
+                    (self.is_own_tab, self.own_place) = (has_worked && is_another, Some(place));
+                } else if changes_tab {
+                    self.is_own_tab = false;
+                }
                 if let Some(name) = name {
                     let now = self.work.by_user.len();
                     let was = self.in_vain.get(&name).filter(|(_, then)| *then == said).map_or(0, |(times, _)| *times);
@@ -482,6 +508,7 @@ impl Seat<'_> {
             Err(problem) if problem.code == ErrorCode::Stopped => {
                 hand.signal.check(stop)?;
                 self.trail.take_over();
+                self.is_own_tab = false;
                 self.last = Some(Verdict::NoEffect);
                 Ok("The user has taken over for a while. Your last action may not be finished. Look at the screen as it is now.".into())
             }
