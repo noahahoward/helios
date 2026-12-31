@@ -59,9 +59,13 @@ pub struct Choices {
 /// Its word, its fields with the names of their rules, and its line in the instructions.
 type Row = (&'static str, &'static [(&'static str, &'static str)], &'static str);
 
-const CLICK: Row = ("click", &[("on", "press-id")], "click (on) presses a button, link, tab, row, checkbox or menu item");
-const DOUBLE: Row = ("double_click", &[("on", "press-id")], "double_click (on) opens an item");
-const RIGHT: Row = ("right_click", &[("on", "press-id")], "right_click (on) opens the context menu of an item");
+const CLICK: Row = (
+    "click",
+    &[("label", "name-60"), ("on", "press-id")],
+    "click (label, on) presses a button, link, tab, row, checkbox or menu item. label: the words in quotes behind its id",
+);
+const DOUBLE: Row = ("double_click", &[("label", "name-60"), ("on", "press-id")], "double_click (label, on) opens an item");
+const RIGHT: Row = ("right_click", &[("label", "name-60"), ("on", "press-id")], "right_click (label, on) opens the context menu of an item");
 const TYPE: Row =
     ("type", &[("on", "edit-id"), ("text", "text-1900"), ("replace", "flag")], "type (on, text, replace) writes into a field. replace true empties it first");
 // The examples must be harmless: a small model copies them, and then saves what nobody asked it to save.
@@ -89,8 +93,9 @@ const DRAG_AT: Row = (
     "drag_at (x, y, x2, y2) drags a volume or brightness slider in the picture from one place on it to another",
 );
 
-const RULES: [(&str, &str); 12] = [
+const RULES: [(&str, &str); 13] = [
     ("flag", "\"true\" | \"false\""),
+    ("name-60", "\"\\\"\" char{1,60} \"\\\"\""),
     ("text-60", "\"\\\"\" char{0,60} \"\\\"\""),
     ("text-400", "\"\\\"\" char{1,400} \"\\\"\""),
     ("text-1900", "\"\\\"\" char{0,1900} \"\\\"\""),
@@ -166,6 +171,11 @@ impl Choices {
         let (word, fields, _) =
             [CLICK, DOUBLE, RIGHT, TYPE, PRESS, SCROLL, DRAG, HOVER, MENU, OPEN_PATH, LOOK, WAIT, CLICK_AT, DRAG_AT].into_iter().find(|row| row.0 == word)?;
         Some(self.step(word, fields, reply).ok_or_else(|| Problem::new(ErrorCode::BadReply).because("an action that is not possible")))
+    }
+
+    /// What the model calls the control it has chosen. It says so before it names the number.
+    pub fn meant(reply: &Json) -> Option<&str> {
+        reply.get("label").and_then(Json::as_str).map(str::trim).filter(|what| !what.is_empty())
     }
 
     fn step(&self, word: &str, fields: &[(&str, &str)], reply: &Json) -> Option<Step> {

@@ -92,7 +92,8 @@ pub(crate) fn needs_look(wish: &str, was_there: bool) -> bool {
     }
     let has_order = orders.iter().any(|order| HANDS.contains(&order.as_str()) || EYES.contains(&order.as_str()));
     let points_back = was_there && words(&wish).count() <= 10 && words(&wish).any(|word| POINTS_BACK.contains(&word));
-    has_order || ABOUT_THE_SCREEN.iter().any(|about| wish.contains(about)) || points_back
+    let asks_about_it = means_here(&wish) && words(&wish).count() <= 12;
+    has_order || asks_about_it || ABOUT_THE_SCREEN.iter().any(|about| wish.contains(about)) || points_back
 }
 
 /// The sound, the pointer and reminders have tools of their own, and what is opened is mostly an app or a page.
@@ -133,11 +134,32 @@ pub(crate) fn is_about_a_video(wish: &str) -> bool {
         && words(&wish).any(|word| matches!(word, "video" | "vid" | "videos" | "youtube" | "movie" | "film" | "episode" | "clip"))
 }
 
+/// "Open a new tab and play Tetris" is for the browser, also if it is asked from a text editor. `has_tabs`: the app in front has
+/// tabs of its own, so a tab alone may mean one of those.
+pub(crate) fn is_for_a_browser(wish: &str, has_tabs: bool) -> bool {
+    let wish = wish.to_lowercase();
+    let has = |any: &[&str]| words(&wish).any(|word| any.contains(&word));
+    let plays_something =
+        orders(&wish).iter().any(|order| order == "play") && words(&wish).count() > 1 && apps_for(&wish).is_empty() && !has(&["it", "this", "that"]);
+    let is_web = has(&["website", "websites", "webpage", "browser", "youtube", "google", "online", "web"]);
+    is_web || plays_something || !has_tabs && has(&["tab", "tabs"])
+}
+pub(crate) fn has_tabs(app: &str) -> bool {
+    app.eq_ignore_ascii_case("com.apple.finder") || helios_actions::Group::of(app) == Some(helios_actions::Group::RunsCommands)
+}
+/// "This" and "here" are what stands in front of the user.
+pub(crate) fn means_here(wish: &str) -> bool {
+    words(&wish.to_lowercase()).any(|word| matches!(word, "this" | "here" | "these"))
+}
+
 /// The app the user has named for it, as in "in WhatsApp" or "with Spotify".
 pub(crate) fn named_for_it(wish: &str, find: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     let all: Vec<_> = words(wish).collect();
     let after = |(at, word): (usize, &&str)| {
         let is_link = matches!(word.to_lowercase().as_str(), "in" | "on" | "with" | "via" | "using" | "through");
+        // "In that new Brave app".
+        let fills = |word: &str| matches!(word.to_lowercase().as_str(), "the" | "that" | "this" | "my" | "a" | "an" | "new" | "same" | "open" | "other");
+        let at = at + all[at + 1..].iter().take_while(|word| fills(word)).count();
         let one = all.get(at + 1).filter(|next| is_link && next.chars().count() > 2)?;
         all.get(at + 2)
             .and_then(|two| find(&format!("{one} {two}")))

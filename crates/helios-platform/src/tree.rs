@@ -451,7 +451,7 @@ fn line(number: usize, element: &Element, clean: &dyn Fn(&str) -> String) -> Str
     let mut line = format!(
         "{:indent$}e{} {} {}",
         "",
-        number + 1,
+        number,
         word(element.role),
         quoted(&cut(&element.label, if element.role == Role::Text { LONGEST_TEXT } else { LONGEST_LABEL })),
         indent = element.depth.min(12).into()
@@ -475,7 +475,12 @@ const MOST_ROWS: usize = 40;
 /// because it would get too long: first texts far away from where the keyboard is, then rows. `clean` makes text of the screen
 /// harmless.
 pub fn outline(menu: &[String], elements: &[Element], most: usize, clean: &dyn Fn(&str) -> String) -> String {
-    let mut lines: Vec<_> = elements.iter().enumerate().map(|(number, element)| Some(line(number, element, clean))).collect();
+    outline_by(menu, elements, most, &|place| place + 1, clean)
+}
+
+/// The same with numbers of the caller's own. `number` says which one the control at a place in the list has.
+pub fn outline_by(menu: &[String], elements: &[Element], most: usize, number: &dyn Fn(usize) -> usize, clean: &dyn Fn(&str) -> String) -> String {
+    let mut lines: Vec<_> = elements.iter().enumerate().map(|(place, element)| Some(line(number(place), element, clean))).collect();
     let mut length: usize = lines.iter().flatten().map(|line| line.chars().count() + 1).sum();
     let focus = elements.iter().position(|element| element.states.contains(&State::Focused)).unwrap_or(0);
     let mut texts: Vec<_> = (0..elements.len()).filter(|number| elements[*number].role == Role::Text).collect();

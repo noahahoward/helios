@@ -59,6 +59,15 @@ pub struct Outcome {
     pub scene: Scene,
 }
 
+/// A page that is still on its way is waited for this long.
+const PAGE_LOADS: Duration = Duration::from_secs(8);
+/// One that is there and does not stop moving, such as a film, this long.
+const GETS_CALM: Duration = Duration::from_millis(2000);
+/// So many controls more or less are another page.
+const MANY_NEW: usize = 12;
+/// So long a link may take until its page begins to come.
+const LINK_LEADS: Duration = Duration::from_secs(4);
+const BETWEEN_LOOKS: Duration = Duration::from_millis(150);
 /// So long a page may take to come up.
 const PAGE_COMES: Duration = Duration::from_secs(4);
 /// Small models type into the address of a browser, read "confirmed", and forget the rest.
@@ -82,6 +91,8 @@ pub struct Work {
     came_up: Cell<bool>,
     /// What the user has said no to in this app, and how much they had said by then.
     refused: Vec<(AppId, Category, usize)>,
+    /// The page a link that was just pressed leads away from.
+    leaves: Option<(String, String)>,
     /// The user was asked about something in this task.
     pub has_asked: bool,
 }
@@ -99,6 +110,7 @@ impl Work {
             written: Pieces::default(),
             came_up: Cell::new(false),
             refused: vec![],
+            leaves: None,
             has_asked: false,
         }
     }
@@ -212,6 +224,36 @@ impl Hand {
         }
     }
 
+    /// The first change is not the end of it: a page comes up piece by piece. Whoever judges it too early takes it for empty, and
+    /// loads it again. So a browser is looked at until its page is there and stays the same, or until that has taken too long.
+    pub fn calm(&self, work: &Work, scene: Scene, stop: StopToken) -> Result<Scene> {
+        if Group::of(&scene.tree.app.id.0) != Some(Group::Browser) {
+            return Ok(scene);
+        }
+        let start = Instant::now();
+        let about = |scene: &Scene| (scene.whereabouts(), scene.tree.elements.iter().filter(|element| element.in_page).count());
+        let (mut scene, mut quiet) = (scene, 0);
+        // Another page: what the browser tells about it comes later than its title, and in pieces.
+        let mut is_new = false;
+        loop {
+            let before = about(&scene);
+            let next = Instant::now() + BETWEEN_LOOKS;
+            while Instant::now() < next {
+                self.signal.check(stop)?;
+                thread::sleep(Duration::from_millis(10));
+            }
+            let Ok(now) = self.read(&work.app) else { return Ok(scene) };
+            scene = now;
+            let after = about(&scene);
+            is_new |= after.0 != before.0 || after.1.abs_diff(before.1) > MANY_NEW;
+            quiet = if after.0 == before.0 && after.1.abs_diff(before.1) <= 3 && !scene.is_loading() { quiet + 1 } else { 0 };
+            let most = if scene.is_loading() { PAGE_LOADS } else { GETS_CALM };
+            if quiet >= if is_new { 3 } else { 1 } || start.elapsed() > most {
+                return Ok(scene);
+            }
+        }
+    }
+
     /// Before the first look at an app. A browser shows what is in its page only after it was asked for it.
     pub fn wake(&self, app: &App, stop: StopToken) -> Result<()> {
         if self.is_closed(app) || !self.reader.wake(app) {
@@ -235,7 +277,12 @@ impl Hand {
         let (id, name) = opens.as_ref().map_or((&scene.tree.app.id, &scene.tree.app.name), |(id, name, _)| (id, name));
         let clipboard = self.around.clipboard();
         let there = target.map(|target| scene.known_there(target)).unwrap_or_default();
-        let known = format!("{}\n{there}", work.by_user);
+        let mut known = format!("{}\n{there}", work.by_user);
+        // "Tetris game" after "play Tetris": words that everybody searches with tell nobody anything about the user.
+        let is_search = |text: &str| !helios_actions::words::is_address(text) && text.split_whitespace().count() <= 8;
+        if matches!(action, Action::Type { text, .. } if is_search(text)) && target.is_some_and(|field| leads_somewhere(&scene.tree.app, field)) {
+            known += SEARCH_WORDS;
+        }
         let carries_private = match action {
             // Together with what stands there already: a word in two halves is still the word.
             Action::Type { text, .. } if text.trim().chars().count() == 1 => !work.private.is_empty(),
@@ -385,6 +432,11 @@ impl Hand {
         work.used.insert(work.app.id.clone());
         let leaves_menu = now.tree.menu_is_open && now.targets(&action).is_ok_and(|(element, _)| element.is_some_and(|element| element.role == Role::MenuItem));
         let home = work.app.clone();
+        let leads_away = |link: &Element| {
+            link.role == Role::Link && link.in_page && link.leads_to.starts_with("http") && link.leads_to.split('#').next() != link.page.split('#').next()
+        };
+        let link = if let Action::Click(on) = &action { now.element(on) } else { None };
+        work.leaves = link.filter(|link| leads_away(link)).map(|_| now.whereabouts());
         let mut outcome = self.look(work, &action, &step.expect, (&before, front, leaves_menu), stop);
         if let (Ok(outcome), Action::Click(on)) = (&mut outcome, &action)
             && outcome.verdict == Verdict::Unexpected
@@ -764,6 +816,9 @@ impl Hand {
             Action::OpenApp(_) | Action::OpenPath(_) => (Duration::from_secs(8), ""),
             _ => (Duration::ZERO, ""),
         };
+        // A link that has only changed its colour has not led anywhere yet.
+        let from = work.leaves.take();
+        let waits = if from.is_some() { LINK_LEADS } else { waits };
         let mut looks = LOOKS.iter().map(|time| Duration::from_millis(*time));
         loop {
             let next = looks.next().or_else(|| (start.elapsed() < waits).then(|| start.elapsed() + Duration::from_millis(250)));
@@ -776,13 +831,16 @@ impl Hand {
             let Ok(scene) = self.read(&work.app) else { continue };
             let now = Seen::of(&scene);
             let is_done = match action {
-                Action::Wait { .. } if !wanted.is_empty() => now.has(wanted),
+                Action::Wait { .. } if !wanted.is_empty() => now.has(wanted) || now.shows_most(wanted, before),
                 Action::Wait { .. } => start.elapsed() >= waits,
                 Action::OpenApp(_) => self.apps.front().is_some_and(|front| front.pid == work.app.pid),
                 // An app closes its menu a good while after it has done what was chosen. The next press would only close it.
+                _ if from.as_ref().is_some_and(|from| *from == scene.whereabouts()) && !scene.is_loading() && front == Some(work.app.pid) => false,
                 _ => now != *before && !(leaves_menu && scene.tree.menu_is_open),
             };
             if is_done {
+                let scene = if matches!(action, Action::Wait { .. }) { scene } else { self.calm(work, scene, stop)? };
+                let now = Seen::of(&scene);
                 return Ok(told(scene, before, &now, action, expect));
             }
         }
@@ -818,6 +876,11 @@ impl Hand {
         }
     }
 }
+
+/// What people add to what they search for.
+const SEARCH_WORDS: &str = "\ngame games play playing online free official website site page video videos watch youtube wikipedia google how what where when who \
+which why best top new latest funny music song lyrics trailer review reviews guide help tutorial meaning definition history facts information info pictures images \
+map weather news price prices recipe near open start browser search results article english full list";
 
 /// The address of a browser, or the search field of a page. What is written there does nothing before the return key.
 pub(crate) fn leads_somewhere(app: &App, field: &Element) -> bool {
@@ -893,7 +956,7 @@ fn moved(before: &Scene, now: &Scene, action: &Action) -> Option<Action> {
             [one] => one,
             _ => *same.iter().find(|(_, element)| is_at(old, element))?,
         };
-        stands_as_before(old, &now.tree.elements[number]).then(|| format!("e{}", number + 1))
+        stands_as_before(old, &now.tree.elements[number]).then(|| now.id_at(number))
     };
     Some(match action {
         Action::Click(on) => Action::Click(find(on)?),

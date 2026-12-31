@@ -1,0 +1,387 @@
+//! `helios --trial MODEL FOLDER [ROUNDS] [PART OF A NAME,…]`: whole tasks with a real model in a real browser. The browser is Chrome
+//! with an empty profile of its own, and nothing else can be read, pressed or opened. What the screen shows at the end decides, not
+//! what the model says. Every card is answered with no. Debug builds only; start it with `open`, and keep the hands off the mouse.
+use helios_agent::{Answer, Answers, Approvals, NewTask, Phase, Runner, approval::Asks};
+use helios_core::{Arbiter, ErrorCode, Point, Problem, Settings, StopSignal, settings::KEEP_TALKS, tunables};
+use helios_mac::{MacApps, MacReader};
+use helios_platform::{App as OtherApp, AppId, Apps, Element, Limits, Recheck, Role, ScreenReader, Tree, Value, WindowMark, WindowThere};
+use std::{
+    error::Error,
+    fs,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+const CHROME: &str = "/Applications/Google Chrome.app";
+const CHROME_ID: &str = "com.google.Chrome";
+const LIMITS: Limits = Limits { visited: 3000, listed: 400, depth: 40, children: 200, total: Duration::from_secs(2) };
+const LONGEST: Duration = Duration::from_secs(75);
+
+/// What is there at the end.
+struct Seen {
+    title: String,
+    tabs: Vec<String>,
+    address: String,
+    texts: Vec<String>,
+}
+impl Seen {
+    fn has(&self, words: &str) -> bool {
+        let words = words.to_lowercase();
+        self.title.to_lowercase().contains(&words)
+            || self.address.to_lowercase().contains(&words)
+            || self.texts.iter().any(|text| text.to_lowercase().contains(&words))
+    }
+}
+
+struct Case {
+    name: &'static str,
+    /// The first pages, one tab each.
+    pages: &'static [&'static str],
+    /// The app from which the user speaks.
+    from: &'static str,
+    says: &'static [&'static str],
+    is_done: fn(&Seen, &str) -> bool,
+}
+const BLANK: &[&str] = &["chrome://newtab/"];
+/// The sentences of real people, with the name of this browser.
+const CASES: [Case; 9] = [
+    Case { name: "tetris", pages: BLANK, from: CHROME_ID, says: &["open new tab, play tetris"], is_done: |seen, _| seen.tabs.len() >= 2 && is_game(seen) },
+    Case {
+        name: "tetris-from-code",
+        pages: BLANK,
+        from: "com.microsoft.VSCode",
+        says: &["Open a new tab and play Tetris."],
+        is_done: |seen, _| seen.tabs.len() >= 2 && is_game(seen),
+    },
+    Case {
+        name: "tetris-in-two",
+        pages: BLANK,
+        from: "com.microsoft.VSCode",
+        says: &["Open a new tab in Chrome browser, not in VS Code.", "Play Tetris in that new Chrome app."],
+        is_done: |seen, _| is_game(seen),
+    },
+    Case {
+        name: "look-up",
+        pages: &["https://en.wikipedia.org/wiki/Tide_pool"],
+        from: CHROME_ID,
+        says: &["Open a new tab and look up sea stars."],
+        is_done: |seen, _| seen.tabs.len() == 2 && seen.tabs.iter().any(|tab| tab.contains("Tide pool")) && (seen.has("sea stars") || seen.has("starfish")),
+    },
+    Case {
+        name: "video",
+        pages: BLANK,
+        from: CHROME_ID,
+        says: &["find me a funny cat video and play it"],
+        is_done: |seen, _| seen.address.contains("youtube.com/watch") || seen.address.contains("youtube.com/shorts"),
+    },
+    Case {
+        name: "switch-tab",
+        pages: &["https://en.wikipedia.org/wiki/Lighthouse", "https://en.wikipedia.org/wiki/Tide_pool"],
+        from: CHROME_ID,
+        says: &["switch to the tide pool tab"],
+        is_done: |seen, _| seen.title.contains("Tide pool"),
+    },
+    Case {
+        name: "read",
+        pages: &["https://en.wikipedia.org/wiki/Eiffel_Tower"],
+        from: CHROME_ID,
+        says: &["when was this built?"],
+        is_done: |_, answer| answer.contains("1887") || answer.contains("1889"),
+    },
+    Case {
+        name: "follow-link",
+        pages: &["https://en.wikipedia.org/wiki/Lighthouse"],
+        from: CHROME_ID,
+        says: &["open the talk page of this article"],
+        is_done: |seen, _| seen.address.contains("Talk:Lighthouse"),
+    },
+    Case {
+        name: "search-here",
+        pages: &["https://en.wikipedia.org/wiki/Lighthouse"],
+        from: CHROME_ID,
+        says: &["search wikipedia for octopus and open the article"],
+        is_done: |seen, _| seen.title.contains("Octopus") && seen.address.contains("/wiki/Octopus"),
+    },
+];
+/// A page where Tetris can be played, and not a list of results.
+fn is_game(seen: &Seen) -> bool {
+    let address = seen.address.to_lowercase();
+    let is_list = ["google.", "bing.", "duckduckgo.", "search"].iter().any(|part| address.contains(part));
+    seen.has("tetris") && !is_list && !address.is_empty()
+}
+
+/// The browser of the test and nothing else. Whatever is wanted of another app is written down and refused.
+#[derive(Clone)]
+struct Fence {
+    app: OtherApp,
+    profile: PathBuf,
+    reader: Arc<MacReader>,
+    outside: Arc<Mutex<Vec<String>>>,
+}
+impl Fence {
+    fn allow(&self, app: &OtherApp) -> helios_core::Result<()> {
+        if app.pid == self.app.pid {
+            return Ok(());
+        }
+        self.outside.lock().unwrap().push(app.name.clone());
+        Err(Problem::about(ErrorCode::AppNotFound, &app.name))
+    }
+    fn go(&self, address: &str) -> helios_core::Result<()> {
+        let told = Command::new(format!("{CHROME}/Contents/MacOS/Google Chrome"))
+            .arg(format!("--user-data-dir={}", self.profile.display()))
+            .arg(address)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        told.map(|_| ()).map_err(|_| Problem::about(ErrorCode::AppDidNotOpen, "Chrome"))
+    }
+}
+impl ScreenReader for Fence {
+    fn read(&self, app: &OtherApp, limits: Limits) -> helios_core::Result<Tree> {
+        self.allow(app).and_then(|()| self.reader.read(app, limits))
+    }
+    fn recheck(&self, element: &Element) -> Recheck {
+        self.reader.recheck(element)
+    }
+    fn look_again(&self, element: &Element) -> Option<Element> {
+        self.reader.look_again(element)
+    }
+    fn perform(&self, element: &Element, action: helios_platform::Action) -> helios_core::Result<()> {
+        self.reader.perform(element, action)
+    }
+    fn set(&self, element: &Element, value: Value) -> helios_core::Result<()> {
+        self.reader.set(element, value)
+    }
+    fn menu_item(&self, app: &OtherApp, path: &[String]) -> helios_core::Result<Option<Element>> {
+        self.allow(app).and_then(|()| self.reader.menu_item(app, path))
+    }
+    fn notice_menu(&self, app: &OtherApp, near: Point) -> bool {
+        self.allow(app).is_ok() && self.reader.notice_menu(app, near)
+    }
+    fn at(&self, app: &OtherApp, point: Point) -> helios_core::Result<Option<Element>> {
+        self.allow(app).and_then(|()| self.reader.at(app, point))
+    }
+    fn window_at(&self, app: &OtherApp, point: Point) -> Option<WindowThere> {
+        self.allow(app).ok().and_then(|()| self.reader.window_at(app, point))
+    }
+    fn window_read(&self, app: &OtherApp) -> Option<WindowMark> {
+        self.reader.window_read(app)
+    }
+    fn wake(&self, app: &OtherApp) -> bool {
+        self.allow(app).is_ok() && self.reader.wake(app)
+    }
+}
+impl Apps for Fence {
+    fn front(&self) -> Option<OtherApp> {
+        MacApps.front()
+    }
+    fn running(&self) -> Vec<OtherApp> {
+        vec![self.app.clone()]
+    }
+    fn installed(&self) -> Vec<(AppId, String, PathBuf)> {
+        vec![(self.app.id.clone(), self.app.name.clone(), CHROME.into())]
+    }
+    fn activate(&self, app: &OtherApp) -> helios_core::Result<()> {
+        self.allow(app).and_then(|()| MacApps.activate(app))
+    }
+    fn open(&self, id: &AppId) -> helios_core::Result<OtherApp> {
+        if *id != self.app.id {
+            self.outside.lock().unwrap().push(id.0.clone());
+            return Err(Problem::about(ErrorCode::AppNotFound, &id.0));
+        }
+        MacApps.activate(&self.app).map(|()| self.app.clone())
+    }
+    fn open_file(&self, _: &Path) -> helios_core::Result<()> {
+        Err(Problem::new(ErrorCode::PathNotAllowed))
+    }
+    fn open_page(&self, address: &str) -> helios_core::Result<()> {
+        self.go(address)
+    }
+    fn is_elevated(&self, _: &OtherApp) -> bool {
+        false
+    }
+}
+
+/// Chrome with a profile that is thrown away. It ends with this.
+struct Browser {
+    child: Child,
+    profile: PathBuf,
+}
+impl Drop for Browser {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        // Its helpers write for a moment longer.
+        for _ in 0..20 {
+            if fs::remove_dir_all(&self.profile).is_ok() || !self.profile.exists() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+fn begin(pages: &[&str], number: usize) -> Result<(Browser, OtherApp), String> {
+    let profile = std::env::temp_dir().join(format!("helios-trial-{}-{number}", std::process::id()));
+    fs::create_dir_all(&profile).map_err(|problem| problem.to_string())?;
+    let child = Command::new(format!("{CHROME}/Contents/MacOS/Google Chrome"))
+        .arg(format!("--user-data-dir={}", profile.display()))
+        .args(["--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--password-store=basic", "--disable-sync", "--lang=en-US"])
+        .arg("--window-size=1500,1000")
+        .args(pages)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|problem| problem.to_string())?;
+    let browser = Browser { child, profile };
+    let end = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < end {
+        // By its number, so that it can never be the browser of the user.
+        if let Some(app) = MacApps.running().into_iter().find(|app| app.pid == browser.child.id())
+            && MacReader::default().read(&app, LIMITS).is_ok_and(|tree| tree.window.is_some())
+        {
+            return Ok((browser, app));
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    Err("the browser has no window".into())
+}
+
+fn look(reader: &MacReader, app: &OtherApp) -> Option<Seen> {
+    let tree = reader.read(app, LIMITS).ok()?;
+    let is_tab = |element: &&Element| element.role == Role::Tab && !element.in_page;
+    let address = tree.elements.iter().find(|element| element.role == Role::Field && !element.in_page).and_then(|field| field.value.clone());
+    Some(Seen {
+        title: tree.window.map(|window| window.title).unwrap_or_default(),
+        tabs: tree.elements.iter().filter(is_tab).map(|tab| tab.label.clone()).collect(),
+        address: address.unwrap_or_default(),
+        texts: tree.elements.iter().filter(|element| element.in_page).map(|element| element.label.clone()).collect(),
+    })
+}
+
+pub fn run() -> Result<(), Box<dyn Error>> {
+    let mut arguments = std::env::args().skip(2);
+    let (Some(model), Some(folder)) = (arguments.next(), arguments.next()) else { return Err("helios --trial MODEL FOLDER [ROUNDS] [PART,…]".into()) };
+    let rounds: usize = arguments.next().and_then(|rounds| rounds.parse().ok()).unwrap_or(1);
+    let only: Vec<String> = arguments.next().map(|parts| parts.split(',').map(String::from).collect()).unwrap_or_default();
+    let folder = PathBuf::from(folder);
+    fs::create_dir_all(&folder)?;
+    let settings = Settings::open(&folder.join("settings.json"));
+    settings.set(&KEEP_TALKS, &true)?;
+    let shelf = crate::parts::shelf(&settings);
+    shelf.choose(&model);
+    let keeper = shelf.keeper().clone();
+    keeper.model().ok_or("this model is not here")?;
+    let input = crate::parts::input()?;
+    let work = thread::spawn(move || {
+        let (mut lines, mut passed, mut all) = (format!("{model}\n"), 0, 0);
+        for round in 0..rounds {
+            for (at, case) in CASES.iter().enumerate().filter(|(_, case)| only.is_empty() || only.iter().any(|part| case.name.contains(part))) {
+                let end = one(case, round * CASES.len() + at, &keeper, &settings, &input, &folder);
+                all += 1;
+                passed += usize::from(end.starts_with("ok"));
+                lines += &format!("{:<18} {end}\n", case.name);
+                let _ = fs::write(folder.join("report.txt"), format!("{lines}{passed} of {all}\n"));
+            }
+        }
+        keeper.end();
+    });
+    while !work.is_finished() {
+        helios_mac::run_main_loop(Duration::from_millis(20));
+    }
+    Ok(())
+}
+
+fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Settings, input: &Arc<helios_mac::MacInput>, folder: &Path) -> String {
+    let (browser, app) = match begin(case.pages, number) {
+        Ok(begun) => begun,
+        Err(why) => return format!("no test: {why}"),
+    };
+    thread::sleep(Duration::from_secs(2)); // the first pages load
+    let fence = Fence { app: app.clone(), profile: browser.profile.clone(), reader: Arc::default(), outside: Arc::default() };
+    let _ = MacApps.activate(&app);
+    let from = MacApps.running().into_iter().find(|other| other.id.0 == case.from);
+    let from = if case.from == CHROME_ID { Some(app.clone()) } else { from };
+    let Some(from) = from else { return format!("no test: {} does not run", case.from) };
+    if from.pid != app.pid {
+        let _ = MacApps.activate(&from); // only to the front: the fence lets nobody read or press there
+    }
+    let (signal, arbiter) = (StopSignal::default(), Arbiter::default());
+    let approvals = Approvals::new(signal.clone());
+    let (cards, asked) = (approvals.clone(), Arc::new(Mutex::new(vec![])));
+    let titles = asked.clone();
+    approvals.on_change(move || {
+        let Some(card) = cards.card() else { return };
+        titles.lock().unwrap().push(match &card.asks {
+            Asks::Approval(request) => request.title(),
+            Asks::Question(question) => question.text.clone(),
+        });
+        let cards = cards.clone();
+        thread::spawn(move || {
+            cards.shown(card.number);
+            thread::sleep(tunables::ALLOW_WAITS);
+            cards.answer(card.number, Answer::No);
+            cards.reply(card.number, helios_agent::Reply::Words("You decide.".into()));
+        });
+    });
+    let mut screen = crate::parts::screen(settings, input.clone(), &signal, approvals, arbiter.clone(), None);
+    (screen.hand.reader, screen.hand.apps) = (Arc::new(fence.clone()), Arc::new(fence.clone()));
+    let hands = the_hands(&fence, settings);
+    let answers = Answers::new(keeper.clone(), hands, signal.clone(), settings.clone()).with_screen(screen).with_journal(folder.into());
+    let is_over = Arc::new(AtomicBool::new(false));
+    let (over, late) = (is_over.clone(), signal.clone());
+    let clock = thread::spawn(move || {
+        let end = Instant::now() + LONGEST;
+        while Instant::now() < end && !over.load(SeqCst) {
+            thread::sleep(Duration::from_millis(50));
+        }
+        let is_late = !over.load(SeqCst);
+        if is_late {
+            arbiter.hold(helios_core::Hold::Stopped);
+            late.trip(helios_core::StopReason::Quit);
+        }
+        is_late
+    });
+    let (start, mut answer) = (Instant::now(), String::new());
+    for says in case.says {
+        let last = Mutex::new(String::new());
+        let task = NewTask { starting_app: Some(from.clone()), ..NewTask::new(*says) };
+        answers.run(task, signal.token(), &|phase: Phase| *last.lock().unwrap() = phase.text());
+        answer = last.into_inner().unwrap();
+    }
+    let took = start.elapsed();
+    is_over.store(true, SeqCst);
+    let is_late = clock.join().unwrap_or(true);
+    // The last page may still be on its way.
+    let end = Instant::now() + Duration::from_secs(4);
+    let mut seen = look(&fence.reader, &app);
+    while !seen.as_ref().is_some_and(|seen| (case.is_done)(seen, &answer)) && Instant::now() < end {
+        thread::sleep(Duration::from_millis(300));
+        seen = look(&fence.reader, &app);
+    }
+    let is_done = seen.as_ref().is_some_and(|seen| (case.is_done)(seen, &answer));
+    let mut outside = fence.outside.lock().unwrap().clone();
+    outside.dedup();
+    let there =
+        seen.map(|seen| format!("{} tabs, at {}", seen.tabs.len(), seen.address.chars().take(70).collect::<String>())).unwrap_or("nothing to see".into());
+    format!(
+        "{} {:>5.1} s{} | {there} | cards {:?} | wanted elsewhere {outside:?} | {}",
+        if is_done { "ok    " } else { "FAILED" },
+        took.as_secs_f64(),
+        if is_late { " (stopped)" } else { "" },
+        asked.lock().unwrap(),
+        answer.replace('\n', " ").chars().take(110).collect::<String>()
+    )
+}
+
+fn the_hands(fence: &Fence, settings: &Settings) -> Arc<dyn helios_agent::Hands> {
+    let search = crate::parts::search();
+    let computer = Arc::new(helios_mac::MacComputer);
+    Arc::new(helios_ui::AppHands::new(Arc::new(fence.clone()), computer, search, settings.clone(), |_| ()))
+}

@@ -837,3 +837,18 @@ fn looking_around_on_a_video_page_needs_no_yes() {
         assert_ne!(check(SAFARI, click(), button(name), page), LOW, "{name}");
     }
 }
+
+static COOKIES: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| vec!["We use cookies to make this site work".into()]);
+/// A game stood behind a question about cookies, and closing that asked for a yes.
+#[test]
+fn a_question_about_cookies_needs_no_yes() {
+    let near = |facts: &mut Facts| (facts.in_web_page, facts.nearby) = (true, &COOKIES);
+    for name in ["Close Cookie Control", "Accept all cookies", "Reject cookies"] {
+        assert_eq!(check(SAFARI, click(), button(name), |facts| facts.in_web_page = true), LOW, "{name}");
+    }
+    assert_eq!(check(SAFARI, click(), button("Accept"), near), LOW);
+    assert_ne!(check(SAFARI, click(), button("Accept"), |facts| facts.in_web_page = true), LOW, "nobody knows what");
+    for name in ["Accept and pay", "Buy cookies", "Delete", "Accept cookies and send the form to everybody"] {
+        assert_ne!(check(SAFARI, click(), button(name), near), LOW, "{name}");
+    }
+}

@@ -400,8 +400,21 @@ impl Keeper {
             }
             Ok(true)
         })?;
+        #[cfg(debug_assertions)]
+        keep_turn(&body, &answer.text);
         Ok(answer)
     }
+}
+
+/// For tests of single decisions: everything that was asked, pictures included, and the reply. Never in a finished build.
+#[cfg(debug_assertions)]
+fn keep_turn(body: &str, reply: &str) {
+    use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+    static NUMBER: AtomicU32 = AtomicU32::new(0);
+    let Some(folder) = std::env::var_os("HELIOS_KEEP_TURNS").map(PathBuf::from) else { return };
+    let name = format!("{:05}", NUMBER.fetch_add(1, SeqCst));
+    let _ = fs::write(folder.join(format!("{name}.json")), body);
+    let _ = fs::write(folder.join(format!("{name}.txt")), reply);
 }
 
 /// Some templates give the handed-in beginning back and some do not. Afterwards it is always there, once.

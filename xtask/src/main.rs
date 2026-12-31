@@ -258,7 +258,12 @@ fn sources(name: &str, folder: &Path) -> Vec<String> {
             && file.ends_with("src/update.rs")
             && text.matches("Command::new(").count() == 1
             && text.contains("Command::new(\"/bin/bash\")");
-        if !MAY_START_PROGRAMS.contains(&name) && !is_updater && (text.contains("process::Command") || text.contains("Command::new(")) {
+        // The trial starts a browser of its own. It is in no finished build, and that is looked at here.
+        let is_trial = name == "helios"
+            && file.ends_with("src/trial.rs")
+            && fs::read_to_string(folder.join("src/main.rs"))
+                .is_ok_and(|main| main.contains("#[cfg(all(target_os = \"macos\", debug_assertions))]\nmod trial;"));
+        if !MAY_START_PROGRAMS.contains(&name) && !is_updater && !is_trial && (text.contains("process::Command") || text.contains("Command::new(")) {
             problems.push(format!("{} starts other programs", file.display()));
         }
     }

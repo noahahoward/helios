@@ -8,6 +8,8 @@ mod hands;
 mod talk;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod tour;
+#[cfg(all(target_os = "macos", debug_assertions))]
+mod trial;
 
 #[cfg(target_os = "macos")]
 mod parts;
@@ -35,6 +37,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(debug_assertions)]
     if std::env::args().nth(1).as_deref() == Some("--use") {
         return hands::use_model();
+    }
+    #[cfg(debug_assertions)]
+    if std::env::args().nth(1).as_deref() == Some("--trial") {
+        return trial::run();
     }
     #[cfg(debug_assertions)]
     if std::env::args().nth(1).as_deref() == Some("--talk") {

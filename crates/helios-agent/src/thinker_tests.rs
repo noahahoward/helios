@@ -82,7 +82,7 @@ fn the_quick_model_asks_and_gets_the_screen_into_the_brief() {
     assert_eq!(phases.last(), Some(&done("It is bold.")), "{phases:?}");
     let (asked, plans) = (t.b.asked(), t.plans());
     assert!(asked[0].contains(OFFERED), "{}", asked[0]);
-    assert!(plans[0].contains("begins: screen of TextEdit") && plans[0].contains("Bold") && plans[0].contains("click (on)"));
+    assert!(plans[0].contains("begins: screen of TextEdit") && plans[0].contains("Bold") && plans[0].contains("click (label, on)"));
     assert!(plans[0].contains("How do I make it bold?") && plans[0].contains("make it bold"));
     assert!(plans[1].contains("You clicked") && plans[1].contains("confirmed"), "{}", plans[1]);
     assert!(!asked[4].contains(OFFERED), "twice is enough");

@@ -71,6 +71,12 @@ pub(crate) struct Seat<'a> {
     pub is_own_tab: bool,
     /// Where that tab is, from the first look at it on. In any other place it is not known whose tab is in front.
     own_place: Option<TabPlace>,
+    /// So that no number ever means something else than before.
+    numbers: Numbers,
+    /// What it was told when it last gave a number that was not that of the name.
+    last_wrong: Option<String>,
+    /// What the model calls the control it has just chosen.
+    pub meant: Option<String>,
     /// The model has not asked for this app.
     pub sat_by_itself: bool,
     /// The app it has looked at last.
@@ -136,6 +142,9 @@ impl Screen {
             sight: self.eyes.as_ref().filter(|_| sees).map(Eyes::open),
             about_picture: "",
             pressed: None,
+            numbers: Numbers::default(),
+            meant: None,
+            last_wrong: None,
             in_vain: HashMap::new(),
             is_own_tab: false,
             own_place: None,
@@ -189,6 +198,123 @@ pub(crate) fn hint(app: &App) -> &'static str {
     }
 }
 
+/// Numbers for controls that hold for a whole task. The model sees its own earlier replies, and what was "e27" there must not
+/// be something else now.
+#[derive(Default)]
+struct Numbers {
+    known: HashMap<String, usize>,
+    last: usize,
+}
+impl Numbers {
+    fn of(&mut self, scene: &Scene) -> Vec<usize> {
+        let name = |pid: u32, element: &Element| {
+            format!("{pid} {:?} {} {} {}", element.role, element.in_page, element.label, element.identifier.as_deref().unwrap_or_default())
+        };
+        let own = scene.tree.elements.iter().map(|element| (name(scene.tree.app.pid, element), element));
+        let all: Vec<_> = own.chain(scene.others.iter().map(|(app, element)| (name(app.pid, element), element))).collect();
+        let mut count: HashMap<&str, usize> = HashMap::new();
+        for (name, _) in &all {
+            *count.entry(name).or_default() += 1;
+        }
+        let mut given = std::collections::HashSet::new();
+        let mut number = |(name, element): &(String, &Element)| {
+            // One of many, or one without a name, is only the same as long as it stands at the same place.
+            let is_one_of_many = count[name.as_str()] > 1 || element.label.trim().is_empty();
+            let key = if is_one_of_many { format!("{name} at {:.0} {:.0}", element.frame.x, element.frame.y) } else { name.clone() };
+            let known = *self.known.entry(key).or_insert_with(|| {
+                self.last += 1;
+                self.last
+            });
+            // Two that nobody can tell apart.
+            if given.insert(known) {
+                return known;
+            }
+            self.last += 1;
+            given.insert(self.last);
+            self.last
+        };
+        all.iter().map(&mut number).collect()
+    }
+}
+
+enum Aim {
+    Right,
+    /// It has named one control and numbered another. The name counts.
+    At(Action),
+    Wrong(String),
+}
+
+/// Whether the control with this number is the one the model speaks of.
+fn aim(scene: &Scene, action: &Action, meant: Option<&str>) -> Aim {
+    let (Some(meant), Action::Click(on) | Action::DoubleClick(on) | Action::RightClick(on)) = (meant, action) else { return Aim::Right };
+    let Some(element) = scene.element(on) else { return Aim::Right };
+    let list = scene.choices().pressable;
+    let with = |on: &str| match action {
+        Action::DoubleClick(_) => Action::DoubleClick(on.into()),
+        Action::RightClick(_) => Action::RightClick(on.into()),
+        _ => Action::Click(on.into()),
+    };
+    // Two numbers and no name: the first is what it meant, and the second only what it had to write.
+    if meant.strip_prefix('e').is_some_and(|number| !number.is_empty() && number.chars().all(|sign| sign.is_ascii_digit())) {
+        let is_there = meant != on && list.iter().any(|id| id == meant);
+        return if is_there { Aim::At(with(meant)) } else { Aim::Right };
+    }
+    let wanted = telling(meant);
+    // "The button" names none.
+    if wanted.is_empty() {
+        return Aim::Right;
+    }
+    let called = |element: &Element| {
+        let all = std::iter::once(&element.label).chain(&element.names).chain(&element.value).chain(&element.identifier);
+        let known: Vec<_> = all.flat_map(|name| telling(name)).collect();
+        wanted.iter().filter(|word| known.iter().any(|known| known == *word || word.len() > 3 && known.contains(word.as_str()))).count()
+    };
+    if called(element) * 2 >= wanted.len() {
+        return Aim::Right;
+    }
+    let fits: Vec<_> = list.iter().filter_map(|id| Some((id, scene.element(id)?))).filter(|(_, other)| called(other) == wanted.len()).collect();
+    // "Play" is the button that says just that, before "Play" anything else.
+    let exact: Vec<_> = fits.iter().filter(|(_, other)| other.label.trim().eq_ignore_ascii_case(meant.trim())).copied().collect();
+    let fits = if exact.is_empty() { fits } else { exact };
+    if let [(on, first), rest @ ..] = &fits[..]
+        && rest.iter().all(|(_, other)| !first.leads_to.is_empty() && other.leads_to == first.leads_to)
+    {
+        return Aim::At(with(on));
+    }
+    let label = clean(&element.label);
+    let is_called = if label.trim().is_empty() { "has no name".to_string() } else { format!("is called \"{}\"", label.chars().take(60).collect::<String>()) };
+    let name = |(id, other): &(&String, &Element)| format!("{id} \"{}\"", clean(&other.label).chars().take(60).collect::<String>());
+    let more = if fits.is_empty() {
+        "Nothing in the list is called what you wrote.".to_string()
+    } else {
+        format!("These are called what you wrote: {}.", fits.iter().take(5).map(name).collect::<Vec<_>>().join(", "))
+    };
+    let point = if scene.view.is_some() { " If you see it in the picture only, use click_at." } else { "" };
+    Aim::Wrong(format!("not done: {on} {is_called}. {more}{point} Look at the list again, and write what stands on the control you choose."))
+}
+
+/// The words of a name that tell it from others.
+fn telling(name: &str) -> Vec<String> {
+    const EMPTY: [&str; 19] =
+        ["the", "a", "an", "button", "link", "field", "tab", "icon", "item", "box", "on", "in", "of", "to", "for", "text", "menu", "e", "and"];
+    let words = name
+        .to_lowercase()
+        .split(|sign: char| !sign.is_alphanumeric())
+        .filter(|word| !word.is_empty() && !EMPTY.contains(word))
+        .map(String::from)
+        .collect::<Vec<_>>();
+    // "New Tab" is more than "new".
+    if words.len() < 2 {
+        name.to_lowercase()
+            .split(|sign: char| !sign.is_alphanumeric())
+            .filter(|word| !word.is_empty() && !["the", "a", "an", "button", "link", "icon"].contains(word))
+            .map(String::from)
+            .collect()
+    } else {
+        words
+    }
+}
+
 /// The app, its window, and where the chosen tab stands in it, in whole points.
 pub(crate) type TabPlace = (u32, Option<helios_platform::WindowMark>, Option<(i64, i64)>);
 pub(crate) fn tab_place(scene: &Scene) -> TabPlace {
@@ -224,7 +350,7 @@ fn goes_there(by_user: &str) -> bool {
 pub(crate) fn goes_step_by_step(label: &str) -> bool {
     let first = label.split_whitespace().next().unwrap_or_default().to_lowercase();
     const STEPS: [&str; 10] = ["next", "previous", "back", "forward", "skip", "increase", "decrease", "increment", "decrement", "delete"];
-    label.chars().count() < 3 || STEPS.contains(&first.as_str())
+    (1..3).contains(&label.chars().count()) || STEPS.contains(&first.as_str())
 }
 
 fn seat_name(app: &Option<App>) -> String {
@@ -283,10 +409,16 @@ impl Seat<'_> {
         }
         let since = Instant::now();
         let mut scene = self.screen.hand.read(&self.work.app)?;
+        // Nobody has waited for this page yet, or it was not done when that was given up.
+        if self.steps == 0 || scene.is_loading() {
+            scene = self.screen.hand.calm(&self.work, scene, stop)?;
+        }
+        let since = if self.steps == 0 { Instant::now() } else { since };
         let closer = self.closer.take();
         if closer.as_deref() == Some("screen") {
             scene.others = self.screen.hand.bars();
         }
+        scene.ids = self.numbers.of(&scene);
         if let Some(sight) = &mut self.sight {
             let hand = &self.screen.hand;
             // The display the window is on, or else the one with the pointer.
@@ -302,9 +434,17 @@ impl Seat<'_> {
         if closer.as_deref() == Some("screen") && scene.others.is_empty() {
             words += "The Dock and the menu bar could not be read.\n";
         }
+        if scene.is_loading() {
+            words += "This page is still loading. Wait for it before you judge it.\n";
+        }
         self.trail.seen(&scene.tree);
         self.now = Some((scene, words.clone(), epoch));
         Ok(words)
+    }
+
+    /// What the control at this place of the list is called by, counted from one.
+    pub fn id_at(&self, place: usize) -> String {
+        self.now.as_ref().map_or_else(|| format!("e{place}"), |(scene, ..)| scene.id_at(place.saturating_sub(1)))
     }
 
     /// The window it has just looked at.
@@ -320,6 +460,15 @@ impl Seat<'_> {
     /// The picture that belongs to it, as a JPEG, and a line about it. Both are empty if the model cannot see.
     pub fn picture(&self) -> (Option<Vec<u8>>, &'static str) {
         (self.now.as_ref().and_then(|(scene, ..)| scene.view.as_ref()).map(|view| view.jpeg.clone()), self.about_picture)
+    }
+
+    /// What kind of picture the model has got, for the journal.
+    pub fn shows(&self) -> &'static str {
+        match self.now.as_ref().and_then(|(scene, ..)| scene.view.as_ref()) {
+            Some(view) if view.is_screen => "picture of the screen",
+            Some(_) => "picture of the window",
+            None => "no picture",
+        }
     }
 
     pub fn choices(&self) -> Option<Choices> {
@@ -359,6 +508,32 @@ impl Seat<'_> {
         self.steps += 1;
         // Nobody writes into the address of a browser to leave it there, and small models forget the return key. With a line break at
         // its end the text is judged, written and sent as one action.
+        // The number has to be that of what the model has named. Otherwise it presses "Products" and says "Play".
+        let meant = self.meant.take();
+        let named = match aim(&scene, &step.action, meant.as_deref()) {
+            Aim::Right => None,
+            Aim::At(action) => Some(Step { action, expect: step.expect.clone() }),
+            Aim::Wrong(why) => {
+                self.failures += if self.last_wrong.as_ref() == Some(&why) { SAME_AGAIN } else { 1 };
+                self.last_wrong = Some(why.clone());
+                self.last = Some(Verdict::Refused);
+                return Ok(why);
+            }
+        };
+        let step = named.as_ref().unwrap_or(step);
+        // The search field on the page of a new tab is only a picture of the one above.
+        let is_new_tab = scene.tree.window.as_ref().is_some_and(|window| window.title.starts_with("New Tab"));
+        let bar = || {
+            (0..scene.tree.elements.len())
+                .find(|place| crate::act::leads_somewhere(&self.work.app, &scene.tree.elements[*place]) && !scene.tree.elements[*place].in_page)
+        };
+        let above = match &step.action {
+            Action::Type { on, text, replace } if is_new_tab && scene.element(on).is_some_and(|field| field.in_page) => {
+                bar().map(|place| Step { action: Action::Type { on: scene.id_at(place), text: text.clone(), replace: *replace }, expect: step.expect.clone() })
+            }
+            _ => None,
+        };
+        let step = above.as_ref().unwrap_or(step);
         let sent = match &step.action {
             Action::Type { on, text, replace } if !text.contains('\n') && goes_there(&self.work.by_user) => scene
                 .element(on)

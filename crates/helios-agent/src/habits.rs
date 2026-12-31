@@ -879,8 +879,9 @@ impl Habits {
                 }
             };
             let label = step.target.as_ref().map(|mark| mark.label.as_str()).unwrap_or_default();
-            let on = match on {
-                Sought::Found(on) => on,
+            let place = |on: &str| on.strip_prefix('e').and_then(|at| at.parse::<usize>().ok()).unwrap_or_default();
+            let (place, on) = match on {
+                Sought::Found(on) => (place(&on), seat.id_at(place(&on))),
                 Sought::Already if number + 1 == habit.steps.len() => {
                     end = if done.is_empty() { End::Already } else { End::Done };
                     break;
@@ -899,7 +900,7 @@ impl Habits {
                 end = End::GaveUp("the next step is not possible on this screen".into());
                 break;
             };
-            let pressed = seat.tree().and_then(|tree| on.strip_prefix('e')?.parse::<usize>().ok().and_then(|at| tree.elements.get(at - 1).cloned()));
+            let pressed = seat.tree().and_then(|tree| tree.elements.get(place.checked_sub(1)?).cloned());
             let before = seat.tree().map(heading).unwrap_or_default();
             let what = seat.describe(&action.action);
             let line = seat.act(&action, stop)?;

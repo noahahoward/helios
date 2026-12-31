@@ -32,6 +32,9 @@ pub struct Scene {
     pub spot: Option<Spot>,
     /// What the Dock and the menu bar show, if the model has asked for it: the app of each, and the control. Numbered after the window.
     pub others: Vec<(App, Element)>,
+    /// The number each control is called by, first those of the window and then the others. In a task a control keeps its number,
+    /// and no other one ever gets it.
+    pub(crate) ids: Vec<usize>,
 }
 
 /// A place on the screen, and the control the app says lies there. None if nobody knows.
@@ -105,22 +108,52 @@ fn gap(one: Rect, other: Rect) -> f64 {
 
 impl Scene {
     pub fn new(tree: Tree) -> Self {
-        Self { tree, window: None, view: None, spot: None, others: vec![] }
+        Self { ids: (1..=tree.elements.len()).collect(), tree, window: None, view: None, spot: None, others: vec![] }
+    }
+
+    /// Whoever adds `others` or numbers of its own keeps `ids` as long as both lists together. Without it they are counted.
+    fn number_at(&self, place: usize) -> usize {
+        self.ids.get(place).copied().unwrap_or(place + 1)
+    }
+    pub(crate) fn id_at(&self, place: usize) -> String {
+        format!("e{}", self.number_at(place))
+    }
+    fn place_of(&self, id: &str) -> Option<usize> {
+        let number: usize = id.strip_prefix('e')?.parse().ok()?;
+        (0..self.tree.elements.len() + self.others.len()).find(|place| self.number_at(*place) == number)
+    }
+
+    /// Which page it is: the title of the window and what stands in the address.
+    pub(crate) fn whereabouts(&self) -> (String, String) {
+        let title = self.tree.window.as_ref().map(|window| window.title.clone()).unwrap_or_default();
+        let address = self.tree.elements.iter().find(|element| !element.in_page && element.role == Role::Field).and_then(|field| field.value.clone());
+        (title, address.unwrap_or_default())
+    }
+
+    /// A browser that has no page yet: it is on its way. Its button for loading again says "Stop" then.
+    pub fn is_loading(&self) -> bool {
+        if helios_actions::Group::of(&self.tree.app.id.0) != Some(helios_actions::Group::Browser) {
+            return false;
+        }
+        let bar = || self.tree.elements.iter().filter(|element| !element.in_page);
+        let stops = bar().any(|element| element.role == Role::Button && element.label.to_lowercase().split_whitespace().next() == Some("stop"));
+        let goes_somewhere = bar().any(|element| element.role == Role::Field && element.value.as_deref().is_some_and(|value| !value.trim().is_empty()));
+        let has_page = self.tree.elements.iter().any(|element| element.in_page);
+        let is_new = self.tree.window.as_ref().is_some_and(|window| window.title.starts_with("New Tab"));
+        stops || goes_somewhere && !has_page && !is_new
     }
 
     fn numbered(&self) -> impl Iterator<Item = (String, &Element)> {
         let all = self.tree.elements.iter().chain(self.others.iter().map(|(_, element)| element));
-        all.enumerate().map(|(number, element)| (format!("e{}", number + 1), element))
+        all.enumerate().map(|(place, element)| (self.id_at(place), element))
     }
     pub fn element(&self, id: &str) -> Option<&Element> {
-        let number: usize = id.strip_prefix('e')?.parse().ok()?;
-        let number = number.checked_sub(1)?;
-        self.tree.elements.get(number).or_else(|| Some(&self.others.get(number - self.tree.elements.len())?.1))
+        let place = self.place_of(id)?;
+        self.tree.elements.get(place).or_else(|| Some(&self.others.get(place - self.tree.elements.len())?.1))
     }
     /// The app and the control, if the id is one of the Dock or the menu bar.
     pub fn other(&self, id: &str) -> Option<&(App, Element)> {
-        let number: usize = id.strip_prefix('e')?.parse().ok()?;
-        self.others.get(number.checked_sub(self.tree.elements.len() + 1)?)
+        self.others.get(self.place_of(id)?.checked_sub(self.tree.elements.len())?)
     }
     /// The smallest control in the list that can be pressed at this place.
     pub fn pressable_at(&self, at: Point) -> Option<&Element> {
@@ -134,10 +167,10 @@ impl Scene {
 
     /// The window for the model. All of it comes from the screen, so it is cleaned of signs that mean something to a model.
     pub fn outline(&self) -> String {
-        let mut outline = tree::outline(&self.tree.menu, &self.tree.elements, OUTLINE, &clean);
+        let mut outline = tree::outline_by(&self.tree.menu, &self.tree.elements, OUTLINE, &|place| self.number_at(place), &clean);
         for (title, is_dock) in [("In the Dock", true), ("At the right of the menu bar", false)] {
             let here = |(app, _): &&(App, Element)| app.id.0.eq_ignore_ascii_case("com.apple.dock") == is_dock;
-            let first = self.tree.elements.len() + 1;
+            let first = self.tree.elements.len();
             let names: Vec<_> = self
                 .others
                 .iter()
@@ -145,7 +178,7 @@ impl Scene {
                 .filter(|(_, other)| here(other))
                 // No quotation mark of its own, or a title could add entries that look like others.
                 .map(|(number, (_, element))| {
-                    format!("e{} \"{}\"", first + number, clean(&element.label).replace('"', "'").chars().take(60).collect::<String>())
+                    format!("{} \"{}\"", self.id_at(first + number), clean(&element.label).replace('"', "'").chars().take(60).collect::<String>())
                 })
                 .collect();
             if !names.is_empty() {

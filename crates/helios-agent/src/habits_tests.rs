@@ -109,7 +109,7 @@ fn what_only_seems_to_have_worked_is_neither_saved_nor_believed() {
 /// The button changes only after the replay has given up on it: the model must not press it back.
 #[test]
 fn after_giving_up_the_model_knows_what_was_done_and_does_not_press_again() {
-    let click = does(r#""do":"click","on":"e1""#);
+    let click = does(r#""do":"click","on":"e4""#); // "Play" is new, so it has a number of its own
     let b = taught("habit-late", &[&click, &says_done()]);
     b.screen.world().on_press.clear();
     b.screen.world().tree.elements.push(control(Role::Slider, "Seek", 2));
@@ -174,8 +174,11 @@ fn a_damaged_or_open_file_is_ignored() {
 fn a_new_tab_is_opened_from_any_app_that_the_wish_names_and_on_any_page() {
     let press = does(r#""do":"press","keys":"cmd+t","times":1"#);
     let b = Bench::new("habit-tab", bold(), &[&press, &says_done()]);
-    b.screen.world().tree.app.name = "Brave Browser".into();
-    b.screen.world().front.name = "Brave Browser".into();
+    {
+        let mut world = b.screen.world();
+        world.tree.app = App { id: AppId("com.brave.Browser".into()), name: "Brave Browser".into(), ..world.tree.app.clone() };
+        world.front = world.tree.app.clone();
+    }
     // Four events make cmd+t.
     let tab = |b: &Bench, events: usize, title: &'static str| {
         let screen = b.screen.clone();
@@ -187,7 +190,7 @@ fn a_new_tab_is_opened_from_any_app_that_the_wish_names_and_on_any_page() {
     b.input.log();
     // Said from another app, which has to be left first.
     let mail = App { pid: 9, id: AppId("com.apple.mail".into()), name: "Mail".into() };
-    let brave = (AppId("com.apple.TextEdit".into()), "Brave Browser".into(), PathBuf::from("/Applications/Brave Browser.app"));
+    let brave = (AppId("com.brave.Browser".into()), "Brave Browser".into(), PathBuf::from("/Applications/Brave Browser.app"));
     b.screen.world().installed = vec![brave];
     b.screen.world().front = mail.clone();
     tab(&b, 8, "Another New Tab");
@@ -195,7 +198,7 @@ fn a_new_tab_is_opened_from_any_app_that_the_wish_names_and_on_any_page() {
     let end = Mutex::new(None);
     b.answers.run(task, b.signal.token(), &|phase| *lock(&end) = Some(phase));
     assert_eq!(end.into_inner().unwrap(), Some(done("Done.")));
-    assert_eq!(b.screen.log(), ["open com.apple.TextEdit"]);
+    assert_eq!(b.screen.log(), ["open com.brave.Browser"]);
     assert_eq!((b.input.log().len(), b.asked().len()), (4, asked), "{}", saved(&b));
     assert!(saved(&b).contains(r#""host":"""#));
 }

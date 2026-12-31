@@ -166,7 +166,7 @@ fn works_in_an_app_and_answers() {
     assert!(asked[1..].iter().all(|asked| asked.matches("begins: screen of TextEdit").count() == 1), "only the newest window");
     let system = |asked: &str| asked.split("\"role\":\"").nth(1).unwrap().to_string();
     assert!(system(&asked[0]).starts_with("system"));
-    assert!(system(&asked[0]).contains("click (on)") && asked.iter().all(|one| system(one) == system(&asked[0])), "the engine reads it only once");
+    assert!(system(&asked[0]).contains("click (label, on)") && asked.iter().all(|one| system(one) == system(&asked[0])), "the engine reads it only once");
 }
 
 #[test]
@@ -707,7 +707,7 @@ fn the_page_of_a_browser_is_there_at_the_first_look() {
 /// Seen by the owner: a video was played and paused again and again.
 #[test]
 fn what_has_worked_is_not_undone_by_pressing_it_again() {
-    let b = Bench::new("flips", vec![control(Role::Button, "Play", 0)], &[USE, CLICK, CLICK, &says("It plays.")]);
+    let b = Bench::new("flips", vec![control(Role::Button, "Play", 0)], &[USE, CLICK, &CLICK.replace("e1", "e2"), &says("It plays.")]);
     b.screen.on_press("Play", |world| world.tree.elements[0] = control(Role::Button, "Pause", 0));
     b.screen.on_press("Pause", |world| world.tree.elements[0] = control(Role::Button, "Play", 0));
     assert_eq!(b.last("play the video"), done("It plays."));
@@ -1116,4 +1116,100 @@ fn only_words_about_a_button_forbid_it() {
     assert!(speaks_of("not the submit button", "Submit") && speaks_of("don't dig deeper", "Dig deeper Enter"));
     assert!(!speaks_of("the goal is to be as rare as possible. Do research.", "Dig deeper Enter"));
     assert!(!speaks_of("choose more", "More actions") && !speaks_of("no", ""));
+}
+
+/// "e27" was a link to the game, and two steps later "Minimize window". The model saw its own old number and pressed it.
+#[test]
+fn a_number_never_means_something_else() {
+    let elements = |names: &[&str]| names.iter().enumerate().map(|(at, name)| control(Role::Button, name, at as i32 as _)).collect::<Vec<_>>();
+    let click = r#"{"say":"","do":"click","label":"Game","on":"e2","expect":""}"#;
+    let b = Bench::new("numbers", elements(&["Back", "Game", "Close"]), &[USE, click, &says("There it is.")]);
+    let now = elements(&["Minimize", "Back", "Play", "Close"]);
+    b.screen.on_press("Game", move |world| world.tree.elements = now.clone());
+    b.last("open the game");
+    let last = b.asked().last().unwrap().clone();
+    let id = |name: &str| {
+        last.split("begins: screen")
+            .last()
+            .unwrap()
+            .split(&format!(" button \\\"{name}\\\""))
+            .next()
+            .unwrap()
+            .rsplit(' ')
+            .next()
+            .unwrap()
+            .rsplit('n')
+            .next()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!([id("Back"), id("Close"), id("Minimize"), id("Play")], ["e1", "e3", "e4", "e5"], "{last}");
+}
+
+/// It said "Play" and gave the number of "Products", or of a button without a name.
+#[test]
+fn the_name_counts_and_not_a_wrong_number() {
+    let page =
+        || vec![control(Role::Button, "Products", 0), control(Role::Button, "PLAY NOW", 1), control(Role::Button, "", 2), control(Role::Button, "Search", 3)];
+    let run = |what: &str, on: &str| {
+        let click = format!(r#"{{"say":"","do":"click","label":"{what}","on":"{on}","expect":""}}"#);
+        let b = Bench::new("names", page(), &[USE, &click, &says("Yes.")]);
+        b.last("play the game");
+        (b.screen.log(), b.asked()[2].clone())
+    };
+    assert_eq!(run("Play now", "e2").0, ["press play now"], "right");
+    assert_eq!(run("PLAY NOW button", "e1").0, ["press play now"], "the name, not the number");
+    for (what, on, told) in [("Tetris result", "e3", "has no name"), ("Tetris game link", "e4", "is called")] {
+        let (log, asked) = run(what, on);
+        assert!(log.is_empty() && asked.contains(told), "{what}: {log:?} {asked}");
+    }
+    assert_eq!(run("the button", "e4").0, ["press search"], "it has named none");
+}
+
+/// The page was still coming, the model took it for empty and loaded it again.
+#[test]
+fn a_page_is_looked_at_when_it_is_there() {
+    let on_page = |name: &str, at: i32| Element { in_page: true, page: "https://example.com/game".into(), ..control(Role::Button, name, at as _) };
+    let bar = || Element { value: Some("example.com/game".into()), ..control(Role::Field, "Address and search bar", 0) };
+    let b = browser(
+        "loads",
+        "Results - Brave",
+        vec![bar(), on_page("Details", 1)],
+        &[r#"{"say":"","do":"click","label":"Details","on":"e2","expect":""}"#, &says("It is there.")],
+    );
+    b.screen.on_press("Details", move |world| {
+        world.tree.window.as_mut().unwrap().title = "Untitled - Brave".into();
+        world.tree.elements = vec![bar()];
+    });
+    let screen = b.screen.clone();
+    let comes = thread::spawn(move || {
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while screen.world().tree.elements.len() > 1 && std::time::Instant::now() < end {
+            thread::sleep(Duration::from_millis(5));
+        }
+        thread::sleep(Duration::from_millis(700));
+        let mut world = screen.world();
+        world.tree.window.as_mut().unwrap().title = "Game - Brave".into();
+        world.tree.elements = vec![bar(), on_page("PLAY NOW", 1)];
+    });
+    b.last("click details and play the game");
+    comes.join().unwrap();
+    let last = b.asked().last().unwrap().clone();
+    assert!(last.contains("PLAY NOW") && !last.contains("still loading"), "{}", last.rsplit("begins: result]").next().unwrap_or_default());
+}
+
+/// Asked from a text editor, a new tab was opened there.
+#[test]
+fn tabs_and_games_are_for_the_browser() {
+    use crate::looks::{is_for_a_browser, named_for_it, needs_look};
+    for wish in ["Open a new tab and play Tetris.", "open new tab", "play tetris", "go to the website of the museum"] {
+        assert!(is_for_a_browser(wish, false), "{wish}");
+    }
+    for wish in ["play some music", "play it", "undo that", "make the title bold"] {
+        assert!(!is_for_a_browser(wish, false), "{wish}");
+    }
+    assert!(!is_for_a_browser("open a new tab", true), "a terminal has tabs of its own");
+    let find = |name: &str| (name.to_lowercase() == "brave").then(|| "Brave Browser".to_string());
+    assert_eq!(named_for_it("Play Tetris in that new Brave app.", &find).as_deref(), Some("Brave Browser"));
+    assert!(needs_look("when was this built?", false) && !needs_look("when was the Eiffel Tower built?", false));
 }

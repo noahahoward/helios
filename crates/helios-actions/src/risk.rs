@@ -498,7 +498,19 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
         is_youtube(facts.page_address) && leads_on && matches!(role, Role::Button | Role::Link | Role::Image)
     });
     let is_channel = |other: &str| channel.is_some_and(|channel| other == channel || other == name.label);
-    let is_harmless = in_page && all.iter().all(|name| is(words::without_key(name), words::PAGE_HARMLESS) || is_channel(name));
+    // Every page asks about its cookies, and whoever looks something up has to get past that.
+    let speaks_of_cookies = |text: &str| says(text, "cookie|cookies");
+    let is_about_cookies = |name: &str| is(name, "accept|reject|decline|close|deny") && facts.nearby.iter().any(|text| speaks_of_cookies(text));
+    let ends_cookies = |name: &str| {
+        speaks_of_cookies(name)
+            && words::plain(name)
+                .split_whitespace()
+                .next()
+                .is_some_and(|first| ["close", "accept", "reject", "decline", "deny", "dismiss", "allow"].contains(&first))
+            && words::count(name) <= 5
+    };
+    let is_harmless = in_page
+        && all.iter().all(|name| is(words::without_key(name), words::PAGE_HARMLESS) || is_channel(name) || is_about_cookies(name) || ends_cookies(name));
     let is_calculator = facts.app.eq_ignore_ascii_case("com.apple.calculator");
     let is_half_read = facts.is_half_read || facts.dialog.iter().any(|text| words::is_cut(text));
     // In a dialog any name may be the yes. Only the ways out are known.

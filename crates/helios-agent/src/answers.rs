@@ -112,6 +112,8 @@ const MOST_STEPS: usize = 6;
 const MOST_SEARCHES: usize = 3;
 /// So often in a row it may do the same thing again or look for something that is not there. Then only an answer is left.
 const MOST_CIRCLES: usize = 2;
+/// Two wishes closer together than this belong together.
+const GOES_ON: Duration = Duration::from_secs(120);
 /// And so often it may ask the user.
 const MOST_QUESTIONS: usize = 2;
 /// So often an answer that does not fit to what was done is given back to the model. Then the user is told.
@@ -198,6 +200,8 @@ pub trait Hands: Send + Sync {
 struct Talk {
     turns: Vec<Turn>,
     last: Option<Instant>,
+    /// The app the last task has worked in, when that was, and the number of the app the user has spoken from.
+    worked_in: Option<(App, Instant, u32)>,
     outside: String,
     has_files: bool,
     /// What stood in files and windows. It must not get into a search or into a page.
@@ -472,9 +476,21 @@ impl Answers {
         // Whoever asks from an app that plays nothing means the browser that runs.
         let is_elsewhere = looks::is_about_a_video(&order) && !task.starting_app.as_ref().is_some_and(plays);
         let plays_there = || apps.filter(|_| is_elsewhere).and_then(|screen| screen.hand.apps.running().into_iter().find(plays)).map(|app| app.name);
+        let from = task.starting_app.as_ref();
+        let is_browser = |app: &App| Group::of(&app.id.0) == Some(Group::Browser);
+        // A page, a tab or a game is a matter for the browser, from wherever it is asked for.
+        let is_for_browser = !from.is_some_and(is_browser) && looks::is_for_a_browser(&order, from.is_some_and(|app| looks::has_tabs(&app.id.0)));
+        let running = || apps.map(|screen| screen.hand.apps.running()).unwrap_or_default();
+        // Who speaks from the same place as a moment ago goes on with what the two were at.
+        let went_on = lock(&self.talk).worked_in.clone().filter(|(_, when, there)| {
+            when.elapsed() < GOES_ON && from.is_some_and(|from| from.pid == *there) && looks::needs_hands(&order) && !looks::means_here(&order)
+        });
+        let there_before = went_on.map(|(app, ..)| app).filter(|app| running().iter().any(|one| one.pid == app.pid));
+        let browser =
+            || there_before.clone().filter(is_browser).or_else(|| running().into_iter().find(is_browser)).filter(|_| is_for_browser).map(|app| app.name);
         let is_for = || {
-            let named = looks::named_for_it(&order, &find).or_else(plays_there);
-            named.or_else(|| looks::apps_for(&order).iter().find_map(|name| find(name)))
+            let named = looks::named_for_it(&order, &find).or_else(plays_there).or_else(browser);
+            named.or_else(|| looks::apps_for(&order).iter().find_map(|name| find(name))).or_else(|| there_before.clone().map(|app| app.name))
         };
         if let (Some(screen), Some(app), Some(find)) = (apps, &task.starting_app, &results) {
             seat = self.sit_here(screen, app, task, &by_user, sees, stop)?;
@@ -487,7 +503,7 @@ impl Answers {
         } else if let (Some(screen), Some(app)) = (apps, is_for())
             && seat.is_none()
             && task.starting_app.as_ref().is_none_or(|here| here.name != app)
-            && (looks::needs_look(&order, false) || !looks::apps_for(&order).is_empty())
+            && (is_for_browser || looks::needs_look(&order, false) || !looks::apps_for(&order).is_empty())
         {
             let (sits, line, verdict) = screen.sit(&app, &find, task, &by_user, sees, stop)?;
             self.journal.note("helios", || format!("goes to {app}, because it is for that: {line}"));
@@ -502,6 +518,7 @@ impl Answers {
             seat = sits;
         } else if let (Some(screen), Some(app)) = (apps, &task.starting_app)
             && seat.is_none()
+            && !is_for_browser
             && (looks::needs_look(&order, was_in_app) || !looks::apps_for(&order).is_empty())
         {
             seat = self.sit_here(screen, app, task, &by_user, sees, stop)?;
@@ -602,15 +619,19 @@ impl Answers {
             })?;
             turns += 1;
             self.journal.note(&name, || {
-                let sees = seat.as_ref().and_then(Seat::app_and_size).map_or_else(String::new, |(app, size)| format!("(sees {size} controls of {app}) "));
+                let shown = seat.as_ref().map_or("", Seat::shows);
+                let sees =
+                    seat.as_ref().and_then(Seat::app_and_size).map_or_else(String::new, |(app, size)| format!("(sees {size} controls of {app}, {shown}) "));
                 sees + &reply.text
             });
             let action = choices.as_ref().filter(|_| !reply.is_cut_off).and_then(|choices| {
                 let json = helios_core::Json::parse(reply.text.trim().as_bytes()).ok()?;
                 let say = bare(json.get("say").and_then(helios_core::Json::as_str).unwrap_or_default()).to_string();
-                Some((say, choices.read(&json)?.ok()?))
+                let meant = helios_actions::Choices::meant(&json).map(String::from);
+                Some((say, choices.read(&json)?.ok()?, meant))
             });
-            if let (Some((say, step)), Some(sits)) = (action, &mut seat) {
+            if let (Some((say, step, meant)), Some(sits)) = (action, &mut seat) {
+                sits.meant = meant;
                 failures = 0;
                 if may == May::Ask {
                     // Whatever is chosen, it is chosen again afterwards: by then this window is old.
@@ -842,6 +863,9 @@ impl Answers {
         }
         let is_settled = !is_lost && seat.as_ref().is_none_or(Seat::is_settled);
         let trail = seat.as_mut().filter(|seat| !seat.work.has_asked).map(|seat| std::mem::take(&mut seat.trail));
+        if let (Some(sits), Some(from)) = (&seat, &task.starting_app) {
+            lock(&self.talk).worked_in = Some((sits.work.app.clone(), Instant::now(), from.pid));
+        }
         drop(seat);
         // Where the user was then does not matter any more.
         if let Some(Part::Text(text)) = question.parts.last_mut() {
