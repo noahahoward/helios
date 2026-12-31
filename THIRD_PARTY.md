@@ -23,6 +23,9 @@ Rust crates of the new version, each with the crates it needs (exact versions in
 | objc2-screen-capture-kit | MIT, Zlib or Apache-2.0 | Pictures of windows and displays, taken by macOS |
 | objc2-vision | MIT, Zlib or Apache-2.0 | Reads the words in a picture, on the Mac itself |
 | objc2-image-io | MIT, Zlib or Apache-2.0 | Pictures as JPEG for the models, without a picture library of our own |
+| objc2-avf-audio | MIT, Zlib or Apache-2.0 | Microphone, loudspeaker and the voice of macOS |
+| objc2-speech | MIT, Zlib or Apache-2.0 | Turns speech into text with the dictation of macOS, on this computer only |
+| objc2-exception-helper | MIT, Zlib or Apache-2.0 | Comes with objc2: the sound part of macOS throws at mistakes, which would end Helios |
 
 Planned: [llama.cpp-omni](https://github.com/tc-mb/llama.cpp-omni) (MIT) for the optional voice of MiniCPM-o.
 

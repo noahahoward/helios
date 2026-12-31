@@ -177,6 +177,43 @@ fn next(tour: Rc<Tour>, mut steps: VecDeque<Step>) {
     });
 }
 
+/// Says what the model wants to do and does only what nobody can see: a test must not open anything on somebody's computer.
+struct DryHands(Arc<helios_ui::AppHands>);
+impl helios_agent::answers::Hands for DryHands {
+    fn tools(&self) -> Vec<helios_agent::tools::Tool> {
+        self.0.tools()
+    }
+    fn find_app(&self, name: &str) -> Option<String> {
+        self.0.find_app(name)
+    }
+    fn open_app(&self, name: &str) -> helios_core::Result<String> {
+        println!("  tool: open_app {name}");
+        Ok(format!("{name} is open and in front."))
+    }
+    fn open_page(&self, address: &str) -> helios_core::Result<String> {
+        println!("  tool: open_page {address}");
+        Ok("The page is open in the user's browser.".into())
+    }
+    fn timer(&self, minutes: u32, about: &str) -> helios_core::Result<String> {
+        println!("  tool: timer {minutes} {about}");
+        Ok(format!("The user will be reminded in {minutes} minutes."))
+    }
+    fn remember(&self, text: &str) -> helios_core::Result<String> {
+        println!("  tool: remember {text}");
+        Ok("It is noted.".into())
+    }
+    fn search(&self, query: &str, is_stopped: &dyn Fn() -> bool) -> helios_core::Result<String> {
+        let start = Instant::now();
+        let found = self.0.search(query, is_stopped);
+        let what = found.as_ref().map_or_else(|problem| problem.message(), |found| format!("{} letters", found.chars().count()));
+        println!("  tool: search {query} -> {what}, {} ms", start.elapsed().as_millis());
+        found
+    }
+    fn now(&self) -> String {
+        self.0.now()
+    }
+}
+
 /// `helios --ask MODEL QUESTION [FILE]`: loads this model as the app does, asks, and says how long everything took. Without
 /// windows. It loads a model, so run it through scripts/heavy.sh.
 pub fn ask() -> Result<(), Box<dyn Error>> {
@@ -197,7 +234,7 @@ pub fn ask() -> Result<(), Box<dyn Error>> {
         Attachment { path, kind: if is_picture { AttachmentKind::Picture } else { AttachmentKind::File }, bytes }
     });
     let signal = StopSignal::default();
-    let hands = crate::parts::hands(&settings, crate::parts::search(), |about| println!("reminder: {about}"));
+    let hands = Arc::new(DryHands(crate::parts::hands(&settings, crate::parts::search(), |_| ())));
     let answers = Answers::new(shelf.keeper().clone(), hands, signal.clone(), settings);
     let attachments: Vec<_> = files.collect();
     for turn in ["first", "second"] {
@@ -432,4 +469,91 @@ fn numbers(shot: &dyn Fn() -> helios_platform::Shot, mut elements: Vec<helios_pl
         prints[0].is_some() && !prints[0].as_ref().zip(prints[1].as_ref()).is_some_and(|(one, other)| one.differs(other)),
         elements.len() - before,
     )
+}
+
+/// `helios --hear FILE`: the voice of the system speaks ten sentences into memory and the dictation of the system writes them down,
+/// through the same parts as in the app. Opens no microphone, plays nothing and never asks for a permission. The file gets
+/// numbers only. Start it with `open`, so that the permission of Helios counts and not that of the terminal.
+pub fn hear() -> Result<(), Box<dyn Error>> {
+    use helios_mac::{MacListener, MacSpeaker, run_main_loop};
+    use helios_platform::{Clip, Listener, Permission, Permissions, Speaker};
+    use helios_voice::wrong_words;
+    use std::sync::mpsc::{Receiver, channel};
+
+    const SENTENCES: [&str; 10] = [
+        "Open the report about the new kitchen.",
+        "Which of these letters came from the bank?",
+        "Make a folder for the pictures of our holiday.",
+        "Write to my sister that the train is late.",
+        "Close every window except the calendar.",
+        "Please read me the last message again.",
+        "Move the old invoices into the archive.",
+        "How much space is left on this computer?",
+        "Play something quiet while I am cooking.",
+        "Remind me tomorrow morning to water the plants.",
+    ];
+    /// The system answers on the main thread, so its loop has to run meanwhile.
+    fn wait<T>(told: &Receiver<T>) -> Option<T> {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(20) {
+            run_main_loop(Duration::from_millis(2));
+            if let Ok(answer) = told.try_recv() {
+                return Some(answer);
+            }
+        }
+        None
+    }
+
+    let file = std::env::args().nth(2).ok_or("helios --hear FILE")?;
+    let (speaker, listener) = (MacSpeaker::default(), MacListener::new("en-US"));
+    let ready = listener.ready();
+    let state = |code: Option<&'static str>| code.unwrap_or("yes");
+    let mut report = format!(
+        "microphone and dictation allowed: {:?}\nworks without the internet: {:?}\nready: {}\n",
+        MacPermissions.state(Permission::Microphone),
+        listener.works_here(),
+        state(ready.as_ref().err().map(|problem| problem.code.word()))
+    );
+    let (mut wrong, mut total, mut times) = (0, 0, vec![]);
+    for (number, sentence) in (1u32..).zip(SENTENCES) {
+        let (tell, told) = channel();
+        let start = Instant::now();
+        speaker.speak(sentence, Box::new(move |clip| _ = tell.send(clip)));
+        let clip = wait(&told).ok_or("the voice did not answer")??;
+        report += &format!("{number}: {} ms of speech made in {} ms", clip.lasts().as_millis(), start.elapsed().as_millis());
+        if ready.is_ok() {
+            let (tell, told) = channel();
+            listener.begin(number, Arc::new(move |_, words| _ = tell.send(words)))?;
+            // As fast as from a microphone, with the pause after which an utterance is over.
+            let pause = helios_core::tunables::UTTERANCE_PAUSE.as_secs_f64();
+            let silence = vec![0.0; (f64::from(clip.rate) * pause) as usize];
+            for piece in [clip.samples, silence].concat().chunks(clip.rate as usize / 10) {
+                let piece = Clip { rate: clip.rate, samples: piece.to_vec() };
+                listener.hear(&piece);
+                run_main_loop(piece.lasts());
+            }
+            let end = Instant::now();
+            listener.finish();
+            let heard = loop {
+                match wait(&told) {
+                    Some(Ok(words)) if !words.is_final => {}
+                    Some(Ok(words)) => break Ok(words.text),
+                    Some(Err(problem)) => break Err(problem.code.word()),
+                    None => break Err("no answer"),
+                }
+            };
+            let time = end.elapsed().as_millis();
+            let (bad, all) = wrong_words(sentence, heard.as_deref().unwrap_or_default());
+            (wrong, total) = (wrong + bad, total + all);
+            times.push(time);
+            report += &format!(", {bad} of {all} words wrong, final after {time} ms, {}", state(heard.err()));
+        }
+        report += "\n";
+    }
+    times.sort();
+    if let (Some(middle), Some(longest)) = (times.get(times.len() / 2), times.last()) {
+        report += &format!("all: {wrong} of {total} words wrong, final after {middle} ms, longest {longest} ms\n");
+    }
+    fs::write(file, report)?;
+    Ok(())
 }

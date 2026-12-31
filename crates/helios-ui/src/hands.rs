@@ -69,7 +69,7 @@ fn found(hits: &[Hit]) -> String {
 
 impl Hands for AppHands {
     fn tools(&self) -> Vec<Tool> {
-        vec![Tool::Calculate, Tool::OpenApp, Tool::OpenPage, Tool::Timer, Tool::Remember]
+        vec![Tool::Calculate, Tool::OpenApp, Tool::OpenPage, Tool::Timer, Tool::Remember, Tool::Search]
     }
 
     fn find_app(&self, name: &str) -> Option<String> {
@@ -157,6 +157,7 @@ mod tests {
         );
         assert!(found(&[]).starts_with("Nothing was found"));
         let (hands, ..) = hands("search");
+        assert!(hands.tools().contains(&Tool::Search), "otherwise no model ever searches");
         assert_eq!(hands.search("sun", &|| false).unwrap_err().code, ErrorCode::SearchNotInstalled);
         assert_eq!(hands.now(), "Sunday, 1 March 2026, 09:05");
     }

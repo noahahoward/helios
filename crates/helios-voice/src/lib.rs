@@ -1,0 +1,14 @@
+//! Talking to Helios: when somebody speaks, what counts as a command, what Helios says aloud and that it never listens to
+//! itself. Knows no system and no model.
+#![forbid(unsafe_code)]
+mod commands;
+mod control;
+mod ear;
+mod echo;
+mod reply;
+
+pub use commands::{Command, command, wrong_words};
+pub use control::{News, Order, Scene, State, VoiceControl};
+pub use ear::Ear;
+pub use echo::Echo;
+pub use reply::{Reply, SPOKEN_REPLIES, SpokenReplies, readable, sentences, speaks};

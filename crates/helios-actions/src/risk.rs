@@ -103,6 +103,8 @@ pub struct Facts<'a> {
     pub nearby: &'a [String],
     pub in_dialog: bool,
     pub in_web_page: bool,
+    /// The address of the page the target is on.
+    pub page_address: Option<&'a str>,
     /// The address in the target or in the typed text is one the user wrote, or nothing from outside was read yet.
     pub is_known_address: bool,
     /// Something on this computer is reading a password right now.
@@ -149,7 +151,10 @@ struct Name<'a> {
     leads_to: &'a str,
 }
 
-fn leads_to_a_page(address: &str) -> bool {
+fn leads_to_a_page(address: &str, here: Option<&str>) -> bool {
+    if here.is_some_and(|here| here.split('#').next() == Some(address)) {
+        return false;
+    }
     (address.starts_with("https://") || address.starts_with("http://")) && !address.contains('#')
 }
 
@@ -259,7 +264,10 @@ fn on_return<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
     let default = facts.default_button.filter(|_| facts.target.is_none_or(|target| target.role != Role::TextArea && target.role != Role::MenuItem));
     match facts.target {
         None => all.push(Anything),
-        Some(target) if is_address(facts, target) => all.extend(results(facts, target).into_iter().map(Go)),
+        Some(target) if is_address(facts, target) => {
+            all.extend(results(facts, target).into_iter().map(Go));
+            all.extend(is_mixed(facts, target).then_some(Anything));
+        }
         Some(target) if takes_text(Some(target)) => all.extend(default.is_none().then_some(Enter(target))),
         Some(target) => all.extend(press(facts, Some(target))),
     }
@@ -269,9 +277,15 @@ fn on_return<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
             all.push(Save(save.name.into()));
             // The name that is being typed in this very moment.
             all.extend(facts.target.filter(|_| matches!(facts.action, Action::Type { .. })).into_iter().flat_map(|target| results(facts, target)).map(Save));
+            all.extend(facts.target.filter(|target| is_mixed(facts, target)).map(|_| Anything));
         }
     }
     all
+}
+
+/// Something is added to what stands there, and nobody knows where. The model can replace the whole text instead.
+fn is_mixed(facts: &Facts, target: &Target) -> bool {
+    matches!(facts.action, Action::Type { replace: false, .. }) && !target.value.is_empty()
 }
 
 /// What may stand in the field when the return key comes. Nobody knows what is selected there and where the cursor is, so it is
@@ -410,12 +424,12 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
     }
     // The name of a file, a headline or a tab is only a name, unless it is nothing but a command.
     // What a page calls a tab may be anything. A longer link is a headline only if it really leads somewhere.
-    // With a price in it, or if it stays on the same page, it may be a button after all.
-    let is_long = all.iter().all(|name| words::count(name) > 2 && !words::is_price(name));
-    let is_headline = role == Role::Link && is_long && leads_to_a_page(name.leads_to);
+    let has_price = all.iter().any(|name| words::is_price(name)) || facts.nearby.iter().any(|text| words::is_price(text));
+    // With a price beside it, if it stays on the same page, or if it speaks to the user, it may be a button after all.
+    let is_story = all.iter().all(|name| words::count(name) > 2 && !words::is_order(name)) && !has_price;
+    let is_headline = role == Role::Link && is_story && leads_to_a_page(name.leads_to, facts.page_address);
     let is_only_name = is_content || !in_page && matches!(role, Role::Tab | Role::Popup | Role::Disclosure) || is_headline;
     let hits = |list: &str| all.iter().any(|name| if is_only_name { is(name, list) } else { says(name, list) });
-    let has_price = all.iter().any(|name| words::is_price(name)) || facts.nearby.iter().any(|text| words::is_price(text));
     let is_switch = matches!(role, Role::Checkbox | Role::Radio);
     let mut found = vec![];
     let mut ask = |applies: bool, rule, category| {

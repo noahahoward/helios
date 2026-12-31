@@ -381,7 +381,7 @@ fn is_switched(one: &[State], other: &[State]) -> bool {
 fn is_called_the_same(element: &Element) -> bool {
     let alone = Limits { visited: 1, listed: 1, depth: 2, children: 80, total: std::time::Duration::from_millis(300) };
     let now = native(element).ok().and_then(|node| tree::read(&Reading, vec![node.clone()], EVERYWHERE, Context::window(), alone).0.pop());
-    now.is_some_and(|now| now.names == element.names && now.leads_to == element.leads_to)
+    now.is_some_and(|now| (now.is_sure || !element.is_sure) && now.names == element.names && now.leads_to == element.leads_to)
 }
 fn is_same(one: Rect, other: Rect) -> bool {
     [one.x - other.x, one.y - other.y, one.width - other.width, one.height - other.height].iter().all(|gap| gap.abs() <= SAME)

@@ -79,3 +79,17 @@ pub fn is_address(text: &str) -> bool {
     let is_number = first.parse::<f64>().is_ok() && (!first.contains('.') || all.next().is_some());
     first.is_empty() || !is_number && first.contains(['.', '/', ':', '\\', '[', '%']) || first.to_lowercase().starts_with("0x")
 }
+
+/// "Delete your account" tells the computer something, "How to delete an account" and "Share prices fall" do not.
+pub fn is_order(label: &str) -> bool {
+    let label = plain(label);
+    let first = |list: &str| {
+        list.split('|').any(|verb| {
+            label
+                .strip_prefix(&format!(" {} ", verb.trim()))
+                .and_then(|rest| rest.split(' ').next())
+                .is_some_and(|next| ["my", "your", "this", "these", "it", "all", "now", "and"].contains(&next))
+        })
+    };
+    [SEND, PAY, DELETE, INSTALL, ACCOUNT, SUBMIT, "cancel|close|stop|end|confirm"].iter().any(|list| first(list))
+}

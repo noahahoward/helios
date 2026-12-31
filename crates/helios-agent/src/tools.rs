@@ -51,12 +51,14 @@ impl Tool {
         match self {
             Tool::Answer => "answer (text) says the answer. Use it as soon as you know it",
             Tool::Calculate => "calculate (expression) for every calculation, for example \"18% of 2450\"",
-            Tool::OpenApp => "open_app (name) opens an app or brings it to the front",
-            Tool::OpenPage => "open_page (address) opens a web page in the user's browser, beginning with https://",
-            Tool::Timer => "timer (minutes, about) reminds the user later",
+            Tool::OpenApp => "open_app (name) opens an app or brings it to the front, only if the user wants the app. You cannot see what is in it",
+            Tool::OpenPage => {
+                "open_page (address) opens a web page for the user, beginning with https://, only if the user wants to see it. You cannot read it"
+            }
+            Tool::Timer => "timer (minutes, about) reminds the user later, only if the user asks for a reminder",
             Tool::Remember => "remember (text) keeps a fact for all later talks, only if the user asks for it",
             Tool::Search => {
-                "search (query) looks something up on the web: everything recent, and what you do not know for sure. Then name the page the answer comes from"
+                "search (query) looks something up on the web and gives you what the pages say: weather, news, prices, opening times, everything recent, and what you do not know for sure. Then name the page the answer comes from"
             }
         }
     }

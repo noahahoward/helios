@@ -1,0 +1,490 @@
+//! Decides when somebody speaks to Helios, what is done with it, and when Helios speaks itself. It has no way to say yes to
+//! anything: an approval is given on the screen, never by voice, because nobody knows whose voice it was.
+use crate::{
+    Command, Ear, Echo, command,
+    commands::{plain, stop_of},
+};
+use helios_core::{Arbiter, ErrorCode, Hold, Problem, Result, tunables::*};
+use helios_platform::{Clip, Listener, Mic, Sound, Speaker, Words};
+use std::{
+    collections::VecDeque,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+/// What the parts tell, from any thread. Bring it to the thread of the control and hand it to `take`.
+pub struct News(Inner);
+enum Inner {
+    Mic(u32, Mic),
+    Words(u32, Result<Words>),
+    Made(u32, Result<Clip>),
+    Played(u32, Result<()>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum State {
+    Off,
+    /// Asked for, but the microphone does not hear yet.
+    Opening,
+    Listening,
+    /// Somebody speaks. What was understood so far.
+    Hearing(String),
+    Working,
+    Speaking,
+}
+
+/// What Helios is busy with. The interface says so, because voice does not know tasks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Scene {
+    #[default]
+    Idle,
+    Working,
+    /// It asked the user something and waits. Words can answer that.
+    Question,
+    /// It waits for a yes on the screen. Words never answer that.
+    Approval,
+}
+
+/// What the interface has to do now, before it hands over the next news. Text is what the user said, unchanged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Order {
+    Command(Command),
+    NewTask(String),
+    Answer(String),
+    AddToTask(String),
+    /// Show "Please say that again." Somebody spoke while Helios did, so nobody knows whose words they are. Helios is silent now.
+    SayAgain,
+    /// Show "Please confirm on the screen."
+    ConfirmOnScreen,
+    /// If the microphone or the listening failed, voice is off now.
+    Failed(Problem),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Microphone {
+    Closed,
+    Opening,
+    Open { echo_is_removed: bool },
+}
+
+struct Utterance {
+    number: u32,
+    began: Instant,
+    /// When somebody was heard last.
+    last: Instant,
+    words: String,
+    /// It is certainly not Helios' own voice.
+    is_somebody: bool,
+    /// Since when the final words are awaited.
+    ended: Option<Instant>,
+    saw_approval: bool,
+}
+
+/// One sentence plays while the next is being made.
+struct Speech {
+    turn: u32,
+    waiting: VecDeque<String>,
+    making: Option<String>,
+    made: Option<(String, Clip)>,
+    is_playing: bool,
+    /// Something has to have happened by then.
+    until: Instant,
+}
+
+pub struct VoiceControl {
+    arbiter: Arbiter,
+    sound: Arc<dyn Sound>,
+    listener: Box<dyn Listener>,
+    speaker: Box<dyn Speaker>,
+    tell: Arc<dyn Fn(News) + Send + Sync>,
+    microphone: Microphone,
+    scene: Scene,
+    ear: Ear,
+    /// What was heard just before, because nobody notices a word before it has begun.
+    before: VecDeque<(Instant, Clip)>,
+    /// Only the last one can still be going on. The others wait for their final words.
+    utterances: Vec<Utterance>,
+    speech: Option<Speech>,
+    echo: Echo,
+    /// Given to everything that is begun, so that late news of something older are noticed.
+    number: u32,
+    session: u32,
+    holds: bool,
+    last_clip: Instant,
+    last_use: Instant,
+}
+
+impl VoiceControl {
+    pub fn new(
+        arbiter: Arbiter,
+        sound: Arc<dyn Sound>,
+        listener: Box<dyn Listener>,
+        speaker: Box<dyn Speaker>,
+        tell: impl Fn(News) + Send + Sync + 'static,
+    ) -> Self {
+        let now = Instant::now();
+        Self {
+            arbiter,
+            sound,
+            listener,
+            speaker,
+            tell: Arc::new(tell),
+            microphone: Microphone::Closed,
+            scene: Scene::Idle,
+            ear: Ear::default(),
+            before: VecDeque::new(),
+            utterances: vec![],
+            speech: None,
+            echo: Echo::default(),
+            number: 0,
+            session: 0,
+            holds: false,
+            last_clip: now,
+            last_use: now,
+        }
+    }
+
+    pub fn state(&self) -> State {
+        if let Some(utterance) = self.utterances.iter().rev().find(|one| one.is_somebody) {
+            State::Hearing(utterance.words.clone())
+        } else if self.speech.is_some() {
+            State::Speaking
+        } else if self.microphone == Microphone::Closed {
+            State::Off
+        } else if self.microphone == Microphone::Opening {
+            State::Opening
+        } else if matches!(self.scene, Scene::Working | Scene::Approval) {
+            State::Working
+        } else {
+            State::Listening
+        }
+    }
+
+    /// For the orb, from 0 to 1.
+    pub fn loudness(&self) -> f32 {
+        if matches!(self.microphone, Microphone::Open { .. }) { self.ear.loudness() } else { 0.0 }
+    }
+
+    /// Opens the microphone. If Helios speaks, it falls silent: whoever does this wants to say something.
+    pub fn start(&mut self, now: Instant) -> Result<()> {
+        if self.microphone != Microphone::Closed {
+            return Ok(());
+        }
+        self.listener.ready()?;
+        self.fall_silent(now);
+        self.session += 1;
+        let (tell, session) = (self.tell.clone(), self.session);
+        self.sound.open(Arc::new(move |mic| tell(News(Inner::Mic(session, mic)))))?;
+        self.microphone = Microphone::Opening;
+        self.ear = Ear::default();
+        (self.last_clip, self.last_use) = (now, now);
+        Ok(())
+    }
+
+    /// Closes the microphone and ends everything that was going on. What was half said is forgotten.
+    pub fn end(&mut self, now: Instant) {
+        if self.microphone != Microphone::Closed {
+            self.microphone = Microphone::Closed;
+            self.listener.cancel();
+            self.sound.close();
+        }
+        self.utterances.clear();
+        self.before.clear();
+        self.fall_silent(now);
+        self.let_go();
+    }
+
+    pub fn set_scene(&mut self, scene: Scene) {
+        self.scene = scene;
+        if scene == Scene::Approval {
+            self.utterances.iter_mut().for_each(|one| one.saw_approval = true);
+        }
+    }
+
+    /// Says this after what is still being said. Nothing while somebody else speaks; it is on the screen too.
+    /// Ask `speaks` first whether it should be said at all.
+    pub fn say(&mut self, answer: &str, now: Instant) {
+        let sentences = crate::sentences(&crate::readable(answer));
+        if sentences.is_empty() || self.somebody_speaks() || self.microphone == Microphone::Opening {
+            return;
+        }
+        if let Some(speech) = &mut self.speech {
+            speech.waiting.extend(sentences);
+        } else {
+            self.number += 1;
+            self.speech = Some(Speech { turn: self.number, waiting: sentences.into(), making: None, made: None, is_playing: false, until: now });
+        }
+        self.speak_on(now);
+    }
+
+    /// Ends what Helios says. It keeps listening.
+    pub fn fall_silent(&mut self, now: Instant) {
+        if self.speech.take().is_some() {
+            self.sound.silence();
+            self.echo.ended(now);
+        }
+    }
+
+    /// Hand over all news here, in their order, and do what comes back before the next one.
+    pub fn take(&mut self, news: News, now: Instant) -> Option<Order> {
+        self.settle_hold();
+        let order = match news.0 {
+            Inner::Mic(session, _) if session != self.session || self.microphone == Microphone::Closed => None,
+            Inner::Mic(_, Mic::Open { echo_is_removed }) => {
+                self.microphone = Microphone::Open { echo_is_removed };
+                self.last_clip = now;
+                None
+            }
+            Inner::Mic(_, Mic::Clip(clip)) => self.hear(clip, now),
+            Inner::Mic(_, Mic::Failed(problem)) => self.fail(problem, now),
+            Inner::Words(number, words) => self.understand(number, words, now),
+            Inner::Made(turn, clip) => self.made(turn, clip, now),
+            Inner::Played(turn, end) => self.played(turn, end, now),
+        };
+        order.or_else(|| self.late(now))
+    }
+
+    /// Call it a few times a second while the state is not Off. It notices what should have come and did not.
+    pub fn tick(&mut self, now: Instant) -> Option<Order> {
+        self.settle_hold();
+        self.late(now)
+    }
+
+    // Listening
+
+    fn somebody_speaks(&self) -> bool {
+        self.utterances.iter().any(|one| one.is_somebody)
+    }
+
+    /// The hold ends with the first news after the last utterance. So what an order says has been done before Helios may act
+    /// again, and nothing slips through between "stop" and the stop.
+    fn settle_hold(&mut self) {
+        if !self.somebody_speaks() {
+            self.let_go();
+        }
+    }
+
+    fn let_go(&mut self) {
+        if std::mem::take(&mut self.holds) {
+            self.arbiter.release(Hold::Voice);
+        }
+    }
+
+    fn hear(&mut self, clip: Clip, now: Instant) -> Option<Order> {
+        self.last_clip = now;
+        self.ear.hear(&clip);
+        let is_open = self.utterances.last().is_some_and(|one| one.ended.is_none());
+        if is_open {
+            self.listener.hear(&clip);
+        } else {
+            self.before.push_back((now, clip));
+            while self.before.iter().skip(1).map(|(_, clip)| clip.lasts()).sum::<Duration>() >= UTTERANCE_BEFORE {
+                self.before.pop_front();
+            }
+            if self.ear.voiced() < UTTERANCE_START {
+                return None;
+            }
+            if let Err(problem) = self.begin(now) {
+                return self.fail(problem, now);
+            }
+        }
+        self.notice_somebody(now);
+        let one = self.utterances.last_mut()?;
+        one.last = one.last.max(now.checked_sub(self.ear.silent()).unwrap_or(now));
+        if self.ear.silent() >= UTTERANCE_PAUSE || now.duration_since(one.began) >= UTTERANCE_LONGEST {
+            one.ended = Some(now);
+            self.listener.finish();
+        }
+        None
+    }
+
+    fn begin(&mut self, now: Instant) -> Result<()> {
+        self.number += 1;
+        let tell = self.tell.clone();
+        self.listener.begin(self.number, Arc::new(move |number, words| tell(News(Inner::Words(number, words)))))?;
+        let began = now.checked_sub(self.ear.voiced()).unwrap_or(now);
+        // Either it counts as spoken while Helios did, or none of its sound is from then.
+        let is_near = self.echo.is_near(began);
+        for (end, clip) in self.before.drain(..) {
+            if is_near || !self.echo.is_near(end.checked_sub(clip.lasts()).unwrap_or(end)) {
+                self.listener.hear(&clip);
+            }
+        }
+        self.utterances.push(Utterance {
+            number: self.number,
+            began,
+            last: now,
+            words: String::new(),
+            is_somebody: false,
+            ended: None,
+            saw_approval: self.scene == Scene::Approval,
+        });
+        Ok(())
+    }
+
+    /// While Helios speaks, what it hears may be itself. Then only a voice that lasts, or words Helios did not say, count.
+    fn notice_somebody(&mut self, now: Instant) {
+        let lasts = self.ear.voiced() >= INTERRUPT && self.microphone == Microphone::Open { echo_is_removed: true };
+        let Some(one) = self.utterances.last_mut().filter(|one| !one.is_somebody) else { return };
+        // One odd word can be misheard. A stop counts at once only if Helios is not just beginning to say that; the final words
+        // decide in any case.
+        let words = plain(&one.words);
+        let is_other =
+            stop_of(&words).is_some() && !self.echo.is_beginning(&one.words, one.began) || words.len() > 1 && !self.echo.is_echo(&one.words, one.began);
+        if !self.echo.is_near(one.began) || is_other || one.words.is_empty() && lasts && one.ended.is_none() {
+            one.is_somebody = true;
+            self.fall_silent(now);
+            self.arbiter.hold(Hold::Voice);
+            self.holds = true;
+        }
+    }
+
+    fn understand(&mut self, number: u32, words: Result<Words>, now: Instant) -> Option<Order> {
+        let at = self.utterances.iter().position(|one| one.number == number)?;
+        match words {
+            Err(problem) => self.fail(problem, now),
+            Ok(words) => {
+                self.utterances[at].words = words.text;
+                if words.is_final {
+                    return self.settle(at, now);
+                }
+                self.notice_somebody(now);
+                None
+            }
+        }
+    }
+
+    /// The utterance is complete.
+    fn settle(&mut self, at: usize, now: Instant) -> Option<Order> {
+        let one = self.utterances.remove(at);
+        let text = one.words.trim();
+        if plain(text).is_empty() {
+            return None;
+        }
+        let is_near = self.echo.is_near(one.began);
+        let stop = match (is_near, one.is_somebody) {
+            // It is known that a person speaks, so there is nothing to compare with.
+            (true, true) => Echo::default().stop(text, one.began, one.last),
+            (true, false) => self.echo.stop(text, one.began, one.last),
+            (false, _) => stop_of(&plain(text)),
+        };
+        if is_near && stop.is_none() && !one.is_somebody && self.echo.is_echo(text, one.began) {
+            return None;
+        }
+        self.fall_silent(now);
+        self.last_use = now;
+        // Too short to be noticed while Helios spoke, but it was somebody. Nothing may begin before the order is carried out.
+        self.arbiter.hold(Hold::Voice);
+        self.holds = true;
+        // Somebody who wants to stop always can. "Go on" sounds like a yes.
+        if let Some(stop) = stop {
+            return Some(Order::Command(stop));
+        }
+        if one.saw_approval {
+            return Some(Order::ConfirmOnScreen);
+        }
+        if is_near {
+            return Some(Order::SayAgain);
+        }
+        Some(match (command(text), self.scene) {
+            (Some(command), _) => Order::Command(command),
+            (None, Scene::Question) => Order::Answer(text.into()),
+            (None, Scene::Working) => Order::AddToTask(text.into()),
+            (None, _) => Order::NewTask(text.into()),
+        })
+    }
+
+    fn fail(&mut self, problem: Problem, now: Instant) -> Option<Order> {
+        self.end(now);
+        Some(Order::Failed(problem))
+    }
+
+    fn late(&mut self, now: Instant) -> Option<Order> {
+        if self.speech.as_ref().is_some_and(|speech| now > speech.until) {
+            self.fall_silent(now);
+            return Some(Order::Failed(Problem::new(ErrorCode::AudioFailed)));
+        }
+        if self.microphone == Microphone::Closed {
+            return None;
+        }
+        if now.duration_since(self.last_clip) > SOUND_LOST {
+            return self.fail(Problem::new(ErrorCode::AudioFailed), now);
+        }
+        let waits = |one: &Utterance| one.ended.is_some_and(|ended| now.duration_since(ended) > FINAL_WORDS);
+        if let Some(at) = self.utterances.iter().position(waits) {
+            return self.settle(at, now);
+        }
+        let is_busy =
+            self.speech.is_some() || matches!(self.scene, Scene::Working | Scene::Approval) || self.utterances.iter().any(|one| !one.words.is_empty());
+        if is_busy {
+            self.last_use = now;
+        } else if self.utterances.is_empty() && now.duration_since(self.last_use) >= LISTEN_IDLE {
+            self.end(now);
+        }
+        None
+    }
+
+    // Speaking
+
+    fn speak_on(&mut self, now: Instant) {
+        let Some(speech) = &mut self.speech else { return };
+        let turn = speech.turn;
+        if !speech.is_playing
+            && let Some((sentence, clip)) = speech.made.take()
+        {
+            speech.is_playing = true;
+            speech.until = now + clip.lasts() + SPEECH_LOST;
+            self.echo.began(&sentence, now);
+            let tell = self.tell.clone();
+            self.sound.play(clip, Box::new(move |end| tell(News(Inner::Played(turn, end)))));
+        }
+        if speech.making.is_none()
+            && speech.made.is_none()
+            && let Some(sentence) = speech.waiting.pop_front()
+        {
+            let tell = self.tell.clone();
+            self.speaker.speak(&sentence, Box::new(move |clip| tell(News(Inner::Made(turn, clip)))));
+            speech.making = Some(sentence);
+            speech.until = speech.until.max(now + SPEECH_LOST);
+        }
+        if !speech.is_playing && speech.making.is_none() && speech.made.is_none() {
+            self.fall_silent(now);
+        }
+    }
+
+    fn made(&mut self, turn: u32, clip: Result<Clip>, now: Instant) -> Option<Order> {
+        let speech = self.speech.as_mut().filter(|speech| speech.turn == turn)?;
+        let sentence = speech.making.take()?;
+        match clip {
+            Ok(clip) => speech.made = Some((sentence, clip)),
+            Err(problem) => {
+                self.fall_silent(now);
+                return Some(Order::Failed(problem));
+            }
+        }
+        self.speak_on(now);
+        None
+    }
+
+    fn played(&mut self, turn: u32, end: Result<()>, now: Instant) -> Option<Order> {
+        let speech = self.speech.as_mut().filter(|speech| speech.turn == turn)?;
+        speech.is_playing = false;
+        self.echo.ended(now);
+        if let Err(problem) = end {
+            self.fall_silent(now);
+            return Some(Order::Failed(problem));
+        }
+        self.speak_on(now);
+        None
+    }
+}
+
+/// Never leaves the microphone open or Helios waiting.
+impl Drop for VoiceControl {
+    fn drop(&mut self) {
+        self.end(Instant::now());
+    }
+}
+
+#[cfg(test)]
+mod tests;

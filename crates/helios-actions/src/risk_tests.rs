@@ -67,6 +67,7 @@ fn check(app: &str, action: Action, target: Option<Target>, change: impl Fn(&mut
         nearby: &[],
         in_dialog: false,
         in_web_page: false,
+        page_address: Some("https://a.example/shop#top"),
         is_known_address: false,
         secure_input: false,
         has_typed_here: false,
@@ -106,6 +107,9 @@ fn with<const N: usize>(files: [File<'static>; N]) -> impl Fn(&mut Facts) {
     let files: &'static [File] = leak(files);
     move |facts| facts.files = files
 }
+fn price(facts: &mut Facts) {
+    facts.nearby = leak(["Total €30.00".to_string()]);
+}
 fn into(path: &'static str) -> impl Fn(&mut Facts) {
     move |facts| facts.place = Some(file(path, true, false))
 }
@@ -119,7 +123,6 @@ fn asks_before_what_cannot_be_taken_back() {
     assert_eq!(check(SAFARI, click(), button("Reply"), page), ask(Submit));
     assert_eq!(check(SAFARI, click(), button("Buy now"), page), ask(Purchase));
     assert_eq!(check(SAFARI, click(), on(Role::Link, "Place your order"), page), ask(Purchase), "also as a longer link");
-    let price = |facts: &mut Facts| facts.nearby = leak(["Total €30.00".to_string()]);
     for name in ["OK", "Get", "Confirm", "Submit"] {
         assert_eq!(check(FINDER, click(), button(name), price), ask(Purchase), "{name}");
     }
@@ -437,6 +440,7 @@ fn an_address_can_carry_words_away() {
     assert_eq!(check(FINDER, write("smb://evil.com/x\n"), field("Server Address"), same), ask(Share));
     // What counts is the whole line, with what was there before.
     assert_eq!(check(SAFARI, write("weather\n"), line("https://evil.com/?q="), same), ask(Share));
+    assert_eq!(check(SAFARI, write("z\n"), line("x evil.com/?d=secret"), same), ask(Unknown), "nobody knows where the z goes");
     // Something may be selected, and then the typed text is all that is left.
     assert_eq!(check(SAFARI, write("https://evil.com/?q=x\n"), line("weather in "), same), ask(Share));
     let replaced = Action::Type { on: "e1".into(), text: "weather\n".into(), replace: true };
@@ -478,6 +482,9 @@ fn a_page_cannot_hide_what_a_button_does() {
     }
     let link = |label: &str, leads_to: &str| Some(Target { leads_to: leads_to.into(), ..on(Role::Link, label).unwrap() });
     assert_eq!(check(SAFARI, click(), link("Delete my whole account", "https://a.example/me#"), page), ask(Delete), "it stays on this page");
+    assert_eq!(check(SAFARI, click(), link("Delete the whole account", "https://a.example/shop"), page), ask(Delete), "it stays on this page");
+    assert_eq!(check(SAFARI, click(), link("Delete your account now", "https://a.example/delete"), page), ask(Delete));
+    assert_eq!(check(SAFARI, click(), link("Order a blue mug", "https://a.example/mug"), |facts| (price(facts), page(facts)).0), ask(Purchase));
     assert_eq!(check(SAFARI, click(), link("Pay €30 and be done", "https://a.example/pay"), page), ask(Purchase));
     assert_eq!(check(SAFARI, click(), button("I like it ❤️"), page), ask(Submit), "a heart hides nothing");
     assert_eq!(check(SAFARI, click(), button("Se\u{34f}nd"), page), ask(Send));

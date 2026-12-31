@@ -10,12 +10,15 @@ mod desk;
 mod displays;
 mod ffi;
 mod input;
+mod listen;
 mod overlay;
 mod permissions;
 mod reader;
 mod secrets;
 mod session;
 mod shortcuts;
+mod sound;
+mod speak;
 
 pub use apps::MacApps;
 pub use cages::MacCages;
@@ -24,12 +27,15 @@ pub use computer::MacComputer;
 pub use desk::MacDesk;
 pub use displays::displays;
 pub use input::MacInput;
+pub use listen::MacListener;
 pub use overlay::MacOverlay;
 pub use permissions::MacPermissions;
 pub use reader::MacReader;
 pub use secrets::Keychain;
 pub use session::MacSession;
 pub use shortcuts::MacShortcuts;
+pub use sound::MacSound;
+pub use speak::{MacSpeaker, run_main_loop};
 
 use objc2_foundation::NSString;
 

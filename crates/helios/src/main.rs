@@ -36,6 +36,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().nth(1).as_deref() == Some("--search") {
         return tour::search();
     }
+    #[cfg(debug_assertions)]
+    if std::env::args().nth(1).as_deref() == Some("--hear") {
+        return tour::hear();
+    }
 
     log::start(&paths::logs());
     let settings = Settings::open(&paths::support().join("settings.json"));
