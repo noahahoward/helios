@@ -7,10 +7,11 @@ use crate::{
     eyes::View,
     scene::{Scene, Spot},
 };
-use helios_actions::{Action, Group, Level, Role, Step};
+use helios_actions::{Action, Assessment, Group, Level, Role, Step};
 use helios_core::{Epoch, ErrorCode, Point, Problem, Result, StopToken};
 use helios_platform::{Action as Native, App, Cursor, Element, Tree, WindowRef};
 use std::{
+    path::Path,
     sync::Arc,
     thread,
     time::{Duration, Instant},
@@ -77,9 +78,9 @@ impl Hand {
         let hit = self.reader.at(&owner, at).ok().flatten();
         // Outside the system's own apps, only what stands in a menu is known without its window.
         let hit = hit.filter(|hit| is_bar || matches!(hit.role, Role::MenuItem | Role::Popup));
-        if let Some(name) = hit.as_ref().filter(|hit| is_bar && hit.role == Role::Button).and_then(|hit| self.app_in_dock(&owner, hit)) {
-            return match name {
-                Ok(name) => done(self.act(work, scene, &Step { action: Action::OpenApp(name), expect: step.expect.clone() }, epoch, stop)?),
+        if let Some(opens) = hit.as_ref().and_then(|hit| self.opens_from_dock(&owner, hit)) {
+            return match opens {
+                Ok(action) => done(self.act(work, scene, &Step { action, expect: step.expect.clone() }, epoch, stop)?),
                 Err(why) => done(refused(scene, why)),
             };
         }
@@ -87,13 +88,21 @@ impl Hand {
         done(self.press_there(work, scene, There { app: owner, at, hit, window, view: Some(view) }, step, epoch, stop)?)
     }
 
-    /// An icon in the Dock that stands for an app opens it, by the rules for opening it. None if it stands for something else.
-    fn app_in_dock(&self, owner: &App, hit: &Element) -> Option<std::result::Result<String, String>> {
-        let path = hit.file.as_ref().filter(|_| owner.id.0.eq_ignore_ascii_case("com.apple.dock"))?;
-        path.extension().is_some_and(|ending| ending == "app").then(|| {
-            let found = self.apps.installed().into_iter().find(|(_, _, installed)| installed == path);
-            found.map(|(_, name, _)| name).ok_or_else(|| format!("open \"{}\" with use_app.", helios_actions::text::clean(&hit.label)))
-        })
+    /// An icon in the Dock that stands for an app or a file opens it, by the rules for opening it. None if it only shows
+    /// something, such as a folder.
+    fn opens_from_dock(&self, owner: &App, hit: &Element) -> Option<std::result::Result<Action, String>> {
+        let path = hit.file.as_ref().filter(|_| owner.id.0.eq_ignore_ascii_case("com.apple.dock") && hit.role == Role::Button)?;
+        // A way round leads to the same place.
+        let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.into());
+        let wanted = real(path);
+        if wanted.extension().is_some_and(|ending| ending == "app") {
+            let found = self.apps.installed().into_iter().find(|(_, _, installed)| real(installed) == wanted);
+            let other = || format!("open \"{}\" with use_app.", helios_actions::text::clean(&hit.label));
+            return Some(found.map(|(_, name, _)| Action::OpenApp(name)).ok_or_else(other));
+        }
+        // A folder with an ending may be a program or a package.
+        let is_folder = wanted.is_dir() && wanted.extension().is_none() && !wanted.join("Contents").is_dir();
+        (!is_folder).then(|| Ok(Action::OpenPath(wanted.to_string_lossy().into_owned())))
     }
 
     /// The window there, or one that stands for the display, for what lies on none.
@@ -104,24 +113,20 @@ impl Hand {
 
     /// Only the window that was read is judged, so another one is brought to the front and looked at first.
     fn bring_forward(&self, work: &mut Work, scene: Scene, app: App, at: Point, epoch: Epoch, stop: StopToken) -> Result<Outcome> {
+        let mut epoch = epoch;
         if app.pid != work.app.pid {
             // As if it were asked for by its name.
             let action = Action::OpenApp(app.name.clone());
             let assessment = self.judge(work, &scene, &action)?;
-            match assessment.level {
-                Level::Low => {}
-                Level::Never => return Ok(refused(scene, never(assessment.category))),
-                Level::Ask => {
-                    if !matches!(self.approvals.ask(self.request(work, &scene, &action, assessment), stop), Answer::Once | Answer::ForTask) {
-                        return Ok(declined(scene, "the user did not want this"));
-                    }
-                    self.signal.check(stop)?;
+            if assessment.level != Level::Low {
+                if let Some(outcome) = self.not_agreed(work, &scene, &action, assessment, stop)? {
+                    return Ok(Outcome { scene, ..outcome });
                 }
+                epoch = self.arbiter.epoch();
             }
-        } else if self.arbiter.epoch() != epoch {
-            return Err(Problem::new(ErrorCode::Stopped));
         }
-        if self.arbiter.current().is_some() {
+        // The user may have taken over meanwhile.
+        if self.arbiter.epoch() != epoch || self.arbiter.current().is_some() {
             return Err(Problem::new(ErrorCode::Stopped));
         }
         if !self.reader.raise(&app, at) {
@@ -133,6 +138,30 @@ impl Hand {
         let scene = self.read(&work.app)?;
         let line = format!("nothing was clicked yet. That window of {} is in front now. Look at it, and click there if you still want to", work.app.name);
         Ok(Outcome { verdict: Verdict::Unexpected, line, scene })
+    }
+
+    /// Asks the user if the rules want that. None if it may be done, otherwise what came of it, with no window.
+    fn not_agreed(&self, work: &mut Work, scene: &Scene, action: &Action, assessment: Assessment, stop: StopToken) -> Result<Option<Outcome>> {
+        let nothing = Scene::new(scene.tree.clone());
+        if assessment.level == Level::Never {
+            return Ok(Some(refused(nothing, never(assessment.category))));
+        }
+        let outcome = match self.approvals.ask(self.request(work, scene, action, assessment), stop) {
+            Answer::Once | Answer::ForTask => {
+                self.signal.check(stop)?;
+                return Ok(None);
+            }
+            Answer::No => declined(nothing, "the user said no to this"),
+            Answer::Instead(words) => {
+                work.by_user += &format!("\n{words}");
+                declined(nothing, format!("the user said instead: \"{words}\""))
+            }
+            Answer::Expired => {
+                self.arbiter.hold(helios_core::Hold::Button);
+                declined(nothing, "the user did not answer")
+            }
+        };
+        Ok(Some(outcome))
     }
 
     /// What lies there, in the form in which the rules judge a window.
@@ -178,25 +207,11 @@ impl Hand {
         }
         let assessment = self.judge(work, &scene, action)?;
         let mut epoch = epoch;
-        match assessment.level {
-            Level::Low => {}
-            Level::Never => return Ok(refused(home, never(assessment.category))),
-            Level::Ask => {
-                match self.approvals.ask(self.request(work, &scene, action, assessment), stop) {
-                    Answer::Once | Answer::ForTask => {}
-                    Answer::No => return Ok(declined(home, "the user said no to this")),
-                    Answer::Instead(words) => {
-                        work.by_user += &format!("\n{words}");
-                        return Ok(declined(home, format!("the user said instead: \"{words}\"")));
-                    }
-                    Answer::Expired => {
-                        self.arbiter.hold(helios_core::Hold::Button);
-                        return Ok(declined(home, "the user did not answer"));
-                    }
-                }
-                self.signal.check(stop)?;
-                epoch = self.arbiter.epoch();
+        if assessment.level != Level::Low {
+            if let Some(outcome) = self.not_agreed(work, &scene, action, assessment, stop)? {
+                return Ok(Outcome { scene: home, ..outcome });
             }
+            epoch = self.arbiter.epoch(); // the user has just been here, and it is looked at once more below
         }
         if let Some(cursor) = &self.cursor {
             if let Some(spot) = &scene.spot {

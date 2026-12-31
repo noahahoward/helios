@@ -201,3 +201,60 @@ fn an_app_in_the_dock_opens_by_the_rules_for_opening_it() {
         assert!(s.pressed().is_empty());
     }
 }
+
+/// The list of the other window is read after the model has chosen, so nothing in it counts as seen.
+#[test]
+fn another_window_has_to_look_as_the_model_saw_it() {
+    let bold = item(Role::Button, "Bold", -100.0, 200.0);
+    for swapped in [false, true] {
+        let mut s = sees(vec![beside("com.apple.Notes", "Notes", vec![bold.clone()])]);
+        let outcome = s.look_and(at(&bold), |s| {
+            if swapped {
+                s.b.screen.world().others[0].elements[0].label = "Italic".into();
+            }
+            s.feed.paint(BESIDE, 255);
+        });
+        assert_eq!(outcome.verdict, Verdict::Refused, "{}", outcome.line);
+        assert!(!s.has_clicked() && s.app() == "TextEdit", "{swapped}");
+    }
+}
+
+/// Whatever is kept in the Dock is opened by the rules for opening it. A script there is no icon like the others.
+#[test]
+fn a_file_in_the_dock_is_judged_as_a_file_that_is_opened() {
+    let folder = std::env::temp_dir().join(format!("helios-dock-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let script = folder.join("tidy.command");
+    std::fs::write(&script, "echo").unwrap();
+    let icon = |path: &std::path::Path, name: &str| Element { file: Some(path.into()), ..item(Role::Button, name, -400.0, 950.0) };
+    let tidy = icon(&script, "tidy.command");
+    let mut s = sees(vec![dock(vec![tidy.clone()])]);
+    let asked = s.asked(Answer::No);
+    let outcome = s.look_and(at(&tidy), |_| ());
+    assert_eq!((outcome.verdict, asked.lock().unwrap().len(), s.pressed().len()), (Verdict::Declined, 1, 0), "{}", outcome.line);
+    let kept = icon(&folder, "Kept");
+    let mut s = sees(vec![dock(vec![kept.clone()])]);
+    s.look_and(at(&kept), |_| ());
+    assert_eq!(s.pressed(), ["press kept"], "a folder only opens");
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// The list of installed apps names Finder by a way round.
+#[test]
+fn finder_in_the_dock_is_found() {
+    let finder = Element { file: Some("/System/Library/CoreServices/Finder.app".into()), ..item(Role::Button, "Finder", -400.0, 950.0) };
+    let mut s = sees(vec![dock(vec![finder.clone()])]);
+    let way_round = "/System/Library/CoreServices/Finder.app/../Finder.app".into();
+    s.b.screen.world().installed = vec![(AppId("com.apple.finder".into()), "Finder".into(), way_round)];
+    let outcome = s.look_and(at(&finder), |_| ());
+    assert!(s.b.screen.log().contains(&"open com.apple.finder".to_string()), "{}", outcome.line);
+}
+
+#[test]
+fn what_the_user_says_instead_of_a_yes_is_kept() {
+    let wifi = item(Role::Checkbox, "Wi-Fi", 120.0, 60.0);
+    let mut s = sees(vec![panel(vec![wifi.clone()])]);
+    s.answers(Answer::Instead("leave it on".into()), |_| ());
+    s.look_and(at(&wifi), |_| ());
+    assert!(s.b.work.by_user.contains("leave it on"));
+}

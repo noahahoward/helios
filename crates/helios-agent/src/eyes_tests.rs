@@ -166,6 +166,7 @@ fn places_are_places_on_the_screen() {
         jpeg: vec![],
         window: view.window,
         is_screen: false,
+        is_unlisted: false,
         at: view.at,
         feed: b.feed.clone(),
     };

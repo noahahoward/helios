@@ -66,6 +66,8 @@ pub struct View {
     pub window: Rect,
     /// The picture shows the whole display, so what it shows may belong to any app.
     pub is_screen: bool,
+    /// The list was read after the model had chosen in this picture, so nothing in it has been seen.
+    pub(crate) is_unlisted: bool,
     /// The window looked like this then, or a little later.
     at: Instant,
     feed: Arc<dyn Feed>,
@@ -74,7 +76,7 @@ pub struct View {
 impl View {
     /// The same picture, for a click into this window.
     pub(crate) fn of_window(&self, window: Rect) -> Self {
-        Self { window, ..self.clone() }
+        Self { window, is_unlisted: true, ..self.clone() }
     }
     pub fn is_old(&self) -> bool {
         self.at.elapsed() > TOO_OLD
@@ -246,7 +248,7 @@ impl Sight<'_> {
     fn view(&self, picture: Picture, window: Rect, is_screen: bool, since: Instant) -> Result<View, &'static str> {
         let feed = &self.eyes.feed;
         let jpeg = feed.jpeg(&picture).map_err(|_| NO_PICTURE)?;
-        Ok(View { picture, jpeg, window, is_screen, at: since, feed: feed.clone() })
+        Ok(View { picture, jpeg, window, is_screen, is_unlisted: false, at: since, feed: feed.clone() })
     }
 
     fn failed(&mut self, problem: &Problem) -> &'static str {

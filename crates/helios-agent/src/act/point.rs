@@ -51,7 +51,8 @@ impl Hand {
         if !is_inside {
             return Err("nothing of this window lies there.".into());
         }
-        scene.spot = Some(self.spot(scene, at)?);
+        let spot = self.spot(scene, at)?;
+        scene.spot = Some(Spot { is_known: spot.is_known && !view.is_unlisted, ..spot });
         looks_the_same(scene, Instant::now())
     }
 
