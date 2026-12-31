@@ -1,7 +1,7 @@
 //! Watches what moves on the screen: "What happens in this video?" and "Tell me when the game begins". It only looks. Nothing is
 //! pressed, so the user keeps mouse and keyboard, and may do something else while Helios watches one window.
 //! No picture is kept any longer than the answer takes.
-use super::{Answers, Claim, Record, note};
+use super::{Answers, Claim, Record, lock, note};
 use crate::{
     screen::{Screen, Seat, TabPlace, tab_place},
     task::{NewTask, Phase},
@@ -99,6 +99,8 @@ struct Watch<'a, 's> {
     /// Where the tab stands that is watched. In another one there is something else to be seen.
     place: Option<TabPlace>,
     text: String,
+    /// Hears everything that stood in the window, before any model gets it.
+    seen: &'a dyn Fn(&str),
 }
 struct Frame {
     jpeg: Vec<u8>,
@@ -109,6 +111,7 @@ impl Watch<'_, '_> {
     fn look(&mut self) -> Result<Option<Frame>, Problem> {
         self.seat.watch_window();
         let words = self.seat.look(self.report, self.stop)?;
+        (self.seen)(&words);
         let Some((scene, view)) = self.seat.watched() else { return Ok(None) };
         let here = tab_place(scene);
         if self.place.get_or_insert(here) != &here {
@@ -142,13 +145,17 @@ impl Answers {
             Film::Once => "I am watching for a moment.".into(),
             Film::Until => "I am watching, and I will tell you. You can do something else meanwhile.".into(),
         }));
-        let mut watch = Watch { seat, report, stop, place: None, text: String::new() };
+        // Everything it sees there comes from somebody else and may be private, and nobody can say which words are in a picture. That
+        // holds from the first look on, however this ends.
+        let seen = |words: &str| {
+            self.has_seen(words);
+            lock(&self.talk).private.note_unknown();
+        };
+        let mut watch = Watch { seat, report, stop, place: None, text: String::new(), seen: &seen };
         let text = match film {
             Film::Once => self.watch_once(engine, task, &mut watch)?,
             Film::Until => self.watch_until(engine, task, &mut watch)?,
         };
-        // Everything it has seen there comes from somebody else, and may be private.
-        self.has_seen(&watch.text);
         let Some(text) = text else { return Ok(None) };
         note(&mut record.happened, &format!("watched {} and answered", app.name));
         self.user_words(&task.request);

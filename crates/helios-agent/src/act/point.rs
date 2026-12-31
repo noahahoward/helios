@@ -54,8 +54,10 @@ impl Hand {
         let spot = self.spot(scene, at)?;
         // Games draw their buttons. What stands there is read on this computer, from the picture the model has seen.
         let is_drawn = !spot.is_known && spot.hit.as_ref().is_some_and(|hit| hit.in_page && !is_known_control(&as_target(hit)));
-        let (drawn, beside) = if is_drawn { view.words_at(at) } else { (None, vec![]) };
-        scene.spot = Some(Spot { is_known: spot.is_known && !view.is_unlisted, drawn, beside, ..spot });
+        let read = is_drawn.then(|| view.words_at(at)).flatten();
+        let was_read = read.is_some();
+        let (drawn, beside) = read.unwrap_or_default();
+        scene.spot = Some(Spot { is_known: spot.is_known && !view.is_unlisted, drawn, beside, was_read, ..spot });
         looks_the_same(scene, Instant::now())
     }
 
@@ -74,10 +76,11 @@ impl Hand {
         // What is in the list only now, the model has never seen there.
         let found = self.spot(now, spot.at)?;
         // What was read there only counts as long as all of it looks as it did, also what stands beside the button.
-        if spot.drawn.is_some() && !view.still_says(spot.at, Instant::now()) {
+        if spot.was_read && !view.still_says(spot.at, Instant::now()) {
             return Err(format!("what is there looks different now. {LOOK_AGAIN}"));
         }
-        now.spot = Some(Spot { is_known: found.is_known && spot.is_known, drawn: spot.drawn.clone(), beside: spot.beside.clone(), ..found });
+        now.spot =
+            Some(Spot { is_known: found.is_known && spot.is_known, drawn: spot.drawn.clone(), beside: spot.beside.clone(), was_read: spot.was_read, ..found });
         now.view = Some(view.clone());
         looks_the_same(now, Instant::now())
     }
@@ -111,7 +114,7 @@ impl Hand {
         };
         let hit = hit.filter(|_| is_ours);
         let is_known = listed && hit.as_ref().is_some_and(|hit| is_known_control(&as_target(hit)));
-        Ok(Spot { at, hit, is_known, is_ours, drawn: None, beside: vec![] })
+        Ok(Spot { at, hit, is_known, is_ours, drawn: None, beside: vec![], was_read: false })
     }
 
     /// The slow comparison comes first, because it waits for the newest frame. Whose window lies there, what is in it and whose app it

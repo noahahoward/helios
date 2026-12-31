@@ -48,6 +48,8 @@ pub struct Spot {
     /// The words that are drawn there, and those around them, if no control with a name lies there.
     pub drawn: Option<String>,
     pub beside: Vec<String>,
+    /// The picture was read there, so `drawn` and `beside` say what they say.
+    pub was_read: bool,
 }
 impl Spot {
     /// What the cursor marks.
@@ -258,6 +260,7 @@ impl Scene {
             target: target.as_ref(),
             drawn: self.spot.as_ref().filter(|_| matches!(action, Action::ClickAt { .. })).and_then(|spot| spot.drawn.as_deref()),
             drawn_around: self.spot.as_ref().map_or(&[], |spot| &spot.beside),
+            is_drawing_read: self.spot.as_ref().is_some_and(|spot| spot.was_read),
             is_half_read,
             is_unsure: self.tree.is_unsure || [element, end_element].into_iter().flatten().any(|element| !element.is_sure),
             end: end.as_ref(),

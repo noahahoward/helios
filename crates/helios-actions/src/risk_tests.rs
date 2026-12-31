@@ -66,6 +66,7 @@ fn assessed(app: &str, action: Action, target: Option<Target>, change: impl Fn(&
         target: target.as_ref(),
         drawn: None,
         drawn_around: &[],
+        is_drawing_read: true,
         is_unsure: false,
         end: None,
         files: &[],
@@ -732,9 +733,13 @@ fn what_a_game_has_drawn_on_its_button_counts_as_its_name() {
         })
     };
     assert_eq!(word(same), LOW, "a word that stands there need not be read in the picture");
-    for change in
-        [|facts: &mut Facts| facts.is_english = false, |facts: &mut Facts| facts.is_half_read = true, |facts: &mut Facts| facts.is_unsure = true, dialog]
-    {
+    for change in [
+        |facts: &mut Facts| facts.is_drawing_read = false,
+        |facts: &mut Facts| facts.is_english = false,
+        |facts: &mut Facts| facts.is_half_read = true,
+        |facts: &mut Facts| facts.is_unsure = true,
+        dialog,
+    ] {
         assert_ne!(word(change), LOW);
     }
     assert_ne!(check(CODE, at(), on(Role::SeenText, "EASY"), page), LOW, "an app that is no browser");

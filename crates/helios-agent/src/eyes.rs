@@ -113,18 +113,17 @@ impl View {
     pub fn still_shows(&self, at: Point, since: Instant) -> bool {
         self.feed.newest(since).is_ok_and(|now| same_around(&self.picture, &now, at))
     }
-    /// The words drawn at this place, and the others around it. Nothing if none are read there for sure.
-    pub(crate) fn words_at(&self, at: Point) -> (Option<String>, Vec<String>) {
-        let Some(part) = cut_out(&self.picture, at, READS) else { return (None, vec![]) };
-        let mut lines = self.feed.read_text(&part).unwrap_or_default();
+    /// The words drawn at this place, and the others around it. None if it could not be read, or if nobody can tell which words are
+    /// meant. That nothing was read at the place itself is an answer: letters in a drawing are not always recognised.
+    pub(crate) fn words_at(&self, at: Point) -> Option<(Option<String>, Vec<String>)> {
+        let mut lines = self.feed.read_text(&cut_out(&self.picture, at, READS)?).ok()?;
         let is_there = |(_, sure, frame): &(String, f32, Rect)| {
             let wide = Rect::new(frame.x - BESIDE, frame.y - BESIDE, frame.width + 2.0 * BESIDE, frame.height + 2.0 * BESIDE);
             *sure >= SURE && wide.contains(at)
         };
-        let here: Vec<_> = lines.extract_if(.., |line| is_there(line)).map(|(text, ..)| text).collect();
-        let beside = lines.into_iter().map(|(text, ..)| text).collect();
-        // Two of them, and nobody knows which one is meant.
-        if let [one] = &here[..] { (Some(one.clone()), beside) } else { (None, here.into_iter().chain(beside).collect()) }
+        let mut here = lines.extract_if(.., |line| is_there(line)).map(|(text, ..)| text).collect::<Vec<_>>().into_iter();
+        let (one, None) = (here.next(), here.next()) else { return None };
+        Some((one, lines.into_iter().map(|(text, ..)| text).collect()))
     }
     /// Whether everything that was read by `words_at` still looks the same. If nobody can say, it does not.
     pub(crate) fn still_says(&self, at: Point, since: Instant) -> bool {

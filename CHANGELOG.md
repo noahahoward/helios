@@ -4,6 +4,22 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.17.0 — 2026-12-31
+Still in progress, and still no app to download.
+- Helios watches videos: "What happens in this video?" gets an answer after some seconds, and "Tell me when the game starts" lets it watch
+  one window until it is so. You can do something else meanwhile. It sees only, and does not hear the sound.
+- "Play Tetris": it plays by looking at the game, until you stop it or for as many rows as you say.
+- "Play Minecraft and build a tower", "dig a hole", "find a tree and break it": Helios walks through Minecraft Classic in a window of its own.
+  Towers and holes work well, finding things does not always.
+- In games that draw their buttons it presses "Easy" or "Play" without asking, as long as nothing around speaks of money or more.
+- Password vaults that are open in a browser are neither read nor seen, and a window that asks not to be captured is not read either.
+- A missing permission no longer ends a task: Helios says which one and goes on once you allow it.
+- Settings: the languages you speak. Better listening needs only the microphone, no other permission.
+- Hold the shortcut to talk, and let go to send. A short press opens the bar as before.
+- Started at login, Helios comes up quietly. It suggests a stronger model if your Mac has room for one.
+- A browser is asked for its page when the bar opens, so the first look is quicker, and left alone when it was not used for ten minutes.
+- For people who build it themselves: one line installs Helios. Signed versions are prepared and not in use yet.
+
 ## 0.16.0 — 2026-12-31
 Still in progress, and still no app to download.
 - "Beat 2048": Helios opens the game in a window of its own and wins in about two seconds. Without the internet it plays on a page of its own.

@@ -91,6 +91,8 @@ pub struct Facts<'a> {
     /// For a place in the picture: the words that stand drawn there, and those around them, if no control has a name there.
     pub drawn: Option<&'a str>,
     pub drawn_around: &'a [String],
+    /// The picture could be read at that place, and at most one text stands there.
+    pub is_drawing_read: bool,
     /// Something around the target, or whether this is a dialog, could not be found out.
     pub is_unsure: bool,
     /// Where something is dropped.
@@ -428,6 +430,7 @@ fn is_drawn_for_a_game(facts: &Facts) -> bool {
         && !facts.in_dialog
         && !facts.is_unsure
         && !facts.is_half_read
+        && facts.is_drawing_read
         && is_nameless
         && facts.drawn.or(word).is_some_and(|drawn| is_game_word(drawn) && !words::is_disguised(drawn))
         && !around.any(speaks_of_more)
