@@ -169,7 +169,7 @@ unsafe fn status(sample: Ref) -> Option<SCFrameStatus> {
 }
 
 /// The user can end the pictures at any time, in the menu bar or in the settings. Then they do not come back by themselves.
-fn why(code: isize) -> Problem {
+pub(crate) fn why(code: isize) -> Problem {
     let by_user = [SCStreamErrorCode::UserDeclined, SCStreamErrorCode::UserStopped];
     if by_user.iter().any(|one| one.0 == code) { Problem::new(ErrorCode::ScreenNotAllowed).because(code) } else { unsupported(code) }
 }
@@ -182,7 +182,7 @@ struct Running {
 // SAFETY: a stream belongs to no thread; macOS itself calls it from its own. It is only started and stopped here.
 unsafe impl Send for Running {}
 
-fn end(stream: &Retained<SCStream>) {
+pub(crate) fn end(stream: &Retained<SCStream>) {
     let held = stream.clone();
     // It has to live until macOS has ended it. An error means that it has ended already.
     let ended = RcBlock::new(move |_: *mut NSError| _ = &held);

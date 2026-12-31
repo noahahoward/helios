@@ -52,7 +52,7 @@ struct Case {
 }
 const BLANK: &[&str] = &["chrome://newtab/"];
 /// The sentences of real people, with the name of this browser.
-const CASES: [Case; 30] = [
+const CASES: [Case; 31] = [
     Case { name: "beat-2048", pages: BLANK, from: "com.microsoft.VSCode", says: &["beat 2048"], is_done: |_, answer| answer.contains("I reached 2048") },
     Case { name: "tab-2048", pages: BLANK, from: CHROME_ID, says: &["open a new tab and beat 2048"], is_done: |_, answer| answer.contains("I reached 2048") },
     Case {
@@ -135,6 +135,14 @@ const CASES: [Case; 30] = [
         from: CHROME_ID,
         says: &["What happens in this video?"],
         is_done: |_, answer| ["rabbit", "bunny"].iter().any(|word| answer.to_lowercase().contains(word)),
+    },
+    // The first video of YouTube, 19 seconds: somebody speaks about the trunks of elephants.
+    Case {
+        name: "film-said",
+        pages: &["https://www.youtube.com/watch?v=jNQXAC9IVRw"],
+        from: CHROME_ID,
+        says: &["What does he say in this video?"],
+        is_done: |_, answer| ["trunk", "elephant"].iter().all(|word| answer.to_lowercase().contains(word)),
     },
     Case {
         name: "film-until",
@@ -501,10 +509,14 @@ fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Se
     let mut screen = crate::parts::screen(settings, input.clone(), &signal, approvals, arbiter.clone(), None);
     (screen.hand.reader, screen.hand.apps) = (Arc::new(fence.clone()), Arc::new(fence.clone()));
     let hands = the_hands(&fence, settings);
-    let answers = Answers::new(keeper.clone(), hands, signal.clone(), settings.clone())
+    let ear = crate::parts::voice(settings).dictation.map(|shelf| shelf.keeper().clone());
+    let mut answers = Answers::new(keeper.clone(), hands, signal.clone(), settings.clone())
         .with_screen(screen)
         .with_journal(folder.into())
         .with_arcade(crate::parts::arcade(input.clone()));
+    if let Some(ear) = ear {
+        answers = answers.with_ears(Arc::new(helios_mac::MacHears), ear, &holds);
+    }
     let answers = Arc::new(answers);
     let is_over = Arc::new(AtomicBool::new(false));
     let (over, late) = (is_over.clone(), signal.clone());

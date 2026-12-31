@@ -272,6 +272,31 @@ unsafe impl objc2::Encode for CMTime {
 unsafe extern "C" {
     pub fn CMSampleBufferGetImageBuffer(sample: Ref) -> Ref;
     pub fn CMSampleBufferGetSampleAttachmentsArray(sample: Ref, create: u8) -> Ref;
+    pub fn CMSampleBufferGetDataBuffer(sample: Ref) -> Ref;
+    pub fn CMSampleBufferGetFormatDescription(sample: Ref) -> Ref;
+    pub fn CMAudioFormatDescriptionGetStreamBasicDescription(description: Ref) -> *const AudioFormat;
+    pub fn CMBlockBufferGetDataLength(block: Ref) -> usize;
+    pub fn CMBlockBufferCopyDataBytes(block: Ref, from: usize, length: usize, into: *mut c_void) -> i32;
+}
+
+pub const kAudioFormatLinearPCM: u32 = u32::from_be_bytes(*b"lpcm");
+pub const kAudioFormatFlagIsFloat: u32 = 1;
+pub const kAudioFormatFlagIsBigEndian: u32 = 2;
+pub const kAudioFormatFlagIsNonInterleaved: u32 = 32;
+
+/// `AudioStreamBasicDescription`: how sound lies in memory.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct AudioFormat {
+    pub rate: f64,
+    pub id: u32,
+    pub flags: u32,
+    pub bytes_per_packet: u32,
+    pub frames_per_packet: u32,
+    pub bytes_per_frame: u32,
+    pub channels: u32,
+    pub bits: u32,
+    pub reserved: u32,
 }
 #[link(name = "CoreVideo", kind = "framework")]
 unsafe extern "C" {

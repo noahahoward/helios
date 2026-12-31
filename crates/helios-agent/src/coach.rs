@@ -113,7 +113,11 @@ struct Pilot {
     looks: usize,
     /// Glances in a row in which going has not got on.
     stuck: usize,
+    /// How much it has dug on its way lately.
+    digs: usize,
 }
+/// So much digging, and it goes another way: there may be a whole mountain.
+const ENOUGH: usize = 9;
 impl Pilot {
     /// `tilt` is how far the head was below the horizon in the picture.
     fn order(&mut self, next: &Move, is_same: bool, tilt: f64) -> Order {
@@ -121,7 +125,12 @@ impl Pilot {
         let lasts = LONGEST;
         self.looks = if next.does == Do::Look { self.looks + 1 } else { 0 };
         self.stuck = if next.does == Do::Go && is_same { self.stuck + 1 } else { 0 };
+        self.digs = if self.stuck > 1 { self.digs + 2 } else { self.digs.saturating_sub(1) };
         let order = Order { thing: next.thing, lasts, ..Order::default() };
+        if self.digs > ENOUGH {
+            (self.digs, self.stuck) = (0, 0);
+            return Order { turn: 130.0, tilt: level(0.0), walk: Walk::Forward, jumps: true, ..order };
+        }
         match next.does {
             // Hopping climbs every step on the way, and in water it keeps the head above it.
             Do::Go => {
@@ -551,6 +560,8 @@ mod tests {
         let (head, feet) = (go(true), go(true));
         assert_eq!((head.hands, head.turn, head.tilt, feet.tilt), (Hands::Hit, 0.0, -8.0, 32.0));
         assert_eq!(go(false).hands, Hands::Rest);
+        let orders: Vec<_> = (0..8).map(|_| go(true)).collect();
+        assert!(orders.iter().any(|order| order.turn == 130.0 && order.hands == Hands::Rest), "not through a whole mountain: {orders:?}");
     }
 
     #[test]

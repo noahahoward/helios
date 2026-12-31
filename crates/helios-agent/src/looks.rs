@@ -170,7 +170,12 @@ pub(crate) fn is_about_the_page(wish: &str) -> bool {
         .iter()
         .any(|start| wish.starts_with(start));
     let shops = orders(&wish).iter().any(|order| matches!(order.as_str(), "buy" | "order" | "add" | "compare" | "rent" | "book"));
-    is_certain && all.len() <= 14 && (asks || shops) && !["in the world", "in the us", "on earth", "today", "right now"].iter().any(|end| wish.contains(end))
+    // "How many files are there?" is about what is there.
+    let is_there = wish.starts_with("how many") && wish.trim_end_matches(['?', ' ', '.']).ends_with("are there");
+    (is_certain || is_there)
+        && all.len() <= 14
+        && (asks || shops)
+        && !["in the world", "in the us", "on earth", "today", "right now"].iter().any(|end| wish.contains(end))
 }
 /// "This" and "here" are what stands in front of the user.
 pub(crate) fn means_here(wish: &str) -> bool {
@@ -315,6 +320,7 @@ mod tests {
             "buy the green mug",
             "how many files are the user's here? the list",
             "what colour is the car?",
+            "how many files are there?",
             "add the blue one to the cart",
         ] {
             assert!(is_about_the_page(wish), "{wish}");

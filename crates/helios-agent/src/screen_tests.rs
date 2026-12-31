@@ -85,7 +85,10 @@ impl Bench {
         vision: Option<PathBuf>,
         eyes: impl FnOnce(&Arbiter, &StopSignal) -> Option<crate::Eyes>,
     ) -> Self {
-        let folder = std::env::temp_dir().join(format!("helios-screen-{name}-{}", std::process::id()));
+        // Two tests may call theirs the same, and they run at the same time.
+        static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let number = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let folder = std::env::temp_dir().join(format!("hs-{name}-{}-{number}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         let (engine, hands, signal, arbiter) = (ScriptedEngine::new(script), Arc::new(Log::default()), StopSignal::default(), Arbiter::default());
         let keeper = Keeper::new(Arc::new(engine.clone()), "/engine".into(), folder.clone(), |_| Ok(16_384));

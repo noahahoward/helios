@@ -84,7 +84,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // What comes of the steps of a task, for the answer beside it.
     let progress = helios_agent::progress::Progress::default();
     let told = progress.clone();
+    let system = parts::system(&settings)?;
+    // A film is written down by the model of dictation, the same one, so that the user's choice counts for both.
+    let ear = system.voice.as_ref().and_then(|voice| voice.dictation.as_ref()).map(|shelf| shelf.keeper().clone());
     let answers = move |given: helios_ui::Given| {
+        let arbiter = given.arbiter.clone();
         let screen = parts::screen(&kept, screen, &given.signal, given.approvals, given.arbiter, Some(given.cursor));
         let mut answers = helios_agent::Answers::new(engines, hands, given.signal, kept)
             .with_screen(screen)
@@ -92,12 +96,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .with_progress(told)
             .with_habits(learns)
             .with_arcade(arcade);
+        if let Some(ear) = ear {
+            answers = answers.with_ears(std::sync::Arc::new(helios_mac::MacHears), ear, &arbiter);
+        }
         if let Some(thinker) = thinker {
             answers = answers.with_thinker(thinker);
         }
         Some(std::sync::Arc::new(answers) as _)
     };
-    let system = parts::system(&settings)?;
     let beside = helios_agent::aside::Aside::new(shelf.keeper().clone(), settings.clone()).with_journal(paths::logs()).with_progress(progress);
     let app = helios_ui::App::new(system, settings, Some(shelf), Some(search), answers)?;
     app.set_aside(beside);
