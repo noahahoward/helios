@@ -361,6 +361,20 @@ fn what_is_added_brings_its_own_frame() {
     assert!(!asked.last().unwrap().contains("/9gM"));
 }
 
+/// What was done with the camera on is not saved for next time, and nothing of the picture is.
+#[test]
+fn saved_actions_hold_no_camera_picture() {
+    let b = Bench::with("camera-habits", bold(), &[USE, CLICK, &says("It is bold.")], Some("/v".into()), |_, _| None);
+    ticks(&b);
+    let camera = Some(crate::CameraPicture(vec![0xFF, 0xD8, 10]));
+    let task = NewTask { camera, starting_app: Some(b.screen.world().tree.app.clone()), ..NewTask::new("make it bold") };
+    let phases = Mutex::new(vec![]);
+    b.answers.run(task, b.signal.token(), &|phase| lock(&phases).push(phase));
+    assert_eq!(phases.into_inner().unwrap().pop(), Some(done("It is bold.")));
+    assert!(crate::habits::Habits::open(&b.folder.join("actions.json")).list().is_empty());
+    assert!(!fs::read(b.folder.join("actions.json")).is_ok_and(|saved| saved.windows(2).any(|two| two == [0xFF, 0xD8])));
+}
+
 #[test]
 fn remembers_what_it_did_in_an_app() {
     let b = Bench::new("did", bold(), &[USE, CLICK, &says("It is bold."), &says("I made it bold."), &says("Gladly.")]);
