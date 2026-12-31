@@ -11,6 +11,17 @@ pub enum Choice {
     App,
 }
 
+/// A page in the settings of the system.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SystemPage {
+    /// Turning speech into text, and in which languages.
+    Dictation,
+    /// Microphones and loudspeakers.
+    Sound,
+    /// The voice the system speaks with.
+    Voice,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum DeskNews {
     /// By the user's hand, not by Helios. Only while `watch_mouse` is on.
@@ -50,6 +61,9 @@ pub trait Desk {
     fn sink(&self, window: &dyn HasWindowHandle);
     /// Over other apps, on every desktop and next to full-screen apps.
     fn float(&self, window: &dyn HasWindowHandle);
+    /// Over other apps as well, for something that only shows: every click goes through it to what lies behind. Without a shadow,
+    /// because its shape changes all the time.
+    fn hover(&self, window: &dyn HasWindowHandle);
     /// Gives this window the keyboard, whatever app has it now.
     fn come_forward(&self, window: &dyn HasWindowHandle);
     fn has_keyboard(&self, window: &dyn HasWindowHandle) -> bool;
@@ -67,6 +81,7 @@ pub trait Desk {
     fn copy(&self, text: &str);
     /// Opens a page in the user's browser. Helios itself does not go online for it.
     fn browse(&self, address: &str);
+    fn open_page(&self, page: SystemPage);
     /// A short sound, so that a reminder is noticed.
     fn chime(&self);
     fn show_about(&self);

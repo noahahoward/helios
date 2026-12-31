@@ -13,19 +13,28 @@ pub struct KnownApp {
     pub is_allowed: bool,
 }
 
+enum Awaited {
+    App(AppId),
+    /// The system asks two questions here, and the first yes is not the end.
+    Voice,
+    Anything,
+}
+
 pub struct Access {
     system: Arc<dyn Permissions>,
     pub control: Allowed,
     pub screen: Allowed,
+    /// Microphone and dictation. One of the two is not enough.
+    pub voice: Allowed,
     apps: Vec<KnownApp>,
-    waits: Option<(Option<AppId>, u32)>,
+    waits: Option<(Awaited, u32)>,
     asked: Vec<Permission>,
 }
 
 impl Access {
     /// `always` are apps to offer from the start: the one that shows files runs everywhere, and most tasks need it.
     pub fn new(system: Arc<dyn Permissions>, always: Option<(AppId, String)>) -> Self {
-        let mut access = Self { system, control: Allowed::No, screen: Allowed::No, apps: vec![], waits: None, asked: vec![] };
+        let mut access = Self { system, control: Allowed::No, screen: Allowed::No, voice: Allowed::No, apps: vec![], waits: None, asked: vec![] };
         if let Some((id, name)) = always {
             access.remember(id, name);
         }
@@ -48,9 +57,9 @@ impl Access {
 
     /// Looks without ever asking the user anything. True if something changed.
     pub fn refresh(&mut self) -> bool {
-        let now = (self.system.state(Permission::Control), self.system.state(Permission::Screen));
-        let mut changed = now != (self.control, self.screen);
-        (self.control, self.screen) = now;
+        let now = [Permission::Control, Permission::Screen, Permission::Microphone].map(|what| self.system.state(what));
+        let mut changed = now != [self.control, self.screen, self.voice];
+        [self.control, self.screen, self.voice] = now;
         for app in &mut self.apps {
             let is_allowed = self.system.may_control(&app.id);
             changed |= is_allowed != app.is_allowed;
@@ -70,7 +79,7 @@ impl Access {
         if !first || what == Permission::Control {
             self.system.open_settings(what);
         }
-        self.waits = Some((None, PATIENCE));
+        self.waits = Some((if what == Permission::Microphone { Awaited::Voice } else { Awaited::Anything }, PATIENCE));
     }
 
     /// Help is for those who have tried.
@@ -87,13 +96,13 @@ impl Access {
         if !self.system.may_control(id) {
             self.system.ask(Permission::Control, Some(id));
             self.system.open_settings(Permission::Control);
-            self.waits = Some((Some(id.clone()), PATIENCE));
+            self.waits = Some((Awaited::App(id.clone()), PATIENCE));
         }
         self.refresh();
     }
 
     pub fn waits_for(&self, id: &AppId) -> bool {
-        self.waits.as_ref().is_some_and(|(app, _)| app.as_ref() == Some(id))
+        self.waits.as_ref().is_some_and(|(what, _)| matches!(what, Awaited::App(app) if app == id))
     }
 
     pub fn is_waiting(&self) -> bool {
@@ -102,11 +111,15 @@ impl Access {
 
     /// Once a second while waiting. True if something changed.
     pub fn tick(&mut self) -> bool {
-        let Some((app, left)) = self.waits.take() else { return false };
+        let Some((what, left)) = self.waits.take() else { return false };
         let changed = self.refresh();
-        let arrived = app.as_ref().map_or(changed, |id| self.system.may_control(id));
+        let arrived = match &what {
+            Awaited::App(id) => self.system.may_control(id),
+            Awaited::Voice => self.voice == Allowed::All,
+            Awaited::Anything => changed,
+        };
         if !arrived && left > 1 {
-            self.waits = Some((app, left - 1));
+            self.waits = Some((what, left - 1));
         }
         changed || self.waits.is_none()
     }

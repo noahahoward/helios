@@ -2,7 +2,7 @@ import { ScrollView } from "std-widgets.slint";
 import { Theme, Icon, Label, Quiet, Push, IconPush, Toggle, Segments, Keycap, Rule, Group, FocusRing, Field } from "theme.slint";
 import { Sun, Glow } from "sun.slint";
 
-export enum Sign { cursor, window }
+export enum Sign { cursor, window, mic }
 export enum Standing { away, coming, paused, here, on }
 export struct ModelRow { name: string, line: string, facts: string, standing: Standing, part: float, progress: string, problem: string, best: bool, tight: bool, ours: bool, group: int }
 export struct AppRow { name: string, allowed: bool, waiting: bool }
@@ -18,7 +18,7 @@ component PermissionLine inherits HorizontalLayout {
     callback help;
     padding: 16px;
     spacing: 14px;
-    VerticalLayout { alignment: start; Icon { source: root.entry.sign == Sign.cursor ? @image-url("icons/cursor.svg") : @image-url("icons/window.svg"); size: 20px; colorize: Theme.quiet; } }
+    VerticalLayout { alignment: start; Icon { source: root.entry.sign == Sign.cursor ? @image-url("icons/cursor.svg") : root.entry.sign == Sign.mic ? @image-url("icons/mic.svg") : @image-url("icons/window.svg"); size: 20px; colorize: Theme.quiet; } }
     VerticalLayout {
         horizontal-stretch: 1;
         alignment: start;
@@ -481,64 +481,105 @@ export component SettingsView inherits Rectangle {
     callback cancel-search;
     callback remove-search;
     background: Theme.floor;
-    VerticalLayout {
-        padding: 26px;
-        padding-top: 22px;
-        alignment: start;
-        Heading { text: "Opening Helios"; }
-        Rectangle { height: 10px; }
-        Group {
-            VerticalLayout {
-                for key[i] in root.keys: VerticalLayout {
-                    if i > 0: Rule { }
-                    Setting { name: key.name; detail: key.problem; warns: true; Push { text: key.listening ? "Press the keys…" : key.keys; accessible-label: key.name + ": " + (key.listening ? "press the new keys now" : key.keys); clicked => { root.record(i); } } }
-                }
-                Rule { }
-                Setting { name: "Bottom left corner"; detail: "Throw the mouse into it to open Helios."; Toggle { name: "Bottom left corner opens Helios"; on: root.corner; toggled(on) => { root.set-corner(on); } } }
-            }
-        }
-        Rectangle { height: 8px; }
-        Quiet { text: "Shortcuts work in every app. The stop key belongs to Helios only while it is working."; }
-        Rectangle { height: 26px; }
-        Heading { text: "General"; }
-        Rectangle { height: 10px; }
-        Group {
-            VerticalLayout {
-                Setting { name: "Cursor movement"; Segments { name: "Cursor movement"; choices: ["Natural", "Fast", "Instant"]; chosen: root.cursor; choose(i) => { root.set-cursor(i); } } }
-                Rule { }
-                Setting { name: root.menu-bar-name; Toggle { name: root.menu-bar-name; on: root.menu-bar; toggled(on) => { root.set-menu-bar(on); } } }
-                Rule { }
-                Setting { name: "Open at login"; Toggle { name: "Open at login"; on: root.open-at-login; toggled(on) => { root.set-open-at-login(on); } } }
-            }
-        }
-        if root.problem != "": Rectangle { height: 8px; }
-        if root.problem != "": Quiet { text: root.problem; color: Theme.bad; }
-        Rectangle { height: 26px; }
-        Heading { text: "Web search"; }
-        Rectangle { height: 10px; }
-        Group {
-            VerticalLayout {
-                Setting {
-                    name: "Look things up on the web";
-                    detail: root.search == SearchState.away ? "Helios searches by itself, without opening a browser. 60 MB to download, 215 MB on the disk."
-                        : root.search == SearchState.coming ? root.search-progress
-                        : root.search == SearchState.preparing ? "Unpacking, and trying it out once…"
-                        : "Installed. It runs only while Helios is searching.";
-                    if root.search == SearchState.away: Push { text: "Install"; accessible-label: "Install web search"; main: true; clicked => { root.install-search(); } }
-                    if root.search == SearchState.coming || root.search == SearchState.preparing: Push { text: "Cancel"; accessible-label: "Cancel installing web search"; clicked => { root.cancel-search(); } }
-                    if root.search == SearchState.here: Push { text: "Remove"; accessible-label: "Remove web search"; clicked => { root.remove-search(); } }
-                }
-                if root.search == SearchState.coming || root.search == SearchState.preparing: HorizontalLayout {
-                    padding: 16px;
-                    padding-top: 0;
-                    Meter { part: root.search == SearchState.preparing ? 1 : root.search-part; }
+    in property <int> replies;
+    in property <bool> voice-corner;
+    // What keeps voice from working here and how to change that, and the button for it.
+    in property <string> voice-problem;
+    in property <string> voice-fix;
+    callback set-replies(int);
+    callback set-voice-corner(bool);
+    callback change-voice;
+    callback fix-voice;
+    public function show-voice() { scroll.show(voice.y); }
+    public function show-search() { scroll.show(web.y); }
+    scroll := ScrollView {
+        function show(y: length) { self.content-y = -max(0px, min(y - 22px, self.content-height - self.visible-height)); }
+        VerticalLayout {
+            padding: 26px;
+            padding-top: 22px;
+            alignment: start;
+            Heading { text: "Opening Helios"; }
+            Rectangle { height: 10px; }
+            Group {
+                VerticalLayout {
+                    for key[i] in root.keys: VerticalLayout {
+                        if i > 0: Rule { }
+                        Setting { name: key.name; detail: key.problem; warns: true; Push { text: key.listening ? "Press the keys…" : key.keys; accessible-label: key.name + ": " + (key.listening ? "press the new keys now" : key.keys); clicked => { root.record(i); } } }
+                    }
+                    Rule { }
+                    Setting { name: "Bottom left corner"; detail: "Throw the mouse into it to open Helios."; Toggle { name: "Bottom left corner opens Helios"; on: root.corner; toggled(on) => { root.set-corner(on); } } }
                 }
             }
+            Rectangle { height: 8px; }
+            Quiet { text: "Shortcuts work in every app. The stop key belongs to Helios only while it is working or listening."; }
+            Rectangle { height: 26px; }
+            Heading { text: "General"; }
+            Rectangle { height: 10px; }
+            Group {
+                VerticalLayout {
+                    Setting { name: "Cursor movement"; Segments { name: "Cursor movement"; choices: ["Natural", "Fast", "Instant"]; chosen: root.cursor; choose(i) => { root.set-cursor(i); } } }
+                    Rule { }
+                    Setting { name: root.menu-bar-name; Toggle { name: root.menu-bar-name; on: root.menu-bar; toggled(on) => { root.set-menu-bar(on); } } }
+                    Rule { }
+                    Setting { name: "Open at login"; Toggle { name: "Open at login"; on: root.open-at-login; toggled(on) => { root.set-open-at-login(on); } } }
+                }
+            }
+            if root.problem != "": Rectangle { height: 8px; }
+            if root.problem != "": Quiet { text: root.problem; color: Theme.bad; }
+            Rectangle { height: 26px; }
+            voice := Heading { text: "Voice"; }
+            Rectangle { height: 10px; }
+            Group {
+                VerticalLayout {
+                    if root.voice-problem != "": Setting { name: "Voice did not work"; detail: root.voice-problem; warns: true; if root.voice-fix != "": Push { text: root.voice-fix; main: true; clicked => { root.fix-voice(); } } }
+                    if root.voice-problem != "": Rule { }
+                    VerticalLayout {
+                        padding: 16px;
+                        padding-top: 11px;
+                        padding-bottom: 13px;
+                        spacing: 9px;
+                        VerticalLayout {
+                            spacing: 2px;
+                            Label { text: "Spoken replies"; }
+                            Quiet { text: ["Helios answers only on the screen.", "If you spoke to Helios, it says its results and questions aloud.", "Helios says every result and question aloud.", "Helios also says what it is doing."][root.replies]; }
+                        }
+                        HorizontalLayout { alignment: start; Segments { name: "Spoken replies"; choices: ["Off", "Automatic", "Results and questions", "Everything"]; chosen: root.replies; choose(i) => { root.set-replies(i); } } }
+                    }
+                    Rule { }
+                    Setting { name: "Voice of Helios"; detail: "Helios speaks with the voice you chose for this computer."; Push { text: "Change…"; accessible-label: "Change the voice of Helios"; clicked => { root.change-voice(); } } }
+                    Rule { }
+                    Setting { name: "Bottom right corner"; detail: Platform.os == OperatingSystemType.macos ? "Throw the mouse into it to talk to Helios, and again to end. macOS uses this corner for Quick Note, unless you change that under Desktop & Dock." : "Throw the mouse into it to talk to Helios, and again to end."; Toggle { name: "Bottom right corner starts voice"; on: root.voice-corner; toggled(on) => { root.set-voice-corner(on); } } }
+                }
+            }
+            Rectangle { height: 8px; }
+            Quiet { text: "Helios listens only while the orb is on the screen. What you say is turned into text on this computer and never saved as sound. An approval is always given on the screen."; }
+            Rectangle { height: 26px; }
+            web := Heading { text: "Web search"; }
+            Rectangle { height: 10px; }
+            Group {
+                VerticalLayout {
+                    Setting {
+                        name: "Look things up on the web";
+                        detail: root.search == SearchState.away ? "Helios searches by itself, without opening a browser. 60 MB to download, 215 MB on the disk."
+                            : root.search == SearchState.coming ? root.search-progress
+                            : root.search == SearchState.preparing ? "Unpacking, and trying it out once…"
+                            : "Installed. It runs only while Helios is searching.";
+                        if root.search == SearchState.away: Push { text: "Install"; accessible-label: "Install web search"; main: true; clicked => { root.install-search(); } }
+                        if root.search == SearchState.coming || root.search == SearchState.preparing: Push { text: "Cancel"; accessible-label: "Cancel installing web search"; clicked => { root.cancel-search(); } }
+                        if root.search == SearchState.here: Push { text: "Remove"; accessible-label: "Remove web search"; clicked => { root.remove-search(); } }
+                    }
+                    if root.search == SearchState.coming || root.search == SearchState.preparing: HorizontalLayout {
+                        padding: 16px;
+                        padding-top: 0;
+                        Meter { part: root.search == SearchState.preparing ? 1 : root.search-part; }
+                    }
+                }
+            }
+            if root.search-problem != "": Rectangle { height: 8px; }
+            if root.search-problem != "": Quiet { text: root.search-problem; color: Theme.bad; }
+            Rectangle { height: 8px; }
+            Quiet { text: "Helios uses SearXNG, a free program (AGPL-3.0) that comes straight from its makers. The words of a search go to Yahoo, Brave, DuckDuckGo, Bing and S1search, without an account. Then Helios reads the pages that fit."; }
         }
-        if root.search-problem != "": Rectangle { height: 8px; }
-        if root.search-problem != "": Quiet { text: root.search-problem; color: Theme.bad; }
-        Rectangle { height: 8px; }
-        Quiet { text: "Helios uses SearXNG, a free program (AGPL-3.0) that comes straight from its makers. The words of a search go to Yahoo, Brave, DuckDuckGo, Bing and S1search, without an account. Then Helios reads the pages that fit."; }
     }
 }
 

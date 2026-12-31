@@ -2,12 +2,17 @@
 //!
 //! Lives on the main thread. Other threads leave news in the mailbox and wake the main thread, which then calls `pump`.
 use crate::ShortcutKeys;
-use helios_agent::{Approvals, Card, NewTask, Phase, Runner};
+use helios_agent::{Approvals, Card, NewTask, Phase, Runner, TaskOrigin};
 use helios_core::{Arbiter, EmergencyStop, ErrorCode, Hold, Problem, StopPart, StopReason, StopSignal, tunables};
 use helios_platform::Shortcut;
+use helios_voice::Reply;
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering::SeqCst},
+        mpsc,
+    },
     thread,
     time::Duration,
 };
@@ -20,12 +25,23 @@ pub struct Activity {
     pub earlier: Option<Phase>,
     /// The last few steps, newest last, in the words Helios used for them.
     pub recent: Vec<String>,
+    /// Something else that went wrong meanwhile. It must not take the place of the task or its answer.
+    pub aside: Option<Problem>,
 }
 
 impl Default for Activity {
     fn default() -> Self {
-        Self { phase: Phase::Idle, earlier: None, recent: vec![] }
+        Self { phase: Phase::Idle, earlier: None, recent: vec![], aside: None }
     }
+}
+
+/// Something Helios could say aloud.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToSay {
+    pub what: Reply,
+    pub words: String,
+    /// The user spoke to Helios about this task.
+    pub was_spoken: bool,
 }
 
 enum News {
@@ -40,6 +56,8 @@ enum News {
     Stopped,
     PartsIdle(u64),
     TooLong(u64),
+    /// The stop key was pressed while there was only voice to end.
+    VoiceEnds,
 }
 
 /// For other threads: leaves news and wakes the main thread.
@@ -47,6 +65,8 @@ enum News {
 pub struct Mailbox {
     news: mpsc::Sender<News>,
     wake: Arc<Mutex<Box<dyn Fn() + Send>>>,
+    /// Nothing works, but voice is on: the stop key ends only that. False in any doubt, because a stop has to be a stop.
+    ends_only_voice: Arc<AtomicBool>,
 }
 
 impl Mailbox {
@@ -63,7 +83,9 @@ impl Mailbox {
 
     /// Runs on whatever thread the system uses. Stop works right here, the windows follow when they can.
     pub fn pressed(&self, which: Shortcut, stop: &EmergencyStop) {
-        if which == Shortcut::Stop {
+        if which == Shortcut::Stop && self.ends_only_voice.load(SeqCst) {
+            self.leave(News::VoiceEnds);
+        } else if which == Shortcut::Stop {
             stop.trigger(StopReason::Hotkey);
             self.stopped();
         } else {
@@ -105,6 +127,11 @@ pub struct Model {
     /// Set while the bar or a question holds the task: what held it before.
     talk: Option<Option<Hold>>,
     ignores_input: bool,
+    voice_is_on: bool,
+    voice_ends: bool,
+    /// The user spoke to Helios about the task that runs.
+    was_spoken: bool,
+    to_say: Vec<ToSay>,
 }
 
 struct Stopping {
@@ -121,7 +148,7 @@ impl Model {
 
     fn with_limit(runner: Option<Arc<dyn Runner>>, stop_limit: Duration) -> Self {
         let (sender, news) = mpsc::channel();
-        let mailbox = Mailbox { news: sender, wake: Arc::new(Mutex::new(Box::new(|| {}))) };
+        let mailbox = Mailbox { news: sender, wake: Arc::new(Mutex::new(Box::new(|| {}))), ends_only_voice: Arc::default() };
         let (arbiter, signal) = (Arbiter::default(), StopSignal::default());
         let tell = mailbox.clone();
         let approvals = Approvals::new(signal.clone());
@@ -160,6 +187,10 @@ impl Model {
             reported: Phase::Idle,
             talk: None,
             ignores_input: false,
+            voice_is_on: false,
+            voice_ends: false,
+            was_spoken: false,
+            to_say: vec![],
         }
     }
 
@@ -237,6 +268,7 @@ impl Model {
                         self.show(Phase::Failed(Problem::new(ErrorCode::StopIncomplete)));
                     }
                 }
+                News::VoiceEnds => self.voice_ends = true,
                 News::Report(..) | News::Ended(_) => {}
             }
         }
@@ -253,7 +285,9 @@ impl Model {
             self.stopped(Phase::Stopped); // the news of it are still on the way
         }
         if self.runner.is_none() {
-            self.show(Phase::Failed(Problem::new(ErrorCode::NoModel)));
+            let problem = Phase::Failed(Problem::new(ErrorCode::NoModel));
+            self.could_say(Reply::Result, &problem, request.origin == TaskOrigin::Spoken);
+            self.show(problem);
         } else if self.is_running() || self.stopping.is_some() {
             self.waiting.push_back(request);
             if self.stopping.is_some() {
@@ -271,7 +305,10 @@ impl Model {
     /// Goes to the running task. If that has ended meanwhile or is being stopped, it is a task of its own.
     pub fn add(&mut self, addition: NewTask) {
         match &self.runner {
-            Some(runner) if self.takes_additions() => runner.add(addition),
+            Some(runner) if self.takes_additions() => {
+                self.was_spoken |= addition.origin == TaskOrigin::Spoken;
+                runner.add(addition);
+            }
             _ => self.send(addition),
         }
     }
@@ -284,7 +321,9 @@ impl Model {
             self.stopped(Phase::Stopped);
             return;
         }
-        self.activity = Activity { earlier, ..Activity::default() };
+        let aside = self.activity.aside.take().filter(|_| earlier.is_some());
+        self.activity = Activity { earlier, aside, ..Activity::default() };
+        self.was_spoken = request.origin == TaskOrigin::Spoken;
         self.reported = Phase::Thinking;
         self.show(if self.is_held() { Phase::Paused } else { Phase::Thinking });
         if !self.activity.phase.is_running() {
@@ -313,6 +352,7 @@ impl Model {
             self.stopped(Phase::Stopped);
         } else {
             let last = if self.reported.is_over() { self.reported.clone() } else { Phase::Unconfirmed };
+            self.could_say(Reply::Result, &last, self.was_spoken);
             self.show(last);
             if let Some(next) = self.waiting.pop_front() {
                 self.start(next, Some(self.activity.phase.clone()));
@@ -336,16 +376,15 @@ impl Model {
     /// First the stop key, then the task: whoever waits for the end of the pause acts in the same moment.
     fn let_go(&mut self, hold: Hold) {
         if self.is_running() && self.stopping.is_none() && !self.was_stopped() {
+            self.mailbox.ends_only_voice.store(false, SeqCst);
             if let Some(Err(problem)) = self.keys.as_mut().map(ShortcutKeys::arm_stop) {
                 self.emergency.trigger(StopReason::Button);
                 self.stopped(Phase::Failed(problem));
                 return;
             }
             self.arbiter.release(hold);
-            if self.is_held()
-                && let Some(keys) = &mut self.keys
-            {
-                keys.disarm_stop(); // still paused, so the user needs the key
+            if self.is_held() {
+                self.free_stop_key(); // still paused, so the user needs the key
             }
         } else {
             self.arbiter.release(hold);
@@ -358,8 +397,12 @@ impl Model {
     }
 
     pub fn stop(&mut self) {
-        if self.is_running() {
-            self.emergency.trigger(StopReason::Button);
+        self.stop_because(StopReason::Button);
+    }
+
+    pub fn stop_because(&mut self, reason: StopReason) {
+        if self.is_running() || self.stopping.is_some() {
+            self.emergency.trigger(reason);
             self.stopped(Phase::Stopped);
         }
     }
@@ -373,6 +416,7 @@ impl Model {
     /// waiting again.
     fn stopped(&mut self, last: Phase) {
         self.waiting.clear();
+        self.to_say.clear();
         self.seen_stops = self.arbiter.stops();
         let last = self.stopping.take().map_or(last, |stopping| stopping.last);
         self.stops += 1;
@@ -413,7 +457,7 @@ impl Model {
     /// Takes the last message away, unless something is still going on.
     pub fn clear(&mut self) {
         if self.activity.phase.is_over() && self.stopping.is_none() && !self.is_running() {
-            self.activity.earlier = None;
+            (self.activity.earlier, self.activity.aside) = (None, None);
             self.show(Phase::Idle);
             self.show_reminder();
         }
@@ -430,7 +474,9 @@ impl Model {
         if is_free && let Some(about) = self.reminders.pop_front() {
             let earlier = Some(self.activity.phase.clone()).filter(|phase| matches!(phase, Phase::Done(_)));
             self.activity = Activity { earlier, ..Activity::default() };
-            self.show(Phase::Reminder(about));
+            let reminder = Phase::Reminder(about);
+            self.could_say(Reply::Result, &reminder, false);
+            self.show(reminder);
         }
     }
 
@@ -441,12 +487,64 @@ impl Model {
         }
     }
 
+    /// The same if there may be a task or an answer. That stays where it is.
+    pub fn tell_aside(&mut self, problem: Problem) {
+        if self.activity.phase == Phase::Idle {
+            self.show(Phase::Failed(problem));
+        } else {
+            self.activity.aside = Some(problem);
+        }
+    }
+
+    // Voice
+
+    /// The user spoke to Helios about the task that runs.
+    pub fn was_spoken(&self) -> bool {
+        self.was_spoken
+    }
+
+    fn could_say(&mut self, what: Reply, phase: &Phase, was_spoken: bool) {
+        self.to_say.push(ToSay { what, words: phase.text(), was_spoken });
+    }
+
+    /// What came since the last time, also if something newer is on the screen already.
+    pub fn take_to_say(&mut self) -> Vec<ToSay> {
+        std::mem::take(&mut self.to_say)
+    }
+
+    /// While voice is on, the stop key belongs to Helios. It stops the task that works. If none does, it ends only voice.
+    pub fn set_voice(&mut self, on: bool) {
+        if std::mem::replace(&mut self.voice_is_on, on) != on && !self.works() && self.stopping.is_none() {
+            self.free_stop_key();
+        }
+    }
+
+    /// The user pressed the stop key to end voice.
+    pub fn take_voice_end(&mut self) -> bool {
+        std::mem::take(&mut self.voice_ends)
+    }
+
+    /// Nothing works, so the key is not needed for a stop.
+    fn free_stop_key(&mut self) {
+        let Some(keys) = &mut self.keys else { return };
+        // If another app has the key, voice still ends with the corner and the menu.
+        let is_for_voice = self.voice_is_on && keys.arm_stop().is_ok();
+        self.mailbox.ends_only_voice.store(is_for_voice, SeqCst);
+        if !is_for_voice {
+            keys.disarm_stop();
+        }
+    }
+
+    fn works(&self) -> bool {
+        works(&self.activity.phase)
+    }
+
     /// For the settings. A task that is left without a stop key ends.
     pub fn change_key(&mut self, which: Shortcut, new: helios_core::settings::Keys) -> helios_core::Result<()> {
         let Some(keys) = &mut self.keys else { return Err(Problem::new(ErrorCode::Unsupported)) };
         let changed = keys.change(which, new);
         let (holds, problem) = (keys.holds_stop(), keys.problem(Shortcut::Stop).cloned());
-        let works = self.is_running() && self.activity.phase.is_running() && self.activity.phase != Phase::Paused && self.stopping.is_none();
+        let works = self.is_running() && self.works() && self.stopping.is_none();
         if works && !holds {
             self.emergency.trigger(StopReason::Button);
             self.stopped(Phase::Failed(problem.unwrap_or(Problem::new(ErrorCode::ShortcutTaken))));
@@ -525,6 +623,9 @@ impl Model {
             self.reported = phase.clone();
             // How it ended is shown when it really has. Until then it can be stopped.
             if !phase.is_over() {
+                if let Phase::Saying(_) = &phase {
+                    self.could_say(Reply::Progress, &phase, self.was_spoken);
+                }
                 self.show(self.present(phase));
             }
         }
@@ -535,7 +636,10 @@ impl Model {
             return;
         }
         // The stop key belongs to Helios only while it works. When it is paused, the user is in control and needs the key.
-        let works = phase.is_running() && phase != Phase::Paused && phase != Phase::Stopping;
+        let works = works(&phase);
+        if works {
+            self.mailbox.ends_only_voice.store(false, SeqCst);
+        }
         if let Some(keys) = &mut self.keys {
             if works {
                 if let Err(problem) = keys.arm_stop() {
@@ -550,7 +654,7 @@ impl Model {
                     return;
                 }
             } else if phase != Phase::Stopping {
-                keys.disarm_stop();
+                self.free_stop_key();
             }
         }
         if let Phase::Saying(words) = &phase {
@@ -558,6 +662,11 @@ impl Model {
         }
         self.activity.phase = phase;
     }
+}
+
+/// Helios does something by itself, which the stop key has to end.
+fn works(phase: &Phase) -> bool {
+    phase.is_running() && *phase != Phase::Paused && *phase != Phase::Stopping
 }
 
 #[cfg(test)]
@@ -1004,6 +1113,28 @@ mod tests {
         assert!(!b.armed() && b.hold() == Some(Hold::Stopped) && *b.phase() == Phase::Stopping);
         b.script.finish(None);
         b.until_phase(taken());
+    }
+
+    /// The task acts again in the very moment in which the pause ends. From then on the key has to be a stop, although voice
+    /// is on.
+    #[test]
+    fn the_stop_key_is_a_stop_before_the_task_goes_on() {
+        let mut b = Bench::working();
+        b.model.set_voice(true);
+        b.model.pause();
+        assert!(b.system.has(stop_key()));
+        let (mailbox, emergency, arbiter) = (b.model.mailbox(), b.model.emergency.clone(), b.model.arbiter.clone());
+        mailbox.pressed(Shortcut::Stop, &emergency);
+        b.model.pump();
+        assert!(b.model.take_voice_end() && arbiter.stops() == 0, "while it is paused");
+        arbiter.on_change(move |hold| {
+            if hold.is_none() {
+                mailbox.pressed(Shortcut::Stop, &emergency);
+            }
+        });
+        b.model.resume();
+        assert_eq!(b.model.arbiter.stops(), 1);
+        b.script.finish(None);
     }
 
     #[test]

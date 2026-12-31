@@ -1,0 +1,365 @@
+//! Talking to Helios: the orb, what is done with what was said, and what Helios says aloud.
+//!
+//! The rule above all others: the microphone is never open and Helios never speaks without the orb on the screen. So the orb
+//! comes first and goes last, and whether it is there follows only from what voice really does.
+use super::*;
+use helios_agent::{Asks, NewTask, Reply, TaskOrigin};
+use helios_core::{Arbiter, settings::VOICE_CORNER};
+use helios_platform::{Listener, Sound, Speaker, SystemPage};
+use helios_screens::{OrbWindow, VoiceSign};
+use helios_voice::{Command as Said, News, Order, SPOKEN_REPLIES, Scene, SpokenReplies, State, VoiceControl, speaks};
+use std::sync::mpsc;
+
+pub struct VoiceParts {
+    pub sound: Arc<dyn Sound>,
+    pub listener: Box<dyn Listener>,
+    pub speaker: Box<dyn Speaker>,
+}
+
+pub(super) struct Voice {
+    control: RefCell<VoiceControl>,
+    news: mpsc::Receiver<News>,
+    pub(super) orb: OrbWindow,
+    /// A remark beside the orb, and until when.
+    note: RefCell<Option<(String, Instant)>>,
+    ticking: Timer,
+    began: Cell<Instant>,
+    /// The stops that voice knows of. If there are more, it has to end.
+    stops: Cell<u64>,
+    /// The model was asked to load while the user still speaks.
+    keeps_model: Cell<bool>,
+    /// Why it did not work the last time. The settings say what to do.
+    problem: RefCell<Option<Problem>>,
+}
+
+impl Voice {
+    pub(super) fn new(parts: VoiceParts, arbiter: Arbiter, emergency: &helios_core::EmergencyStop) -> Result<Self, slint::PlatformError> {
+        let sound = parts.sound.clone();
+        emergency.register(StopPart::Audio, move || sound.silence());
+        let (send, news) = mpsc::channel();
+        let waits = Arc::new(AtomicBool::new(false));
+        let tell = move |one| {
+            if send.send(one).is_ok() && !waits.swap(true, SeqCst) {
+                let waits = waits.clone();
+                later(move |app| {
+                    waits.store(false, SeqCst);
+                    app.hear_news(Instant::now());
+                });
+            }
+        };
+        Ok(Self {
+            stops: Cell::new(arbiter.stops()),
+            control: RefCell::new(VoiceControl::new(arbiter, parts.sound, parts.listener, parts.speaker, tell)),
+            news,
+            orb: OrbWindow::new()?,
+            note: RefCell::default(),
+            ticking: Timer::default(),
+            began: Cell::new(Instant::now()),
+            keeps_model: Cell::new(false),
+            problem: RefCell::default(),
+        })
+    }
+
+    fn state(&self) -> State {
+        self.control.borrow().state()
+    }
+    fn is_open(&self) -> bool {
+        self.control.borrow().is_open()
+    }
+    pub(super) fn sign(&self) -> VoiceSign {
+        words::voice_sign(self.is_open(), &self.state())
+    }
+}
+
+impl App {
+    /// The corner, the menu and the button all do this.
+    pub fn toggle_voice(&self) {
+        if self.voice.as_ref().is_none_or(|voice| voice.state() == State::Off) { self.start_voice() } else { self.end_voice() }
+    }
+
+    /// The microphone opens only here, right after the user asked for it.
+    fn start_voice(&self) {
+        let now = Instant::now();
+        let Some(voice) = &self.voice else { return };
+        if self.asks.get() || self.model.borrow().arbiter.is_locked() {
+            return;
+        }
+        self.access.borrow_mut().refresh();
+        if !matches!(self.access.borrow().voice, Allowed::All | Allowed::NotNeeded) {
+            self.show_main(Some(2)); // it says what for, and only its button makes the system ask
+            return;
+        }
+        self.close_bar(false);
+        voice.problem.take();
+        voice.note.take();
+        voice.began.set(now);
+        voice.stops.set(self.model.borrow().arbiter.stops());
+        if !self.show_orb(voice) {
+            return;
+        }
+        let started = voice.control.borrow_mut().start(now);
+        match started {
+            Ok(()) => {
+                if let Some(shelf) = self.shelf.as_ref().filter(|_| !voice.keeps_model.replace(true)) {
+                    shelf.keeper().open();
+                }
+                self.refresh();
+            }
+            Err(problem) => self.voice_failed(problem),
+        }
+        self.refresh_settings();
+    }
+
+    pub(super) fn end_voice(&self) {
+        if let Some(voice) = &self.voice {
+            voice.control.borrow_mut().end(Instant::now());
+            self.refresh_voice();
+        }
+    }
+
+    // News
+
+    /// One after the other: what an order says is done before the next one is looked at.
+    pub(super) fn hear_news(&self, now: Instant) {
+        let Some(voice) = &self.voice else { return };
+        while let Ok(news) = voice.news.try_recv() {
+            self.follow(voice);
+            let order = voice.control.borrow_mut().take(news, now);
+            self.carry_out(voice, order);
+        }
+        self.refresh_voice();
+    }
+
+    pub(super) fn tick_voice(&self, now: Instant) {
+        let Some(voice) = &self.voice else { return };
+        self.follow(voice);
+        let order = voice.control.borrow_mut().tick(now);
+        self.carry_out(voice, order);
+        self.refresh_voice();
+    }
+
+    /// Tells voice what Helios is busy with, and ends it after a stop and behind a locked screen, where nobody sees the orb.
+    fn follow(&self, voice: &Voice) {
+        let (stops, is_locked, is_running) = {
+            let model = self.model.borrow();
+            (model.arbiter.stops(), model.arbiter.is_locked(), model.is_running())
+        };
+        let mut control = voice.control.borrow_mut();
+        if (voice.stops.replace(stops) != stops || is_locked) && control.state() != State::Off {
+            control.end(Instant::now());
+        }
+        // The card itself and not what the windows know of it: it counts from the moment in which it is there.
+        control.set_scene(match self.approvals.card().map(|card| matches!(card.asks, Asks::Question(_))) {
+            Some(true) => Scene::Question,
+            Some(false) => Scene::Approval,
+            None if is_running => Scene::Working,
+            None => Scene::Idle,
+        });
+    }
+
+    /// There is no order that says yes to anything, and nothing here may answer an approval.
+    fn carry_out(&self, voice: &Voice, order: Option<Order>) {
+        let Some(order) = order else { return };
+        let note = |words: &str| *voice.note.borrow_mut() = Some((words.into(), Instant::now() + tunables::VOICE_NOTE));
+        match order {
+            Order::Command(Said::Stop) => {
+                self.model.borrow_mut().stop_because(StopReason::Voice);
+                self.end_voice();
+            }
+            Order::Command(Said::Pause) => self.model.borrow_mut().pause(),
+            Order::Command(Said::Continue) => self.model.borrow_mut().resume(),
+            Order::Command(Said::Helper) => note(&Problem::new(ErrorCode::NoHelper).message()),
+            Order::NewTask(words) => {
+                let task = self.spoken(words);
+                self.model.borrow_mut().send(task);
+            }
+            Order::AddToTask(words) => {
+                let task = self.spoken(words);
+                let mut model = self.model.borrow_mut();
+                note(if model.activity().phase == Phase::Paused { "Noted. Say “continue” to go on." } else { "Noted." });
+                model.add(task);
+            }
+            Order::Answer(words) => {
+                let card = self.approvals.card().filter(|card| matches!(card.asks, Asks::Question(_)));
+                if !card.is_some_and(|card| self.approvals.reply(card.number, Reply::Words(words))) {
+                    note(words::AGAIN);
+                }
+            }
+            Order::SayAgain => note(words::AGAIN),
+            Order::ConfirmOnScreen => note(words::CONFIRM),
+            Order::Failed(problem) => self.voice_failed(problem),
+        }
+        self.refresh();
+    }
+
+    fn spoken(&self, request: String) -> NewTask {
+        let front = self.apps.front().filter(|app| app.pid != std::process::id());
+        NewTask { origin: TaskOrigin::Spoken, starting_app: front.or_else(|| self.last.borrow().clone()), ..NewTask::new(request) }
+    }
+
+    fn voice_failed(&self, problem: Problem) {
+        let Some(voice) = &self.voice else { return };
+        if matches!(problem.code, ErrorCode::MicrophoneNotAllowed | ErrorCode::SpeechNotAllowed) {
+            self.show_main(Some(2));
+        }
+        *voice.problem.borrow_mut() = Some(problem.clone());
+        self.model.borrow_mut().tell_aside(problem);
+        self.refresh();
+        self.refresh_settings();
+        let shows_an_end = matches!(&self.model.borrow().activity().phase, phase if phase.is_over() && !matches!(phase, Phase::Reminder(_)));
+        if shows_an_end {
+            self.hide_status_later(); // from now on, so that there is time to read it
+        }
+    }
+
+    // Speaking
+
+    /// `take_to_say` keeps what came while something newer was already on the screen.
+    pub(super) fn say_replies(&self) {
+        let all = self.model.borrow_mut().take_to_say();
+        for one in all {
+            self.say(one.what, &one.words, one.was_spoken);
+        }
+    }
+
+    pub(super) fn say(&self, what: helios_voice::Reply, words: &str, was_spoken: bool) {
+        let Some(voice) = &self.voice else { return };
+        let may = speaks(self.settings.get(&SPOKEN_REPLIES), what, was_spoken) && !self.model.borrow().arbiter.is_locked();
+        // Whoever types or answers a dialog needs the Escape key and quiet.
+        if may && !self.bar_is_open.get() && !self.asks.get() && self.show_orb(voice) {
+            voice.control.borrow_mut().say(words, Instant::now());
+            self.refresh_voice();
+        }
+    }
+
+    pub(super) fn speaks_now(&self) -> bool {
+        self.voice.as_ref().is_some_and(|voice| voice.state() == State::Speaking)
+    }
+
+    // The orb
+
+    /// Before anything can be heard. False if it cannot be shown; then nothing may be heard.
+    fn show_orb(&self, voice: &Voice) -> bool {
+        if voice.orb.window().is_visible() {
+            return true;
+        }
+        self.draw_orb(voice);
+        self.place_orb(voice);
+        voice.orb.global::<Theme>().set_still(self.desk.reduces_motion());
+        // A window that appears takes the keyboard from the other windows of Helios. It has to go back at once.
+        let has_card = self.card_shown.get().is_some() && self.desk.has_keyboard(&self.card_window.window().window_handle());
+        let typing_in = self.window_with_keyboard();
+        if voice.orb.show().is_err() {
+            return false;
+        }
+        voice.orb.set_awake(true);
+        let me = self.me.clone();
+        voice.ticking.start(TimerMode::Repeated, tunables::VOICE_TICK, move || {
+            if let Some(app) = me.upgrade() {
+                app.tick_voice(Instant::now());
+            }
+        });
+        self.when_ready(&voice.orb, move |app, orb| {
+            app.desk.hover(&orb.window().window_handle());
+            if has_card {
+                app.raise_card();
+            } else if let Some(name) = typing_in {
+                app.bring_back(name);
+            }
+        });
+        true
+    }
+
+    pub(super) fn place_orb(&self, voice: &Voice) {
+        let Some(area) = self.area_with_mouse() else { return };
+        let size = frame(voice.orb.window());
+        let (left, top) = (area.x + area.width - size.width, area.y + area.height - size.height);
+        voice.orb.window().set_position(LogicalPosition::new(left as f32, top as f32));
+    }
+
+    fn draw_orb(&self, voice: &Voice) {
+        let control = voice.control.borrow();
+        let (state, is_new) = (control.state(), voice.began.get().elapsed() < tunables::VOICE_NOTE);
+        let model = self.model.borrow();
+        let is_paused = model.activity().phase == Phase::Paused;
+        let card = self.approvals.card();
+        let asks = card.as_ref().map(|card| matches!(card.asks, Asks::Question(_)));
+        let note = voice.note.borrow().as_ref().filter(|(_, until)| *until > Instant::now()).map(|(words, _)| words.clone());
+        let (face, words) = words::orb(&state, asks, is_paused, note, is_new);
+        voice.orb.set_face(face);
+        voice.orb.set_words(words.as_str().into());
+        voice.orb.set_loudness(control.loudness());
+        let has_key = words == words::LISTENING && model.keys.as_ref().is_some_and(ShortcutKeys::holds_stop);
+        voice.orb.set_ends_with(if has_key { model.keys.as_ref().map(|keys| keys.label(Shortcut::Stop)).unwrap_or_default() } else { String::new() }.into());
+    }
+
+    /// Brings the orb, the menu bar and the stop key in line with what voice really does.
+    pub(super) fn refresh_voice(&self) {
+        let Some(voice) = &self.voice else { return };
+        self.follow(voice);
+        let is_on = voice.state() != State::Off;
+        self.model.borrow_mut().set_voice(is_on);
+        if is_on {
+            if !self.show_orb(voice) {
+                voice.control.borrow_mut().end(Instant::now());
+                return self.refresh_voice();
+            }
+            self.draw_orb(voice);
+        } else {
+            voice.ticking.stop();
+            voice.orb.set_awake(false);
+            let _ = voice.orb.hide();
+        }
+        if !voice.is_open()
+            && voice.keeps_model.take()
+            && let Some(shelf) = &self.shelf
+        {
+            shelf.keeper().close(tunables::MODEL_UNUSED);
+        }
+        if let Some(tray) = &*self.tray.borrow() {
+            tray.set_voice(voice.sign());
+        }
+    }
+
+    // Settings
+
+    pub(super) fn watch_corners(&self) {
+        self.desk.watch_mouse(self.settings.get(&HOT_CORNERS) || self.settings.get(&VOICE_CORNER));
+    }
+
+    pub(super) fn connect_voice_settings(&self, window: &SettingsWindow) {
+        connect!(self, window,
+            on_set_replies => |app, index| app.keep(&SPOKEN_REPLIES, words::REPLIES[index.clamp(0, 3) as usize]);
+            on_set_voice_corner => |app, on| { app.keep(&VOICE_CORNER, on); app.watch_corners() };
+            on_change_voice => |app| app.desk.open_page(SystemPage::Voice);
+            on_fix_voice => |app| if let Some(page) = app.voice_fix().and_then(|fix| fix.page) { app.desk.open_page(page) };
+        );
+    }
+
+    fn voice_fix(&self) -> Option<words::Fix> {
+        self.voice.as_ref()?.problem.borrow().as_ref().and_then(words::voice_fix)
+    }
+
+    pub(super) fn refresh_voice_settings(&self, window: &SettingsWindow) {
+        let replies: SpokenReplies = self.settings.get(&SPOKEN_REPLIES);
+        window.set_replies(words::REPLIES.iter().position(|one| *one == replies).unwrap_or_default() as i32);
+        window.set_voice_corner(self.settings.get(&VOICE_CORNER));
+        let fix = self.voice_fix();
+        window.set_voice_fix(fix.as_ref().map(|fix| fix.button).unwrap_or_default().into());
+        window.set_voice_problem(fix.map(|fix| fix.words).unwrap_or_default().into());
+    }
+
+    pub(super) fn show_voice_settings(&self) {
+        self.show_settings();
+        if let Some(window) = &self.windows.borrow().settings {
+            window.invoke_show_voice();
+        }
+    }
+
+    pub(super) fn may_use_corner(&self, corner: Corner) -> bool {
+        self.settings.get(match corner {
+            Corner::BottomLeft => &HOT_CORNERS,
+            Corner::BottomRight => &VOICE_CORNER,
+        })
+    }
+}

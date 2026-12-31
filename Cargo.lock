@@ -1876,6 +1876,7 @@ dependencies = [
  "helios-platform",
  "helios-screens",
  "helios-test",
+ "helios-voice",
  "slint",
 ]
 

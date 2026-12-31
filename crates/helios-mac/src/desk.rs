@@ -2,7 +2,7 @@
 use crate::{MacApps, displays, ffi::SMAppServiceStatusEnabled, text};
 use block2::RcBlock;
 use helios_core::{ErrorCode, Problem, Result, tunables::EVENT_TAG};
-use helios_platform::{App, AppId, Apps, Choice, Desk, DeskNews, Displays, Keys, Point, Rect, from_bottom_left};
+use helios_platform::{App, AppId, Apps, Choice, Desk, DeskNews, Displays, Keys, Point, Rect, SystemPage, from_bottom_left};
 use objc2::{
     MainThreadMarker, class,
     ffi::class_addMethod,
@@ -71,6 +71,17 @@ fn window(handle: &dyn HasWindowHandle) -> Option<Retained<NSWindow>> {
     let RawWindowHandle::AppKit(handle) = handle.window_handle().ok()?.as_raw() else { return None };
     // SAFETY: the handle borrows a living window, so its view lives as well.
     unsafe { Retained::retain(handle.ns_view.as_ptr().cast::<NSView>()) }?.window()
+}
+
+/// Over other apps, on every desktop and next to full-screen apps.
+fn lift(window: &NSWindow) {
+    window.setLevel(NSStatusWindowLevel);
+    window.setCollectionBehavior(
+        NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::FullScreenAuxiliary
+            | NSWindowCollectionBehavior::Stationary
+            | NSWindowCollectionBehavior::IgnoresCycle,
+    );
 }
 
 /// Made by Helios itself.
@@ -228,15 +239,17 @@ impl Desk for MacDesk {
 
     fn float(&self, handle: &dyn HasWindowHandle) {
         if let Some(window) = window(handle) {
-            window.setLevel(NSStatusWindowLevel);
-            window.setCollectionBehavior(
-                NSWindowCollectionBehavior::CanJoinAllSpaces
-                    | NSWindowCollectionBehavior::FullScreenAuxiliary
-                    | NSWindowCollectionBehavior::Stationary
-                    | NSWindowCollectionBehavior::IgnoresCycle,
-            );
+            lift(&window);
             window.setHasShadow(true);
             window.invalidateShadow();
+        }
+    }
+
+    fn hover(&self, handle: &dyn HasWindowHandle) {
+        if let Some(window) = window(handle) {
+            lift(&window);
+            window.setHasShadow(false);
+            window.setIgnoresMouseEvents(true);
         }
     }
 
@@ -303,6 +316,15 @@ impl Desk for MacDesk {
         if let Some(url) = NSURL::URLWithString(&text(address)) {
             NSWorkspace::sharedWorkspace().openURL(&url);
         }
+    }
+
+    fn open_page(&self, page: SystemPage) {
+        let place = match page {
+            SystemPage::Dictation => "Keyboard-Settings.extension?Dictation",
+            SystemPage::Sound => "Sound-Settings.extension?input",
+            SystemPage::Voice => "Accessibility-Settings.extension?AX_FEATURE_SPOKENCONTENT",
+        };
+        self.browse(&format!("x-apple.systempreferences:com.apple.{place}"));
     }
 
     fn chime(&self) {

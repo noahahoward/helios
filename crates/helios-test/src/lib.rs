@@ -3,13 +3,14 @@
 #[cfg(unix)]
 mod engine;
 mod input;
+mod voice;
 
 #[cfg(unix)]
 pub use engine::ScriptedEngine;
 use helios_core::{ErrorCode, Problem, Result, settings::Keys};
 use helios_platform::{
     Allowed, App, AppId, Apps, Away, Choice, Cursor, Desk, DeskNews, Display, Displays, Overlay, Permission, Permissions, Point, Rect, SessionNews, Shortcut,
-    Shortcuts,
+    Shortcuts, SystemPage,
 };
 pub use input::FakeInput;
 use raw_window_handle::HasWindowHandle;
@@ -20,6 +21,7 @@ use std::{
     rc::Rc,
     sync::{Arc, Mutex},
 };
+pub use voice::FakeVoice;
 
 type Pressed = Arc<dyn Fn(bool) + Send + Sync>;
 
@@ -75,6 +77,8 @@ pub struct Granted {
     pub all: bool,
     pub screen: bool,
     pub apps: Vec<String>,
+    pub microphone: bool,
+    pub dictation: bool,
     log: Vec<String>,
 }
 
@@ -101,6 +105,8 @@ impl Permissions for FakePermissions {
             Permission::Control if granted.all => Allowed::All,
             Permission::Control if !granted.apps.is_empty() => Allowed::Some,
             Permission::Screen if granted.screen => Allowed::All,
+            Permission::Microphone if granted.microphone && granted.dictation => Allowed::All,
+            Permission::Microphone if granted.microphone || granted.dictation => Allowed::Some,
             _ => Allowed::No,
         }
     }
@@ -173,6 +179,9 @@ impl Desk for FakeDesk {
     fn float(&self, _: &dyn HasWindowHandle) {
         self.note("float");
     }
+    fn hover(&self, _: &dyn HasWindowHandle) {
+        self.note("hover");
+    }
     fn come_forward(&self, _: &dyn HasWindowHandle) {
         self.note("come forward");
         self.keyboard.set(true);
@@ -203,6 +212,9 @@ impl Desk for FakeDesk {
     }
     fn browse(&self, address: &str) {
         self.note(address);
+    }
+    fn open_page(&self, page: SystemPage) {
+        self.note(format!("page {page:?}"));
     }
     fn chime(&self) {
         self.note("chime");

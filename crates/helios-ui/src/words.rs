@@ -1,9 +1,14 @@
 //! How phases and permissions look and read.
 use crate::Access;
 use helios_agent::Phase;
-use helios_core::{ErrorCode, Problem, error::ErrorAction, tunables::SHORT_ANSWER};
-use helios_platform::{Allowed, Permission};
-use helios_screens::{Glow, Line, PermissionRow, Sign};
+use helios_core::{
+    ErrorCode, Problem,
+    error::ErrorAction,
+    tunables::{SHORT_ANSWER, VOICE_WORDS},
+};
+use helios_platform::{Allowed, Permission, SystemPage};
+use helios_screens::{Glow, Line, OrbFace, PermissionRow, Sign, VoiceSign};
+use helios_voice::{SpokenReplies, State};
 
 pub fn line(phase: &Phase) -> Line {
     let glow = match phase {
@@ -35,6 +40,9 @@ pub fn button(phase: &Phase, misses_search: bool) -> Option<(String, ErrorAction
         Phase::Done(_) if misses_search => &missing,
         _ => return None,
     };
+    if voice_fix(problem).is_some() {
+        return Some(("Set up voice".into(), ErrorAction::SetUpVoice));
+    }
     let button = problem.button()?;
     let works = matches!(
         button.action,
@@ -43,9 +51,86 @@ pub fn button(phase: &Phase, misses_search: bool) -> Option<(String, ErrorAction
     works.then_some((button.title, button.action))
 }
 
+// Voice
+
+pub const LISTENING: &str = "Listening";
+pub const AGAIN: &str = "Please say that again.";
+pub const CONFIRM: &str = "Please confirm on the screen.";
+/// In the order of the settings.
+pub const REPLIES: [SpokenReplies; 4] = [SpokenReplies::Off, SpokenReplies::Automatic, SpokenReplies::ResultsAndQuestions, SpokenReplies::Everything];
+
+/// How the orb looks and what stands beside it. `asks` is true for an open question and false for an open approval; `is_new`
+/// while the user has only just begun to talk to Helios.
+pub fn orb(state: &State, asks: Option<bool>, is_paused: bool, note: Option<String>, is_new: bool) -> (OrbFace, String) {
+    let (face, words) = match state {
+        State::Off | State::Opening => (OrbFace::Opening, "One moment…".into()),
+        State::Hearing(words) if words.trim().is_empty() => (OrbFace::Hearing, "…".into()),
+        State::Hearing(words) => (OrbFace::Hearing, newest(words)),
+        State::Speaking => (OrbFace::Speaking, note.unwrap_or_default()),
+        State::Working if asks == Some(false) => (OrbFace::Confirm, String::new()),
+        // It waits for the user and does nothing.
+        State::Working if is_paused => (OrbFace::Listening, note.unwrap_or_default()),
+        State::Working => (OrbFace::Thinking, note.unwrap_or_default()),
+        State::Listening => {
+            let usual = if asks == Some(true) { "What is your answer?" } else { LISTENING };
+            (OrbFace::Listening, note.or_else(|| (is_new || asks == Some(true)).then(|| usual.into())).unwrap_or_default())
+        }
+    };
+    // As long as the card is open, whatever is said.
+    (face, if asks == Some(false) { CONFIRM.into() } else { words })
+}
+
+/// The end of what was heard, because that is what the user has just said.
+fn newest(words: &str) -> String {
+    let words = words.trim();
+    let count = words.chars().count();
+    if count <= VOICE_WORDS {
+        return words.into();
+    }
+    let end: String = words.chars().skip(count - VOICE_WORDS).collect();
+    format!("… {}", end.split_once(' ').map_or(end.as_str(), |(_, whole)| whole))
+}
+
+/// What the menu bar shows.
+pub fn voice_sign(is_open: bool, state: &State) -> VoiceSign {
+    match state {
+        _ if is_open => VoiceSign::Listens,
+        State::Off => VoiceSign::Off,
+        _ => VoiceSign::Speaks,
+    }
+}
+
+/// What the user can do about a problem with voice.
+pub struct Fix {
+    pub words: String,
+    pub button: &'static str,
+    pub page: Option<SystemPage>,
+}
+
+pub fn voice_fix(problem: &Problem) -> Option<Fix> {
+    const DICTATION: (&str, Option<SystemPage>) = ("Open Dictation", Some(SystemPage::Dictation));
+    const SOUND: (&str, Option<SystemPage>) = ("Open Sound", Some(SystemPage::Sound));
+    let (words, (button, page)) = match problem.code {
+        ErrorCode::VoiceFilesMissing => (
+            "This computer cannot turn speech into text yet. Switch Dictation on, add your language and wait until the system has loaded it.".into(),
+            DICTATION,
+        ),
+        ErrorCode::ListeningFailed => ("The system did not turn that into text. Look whether Dictation is switched on, then try again.".into(), DICTATION),
+        ErrorCode::LanguageNotSupported => {
+            (format!("{} Helios listens in the language of this computer. You can change it under Language & Region.", problem.message()), ("", None))
+        }
+        ErrorCode::NoMicrophone => ("No microphone found. Connect one, or choose one under Sound.".into(), SOUND),
+        ErrorCode::AudioFailed => ("The sound device stopped working. Choose another one under Sound, then try again.".into(), SOUND),
+        _ => return None,
+    };
+    Some(Fix { words, button, page })
+}
+
 fn state(what: Permission, allowed: Allowed, apps: &[&str]) -> String {
     match (what, allowed) {
         (_, Allowed::NotNeeded) => "Not needed on this system".into(),
+        (Permission::Microphone, Allowed::No) => "Not allowed. Only needed if you want to talk to Helios.".into(),
+        (Permission::Microphone, Allowed::Some) => "Only one of the two is allowed.".into(),
         (_, Allowed::No) => "Not allowed".into(),
         (_, Allowed::Some) if apps.is_empty() => "Allowed for some apps".into(),
         (_, Allowed::Some) => format!("Allowed for some apps ({}{})", apps[..apps.len().min(3)].join(", "), if apps.len() > 3 { ", …" } else { "" }),
@@ -54,8 +139,8 @@ fn state(what: Permission, allowed: Allowed, apps: &[&str]) -> String {
     }
 }
 
-/// The two permissions this version uses. The others join them together with voice.
-pub const PERMISSIONS: [Permission; 2] = [Permission::Control, Permission::Screen];
+/// The permissions this version uses, in the order of the page. The first two are asked for on the first start as well.
+pub const PERMISSIONS: [Permission; 3] = [Permission::Control, Permission::Screen, Permission::Microphone];
 
 /// `all_wanted` is what the user said on the first page. Only with that is it clear whether single apps are enough.
 pub fn permission(what: Permission, access: &Access, all_wanted: bool) -> PermissionRow {
@@ -66,13 +151,19 @@ pub fn permission(what: Permission, access: &Access, all_wanted: bool) -> Permis
             Sign::Window,
             access.screen,
         ),
+        Permission::Microphone => (
+            "Microphone and dictation",
+            "Lets you talk to Helios. It listens only while the orb is on the screen, and this computer turns what you say into text.",
+            Sign::Mic,
+            access.voice,
+        ),
         _ => ("Use apps", "Lets Helios press buttons and type in your apps.", Sign::Cursor, access.control),
     };
     let names: Vec<_> = access.apps().iter().filter(|app| app.is_allowed).map(|app| app.name.as_str()).collect();
     let good = match allowed {
         Allowed::NotNeeded => true,
         Allowed::All => what != Permission::Control || all_wanted,
-        Allowed::Some => !all_wanted,
+        Allowed::Some => what == Permission::Control && !all_wanted,
         Allowed::No => false,
     };
     let first = what != Permission::Control && !access.was_asked(what);
@@ -105,6 +196,40 @@ mod tests {
     fn long_answers_get_room() {
         assert!(!needs_room(&Phase::Done("ä".repeat(200))) && needs_room(&Phase::Done("a".repeat(201))));
         assert!(!needs_room(&Phase::Saying("a".repeat(500))));
+    }
+
+    #[test]
+    fn beside_the_orb() {
+        let words = |state: State, asks| orb(&state, asks, false, None, false).1;
+        assert_eq!(words(State::Listening, None), "", "after a while the orb alone is enough");
+        for state in [State::Listening, State::Hearing("yes".into()), State::Working, State::Speaking] {
+            assert_eq!(words(state, Some(false)), CONFIRM);
+        }
+        let long = format!("{}and the last word", "something else ".repeat(20));
+        let shown = words(State::Hearing(long), None);
+        assert!(shown.starts_with("… ") && shown.ends_with("and the last word") && shown.chars().count() <= VOICE_WORDS + 2, "{shown}");
+        assert_eq!(words(State::Hearing("ä".repeat(VOICE_WORDS)), None).chars().count(), VOICE_WORDS);
+        assert_eq!(orb(&State::Working, None, true, None, false).0, OrbFace::Listening, "a paused task does not look like work");
+    }
+
+    /// Whatever else goes on: an open microphone is what the menu bar says.
+    #[test]
+    fn the_menu_bar_shows_the_microphone() {
+        for state in [State::Opening, State::Listening, State::Working, State::Speaking] {
+            assert_eq!(voice_sign(true, &state), VoiceSign::Listens);
+        }
+        assert_eq!((voice_sign(false, &State::Speaking), voice_sign(false, &State::Off)), (VoiceSign::Speaks, VoiceSign::Off));
+    }
+
+    #[test]
+    fn every_problem_of_voice_can_be_mended() {
+        for code in [ErrorCode::VoiceFilesMissing, ErrorCode::LanguageNotSupported, ErrorCode::NoMicrophone, ErrorCode::AudioFailed, ErrorCode::ListeningFailed]
+        {
+            let fix = voice_fix(&Problem::new(code)).expect("a way out");
+            assert_eq!(fix.button.is_empty(), fix.page.is_none(), "{code:?}");
+            assert_eq!(button(&Phase::Failed(Problem::new(code)), false).unwrap().0, "Set up voice");
+        }
+        assert!(voice_fix(&Problem::new(ErrorCode::NoModel)).is_none());
     }
 
     /// Paused must not look like working, and a doubt not like success.
@@ -150,5 +275,10 @@ mod tests {
         access.refresh();
         assert_eq!(seen(&access, Permission::Control), ("Allowed for all apps".into(), String::new(), false));
         assert_eq!(seen(&access, Permission::Screen), ("Allowed".into(), String::new(), false));
+        system.set(|s| s.microphone = true);
+        access.refresh();
+        for all_wanted in [true, false] {
+            assert!(!permission(Permission::Microphone, &access, all_wanted).good, "without dictation it is no use");
+        }
     }
 }

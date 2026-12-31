@@ -36,6 +36,7 @@ export component BarView inherits Rectangle {
     callback earlier;
     callback later;
     callback choose-file;
+    callback talk;
     callback remove-file(int);
     public function take-focus() { input.focus(); }
     border-radius: Theme.round-window;
@@ -80,7 +81,11 @@ export component BarView inherits Rectangle {
         HorizontalLayout {
             padding-left: 36px;
             spacing: 16px;
-            VerticalLayout { alignment: center; IconPush { name: "Add files"; icon: @image-url("icons/attach.svg"); icon-size: 19px; clicked => { root.choose-file(); } } }
+            HorizontalLayout {
+                spacing: 4px;
+                VerticalLayout { alignment: center; IconPush { name: "Add files"; icon: @image-url("icons/attach.svg"); icon-size: 19px; clicked => { root.choose-file(); } } }
+                VerticalLayout { alignment: center; IconPush { name: "Talk to Helios"; icon: @image-url("icons/mic.svg"); icon-size: 18px; clicked => { root.talk(); } } }
+            }
             Rectangle { }
             if root.adds: Hint { keys: Platform.os == OperatingSystemType.macos ? "⌥" : "Alt"; text: "Do it next"; }
             Hint { enter: true; text: root.adds ? "Add" : "Send"; }

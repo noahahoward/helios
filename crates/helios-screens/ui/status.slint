@@ -9,6 +9,8 @@ export component StatusView inherits Rectangle {
     in property <Line> now;
     in property <bool> has-earlier;
     in property <Line> earlier;
+    // Something else that went wrong meanwhile.
+    in property <string> aside;
     in property <bool> running;
     in property <bool> paused;
     in property <bool> stopping;
@@ -42,6 +44,12 @@ export component StatusView inherits Rectangle {
             VerticalLayout { alignment: center; IconPush { name: "Copy"; icon: @image-url("icons/copy.svg"); clicked => { root.copy(root.earlier.words); } } }
         }
         if root.has-earlier: Rule { }
+        if root.aside != "": HorizontalLayout {
+            spacing: 13px;
+            VerticalLayout { alignment: center; Sun { glow: Glow.failed; } }
+            Label { text: root.aside; horizontal-stretch: 1; vertical-alignment: center; accessible-live-region: polite; }
+        }
+        if root.aside != "": Rule { }
         HorizontalLayout {
             spacing: 13px;
             VerticalLayout { alignment: center; Sun { glow: root.now.glow; } }

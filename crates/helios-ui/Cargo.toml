@@ -13,6 +13,7 @@ helios-engine = { path = "../helios-engine" }
 helios-models = { path = "../helios-models" }
 helios-platform = { path = "../helios-platform" }
 helios-screens = { path = "../helios-screens" }
+helios-voice = { path = "../helios-voice" }
 slint = { version = "1.19", default-features = false, features = ["accessibility", "backend-winit", "compat-1-2", "raw-window-handle-06", "renderer-femtovg", "renderer-software", "std", "system-tray"] }
 
 [dev-dependencies]

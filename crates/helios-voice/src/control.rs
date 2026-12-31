@@ -160,6 +160,11 @@ impl VoiceControl {
         }
     }
 
+    /// The microphone is open or opening, whatever else goes on.
+    pub fn is_open(&self) -> bool {
+        self.microphone != Microphone::Closed
+    }
+
     /// For the orb, from 0 to 1.
     pub fn loudness(&self) -> f32 {
         if matches!(self.microphone, Microphone::Open { .. }) { self.ear.loudness() } else { 0.0 }

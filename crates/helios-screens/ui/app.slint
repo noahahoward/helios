@@ -3,11 +3,12 @@ import { BarView, FileChip } from "bar.slint";
 import { StatusView, Line } from "status.slint";
 import { CardView, Fact, TypedPart, KeySign } from "card.slint";
 import { MainView, SettingsView, WelcomeView, AppRow, PermissionRow, KeyRow, Sign, ModelRow, Standing, SearchState } from "pages.slint";
+import { OrbView, OrbFace } from "orb.slint";
 import { Theme } from "theme.slint";
 import { Glow } from "sun.slint";
-export { Palette, Theme, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, SearchState, Fact, TypedPart, KeySign }
+export { Palette, Theme, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, SearchState, Fact, TypedPart, KeySign, OrbFace }
 
-export enum Command { ask, open, settings, about, licences, updates, project, pause, resume, stop, quit }
+export enum Command { ask, talk, open, settings, about, licences, updates, project, pause, resume, stop, quit }
 
 // The windows with a frame. On macOS their menus stand at the top of the screen.
 component Framed inherits Window {
@@ -30,10 +31,14 @@ component Framed inherits Window {
     }
 }
 
+// Whether the menu bar has to say that the microphone is open, or that Helios speaks.
+export enum VoiceSign { off, listens, speaks }
+
 // The sun in the menu bar, or beside the clock on Windows.
 export component Tray inherits SystemTrayIcon {
     in property <bool> running;
     in property <bool> paused;
+    in property <VoiceSign> voice;
     in property <string> doing;
     in property <string> ask-keys;
     in property <string> pause-keys;
@@ -41,10 +46,11 @@ export component Tray inherits SystemTrayIcon {
     callback command(Command);
     // The menu bar may be dark while the windows are light.
     property <bool> dark: Palette.color-scheme == ColorScheme.dark;
-    icon: paused ? (dark ? @image-url("icons/pause-light.svg") : @image-url("icons/pause.svg")) : running ? (dark ? @image-url("icons/sun-full-light.svg") : @image-url("icons/sun-full.svg")) : dark ? @image-url("icons/sun-light.svg") : @image-url("icons/sun.svg");
-    tooltip: running ? "Helios: " + doing : "Helios";
+    icon: voice == VoiceSign.listens ? (dark ? @image-url("icons/mic-full-light.svg") : @image-url("icons/mic-full.svg")) : voice == VoiceSign.speaks ? (dark ? @image-url("icons/speaks-light.svg") : @image-url("icons/speaks.svg")) : paused ? (dark ? @image-url("icons/pause-light.svg") : @image-url("icons/pause.svg")) : running ? (dark ? @image-url("icons/sun-full-light.svg") : @image-url("icons/sun-full.svg")) : dark ? @image-url("icons/sun-light.svg") : @image-url("icons/sun.svg");
+    tooltip: voice == VoiceSign.listens ? "Helios is listening" : voice == VoiceSign.speaks ? "Helios is speaking" : running ? "Helios: " + doing : "Helios";
     Menu {
         MenuItem { title: "Ask Helios…   " + root.ask-keys; activated => { root.command(Command.ask); } }
+        MenuItem { title: root.voice == VoiceSign.listens ? "Stop listening" : root.voice == VoiceSign.speaks ? "Stop speaking" : "Talk to Helios"; activated => { root.command(Command.talk); } }
         MenuSeparator { }
         if root.running && !root.paused: MenuItem { title: "Pause   " + root.pause-keys; activated => { root.command(Command.pause); } }
         if root.running && root.paused: MenuItem { title: "Continue   " + root.pause-keys; activated => { root.command(Command.resume); } }
@@ -70,6 +76,7 @@ export component BarWindow inherits Window {
     callback earlier <=> view.earlier;
     callback later <=> view.later;
     callback choose-file <=> view.choose-file;
+    callback talk <=> view.talk;
     callback remove-file <=> view.remove-file;
     public function take-focus() { view.take-focus(); }
     view := BarView { }
@@ -84,6 +91,8 @@ export component StatusWindow inherits Window {
     in property <Line> now <=> view.now;
     in property <bool> has-earlier <=> view.has-earlier;
     in property <Line> earlier <=> view.earlier;
+    // Something else that went wrong meanwhile.
+    in property <string> aside <=> view.aside;
     in property <bool> running <=> view.running;
     in property <bool> paused <=> view.paused;
     in property <bool> stopping <=> view.stopping;
@@ -98,6 +107,24 @@ export component StatusWindow inherits Window {
     callback act <=> view.act;
     callback resized <=> view.resized;
     view := StatusView { }
+}
+
+// Beside the bottom right corner for as long as the microphone is open or Helios speaks.
+export component OrbWindow inherits Window {
+    title: "Helios voice";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    width: 420px;
+    height: 116px;
+    in property <OrbFace> face <=> view.face;
+    in property <float> loudness <=> view.loudness;
+    in property <bool> awake <=> view.awake;
+    in property <string> words <=> view.words;
+    in property <string> ends-with <=> view.ends-with;
+    in-out property <float> clock <=> view.clock;
+    in-out property <float> turn <=> view.turn;
+    view := OrbView { }
 }
 
 export component CardWindow inherits Window {
@@ -176,6 +203,8 @@ export component SettingsWindow inherits Framed {
     chosen(command) => { root.command(command); }
     title: "Settings";
     width: 560px;
+    min-height: 420px;
+    preferred-height: 760px;
     in property <bool> open-at-login <=> view.open-at-login;
     in property <bool> menu-bar <=> view.menu-bar;
     in property <string> menu-bar-name <=> view.menu-bar-name;
@@ -188,6 +217,17 @@ export component SettingsWindow inherits Framed {
     in property <bool> corner <=> view.corner;
     callback set-corner <=> view.set-corner;
     callback record <=> view.record;
+    in property <int> replies <=> view.replies;
+    in property <bool> voice-corner <=> view.voice-corner;
+    in property <string> voice-problem <=> view.voice-problem;
+    in property <string> voice-fix <=> view.voice-fix;
+    callback set-replies <=> view.set-replies;
+    callback set-voice-corner <=> view.set-voice-corner;
+    callback change-voice <=> view.change-voice;
+    callback fix-voice <=> view.fix-voice;
+    // Brings this part of the page into view.
+    public function show-voice() { view.show-voice(); }
+    public function show-search() { view.show-search(); }
     in property <SearchState> search <=> view.search;
     in property <float> search-part <=> view.search-part;
     in property <string> search-progress <=> view.search-progress;

@@ -6,7 +6,7 @@ pub mod picture;
 pub mod tree;
 pub mod voice;
 
-pub use desk::{Choice, Desk, DeskNews};
+pub use desk::{Choice, Desk, DeskNews, SystemPage};
 pub use displays::{Display, Displays, edge_strips, from_bottom_left};
 pub use helios_core::{Point, Problem, Rect, Result, session::Away, settings::Keys};
 use std::{

@@ -83,6 +83,11 @@ impl App {
         window.invoke_begin();
         self.place_card();
         let _ = window.show();
+        if let Asks::Question(question) = &card.asks {
+            let words = std::iter::once(&question.text).chain(&question.options).map(String::as_str).collect::<Vec<_>>().join("\n");
+            let was_spoken = self.model.borrow().was_spoken();
+            self.say(helios_voice::Reply::Question, &words, was_spoken);
+        }
         let number = card.number;
         self.when_ready(window, move |app, _| {
             if app.card_shown.get() == Some(number) {

@@ -19,7 +19,7 @@ use helios_core::{
     watchdog::Watchdog,
 };
 use helios_models::{Fit, Progress, Search, search};
-use helios_platform::{Allowed, App as OtherApp, AppId, Apps, Choice, Desk, DeskNews, Overlay, Permissions, SessionNews, Shortcut, Shortcuts};
+use helios_platform::{Allowed, App as OtherApp, AppId, Apps, Choice, Desk, DeskNews, Overlay, Permission, Permissions, SessionNews, Shortcut, Shortcuts};
 use helios_screens::{
     AppRow, BarWindow, CardWindow, Command, FileChip, KeyRow, MainWindow, ModelRow, SearchState, SettingsWindow, StatusWindow, Theme, Tray, WelcomeWindow,
 };
@@ -53,6 +53,8 @@ pub struct System {
     pub shortcuts: Box<dyn Shortcuts>,
     /// The app that shows files. It runs everywhere, so it is offered from the start.
     pub files: Option<(AppId, String)>,
+    /// None where nobody can talk to Helios.
+    pub voice: Option<VoiceParts>,
 }
 
 #[derive(Default)]
@@ -86,6 +88,8 @@ pub struct App {
     card_shown: Cell<Option<u64>>,
     /// The app the card took the keyboard from.
     card_front: RefCell<Option<OtherApp>>,
+    /// None where nobody can talk to Helios.
+    voice: Option<Voice>,
     tray: RefCell<Option<Tray>>,
     windows: RefCell<Windows>,
     bar_is_open: Cell<bool>,
@@ -131,6 +135,10 @@ macro_rules! connect {
 }
 
 mod card;
+mod voice;
+
+use voice::Voice;
+pub use voice::VoiceParts;
 
 impl App {
     /// `runner` works on the tasks. It is made here, because it has to hear every stop and to ask for the user's yes.
@@ -167,6 +175,7 @@ impl App {
         let guide = Guide::new(system.overlay, system.desk.displays());
         let freezer = guide.freezer();
         emergency.register(StopPart::Cursor, move || freezer.freeze());
+        let voice = system.voice.map(|parts| Voice::new(parts, model.arbiter.clone(), &emergency)).transpose()?;
         let watchdog = Watchdog::new(
             tunables::WATCHDOG_LIMIT,
             |answer| _ = slint::invoke_from_event_loop(answer),
@@ -196,6 +205,7 @@ impl App {
             card_window,
             card_shown: Cell::new(None),
             card_front: RefCell::default(),
+            voice,
             tray: RefCell::default(),
             windows: RefCell::default(),
             bar_is_open: Cell::new(false),
@@ -225,6 +235,7 @@ impl App {
             on_earlier => |app| app.browse_history(Bar::earlier);
             on_later => |app| app.browse_history(Bar::later);
             on_choose_file => |app| app.choose_files();
+            on_talk => |app| app.toggle_voice();
             on_remove_file => |app, index| { app.bar.borrow_mut().remove(index as usize); app.show_files() };
         );
         connect!(self, self.status,
@@ -250,7 +261,7 @@ impl App {
             keys.start();
             keys.worst().cloned()
         };
-        self.desk.watch_mouse(self.settings.get(&HOT_CORNERS));
+        self.watch_corners();
         self.guide.borrow_mut().movement = self.settings.get(&CURSOR_MOVEMENT);
         self.show_tray();
         if self.settings.get(&KNOWS_HELIOS) {
@@ -268,7 +279,10 @@ impl App {
 
     fn pump(&self) {
         // A dialog of the system may be open in the middle of something. Whoever opened it looks again afterwards.
-        let any = self.model.try_borrow_mut().is_ok_and(|mut model| model.pump());
+        let (any, ends_voice) = self.model.try_borrow_mut().map_or((false, false), |mut model| (model.pump(), model.take_voice_end()));
+        if ends_voice {
+            self.end_voice();
+        }
         if any {
             self.refresh();
         }
@@ -280,9 +294,8 @@ impl App {
             DeskNews::Mouse { at, dragging } => {
                 let displays = &self.guide.borrow().displays;
                 let corner = self.corners.borrow_mut().moved(at, self.now(), dragging, displays);
-                // The bottom right corner is for voice, which this version does not have.
-                if corner == Some(Corner::BottomLeft) {
-                    later_here(self, App::open_bar);
+                if let Some(corner) = corner.filter(|corner| self.may_use_corner(*corner)) {
+                    later_here(self, if corner == Corner::BottomLeft { App::open_bar } else { App::toggle_voice });
                 }
                 false
             }
@@ -329,6 +342,9 @@ impl App {
             DeskNews::DisplaysChanged => {
                 self.guide.borrow_mut().displays_changed(self.desk.displays());
                 self.place_status();
+                if let Some(voice) = &self.voice {
+                    self.place_orb(voice);
+                }
                 false
             }
             DeskNews::Quit => {
@@ -348,6 +364,7 @@ impl App {
     pub fn command(&self, command: Command) {
         match command {
             Command::Ask => self.open_bar(),
+            Command::Talk => self.toggle_voice(),
             Command::Open => self.show_main(None),
             Command::Settings => self.show_settings(),
             Command::About => self.desk.show_about(),
@@ -380,10 +397,14 @@ impl App {
             Some(ErrorAction::OpenModels) => self.show_main(Some(1)),
             Some(ErrorAction::InstallSearch) => {
                 self.show_settings(); // how far it is, how large, and a button to cancel
+                if let Some(window) = &self.windows.borrow().settings {
+                    window.invoke_show_search();
+                }
                 if let Some(search) = &self.search {
                     search.install();
                 }
             }
+            Some(ErrorAction::SetUpVoice) => self.show_voice_settings(),
             Some(_) => self.show_main(Some(2)),
             None => {}
         }
@@ -400,7 +421,7 @@ impl App {
         }
         if !asks {
             self.model.borrow_mut().bar_closed(false);
-            self.let_go_of_models();
+            self.let_go_of_everything();
             return true;
         }
         let quits = self.ask(|desk| desk.confirm("Helios is still working. Quit anyway?", "The task is stopped where it is.", "Quit"));
@@ -412,11 +433,13 @@ impl App {
         let emergency = self.model.borrow().emergency.clone();
         emergency.trigger(StopReason::Quit);
         emergency.confirmed(tunables::QUIT_LIMIT);
-        self.let_go_of_models();
+        self.let_go_of_everything();
         true
     }
 
-    fn let_go_of_models(&self) {
+    /// Before the program ends. The microphone first.
+    fn let_go_of_everything(&self) {
+        self.end_voice();
         if let Some(shelf) = &self.shelf {
             shelf.end();
         }
@@ -428,6 +451,7 @@ impl App {
     /// Something of the system that waits for the user. The main thread is busy with it, which is not the same as hanging. The
     /// task waits as well, so that Escape belongs to the question.
     fn ask<T>(&self, question: impl FnOnce(&dyn Desk) -> T) -> T {
+        self.end_voice(); // Escape belongs to the question
         let holds = !self.model.borrow().is_talking();
         if holds {
             self.model.borrow_mut().bar_opened();
@@ -461,6 +485,7 @@ impl App {
         if self.bar_is_open.get() || self.asks.get() {
             return;
         }
+        self.end_voice(); // whoever types does not talk
         // Before the bar takes the keyboard. Afterwards the system would name Helios.
         let front = self.apps.front().filter(|app| app.pid != std::process::id());
         if let Some(app) = &front {
@@ -604,6 +629,7 @@ impl App {
 
     /// Brings everything on the screen in line with the model.
     fn refresh(&self) {
+        self.refresh_voice(); // first, because voice has to know of a card before anybody sees it
         let model = self.model.borrow();
         let (activity, running) = (model.activity(), model.activity().phase.is_running());
         let phase = &activity.phase;
@@ -622,6 +648,7 @@ impl App {
         if let Some(earlier) = &activity.earlier {
             self.status.set_earlier(words::line(earlier));
         }
+        self.status.set_aside(activity.aside.as_ref().map(Problem::message).unwrap_or_default().into());
         self.status.set_running(running);
         self.status.set_paused(*phase == Phase::Paused);
         self.status.set_stopping(*phase == Phase::Stopping);
@@ -640,6 +667,7 @@ impl App {
             self.phase_changed(before.as_ref(), &phase);
         }
         self.refresh_card();
+        self.say_replies();
     }
 
     fn phase_changed(&self, before: Option<&Phase>, phase: &Phase) {
@@ -684,8 +712,8 @@ impl App {
         let me = self.me.clone();
         self.hiding.start(TimerMode::SingleShot, tunables::ANSWER_SHOWN, move || {
             let Some(app) = me.upgrade() else { return };
-            if app.status_frame().contains(app.desk.mouse()) {
-                later_here(&app, App::hide_status_later); // somebody is reading it
+            if app.status_frame().contains(app.desk.mouse()) || app.speaks_now() {
+                later_here(&app, App::hide_status_later); // somebody is reading it or listening to it
             } else {
                 app.model.borrow_mut().clear();
                 app.refresh();
@@ -856,13 +884,14 @@ impl App {
                 on_command => |app, command| app.command(command);
                 on_set_open_at_login => |app, on| app.set_open_at_login(on);
                 on_set_menu_bar => |app, on| { app.keep(&KEEP_IN_MENU_BAR, on); app.show_tray() };
-                on_set_corner => |app, on| { app.keep(&HOT_CORNERS, on); app.desk.watch_mouse(on) };
+                on_set_corner => |app, on| { app.keep(&HOT_CORNERS, on); app.watch_corners() };
                 on_set_cursor => |app, index| app.set_cursor(index);
                 on_record => |app, row| app.start_recording(row);
                 on_install_search => |app| if let Some(search) = &app.search { search.install() };
                 on_cancel_search => |app| if let Some(search) = &app.search { search.cancel() };
                 on_remove_search => |app| if let Some(search) = &app.search { search.remove() };
             );
+            self.connect_voice_settings(&window);
             self.windows.borrow_mut().settings = Some(window);
         }
         self.settings_problem.borrow_mut().clear();
@@ -1024,6 +1053,7 @@ impl App {
             CursorMovement::Fast => 1,
             CursorMovement::Instant => 2,
         });
+        self.refresh_voice_settings(window);
         window.set_problem(self.settings_problem.borrow().as_str().into());
         let row = |which: Shortcut| {
             let name = match which {
@@ -1174,7 +1204,7 @@ impl App {
             main.set_note(if cfg!(windows) { "" } else { "macOS shows a small indicator while Helios uses another app. That is normal." }.into());
         }
         if let Some(welcome) = &windows.welcome {
-            let [control, screen] = rows;
+            let [control, screen, _] = rows;
             welcome.set_full_access(all);
             welcome.set_control(control);
             welcome.set_screen(screen);
@@ -1191,8 +1221,13 @@ impl App {
 
     fn help_permission(&self, row: i32) {
         let Some(what) = words::PERMISSIONS.get(row as usize).copied() else { return };
-        let steps = "1. Open the settings with the button below.\n2. Select Helios in the list and remove it with the minus button.\n\
-                     3. Add Helios again with the plus button and switch it on.";
+        let steps = if what == Permission::Microphone {
+            "1. Open the settings with the button below and switch Helios on.\n2. Do the same under Speech Recognition, on the page beside it.\n\
+             3. Quit Helios and open it again."
+        } else {
+            "1. Open the settings with the button below.\n2. Select Helios in the list and remove it with the minus button.\n\
+                     3. Add Helios again with the plus button and switch it on."
+        };
         if self.ask(|desk| desk.confirm("If the switch is on but Helios still says no", steps, "Open Settings")) {
             self.access.borrow().open_settings(what);
         }
@@ -1257,6 +1292,9 @@ impl App {
         }
         if self.shown.borrow().as_ref().is_some_and(|phase| *phase != Phase::Idle) {
             add("status", self.status.window());
+        }
+        if let Some(voice) = self.voice.as_ref().filter(|voice| voice.orb.window().is_visible()) {
+            add("orb", voice.orb.window());
         }
         if self.card_shown.get().is_some() {
             add("card", self.card_window.window());
@@ -1328,6 +1366,7 @@ mod tests {
     use std::sync::mpsc;
 
     mod card;
+    mod voice;
 
     struct Paper;
     impl Platform for Paper {
@@ -1344,8 +1383,11 @@ mod tests {
     impl Runner for Worker {
         fn run(&self, task: NewTask, _: StopToken, report: &dyn Fn(Phase)) {
             self.seen.lock().unwrap().push(("run", task));
-            if let Ok(phase) = self.ends.lock().unwrap().recv_timeout(Duration::from_secs(5)) {
-                report(phase);
+            while let Ok(phase) = self.ends.lock().unwrap().recv_timeout(Duration::from_secs(5)) {
+                report(phase.clone());
+                if phase.is_over() {
+                    return;
+                }
             }
         }
         fn add(&self, task: NewTask) {
@@ -1359,6 +1401,7 @@ mod tests {
         front: Arc<FakeApps>,
         shortcuts: FakeShortcuts,
         permissions: FakePermissions,
+        voice: FakeVoice,
         worker: Arc<Worker>,
         end: mpsc::Sender<Phase>,
         folder: std::path::PathBuf,
@@ -1387,6 +1430,7 @@ mod tests {
             let (end, ends) = mpsc::channel();
             let worker = Arc::new(Worker { ends: Mutex::new(ends), seen: Mutex::default() });
             let (desk, shortcuts, permissions) = (Rc::new(FakeDesk::default()), FakeShortcuts::default(), FakePermissions::default());
+            let voice = FakeVoice::default();
             let front = Arc::new(FakeApps(Mutex::new(other("Safari", 7))));
             let system = System {
                 desk: desk.clone(),
@@ -1396,10 +1440,11 @@ mod tests {
                 session: Box::new(NoSession),
                 shortcuts: Box::new(shortcuts.clone()),
                 files: None,
+                voice: Some(VoiceParts { sound: Arc::new(voice.clone()), listener: Box::new(voice.clone()), speaker: Box::new(voice.clone()) }),
             };
             let app = App::new(system, settings, None, Some(crate::no_search(&folder)), |_, _| with_model.then(|| worker.clone() as Arc<dyn Runner>)).unwrap();
             app.start();
-            Self { app, desk, front, shortcuts, permissions, worker, end, folder }
+            Self { app, desk, front, shortcuts, permissions, voice, worker, end, folder }
         }
         fn known(name: &str) -> Self {
             Self::new(name, true, true)
@@ -1419,6 +1464,7 @@ mod tests {
         fn turn(&self) {
             self.app.pump();
             self.app.refresh_search();
+            self.app.hear_news(Instant::now());
             slint::platform::update_timers_and_animations();
         }
         fn ask(&self, words: &str, next: bool) {
@@ -1669,7 +1715,12 @@ mod tests {
         b.until("open", |b| b.app.bar_is_open.get());
         b.app.close_bar(false);
         b.app.show_settings();
-        b.app.windows.borrow().settings.as_ref().unwrap().invoke_set_corner(false);
+        let settings = b.app.windows.borrow().settings.as_ref().unwrap().clone_strong();
+        settings.invoke_set_corner(false);
+        assert!(!b.desk.take_log().contains(&"watch mouse false".into()), "the other corner still needs it");
+        throw(0.0);
+        assert!(!b.app.bar_is_open.get());
+        settings.invoke_set_voice_corner(false);
         assert!(b.desk.take_log().contains(&"watch mouse false".into()) && !b.app.settings.get(&HOT_CORNERS));
     }
 
