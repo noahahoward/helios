@@ -10,6 +10,7 @@ use helios_actions::{Action, Role, is_known_control};
 
 use helios_core::{Epoch, ErrorCode, Point, Problem, Result};
 use helios_platform::Element;
+use std::time::Instant;
 
 const LOOK_AGAIN: &str = "Look at it again.";
 
@@ -27,6 +28,7 @@ pub(super) fn is_same_spot(before: &Scene, now: &Scene) -> bool {
 }
 fn is_same_hit(before: &Spot, now: &Spot) -> bool {
     before.at == now.at
+        && before.is_ours == now.is_ours
         && match (&before.hit, &now.hit) {
             (Some(one), Some(other)) => is_the_same(one, other) && is_at(one, other) && stands_as_before(one, other),
             (None, None) => true,
@@ -50,7 +52,7 @@ impl Hand {
             return Err("nothing of this window lies there.".into());
         }
         scene.spot = Some(self.spot(scene, at)?);
-        looks_the_same(scene)
+        looks_the_same(scene, Instant::now())
     }
 
     /// The same place in the window as it is now.
@@ -69,7 +71,7 @@ impl Hand {
         let found = self.spot(now, spot.at)?;
         now.spot = Some(Spot { is_known: found.is_known && spot.is_known, ..found });
         now.view = Some(view.clone());
-        looks_the_same(now)
+        looks_the_same(now, Instant::now())
     }
 
     /// If it cannot be found out what lies there, nobody knows it. That is no harmless answer: see `Facts::target`. The rules judge
@@ -83,41 +85,52 @@ impl Hand {
         let is_in_menu = listed && scene.tree.menu_is_open && hit.as_ref().is_some_and(|hit| hit.role == Role::MenuItem);
         let is_ours = match (self.reader.window_at(app, at), scene.window, &scene.tree.window) {
             _ if is_in_menu => true,
-            // The name and the place say nothing: two letters without a name may lie one over the other.
-            (Some((there, now)), Some(mark), Some(read)) if there == mark && now.is_dialog == read.is_dialog => {
-                if !is_same_frame(&now.frame, &read.frame) {
+            (Some(there), Some(mark), Some(read)) if there.mark == mark => {
+                if there.is_unsure {
+                    return Err(format!("it cannot be found out whether this window asks something. {LOOK_AGAIN}"));
+                }
+                if there.window.is_dialog != read.is_dialog {
+                    return Err(format!("the screen changed. {LOOK_AGAIN}"));
+                }
+                if !is_same_frame(&there.window.frame, &read.frame) {
                     return Err(format!("the window has moved. {LOOK_AGAIN}"));
                 }
                 true
             }
+            // The name and the place say nothing: two letters without a name may lie one over the other.
             (Some(_), ..) => return Err(format!("another window lies there. {LOOK_AGAIN}")),
             (None, ..) => false,
         };
         let hit = hit.filter(|_| is_ours);
         let is_known = listed && hit.as_ref().is_some_and(|hit| is_known_control(&as_target(hit)));
-        Ok(Spot { at, hit, is_known })
+        Ok(Spot { at, hit, is_known, is_ours })
     }
 
-    /// The slow comparison comes first. Whose window lies there, what is in it and whose app it is are asked after it, right before
-    /// the click.
+    /// The slow comparison comes first, because it waits for the newest frame. Whose window lies there, what is in it and whose app it
+    /// is are asked after it, and then the newest frame that has come meanwhile is looked at once more, without waiting. Between
+    /// this and the click some milliseconds remain in which something may still come up. No system offers a click that is bound to
+    /// what lies there, so this cannot be closed.
     pub(super) fn click_spot(&self, work: &Work, scene: &Scene, epoch: Epoch) -> Result<()> {
         let changed = || Problem::new(ErrorCode::TargetChanged);
         let spot = scene.spot.as_ref().ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;
         self.to_front(work, Some(spot.at))?;
-        looks_the_same(scene).map_err(|_| changed())?;
+        let start = Instant::now();
+        looks_the_same(scene, start).map_err(|_| changed())?;
         if !is_same_hit(spot, &self.spot(scene, spot.at).map_err(|_| changed())?) {
             return Err(changed());
         }
-        self.fingers.click(self.free(work, spot.at)?, false, 1, self.puts_back(), epoch)
+        let at = self.free(work, spot.at)?;
+        looks_the_same(scene, start).map_err(|_| changed())?;
+        self.fingers.click(at, false, 1, self.puts_back(), epoch)
     }
 }
 
 /// A known control is the same whatever is drawn behind it. Everything else has to look as it did in the picture the model has
 /// seen: the page may have been scrolled meanwhile, and the same place may be another button. Asked again on every step of the
-/// way, the last time right before the click.
-pub(super) fn looks_the_same(scene: &Scene) -> std::result::Result<(), String> {
+/// way, the last time right before the click. The frame is from `since` or later.
+pub(super) fn looks_the_same(scene: &Scene, since: Instant) -> std::result::Result<(), String> {
     let (Some(spot), Some(view)) = (&scene.spot, &scene.view) else { return Ok(()) };
-    if spot.is_known || view.still_shows(spot.at) { Ok(()) } else { Err(format!("what is there looks different now. {LOOK_AGAIN}")) }
+    if spot.is_known || view.still_shows(spot.at, since) { Ok(()) } else { Err(format!("what is there looks different now. {LOOK_AGAIN}")) }
 }
 
 /// The list may know nothing about what was clicked. If only the picture has changed, that is something, but no proof: a film

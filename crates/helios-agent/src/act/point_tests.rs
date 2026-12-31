@@ -238,8 +238,8 @@ fn an_unknown_place_is_compared_until_the_very_last_moment() {
         assert!(s.has_clicked());
         s.feed.looks()
     };
-    assert_eq!(count, 5, "the model, its choice, the yes of the user, the way there, the click");
-    for number in 2..=5 {
+    assert_eq!(count, 6, "the model, its choice, the yes of the user, the way there, and before the click a slow look and a quick one");
+    for number in 2..=6 {
         let mut s = Sees::new(vec![]);
         s.answers(Answer::Once, |_| ());
         let feed = s.feed.clone();
@@ -327,5 +327,33 @@ fn who_owns_the_place_is_asked_last() {
         s.feed.before_look(5, move || change(&mut screen.world()));
         let outcome = s.click(PLAY);
         assert_eq!((outcome.verdict, s.has_clicked(), s.feed.looks()), (Verdict::Refused, false, 5), "{number}: {}", outcome.line);
+    }
+}
+
+/// It is another window, or the one that was read has begun to ask something, and that cannot be read. Nobody is asked then: a yes
+/// would be for a window that nobody knows.
+#[test]
+fn a_window_that_cannot_be_read_to_its_end_is_not_clicked_into() {
+    let play = || vec![there(Role::Button, "Play", 0)];
+    refused(&mut Sees::new(play()), PLAY, |s| s.b.screen.world().window_is_unsure = true, |view| view, "cannot be found out");
+    let other = |s: &Sees| {
+        let mut world = s.b.screen.world();
+        (world.window_above, world.window_is_unsure) = (world.tree.window.clone(), true);
+    };
+    refused(&mut Sees::new(play()), PLAY, other, |view| view, "another window");
+}
+
+/// Once the window was known. That nobody knows it any more is not the same as before, even if nothing in it was ever known.
+#[test]
+fn a_window_that_was_known_has_to_stay_known() {
+    for look in [4, 5] {
+        for change in [|world: &mut helios_test::World| world.is_mute = true, |world: &mut helios_test::World| world.window_is_unsure = true] {
+            let mut s = Sees::new(vec![]);
+            s.answers(Answer::Once, |_| ());
+            let screen = s.b.screen.clone();
+            s.feed.before_look(look, move || change(&mut screen.world()));
+            let outcome = s.click(MIDDLE);
+            assert_eq!((outcome.verdict, s.has_clicked()), (Verdict::Refused, false), "{look}: {}", outcome.line);
+        }
     }
 }

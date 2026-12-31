@@ -1,7 +1,7 @@
 //! A screen with one window that does what the test says, also at the worst moment.
 use helios_core::{ErrorCode, Point, Problem, Rect, Result};
 use helios_platform::{
-    Action, App, AppId, Apps, Element, Limits, NativeElement, Recheck, Role, ScreenReader, State, Surroundings, Tree, Value, WindowMark, WindowRef,
+    Action, App, AppId, Apps, Element, Limits, NativeElement, Recheck, Role, ScreenReader, State, Surroundings, Tree, Value, WindowMark, WindowRef, WindowThere,
 };
 use std::{
     path::{Path, PathBuf},
@@ -29,6 +29,8 @@ pub struct World {
     pub window_above: Option<WindowRef>,
     /// Which window it is that is read.
     pub window_mark: u64,
+    /// Whether the uppermost window asks something cannot be read.
+    pub window_is_unsure: bool,
     /// Another app lies over this part.
     pub covers: Option<Rect>,
     /// Apps that do not take a text as a whole.
@@ -104,6 +106,7 @@ impl FakeScreen {
             is_mute: false,
             window_above: None,
             window_mark: 1,
+            window_is_unsure: false,
             covers: None,
             only_keys: false,
             late: 0,
@@ -242,10 +245,11 @@ impl ScreenReader for FakeScreen {
         let world = self.world();
         world.tree.window.as_ref().map(|_| WindowMark(world.window_mark))
     }
-    fn window_at(&self, _: &App, point: Point) -> Option<(WindowMark, WindowRef)> {
+    fn window_at(&self, _: &App, point: Point) -> Option<WindowThere> {
         let world = self.world();
         let above = world.window_above.clone().filter(|above| above.frame.contains(point)).map(|above| (WindowMark(99), above));
-        above.or_else(|| Some((WindowMark(world.window_mark), world.tree.window.clone()?))).filter(|_| !world.is_mute)
+        let (mark, window) = above.or_else(|| Some((WindowMark(world.window_mark), world.tree.window.clone()?))).filter(|_| !world.is_mute)?;
+        Some(WindowThere { mark, window, is_unsure: world.window_is_unsure })
     }
     fn wake(&self, _: &App) -> bool {
         let mut world = self.world();

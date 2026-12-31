@@ -78,9 +78,9 @@ impl View {
     pub fn is_at(&self, window: &Rect) -> bool {
         is_same(&self.window, window)
     }
-    /// Whether the same still lies around this place. If nobody can say, it does not.
-    pub fn still_shows(&self, at: Point) -> bool {
-        self.feed.newest(Instant::now()).is_ok_and(|now| same_around(&self.picture, &now, at))
+    /// Whether the same still lies around this place, `since` then or later. If nobody can say, it does not.
+    pub fn still_shows(&self, at: Point, since: Instant) -> bool {
+        self.feed.newest(since).is_ok_and(|now| same_around(&self.picture, &now, at))
     }
     /// Whether anything in the window looks different now. If nobody can say, it does not.
     pub fn has_changed(&self, at: Point) -> bool {

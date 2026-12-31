@@ -12,7 +12,7 @@ use helios_core::{Arbiter, ErrorCode, Point, Problem, Rect, Result, Settings, St
 use helios_fast::Fingers;
 use helios_platform::{
     Action, App, AppId, Apps, Element, Held, Input, Limits, NativeElement, Recheck, ScreenReader, State, Surroundings, Tree, UserEvents, Value, WindowMark,
-    WindowRef,
+    WindowRef, WindowThere,
 };
 use std::{
     fs,
@@ -109,7 +109,7 @@ impl ScreenReader for Invented {
     fn at(&self, _: &App, _: Point) -> Result<Option<Element>> {
         Ok(None)
     }
-    fn window_at(&self, _: &App, _: Point) -> Option<(WindowMark, WindowRef)> {
+    fn window_at(&self, _: &App, _: Point) -> Option<WindowThere> {
         None
     }
     fn window_read(&self, _: &App) -> Option<WindowMark> {

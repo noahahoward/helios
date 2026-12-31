@@ -3,7 +3,7 @@
 use crate::ffi::*;
 use helios_core::{ErrorCode, Point, Problem, Rect, Result};
 use helios_platform::{
-    Action, App, Element, Limits, NativeElement, Recheck, Role, ScreenReader, State, Tree, Value, WindowMark, WindowRef,
+    Action, App, Element, Limits, NativeElement, Recheck, Role, ScreenReader, State, Tree, Value, WindowMark, WindowRef, WindowThere,
     tree::{self, Context, EVERYWHERE, Source, Thing},
 };
 use objc2_core_foundation::{CFArray, CFBoolean, CFNumber, CFRetained, CFString, CFType, CFURL, CGPoint, CGSize};
@@ -653,7 +653,7 @@ impl ScreenReader for MacReader {
         self.windows().read.filter(|(pid, _)| *pid == app.pid).map(|(_, mark)| mark)
     }
 
-    fn window_at(&self, app: &App, point: Point) -> Option<(WindowMark, WindowRef)> {
+    fn window_at(&self, app: &App, point: Point) -> Option<WindowThere> {
         let root = Ax::app(app.pid)?;
         let mut found = std::ptr::null();
         // SAFETY: a valid element, and the one that comes back belongs to us.
@@ -665,11 +665,13 @@ impl ScreenReader for MacReader {
         for _ in 0..MOST_PARENTS {
             let [role, parent] = node.ask(["AXRole", "AXParent"]).ok()?;
             if text(&role)? == "AXWindow" {
-                // In the same words as `read`, and as many children.
-                let (thing, opened) = (Reading.look(&node)?, opened(&node, 80).ok().filter(|opened| !opened.is_unsure)?);
-                let title = thing.names.first().cloned().unwrap_or_default();
-                let window = WindowRef { number: 0, title, frame: thing.frame?, is_dialog: opened.is_dialog };
-                return Some((self.windows().mark(&node.0), window));
+                // Which one it is, is known from here on, whatever else cannot be read. In the same words as `read`, and as many children.
+                let (mark, thing, opened) = (self.windows().mark(&node.0), Reading.look(&node), opened(&node, 80).ok());
+                let frame = thing.as_ref().and_then(|thing| thing.frame);
+                let title = thing.and_then(|thing| thing.names.into_iter().next()).unwrap_or_default();
+                let is_unsure = frame.is_none() || opened.as_ref().is_none_or(|opened| opened.is_unsure);
+                let is_dialog = opened.is_some_and(|opened| opened.is_dialog);
+                return Some(WindowThere { mark, window: WindowRef { number: 0, title, frame: frame.unwrap_or_default(), is_dialog }, is_unsure });
             }
             node = ax(&parent)?;
         }

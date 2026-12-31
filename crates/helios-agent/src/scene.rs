@@ -38,6 +38,8 @@ pub struct Spot {
     pub hit: Option<Element>,
     /// It is a real control with a name, and the model has seen it in the list, at this place.
     pub is_known: bool,
+    /// It lies in the very window that was read. False if nobody knows; in another one there is no spot at all.
+    pub is_ours: bool,
 }
 impl Spot {
     /// What the cursor marks.
