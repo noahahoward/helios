@@ -230,6 +230,7 @@ fn identify(pid: i32) -> Option<Program> {
     let signed = code.as_ref().and_then(signed);
     if let (Some(code), Some(Signed { team: Some(team), identifier: Some(identifier), is_hardened: true, .. })) = (&code, &signed)
         && !is_interpreter(&name)
+        && !is_in_electron(&path)
         && !is_interpreter(identifier.rsplit('.').next().unwrap_or_default())
         && is_really_of(code, team, identifier)
     {
@@ -245,6 +246,13 @@ fn identify(pid: i32) -> Option<Program> {
 fn is_interpreter(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     INTERPRETERS.contains(&name.trim_end_matches(|sign: char| sign.is_ascii_digit() || sign == '.' || sign == '-'))
+}
+
+/// An app built on Electron is a JavaScript interpreter under a name of its own, with all its helpers: VS Code runs every
+/// extension that way.
+fn is_in_electron(program: &Path) -> bool {
+    const FRAMEWORK: &str = "Electron Framework.framework";
+    program.ancestors().skip(1).any(|folder| folder.join(FRAMEWORK).exists() || folder.join("Contents/Frameworks").join(FRAMEWORK).exists())
 }
 
 /// The file name of the program. Some are installed under their version, as in `claude/versions/2.1.3`: then the folder above
@@ -283,6 +291,19 @@ mod tests {
         for name in ["claude", "claude-code", "codex", "Terminal"] {
             assert!(!is_interpreter(name), "{name}");
         }
+    }
+
+    #[test]
+    fn whatever_lies_in_an_electron_app_runs_scripts() {
+        let folder = std::env::temp_dir().join(format!("hcall-electron-{}", std::process::id()));
+        let helper = folder.join("A.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper");
+        let main = folder.join("A.app/Contents/MacOS/A");
+        fs::create_dir_all(folder.join("A.app/Contents/Frameworks")).unwrap();
+        assert!(!is_in_electron(&main) && !is_in_electron(&helper));
+        fs::create_dir(folder.join("A.app/Contents/Frameworks/Electron Framework.framework")).unwrap();
+        assert!(is_in_electron(&main) && is_in_electron(&helper));
+        assert!(!is_in_electron(&folder.join("claude")));
+        fs::remove_dir_all(folder).unwrap();
     }
 
     /// Both ends are this test, so the one that started it is cargo.
