@@ -3,23 +3,11 @@
 What is known to be wrong or missing, the most urgent first. Whoever finishes something deletes its line in the same commit;
 what has changed for the user goes into `CHANGELOG.md`.
 
-## Wrong now
-
-- [ ] Escape in the bar also reaches the app behind it. It has to end in the bar.
-- [ ] Voice: Helios takes its own spoken answer for a person, cuts itself off and asks to "say that again".
-- [ ] Voice: what somebody says while Helios still speaks is thrown away, however clear it is.
-- [ ] Memory: only the question and the last answer of each round are kept. What Helios did, what it asked in between and every
-      task that was stopped or failed are forgotten, so "what did you just do?" goes wrong.
-- [ ] The model does not know what Helios can do: it says it cannot move the pointer, and answers a greeting with a question
-      about the app in front. (New prompt written and measured, not released.)
-- [ ] Own browser window: a page can show text the reader does not see (frames, drawings, closed parts of a page). A yes there
-      has to ask.
-
 ## Wanted next
 
-- [ ] The bar stays open after an answer, so that one can simply go on.
-- [ ] The orb goes back to the bottom right corner. It still makes room for the Dock.
-- [ ] Try the new prompt with the other recommended models, not only with the smallest.
+- [ ] Try talking into an answer, and answers with loudspeakers, with a real microphone. So far only tested with a pretended one.
+- [ ] Try the new prompt with the other recommended models, not only with the smallest (`helios --talk`).
+- [ ] Grabbing the mouse while Helios moves it: try it with a real hand.
 
 ## Smaller faults
 

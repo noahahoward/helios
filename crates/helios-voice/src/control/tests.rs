@@ -313,11 +313,70 @@ fn speaking_interrupts() {
     assert_eq!(rig.log(), ["begin 2", "silence"]);
     rig.played();
     assert_eq!(rig.log(), Vec::<String>::new(), "the second sentence does not follow");
+    // The voice goes on although Helios has fallen silent, so it is a person.
+    rig.sound(VOICE, 1_000);
     rig.sound(QUIET, 720);
     rig.words(2, "only show me the names", true);
-    assert_eq!(rig.orders, [Order::SayAgain]);
-    rig.orders.clear();
-    assert_eq!(rig.says(3, "only show me the names"), task("only show me the names"));
+    assert_eq!(rig.orders, task("only show me the names"), "nobody has to say it twice");
+    assert_eq!((rig.log(), rig.control.state()), (vec!["finish".to_string()], State::Listening), "and the old answer does not go on");
+}
+
+/// Seen with a real microphone: Helios heard itself, cut itself off and asked the user to say it again.
+#[test]
+fn goes_on_after_it_has_interrupted_itself() {
+    let mut rig = Rig::new(true);
+    rig.say("There are three files in the folder. Two are new. One is old.");
+    rig.log();
+    rig.sound(VOICE, 200);
+    assert_eq!(rig.log().last().unwrap(), "silence");
+    rig.sound(QUIET, 720); // with the voice of Helios the sound ends as well
+    rig.words(2, "their our free vials", true);
+    assert_eq!((rig.orders.len(), rig.hold(), rig.control.state()), (0, None, State::Speaking));
+    let log = rig.log();
+    assert!(log.contains(&"make There are three files in the folder.".into()), "from the sentence that was cut off: {log:?}");
+    // It knows now that sounds alone mean nothing here.
+    rig.sound(VOICE, 600);
+    assert_eq!(rig.control.state(), State::Speaking);
+    rig.words(4, "there are free files in", false);
+    assert_eq!(rig.control.state(), State::Speaking);
+    // Words that are certainly not its own still count.
+    rig.words(4, "please open my calendar now", false);
+    assert!(matches!(rig.control.state(), State::Hearing(_)));
+    rig.sound(VOICE, 1_000);
+    rig.sound(QUIET, 720);
+    rig.words(4, "please open my calendar now", true);
+    assert_eq!(rig.orders.len(), 1);
+}
+
+/// Not more than twice, or it would go on for ever in a room with a loud echo.
+#[test]
+fn does_not_begin_again_for_ever() {
+    let mut rig = Rig::new(false);
+    rig.say("There are three files in the folder.");
+    for number in [2, 4] {
+        // the answer that goes on is number 3
+        rig.sound(VOICE, 200);
+        rig.words(number, "quite another set of words", false);
+        rig.sound(QUIET, 720);
+        rig.words(number, "quite another set of words", true);
+    }
+    assert_eq!((rig.orders.len(), rig.control.state()), (0, State::Listening));
+}
+
+/// The user answers while the last word is still in the air.
+#[test]
+fn an_answer_right_after_helios_is_an_order() {
+    for echo_is_removed in [true, false] {
+        let mut rig = Rig::new(echo_is_removed);
+        rig.say("Which color do you want?");
+        rig.sound(QUIET, 1_500);
+        rig.played();
+        rig.sound(QUIET, 100);
+        rig.sound(VOICE, 1_200);
+        rig.sound(QUIET, 720);
+        rig.words(2, "the dark blue one", true);
+        assert_eq!(rig.orders, task("the dark blue one"), "{echo_is_removed}");
+    }
 }
 
 /// Whoever speaks, a page that Helios reads out or a person: what began while Helios spoke is never carried out, however long it
@@ -414,17 +473,6 @@ fn other_words_interrupt_without_echo_removal() {
     assert_eq!(rig.control.state(), State::Hearing("stop".into()));
     rig.words(2, "stop", true);
     assert_eq!(rig.orders, [Order::Command(Command::Stop)]);
-}
-
-/// Helios fell silent for somebody, so it has to say something, even if they used its own words.
-#[test]
-fn whoever_interrupted_gets_an_answer() {
-    let mut rig = Rig::new(true);
-    rig.say("There are three files in the folder.");
-    rig.sound(VOICE, 200);
-    rig.sound(QUIET, 720);
-    rig.words(2, "three files", true);
-    assert_eq!(rig.orders, [Order::SayAgain]);
 }
 
 /// A person was noticed, so their stop counts, even if Helios says the very same words.

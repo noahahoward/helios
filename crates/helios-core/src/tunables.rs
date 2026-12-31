@@ -65,6 +65,10 @@ pub const ECHO_BEGINS: Duration = Duration::from_millis(300);
 pub const SPEECH_LOST: Duration = Duration::from_secs(10);
 /// How often voice looks whether something is late, or whether it has to end.
 pub const VOICE_TICK: Duration = Duration::from_millis(100);
+/// Helios' own voice ends with Helios. If a voice goes on for this long after that, it is a person.
+pub const VOICE_GOES_ON: Duration = Duration::from_millis(400);
+/// So much of such an utterance may be from the time when Helios still spoke. In more of it, too many words could be its own.
+pub const VOICE_MIXED: Duration = Duration::from_millis(800);
 /// How long a remark stays beside the orb, and how long it says at the start which key ends it.
 pub const VOICE_NOTE: Duration = Duration::from_secs(5);
 /// Letters of what was heard that fit beside the orb. The newest are shown.

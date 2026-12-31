@@ -86,7 +86,7 @@ struct Speech {
     waiting: VecDeque<String>,
     making: Option<String>,
     made: Option<(String, Clip)>,
-    is_playing: bool,
+    playing: Option<String>,
     /// Something has to have happened by then.
     until: Instant,
 }
@@ -107,6 +107,12 @@ pub struct VoiceControl {
     /// Only the last one can still be going on. The others wait for their final words.
     utterances: Vec<Utterance>,
     speech: Option<Speech>,
+    /// What was left to say when Helios fell silent for somebody. If that was its own voice, it goes on with it.
+    cut_off: Vec<String>,
+    /// Since when Helios says nothing any more.
+    silent_since: Option<Instant>,
+    /// How often it has taken itself for somebody in this answer.
+    mistakes: u32,
     echo: Echo,
     /// Given to everything that is begun, so that late news of something older are noticed.
     number: u32,
@@ -138,6 +144,9 @@ impl VoiceControl {
             ignores_since: None,
             utterances: vec![],
             speech: None,
+            cut_off: vec![],
+            silent_since: None,
+            mistakes: 0,
             echo: Echo::default(),
             number: 0,
             session: 0,
@@ -235,17 +244,24 @@ impl VoiceControl {
         if let Some(speech) = &mut self.speech {
             speech.waiting.extend(sentences);
         } else {
-            self.number += 1;
-            self.speech = Some(Speech { turn: self.number, waiting: sentences.into(), making: None, made: None, is_playing: false, until: now });
+            self.mistakes = 0;
+            self.speak(sentences, now);
         }
         self.speak_on(now);
     }
 
+    fn speak(&mut self, sentences: Vec<String>, now: Instant) {
+        self.number += 1;
+        self.speech = Some(Speech { turn: self.number, waiting: sentences.into(), making: None, made: None, playing: None, until: now });
+    }
+
     /// Ends what Helios says. It keeps listening.
     pub fn fall_silent(&mut self, now: Instant) {
+        self.cut_off.clear();
         if self.speech.take().is_some() {
             self.sound.silence();
             self.echo.ended(now);
+            self.silent_since = Some(now);
         }
     }
 
@@ -360,11 +376,19 @@ impl VoiceControl {
         // One odd word can be misheard. A stop counts at once only if Helios is not just beginning to say that; the final words
         // decide in any case.
         let words = plain(&one.words);
-        let is_other =
-            stop_of(&words).is_some() && !self.echo.is_beginning(&one.words, one.began) || words.len() > 1 && !self.echo.is_echo(&one.words, one.began);
-        if !self.echo.is_near(one.began) || is_other || one.words.is_empty() && lasts && one.ended.is_none() {
+        // Once it has taken itself for somebody, sounds alone say nothing here, and the words have to be quite different.
+        let is_doubtful = self.mistakes > 0;
+        let share = self.echo.share(&one.words, one.began);
+        let is_different = if is_doubtful { words.len() > 2 && share < 0.4 } else { words.len() > 1 && share < ECHO_SHARE };
+        let is_other = stop_of(&words).is_some() && !self.echo.is_beginning(&one.words, one.began) || is_different;
+        if !self.echo.is_near(one.began) || is_other || one.words.is_empty() && lasts && !is_doubtful && one.ended.is_none() {
             one.is_somebody = true;
+            let left = self.speech.as_mut().map(|speech| {
+                let made = speech.made.take().map(|(sentence, _)| sentence);
+                speech.playing.take().into_iter().chain(made).chain(speech.making.take()).chain(speech.waiting.drain(..)).collect()
+            });
             self.fall_silent(now);
+            self.cut_off = left.unwrap_or_default();
             self.arbiter.hold(Hold::Voice);
             self.holds = true;
         }
@@ -390,6 +414,7 @@ impl VoiceControl {
         let one = self.utterances.remove(at);
         let text = one.words.trim();
         if plain(text).is_empty() {
+            self.go_on(now);
             return None;
         }
         let is_near = self.echo.is_near(one.began);
@@ -402,6 +427,14 @@ impl VoiceControl {
         if is_near && stop.is_none() && !one.is_somebody && self.echo.is_echo(text, one.began) {
             return None;
         }
+        // The voice of Helios ends with Helios, a moment later at most.
+        let clear = self.silent_since.filter(|_| self.speech.is_none()).map(|since| since + ECHO_BEGINS);
+        let goes_on = clear.is_some_and(|clear| one.last >= clear + VOICE_GOES_ON);
+        if is_near && stop.is_none() && !one.saw_approval && !goes_on {
+            self.go_on(now);
+            return None;
+        }
+        let is_person = clear.is_some_and(|clear| clear.saturating_duration_since(one.began) <= VOICE_MIXED);
         self.fall_silent(now);
         self.last_use = now;
         // Too short to be noticed while Helios spoke, but it was somebody. Nothing may begin before the order is carried out.
@@ -414,7 +447,7 @@ impl VoiceControl {
         if one.saw_approval {
             return Some(Order::ConfirmOnScreen);
         }
-        if is_near {
+        if is_near && !is_person {
             return Some(Order::SayAgain);
         }
         Some(match (command(text), self.scene) {
@@ -423,6 +456,20 @@ impl VoiceControl {
             (None, Scene::Working) => Order::AddToTask(text.into()),
             (None, _) => Order::NewTask(text.into()),
         })
+    }
+
+    /// Helios had fallen silent for its own voice, or for a cough. It says the rest, but not for ever.
+    fn go_on(&mut self, now: Instant) {
+        let rest = std::mem::take(&mut self.cut_off);
+        if rest.is_empty() || self.speech.is_some() || self.somebody_speaks() {
+            return;
+        }
+        self.mistakes += 1;
+        self.let_go();
+        if self.mistakes < 2 {
+            self.speak(rest, now);
+            self.speak_on(now);
+        }
     }
 
     fn fail(&mut self, problem: Problem, now: Instant) -> Option<Order> {
@@ -460,10 +507,10 @@ impl VoiceControl {
     fn speak_on(&mut self, now: Instant) {
         let Some(speech) = &mut self.speech else { return };
         let turn = speech.turn;
-        if !speech.is_playing
+        if speech.playing.is_none()
             && let Some((sentence, clip)) = speech.made.take()
         {
-            speech.is_playing = true;
+            speech.playing = Some(sentence.clone());
             speech.until = now + clip.lasts() + SPEECH_LOST;
             self.echo.began(&sentence, now);
             let tell = self.tell.clone();
@@ -478,7 +525,7 @@ impl VoiceControl {
             speech.making = Some(sentence);
             speech.until = speech.until.max(now + SPEECH_LOST);
         }
-        if !speech.is_playing && speech.making.is_none() && speech.made.is_none() {
+        if speech.playing.is_none() && speech.making.is_none() && speech.made.is_none() {
             self.fall_silent(now);
         }
     }
@@ -499,7 +546,7 @@ impl VoiceControl {
 
     fn played(&mut self, turn: u32, end: Result<()>, now: Instant) -> Option<Order> {
         let speech = self.speech.as_mut().filter(|speech| speech.turn == turn)?;
-        speech.is_playing = false;
+        speech.playing = None;
         self.echo.ended(now);
         if let Err(problem) = end {
             self.fall_silent(now);

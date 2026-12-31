@@ -411,14 +411,14 @@ fn a_question_is_asked_and_answered_aloud() {
     assert_eq!(b.seen().len(), 1);
 }
 
-/// It could be Helios itself, or somebody in between. The user hears nothing more and is asked once.
+/// The sound ends as soon as Helios falls silent, so it was Helios itself. Its answer goes on, and nobody is asked for anything.
 #[test]
-fn what_is_said_into_an_answer_is_no_order() {
+fn its_own_voice_is_no_order_and_no_reason_to_stop() {
     let b = Bench::known("voice-echo").talking();
     b.app.say(helios_voice::Reply::Result, "There are three files in the folder.", true);
     b.hear();
     b.says("delete all of them");
-    assert_eq!((b.seen().len(), b.orb().1.as_str(), b.voice.is_playing()), (0, "Please say that again.", false));
+    assert_eq!((b.seen().len(), b.orb().1.as_str(), b.voice.is_playing()), (0, "", true));
 }
 
 #[test]

@@ -140,6 +140,30 @@ fn another_page_ends_it() {
     assert!(!folder.exists(), "the profile goes with the window");
 }
 
+/// "Yes" beside a harmless text. Only if nothing else could stand on the page may it be pressed without a question.
+#[test]
+#[ignore = "needs an installed browser"]
+fn a_yes_needs_a_page_that_was_read_completely() {
+    for (number, (more, asks)) in [
+        ("", false),
+        ("<iframe srcdoc='Delete everything?' width=300 height=60></iframe>", true),
+        ("<canvas width=300 height=60></canvas>", true),
+        ("<the-question></the-question>", true),
+        ("<p>Another text on this page, which is long enough to be one and has nothing to do with it.</p>", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let page = std::env::temp_dir().join(format!("helios-yes-{number}-{}.html", std::process::id()));
+        let words = "Do you like the blue one more than all of the other colors we have?";
+        std::fs::write(&page, format!("<!doctype html><html lang=en><body>{more}<div>{words} <a href='#yes'>Yes</a></div></body></html>")).unwrap();
+        let mut setting = Setting::new(&format!("yes-{number}"), page.to_str().unwrap());
+        let outcome = setting.run(&format!("{FIND} click(get('Yes')); done('clicked')"));
+        let _ = std::fs::remove_file(&page);
+        assert_eq!(matches!(outcome.end, End::Asks { .. }), asks, "{more}: {outcome:?}");
+    }
+}
+
 /// The page itself writes down when the last key arrived.
 #[test]
 #[ignore = "needs an installed browser"]

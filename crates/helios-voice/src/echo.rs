@@ -1,6 +1,6 @@
 //! Helios hears its own voice. Words cannot tell reliably who said them: some are misheard, and a person may use the same ones. So
-//! only the time decides what may become an order. Words are compared for two things: whether anybody is asked to say it again, and
-//! whether a stop was Helios' own.
+//! only the time decides what may become an order: a voice that goes on after Helios has fallen silent is a person. Words are
+//! compared for two things: whether Helios falls silent for somebody, and whether a stop was its own.
 use crate::{
     Command,
     commands::{plain, stop_of},
@@ -66,10 +66,15 @@ impl Echo {
 
     /// Whether this sounds like what Helios said when the utterance began.
     pub fn is_echo(&self, text: &str, began: Instant) -> bool {
+        self.share(text, began) >= ECHO_SHARE
+    }
+
+    /// How much of this Helios said itself when the utterance began, from 0 to 1.
+    pub fn share(&self, text: &str, began: Instant) -> f64 {
         let heard = plain(text);
         let lately = || self.0.iter().filter(|line| line.ended.is_none_or(|ended| ended + ECHO_MEMORY >= began));
         let said: Vec<_> = lately().flat_map(|line| &line.words).collect();
-        in_order(&heard, &said) as f64 >= heard.len() as f64 * ECHO_SHARE
+        if heard.is_empty() { 1.0 } else { in_order(&heard, &said) as f64 / heard.len() as f64 }
     }
 }
 

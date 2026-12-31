@@ -149,7 +149,17 @@ impl Answers {
     }
 
     fn answer(&self, task: &NewTask, stop: StopToken, report: &dyn Fn(Phase), happened: &mut Vec<String>) -> Result<Phase, Problem> {
-        let engine = self.engines.choose()?;
+        // Whom this goes to is settled first. If anything fails from here on, what is kept of it belongs to the right talk.
+        let engine = self.engines.choose().inspect_err(|_| lock(&self.talk).recipient = None)?;
+        {
+            let (mut talk, recipient) = (lock(&self.talk), engine.recipient());
+            // What was said to somebody else, here or elsewhere, does not go outside along with this question.
+            if talk.last.is_some_and(|last| last.elapsed() > CONVERSATION) || recipient.is_some() && recipient != talk.recipient {
+                *talk = Talk::default();
+            }
+            talk.is_from_outside |= recipient.is_some();
+            talk.recipient = recipient;
+        }
         let name = engine.name();
         // What stands on the screen of the user goes to nobody else.
         let apps = self.screen.as_ref().filter(|_| engine.recipient().is_none());
@@ -179,16 +189,6 @@ impl Answers {
         let mut messages = vec![Message::new(Speaker::System, rules(&self.settings, &tools))];
         let (mut by_user, mut outside) = {
             let mut talk = lock(&self.talk);
-            if talk.last.is_some_and(|last| last.elapsed() > CONVERSATION) {
-                *talk = Talk::default();
-            }
-            // What was said to somebody else, here or elsewhere, does not go outside along with this question.
-            let recipient = engine.recipient();
-            if recipient.is_some() && recipient != talk.recipient {
-                *talk = Talk::default();
-            }
-            talk.is_from_outside |= recipient.is_some();
-            talk.recipient = recipient;
             for turn in &talk.turns {
                 let mut question = turn.question.clone();
                 question.parts.extend(turn.window.iter().flat_map(|window| window.parts.clone()));
@@ -1054,6 +1054,19 @@ mod tests {
         assert!(b.outside.switch_on());
         let sent = b.ask("back again", &[&says("Hi.")]);
         assert!(!sent.contains("only for here") && !sent.contains("the third secret"), "and nothing of it goes out again");
+    }
+
+    /// Asked here, and it failed before it even began. What was kept of it is still nobody else's business.
+    #[test]
+    fn what_failed_here_does_not_go_outside_either() {
+        let b = Two::new("failed-here");
+        b.ask("hello", &[&says("Hi.")]);
+        b.outside.switch_off();
+        let gone = Attachment { path: "/nowhere/at/all.txt".into(), kind: AttachmentKind::File, bytes: 3 };
+        let task = NewTask { attachments: vec![gone], ..NewTask::new("is swordfish a good password?") };
+        b.answers.run(task, b.signal.token(), &|_| ());
+        assert!(b.outside.switch_on());
+        assert!(!b.ask("and now?", &[&says("Hello.")]).contains("swordfish"));
     }
 
     /// Its words were written on another computer, so they count like those of a page. Also when the talk goes on here.

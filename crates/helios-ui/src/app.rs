@@ -1059,7 +1059,7 @@ impl App {
     fn bring_back(&self, name: &str) {
         let windows = self.windows.borrow();
         let window = match name {
-            "bar" => Some(self.bar_window.window().window_handle()).filter(|_| self.bar_is_open.get()),
+            "bar" => self.bar_is_open.get().then(|| self.bar_window.window().window_handle()),
             "main" => windows.main.as_ref().map(|w| w.window().window_handle()),
             "settings" => windows.settings.as_ref().map(|w| w.window().window_handle()),
             _ => windows.welcome.as_ref().map(|w| w.window().window_handle()),

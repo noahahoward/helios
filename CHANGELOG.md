@@ -4,6 +4,15 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.6.0 — 2026-12-31
+Still in progress, and still no app to download.
+- The box stays after an answer, so you can simply go on. It steps aside while Helios works in an app and comes back with the answer.
+- Helios remembers what it did, what you stopped and what went wrong. "What did you just do?" has an answer now.
+- Ask what Helios can do and it knows. A greeting gets a greeting and not a question about the app in front.
+- Helios no longer takes its own voice for yours. You can talk into its answer, and it listens.
+- Escape in the box no longer reaches the app behind it.
+- The orb is in the corner again.
+
 ## 0.5.4 — 2026-12-30
 Still in progress, and still no app to download.
 - In its own browser window, Helios says yes by itself only if it has read the whole page. Otherwise it asks.

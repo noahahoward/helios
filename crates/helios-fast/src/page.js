@@ -5,7 +5,7 @@ globalThis.helios = (doc => {
     '[role=button],[role=link],[role=tab],[role=checkbox],[role=switch],[role=radio],[role=menuitem],[role=option],[role=textbox],[role=searchbox]';
 
   // Fewer letters than WORDS between controls are no question yet, like "or". So much of what a dialog says is read. If there is more, the rules ask.
-  const DIALOG = 'dialog,[role=dialog],[role=alertdialog],[aria-modal=true]', LONGEST = 4000, WORDS = 40;
+  const DIALOG = 'dialog,[role=dialog],[role=alertdialog],[aria-modal=true]', LONGEST = 4000, WORDS = 40, UNREAD = 'iframe,frame,object,embed,canvas,video,svg,img';
 
   // A field called "innerText" takes the place of form.innerText, without any JavaScript. So everything is read the way the
   // browser defines it, and never as a property of the thing itself.
@@ -72,7 +72,10 @@ globalThis.helios = (doc => {
     const speaks = one => letters(one) - all(one, CONTROLS).reduce((sum, control) => sum + letters(control), 0) > WORDS;
     const last = up.findIndex(speaks), looked = up.slice(0, last < 0 ? up.length : last + 1), texts = [read(dialog), ...looked.map(read)];
     // The question may stand behind other words. So a yes counts as understood only if nothing on the page was left out.
-    const isAll = letters(looked.at(-1) ?? el) >= letters(body(document) ?? whole(document));
+    // Neither is anything read that is drawn, that is a page of its own, or that a part of the page keeps to itself.
+    const end = body(document) ?? whole(document);
+    const isAll = letters(looked.at(-1) ?? el) >= letters(end) && !all(document, UNREAD).some(isSeen) &&
+      !all(document, '*').some(one => shadow(one) || tag(one).includes('-'));
     let near = '';
     for (const one of up) { const text = plain(face(one), 400); if (text.length > 300) break; near = text; }
     return {
