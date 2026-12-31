@@ -1,3 +1,0 @@
-// What users get. No probes and no lab suites.
-#include "Shared.xcconfig"
-SWIFT_COMPILATION_MODE = wholemodule

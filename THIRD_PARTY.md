@@ -44,6 +44,6 @@ None yet. A file that is adapted is named here in the same commit, with its sour
 
 ## Tools used to build Helios, not shipped
 
-XcodeGen (MIT), create-dmg (MIT), CMake (BSD-3-Clause), Ninja (Apache-2.0).
+create-dmg (MIT), CMake (BSD-3-Clause), Ninja (Apache-2.0).
 
 Models are not part of Helios. Each has its own licence, which is shown before you download it.

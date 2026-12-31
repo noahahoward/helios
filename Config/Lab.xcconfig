@@ -1,4 +1,0 @@
-// The code of a release, plus probes and lab suites. For measurements and tests of the whole app.
-#include "Shared.xcconfig"
-SWIFT_COMPILATION_MODE = wholemodule
-SWIFT_ACTIVE_COMPILATION_CONDITIONS = HELIOS_DIAGNOSTICS

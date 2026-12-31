@@ -1,6 +1,9 @@
 //! Checks and builds of Helios. `cargo xtask check` looks at what the compiler does not: who may use whom, who may use
 //! unsafe code, who may go online, and which licences came in.
 #![forbid(unsafe_code)]
+#[cfg(test)]
+mod release;
+
 use helios_core::Json;
 use std::{
     collections::{BTreeMap, BTreeSet},
