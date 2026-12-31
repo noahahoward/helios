@@ -72,6 +72,14 @@ impl Listening<'_> {
     pub fn end(&self) {
         end(&self.0.running);
     }
+    /// Ends it when something else has come up. What came since the last look is not taken over, but it is still asked whether it
+    /// was ended from outside: then what was taken over before goes too.
+    pub fn end_unseen(&self, sound: &mut Clip) {
+        if lock(&self.0.running).as_ref().is_some_and(|hearing| hearing.heard().is_err()) {
+            *sound = Clip::default();
+        }
+        self.end();
+    }
     /// What was said in it. None if nothing was, or if the model cannot run: then Helios has heard nothing.
     pub fn words(&self, sound: &Clip, signal: &StopSignal, stop: StopToken) -> Option<String> {
         if !sound.samples.iter().any(|sample| sample.abs() >= SILENT) {

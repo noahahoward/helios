@@ -221,13 +221,13 @@ impl Answers {
     fn watch_once(&self, engine: &Engine, task: &NewTask, watch: &mut Watch, ears: Option<(&Ears, &App)>) -> Result<Option<String>, Problem> {
         let (start, mut parts, mut prints, mut count) = (Instant::now(), vec![], vec![], 0);
         // The sound as it was at the last good look.
-        let (mut listening, mut sound) = (None, Clip::default());
+        let (mut listening, mut sound) = (None::<Listening>, Clip::default());
         for number in 0..PICTURES {
             self.pause_until(start + APART * number as u32, watch.stop)?;
             let Some(frame) = watch.look()? else {
                 // Something else is there now, and that is not listened to. What came since the last good look is let go.
                 if let Some(listening) = &listening {
-                    Listening::end(listening);
+                    listening.end_unseen(&mut sound);
                 }
                 continue;
             };
@@ -256,7 +256,12 @@ impl Answers {
             (watch.seen)(words);
         }
         let stands_still = prints.len() > 1 && prints.windows(2).all(|two| !two[0].differs(&two[1]));
-        let still = if stands_still { "\nNothing has moved in all that time: it may be paused, or it is no video. Say so." } else { "" };
+        // Where somebody speaks over a picture that stands still, nothing is paused.
+        let still = match (stands_still, &said) {
+            (false, _) => "",
+            (true, None) => "\nNothing has moved in all that time: it may be paused, or it is no video. Say so.",
+            (true, Some(_)) => "\nThe picture has not changed in all that time.",
+        };
         let mark = helios_core::id::TaskId::new().0;
         let text = &watch.text;
         let rules = if said.is_some() { HEARD_RULES } else { RULES };
