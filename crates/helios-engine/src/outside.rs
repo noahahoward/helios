@@ -98,9 +98,10 @@ impl Engine {
         ready
     }
 
-    /// What the user has agreed to, if the question leaves this computer. A talk that began elsewhere is not carried along.
-    pub fn agreed(&self) -> Option<&str> {
-        if let Self::Outside(distant) = self { Some(&distant.notice) } else { None }
+    /// Who gets the question if it leaves this computer: the whole address, the model there, and what the user has agreed to.
+    /// Whoever differs in any of it is somebody else.
+    pub fn recipient(&self) -> Option<String> {
+        if let Self::Outside(distant) = self { Some(format!("{}\n{}\n{}", distant.to, distant.name, distant.notice)) } else { None }
     }
 
     pub fn ask(&self, messages: &[Message], limit: u32, form: &Form, stop: (&StopSignal, StopToken), tell: &mut dyn FnMut(&str)) -> Result<Answer> {
