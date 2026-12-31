@@ -506,9 +506,10 @@ mod tests {
         for asks in [LIFTED, NSModalPanelWindowLevel] {
             assert!(marks < asks, "{marks} {asks}");
         }
-        // Helios' own windows before they are lifted: `always-on-top` in `app.slint` is this height.
+        // Helios' own windows before they are lifted: `always-on-top` in `app.slint` is this height. The same height, so the
+        // marks are not surely under them.
         assert!(marks <= NSFloatingWindowLevel);
-        // The one that is not under its question: a sunk card. Only `hold_back` keeps the marks off it.
+        // Not under: a sunk card, like every window of the usual height. Only `hold_back` keeps the marks off it.
         assert!(SUNK < marks, "over the windows of other apps");
     }
 

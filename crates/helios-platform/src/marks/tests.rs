@@ -135,6 +135,8 @@ fn nothing_that_sounds_like_a_question_of_the_system_is_said() {
         "ALLOWED",
         "Type your password",
         "Use Touch  ID",
+        "TouchID",
+        "Touch-ID",
         "OK",
         "Press (ok).",
         "Cancel",

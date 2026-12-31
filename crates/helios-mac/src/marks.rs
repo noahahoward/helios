@@ -33,10 +33,10 @@ pub struct MacMarks {
     is_held_back: bool,
 }
 
-/// Over the windows of other apps, and under every question: under Helios' own windows once they are lifted, and under the
-/// alerts and file panels of macOS. Over full-screen apps it gets by the way `panel` lets it join them, not by this height.
-/// Open menus, the menu bar and the Dock lie over it. A card that was sunk to the height of other windows lies under it, which
-/// is what `hold_back` is for.
+/// Over the usual windows of other apps, and under Helios' cards and bar once they are lifted and under the alerts and file
+/// panels of macOS. Over full-screen apps it gets by the way `panel` lets it join them, not by this height. Open menus, the
+/// menu bar and the Dock lie over it. Helios' windows of the usual height lie under it, also a card that was sunk, and one that
+/// is kept on top but not yet lifted has the same height, so either may be in front. `hold_back` is for all of these.
 pub(crate) const LEVEL: NSWindowLevel = NSFloatingWindowLevel;
 
 impl MacMarks {

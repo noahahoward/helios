@@ -128,6 +128,9 @@ pub trait Slate {
     fn draw(&mut self, sheets: &[Sheet]);
     /// To be on for as long as any question of Helios is open, so that no words of a model lie over it or beside it: hides
     /// every mark at once, without waiting for a `draw`, and shows none until it is lifted. Their time runs on.
+    ///
+    /// Lifting it shows what was handed to `draw` last. A question may have stopped the thread for long, so before lifting call
+    /// `Marks::follow` and `Marks::tick`: what is over or has moved is then not shown where it was.
     fn hold_back(&mut self, on: bool);
 }
 
@@ -170,7 +173,7 @@ pub struct Marks {
 /// Words that the system's own questions and buttons are made of. A mark that says one of them could pass for a part of such a
 /// question or change what it seems to ask. This is a short list and no more: it does not know other languages or letters that
 /// only look alike. What keeps marks off Helios' own questions is `Slate::hold_back`.
-const NEVER_SAID: [&str; 5] = ["allow", "password", "touch id", "cancel", "install"];
+const NEVER_SAID: [&str; 7] = ["allow", "password", "touch id", "touch-id", "touchid", "cancel", "install"];
 /// Only as a word of its own, because it is inside "look" and "book".
 const NEVER_ALONE: &str = "ok";
 
