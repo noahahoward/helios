@@ -33,6 +33,7 @@ fn deed(call: &Call) -> Option<&'static str> {
         Call::OpenPage(_) => Some("opening the page"),
         Call::Timer { .. } => Some("the reminder"),
         Call::Remember(_) => Some("the note"),
+        Call::Pointer(_) => Some("moving the pointer"),
         Call::Answer(_) | Call::Calculate(_) | Call::Search(_) | Call::UseApp(_) | Call::Ask(_) => None,
     }
 }
@@ -181,7 +182,15 @@ pub(crate) fn sounds_like_a_promise(text: &str, by_user: &str) -> bool {
             verb.is_some_and(|verb| VERBS.contains(&verb)) && !by_user.contains(start)
         })
     };
-    first.is_some_and(promises) || sentences.next_back().is_some_and(promises)
+    // "Opening the page and setting a reminder", but not "Opening hours are from 9 to 5".
+    let is_at_it = |sentence: &str| {
+        let sentence = sentence.strip_prefix("i am ").unwrap_or(sentence);
+        let Some(stem) = sentence.split(|sign: char| !sign.is_alphabetic()).next().and_then(|word| word.strip_suffix("ing")) else { return false };
+        // open, write, set
+        let is_verb = VERBS.iter().any(|verb| *verb == stem || verb.strip_suffix('e') == Some(stem) || stem.len() > 2 && *verb == &stem[..stem.len() - 1]);
+        is_verb && !sentence.contains(" is ") && !sentence.contains(" are ") && !by_user.contains(&format!("{stem}ing"))
+    };
+    first.is_some_and(|first| promises(first) || is_at_it(first)) || sentences.next_back().is_some_and(promises)
 }
 
 #[cfg(test)]
@@ -254,6 +263,8 @@ mod tests {
             "Let me check that for you.",
             "I will now set it up.",
             "On it! I'll look.",
+            "Opening wikipedia.org and setting a 5-minute reminder.",
+            "I am writing it now.",
         ] {
             assert!(sounds_like_a_promise(promise, "please"), "{promise}");
         }
@@ -264,6 +275,8 @@ mod tests {
             "Let me tell you a story. He said that he will open the door. The end.",
             "You said \"I'll open it\".",
             "First open the lid. Then look inside.",
+            "Opening hours are from 9 to 5.",
+            "Writing is fun.",
             "Hello!",
             "",
         ] {

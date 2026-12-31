@@ -158,6 +158,9 @@ impl Surroundings for Invented {
     fn is_english(&self) -> bool {
         true
     }
+    fn display_at(&self, _: Point) -> Option<helios_core::Rect> {
+        Some(helios_core::Rect::new(0.0, 0.0, 1000.0, 800.0))
+    }
 }
 impl Input for Invented {
     fn pointer(&self) -> Point {

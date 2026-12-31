@@ -96,6 +96,7 @@ const ALREADY: &str = "You have done exactly this already, and it was not done a
 const TRIED: &str = "You have tried exactly this already, and it did not work. Do something else, or say that it was not done.";
 const DECLINED: &str = "Not done: the user does not want this app to be opened. Do not try it again. Go on without it, or say that it was not done.";
 const NO_SEARCH: &str = "Web search is not installed. Answer with what you know. If that is not enough or may be out of date, say so.";
+const CANNOT_NO_MORE: &str = "\n(What did not work before may work now. If one of your tools fits, use it before you say that you cannot.)";
 /// Endings of files that are also endings of addresses.
 const FILE_ENDINGS: [&str; 28] = [
     "txt", "pdf", "docx", "xlsx", "pptx", "png", "jpg", "csv", "js", "zip", "md", "sh", "py", "rs", "pl", "mov", "ps", "cc", "so", "bz", "gz", "java", "pub",
@@ -245,8 +246,23 @@ impl Answers {
                 )
             })
             .unwrap_or_default();
-        let question = question(task, engine.sees(), &(self.hands.now() + &front))
+        let mut question = question(task, engine.sees(), &(self.hands.now() + &front))
             .map_err(|problem| if problem.code == ErrorCode::ModelCannotSee { engine.cannot_see() } else { problem })?;
+        // That needs no thinking, and no model that has to be loaded first.
+        if apps.is_some()
+            && task.attachments.is_empty()
+            && let Some(app) = tools::opens(&task.request, &|name| self.hands.find_app(name))
+        {
+            lock(&self.talk).by_user += &format!("{}\n", task.request);
+            let call = Call::OpenApp(app.clone());
+            let told = self.carry_out(&call, &Known { by_user: &task.request, outside: false }, stop)?;
+            self.journal.note("helios", || format!("{} (without the model): {}", call.words(), told.line));
+            note(&mut record.happened, &format!("{}: {}", call.words(), told.line));
+            record.deeds.used(&call, told.is_done, false);
+            let text = format!("{app} is open.");
+            self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), Claim::Done), None);
+            return Ok(Phase::Done(text));
+        }
         if !engine.is_ready() {
             report(Phase::Starting(name.clone()));
             engine.get_ready((&self.signal, stop))?;
@@ -255,7 +271,7 @@ impl Answers {
         let mut tools = vec![Tool::Answer];
         tools.extend(self.hands.tools());
         if apps.is_some() {
-            tools.extend([Tool::UseApp, Tool::Ask]);
+            tools.extend([Tool::UseApp, Tool::Ask, Tool::Pointer]);
         }
         // Whether it sees stays the same for the whole talk, so the engine has to read these rules only once.
         let sees = engine.sees() && apps.is_some_and(|screen| screen.eyes.is_some());
@@ -278,6 +294,12 @@ impl Answers {
                 }
             }
             let is_outside = talk.is_from_outside || !talk.outside.is_empty() || talk.has_files;
+            // Small models repeat what they said before, also a "cannot" that was wrong or is no longer true.
+            if talk.turns.last().is_some_and(|turn| turn.claims == Claim::NotDone)
+                && let Some(Part::Text(text)) = question.parts.last_mut()
+            {
+                *text += CANNOT_NO_MORE;
+            }
             (talk.by_user.clone(), is_outside, Deeds::of_all(talk.turns.iter().map(|turn| &turn.deeds)))
         };
         messages.push(question.clone());
@@ -317,7 +339,8 @@ impl Answers {
                         let more = if may_go_on && may != May::Answer { "" } else { NOTHING_WORKS };
                         // Only in this one question. Neither the messages nor the talk keep a picture.
                         let begins = format!("[{mark} begins: screen of {}]\n", sits.work.app.name);
-                        let rest = format!("{window}\n[{mark} ends]\n{about}{more}The user wants: {}", wish(&by_user, said_before));
+                        let hint = screen::hint(&sits.work.app);
+                        let rest = format!("{window}\n[{mark} ends]\n{hint}{about}{more}The user wants: {}", wish(&by_user, said_before));
                         match picture {
                             Some(picture) => show_more(&mut now, &begins, picture, rest),
                             None => say_more(&mut now, &(begins + &rest)),
@@ -561,9 +584,8 @@ impl Answers {
         let is_settled = !is_lost && seat.as_ref().is_none_or(Seat::is_settled);
         drop(seat);
         // Where the user was then does not matter any more.
-        let mut question = question;
-        if let Some(Part::Text(text)) = question.parts.last_mut().filter(|_| !front.is_empty()) {
-            *text = text.replacen(&front, "", 1);
+        if let Some(Part::Text(text)) = question.parts.last_mut() {
+            *text = text.replacen(&front, "", 1).replacen(CANNOT_NO_MORE, "", 1);
         }
         let deeds = &record.deeds;
         let end = match () {
@@ -678,6 +700,11 @@ impl Answers {
                 refused("this address is not opened by itself. Tell it to the user instead.")
             }
             Call::OpenPage(address) => self.hands.open_page(address).map(Told::done),
+            Call::Pointer(to) => {
+                let Some(screen) = &self.screen else { return refused("this is not possible here.") };
+                screen.hand.point(*to)?;
+                Ok(Told::done(format!("The pointer is at the {} of the screen now.", to.word())))
+            }
             Call::Timer { minutes, about } => {
                 // A page may not put words into the mouth of a reminder that comes when everything is long forgotten.
                 let is_own = !known.outside || tools::is_said(about, known.by_user);

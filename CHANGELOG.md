@@ -4,6 +4,15 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.9.0 — 2026-12-31
+Still in progress, and still no app to download.
+- When Helios says it will do something, it does it, or tells you plainly that it was not done. It no longer calls something done when it
+  only looked, when it failed, or when you said no.
+- "Open Mail" works at once, without asking the model.
+- Helios can move your pointer to a part of the screen when you ask for it.
+- In browsers it always sees the tabs and buttons, however long the page is, and knows the shortcuts for tabs and addresses.
+- After a stop it no longer forgets which apps there are, and it does not repeat an old "I cannot" for ever.
+
 ## 0.8.0 — 2026-12-31
 Still in progress, and still no app to download.
 - Helios can understand you far better than with the dictation of the Mac, also with noise and other people talking. Get it once under

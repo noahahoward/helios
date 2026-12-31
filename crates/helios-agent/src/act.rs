@@ -6,7 +6,7 @@
 use crate::{
     Answer, Approvals, Fact, Request,
     scene::{Moment, Scene},
-    tools::Private,
+    tools::{Private, Spot},
 };
 use helios_actions::{Action, Assessment, Category, Combo, Group, Level, Role, Step, text::Pieces};
 use helios_core::{Arbiter, Epoch, ErrorCode, Point, Problem, Rect, Result, StopSignal, StopToken, id::TaskId};
@@ -144,6 +144,16 @@ impl Hand {
             // What macOS says about an app that has quit is of no use to anybody.
             if self.apps.running().iter().any(|running| running.pid == app.pid) { problem } else { Problem::about(ErrorCode::AppQuit, &app.name) }
         })
+    }
+
+    /// Leads the pointer of the user to a part of the display it is on.
+    pub fn point(&self, to: Spot) -> Result<()> {
+        let from = self.fingers.pointer();
+        let display = self.around.display_at(from).ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;
+        let at = to.on(display);
+        let way: f64 = (at.x - from.x).hypot(at.y - from.y);
+        let seconds = (0.15 + way / 3200.0).min(0.45);
+        self.fingers.glide(at, seconds, self.arbiter.epoch())
     }
 
     /// Before the first look at an app. A browser shows what is in its page only after it was asked for it.
@@ -819,6 +829,25 @@ impl Seen {
     }
 }
 
+/// Words that say nothing about what is on a screen.
+const FILLING: [&str; 26] = [
+    "the", "and", "that", "this", "with", "for", "from", "into", "should", "will", "must", "can", "has", "have", "been", "was", "are", "now", "page", "window",
+    "screen", "app", "loaded", "open", "opens", "opened",
+];
+impl Seen {
+    /// "A new tab should open in the browser": most of the words that say something are there, and one of them in what is new.
+    fn shows_most(&self, expect: &str, before: &Seen) -> bool {
+        let expect = expect.to_lowercase();
+        let words: Vec<_> = expect.split(|sign: char| !sign.is_alphanumeric()).filter(|word| word.len() > 2 && !FILLING.contains(word)).collect();
+        let new_window = (self.window != before.window).then_some(&self.window);
+        let news = self.lines.iter().filter(|line| !before.lines.contains(line)).chain(new_window).map(|line| line.to_lowercase()).collect::<Vec<_>>();
+        let has = |line: &str, word: &str| line.split(|sign: char| !sign.is_alphanumeric()).any(|one| one == word);
+        let is_new = |word: &&&str| news.iter().any(|line| has(line, word));
+        let is_there = |word: &&&str| is_new(word) || has(&self.window.to_lowercase(), word) || self.lines.iter().any(|line| has(&line.to_lowercase(), word));
+        words.iter().any(|word| is_new(&word)) && words.iter().filter(is_there).count() * 3 >= words.len() * 2
+    }
+}
+
 /// What has changed, in one line for the model. The words come from the screen and are cleaned.
 fn told(scene: Scene, before: &Seen, now: &Seen, action: &Action, expect: &str) -> Outcome {
     let name = |line: &String| line.split('"').nth(1).unwrap_or_default().to_string();
@@ -832,11 +861,15 @@ fn told(scene: Scene, before: &Seen, now: &Seen, action: &Action, expect: &str) 
         "something has gone from the screen".into()
     };
     let news = helios_actions::text::clean(&news);
-    let is_as_expected = expect.trim().is_empty() || now.has(expect.trim()) || now.shows_quoted(expect, before) || matches!(action, Action::Wait { .. });
+    let is_as_expected = expect.trim().is_empty()
+        || now.has(expect.trim())
+        || now.shows_quoted(expect, before)
+        || now.shows_most(expect, before)
+        || matches!(action, Action::Wait { .. });
     let (verdict, line) = if is_as_expected {
         (Verdict::Confirmed, format!("confirmed: {news}"))
     } else {
-        (Verdict::Unexpected, format!("something else happened: {news}. \"{expect}\" is not on the screen"))
+        (Verdict::Unexpected, format!("it was done, and {news}. \"{expect}\" is not on the screen. Look whether this is what the user wanted"))
     };
     Outcome { verdict, line, scene }
 }

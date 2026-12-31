@@ -165,6 +165,8 @@ pub trait Surroundings: Send + Sync {
     fn owner_at(&self, point: Point) -> Option<u32>;
     /// Whether the names of controls are in English.
     fn is_english(&self) -> bool;
+    /// The display on which this place lies.
+    fn display_at(&self, point: Point) -> Option<Rect>;
 }
 #[derive(Clone)]
 pub struct Picture {
