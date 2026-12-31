@@ -438,8 +438,7 @@ impl Hand {
             // The user has said yes to what stood on the screen then, and not to what stands there now.
             // One for the whole task was for this kind of thing, in this app and on this site. The page may be another one by now.
             let is_same_scope = || self.request(work, &scene, &step.action, first).covers(&self.request(work, &now, &action, second));
-            let english = self.around.is_english();
-            let is_agreed = first.level != Level::Ask || is_for_task && is_same_scope() || now.agreed(&action, english) == scene.agreed(&step.action, english);
+            let is_agreed = first.level != Level::Ask || is_for_task && is_same_scope() || now.agreed(&action) == scene.agreed(&step.action);
             if (second.level, second.category) != (first.level, first.category) || !is_agreed {
                 let why = if is_agreed {
                     "what this does has changed meanwhile. Look at it again."

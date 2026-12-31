@@ -2,8 +2,8 @@
 //! on none of them asks, as before. Yes, OK and continue are on none on purpose, and neither is a word that may mean one of
 //! them as well, such as "weiter", "verder", "avanti" or "avançar".
 //!
-//! The ways out and the harmless words only count if a whole name is one of them. The words for what is dangerous also count
-//! inside a longer name, like the English ones.
+//! The ways out and the harmless words release a button if a whole name is one of them. The words for what is dangerous release
+//! nothing and make nothing ask: they only say what a question is about that is asked anyway, also inside a longer name.
 
 /// Cancel, close, no, not now, back.
 pub const WAY_OUT: &str = "abbrechen|schließen|schliessen|nein|nicht jetzt|zurück|\
@@ -55,11 +55,3 @@ pub const INSTALL: &str = "installieren|ausführen|erlauben|zulassen|trotzdem ö
                            installa|installare|esegui|consenti|attiva|autorizza|approva|aggiorna ora|apri comunque|\
                            executar|ativar|aprovar|atualizar agora|abrir mesmo assim|\
                            installeren|installeer|uitvoeren|toestaan|activeren|autoriseren|goedkeuren|nu bijwerken|toch openen";
-
-/// What hands something in. Not confirm, accept or continue. It asks every time, as anything in another language does.
-pub const SUBMIT: &str = "einreichen|antworten|kommentieren|registrieren|anmelden|konto erstellen|\
-                          soumettre|répondre|commenter|s'inscrire|se connecter|créer un compte|\
-                          responder|comentar|registrarse|iniciar sesión|crear cuenta|\
-                          rispondi|commenta|registrati|accedi|crea account|\
-                          registar|registrar|iniciar sessão|criar conta|\
-                          indienen|reageren|registreren|inloggen|aanmelden|account aanmaken";

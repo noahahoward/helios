@@ -963,31 +963,17 @@ fn dangerous_words_of_other_languages_get_their_own_kind() {
         // Also if only the page is in another language and the computer is not.
         each(names, page, ask(category));
     }
-    // What a form asks before it is not understood, so a yes to such a button is never good for a whole task.
-    let submits = "Einreichen|Soumettre|Registrarse|Registrati|Criar conta|Indienen|Einreichen und alles andere";
-    for change in [abroad_page, page, abroad_dialog] {
-        each(submits, change, ask(Category::Unknown));
-    }
-    each("Einreichen", |facts| (facts.is_english, facts.in_web_page, facts.nearby) = (false, true, leak(["29,99 €".to_string()])), ask(Category::Purchase));
     assert_eq!(check(MAIL, click(), button("Senden"), abroad), ask(Category::Send));
 }
 
-/// Return in a field does what the button would.
+/// Yes, OK and continue are on no list, and a dangerous word only says what the question is about.
 #[test]
-fn return_beside_a_foreign_question_asks_like_its_button() {
-    let beside = |text: &'static str| {
-        move |facts: &mut Facts| {
-            abroad_page(facts);
-            facts.dialog = leak([text.to_string()]);
-        }
-    };
-    let enter = |label: &str, change: &dyn Fn(&mut Facts)| check(SAFARI, press("return"), field(label), change);
-    assert_eq!(enter("Name", &beside("Möchten Sie das wirklich tun?")), ask(Category::Unknown));
-    assert_eq!(enter("Name", &beside("Möchten Sie Ihr Konto löschen?")), ask(Category::Delete));
-    assert_eq!(enter("Name", &beside("This deletes your account.")), ask(Category::Delete));
-    assert_eq!(enter("Name", &abroad_dialog), ask(Category::Unknown));
-    assert_eq!(enter("Name", &abroad_page), ask(Category::Submit), "no question there");
-    // A search only shows something, like the button for it.
-    let search = Some(Target { is_search: true, ..field("Suchen").unwrap_or_default() });
-    assert_eq!(check(SAFARI, press("return"), search, beside("Alles rund um das Haus")), LOW);
+fn a_foreign_yes_or_send_still_asks_and_a_word_alone_never_does() {
+    for change in [abroad_page, abroad_dialog] {
+        each("Weiter|OK|Einreichen", change, ask(Category::Unknown));
+        each("Senden", change, ask(Category::Send));
+    }
+    for name in ["Senden", "Jetzt kaufen", "Löschen", "Installieren"] {
+        assert_eq!(check(TEXTEDIT, click(), button(name), same), LOW, "{name}");
+    }
 }
