@@ -190,7 +190,7 @@ impl Model {
     }
     /// The user is typing to Helios or answers a card, so mouse and keys are not a sign that they took over.
     pub fn ignores_input(&self) -> bool {
-        self.ignores_input || self.approvals.is_open()
+        self.ignores_input || self.approvals.is_in_use()
     }
     /// The bar or a dialog holds the task already. A card holds nothing.
     pub fn is_talking(&self) -> bool {
@@ -1126,6 +1126,7 @@ mod tests {
                 assessment: Assessment { level: Level::Ask, category: Category::Submit, rule: "R16" },
                 app: AppId("safari".into()),
                 app_name: "Safari".into(),
+                in_web_page: false,
                 host: None,
                 facts: vec![],
                 typed: None,
@@ -1169,7 +1170,8 @@ mod tests {
         assert!(b.model.ignores_input() && b.hold().is_none(), "the bar has gone, the card has not");
         b.model.approvals.close();
         asked.join().unwrap();
-        assert!(!b.model.ignores_input());
+        assert!(b.model.ignores_input(), "the hand that pressed Allow is still on the mouse");
+        b.until(|b| !b.model.ignores_input());
         b.script.finish(None);
     }
 

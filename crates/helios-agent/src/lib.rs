@@ -9,5 +9,5 @@ pub mod tools;
 
 #[cfg(unix)]
 pub use answers::{Answers, Hands};
-pub use approval::{Answer, Approvals, Asks, Card, Fact, Question, Reply, Request};
+pub use approval::{Answer, Approvals, Asks, Card, Fact, Question, Reply, Request, Sign, Typed};
 pub use task::{Attachment, AttachmentKind, Brain, NewTask, Phase, Runner, TaskOrigin};

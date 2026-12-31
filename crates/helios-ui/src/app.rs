@@ -72,6 +72,7 @@ pub struct App {
     shelf: Option<Shelf>,
     search: Option<Search>,
     model: RefCell<Model>,
+    approvals: Approvals,
     bar: RefCell<Bar>,
     access: RefCell<Access>,
     corners: RefCell<Corners>,
@@ -182,6 +183,7 @@ impl App {
             settings,
             shelf,
             search,
+            approvals: model.approvals.clone(),
             model: RefCell::new(model),
             bar: RefCell::default(),
             access: RefCell::new(Access::new(system.permissions, system.files)),
@@ -286,6 +288,7 @@ impl App {
             }
             DeskNews::Key(pressed) => self.record(pressed),
             DeskNews::KeyboardMoved => {
+                self.card_keyboard_moved();
                 if self.bar_is_open.get() && !self.asks.get() {
                     later_here(self, |app| {
                         if app.bar_is_open.get() && !app.asks.get() && !app.desk.has_keyboard(&app.bar_window.window().window_handle()) {
@@ -433,6 +436,7 @@ impl App {
         self.asks.set(true);
         if self.card_shown.get().is_some() {
             self.desk.sink(&self.card_window.window().window_handle()); // it would stand in front of the dialog
+            self.cover_card();
         }
         self.watchdog.stop();
         let answer = question(&*self.desk);
@@ -464,6 +468,7 @@ impl App {
         }
         *self.front.borrow_mut() = front.clone();
         self.bar_is_open.set(true);
+        self.cover_card();
         if let Some(shelf) = &self.shelf {
             shelf.keeper().open(); // it loads while the user is still typing
         }
@@ -490,10 +495,16 @@ impl App {
     /// Closes the bar and gives the keyboard back.
     fn close_bar(&self, sent: bool) {
         if self.bar_is_open.get() {
+            if let Some(app) = &*self.front.borrow() {
+                *self.card_front.borrow_mut() = Some(app.clone()); // for a card that has waited for this
+            }
             self.hide_bar(sent);
             if self.card_shown.get().is_some() {
                 self.raise_card();
-            } else if let Some(app) = &*self.front.borrow() {
+                return;
+            }
+            self.card_front.take();
+            if let Some(app) = &*self.front.borrow() {
                 self.desk.step_back(app);
             }
         }

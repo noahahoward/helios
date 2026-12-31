@@ -30,7 +30,8 @@ pub struct Request {
     pub assessment: Assessment,
     pub app: AppId,
     pub app_name: String,
-    /// In a browser the site it happens on, such as `example.com`, from the address and not from the page. None if nobody knows.
+    pub in_web_page: bool,
+    /// The site of that page, such as `example.com`, from the address and not from the page. None if nobody knows.
     pub host: Option<String>,
     pub facts: Vec<Fact>,
     /// All of what would be typed.
@@ -69,13 +70,13 @@ impl Request {
     }
 
     /// What a yes for the whole task covers. None if this can only be allowed once: because of its kind, or because it is in a
-    /// browser and nobody knows for sure on which site.
+    /// web page or a browser and nobody knows for sure on which site.
     fn scope(&self) -> Option<Scope> {
         let is_plain = |host: &str| !host.is_empty() && host.bytes().all(|sign| sign.is_ascii_alphanumeric() || b"-.:[]".contains(&sign));
         let host = self.host.as_deref().map(|host| host.trim_end_matches('.').to_ascii_lowercase());
         let is_known = match &host {
             Some(host) => is_plain(host),
-            None => Group::of(&self.app.0) != Some(Group::Browser),
+            None => !self.in_web_page && Group::of(&self.app.0) != Some(Group::Browser),
         };
         (self.category().can_be_allowed_for_task() && is_known).then(|| Scope { category: self.category(), app: self.app.clone(), host })
     }
@@ -88,15 +89,89 @@ impl Request {
         })
     }
 
+    /// What would be typed, in the form in which the card draws it.
+    pub fn typed_parts(&self) -> Vec<Typed> {
+        self.typed.as_deref().map(|text| typed_parts(text, self.category() == Category::Terminal)).unwrap_or_default()
+    }
+
     fn cleaned(self) -> Self {
         let facts = self.facts.into_iter().map(|fact| Fact { value: line(&fact.value), ..fact }).collect();
-        Self { app_name: line(&self.app_name), host: self.host.map(|host| line(&host)), facts, typed: self.typed.map(|typed| text::shown(&typed)), ..self }
+        Self { app_name: line(&self.app_name), host: self.host.map(|host| site(&host)), facts, ..self }
     }
 }
 
 /// Text from elsewhere as one line of text. Without long gaps, because words behind one would look like a line of their own.
 fn line(text: &str) -> String {
     text::clean(text).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A host as it is. One with signs that do not belong there must not turn into a good one, so they leave a mark.
+fn site(host: &str) -> String {
+    host.chars().map(|sign| if sign.is_control() || text::is_invisible(sign) { '\u{FFFD}' } else { sign }).collect()
+}
+
+/// A key or sign in a text that nobody would see. The card draws it, so that no letters can pass for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sign {
+    Return,
+    Tab,
+    Space,
+    /// It may turn the text around or hide something in it.
+    Hidden,
+}
+
+/// A piece of the text and what comes right after it, this many times.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Typed {
+    pub text: String,
+    pub then: Option<(Sign, usize)>,
+}
+
+/// Nothing is left out: whoever allows a text has to see what is really typed. A line break is a new line, but at the end it is
+/// the return key, and in a command it always is.
+fn typed_parts(text: &str, is_command: bool) -> Vec<Typed> {
+    fn add(parts: &mut Vec<Typed>, text: &mut String, sign: Sign) {
+        match parts.last_mut() {
+            Some(Typed { then: Some((last, count)), .. }) if *last == sign && text.is_empty() => *count += 1,
+            _ => parts.push(Typed { text: std::mem::take(text), then: Some((sign, 1)) }),
+        }
+    }
+    let is_picture = |sign: char| !sign.is_ascii() && !sign.is_alphanumeric() && !sign.is_whitespace() && !text::is_invisible(sign);
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut body = text.trim_end_matches([' ', '\n']);
+    let returns = text[body.len()..].matches('\n').count();
+    if returns == 0 {
+        body = &text;
+    }
+    let (mut parts, mut now) = (vec![], String::new());
+    if !body.is_empty() && body.chars().all(|sign| sign == ' ') {
+        return vec![Typed { text: now, then: Some((Sign::Space, body.len())) }];
+    }
+    let signs: Vec<char> = body.chars().collect();
+    for (at, &sign) in signs.iter().enumerate() {
+        let before = at.checked_sub(1).map(|before| signs[before]);
+        // Some pictures are made of several signs. These two hold them together.
+        let is_part_of_a_picture = match sign {
+            '\u{FE0F}' => before.is_some_and(is_picture),
+            '\u{200D}' => before.is_some_and(|before| is_picture(before) || before == '\u{FE0F}') && signs.get(at + 1).is_some_and(|next| is_picture(*next)),
+            _ => false,
+        };
+        match sign {
+            '\n' if is_command => add(&mut parts, &mut now, Sign::Return),
+            '\t' if is_command => add(&mut parts, &mut now, Sign::Tab),
+            '\t' => now.push_str("    "),
+            '\n' => now.push(sign),
+            _ if !is_part_of_a_picture && (sign.is_control() || text::is_invisible(sign)) => add(&mut parts, &mut now, Sign::Hidden),
+            _ => now.push(sign),
+        }
+    }
+    for _ in 0..returns {
+        add(&mut parts, &mut now, Sign::Return);
+    }
+    if !now.is_empty() {
+        parts.push(Typed { text: now, then: None });
+    }
+    parts
 }
 
 fn short(name: &str) -> String {
@@ -161,7 +236,7 @@ pub enum Asks {
     Question(Question),
 }
 
-/// What is on the screen. Its texts are cleaned already.
+/// What is on the screen. Its texts are cleaned already, except what would be typed: see `Request::typed_parts`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Card {
     /// Goes with every answer, so that a click on one card never answers the next.
@@ -179,7 +254,7 @@ enum Verdict {
 struct Open {
     card: Arc<Card>,
     until: Instant,
-    /// When the user could see it.
+    /// Since when it is in front and has the keyboard.
     shown: Option<Instant>,
     verdict: Option<Verdict>,
 }
@@ -188,6 +263,8 @@ struct Open {
 struct State {
     last: u64,
     open: Option<Open>,
+    /// When the last one went.
+    closed: Option<Instant>,
     /// What the user allowed for a whole task. Only for the latest one: the yes to an earlier task is gone.
     grants: Option<(TaskId, HashSet<Scope>)>,
 }
@@ -273,6 +350,12 @@ impl Approvals {
         self.0.state().open.is_some()
     }
 
+    /// The user is busy with a card, or was a moment ago. What their hands do now is no sign that they took over.
+    pub fn is_in_use(&self) -> bool {
+        let state = self.0.state();
+        state.open.is_some() || state.closed.is_some_and(|closed| closed.elapsed() < tunables::AFTER_CARD)
+    }
+
     fn wait(&self, asks: Asks, stop: StopToken) -> Verdict {
         let shared = &self.0;
         let woken = shared.clone();
@@ -314,6 +397,7 @@ impl Approvals {
             state = shared.changed.wait_timeout(state, left).unwrap_or_else(|broken| broken.into_inner()).0;
         };
         state.open = None;
+        state.closed = Some(Instant::now());
         if let (Verdict::Answer(Answer::ForTask), Asks::Approval(request)) = (&verdict, &card.asks) {
             state.grant(request);
         }
@@ -339,10 +423,18 @@ impl Approvals {
         self.0.state().open.as_ref().map(|open| open.card.clone())
     }
 
-    /// The user can see the card now. Before that, and a moment longer, it cannot be allowed.
+    /// The card is in front now and has the keyboard. Before that, and a moment longer, it cannot be allowed. The moment begins
+    /// again with every call.
     pub fn shown(&self, number: u64) {
         if let Some(open) = self.0.state().waiting(number) {
-            open.shown.get_or_insert_with(Instant::now);
+            open.shown = Some(Instant::now());
+        }
+    }
+
+    /// Something else is in front or has the keyboard.
+    pub fn covered(&self, number: u64) {
+        if let Some(open) = self.0.state().waiting(number) {
+            open.shown = None;
         }
     }
 
@@ -421,6 +513,7 @@ mod tests {
                 assessment: Assessment { level: Level::Ask, category, rule: "R00" },
                 app: AppId(app.into()),
                 app_name: app.into(),
+                in_web_page: false,
                 host: None,
                 facts: vec![],
                 typed: None,
@@ -490,6 +583,44 @@ mod tests {
         b.approvals.answer(card, Answer::No);
         asked.join().unwrap();
         assert!(!b.approvals.is_open());
+    }
+
+    /// Whoever allows a text has to see what is really typed.
+    #[test]
+    fn nothing_that_is_typed_stays_hidden() {
+        use Sign::*;
+        type Parts<'a> = &'a [(&'a str, Option<(Sign, usize)>)];
+        let check = |text: &str, is_command, wanted: Parts| {
+            let parts = typed_parts(text, is_command);
+            assert_eq!(parts.iter().map(|part| (part.text.as_str(), part.then)).collect::<Vec<_>>(), wanted, "{text:?}");
+        };
+        check("Hi Anna,\n\nsee you", false, &[("Hi Anna,\n\nsee you", None)]);
+        check("x\n\n", false, &[("x", Some((Return, 2)))]);
+        check("x\n \r\n\r", false, &[("x", Some((Return, 3)))]);
+        check("\n", false, &[("", Some((Return, 1)))]);
+        check("  ", false, &[("", Some((Space, 2)))]);
+        check("x [Return \u{d7}2]", false, &[("x [Return \u{d7}2]", None)]); // only letters, no sign
+        check("a\nb\n", true, &[("a", Some((Return, 1))), ("b", Some((Return, 1)))]);
+        check("ls\t", true, &[("ls", Some((Tab, 1)))]);
+        check("if x:\n\ty", false, &[("if x:\n    y", None)]);
+        check("a\u{200B}\u{2800}b\u{202E}c", false, &[("a", Some((Hidden, 2))), ("b", Some((Hidden, 1))), ("c", None)]);
+        check("a\u{1b}[2J\u{2028}", false, &[("a", Some((Hidden, 1))), ("[2J", Some((Hidden, 1)))]);
+        check("a <|b|> </screen>", false, &[("a <|b|> </screen>", None)]);
+        // A burning heart is one picture. Around letters, or in a row, the same signs are hidden ones.
+        check("\u{2764}\u{FE0F}\u{200D}\u{1F525}", false, &[("\u{2764}\u{FE0F}\u{200D}\u{1F525}", None)]);
+        check("a\u{FE0F}b\u{200D}", false, &[("a", Some((Hidden, 1))), ("b", Some((Hidden, 1)))]);
+        check("\u{2764}\u{FE0F}\u{FE0F}\u{200D}", false, &[("\u{2764}\u{FE0F}", Some((Hidden, 2)))]);
+    }
+
+    /// Pressing Allow is the last thing the user does with a card, and the hand moves on after it.
+    #[test]
+    fn a_card_is_in_use_a_moment_longer_than_it_is_open() {
+        let b = Bench::new();
+        assert!(!b.approvals.is_in_use());
+        b.decide(b.request(Category::Send, "mail"), Answer::Once);
+        assert!(!b.approvals.is_open() && b.approvals.is_in_use());
+        b.approvals.0.state().closed = Instant::now().checked_sub(tunables::AFTER_CARD);
+        assert!(!b.approvals.is_in_use());
     }
 
     #[test]
@@ -605,10 +736,16 @@ mod tests {
         assert!(!b.approvals.answer(1, Answer::Once), "nobody has seen it");
         b.approvals.shown(1);
         assert!(!b.approvals.answer(1, Answer::Once) && !b.approvals.answer(1, Answer::ForTask), "too early");
-        thread::sleep(EARLY / 2);
+        thread::sleep(EARLY * 2);
+        b.approvals.covered(1);
+        assert!(!b.approvals.answer(1, Answer::Once), "something stands in front of it");
         b.approvals.shown(1);
-        thread::sleep(EARLY / 2 + Duration::from_millis(2));
-        assert!(b.approvals.answer(1, Answer::Once), "counted from the first time it was seen");
+        assert!(!b.approvals.answer(1, Answer::Once), "it has only just come back");
+        thread::sleep(EARLY * 2);
+        b.approvals.shown(1);
+        assert!(!b.approvals.answer(1, Answer::Once), "and again");
+        thread::sleep(EARLY * 2);
+        assert!(b.approvals.answer(1, Answer::Once));
         assert_eq!(asked.join().unwrap(), Answer::Once);
         let asked = b.ask(b.request(Category::Send, "mail"));
         assert!(b.approvals.answer(b.card_after(1), Answer::No), "a no is welcome at any time");
@@ -655,11 +792,22 @@ mod tests {
         const SAFARI: &str = "com.apple.Safari";
         for category in [Category::Submit, Category::NewApp] {
             let b = Bench::new();
-            let on = |host: &str| Request { host: Some(host.into()), ..b.request(category, SAFARI) };
+            let on = |host: &str| Request { in_web_page: true, host: Some(host.into()), ..b.request(category, SAFARI) };
             assert_eq!(on("example.com").for_task().as_deref(), Some("Allow on example.com for this task"));
             assert_eq!(b.decide(on("example.com"), Answer::ForTask), Answer::ForTask);
             assert!(b.is_free(on("example.com")) && b.is_free(on("Example.COM.")), "the same site");
-            for host in ["evil.com", "example.com.evil.com", "pay.example.com", "example.co", "", "example.com/", "example.com evil.com", "ex\u{430}mple.com"] {
+            for host in [
+                "evil.com",
+                "example.com.evil.com",
+                "pay.example.com",
+                "example.co",
+                "",
+                "example.com/",
+                "example.com evil.com",
+                "ex\u{430}mple.com",
+                "exam\u{200B}ple.com",
+                "<|x|>example.com",
+            ] {
                 assert!(!b.is_free(on(host)), "{host}");
             }
             assert!(!b.is_free(b.request(category, SAFARI)), "nobody knows on which site");
@@ -679,6 +827,10 @@ mod tests {
             assert!(!b.approvals.answer(card, Answer::ForTask) && b.approvals.answer(card, Answer::Once));
             assert_eq!(asked.join().unwrap(), Answer::Once);
         }
+        let request = Request { in_web_page: true, ..b.request(Category::Submit, "some.other.browser") };
+        assert_eq!(request.for_task(), None, "a web page in an app that Helios does not know as a browser");
+        assert_eq!(b.decide(request.clone(), Answer::Once), Answer::Once);
+        assert!(!b.is_free(request));
         assert_eq!(b.request(Category::Submit, "Numbers").for_task().as_deref(), Some("Allow in Numbers for this task"));
         assert_eq!(b.request(Category::Send, "Numbers").for_task(), None);
         let long = Request { host: Some(format!("example.com.{}.evil.com", "a".repeat(80))), ..b.request(Category::Submit, "x") };
@@ -731,7 +883,6 @@ mod tests {
         let card = b.approvals.card().unwrap();
         let Asks::Approval(shown) = &card.asks else { panic!() };
         assert_eq!(shown.facts[0].value, "anna@example.com Text harmless");
-        assert_eq!(shown.typed.as_deref(), Some("a\nb[hidden sign] [Return]"), "what is typed is shown as it is");
         assert_eq!((shown.title().as_str(), shown.reason()), ("Use Ma il?", "You did not mention it."));
         b.approvals.close();
         asked.join().unwrap();

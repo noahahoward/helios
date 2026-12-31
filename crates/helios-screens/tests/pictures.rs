@@ -53,11 +53,11 @@ fn cards(dark: bool, scheme: slint::language::ColorScheme) {
     };
     let facts = |rows: &[(&str, &str)]| list(rows.iter().map(|(name, value)| Fact { name: (*name).into(), value: (*value).into() }).collect());
     let mail = "Hi Anna,\n\nhere is the report you asked for. The numbers on page 3 are final now.\n\nSee you on Monday\nAda";
+    let part = |text: &str, sign, count| TypedPart { text: text.into(), sign, count };
     let to_anna = |card: &CardWindow, text: &str| {
         card.set_headline("Send this message?".into());
         card.set_facts(facts(&[("App", "Mail"), ("Button", "Send"), ("To", "anna@example.com"), ("Subject", "Report for March")]));
-        card.set_has_typed(true);
-        card.set_typed(text.into());
+        card.set_typed(list(vec![part(text, KeySign::Nothing, 0)]));
     };
     card("card-send", 438, &|card| to_anna(card, mail));
     card("card-long", 480, &|card| to_anna(card, &format!("{mail}\n\n").repeat(9)));
@@ -93,12 +93,16 @@ fn cards(dark: bool, scheme: slint::language::ColorScheme) {
             card.window().dispatch_event(slint::platform::WindowEvent::KeyPressed { text: slint::platform::Key::Tab.into() });
         }
     });
-    card("card-command", 284, &|card| {
+    card("card-command", 310, &|card| {
         card.set_headline("Run this in Terminal?".into());
         card.set_facts(facts(&[("App", "Terminal")]));
-        card.set_has_typed(true);
         card.set_is_command(true);
-        card.set_typed("cd ~/Desktop/Receipts && zip -r march.zip *.pdf [Return]".into());
+        card.set_typed(list(vec![part("cd ~/Desktop/Receipts", KeySign::Return, 1), part("zip -r march.zip *.pdf", KeySign::Return, 2)]));
+    });
+    card("card-hidden", 336, &|card| {
+        card.set_headline("Send this message?".into());
+        card.set_facts(facts(&[("App", "Messages"), ("To", "anna@example.com")]));
+        card.set_typed(list(vec![part("The new address is example.com", KeySign::Hidden, 3), part("/pay [Return ×2]", KeySign::Return, 2)]));
     });
     card("card-question", 328, &|card| {
         card.set_is_question(true);

@@ -1,7 +1,11 @@
-import { Theme, Label, Quiet, Push, Field, FocusRing } from "theme.slint";
+import { Theme, Icon, Label, Quiet, Push, Field, FocusRing } from "theme.slint";
 import { Sun, Glow } from "sun.slint";
 
 export struct Fact { name: string, value: string }
+// A key or sign in a text that nobody would see.
+export enum KeySign { nothing, return, tab, space, hidden }
+// A piece of the text, and the sign right after it.
+export struct TypedPart { text: string, sign: KeySign, count: int }
 
 // Grows with what is inside up to a height, then scrolls. A bar and a fading edge say that there is more.
 component Scroll inherits Rectangle {
@@ -62,6 +66,43 @@ component FactLine inherits HorizontalLayout {
     Label { text: root.fact.value; horizontal-stretch: 1; wrap: word-wrap; accessible-label: root.fact.name + ": " + root.fact.value; }
 }
 
+// Drawn like a key, because letters in the text could say anything.
+component SignMark inherits Rectangle {
+    in property <KeySign> sign;
+    in property <int> count;
+    property <bool> is-odd: sign == KeySign.hidden;
+    property <string> name: (sign == KeySign.return ? "Return" : sign == KeySign.tab ? "Tab" : sign == KeySign.space ? "Space" : "Hidden sign") + (count > 1 ? " ×" + count : "");
+    height: 20px;
+    horizontal-stretch: 0;
+    border-radius: 6px;
+    background: is-odd ? Theme.ember : Theme.raised;
+    border-width: is-odd ? 0px : 1px;
+    border-color: Theme.edge;
+    accessible-role: text;
+    accessible-label: name;
+    HorizontalLayout {
+        padding-left: 7px;
+        padding-right: 7px;
+        spacing: 4px;
+        if root.sign == KeySign.return: VerticalLayout { alignment: center; Icon { source: @image-url("icons/return.svg"); size: 12px; colorize: Theme.quiet; } }
+        Text { text: root.name; color: root.is-odd ? Theme.floor : Theme.quiet; font-size: 12px; font-weight: 600; vertical-alignment: center; accessible-role: none; }
+    }
+}
+
+component TypedLine inherits HorizontalLayout {
+    in property <TypedPart> part;
+    in property <bool> is-command;
+    spacing: 8px;
+    Label {
+        text: root.part.text;
+        horizontal-stretch: 1;
+        vertical-alignment: center;
+        font-family: !root.is-command ? "" : Platform.os == OperatingSystemType.windows ? "Consolas" : "Menlo";
+        font-size: root.is-command ? 13px : 14px;
+    }
+    if root.part.sign != KeySign.nothing: VerticalLayout { alignment: end; SignMark { sign: root.part.sign; count: root.part.count; } }
+}
+
 component Choice inherits Rectangle {
     in property <string> text;
     in property <bool> chosen;
@@ -103,12 +144,11 @@ export component CardView inherits Rectangle {
     // What the action is about, from the screen. The names are ours.
     in property <[Fact]> facts;
     // All of what would be typed.
-    in property <bool> has-typed;
-    in property <string> typed;
+    in property <[TypedPart]> typed;
     in property <bool> is-command;
     // The words on the button that allows it for the whole task. Empty if there is none.
     in property <string> for-task;
-    // False for a moment after the card appeared.
+    // False until the card has been in front with the keyboard for a moment.
     in property <bool> ready;
     in property <string> question;
     in property <[string]> options;
@@ -189,21 +229,17 @@ export component CardView inherits Rectangle {
                         spacing: 7px;
                         for fact in root.facts: FactLine { fact: fact; }
                     }
-                    if !root.is-question && root.has-typed: VerticalLayout {
+                    if !root.is-question && root.typed.length > 0: VerticalLayout {
                         spacing: 6px;
                         padding-top: 3px;
-                        Quiet { text: root.is-command ? "Helios would type this command" : "Helios would type this text"; accessible-role: none; }
+                        Quiet { text: root.is-command ? "Helios would type this command" : "Helios would type this text"; }
                         Rectangle {
                             border-radius: Theme.round-group;
                             background: Theme.pressed.transparentize(Theme.dark ? 45% : 40%);
                             VerticalLayout {
                                 padding: 12px;
-                                Label {
-                                    text: root.typed;
-                                    font-family: !root.is-command ? "" : Platform.os == OperatingSystemType.windows ? "Consolas" : "Menlo";
-                                    font-size: root.is-command ? 13px : 14px;
-                                    accessible-label: "Text to type: " + root.typed;
-                                }
+                                spacing: 5px;
+                                for part in root.typed: TypedLine { part: part; is-command: root.is-command; }
                             }
                         }
                     }

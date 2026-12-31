@@ -1,11 +1,11 @@
 import { Palette } from "std-widgets.slint";
 import { BarView, FileChip } from "bar.slint";
 import { StatusView, Line } from "status.slint";
-import { CardView, Fact } from "card.slint";
+import { CardView, Fact, TypedPart, KeySign } from "card.slint";
 import { MainView, SettingsView, WelcomeView, AppRow, PermissionRow, KeyRow, Sign, ModelRow, Standing, SearchState } from "pages.slint";
 import { Theme } from "theme.slint";
 import { Glow } from "sun.slint";
-export { Palette, Theme, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, SearchState, Fact }
+export { Palette, Theme, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, SearchState, Fact, TypedPart, KeySign }
 
 export enum Command { ask, open, settings, about, licences, updates, project, pause, resume, stop, quit }
 
@@ -110,8 +110,7 @@ export component CardWindow inherits Window {
     in property <string> headline <=> view.title;
     in property <string> reason <=> view.reason;
     in property <[Fact]> facts <=> view.facts;
-    in property <bool> has-typed <=> view.has-typed;
-    in property <string> typed <=> view.typed;
+    in property <[TypedPart]> typed <=> view.typed;
     in property <bool> is-command <=> view.is-command;
     in property <string> for-task <=> view.for-task;
     in property <bool> ready <=> view.ready;

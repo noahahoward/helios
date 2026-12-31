@@ -17,9 +17,10 @@ fn request(category: Category) -> Request {
         assessment: Assessment { level: Level::Ask, category, rule: "R00" },
         app: AppId("mail".into()),
         app_name: "Mail".into(),
+        in_web_page: true,
         host: Some("example.com".into()),
         facts: vec![helios_agent::Fact { name: "To", value: "anna@example.com".into() }],
-        typed: Some("Hi Anna".into()),
+        typed: Some("Hi Anna\n\n".into()),
     }
 }
 
@@ -32,11 +33,12 @@ impl Bench {
         b.desk.take_log();
         b
     }
+    fn start(&self, category: Category) -> JoinHandle<Answer> {
+        let (approvals, token) = (self.app.approvals.clone(), self.app.model.borrow().signal.token());
+        std::thread::spawn(move || approvals.ask(request(category), token))
+    }
     fn request(&self, category: Category) -> JoinHandle<Answer> {
-        let model = self.app.model.borrow();
-        let (approvals, token) = (model.approvals.clone(), model.signal.token());
-        let asked = std::thread::spawn(move || approvals.ask(request(category), token));
-        drop(model);
+        let asked = self.start(category);
         self.until("a card", |b| b.app.card_shown.get().is_some());
         asked
     }
@@ -78,7 +80,10 @@ impl Bench {
     /// Clicks where Allow once stands: at the right end of the last row, if there is no button for the whole task.
     fn click_allow(&self) {
         self.app.card_window.window().set_size(PhysicalSize::new(520, 600));
-        let (position, button) = (LogicalPosition::new(440.0, 565.0), PointerEventButton::Left);
+        self.click(440.0, 565.0);
+    }
+    fn click(&self, x: f32, y: f32) {
+        let (position, button) = (LogicalPosition::new(x, y), PointerEventButton::Left);
         self.window().dispatch_event(WindowEvent::PointerMoved { position });
         self.window().dispatch_event(WindowEvent::PointerPressed { position, button });
         self.window().dispatch_event(WindowEvent::PointerReleased { position, button });
@@ -99,7 +104,9 @@ fn shows_what_it_is_about_and_gives_the_keyboard_back() {
     let b = Bench::working("card-shows");
     let asked = b.request(Category::Send);
     let card = &b.app.card_window;
-    assert_eq!((card.get_headline().as_str(), card.get_typed().as_str(), card.get_for_task().as_str()), ("Send this message?", "Hi Anna", ""));
+    assert_eq!((card.get_headline().as_str(), card.get_for_task().as_str()), ("Send this message?", ""));
+    let typed: Vec<_> = slint::Model::iter(&card.get_typed()).collect();
+    assert_eq!(typed, [helios_screens::TypedPart { text: "Hi Anna".into(), sign: helios_screens::KeySign::Return, count: 2 }]);
     let facts: Vec<_> = slint::Model::iter(&card.get_facts()).map(|fact| format!("{}: {}", fact.name, fact.value)).collect();
     assert_eq!(facts, ["App: Mail", "Site: example.com", "To: anna@example.com"]);
     assert_eq!(b.status(), "Waiting for you");
@@ -192,11 +199,7 @@ fn every_card_begins_anew() {
     let first = b.request(Category::Submit);
     b.until_ready();
     let front = b.app.card_shown.get();
-    let second = {
-        let model = b.app.model.borrow();
-        let (approvals, token) = (model.approvals.clone(), model.signal.token());
-        std::thread::spawn(move || approvals.ask(request(Category::Delete), token))
-    };
+    let second = b.start(Category::Delete);
     b.app.card_window.set_words("half a thought".into());
     b.app.card_window.invoke_refuse();
     b.until("the next card", |b| b.app.card_shown.get() > front);
@@ -234,18 +237,114 @@ fn a_question_is_answered_with_an_option_or_in_words() {
 
 /// The user writes in the bar when the card comes. It must not take the keyboard away in the middle of a word.
 #[test]
-fn a_card_waits_behind_the_bar() {
+fn a_card_waits_until_the_bar_is_gone() {
     let b = Bench::working("card-bar");
     b.app.open_bar();
+    *b.front.0.lock().unwrap() = other("Helios", std::process::id()); // the bar has the keyboard
     b.desk.take_log();
-    let asked = b.request(Category::Send);
-    assert!(b.app.bar_is_open.get() && !b.desk.take_log().contains(&"come forward".into()));
+    let asked = b.start(Category::Send);
+    b.until("it is asked", |b| b.app.model.borrow().card().is_some());
+    sleep(tunables::ALLOW_WAITS);
+    b.turn();
+    assert!(b.app.card_shown.get().is_none() && b.app.bar_is_open.get() && b.desk.take_log().is_empty());
     b.app.close_bar(false);
     let log = b.desk.take_log();
-    assert!(log.contains(&"come forward".into()) && !log.contains(&"back to Safari".into()), "{log:?}");
-    assert!(b.app.model.borrow().ignores_input() && b.app.model.borrow().arbiter.current().is_none());
+    assert!(b.app.card_shown.get().is_some() && log.contains(&"come forward".into()) && !log.contains(&"back to Safari".into()), "{log:?}");
+    b.app.card_window.invoke_allow(false);
+    b.still_asks(&asked, "its time begins only now");
+    b.until_ready();
+    b.command_return();
+    assert_eq!(b.answer(asked), Answer::Once);
+    assert!(b.desk.take_log().contains(&"back to Safari".into()), "where the user was before the bar");
+}
+
+/// Whoever closes the bar or a dialog with a key or a click may press once more. That must not hit Allow behind it.
+#[test]
+fn allow_waits_again_after_the_bar_and_after_a_dialog() {
+    let b = Bench::working("card-again");
+    let asked = b.request(Category::Send);
+    *b.front.0.lock().unwrap() = other("Helios", std::process::id());
+    for with_bar in [true, false] {
+        b.until_ready();
+        b.desk.take_log();
+        let is_covered = |b: &Bench| {
+            b.app.card_window.invoke_allow(false);
+            assert!(!b.app.card_window.get_ready() && b.app.approvals.card().is_some(), "with bar: {with_bar}");
+        };
+        if with_bar {
+            b.app.open_bar();
+            sleep(tunables::ALLOW_WAITS);
+            is_covered(&b);
+            b.app.close_bar(false);
+        } else {
+            b.app.ask(|_| {
+                sleep(tunables::ALLOW_WAITS);
+                is_covered(&b);
+            });
+        }
+        assert!(b.desk.take_log().contains(&"come forward".into()));
+        is_covered(&b);
+        b.still_asks(&asked, "it has only just come back");
+    }
+    b.until_ready();
+    b.command_return();
+    assert_eq!(b.answer(asked), Answer::Once);
+    assert!(b.desk.take_log().contains(&"back to Safari".into()));
+}
+
+/// The user goes to another window and types there. The card stays, but it has not been seen until it has the keyboard again.
+#[test]
+fn a_card_without_the_keyboard_cannot_be_allowed() {
+    let b = Bench::working("card-keyboard");
+    let asked = b.request(Category::Send);
+    b.until_ready();
+    b.desk.keyboard.set(false);
+    b.desk.tell(DeskNews::KeyboardMoved);
+    assert!(!b.app.card_window.get_ready(), "at once");
+    b.turn();
+    sleep(tunables::ALLOW_WAITS);
+    b.app.card_window.invoke_allow(false);
+    b.still_asks(&asked, "something else has the keyboard");
+    assert!(!b.app.card_window.get_ready());
+    b.desk.keyboard.set(true);
+    b.desk.tell(DeskNews::KeyboardMoved);
+    b.turn();
+    b.app.card_window.invoke_allow(false);
+    b.still_asks(&asked, "it has only just come back");
+    b.until_ready();
+    // There and back so fast that nobody could look in between.
+    b.desk.tell(DeskNews::KeyboardMoved);
+    b.desk.tell(DeskNews::KeyboardMoved);
+    b.app.card_window.invoke_allow(false);
+    b.still_asks(&asked, "it begins anew");
+    b.until_ready();
+    b.click_allow();
+    assert_eq!(b.answer(asked), Answer::Once);
+}
+
+#[test]
+fn a_card_waits_until_a_dialog_is_gone() {
+    let b = Bench::working("card-after-dialog");
+    let asked = b.app.ask(|_| {
+        let asked = b.start(Category::Send);
+        b.until("it is asked", |b| b.app.model.borrow().card().is_some());
+        assert!(b.app.card_shown.get().is_none());
+        asked
+    });
+    assert!(b.app.card_shown.get().is_some());
     b.app.card_window.invoke_refuse();
     assert_eq!(b.answer(asked), Answer::No);
+}
+
+#[test]
+fn an_option_can_be_clicked() {
+    let b = Bench::working("card-option");
+    let asked = b.question(&["one", "two", "three"]);
+    b.app.card_window.window().set_size(PhysicalSize::new(520, 328));
+    b.click(150.0, 157.0);
+    assert_eq!(b.app.card_window.get_chosen(), 1);
+    b.click(475.0, 293.0);
+    assert_eq!(b.answer(asked), Reply::Option(1));
 }
 
 /// The question "Quit anyway?" has to stand in front, and only a yes to it closes the card.
