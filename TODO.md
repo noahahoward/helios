@@ -5,6 +5,7 @@ what has changed for the user goes into `CHANGELOG.md`.
 
 ## Wanted next
 
+- [ ] Everything the best agents of this kind can do. First: drawing on the screen, pausing a film at the right picture, reacting to the camera.
 - [ ] Use the computer like a very fast person, and open no windows of its own. Games such as 2048 are played in the default browser of the user, in
       front, with real keys. Today they open a small window of Helios, sometimes behind the others.
 - [ ] Merge into `main`, so that updates begin to arrive: Helios follows only that branch. The install line in the README works for everybody
