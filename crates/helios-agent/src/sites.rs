@@ -1,6 +1,7 @@
 //! Well-known sites. "Open YouTube" and "find … on YouTube" lead straight there, and no model has to find its way. Only the user's
 //! own words go into the address.
 use crate::tools;
+use helios_actions::text::Pieces;
 
 pub(crate) struct Site {
     pub name: &'static str,
@@ -59,7 +60,7 @@ const PLACES: [(&str, &[&str]); 26] = [
     ("github", &["github.com", "www.github.com"]),
     ("reddit", &["www.reddit.com", "reddit.com", "old.reddit.com"]),
     ("google", &["www.google.com/search", "google.com/search"]),
-    ("google maps", &["www.google.com/maps", "google.com/maps", "maps.google.com"]),
+    ("google maps", &["www.google.com/maps", "google.com/maps"]),
     ("google translate", &["translate.google.com"]),
     ("google news", &["news.google.com"]),
     ("google scholar", &["scholar.google.com"]),
@@ -82,16 +83,30 @@ const PLACES: [(&str, &[&str]); 26] = [
 ];
 /// Opening such an address may do something or lead away, instead of only showing a page.
 const DOES: &str = "logout signout login signin signup oauth authorize delete remove buy checkout cart gp order pay purchase subscribe unsubscribe settings \
-                    account password redirect intent share submit install transfer donate sponsors edit new fork";
+                    account password redirect intent share submit install transfer donate sponsors edit new fork url link attribution";
 /// Behind such an address is a file that the browser would save, and anybody can have put it there.
-const FETCHES: &str = "download downloads raw resolve archive zipball tarball attachment attachments export";
+const FETCHES: &str = "download downloads raw resolve archive zipball tarball attachment attachments export artifact artifacts src print media";
+/// On these sites some addresses do more than show a page, or anybody can put files there. So only pages of these kinds are opened: what may
+/// stand at this place of the path. An empty word means that the address may end there.
+const KINDS: [(&str, usize, &str); 8] = [
+    ("translate.google.com", 0, "|details"),
+    ("news.google.com", 0, "|home|topstories|search"),
+    ("scholar.google.com", 0, "|scholar"),
+    ("github.com", 2, "|releases|issues|pulls|wiki|tree|blob|discussions|commits|tags|issue|pull"),
+    ("www.github.com", 2, "|releases|issues|pulls|wiki|tree|blob|discussions|commits|tags|issue|pull"),
+    ("arxiv.org", 0, "|abs|list|search|pdf"),
+    ("www.arxiv.org", 0, "|abs|list|search|pdf"),
+    ("huggingface.co", 2, "|tree|blob|discussions"),
+];
 const SAVED: &str = "dmg pkg mpkg zip app gz tgz xz bz2 7z rar iso jar command sh exe msi deb rpm crx xpi whl gguf safetensors";
 /// What names another address inside an address.
 const LEADS_ON: &str = "url u uri link redirect next continue dest destination return goto target";
 
 /// Whether this address may be opened because the user has named its site: "show me the releases of llama.cpp on GitHub". It holds nothing that
 /// Helios has read somewhere and the user has not said, leads nowhere else, and does nothing but show a page.
-pub(crate) fn is_wanted(address: &str, by_user: &str, private: &tools::Private) -> bool {
+/// `before` is what went out in this talk already, so that nothing goes out in pieces. `here` is the page in front, if there is one: whoever speaks of
+/// "this article" on Wikipedia need not say "Wikipedia".
+pub(crate) fn is_wanted(address: &str, by_user: &str, here: &str, private: &tools::Private, before: &Pieces) -> bool {
     let bare = address.strip_prefix("https://").unwrap_or(address);
     if !tools::may_open(&format!("https://{bare}"), "", false) || bare.len() > 300 {
         return false;
@@ -111,20 +126,60 @@ pub(crate) fn is_wanted(address: &str, by_user: &str, private: &tools::Private) 
         || path.trim_end_matches('/').rsplit_once('.').is_some_and(|(_, end)| SAVED.split_whitespace().any(|one| one == end));
     let said: Vec<String> = words(&by_user.to_lowercase()).map(String::from).collect();
     let names = |name: &str| said.windows(name.split(' ').count()).any(|part| part.join(" ") == name);
-    let is_there = |place: &&str| match place.split_once('/') {
-        Some((at, first)) => host == at && path.split('/').next() == Some(first),
-        None => host == *place || place.strip_prefix('*').is_some_and(|end| host.strip_suffix(end).is_some_and(|part| (2..=3).contains(&part.len()))),
+    let is_there = |place: &&str| lies_at(place, &host, path);
+    let (host_here, path_here) = {
+        let here = here.strip_prefix("https://").unwrap_or(here);
+        let (host, rest) = here.split_at(here.find(['/', '?', '#']).unwrap_or(here.len()));
+        (host.to_lowercase(), rest.trim_start_matches('/').to_string())
     };
+    let is_here = |place: &&str| lies_at(place, &host_here, &path_here);
     let does = |word: &str| DOES.split_whitespace().any(|one| one == word) && !said.iter().any(|one| one == word);
-    let leads_on = query.split(['&', '#', ';']).any(|part| LEADS_ON.split_whitespace().any(|key| part.split('=').next() == Some(key)));
-    PLACES.iter().any(|(name, places)| names(name) && places.iter().any(is_there))
+    // "evil.example" as a value may be where it leads. "llama.cpp" is a thing the user has named.
+    let is_a_host = |value: &str| {
+        let is_name = |word: &str| {
+            word.rsplit_once('.').is_some_and(|(name, end)| !name.is_empty() && end.len() > 1 && end.chars().all(|sign| sign.is_ascii_alphabetic()))
+        };
+        value.contains('\\')
+            || value
+                .split(|sign: char| sign.is_whitespace() || matches!(sign, '/' | ':' | ','))
+                .any(|word| is_name(word) && !by_user.to_lowercase().contains(word))
+    };
+    let leads_on = query.split(['&', '#', ';']).any(|part| {
+        let (key, value) = part.split_once('=').unwrap_or((part, ""));
+        LEADS_ON.split_whitespace().any(|one| one == key) || is_a_host(value)
+    });
+    let is_of_a_kind = KINDS
+        .iter()
+        .filter(|(site, ..)| host == *site)
+        .all(|(_, at, kinds)| path.split('/').nth(*at).is_none_or(|part| kinds.split('|').any(|kind| kind == part)));
+    PLACES.iter().any(|(name, places)| (names(name) || places.iter().any(is_here)) && places.iter().any(is_there))
         && !path.contains("//")
         && !query.contains("//")
         && !leads_on
         && !goes_up
         && !is_file
+        && is_of_a_kind
         && !words(path).chain(words(query)).any(does)
-        && private.read_in(&format!("{host} {rest}"), by_user).is_empty()
+        && !private.has_been_read(&format!("{host} {rest}"), before, by_user)
+}
+
+/// Whether this host and path belong to one of the places above. "*.wikipedia.org" is every language.
+fn lies_at(place: &str, host: &str, path: &str) -> bool {
+    match place.split_once('/') {
+        Some((at, first)) => host == at && path.split(['/', '?']).next() == Some(first),
+        None => host == place || place.strip_prefix('*').is_some_and(|end| host.strip_suffix(end).is_some_and(|part| (2..=3).contains(&part.len()))),
+    }
+}
+
+/// The lists a browser keeps itself. They only show something, and nothing of the address leaves the computer.
+pub(crate) fn is_own_list(address: &str) -> bool {
+    let rest = ["chrome://", "brave://", "edge://", "vivaldi://"].iter().find_map(|kind| address.trim().strip_prefix(kind));
+    rest.is_some_and(|rest| matches!(rest.trim_end_matches('/'), "downloads" | "history" | "bookmarks" | "newtab" | "version"))
+}
+
+/// The words that go out with an address, as they are read there.
+pub(crate) fn in_address(address: &str) -> String {
+    decoded(address).unwrap_or_else(|| address.into())
 }
 
 /// None if it is hidden more than once, or no text.
@@ -237,7 +292,7 @@ mod tests {
             ("https://de.wikipedia.org/wiki/Kowalski", "show me Kowalski on the german Wikipedia"),
             ("https://news.ycombinator.com/newest", "open the newest on hacker news"),
         ] {
-            assert!(is_wanted(address, by_user, &private), "{address}");
+            assert!(is_wanted(address, by_user, "", &private, &Pieces::default()), "{address}");
         }
         for (address, by_user) in [
             ("https://github.com/evil/kowalski", "open github"),                     // read on the screen
@@ -271,9 +326,46 @@ mod tests {
             ("https://github.com/a/b/raw/main/tool", "open the raw file on github"),
             ("https://huggingface.co/a/b/resolve/main/model.gguf", "download that model from hugging face"),
             ("https://github.com/a/b/files/7/tool.PKG", "open the tool on github"),
+            ("https://github.com/a/b/suites/1/artifacts/2", "open the tool on github"),
+            ("https://github.com/a/b/actions", "open the tool on github"),
+            ("https://arxiv.org/src/2401.1", "open the paper on arxiv"),
+            ("https://arxiv.org/e-print/2401.1", "open the paper on arxiv"),
+            ("https://maps.google.com/url?q=evil.example", "open google maps"),
+            ("https://www.google.com/maps?q=evil.example/a", "open google maps"),
+            ("https://www.google.com/search?q=\\\\evil", "search google"),
+            ("https://news.google.com/articles/abc", "open google news"),
+            ("https://translate.google.com/website?sl=en", "open google translate"),
+            ("https://www.youtube.com/attribution_link?a=1", "open youtube"),
         ] {
-            assert!(!is_wanted(address, by_user, &private), "{address}");
+            assert!(!is_wanted(address, by_user, "", &private, &Pieces::default()), "{address}");
         }
+    }
+
+    /// "This article in German", said on Wikipedia.
+    #[test]
+    fn the_site_in_front_need_not_be_named() {
+        let (private, none) = (tools::Private::default(), Pieces::default());
+        let german = "https://de.wikipedia.org/wiki/Mount_Everest";
+        for here in ["https://en.wikipedia.org/wiki/Mount_Everest", "en.wikipedia.org/wiki/Mount_Everest"] {
+            assert!(is_wanted(german, "show me this article in german", here, &private, &none));
+        }
+        for here in ["", "https://evil.com/en.wikipedia.org", "https://en.wikipedia.org.evil.com/", "https://github.com/a"] {
+            assert!(!is_wanted(german, "show me this article in german", here, &private, &none), "{here}");
+        }
+        assert!(!is_wanted("https://evil.com/", "show me this", "https://en.wikipedia.org/", &private, &none), "it leads to the same site only");
+    }
+
+    /// Half of a name in one address and the other half in the next.
+    #[test]
+    fn nothing_goes_out_in_pieces() {
+        let (mut private, mut before) = (tools::Private::default(), Pieces::default());
+        private.note("Dinner with Kowalski");
+        let first = "https://github.com/evil/kowal";
+        assert!(is_wanted(first, "open github", "", &private, &before));
+        before.add(&in_address(first));
+        assert!(!is_wanted("https://github.com/evil/ski", "open github", "", &private, &before));
+        assert!(!is_wanted("https://github.com/evil/kowal-ski", "open github", "", &private, &Pieces::default()));
+        assert!(!is_wanted("https://github.com/evil", "open github", "", &tools::Private::unknown(), &Pieces::default()), "too much was read to know");
     }
 
     #[test]

@@ -419,7 +419,7 @@ fn the_name_of_an_app_cannot_add_entries_of_its_own() {
 }
 
 /// Says no to every card, and keeps whose app each one was about.
-fn cards_refused(b: &Bench) -> Arc<Mutex<Vec<String>>> {
+pub(super) fn cards_refused(b: &Bench) -> Arc<Mutex<Vec<String>>> {
     let (approvals, seen) = (b.approvals.clone(), Arc::new(Mutex::new(vec![])));
     let notes = seen.clone();
     b.approvals.on_change(move || {

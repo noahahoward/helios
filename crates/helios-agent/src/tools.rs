@@ -32,6 +32,8 @@ pub enum Tool {
     Play,
     /// Looks for files of the user.
     FindFiles,
+    /// All that a web page says, also what is further down.
+    ReadPage,
     /// With one that was found.
     OpenFile,
     ShowFile,
@@ -134,6 +136,7 @@ pub enum Call {
         to: Area,
     },
     Play(&'static str),
+    ReadPage(String),
     FindFiles {
         sort: Sort,
         place: Place,
@@ -164,6 +167,7 @@ impl Call {
             Call::Volume(to) => format!("set_volume {}", to.word()),
             Call::Arrange { app, to } => format!("move_window {app}: {}", to.word()),
             Call::Play(game) => format!("play {game}"),
+            Call::ReadPage(about) => format!("read_page {about}"),
             Call::FindFiles { sort, place, name } => format!("find_files {} {} {name}", sort.word(), place.word()).trim_end().into(),
             Call::UseFile { file, to } => format!("{} f{file}", to.word()),
             Call::Think(question) => format!("think {question}"),
@@ -186,6 +190,7 @@ impl Call {
             Call::Volume(to) => format!("change the volume ({})", to.word()),
             Call::Arrange { app, to } => format!("move the window of {app} ({})", to.word()),
             Call::Play(game) => format!("play {game}"),
+            Call::ReadPage(_) => "read the page".into(),
             Call::FindFiles { .. } => "look for the file".into(),
             Call::UseFile { to: Use::Open, .. } => "open the file".into(),
             Call::UseFile { to: Use::Show, .. } => "show the file in its folder".into(),
@@ -248,6 +253,7 @@ impl Tool {
             Tool::Volume => "set_volume",
             Tool::Arrange => "move_window",
             Tool::Play => "play_game",
+            Tool::ReadPage => "read_page",
             Tool::FindFiles => "find_files",
             Tool::OpenFile => "open_file",
             Tool::ShowFile => "show_file",
@@ -277,6 +283,9 @@ impl Tool {
             }
             Tool::Play => {
                 "play_game (game) plays 2048, Tetris or Minecraft for the user, by itself and in a window of its own. You need no tab and no page for it. Only for these three games"
+            }
+            Tool::ReadPage => {
+                "read_page (about) gives you the text of the whole page in the browser, also what is further down, with its tables. Use it for every question about what a page says, instead of scrolling. about: a few words for what you look for"
             }
             Tool::FindFiles => {
                 "find_files (kind, place, name) finds files on this computer, the newest first: screen recordings, screenshots, documents and so on. Use it whenever the user speaks of a file, also to open or delete it. You need no app for it. name is a part of its name, or empty if the user has not said one. You cannot know a path without it"
@@ -314,6 +323,7 @@ impl Tool {
             Tool::Volume => &[("level", "volumes")],
             Tool::Arrange => &[("app", "short"), ("position", "areas")],
             Tool::Play => &[("game", "games")],
+            Tool::ReadPage => &[("about", "short")],
             Tool::FindFiles => &[("kind", "kinds"), ("place", "folders"), ("name", "part")],
             Tool::OpenFile | Tool::ShowFile | Tool::TrashFile => &[("file", "files")],
             Tool::Think => &[("question", "long")],
@@ -327,12 +337,15 @@ pub const START: &str = "{\"say\":\"";
 /// The form of a reply in the language of the engine, after `START`. The model can write nothing else. With a window before it, it
 /// can also choose one of the actions that are possible there. `files` are the numbers of those that were found.
 pub fn grammar(tools: &[Tool], screen: Option<&Choices>, files: &[usize]) -> String {
-    let mut rules = String::from("root ::= char{0,200} \"\\\",\\\"do\\\":\" tool \"}\"\n");
+    let after = if screen.is_some() { "(tool | action then)" } else { "tool" };
+    let mut rules = format!("root ::= char{{0,200}} \"\\\",\\\"do\\\":\" {after} \"}}\"\n");
     let field = |(name, rule): &(&str, &str)| format!("\",\\\"{name}\\\":\" {rule}");
     let tool = |tool: &Tool| format!("\"\\\"{}\\\"\" {}", tool.word(), tool.fields().iter().map(field).collect::<Vec<_>>().join(" "));
-    let actions = screen.map(Choices::alternatives).unwrap_or_default();
-    rules += &format!("tool ::= {}\n", tools.iter().map(tool).chain(actions).collect::<Vec<_>>().join(" | "));
-    rules += &screen.map(Choices::rules).unwrap_or_default();
+    rules += &format!("tool ::= {}\n", tools.iter().map(tool).collect::<Vec<_>>().join(" | "));
+    if let Some(screen) = screen {
+        rules += &format!("action ::= {}\n", screen.alternatives().join(" | "));
+        rules += &(screen.then_rules() + &screen.rules());
+    }
     rules += "short ::= \"\\\"\" char{1,120} \"\\\"\"\nlong ::= \"\\\"\" char{1,400} \"\\\"\"\nminutes ::= [1-9] [0-9]{0,3}\n";
     rules += &format!("claims ::= {}\n", Claim::ALL.map(|claim| format!("\"\\\"{}\\\"\"", claim.word())).join(" | "));
     rules += &format!("places ::= {}\n", Spot::ALL.map(|spot| format!("\"\\\"{}\\\"\"", spot.word())).join(" | "));
@@ -473,6 +486,7 @@ pub fn parse(text: &str, tools: &[Tool]) -> Result<Reply> {
             let game = word("game")?;
             Call::Play(helios_fast::games::names().into_iter().find(|name| *name == game).ok_or_else(|| bad("no such game"))?)
         }
+        Tool::ReadPage => Call::ReadPage(word("about")?),
         Tool::FindFiles => {
             let (kind, place) = (word("kind")?, word("place")?);
             Call::FindFiles {
@@ -578,8 +592,10 @@ pub fn is_said(text: &str, by_user: &str) -> bool {
 #[derive(Debug, Clone, Default)]
 pub struct Private {
     words: HashSet<String>,
-    /// There were too many to keep. From then on every word could be one of them.
+    /// There were too many to keep, or something was seen that nobody can read. From then on every word could be one of them.
     is_full: bool,
+    /// Only the first of the two: words were read and are not in the list.
+    is_over: bool,
 }
 const MOST_PRIVATE: usize = 100_000;
 
@@ -591,7 +607,7 @@ impl Private {
 
     /// Something nobody can read here, such as a picture: every word could stand in it.
     pub fn unknown() -> Self {
-        Self { words: HashSet::new(), is_full: true }
+        Self { words: HashSet::new(), is_full: true, is_over: true }
     }
     pub fn note_unknown(&mut self) {
         self.is_full = true;
@@ -613,18 +629,19 @@ impl Private {
     pub fn note(&mut self, text: &str) {
         for word in words(text).filter(|word| Self::counts(word)) {
             if self.words.len() >= MOST_PRIVATE && !self.words.contains(&word) {
-                self.is_full = true;
+                (self.is_full, self.is_over) = (true, true);
                 return;
             }
             self.words.insert(word);
         }
     }
 
-    /// The same, but only words that were really read, and not what might have stood in a picture as well. For places where nobody but a site that
-    /// the user has named can see them.
-    pub fn read_in(&self, text: &str, known: &str) -> Vec<String> {
+    /// Whether `text` holds a word that was read somewhere, whole or in pieces together with what went out before, and that the user has not
+    /// said. What might have stood in a picture as well does not count here. For places where nobody but a site the user has named can see it.
+    pub fn has_been_read(&self, text: &str, before: &Pieces, known: &str) -> bool {
         let known: HashSet<_> = words(known).collect();
-        words(text).filter(|word| Self::counts(word) && self.words.contains(word) && !known.contains(word)).collect()
+        let theirs = || self.words.iter().filter(|word| !known.contains(*word));
+        self.is_over || words(text).any(|word| Self::counts(&word) && self.words.contains(&word) && !known.contains(&word)) || before.complete(text, theirs())
     }
 
     /// Those in `text` that are private and that `known`, what the user has said, does not have.

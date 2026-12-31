@@ -50,7 +50,14 @@ fn deed(call: &Call) -> Option<&'static str> {
         Call::UseFile { to: Use::Open, .. } => Some("opening the file"),
         Call::UseFile { to: Use::Show, .. } => Some("showing the file"),
         Call::UseFile { to: Use::Trash, .. } => Some("deleting the file"),
-        Call::Answer(_) | Call::Calculate(_) | Call::Search(_) | Call::UseApp(_) | Call::Ask(_) | Call::Think(_) | Call::FindFiles { .. } => None,
+        Call::Answer(_)
+        | Call::Calculate(_)
+        | Call::Search(_)
+        | Call::ReadPage(_)
+        | Call::UseApp(_)
+        | Call::Ask(_)
+        | Call::Think(_)
+        | Call::FindFiles { .. } => None,
     }
 }
 
@@ -74,7 +81,7 @@ impl Deeds {
         self.has_files |= matches!(call, Call::FindFiles { .. } | Call::UseFile { .. });
         let Some(deed) = deed(call) else {
             self.has_looked |= is_done && matches!(call, Call::UseApp(_));
-            self.has_found |= is_done && matches!(call, Call::Calculate(_) | Call::Search(_) | Call::FindFiles { .. });
+            self.has_found |= is_done && matches!(call, Call::Calculate(_) | Call::Search(_) | Call::ReadPage(_) | Call::FindFiles { .. });
             return;
         };
         if is_done {

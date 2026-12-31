@@ -156,6 +156,11 @@ pub enum Value {
 }
 pub trait ScreenReader: Send + Sync {
     fn read(&self, app: &App, limits: Limits) -> Result<Tree>;
+    /// All the text of the web page that is shown in front in this app, also what is not in sight: a line for each line, headlines with "#" before
+    /// them, and the cells of a table with " | " between them. None if there is no page.
+    fn page_text(&self, _app: &App) -> Result<Option<String>> {
+        Ok(None)
+    }
     fn recheck(&self, element: &Element) -> Recheck;
     /// How this control is now, with its value and states. None if it is gone.
     fn look_again(&self, element: &Element) -> Option<Element>;

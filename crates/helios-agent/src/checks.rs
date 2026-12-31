@@ -166,6 +166,8 @@ pub(crate) struct Read {
     sums: Vec<f64>,
     /// A window or a page was among it. Only then an answer is looked at.
     has_page: bool,
+    /// All words of it, in small letters.
+    words: String,
 }
 
 impl Read {
@@ -179,6 +181,7 @@ impl Read {
     /// A window, or what a search has found.
     pub fn page(&mut self, text: &str) {
         self.has_page = true;
+        self.words += &(crate::looks::words(&text.to_lowercase()).collect::<Vec<_>>().join(" ") + " ");
         self.note(text);
     }
     pub fn sum(&mut self, result: &str) {
@@ -187,6 +190,18 @@ impl Read {
     }
 
     /// The first figure of the answer that stands nowhere. `has_timer`: a reminder was set, so it may name the time.
+    /// The first thing the answer quotes that nobody has said and that stood nowhere: "The translation is 'buenos días'", while the page shows
+    /// something else.
+    fn made_up(&self, answer: &str, said: &str) -> Option<String> {
+        let plain = |text: &str| crate::looks::words(&text.to_lowercase()).collect::<Vec<_>>().join(" ");
+        let known = format!(" {} {} ", self.words, plain(said));
+        let quoted = answer.split(['"', '“', '”', '«', '»']).skip(1).step_by(2).map(String::from).chain(in_single(answer));
+        quoted
+            .filter(|quote| (4..=80).contains(&quote.chars().count()))
+            .find(|quote| !plain(quote).is_empty() && !known.contains(&format!(" {} ", plain(quote))))
+            .filter(|_| self.has_page)
+    }
+
     fn missing(&self, answer: &str, has_timer: bool) -> Option<String> {
         if !self.has_page {
             return None;
@@ -203,6 +218,25 @@ impl Read {
         };
         figures(answer).into_iter().find(|figure| !is_known(figure)).map(|figure| figure.written)
     }
+}
+
+/// What stands between single quotes. "Don't" and "users'" have only one of them.
+fn in_single(text: &str) -> Vec<String> {
+    let signs: Vec<char> = text.chars().map(|sign| if matches!(sign, '‘' | '’') { '\'' } else { sign }).collect();
+    let is_letter = |at: Option<usize>| at.and_then(|at| signs.get(at)).is_some_and(|sign| sign.is_alphanumeric());
+    let (mut all, mut from) = (vec![], None);
+    for (at, _) in signs.iter().enumerate().filter(|(_, sign)| **sign == '\'') {
+        let (before, after) = (is_letter(at.checked_sub(1)), is_letter(Some(at + 1)));
+        match from {
+            None if !before && after => from = Some(at + 1),
+            Some(start) if !after => {
+                all.push(signs[start..at].iter().collect());
+                from = None;
+            }
+            _ => {}
+        }
+    }
+    all
 }
 
 /// What can be asked for and then seen to be done.
@@ -290,6 +324,12 @@ pub(crate) fn doubt(read: &Read, answer: &str, said: &str, deeds: &Deeds, tools:
              again. Otherwise leave it out, or say that you did not see it."
         ));
     }
+    if let Some(quote) = read.made_up(answer, said).filter(|_| all.is_empty() && !honest) {
+        all.push(format!(
+            "\"{quote}\" in your answer stands nowhere on the page. If the user wanted it done there, it is not done yet: go on. If you know it yourself, say that it \
+             comes from you."
+        ));
+    }
     (!all.is_empty()).then(|| format!("The user has not seen this answer. {}", all.join(" ")))
 }
 
@@ -301,6 +341,23 @@ mod tests {
         let mut read = Read::default();
         read.page(page);
         read
+    }
+
+    #[test]
+    fn what_is_quoted_has_to_stand_somewhere() {
+        let read = read("field \"Source text\" = \"good morning\" text \"Translation results\" button \"Buenas noches\"");
+        let said = "open google translate and translate good morning into spanish";
+        for fine in [
+            "'good morning' stands there.",
+            "It says \"Buenas noches\".",
+            "Don't worry, it's the users' own page.",
+            "I did it.",
+            "The \"google translate\" page is open.",
+        ] {
+            assert_eq!(read.made_up(fine, said), None, "{fine}");
+        }
+        assert_eq!(read.made_up("The translation of 'good morning' into Spanish is 'buenos días'.", said).as_deref(), Some("buenos días"));
+        assert_eq!(Read::default().made_up("It is \"buenos días\".", said), None, "nothing was read, so nothing can be missing there");
     }
 
     #[test]

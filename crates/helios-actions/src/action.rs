@@ -111,6 +111,9 @@ const RULES: [(&str, &str); 13] = [
     ("path", "\"[\" path-part (\",\" path-part){0,4} \"]\""),
 ];
 
+const THEN: [&str; 5] = ["click", "type", "press", "scroll", "menu"];
+const MOST_THEN: usize = 3;
+
 impl Choices {
     fn rows(&self) -> Vec<Row> {
         let (presses, edits, scrolls, many) = (!self.pressable.is_empty(), !self.editable.is_empty(), !self.scrollable.is_empty(), self.any.len() > 1);
@@ -149,6 +152,27 @@ impl Choices {
         self.rows().into_iter().map(row).collect()
     }
 
+    /// What may stand after an action: up to three more that the model knows already, such as the other fields of a form. Only such as need no
+    /// new look and no picture.
+    pub fn then_rules(&self) -> String {
+        let field = |(name, rule): &(&str, &str)| format!("\",\\\"{name}\\\":\" {rule}");
+        let row = |(word, fields, _): Row| {
+            let fields: Vec<_> = fields.iter().chain(&[("expect", "text-60")]).map(field).collect();
+            format!("\"\\\"{word}\\\"\" {}", fields.join(" "))
+        };
+        let known = self.rows().into_iter().filter(|(word, ..)| THEN.contains(word)).map(row).collect::<Vec<_>>().join(" | ");
+        format!("then ::= (\",\\\"then\\\":[\" next (\",\" next){{0,2}} \"]\")?\nnext ::= \"{{\\\"do\\\":\" ({known}) \"}}\"\n")
+    }
+    /// The further actions of a reply, each as it was written. They are read one by one, for the window as it is then.
+    pub fn then(reply: &Json) -> &[Json] {
+        let more = reply.get("then").and_then(Json::as_list).unwrap_or_default();
+        &more[..more.len().min(MOST_THEN)]
+    }
+    /// Whether this one may be among them.
+    pub fn may_follow(next: &Json) -> bool {
+        next.get("do").and_then(Json::as_str).is_some_and(|word| THEN.contains(&word)) && next.get("then").is_none()
+    }
+
     /// The rules the alternatives use.
     pub fn rules(&self) -> String {
         let ids = |ids: &mut dyn Iterator<Item = &str>| ids.map(|id| format!("\"\\\"{id}\\\"\"")).collect::<Vec<_>>().join(" | ");
@@ -182,7 +206,7 @@ impl Choices {
 
     fn step(&self, word: &str, fields: &[(&str, &str)], reply: &Json) -> Option<Step> {
         let Json::Object(members) = reply else { return None };
-        let is_known = |name: &str| matches!(name, "say" | "do" | "expect") || fields.iter().any(|(field, _)| *field == name);
+        let is_known = |name: &str| matches!(name, "say" | "do" | "expect" | "then") || fields.iter().any(|(field, _)| *field == name);
         if !self.rows().iter().any(|row| row.0 == word) || !members.iter().all(|(name, _)| is_known(name)) {
             return None;
         }

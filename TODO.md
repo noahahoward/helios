@@ -13,6 +13,10 @@ what has changed for the user goes into `CHANGELOG.md`.
 - [ ] Several steps in one reply, what is new on the screen said first, and results read back without asking the model again.
 - [ ] Finding a moment in any film by what happens in it, and pausing there: tools narrow it down, a model that sees recognises it, tools find the frame.
 - [ ] Working from the picture alone, as in iPhone Mirroring: find by what is written or drawn, press long, drag, and look after every step whether it worked.
+- [ ] Small grey lines between the answers that say what is going on, to be opened for more: what was just done, why something began by itself, and what
+      still runs, with a way to stop each.
+- [ ] A switch in the settings that lets other agents (Claude Code, Codex) use the tools of Helios over MCP: started by them, no open port, off by default,
+      with the same rules, questions and stop key, and a plain word about what then leaves the computer.
 - [ ] Merge into `main`, so that updates begin to arrive: Helios follows only that branch. The install line in the README works for everybody
       from then on.
 - [ ] "Only my voice" with a real microphone: does it still know the user on another day, with noise, with headphones? See `docs/findings/voiceprint.md`.

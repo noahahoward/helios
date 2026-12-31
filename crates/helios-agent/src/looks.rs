@@ -118,6 +118,21 @@ pub(crate) fn needs_look(wish: &str, was_there: bool) -> bool {
     has_order || asks_about_it || ABOUT_THE_SCREEN.iter().any(|about| wish.contains(about)) || points_back
 }
 
+/// "Jump twice", "walk forward a bit", "mute it", said in front of a page: a short order that is no question, no talk and nothing for a tool of its
+/// own. What it means only the page can tell.
+pub(crate) fn is_an_order_for_the_page(wish: &str) -> bool {
+    const TALKS: &str = "what who whom whose when where why how which is are was were do does did am has have had should shall may might \
+        hello hi hey thanks thank good bye goodbye yes no ok okay sure sorry nice cool great wow lol \
+        tell explain describe define calculate compute translate summarize summarise suggest recommend list name compare remind remember forget search google \
+        find open launch say give help think imagine write draft make create generate play call text email message i it that this the a an my your";
+    let wish = wish.to_lowercase();
+    let orders = orders(&wish);
+    let is_sound = ["volume", "sound", "louder", "quieter", "pointer", "cursor", "timer"].iter().any(|word| wish.contains(word));
+    let first = orders.first().map(String::as_str).unwrap_or_default();
+    let is_order = !first.is_empty() && first.chars().all(char::is_alphabetic) && !TALKS.split_whitespace().any(|word| word == first);
+    is_order && words(&wish).count() <= 8 && !wish.trim_end().ends_with('?') && !is_sound && apps_for(&wish).is_empty()
+}
+
 /// The sound, the pointer and reminders have tools of their own, and what is opened is mostly an app or a page.
 fn has_its_own_tool(wish: &str, orders: &[String]) -> bool {
     let has = |any: &[&str]| any.iter().any(|word| wish.contains(word));
@@ -180,7 +195,8 @@ pub(crate) fn is_about_files(wish: &str) -> bool {
             "find" | "delete" | "remove" | "trash" | "open" | "show" | "locate" | "search" | "look" | "get" | "list" | "where" | "what" | "which"
         ) || matches!(order.as_str(), "finde" | "suche" | "lösche" | "öffne" | "zeig" | "zeige" | "wo" | "do")
     });
-    let is_web = words(&wish).any(|word| matches!(word, "website" | "page" | "tab" | "browser" | "online" | "web"));
+    let is_web =
+        words(&wish).any(|word| matches!(word, "website" | "page" | "tab" | "browser" | "online" | "web" | "chrome" | "safari" | "brave" | "firefox" | "edge"));
     // "Do I have my tax return on here?"
     let is_kept = ["on here", "on this mac", "on this computer", "on my mac", "on my computer"].iter().any(|place| wish.contains(place))
         && ["do i have", "where", "find", "is there"].iter().any(|asks| wish.contains(asks));
@@ -219,10 +235,28 @@ pub(crate) fn is_about_the_page(wish: &str) -> bool {
     let shops = orders(&wish).iter().any(|order| matches!(order.as_str(), "buy" | "order" | "add" | "compare" | "rent" | "book"));
     // "How many files are there?" is about what is there.
     let is_there = wish.starts_with("how many") && wish.trim_end_matches(['?', ' ', '.']).ends_with("are there");
+    // "Open the comments of the top story". An app or a site was looked for before that.
+    let shows = orders(&wish).first().is_some_and(|order| matches!(order.as_str(), "open" | "show" | "go" | "take" | "read" | "follow" | "view"))
+        && all.iter().any(|word| matches!(*word, "the" | "this" | "these" | "those"))
+        && !all.iter().any(|word| matches!(*word, "app" | "website" | "site" | "browser" | "finder" | "folder" | "file"));
     (is_certain || is_there)
         && all.len() <= 14
-        && (asks || shops)
+        && (asks || shops || shows)
         && !["in the world", "in the us", "on earth", "today", "right now"].iter().any(|end| wish.contains(end))
+}
+/// "Which is the second tallest building in this list?", "summarize this article": the answer stands somewhere on the page.
+pub(crate) fn asks_what_the_page_says(wish: &str) -> bool {
+    let wish = wish.to_lowercase();
+    let first = words(&wish)
+        .find(|word| !matches!(*word, "hey" | "helios" | "please" | "can" | "could" | "you" | "and" | "so" | "ok" | "tell" | "me"))
+        .unwrap_or_default();
+    let asks =
+        matches!(first, "what" | "which" | "who" | "whom" | "whose" | "when" | "where" | "why" | "how" | "is" | "are" | "does" | "do" | "did" | "was" | "were")
+            || matches!(first, "summarize" | "summarise" | "explain" | "compare" | "list" | "count" | "read" | "sum");
+    // What is seen and not said: a picture, a film, the browser itself.
+    let is_seen = words(&wish)
+        .any(|word| matches!(word, "video" | "film" | "movie" | "picture" | "image" | "photo" | "tab" | "tabs" | "colour" | "color" | "button" | "screen"));
+    asks && !is_seen
 }
 /// "Could you get Mail up": whoever has opened the app has done all of it.
 pub(crate) fn only_opens(wish: &str) -> bool {
@@ -326,6 +360,37 @@ mod tests {
     }
 
     #[test]
+    fn knows_an_order_that_only_the_page_can_explain() {
+        for wish in [
+            "jump twice",
+            "walk forward a bit",
+            "mute it",
+            "go to the left side of the corridor",
+            "rewind ten seconds",
+            "duck",
+            "fire",
+            "take me to the part about the climate",
+        ] {
+            assert!(is_an_order_for_the_page(wish), "{wish}");
+        }
+        for wish in [
+            "hello",
+            "thanks",
+            "what is 5 plus 5",
+            "tell me a joke",
+            "turn the volume down",
+            "remind me in ten minutes",
+            "open Mail",
+            "write a poem",
+            "nice",
+            "is it raining?",
+            "translate good morning into spanish",
+        ] {
+            assert!(!is_an_order_for_the_page(wish), "{wish}");
+        }
+    }
+
+    #[test]
     fn knows_when_it_is_about_files() {
         for wish in [
             "Can you find and delete the newest screen recording I just made?",
@@ -337,7 +402,15 @@ mod tests {
         ] {
             assert!(is_about_files(wish), "{wish}");
         }
-        for wish in ["delete this file", "open a new tab", "download the file from this page", "stop the recording", "hello", "open Mail"] {
+        for wish in [
+            "delete this file",
+            "show my downloads in chrome",
+            "open a new tab",
+            "download the file from this page",
+            "stop the recording",
+            "hello",
+            "open Mail",
+        ] {
             assert!(!is_about_files(wish), "{wish}");
         }
     }
@@ -400,6 +473,24 @@ mod tests {
     }
 
     #[test]
+    fn knows_a_question_that_the_page_answers() {
+        for wish in [
+            "what is the second tallest building in this list, and in which city is it?",
+            "when was this page last edited?",
+            "summarize this article",
+            "how much is the green mug?",
+            "can you tell me who wrote this",
+        ] {
+            assert!(asks_what_the_page_says(wish), "{wish}");
+        }
+        for wish in
+            ["open the comments of the top story", "close all tabs except wikipedia", "what happens in this video?", "which tab is that", "fill this in"]
+        {
+            assert!(!asks_what_the_page_says(wish), "{wish}");
+        }
+    }
+
+    #[test]
     fn knows_what_can_only_mean_the_page() {
         for wish in [
             "How much is the green mug?",
@@ -408,6 +499,8 @@ mod tests {
             "what colour is the car?",
             "how many files are there?",
             "add the blue one to the cart",
+            "open the comments of the top story",
+            "show me the reviews",
         ] {
             assert!(is_about_the_page(wish), "{wish}");
         }

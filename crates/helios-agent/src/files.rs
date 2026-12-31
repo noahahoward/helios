@@ -153,6 +153,14 @@ pub(crate) fn find(files: &dyn Files, wanted: &Wanted, shelf: &mut Shelf) -> Res
             found = all;
         }
     }
+    // A model likes to guess a folder. Where it really is, is what the user wants to know.
+    if found.files.is_empty() && wanted.place != Place::Anywhere {
+        let all = files.find(&Wanted { place: Place::Anywhere, ..wanted.clone() }, MOST)?;
+        if !all.files.is_empty() {
+            lines.push(format!("Not in {}, but in other folders, the newest first:", wanted.place.word()));
+            found = all;
+        }
+    }
     let is_there = !found.files.is_empty();
     if is_there && lines.is_empty() {
         lines.push("Found, the newest first:".into());

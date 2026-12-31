@@ -141,6 +141,11 @@ impl Scene {
         (title, address.unwrap_or_default())
     }
 
+    /// The address of the page in front, as the page itself is known to have it. Empty if there is none.
+    pub(crate) fn page_in_front(&self) -> &str {
+        self.tree.elements.iter().find(|element| element.in_page).map_or("", |element| element.page.as_str())
+    }
+
     /// A browser that has no page yet: it is on its way. Its button for loading again says "Stop" then.
     pub fn is_loading(&self) -> bool {
         if helios_actions::Group::of(&self.tree.app.id.0) != Some(helios_actions::Group::Browser) {
@@ -152,6 +157,15 @@ impl Scene {
         let has_page = self.tree.elements.iter().any(|element| element.in_page);
         let is_new = self.tree.window.as_ref().is_some_and(|window| window.title.starts_with("New Tab"));
         stops || goes_somewhere && !has_page && !is_new || self.waits_for_a_film()
+    }
+
+    /// The browser has stopped loading, and still nothing is listed of the page: all of it may be one drawing, as in many games. For a moment that is
+    /// so with every page, so who sees it waits a little before believing it.
+    pub fn is_only_drawn(&self) -> bool {
+        let bar = || self.tree.elements.iter().filter(|element| !element.in_page && element.role == Role::Button);
+        let first = |element: &Element| element.label.to_lowercase().split_whitespace().next().map(String::from);
+        let is_done = bar().any(|element| first(element).as_deref() == Some("reload")) && !bar().any(|element| first(element).as_deref() == Some("stop"));
+        self.is_loading() && is_done && !self.tree.elements.iter().any(|element| element.in_page)
     }
 
     /// Chrome calls a player that has no film yet "Unable to play media". For a second that is so on every page of a video, and a model takes
@@ -514,6 +528,16 @@ mod tests {
         assert!(is_loading(vec![page("Unable to play media.")]));
         assert!(!is_loading(vec![page("Play")]));
         assert!(!is_loading((0..50).map(|_| page("Comment")).chain([page("Unable to play media.")]).collect()), "the page is there: now it is so");
+    }
+
+    #[test]
+    fn a_page_that_is_one_drawing_is_not_loading_for_ever() {
+        let address = Element { value: Some("game.example/play".into()), ..helios_test::control(Role::Field, "Address and search bar", 1) };
+        let with = |more: Vec<Element>| scene("com.google.Chrome", [vec![address.clone()], more].concat()).is_only_drawn();
+        let button = |label: &str| helios_test::control(Role::Button, label, 2);
+        assert!(with(vec![button("Reload")]));
+        assert!(!with(vec![button("Stop")]) && !with(vec![]), "it is still on its way, or nobody knows");
+        assert!(!with(vec![button("Reload"), Element { in_page: true, ..button("Play") }]), "here something is listed");
     }
 
     #[test]

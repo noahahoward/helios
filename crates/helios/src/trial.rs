@@ -472,6 +472,9 @@ impl ScreenReader for Fence {
     fn read(&self, app: &OtherApp, limits: Limits) -> helios_core::Result<Tree> {
         self.allow(app).and_then(|()| self.reader.read(app, limits))
     }
+    fn page_text(&self, app: &OtherApp) -> helios_core::Result<Option<String>> {
+        self.allow(app).and_then(|()| self.reader.page_text(app))
+    }
     fn recheck(&self, element: &Element) -> Recheck {
         self.reader.recheck(element)
     }
@@ -676,7 +679,7 @@ fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Se
     approvals.on_change(move || {
         let Some(card) = cards.card() else { return };
         titles.lock().unwrap().push(match &card.asks {
-            Asks::Approval(request) => request.title(),
+            Asks::Approval(request) => format!("{} ({})", request.title(), request.assessment.rule),
             Asks::Question(question) => question.text.clone(),
         });
         let cards = cards.clone();

@@ -26,7 +26,7 @@ const MOST_FAILURES: usize = 6;
 /// Doing the same thing again counts for more than something new that fails.
 const SAME_AGAIN: usize = 3;
 /// Small models see that something has worked and still do not stop.
-const DONE_YET: &str = "\nIf that was all the user wanted, answer now. Otherwise do the next thing.";
+pub(crate) const DONE_YET: &str = "\nIf that was all the user wanted, answer now. Otherwise do the next thing.";
 /// "Play" that has become "Pause", or a box that is on now.
 const UNDOES: &str = "not done: you have just pressed this and it has worked. Pressing it once more would undo it or change nothing. If the user has what \
 they wanted, answer now.";
@@ -93,6 +93,10 @@ pub(crate) struct Seat<'a> {
     has_looked: bool,
     /// It only watches, so nobody takes anything over by using the mouse, and no cursor is shown.
     is_watching: bool,
+    /// The model has planned the next step already and is not asked before it.
+    is_brief: bool,
+    /// The address of a page of which nothing is ever listed, because it is only a drawing.
+    drawn: Option<String>,
 }
 /// What came of the wish to work in an app.
 pub(crate) struct Sits<'a> {
@@ -181,6 +185,8 @@ impl Screen {
             closer: None,
             has_looked: false,
             is_watching: false,
+            is_brief: false,
+            drawn: None,
         };
         if let Some(takeover) = &self.takeover {
             takeover.start();
@@ -242,10 +248,11 @@ impl Screen {
 pub(crate) fn hint(app: &App) -> &'static str {
     match Group::of(&app.id.0) {
         Some(Group::Browser) => {
-            "In a browser press these keys: cmd+t opens a new tab, cmd+w closes the tab, ctrl+tab goes to the next one, cmd+left goes back, and \
-             cmd+l goes to the address, where you write a page or words to search for and press return. If the user names a site and you know the \
+            "In a browser press these keys: cmd+t opens a new tab, cmd+w closes the tab, ctrl+tab goes to the next one, cmd+left goes back, cmd+shift+j shows the \
+             downloads, cmd+y the history, and cmd+l goes to the address, where you write a page or words to search for and press return. If the user names a site and you know the \
              address of the page they want, use open_url, once for each page: it opens in a new tab. For a game or anything else on the web, search for it \
-             and click a result. Videos on every page: space pauses and plays, right and left skip some seconds, home goes to the start.\n"
+             and click a result. Videos on every page: space pauses and plays, right and left skip 5 or 10 seconds, home goes to the start, m mutes, f fills the screen. Games: the arrow keys \
+             move, in some w a s d, and space jumps.\n"
         }
         Some(Group::Messaging) if app.id.0 == "com.apple.MobileSMS" => {
             "In Messages: choose the talk with that person if it is in the list and not selected. First write the text into the field Message, and only then press return to send it. If there is no such talk, \
@@ -560,8 +567,10 @@ impl Seat<'_> {
         let mut scene = self.screen.hand.read(&self.work.app)?;
         // Nobody has waited for this page yet, or it was not done when that was given up.
         // Whoever only watches takes everything as it is.
-        if !self.is_watching && (self.steps == 0 || scene.is_loading()) {
+        let is_known_drawing = |scene: &Scene, drawn: &Option<String>| scene.is_only_drawn() && drawn.as_ref() == Some(&scene.whereabouts().1);
+        if !self.is_watching && (self.steps == 0 || scene.is_loading() && !is_known_drawing(&scene, &self.drawn)) {
             scene = self.screen.hand.calm(&self.work, scene, stop)?;
+            self.drawn = scene.is_only_drawn().then(|| scene.whereabouts().1);
         }
         let since = if self.steps == 0 && !self.is_watching { Instant::now() } else { since };
         let closer = self.closer.take();
@@ -575,7 +584,7 @@ impl Seat<'_> {
         let hand = &self.screen.hand;
         // The other browsers in a picture of the whole screen.
         let mut beside = vec![];
-        if let Some(sight) = &mut self.sight
+        if let Some(sight) = self.sight.as_mut().filter(|_| !self.is_brief)
             && hand.vault(&self.work.app) == Vault::No
             && !scene.tree.has_vault
         {
@@ -608,7 +617,9 @@ impl Seat<'_> {
         if closer.as_deref() == Some("screen") && scene.others.is_empty() {
             words += "The Dock and the menu bar could not be read.\n";
         }
-        if scene.is_loading() {
+        if is_known_drawing(&scene, &self.drawn) {
+            words += "This page is one drawing, so nothing of it is in the list. Use the picture, keys and click_at.\n";
+        } else if scene.is_loading() {
             words += "This page is still loading. Wait for it before you judge it.\n";
         }
         self.trail.seen(&scene.tree);
@@ -619,6 +630,28 @@ impl Seat<'_> {
     /// What the control at this place of the list is called by, counted from one.
     pub fn id_at(&self, place: usize) -> String {
         self.now.as_ref().map_or_else(|| format!("e{place}"), |(scene, ..)| scene.id_at(place.saturating_sub(1)))
+    }
+
+    /// Where this is, for what the model has planned ahead: the app, the page, and whether something asks. If any of it changes, the plan was made
+    /// for something else.
+    pub fn whereabouts(&self) -> Option<(u32, String, bool, bool)> {
+        let (scene, ..) = self.now.as_ref()?;
+        let page =
+            scene.tree.elements.iter().find(|element| element.in_page).map(|element| element.page.split(['?', '#']).next().unwrap_or_default().to_string());
+        let is_dialog = scene.tree.window.as_ref().is_some_and(|window| window.is_dialog);
+        Some((scene.tree.app.pid, page.unwrap_or_default(), is_dialog, scene.tree.menu_is_open))
+    }
+    /// The address of the page it has just looked at.
+    pub fn page_in_front(&self) -> Option<String> {
+        self.now.as_ref().map(|(scene, ..)| scene.page_in_front().to_string())
+    }
+    /// The last action has done something, and nobody was against it.
+    pub fn went_well(&self) -> bool {
+        matches!(self.last, Some(Verdict::Confirmed | Verdict::Unexpected))
+    }
+    /// The next looks need no picture and no waiting: what comes next is known already.
+    pub fn look_briefly(&mut self, is_brief: bool) {
+        self.is_brief = is_brief;
     }
 
     /// The window it has just looked at.

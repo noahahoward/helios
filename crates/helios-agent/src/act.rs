@@ -329,6 +329,18 @@ impl Hand {
         }
     }
 
+    /// All that the page in front says. With the permission for this app, and never next to a password vault.
+    pub fn page_text(&self, app: &App) -> Result<String> {
+        if !self.allowance.permissions.may_control(&app.id) {
+            return Err(Problem::about(ErrorCode::ControlNotAllowed, &app.name));
+        }
+        if self.is_closed(app) || self.vault_now(app) == Vault::InFront {
+            return Err(Problem::new(ErrorCode::VaultInFront));
+        }
+        self.reader.wake(app);
+        self.reader.page_text(app)?.filter(|text| !text.trim().is_empty()).ok_or_else(|| Problem::new(ErrorCode::TargetGone).because("no text in the page"))
+    }
+
     /// The first change is not the end of it: a page comes up piece by piece. Whoever judges it too early takes it for empty, and
     /// loads it again. So a browser is looked at until its page is there and stays the same, or until that has taken too long.
     pub fn calm(&self, work: &Work, scene: Scene, stop: StopToken) -> Result<Scene> {
@@ -356,7 +368,7 @@ impl Hand {
             let after = about(&scene);
             is_new |= after.0 != before.0 || after.1.abs_diff(before.1) > MANY_NEW;
             quiet = if after.0 == before.0 && after.1.abs_diff(before.1) <= 3 && !scene.is_loading() { quiet + 1 } else { 0 };
-            let most = if scene.is_loading() { PAGE_LOADS } else { GETS_CALM };
+            let most = if scene.is_loading() && !scene.is_only_drawn() { PAGE_LOADS } else { GETS_CALM };
             if quiet >= if is_new { 3 } else { 1 } || start.elapsed() > most {
                 return Ok(scene);
             }
@@ -396,8 +408,19 @@ impl Hand {
         if matches!(action, Action::Type { text, .. } if is_search(text)) && target.is_some_and(|field| leads_somewhere(&scene.tree.app, field)) {
             known += SEARCH_WORDS;
         }
-        let is_wanted = crate::sites::is_wanted(&address, &work.by_user, &work.private);
-        if is_wanted {
+        // Only in the line of the browser itself, and only in place of what stands there. In a field of a page the same text goes to that page.
+        let is_line = target.is_some_and(|field| {
+            field.role == Role::Field
+                && !field.in_page
+                && Group::of(&scene.tree.app.id.0) == Some(Group::Browser)
+                && scene.tree.window.as_ref().is_some_and(|window| !window.is_dialog)
+        });
+        let is_whole = match action {
+            Action::Type { replace, .. } => *replace || target.is_some_and(|field| field.value.as_deref().unwrap_or_default().is_empty()),
+            _ => true,
+        };
+        let is_wanted = is_line && is_whole && crate::sites::is_wanted(&address, &work.by_user, scene.page_in_front(), &work.private, &work.written);
+        if is_wanted && matches!(action, Action::Type { .. }) {
             known += &format!("\n{address}");
         }
         let carries_private = match action {
@@ -426,6 +449,7 @@ impl Hand {
                 || crate::looks::apps_for(&work.by_user).contains(&name.as_str()),
             has_typed_here: work.typed.contains(&work.window(scene)),
             is_known_address: is_wanted
+                || is_line && crate::sites::is_own_list(&address)
                 || crate::tools::may_open(&address, &work.by_user, work.has_read_outside)
                 || crate::sites::is_named_home(&address, &work.by_user),
             opens: opens.map(|(id, _, path)| (id, path)),
@@ -528,7 +552,11 @@ impl Hand {
             if let Err(why) = self.aim_again(&scene, &mut now) {
                 return Ok(refused(now, why));
             }
-            let Some(action) = moved(&scene, &now, action) else { return Ok(refused(now, "the screen changed. Look at it again.")) };
+            let Some(action) = moved(&scene, &now, action) else {
+                #[cfg(debug_assertions)]
+                tell_what_differs(&scene, &now, action);
+                return Ok(refused(now, "the screen changed. Look at it again."));
+            };
             let second = self.judge(work, &now, &action)?;
             // The user has said yes to what stood on the screen then, and not to what stands there now.
             // One for the whole task was for this kind of thing, in this app and on this site. The page may be another one by now.
@@ -613,6 +641,13 @@ impl Hand {
             if leads_somewhere(&work.app, field) {
                 outcome.line += if text.ends_with('\n') { ". Helios has pressed return as well" } else { ONLY_WRITTEN };
             }
+        }
+        // Small models click a tab to close it, again and again.
+        if let (Ok(outcome), Action::Click(on)) = (&mut outcome, &action)
+            && now.element(on).is_some_and(|tab| tab.role == Role::Tab && !tab.in_page)
+            && Group::of(&work.app.id.0) == Some(Group::Browser)
+        {
+            outcome.line += ONLY_SHOWN;
         }
         if self.arbiter.epoch() != epoch {
             // The user has taken over meanwhile. Whatever came to the front since then is theirs.
@@ -1100,9 +1135,14 @@ fn same_text(one: &str, other: &str) -> bool {
 
 /// Everything a control is called and where it belongs, except for its place and what stands in it.
 fn is_the_same(one: &Element, other: &Element) -> bool {
-    // "Pause (k)" and "Pause keyboard shortcut k" take turns as the name of one button.
+    // "Pause (k)" and "Pause keyboard shortcut k" take turns as the name of one button. The name of a page is its title, and in that a clock may
+    // run or a number of messages grow. On buttons and tabs a number says which one it is.
     let called = |element: &Element| {
-        let names = std::iter::once(&element.label).chain(&element.names).map(|name| helios_actions::words::without_key(name).to_string());
+        let without_numbers = |name: &str| name.chars().filter(|sign| !sign.is_ascii_digit()).collect::<String>();
+        let names = std::iter::once(&element.label).chain(&element.names).map(|name| {
+            let name = helios_actions::words::without_key(name);
+            if element.role == Role::Area { without_numbers(name) } else { name.to_string() }
+        });
         names.collect::<std::collections::BTreeSet<_>>()
     };
     one.role == other.role
@@ -1180,6 +1220,34 @@ fn moved(before: &Scene, now: &Scene, action: &Action) -> Option<Action> {
     })
 }
 
+/// For finding out why something was not done. In debug builds only, because it shows what is on the screen.
+#[cfg(debug_assertions)]
+fn tell_what_differs(before: &Scene, now: &Scene, action: &Action) {
+    if std::env::var_os("HELIOS_KEEP_TURNS").is_none() {
+        return;
+    }
+    let show = |element: &Element| {
+        format!(
+            "{:?} {:?} {:?} {:?} around {:?} page {:?} leads {:?} sure {} states {:?} at {:?}",
+            element.role,
+            element.label,
+            element.names,
+            element.identifier,
+            element.around,
+            element.page,
+            element.leads_to,
+            element.is_sure,
+            element.states,
+            element.frame
+        )
+    };
+    let old = before.targets(action).ok().and_then(|(element, _)| element);
+    eprintln!("CHANGED {action:?}\n  was {}", old.map_or("nothing".into(), show));
+    let like = |element: &&Element| old.is_none_or(|old| element.role == old.role && (element.label == old.label || is_at(old, element)));
+    now.tree.elements.iter().filter(like).take(4).for_each(|element| eprintln!("  now {}", show(element)));
+    eprintln!("  target now {}", now.targets(action).ok().and_then(|(element, _)| element).map_or("nothing".into(), show));
+}
+
 /// Nothing has changed, because there was nothing to change: the text stood there, or this one was chosen. The numbers of the
 /// controls still hold, because the window is the same.
 fn is_so_already(scene: &Scene, action: &Action) -> bool {
@@ -1198,6 +1266,8 @@ fn is_so_already(scene: &Scene, action: &Action) -> bool {
 struct Seen {
     app: u32,
     window: String,
+    /// What stands in the line of the browser. Empty in other apps.
+    address: String,
     lines: Vec<String>,
 }
 
@@ -1210,7 +1280,8 @@ impl Seen {
             format!("{:?} \"{}\" {} {} {place}", element.role, element.label, element.value.as_deref().unwrap_or_default(), states.join(","))
         };
         let window = scene.tree.window.as_ref().map(|window| window.title.clone()).unwrap_or_default();
-        Self { app: scene.tree.app.pid, window, lines: scene.tree.elements.iter().map(line).collect() }
+        let address = if Group::of(&scene.tree.app.id.0) == Some(Group::Browser) { scene.whereabouts().1 } else { String::new() };
+        Self { app: scene.tree.app.pid, window, address, lines: scene.tree.elements.iter().map(line).collect() }
     }
     fn has(&self, text: &str) -> bool {
         let text = text.to_lowercase();
@@ -1247,11 +1318,19 @@ impl Seen {
     }
 }
 
+/// After a click on a tab of a browser.
+const ONLY_SHOWN: &str = ". A click on a tab only shows it. To close the tab in front, press cmd+w";
+/// So many new things are named. If nearly everything is new, it is another page, and its title says more.
+const MOST_NEWS: usize = 12;
 /// What has changed, in one line for the model. The words come from the screen and are cleaned.
 fn told(scene: Scene, before: &Seen, now: &Seen, action: &Action, expect: &str) -> Outcome {
+    // A press on a page that leads somewhere has done what it is for, whatever the model thought would stand there.
+    let has_gone_on = now.app == before.app && !now.address.is_empty() && !before.address.is_empty() && now.address != before.address;
     let name = |line: &String| line.split('"').nth(1).unwrap_or_default().to_string();
     let news = if now.app != before.app {
         format!("{} is in front", scene.tree.app.name)
+    } else if has_gone_on {
+        format!("the browser is at {} now, \"{}\"", now.address.chars().take(160).collect::<String>(), now.window)
     } else if now.window != before.window {
         format!("the window \"{}\" is in front", now.window)
     } else if let Some(line) = now.lines.iter().find(|line| !before.lines.contains(line)) {
@@ -1259,8 +1338,20 @@ fn told(scene: Scene, before: &Seen, now: &Seen, action: &Action, expect: &str) 
     } else {
         "something has gone from the screen".into()
     };
+    // Everything that has come, by its name: what was opened, and what can be chosen in it. The model looks for it in the list by these names.
+    let is_mere_text = |line: &&String| ["Text ", "Area ", "Group ", "Image "].iter().any(|kind| line.starts_with(kind));
+    let mut came: Vec<_> =
+        now.lines.iter().filter(|line| !before.lines.contains(line) && !is_mere_text(line)).map(name).filter(|name| !name.trim().is_empty()).collect();
+    came.dedup();
+    let news = if now.app == before.app && now.window == before.window && !has_gone_on && (2..=MOST_NEWS * 4).contains(&came.len()) {
+        let names = came.iter().take(MOST_NEWS).map(|name| format!("\"{}\"", name.chars().take(40).collect::<String>())).collect::<Vec<_>>().join(", ");
+        format!("{news}. New on the screen: {names}{}", if came.len() > MOST_NEWS { " and more" } else { "" })
+    } else {
+        news
+    };
     let news = helios_actions::text::clean(&news);
     let is_as_expected = expect.trim().is_empty()
+        || has_gone_on && matches!(action, Action::Click(_) | Action::ClickAt { .. })
         || now.has(expect.trim())
         || now.shows_quoted(expect, before)
         || now.shows_most(expect, before)

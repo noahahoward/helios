@@ -15,13 +15,17 @@ use crate::{
     journal::Journal,
     looks,
     net::{Net, Place},
+    pages,
     progress::Progress,
     screen::{self, Screen, Seat, Sits},
     sites, steps, sums,
     thinker::{self, Brief, Thinker, Thoughts, Why},
     tools::{self, Call, Claim, Loud, Private, Reply, Tool},
 };
-use helios_actions::{Assessment, Category, Group, Level, text::words};
+use helios_actions::{
+    Assessment, Category, Group, Level,
+    text::{Pieces, words},
+};
 use helios_core::{
     Arbiter, ErrorCode, Problem, Settings, StopSignal, StopToken,
     settings::{AnswerLength, KEEP_HISTORY, KeepHistory, SAVE_ACTIONS, USER_ANSWERS, USER_INSTRUCTIONS, USER_NAME, USER_NOTES},
@@ -86,7 +90,10 @@ const APPS: &str = "You can work in the user's apps. If the user wants to know w
 there, call open_app first. From then on you see its window with every turn, as a list of controls, and can do one of these actions as well:";
 const APP_RULES: &str = "on, from and to are ids from the list on the screen, which change with every turn. expect: a few words that \
 should be on the screen afterwards, or empty.
-Do one thing at a time and look at what came of it. If something did not work, do not repeat it: try another way, or ask. Prefer \
+Look at what came of each thing you do. If you already know what comes next on this same screen, such as the other fields of a form or return after a \
+text, add it as then: a list of up to three more actions, each with do, its fields and expect, for example \"then\":[{\"do\":\"type\",\"on\":\"e8\",\"text\":\"…\",\"replace\":true,\"expect\":\"\"},{\"do\":\"click\",\"label\":\"…\",\"on\":\"e9\",\
+\"expect\":\"\"}]. After something that opens a page, a menu or a window, \
+add nothing: look first. If something did not work, do not repeat it: try another way, or ask. Prefer \
 ids, shortcuts and menus to long ways. Do only what the user wants. Never type passwords or codes: ask the user to do it. As soon \
 as the goal can be seen on the screen, answer. If you could not do something or cannot see that it worked, say so.";
 const LOOK_AGAIN: &str = "Before you answer: the last thing you did has not shown the effect you wanted. Look at the screen as it is now. If \
@@ -239,6 +246,8 @@ struct Talk {
     has_files: bool,
     /// What stood in files and windows. It must not get into a search or into a page.
     private: Private,
+    /// The words of the addresses that were opened, so that nothing goes out in pieces.
+    gone: Pieces,
     by_user: String,
     /// The last wish that came true in an app, and where.
     last_place: Option<(String, Place, Instant)>,
@@ -519,7 +528,7 @@ impl Answers {
         {
             lock(&self.talk).by_user += &format!("{}\n", task.request);
             let call = Call::OpenApp(app.clone());
-            let told = self.carry_out(&call, &Known { by_user: &task.request, outside: false }, stop)?;
+            let told = self.carry_out(&call, &Known { by_user: &task.request, outside: false, here: "" }, stop)?;
             self.journal.note("helios", || format!("{} (without the model): {}", call.words(), told.line));
             record.note(&format!("{}: {}", call.words(), told.line));
             record.deeds.used(&call, told.is_done, false);
@@ -648,7 +657,7 @@ impl Answers {
         if apps.is_some() {
             // Both would have the same name. This one also goes by the rules for work in apps.
             tools.retain(|tool| *tool != Tool::OpenApp);
-            tools.extend([Tool::UseApp, Tool::Ask, Tool::Pointer, Tool::Arrange]);
+            tools.extend([Tool::UseApp, Tool::Ask, Tool::Pointer, Tool::Arrange, Tool::ReadPage]);
             tools.extend((self.arcade.is_some() && task.origin != TaskOrigin::Handoff).then_some(Tool::Play));
             if self.hands.files().is_some() && task.origin != TaskOrigin::Handoff {
                 tools.extend([Tool::FindFiles, Tool::OpenFile, Tool::ShowFile, Tool::TrashFile]);
@@ -827,14 +836,40 @@ impl Answers {
             && seat.is_none()
             && !is_for_browser
             && !is_about_files
-            && (looks::needs_look(&order, was_in_app) || !looks::apps_for(&order).is_empty() || is_browser(app) && looks::is_about_the_page(&order))
+            && (looks::needs_look(&order, was_in_app)
+                || !looks::apps_for(&order).is_empty()
+                || is_browser(app) && (looks::is_about_the_page(&order) || looks::is_an_order_for_the_page(&order)))
         {
             seat = self.sit_here(screen, app, task, &by_user, sees, stop)?;
             say_more(&mut messages, &here(app));
         }
+        let mut read_before = String::new();
+        // The browser whose page is meant: the one it works in, or else the one the user speaks from.
+        let browser_here = |seat: &Option<Seat>| match seat {
+            Some(seat) => Some(seat.work.app.clone()).filter(is_browser),
+            None => task.starting_app.clone().filter(is_browser),
+        };
+        // A question about what the page says: all of it is read at once, because a model would rather guess from what is in sight.
+        if let (Some(screen), Some(app)) = (apps, browser_here(&seat))
+            && seat.is_some()
+            && looks::asks_what_the_page_says(&order)
+            && let Ok(text) = screen.hand.page_text(&app)
+        {
+            self.signal.check(stop)?;
+            let text = pages::passages(&text, &order);
+            self.has_seen(&text);
+            outside = true;
+            read_before = text.clone();
+            self.journal.note("helios", || format!("reads the whole page, {} letters of it are about this", text.chars().count()));
+            let mark = helios_core::id::TaskId::new().0;
+            say_more(&mut messages, &format!("[{mark} begins: the text of the whole page]\n{text}\n[{mark} ends]\nIf the answer stands there, give it now."));
+        }
         let mut seen = None;
         // What was read, for the figures in the answer, and whether it was given back for those or for a wish left out.
         let (mut read, mut is_questioned) = (checks::Read::default(), false);
+        if !read_before.is_empty() {
+            read.page(&read_before);
+        }
         // A window that is gone cannot show any more whether the last step worked.
         let mut is_lost = false;
         // It ends with a no, until the user says something else.
@@ -941,6 +976,8 @@ impl Answers {
                 Tool::OpenFile | Tool::ShowFile | Tool::TrashFile if numbers.is_empty() => false,
                 // They need no window.
                 Tool::FindFiles | Tool::OpenFile | Tool::ShowFile | Tool::TrashFile => circles < MOST_CIRCLES && steps < MOST_STEPS,
+                // Only in front of a page. It needs no step.
+                Tool::ReadPage => circles < MOST_CIRCLES && steps < MOST_STEPS && browser_here(&seat).is_some(),
                 Tool::Search if searches >= MOST_SEARCHES => false,
                 // Before it works in an app, there is nothing only the user could decide. A small model asks what they want instead.
                 Tool::Ask if seat.is_none() || questions >= MOST_QUESTIONS => false,
@@ -979,9 +1016,9 @@ impl Answers {
                 let json = helios_core::Json::parse(reply.text.trim().as_bytes()).ok()?;
                 let say = bare(json.get("say").and_then(helios_core::Json::as_str).unwrap_or_default()).to_string();
                 let meant = helios_actions::Choices::meant(&json).map(String::from);
-                Some((say, choices.read(&json)?.ok()?, meant))
+                Some((say, choices.read(&json)?.ok()?, meant, helios_actions::Choices::then(&json).to_vec()))
             });
-            if let (Some((say, step, meant)), Some(sits)) = (action, &mut seat) {
+            if let (Some((say, step, meant, then)), Some(sits)) = (action, &mut seat) {
                 sits.meant = meant;
                 (failures, has_to_act) = (0, false);
                 if may == May::Ask {
@@ -993,7 +1030,6 @@ impl Answers {
                 if !say.is_empty() {
                     report(Phase::Saying(say));
                 }
-                let what = sits.describe(&step.action);
                 let has_doubts = |app: &str, label: &str, around: &str| {
                     let Engine::Here(keeper) = &engine else { return false };
                     if !keeper.has_beside() {
@@ -1003,11 +1039,44 @@ impl Answers {
                     self.journal.note("helios", || format!("a second look at \"{label}\": {}", if doubts { "asks" } else { "fine" }));
                     doubts
                 };
-                let line = sits.act(&step, stop, &has_doubts);
-                self.journal.note("helios", || format!("{what}: {}", line.as_ref().map_or_else(Problem::message, String::clone)));
-                record.deeds.acted(&step.action, sits.verdict().filter(|_| line.is_ok()));
-                record.note(&format!("You {what}: {}", line.as_deref().unwrap_or("it was broken off")));
-                let mut line = line?;
+                let whereabouts = sits.whereabouts();
+                let mut take = |sits: &mut Seat, step: &helios_actions::Step| {
+                    let what = sits.describe(&step.action);
+                    let line = sits.act(step, stop, &has_doubts);
+                    self.journal.note("helios", || format!("{what}: {}", line.as_ref().map_or_else(Problem::message, String::clone)));
+                    record.deeds.acted(&step.action, sits.verdict().filter(|_| line.is_ok()));
+                    record.note(&format!("You {what}: {}", line.as_deref().unwrap_or("it was broken off")));
+                    line.map(|line| (what, line))
+                };
+                let (_, mut line) = take(sits, &step)?;
+                // What the model has planned ahead, one after the other, as long as everything goes as it should. Each is looked at anew, judged by
+                // the same rules, and asked about like any other.
+                let mut left = then.len();
+                sits.look_briefly(true);
+                for next in &then {
+                    self.signal.check(stop)?;
+                    if !sits.went_well() || sits.work.was_told_no() || sits.instead(&by_user).is_some() || !sits.may_go_on(stop) {
+                        break;
+                    }
+                    let Ok(window) = sits.look(report, stop) else { break };
+                    self.has_seen(&window);
+                    sits.work.private = self.private();
+                    if sits.whereabouts() != whereabouts {
+                        break;
+                    }
+                    let Some(Ok(step)) = sits.choices().filter(|_| helios_actions::Choices::may_follow(next)).and_then(|choices| choices.read(next)) else {
+                        break;
+                    };
+                    sits.meant = helios_actions::Choices::meant(next).map(String::from);
+                    let (what, came) = take(sits, &step)?;
+                    // Said once, at the end.
+                    line = line.replace(screen::DONE_YET, "") + &format!("\nThen you {what}: {came}");
+                    left -= 1;
+                }
+                sits.look_briefly(false);
+                if left > 0 {
+                    line += &format!("\nWhat you had planned after that was not done ({left}). Look at the screen and decide anew.");
+                }
                 if sits.work.was_told_no() {
                     // One that may go on looks for another way to the same thing: from "do not buy this" to the next shop.
                     (may, was_told_no) = (May::Answer, true);
@@ -1226,7 +1295,8 @@ impl Answers {
             if !say.trim().is_empty() {
                 report(Phase::Saying(say.trim().into()));
             }
-            let known = Known { by_user: &by_user, outside };
+            let page = seat.as_ref().and_then(Seat::page_in_front).unwrap_or_default();
+            let known = Known { by_user: &by_user, outside, here: &page };
             let done = match (&call, apps) {
                 _ if is_declined => Ok(Told::not(DECLINED)),
                 (Call::UseApp(name), Some(screen)) => {
@@ -1252,6 +1322,17 @@ impl Answers {
                             _ => {}
                         }
                         Told { line, is_done: seat.is_some() }
+                    })
+                }
+                (Call::ReadPage(about), Some(screen)) if !is_again => {
+                    let read = match browser_here(&seat) {
+                        Some(app) => screen.hand.page_text(&app).map(|text| pages::passages(&text, &format!("{about} {order}"))),
+                        None => Err(Problem::new(ErrorCode::TargetGone)),
+                    };
+                    read.map(|text| {
+                        outside = true;
+                        self.has_seen(&text);
+                        Told::done(format!("What the page says:\n{text}"))
                     })
                 }
                 (Call::UseFile { file, to }, Some(screen)) if !is_again => {
@@ -1473,7 +1554,7 @@ impl Answers {
     /// Opens a page Helios has put together itself, from a site it knows and the words of the user.
     fn go(&self, address: &str, task: &NewTask, stop: StopToken, record: &mut Record) -> Result<(), Problem> {
         let call = Call::OpenPage(address.into());
-        let told = self.carry_out(&call, &Known { by_user: &task.request, outside: false }, stop)?;
+        let told = self.carry_out(&call, &Known { by_user: &task.request, outside: false, here: "" }, stop)?;
         self.journal.note("helios", || format!("{} (without the model): {}", call.words(), told.line));
         record.note(&format!("{}: {}", call.words(), told.line));
         record.deeds.used(&call, told.is_done, false);
@@ -1663,13 +1744,17 @@ impl Answers {
                 self.hands.open_app(&app).map(Told::done)
             }
             Call::OpenPage(address)
-                if !tools::may_open(address, known.by_user, known.outside) && !crate::sites::is_wanted(address, known.by_user, &self.private()) =>
+                if !tools::may_open(address, known.by_user, known.outside)
+                    && !sites::is_wanted(address, known.by_user, known.here, &self.private(), &lock(&self.talk).gone.clone()) =>
             {
                 refused("this address is not opened by itself. Get there with a search or a link, or tell it to the user.")
             }
-            Call::OpenPage(address) => self.hands.open_page(address).map(Told::done),
+            Call::OpenPage(address) => {
+                lock(&self.talk).gone.add(&sites::in_address(address));
+                self.hands.open_page(address).map(Told::done)
+            }
             Call::Volume(to) => self.hands.volume(*to).map(Told::done),
-            Call::Play(_) | Call::UseFile { .. } => refused("this is not possible here."),
+            Call::Play(_) | Call::UseFile { .. } | Call::ReadPage(_) => refused("this is not possible here."),
             Call::FindFiles { sort, place, name } => {
                 let Some(files) = self.hands.files() else { return refused("this is not possible here.") };
                 let mut talk = lock(&self.talk);
@@ -1728,7 +1813,7 @@ fn is_a_step(call: &Call) -> bool {
         | Call::Play(_) => true,
         Call::OpenApp(_) => true,
         Call::UseFile { to, .. } => *to == Use::Show,
-        Call::Answer(_) | Call::Calculate(_) | Call::UseApp(_) | Call::Ask(_) | Call::FindFiles { .. } | Call::Think(_) => false,
+        Call::Answer(_) | Call::Calculate(_) | Call::UseApp(_) | Call::Ask(_) | Call::ReadPage(_) | Call::FindFiles { .. } | Call::Think(_) => false,
     }
 }
 
@@ -1838,6 +1923,8 @@ struct Known<'a> {
     by_user: &'a str,
     /// Something from a file, a page or a model outside is part of this talk.
     outside: bool,
+    /// The address of the page in front, if it works in a browser.
+    here: &'a str,
 }
 
 /// An earlier answer in the form in which the model gave it, so that it goes on in that form.

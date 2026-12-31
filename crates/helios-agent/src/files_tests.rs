@@ -16,7 +16,8 @@ struct Pretended {
 impl Files for Pretended {
     fn find(&self, wanted: &Wanted, most: usize) -> Result<Found, Problem> {
         lock(&self.log).push(format!("find {} {}", wanted.sort.word(), wanted.words.join(" ")).trim().into());
-        let files = lock(&self.all).iter().filter(|file| wanted.fits(&file.name(), file.is_folder)).take(most).cloned().collect();
+        let is_there = |file: &File| wanted.place.folder().is_none_or(|folder| file.path.components().any(|part| part.as_os_str() == folder));
+        let files = lock(&self.all).iter().filter(|file| is_there(file) && wanted.fits(&file.name(), file.is_folder)).take(most).cloned().collect();
         Ok(Found { files, closed: self.closed.clone() })
     }
     fn look(&self, path: &Path) -> Result<File, Problem> {
@@ -202,4 +203,13 @@ fn it_is_the_file_that_was_just_found() {
         asked[2]
     );
     assert_eq!(lock(&files.log).last(), Some(&format!("trash {NEW}")));
+}
+
+/// The model guesses "downloads", and the user has named no folder.
+#[test]
+fn what_is_not_in_that_folder_is_looked_for_everywhere() {
+    let guess = r#"{"say":"","do":"find_files","kind":"screen recording","place":"downloads","name":""}"#;
+    let (b, _) = bench("guessed-folder", &[guess, &says("Your newest one is on the desktop.")], &[NEW, OLD]);
+    b.ask("find the newest screen recording");
+    assert!(b.asked()[1].contains("Not in downloads, but in other folders") && b.asked()[1].contains("11.43.58"), "{}", b.asked()[1]);
 }

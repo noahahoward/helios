@@ -779,3 +779,15 @@ fn chooses_from_the_menu_bar() {
     let titles = b.answers(Answer::No);
     assert_eq!((b.act(menu("Send")).unwrap().verdict, titles.lock().unwrap().len(), b.screen.log()), (Verdict::Declined, 1, vec![]));
 }
+
+/// "playing 0:47", a second later "playing 0:48": no key could ever be pressed on such a page.
+#[test]
+fn a_clock_in_the_title_of_a_page_does_not_make_it_another_page() {
+    let page = |title: &str| Element { page: "https://film.example/a".into(), ..control(Role::Area, title, 0) };
+    assert!(is_the_same(&page("playing 0:47"), &page("playing 0:48")) && is_the_same(&page("(9) Inbox"), &page("(10) Inbox")));
+    assert!(!is_the_same(&page("playing 0:47"), &page("Delete everything 0:48?")));
+    assert!(!is_the_same(&page("playing 0:47"), &Element { page: "https://other.example".into(), ..page("playing 0:48") }));
+    for role in [Role::Button, Role::Tab, Role::Link] {
+        assert!(!is_the_same(&control(role, "Level 1", 0), &control(role, "Level 2", 0)), "there the number says which one it is");
+    }
+}

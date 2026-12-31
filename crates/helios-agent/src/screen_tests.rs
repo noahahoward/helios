@@ -1891,3 +1891,76 @@ fn the_second_look_is_at_what_is_really_pressed() {
     // "Erase" is a word the rules know, so nobody has to look twice; without it the model is told every name.
     assert!(b.screen.log().is_empty() && lock(&looked).iter().all(|names| names.contains("Partition Disk")), "{:?}", lock(&looked));
 }
+
+/// Bold ticks Wrap, Next ticks Smart. The model knows both steps at once.
+fn in_a_row(b: &Bench) {
+    ticks(b);
+    b.screen.on_press("Next", |world| {
+        let states = &mut world.find("Smart").unwrap().states;
+        if !states.contains(&Is::On) {
+            states.push(Is::On);
+        }
+    });
+}
+fn row_of_controls() -> Vec<Element> {
+    vec![
+        control(Role::Button, "Bold", 0),
+        control(Role::Checkbox, "Wrap", 1),
+        control(Role::Checkbox, "Smart", 2),
+        control(Role::Button, "Delete all", 3),
+        control(Role::Button, "Next", 4),
+    ]
+}
+fn planned(then: &str) -> String {
+    format!(r#"{{"say":"","do":"click","label":"Bold","on":"e1","expect":"","then":[{then}]}}"#)
+}
+
+#[test]
+fn does_several_steps_it_knows_already_in_one_go() {
+    let both = planned(r#"{"do":"click","label":"Next","on":"e5","expect":""}"#);
+    let b = Bench::new("several", row_of_controls(), &[USE, &both, &says("Done.")]);
+    in_a_row(&b);
+    b.ask("bold and smart please");
+    let (log, asked) = (b.screen.log(), b.asked());
+    assert_eq!(
+        log.iter().filter(|line| line.starts_with("press")).count(),
+        2,
+        "{log:?} {}",
+        asked[2].chars().rev().take(2500).collect::<String>().chars().rev().collect::<String>()
+    );
+    assert!(b.asked()[2].contains("Then you clicked") && !b.asked()[2].contains("Otherwise do the next thing.\\nThen"), "{}", b.asked()[2]);
+}
+
+#[test]
+fn a_plan_ends_where_something_goes_another_way() {
+    let wrap = r#"{"do":"click","label":"Next","on":"e5","expect":""}"#;
+    // Nothing comes of the first one.
+    let b = Bench::new("plan-nothing", row_of_controls(), &[USE, &planned(wrap), &says("Hm.")]);
+    b.ask("bold and smart please");
+    assert!(b.asked()[2].contains("was not done (1)") && b.screen.log().iter().filter(|line| line.starts_with("press")).count() == 1);
+    // Something asks now.
+    let b = Bench::new("plan-dialog", row_of_controls(), &[USE, &planned(wrap), &says("Hm.")]);
+    in_a_row(&b);
+    b.screen.on_press("Bold", |world| world.tree.window.as_mut().unwrap().is_dialog = true);
+    b.ask("bold and smart please");
+    assert!(b.asked()[2].contains("was not done (1)") && b.screen.log().iter().filter(|line| line.starts_with("press")).count() == 1);
+    // What needs a look of its own is no part of a plan.
+    let b = Bench::new("plan-look", row_of_controls(), &[USE, &planned(r#"{"do":"wait","seconds":1,"for":"x","expect":""}"#), &says("Hm.")]);
+    in_a_row(&b);
+    b.ask("bold and smart please");
+    assert!(b.asked()[2].contains("was not done (1)"));
+}
+
+/// Every step of a plan is judged like any other, and a no ends all of it.
+#[test]
+fn a_plan_is_no_way_around_the_questions() {
+    let all = planned(r#"{"do":"click","label":"Delete all","on":"e4","expect":""},{"do":"click","label":"Next","on":"e5","expect":""}"#);
+    let b = Bench::new("plan-delete", row_of_controls(), &[USE, &all, &says("I did not.")]);
+    in_a_row(&b);
+    let seen = pictures::cards_refused(&b);
+    b.ask("bold and smart please");
+    assert_eq!(seen.lock().unwrap().len(), 1, "it asks before deleting");
+    let pressed = b.screen.log().into_iter().filter(|line| line.starts_with("press")).collect::<Vec<_>>();
+    assert_eq!(pressed.len(), 1, "{pressed:?}");
+    assert!(b.asked()[2].contains("was not done"));
+}

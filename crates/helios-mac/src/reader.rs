@@ -1002,6 +1002,184 @@ impl MacReader {
     }
 }
 
+/// So much of a page is read at most: parts, letters, and time.
+const PAGE_PARTS: usize = 14_000;
+const PAGE_LETTERS: usize = 200_000;
+const PAGE_TIME: std::time::Duration = std::time::Duration::from_millis(3500);
+/// So many parts of the window lie around the page: the bars and tabs of the browser.
+const MOST_AROUND_PAGE: usize = 400;
+
+/// The page that is shown in the window in front of this app. A tab that is not shown is not in the window.
+fn page_shown(pid: u32) -> Option<Ax> {
+    let [window] = Ax::app(pid)?.ask(["AXFocusedWindow"]).ok()?;
+    let mut waiting = VecDeque::from([ax(&window)?]);
+    for _ in 0..MOST_AROUND_PAGE {
+        let node = waiting.pop_front()?;
+        if kind(&node).as_deref() == Some("AXWebArea") {
+            return Some(node);
+        }
+        waiting.extend(node.all("AXChildren", 100));
+    }
+    None
+}
+
+/// Puts the text of a page together, line by line.
+struct Lines {
+    all: String,
+    line: String,
+    left: usize,
+    end: std::time::Instant,
+}
+impl Lines {
+    fn is_over(&self) -> bool {
+        self.left == 0 || self.all.len() + self.line.len() > PAGE_LETTERS || std::time::Instant::now() > self.end
+    }
+    fn break_line(&mut self) {
+        let line = self.line.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !line.trim_matches(['#', '|', ' ']).is_empty() {
+            self.all += &line;
+            self.all.push('\n');
+        }
+        self.line.clear();
+    }
+    /// `in_line`: whatever comes stays on this line, as in a headline or the cell of a table.
+    fn read(&mut self, node: &Ax, in_line: bool, depth: usize) {
+        if self.is_over() || depth > 90 {
+            return;
+        }
+        self.left -= 1;
+        let Ok([role, value]) = node.ask(["AXRole", "AXValue"]) else { return };
+        let role = text(&role).unwrap_or_default();
+        match role.as_str() {
+            "AXStaticText" => {
+                self.line += &text(&value).unwrap_or_default();
+                self.line.push(' ');
+            }
+            // A frame inside the page may be a password vault. Whatever it is, it is another page.
+            "AXWebArea" if depth > 0 => {}
+            "AXImage" | "AXButton" | "AXTextField" | "AXTextArea" | "AXPopUpButton" | "AXMenu" | "AXMenuBar" | "AXColumn" | "AXScrollBar" => {}
+            "AXHeading" => {
+                self.break_line();
+                self.line += "# ";
+                node.all("AXChildren", 60).iter().for_each(|part| self.read(part, true, depth + 1));
+                self.break_line();
+            }
+            "AXRow" => {
+                self.break_line();
+                for cell in node.all("AXChildren", 60) {
+                    self.read(&cell, true, depth + 1);
+                    self.line += "| ";
+                }
+                self.break_line();
+            }
+            "AXGroup" | "AXList" | "AXTable" | "AXWebArea" | "AXArticle" if !in_line => {
+                self.break_line();
+                node.all("AXChildren", 3000).iter().for_each(|part| self.read(part, false, depth + 1));
+                self.break_line();
+            }
+            _ => node.all("AXChildren", 500).iter().for_each(|part| self.read(part, in_line, depth + 1)),
+        }
+    }
+}
+
+/// How far apart the places are at which it is asked what lies there, in points: about a line of text, and a short word.
+const DOWN_APART: f64 = 24.0;
+const ACROSS_APART: f64 = 90.0;
+/// So long at most, and so many things.
+const LOOKS_ON_TOP: std::time::Duration = std::time::Duration::from_millis(450);
+const MOST_ON_TOP: usize = 90;
+/// What can be seen of a long page and was not reached by going through it: a menu that has opened over it, or what stands beside the text. It asks
+/// at many places what lies on top there, where nothing is known yet.
+fn on_top(pid: u32, window: Rect, known: &[Element]) -> (Vec<Element>, bool) {
+    let Some(app) = Ax::app(pid) else { return (vec![], false) };
+    let end = std::time::Instant::now() + LOOKS_ON_TOP;
+    let (mut found, mut seen, mut has_vault): (Vec<Element>, Vec<Ax>, bool) = (vec![], vec![], false);
+    let holds = |element: &Element, at: Point| {
+        !matches!(element.role, Role::Group | Role::Area | Role::List | Role::Table) && element.visible.is_some_and(|part| part.contains(at))
+    };
+    let alone = Limits { visited: 1, listed: 1, depth: 2, children: 30, total: std::time::Duration::from_millis(100) };
+    let mut y = window.y + DOWN_APART / 2.0;
+    while y < window.y + window.height {
+        let mut x = window.x + ACROSS_APART / 3.0;
+        while x < window.x + window.width {
+            let at = Point { x, y };
+            x += ACROSS_APART;
+            if std::time::Instant::now() > end || found.len() >= MOST_ON_TOP {
+                return (found, has_vault);
+            }
+            if known.iter().chain(&found).any(|element| holds(element, at)) {
+                continue;
+            }
+            let mut hit = std::ptr::null();
+            // SAFETY: a valid element, and the one that comes back belongs to us.
+            let hit = unsafe {
+                AXUIElementCopyElementAtPosition(raw(&app.0), at.x as f32, at.y as f32, &raw mut hit);
+                own(hit)
+            };
+            let Some(hit) = ax(&hit).filter(|hit| !seen.contains(hit)) else { continue };
+            // Before anything of it is read.
+            let is_vault = is_in_vault(&hit);
+            if is_vault != Some(false) {
+                has_vault |= is_vault == Some(true);
+                seen.push(hit);
+                continue;
+            }
+            // From what was hit outwards to what can be pressed. A mere text counts if nothing around it does anything.
+            let (mut node, mut best) = (Some(hit), None);
+            for _ in 0..5 {
+                let Some(here) = node else { break };
+                if seen.contains(&here) {
+                    best = None;
+                    break;
+                }
+                seen.push(here.clone());
+                let Some(thing) = Reading.look(&here) else { break };
+                if thing.is_page || thing.is_window || thing.is_app {
+                    break;
+                }
+                if tree::is_control(thing.role) {
+                    best = Some(here);
+                    break;
+                }
+                if best.is_none() && matches!(thing.role, Role::Text | Role::Heading | Role::Image) {
+                    best = Some(here.clone());
+                }
+                node = here.ask(["AXParent"]).ok().and_then(|[parent]| ax(&parent));
+            }
+            let Some(best) = best else { continue };
+            if known.iter().any(|element| native(element).is_ok_and(|one| *one == best)) {
+                continue;
+            }
+            let within = context(&best);
+            if !within.is_sure {
+                continue;
+            }
+            found.extend(tree::read(&Reading, vec![best], window, within, alone).0);
+        }
+        y += DOWN_APART;
+    }
+    (found, has_vault)
+}
+
+/// Whether one of the pages around this is a password vault. None if that cannot be found out: then nobody may look, but it is no vault either.
+fn is_in_vault(node: &Ax) -> Option<bool> {
+    let mut at = node.clone();
+    for _ in 0..MOST_PARENTS {
+        let kind = kind(&at)?;
+        if kind == "AXWebArea" {
+            let thing = Reading.look(&at)?;
+            if vaults::is_vault(&thing.leads_to) || thing.is_broken && thing.leads_to.is_empty() {
+                return Some(true);
+            }
+        }
+        if kind == "AXWindow" || kind == "AXApplication" {
+            return Some(false);
+        }
+        at = at.ask(["AXParent"]).ok().and_then(|[parent]| ax(&parent))?;
+    }
+    None
+}
+
 /// So many steps up from what has the keyboard.
 const BOX_STEPS: usize = 14;
 /// The largest part of a page around this that is still clearly smaller than the window: an opened menu, a question, a form.
@@ -1120,10 +1298,29 @@ impl ScreenReader for MacReader {
             }
         }
         (tree.elements, tree.truncated) = ([above.0, below].concat(), above.1 || is_cut);
+        // A question over it, a sheet, takes everything there, and then nothing of the page can be pressed.
+        if tree.truncated && !is_dialog && vaults::shows_pages(&app.id.0) {
+            let (found, has_vault) = on_top(app.pid, frame, &tree.elements);
+            tree.elements.extend(found);
+            if has_vault {
+                let mut known = self.known();
+                known.skipped.push(app.pid);
+                known.whole = None;
+                tree.has_vault = true;
+            }
+        }
         // What has the keyboard is needed for the rules, even if there was no room for it.
         if !tree.elements.iter().any(|element| element.states.contains(&State::Focused))
             && let Some(keyboard) = ax(&keyboard)
         {
+            // The walk has left out a vault that lies in a page. This way leads into its middle, so whoever is in one is not read either.
+            if vaults::shows_pages(&app.id.0) && is_in_vault(&keyboard) != Some(false) {
+                let mut known = self.known();
+                known.skipped.push(app.pid);
+                known.whole = None;
+                tree.has_vault = true;
+                return Ok(tree);
+            }
             // A menu or a question that a long page has just opened often stands at its very end, where nobody has got to. Whoever opens it
             // mostly puts the keyboard into it.
             if tree.truncated
@@ -1154,6 +1351,17 @@ impl ScreenReader for MacReader {
         Ok(tree)
     }
 
+    fn page_text(&self, app: &App) -> Result<Option<String>> {
+        let Some(page) = page_shown(app.pid) else { return Ok(None) };
+        let known = Reading.look(&page).filter(|thing| !thing.is_broken && !thing.leads_to.is_empty() && !vaults::is_vault(&thing.leads_to));
+        if known.is_none() || is_in_vault(&page) != Some(false) {
+            return Err(Problem::new(ErrorCode::VaultInFront));
+        }
+        let mut lines = Lines { all: String::new(), line: String::new(), left: PAGE_PARTS, end: std::time::Instant::now() + PAGE_TIME };
+        lines.read(&page, false, 0);
+        lines.break_line();
+        Ok(Some(lines.all))
+    }
     fn recheck(&self, element: &Element) -> Recheck {
         let Some((thing, label)) = native(element).ok().and_then(|node| tree::again(&Reading, node)) else { return Recheck::Gone };
         let frame = thing.frame.unwrap_or_default();

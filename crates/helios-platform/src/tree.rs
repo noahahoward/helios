@@ -77,19 +77,26 @@ pub struct Context {
     pub page: String,
     /// False if it could not be followed up to the window. Then nobody knows, and the rules have to ask.
     pub is_sure: bool,
+    /// What the window is called.
+    pub window: String,
 }
 impl Context {
     pub fn window() -> Self {
-        Self { around: "window".into(), in_page: false, page: String::new(), is_sure: true }
+        Self { around: "window".into(), in_page: false, page: String::new(), is_sure: true, window: String::new() }
     }
     pub fn unknown() -> Self {
-        Self { around: String::new(), in_page: false, page: String::new(), is_sure: false }
+        Self { around: String::new(), in_page: false, page: String::new(), is_sure: false, window: String::new() }
     }
     /// One step further in.
     pub fn enter(&mut self, thing: &Thing, label: &str) {
         self.around += &format!("/{:?}", thing.role).to_lowercase();
         // The title of a window or a page says what is in it and not what it is: "Terminal commands.txt" is no terminal.
-        let title = if thing.is_window || thing.is_page { "" } else { label };
+        // Browsers repeat it on a group inside. In a title a clock may run, and then everything in there would seem to be something else.
+        if thing.is_window {
+            self.window = label.into();
+        }
+        let is_title = thing.is_window || thing.is_page || thing.role == Role::Group && !label.is_empty() && label == self.window;
+        let title = if is_title { "" } else { label };
         for name in [title, &cut(&thing.identifier, LONGEST_LABEL)] {
             if !name.is_empty() {
                 self.around += &format!(" {name}");
@@ -150,7 +157,7 @@ fn words(thing: &Thing, label: &str) -> String {
     cut(thing.value.as_deref().filter(|value| !value.trim().is_empty()).unwrap_or(label), LONGEST_TEXT)
 }
 
-fn is_control(role: Role) -> bool {
+pub fn is_control(role: Role) -> bool {
     use Role::*;
     // No catch-all: a role that is added needs a decision here, or it is never listed and nobody learns its name.
     match role {
