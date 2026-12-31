@@ -64,11 +64,20 @@ struct Bench {
 }
 impl Bench {
     fn new(name: &str, elements: Vec<Element>, script: &[&str]) -> Self {
+        Self::with(name, elements, script, None, |_, _| None)
+    }
+    fn with(
+        name: &str,
+        elements: Vec<Element>,
+        script: &[&str],
+        vision: Option<PathBuf>,
+        eyes: impl FnOnce(&Arbiter, &StopSignal) -> Option<crate::Eyes>,
+    ) -> Self {
         let folder = std::env::temp_dir().join(format!("helios-screen-{name}-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         let (engine, hands, signal, arbiter) = (ScriptedEngine::new(script), Arc::new(Log::default()), StopSignal::default(), Arbiter::default());
         let keeper = Keeper::new(Arc::new(engine.clone()), "/engine".into(), folder.clone(), |_| Ok(16_384));
-        keeper.choose(Some(Model { name: "Holo".into(), weights: "/w".into(), vision: None, repairs: vec![] }));
+        keeper.choose(Some(Model { name: "Holo".into(), weights: "/w".into(), vision, repairs: vec![] }));
         let screen = FakeScreen::new("com.apple.TextEdit", "TextEdit", elements);
         let approvals = Approvals::new(signal.clone());
         let hand = Hand {
@@ -83,8 +92,9 @@ impl Bench {
             goes_along: Arc::new(|| true),
             own_pid: 1,
         };
+        let eyes = eyes(&arbiter, &signal);
         let settings = Settings::open(&folder.join("settings.json"));
-        let answers = Arc::new(Answers::new(keeper, hands.clone(), signal.clone(), settings).with_screen(Screen { hand, takeover: None }));
+        let answers = Arc::new(Answers::new(keeper, hands.clone(), signal.clone(), settings).with_screen(Screen { hand, takeover: None, eyes }));
         Self { answers, engine, screen, hands, signal, arbiter, approvals, folder }
     }
     fn ask(&self, words: &str) -> Vec<Phase> {
@@ -110,6 +120,9 @@ impl Drop for Bench {
         let _ = fs::remove_dir_all(&self.folder);
     }
 }
+
+#[path = "picture_tests.rs"]
+mod pictures;
 
 const USE: &str = r#"{"say":"","do":"use_app","name":"TextEdit"}"#;
 const CLICK: &str = r#"{"say":"Making it bold.","do":"click","on":"e1","expect":""}"#;

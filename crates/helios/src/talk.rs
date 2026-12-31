@@ -286,7 +286,7 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
             goes_along: Arc::new(|| true),
             own_pid: std::process::id(),
         };
-        let answers = Answers::new(keeper.clone(), seen.clone(), signal.clone(), settings.clone()).with_screen(Screen { hand, takeover: None });
+        let answers = Answers::new(keeper.clone(), seen.clone(), signal.clone(), settings.clone()).with_screen(Screen { hand, takeover: None, eyes: None });
         let (start, told) = (Instant::now(), Mutex::new(Phase::Idle));
         let mut earlier = String::new();
         for words in words.split(" // ") {

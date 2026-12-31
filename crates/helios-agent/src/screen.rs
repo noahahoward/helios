@@ -3,7 +3,8 @@
 //! decided in `act`.
 use crate::{
     NewTask, Phase, Question, Reply,
-    act::{Hand, Verdict, Work},
+    act::{Hand, Verdict, Work, point},
+    eyes::{Eyes, Sight},
     scene::Scene,
 };
 use helios_actions::{Action, Choices, Step, text::clean};
@@ -13,6 +14,7 @@ use helios_platform::{App, Tree};
 use std::{
     collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
+    time::Instant,
 };
 
 /// Actions before the user is asked whether it should go on.
@@ -30,6 +32,8 @@ pub struct Screen {
     pub hand: Hand,
     /// Notices when the user takes the mouse or the keyboard. Runs only while Helios works in an app.
     pub takeover: Option<Takeover>,
+    /// For models that see. Without them every model works from the list of controls alone.
+    pub eyes: Option<Eyes>,
 }
 
 /// One task that works in an app. While it exists, the user's hands are watched.
@@ -44,6 +48,10 @@ pub(crate) struct Seat<'a> {
     /// How often an action was tried on the same screen, and whether something came of it.
     tried: HashMap<u64, (usize, bool)>,
     is_challenged: bool,
+    /// None if the model cannot see.
+    sight: Option<Sight<'a>>,
+    /// What the model is told about the picture, or about why there is none. Empty if it cannot see.
+    about_picture: &'static str,
 }
 impl Drop for Seat<'_> {
     fn drop(&mut self) {
@@ -54,21 +62,22 @@ impl Drop for Seat<'_> {
 }
 
 /// The actions there are, for the instructions. They are the same for the whole talk, so the engine has to read them only once.
-pub(crate) fn lines() -> Vec<&'static str> {
+pub(crate) fn lines(sees: bool) -> Vec<&'static str> {
     let one = || vec!["e1".to_string()];
     let any = vec!["e1".to_string(), "e2".to_string()];
-    Choices { pressable: one(), editable: one(), scrollable: one(), any, has_menu: true, can_look: false, can_point: false }.lines()
+    Choices { pressable: one(), editable: one(), scrollable: one(), any, has_menu: true, can_look: false, can_point: sees, can_drag_at: false }.lines()
 }
 
 impl Screen {
     /// Begins to work in the app with this name. The app from which the user asked needs nothing opened. `find` knows the real
-    /// names of all others. Without a seat it was not to be, and the line says why.
+    /// names of all others. Without a seat it was not to be, and the line says why. A model that `sees` gets the picture as well.
     pub(crate) fn sit(
         &self,
         name: &str,
         find: &dyn Fn(&str) -> Option<String>,
         task: &NewTask,
         by_user: &str,
+        sees: bool,
         stop: StopToken,
     ) -> Result<(Option<Seat<'_>>, String)> {
         let front = || self.hand.apps.front().filter(|app| app.pid != self.hand.own_pid);
@@ -82,8 +91,19 @@ impl Screen {
         if let Some(app) = &task.starting_app {
             work.expects(app); // the user has asked from there
         }
-        let mut seat =
-            Seat { screen: self, work, now: None, steps: 0, limit: MANY_STEPS, failures: 0, last: None, tried: HashMap::new(), is_challenged: false };
+        let mut seat = Seat {
+            screen: self,
+            work,
+            now: None,
+            steps: 0,
+            limit: MANY_STEPS,
+            failures: 0,
+            last: None,
+            tried: HashMap::new(),
+            is_challenged: false,
+            sight: self.eyes.as_ref().filter(|_| sees).map(Eyes::open),
+            about_picture: "",
+        };
         if let Some(takeover) = &self.takeover {
             takeover.start();
         }
@@ -148,11 +168,20 @@ impl Seat<'_> {
         if let Some(cursor) = &self.screen.hand.cursor {
             cursor.show(helios_platform::Cursor::Observing);
         }
-        let scene = self.screen.hand.read(&self.work.app)?;
+        let since = Instant::now();
+        let mut scene = self.screen.hand.read(&self.work.app)?;
+        if let Some(sight) = &mut self.sight {
+            (scene.view, self.about_picture) = sight.see(&scene, since, &self.screen.hand.arbiter);
+        }
         let window = scene.tree.window.as_ref().map(|window| format!("window \"{}\"\n", clean(&window.title))).unwrap_or_default();
         let words = window + &scene.outline();
         self.now = Some((scene, words.clone(), epoch));
         Ok(words)
+    }
+
+    /// The picture that belongs to it, as a JPEG, and a line about it. Both are empty if the model cannot see.
+    pub fn picture(&self) -> (Option<Vec<u8>>, &'static str) {
+        (self.now.as_ref().and_then(|(scene, ..)| scene.view.as_ref()).map(|view| view.jpeg.clone()), self.about_picture)
     }
 
     pub fn choices(&self) -> Option<Choices> {
@@ -176,7 +205,8 @@ impl Seat<'_> {
             Action::Drag { from, to } => format!("dragged {} to {}", name(from), name(to)),
             Action::Menu(path) => format!("chose {} from the menu", path.join(" > ")),
             Action::OpenApp(what) | Action::OpenPath(what) => format!("opened {what}"),
-            Action::Look(_) | Action::Wait { .. } | Action::ClickAt { .. } | Action::DragAt { .. } => "looked and waited".into(),
+            Action::ClickAt { .. } => "clicked a place in the picture".into(),
+            Action::Look(_) | Action::Wait { .. } | Action::DragAt { .. } => "looked and waited".into(),
         }
     }
 
@@ -195,8 +225,12 @@ impl Seat<'_> {
             return Ok(AGAIN.into());
         }
         let hand = &self.screen.hand;
+        let pointed = if let Action::ClickAt { x, y } = step.action { scene.view.clone().map(|view| (view.place(x, y), view)) } else { None };
         match hand.act(&mut self.work, scene, step, epoch, stop) {
-            Ok(outcome) => {
+            Ok(mut outcome) => {
+                if let Some((at, view)) = pointed {
+                    point::weigh(&mut outcome, &view, at);
+                }
                 let has_worked = matches!(outcome.verdict, Verdict::Confirmed | Verdict::Unexpected);
                 self.failures = if has_worked { 0 } else { self.failures + 1 };
                 let tried = self.tried.entry(key).or_insert((0, has_worked));

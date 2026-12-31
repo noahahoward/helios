@@ -1,14 +1,14 @@
 //! The parts for macOS, put together.
 use helios_agent::{
-    Approvals, Screen,
+    Approvals, Eyes, Screen,
     act::{Hand, Leads},
 };
 use helios_core::{Arbiter, Settings, StopSignal, paths};
 use helios_engine::{Engines, Keeper};
 use helios_fast::{Fingers, Takeover};
 use helios_mac::{
-    Keychain, MacApps, MacCages, MacComputer, MacDesk, MacInput, MacListener, MacOverlay, MacPermissions, MacReader, MacSession, MacShortcuts, MacSound,
-    MacSpeaker, MacSurroundings,
+    Keychain, MacApps, MacCages, MacComputer, MacDesk, MacFeed, MacInput, MacListener, MacOverlay, MacPermissions, MacReader, MacSession, MacShortcuts,
+    MacSound, MacSpeaker, MacSurroundings,
 };
 use helios_models::{CagedFetch, Library, Outside, Search, outside::Job};
 use helios_platform::AppId;
@@ -110,6 +110,8 @@ pub fn screen(
         }
     });
     let takeover = Takeover::new(input, fingers.clone(), arbiter.clone(), watches(approvals.clone()));
+    // Runs only while a model that sees works in an app, and asks for its permission only then.
+    let eyes = Eyes::new(Arc::new(MacFeed::default()), Arc::new(MacPermissions), &arbiter, signal);
     let settings = settings.clone();
     let hand = Hand {
         cursor,
@@ -123,7 +125,7 @@ pub fn screen(
         goes_along: Arc::new(move || settings.get(&helios_core::settings::POINTER_GOES_ALONG)),
         own_pid: std::process::id(),
     };
-    Screen { hand, takeover: Some(takeover) }
+    Screen { hand, takeover: Some(takeover), eyes: Some(eyes) }
 }
 
 #[cfg(test)]

@@ -239,3 +239,54 @@ unsafe extern "C" {
     pub fn AXValueGetValue(value: Ref, kind: u32, into: *mut c_void) -> bool;
     pub fn CFGetTypeID(value: Ref) -> usize;
 }
+
+pub const kCVPixelFormatType_32BGRA: u32 = u32::from_be_bytes(*b"BGRA");
+pub const kCVPixelBufferLock_ReadOnly: u64 = 1;
+
+/// A time as media count it: `value` parts, of which `timescale` make a second. Valid with the first flag.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CMTime {
+    pub value: i64,
+    pub timescale: i32,
+    pub flags: u32,
+    pub epoch: i64,
+}
+// SAFETY: the same members in the same order as in the header.
+unsafe impl objc2::Encode for CMTime {
+    const ENCODING: objc2::Encoding = objc2::Encoding::Struct("?", &[i64::ENCODING, i32::ENCODING, u32::ENCODING, i64::ENCODING]);
+}
+
+#[link(name = "CoreMedia", kind = "framework")]
+unsafe extern "C" {
+    pub fn CMSampleBufferGetImageBuffer(sample: Ref) -> Ref;
+    pub fn CMSampleBufferGetSampleAttachmentsArray(sample: Ref, create: u8) -> Ref;
+}
+#[link(name = "CoreVideo", kind = "framework")]
+unsafe extern "C" {
+    pub fn CVPixelBufferLockBaseAddress(buffer: Ref, flags: u64) -> i32;
+    pub fn CVPixelBufferUnlockBaseAddress(buffer: Ref, flags: u64) -> i32;
+    pub fn CVPixelBufferGetBaseAddress(buffer: Ref) -> *mut u8;
+    pub fn CVPixelBufferGetBytesPerRow(buffer: Ref) -> usize;
+    pub fn CVPixelBufferGetWidth(buffer: Ref) -> usize;
+    pub fn CVPixelBufferGetHeight(buffer: Ref) -> usize;
+    pub fn CVPixelBufferGetPixelFormatType(buffer: Ref) -> u32;
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct TimeVal {
+    pub seconds: i64,
+    pub micros: i32,
+}
+/// `struct rusage`. Only its beginning is of interest: the time spent in the program and in the system for it.
+#[repr(C)]
+#[derive(Default)]
+pub struct RUsage {
+    pub user: TimeVal,
+    pub system: TimeVal,
+    pub rest: [i64; 14],
+}
+unsafe extern "C" {
+    pub fn getrusage(who: i32, usage: *mut RUsage) -> i32;
+}

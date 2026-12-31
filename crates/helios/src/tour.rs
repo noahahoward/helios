@@ -546,10 +546,7 @@ fn numbers(shot: &dyn Fn() -> helios_platform::Shot, mut elements: Vec<helios_pl
     let ((_, first_read), (lines, second_read)) = (read(), read());
     let lines = lines.unwrap_or_default();
     let (count, sure, before) = (lines.len(), lines.iter().filter(|line| line.1 >= 0.4).count(), elements.len());
-    // Whether places in the picture are places on the screen: words that only one control has, and that lie on it.
-    let says = |line: &str| elements.iter().filter(|one| one.label == line || one.value.as_deref() == Some(line)).map(|one| one.frame).collect::<Vec<_>>();
-    let pairs: Vec<_> = lines.iter().filter_map(|(text, _, at)| if let [frame] = says(text)[..] { Some((frame, at.center())) } else { None }).collect();
-    let (same, on_it) = (pairs.len(), pairs.iter().filter(|(frame, at)| frame.contains(*at)).count());
+    let (same, on_it) = places(&lines, &elements);
     picture::add_seen(&mut elements, lines);
     format!(
         "{width} x {height} pixels of {} x {} points | picture: first {first} ms, median {} ms, longest {} ms | two in a row the same: {}, {print_time} ms \
@@ -563,6 +560,96 @@ fn numbers(shot: &dyn Fn() -> helios_platform::Shot, mut elements: Vec<helios_pl
         prints[0].is_some() && !prints[0].as_ref().zip(prints[1].as_ref()).is_some_and(|(one, other)| one.differs(other)),
         elements.len() - before,
     )
+}
+
+/// Whether places in the picture are places on the screen: how many words only one control has, and how many of these lie on it.
+fn places(lines: &[(String, f32, helios_core::Rect)], elements: &[helios_platform::Element]) -> (usize, usize) {
+    let says = |line: &str| elements.iter().filter(|one| one.label == line || one.value.as_deref() == Some(line)).map(|one| one.frame).collect::<Vec<_>>();
+    let pairs: Vec<_> = lines.iter().filter_map(|(text, _, at)| if let [frame] = says(text)[..] { Some((frame, at.center())) } else { None }).collect();
+    (pairs.len(), pairs.iter().filter(|(frame, at)| frame.contains(*at)).count())
+}
+
+/// `helios --feed FILE APP…`: runs the picture of the front window of each of these running apps for five seconds, and writes only
+/// numbers about it into the file, never what is in it. Presses nothing and asks for no permission; at the very first start macOS
+/// itself may ask. Started with `open`, like `--read`.
+pub fn feed() -> Result<(), Box<dyn Error>> {
+    use helios_mac::{MacCapture, MacFeed, busy};
+    use helios_platform::{Capture, Feed, Limits, ScreenReader};
+
+    const RUNS: Duration = Duration::from_secs(5);
+    let reader = helios_mac::MacReader::default();
+    let mut arguments = std::env::args().skip(2);
+    let file = arguments.next().ok_or("helios --feed FILE APP…")?;
+    let limits = Limits { visited: 1500, listed: 220, depth: 30, children: 80, total: Duration::from_millis(600) };
+    let since = |start: Instant| start.elapsed().as_millis();
+    let mut report = String::new();
+    for name in arguments {
+        let Some(app) = MacApps.running().into_iter().find(|app| app.name == name) else {
+            report += &format!("## {name}: does not run\n");
+            continue;
+        };
+        let tree = reader.read(&app, limits);
+        let Some((window, elements)) = tree.ok().and_then(|tree| Some((tree.window?, tree.elements))) else {
+            report += &format!("## {name}: no window that can be read\n");
+            continue;
+        };
+        let feed = MacFeed::default();
+        let start = Instant::now();
+        if let Err(problem) = feed.watch(&app, &window) {
+            report += &format!("## {name}: does not begin, {:?} {} after {} ms\n", problem.code, problem.detail, since(start));
+            continue;
+        }
+        let begun = since(start);
+        let picture = match feed.newest(start) {
+            Ok(picture) => picture,
+            Err(problem) => {
+                report += &format!("## {name}: begins after {begun} ms, no frame, {:?} {} after {} ms\n", problem.code, problem.detail, since(start));
+                continue;
+            }
+        };
+        let first = since(start);
+        // Only running, as while a model thinks.
+        let (before, work) = (feed.counted(), busy());
+        std::thread::sleep(RUNS);
+        let (after, work) = (feed.counted(), busy().saturating_sub(work));
+        // What every step of a model costs.
+        let wait = |_| {
+            let start = Instant::now();
+            let is_there = feed.newest(start).is_ok();
+            (since(start), is_there)
+        };
+        let mut waits: Vec<_> = (0..11).map(wait).collect();
+        waits.sort_unstable();
+        let start = Instant::now();
+        let bytes = feed.jpeg(&picture).map_or(0, |bytes| bytes.len());
+        let packed = since(start);
+        let (same, on_it) = places(&MacCapture.read_text(&picture).unwrap_or_default(), &elements);
+        let start = Instant::now();
+        feed.stop();
+        let (stopped, is_gone) = (since(start), feed.newest(Instant::now()).is_err());
+        std::thread::sleep(Duration::from_millis(500));
+        let left = feed.counted();
+        std::thread::sleep(Duration::from_millis(500));
+        report += &format!(
+            "## {name}: {} x {} pixels of {} x {} points | begins after {begun} ms, first frame after {first} ms | in {} s {} frames, {} times \"the same\", \
+             Helios itself worked {} ms | newest frame: median {} ms, longest {} ms, {} of 11 | JPEG {bytes} bytes, {packed} ms | {same} lines with the words of \
+             one control, {on_it} of these lie on it | stop: {stopped} ms, frame gone: {is_gone}, more frames half a second later: {}\n",
+            picture.width,
+            picture.height,
+            picture.captured.width,
+            picture.captured.height,
+            RUNS.as_secs(),
+            after.0 - before.0,
+            after.1 - before.1,
+            work.as_millis(),
+            waits[5].0,
+            waits[10].0,
+            waits.iter().filter(|(_, ok)| *ok).count(),
+            feed.counted().0 - left.0,
+        );
+    }
+    fs::write(file, report)?;
+    Ok(())
 }
 
 /// `helios --hear FILE`: the voice of the system speaks ten sentences into memory and the dictation of the system writes them down,

@@ -256,11 +256,26 @@ fn effects<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
 }
 
 /// Whether what lies at a place in the picture is a control with a name. A model that chooses one from the list knows what it is.
-/// One that points at a picture has only seen something: what has no name, or is only a word or an image, may do anything.
+/// One that points at a picture has only seen something, so only kinds that do as a whole what their name says count. Rows and
+/// cells are not among them: something without a name may lie inside, such as a bin, and the system names only what is around it.
 fn is_known_control(target: &Target) -> bool {
     let has_name = std::iter::once(&target.label).chain(&target.names).any(|name| !words::plain(name).trim().is_empty());
-    let is_control =
-        !matches!(target.role, Role::Text | Role::Heading | Role::Image | Role::SeenText | Role::Group | Role::List | Role::Table | Role::Area | Role::Other);
+    let is_control = matches!(
+        target.role,
+        Role::Button
+            | Role::Link
+            | Role::Field
+            | Role::TextArea
+            | Role::SecureField
+            | Role::Checkbox
+            | Role::Radio
+            | Role::Popup
+            | Role::MenuItem
+            | Role::Tab
+            | Role::Slider
+            | Role::Stepper
+            | Role::Disclosure
+    );
     has_name && is_control
 }
 

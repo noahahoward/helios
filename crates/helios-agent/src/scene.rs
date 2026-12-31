@@ -1,5 +1,6 @@
 //! A window as it was read, and everything the safety rules have to know about an action in it. Nothing here comes from the
 //! words of the model, except the action itself.
+use crate::eyes::View;
 use helios_actions::{
     Action, Assessment, Choices, Facts, File, Role, Save, Target, assess,
     text::clean,
@@ -7,7 +8,10 @@ use helios_actions::{
 };
 use helios_core::{ErrorCode, Point, Problem, Rect, Result};
 use helios_platform::{AppId, Element, State, Tree, tree};
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 /// Letters of the outline a model gets.
 const OUTLINE: usize = 12_000;
@@ -20,6 +24,23 @@ const SAVE_NAME: &str = "saveAsNameTextField";
 
 pub struct Scene {
     pub tree: Tree,
+    /// The picture the model got with it, if any.
+    pub view: Option<Arc<View>>,
+    /// Where in this picture the model wants to click.
+    pub spot: Option<Spot>,
+}
+
+/// A place on the screen, and the control the app says lies there. None if nobody knows.
+pub struct Spot {
+    pub at: Point,
+    pub hit: Option<Element>,
+}
+impl Spot {
+    /// What the cursor marks.
+    pub fn around(&self) -> Rect {
+        let small = Rect::new(self.at.x - 12.0, self.at.y - 12.0, 24.0, 24.0);
+        self.hit.as_ref().and_then(|hit| hit.visible).unwrap_or(small)
+    }
 }
 
 /// What is true about the task and the computer at this moment.
@@ -76,7 +97,7 @@ fn gap(one: Rect, other: Rect) -> f64 {
 
 impl Scene {
     pub fn new(tree: Tree) -> Self {
-        Self { tree }
+        Self { tree, view: None, spot: None }
     }
 
     fn numbered(&self) -> impl Iterator<Item = (String, &Element)> {
@@ -109,7 +130,8 @@ impl Scene {
             any: ids(&|_| true),
             has_menu: !self.tree.menu.is_empty(),
             can_look: false,
-            can_point: false,
+            can_point: self.view.is_some(),
+            can_drag_at: false,
         }
     }
 
@@ -124,7 +146,8 @@ impl Scene {
             // In an open menu the chosen item has the keyboard, whatever the window behind it says.
             Action::Press { .. } if self.tree.menu_is_open => (self.chosen_item(), None),
             Action::Press { .. } | Action::Menu(_) => (self.focused(), None),
-            Action::Look(_) | Action::Wait { .. } | Action::OpenApp(_) | Action::OpenPath(_) | Action::ClickAt { .. } | Action::DragAt { .. } => (None, None),
+            Action::ClickAt { .. } => (self.spot.as_ref().and_then(|spot| spot.hit.as_ref()), None),
+            Action::Look(_) | Action::Wait { .. } | Action::OpenApp(_) | Action::OpenPath(_) | Action::DragAt { .. } => (None, None),
         })
     }
 
@@ -295,6 +318,15 @@ impl Scene {
         all.extend(nearby.into_iter().filter(|text| is_price(text)));
         all.extend(self.question(target));
         all
+    }
+
+    /// Where in the window the chosen place lies, for the user, who has to decide about it.
+    pub fn spot_in_words(&self) -> String {
+        let (Some(spot), Some(window)) = (&self.spot, &self.tree.window) else { return String::new() };
+        let third = |place: f64, start: f64, length: f64| (((place - start) / length * 3.0).max(0.0) as usize).min(2);
+        let (down, across) = (third(spot.at.y, window.frame.y, window.frame.height), third(spot.at.x, window.frame.x, window.frame.width));
+        let words = [["top left", "top", "top right"], ["left", "middle", "right"], ["bottom left", "bottom", "bottom right"]][down][across];
+        format!("{words} of the window")
     }
 
     /// Where the pointer has to go for this control: the middle of the part that can be seen.
