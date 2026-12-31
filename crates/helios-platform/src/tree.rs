@@ -258,8 +258,9 @@ impl<S: Source> Walk<'_, S> {
         if thing.is_page && !place.is_put_off {
             return self.pages.push((node.clone(), place));
         }
-        // A vault inside a page, such as the menu an extension lays over a field. Nothing in it is looked at.
-        if thing.is_page && helios_actions::vaults::is_vault(&thing.leads_to) {
+        // A vault inside a page, such as the menu an extension lays over a field. Nothing in it is looked at, nor in a page whose
+        // address could not be read.
+        if thing.is_page && (helios_actions::vaults::is_vault(&thing.leads_to) || thing.is_broken && thing.leads_to.is_empty()) {
             self.has_vault = true;
             return;
         }
@@ -713,6 +714,8 @@ mod tests {
             read_noting_vaults(&(&pretend, std::marker::PhantomData), vec![&root], WINDOW, Context::window(), LIMITS).2
         };
         assert!(has_vault("about:logins") && !has_vault("https://example.com/"));
+        let unread = with(page(""), |area| area.is_broken = true);
+        assert_eq!(lines(&fake(Role::Group, "", vec![unread])), "", "its address could not be read");
     }
 
     #[test]
