@@ -27,7 +27,9 @@ fn two(name: &str, quick: &[&str], plans: &[&str]) -> Two {
     with_fits(name, quick, plans, |_| Ok(16_384))
 }
 fn with_fits(name: &str, quick: &[&str], plans: &[&str], fits: impl Fn(&Model) -> Result<u64, Problem> + Send + Sync + 'static) -> Two {
-    let mut b = Bench::new(name, bold(), quick);
+    beside(Bench::new(name, bold(), quick), name, plans, fits)
+}
+fn beside(mut b: Bench, name: &str, plans: &[&str], fits: impl Fn(&Model) -> Result<u64, Problem> + Send + Sync + 'static) -> Two {
     let folder = std::env::temp_dir().join(format!("ht-{name}-{}", std::process::id()));
     let strong = ScriptedEngine::new(plans);
     let keeper = Keeper::new(Arc::new(strong.clone()), "/engine".into(), folder.clone(), fits);
@@ -248,5 +250,23 @@ fn a_side_question_ends_quietly_when_the_model_makes_room() {
         assert!(side().is_ok_and(|text| text.ends_with("back")), "{name}: it takes a form as before");
         keeper.end();
         let _ = fs::remove_dir_all(folder);
+    }
+}
+
+/// What can be done by a place in the picture belongs in the brief, or a plan for a video or a drawing could name no way.
+#[test]
+fn the_brief_says_what_a_model_that_sees_can_do() {
+    for (name, has_vision) in [("t-sees", true), ("t-nosee", false)] {
+        let (feed, permissions) = (helios_test::FakeFeed::new(), helios_test::FakePermissions::default());
+        permissions.set(|granted| granted.screen = true);
+        let allows = Arc::new(permissions.clone());
+        let b = Bench::with(name, bold(), &[USE, THINK, &says("No.")], has_vision.then(|| "/v".into()), |arbiter, signal| {
+            Some(crate::Eyes::new(feed, allows, arbiter, signal))
+        });
+        let t = beside(b, name, &[PLAN], |_| Ok(16_384));
+        t.b.last("what is in this window?");
+        let plan = t.plans()[0].clone();
+        assert_eq!((plan.contains("click_at"), plan.contains("gets a picture of the window")), (has_vision, has_vision), "{plan}");
+        assert!(!plan.contains("data:image"));
     }
 }

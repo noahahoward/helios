@@ -123,6 +123,8 @@ const THOUGHT: &str = "a plan";
 /// What of a task goes to the model that thinks.
 struct Consulted<'a> {
     question: &'a Message,
+    /// The model that talks gets a picture of the window and can click into it.
+    sees: bool,
     wish: String,
     tools: &'a [Tool],
     seen: &'a Option<(String, String)>,
@@ -426,7 +428,7 @@ impl Answers {
             if let Some((thinker, quick)) = strong {
                 let is_struggling = may != May::Answer && choices.is_some() && seat.as_ref().is_some_and(Seat::is_struggling);
                 if let Some(why) = thoughts.due(&wish(&by_user, said_before), is_struggling, turns) {
-                    let consulted = Consulted { question: &question, wish: wish(&by_user, said_before), tools: &tools, seen: &seen };
+                    let consulted = Consulted { question: &question, sees, wish: wish(&by_user, said_before), tools: &tools, seen: &seen };
                     let told = self.consult((thinker, quick), why, consulted, record, stop, report)?;
                     outside |= told.1;
                     if !told.1 {
@@ -588,7 +590,7 @@ impl Answers {
                     report(Phase::Saying(say));
                 }
                 thoughts.asked();
-                let consulted = Consulted { question: &question, wish: wish(&by_user, said_before), tools: &tools, seen: &seen };
+                let consulted = Consulted { question: &question, sees, wish: wish(&by_user, said_before), tools: &tools, seen: &seen };
                 let told = self.consult((thinker, quick), Why::Model(asks.clone()), consulted, record, stop, report)?;
                 outside |= told.1;
                 if !told.1 {
@@ -754,7 +756,10 @@ impl Answers {
         let asks = if let Why::Model(asks) = &why { Some(asks.as_str()) } else { None };
         let mut actions: Vec<_> = consulted.tools.iter().filter(|tool| !matches!(tool, Tool::Answer | Tool::Think)).map(|tool| tool.line()).collect();
         if consulted.tools.contains(&Tool::UseApp) {
-            actions.extend(screen::lines(false));
+            actions.extend(screen::lines(consulted.sees));
+            if consulted.sees {
+                actions.push("The assistant also gets a picture of the window it works in. You do not.");
+            }
         }
         let screen = consulted.seen.as_ref().map(|(app, window)| (app.as_str(), window.as_str()));
         let brief = Brief {
