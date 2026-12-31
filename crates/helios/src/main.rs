@@ -67,6 +67,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return tour::hear();
     }
 
+    let is_quiet = std::env::args().any(|word| word == "--quiet");
+    let Some(_only) = paths::only_one(&paths::support()) else {
+        if !is_quiet {
+            helios_mac::show_the_first();
+        }
+        return Ok(());
+    };
     log::start(&paths::logs());
     let settings = Settings::open(&paths::support().join("settings.json"));
     let shelf = parts::shelf(&settings);
@@ -111,7 +118,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     app.keep_actions(habits);
     app.keep_history(parts::history(), parts::computer(), parts::about(), paths::logs());
     app.connect_outside(known, outside_search);
-    app.start(std::env::args().any(|word| word == "--quiet"));
+    app.start(is_quiet);
     slint::run_event_loop_until_quit()?;
     Ok(())
 }

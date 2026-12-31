@@ -14,7 +14,7 @@ use objc2::{
 use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy, NSEvent, NSEventMask,
     NSEventModifierFlags, NSEventType, NSModalResponseOK, NSNormalWindowLevel, NSOpenPanel, NSPasteboard, NSPasteboardTypeString, NSRunningApplication,
-    NSScreen, NSSound, NSStatusWindowLevel, NSView, NSWindow, NSWindowCollectionBehavior, NSWorkspace,
+    NSSavePanel, NSScreen, NSSound, NSStatusWindowLevel, NSView, NSWindow, NSWindowCollectionBehavior, NSWorkspace,
 };
 use objc2_core_graphics::{CGEvent, CGEventField};
 use objc2_foundation::{NSAppleEventManager, NSBundle, NSError, NSNotification, NSNotificationCenter, NSNumber, NSOperationQueue, NSURL};
@@ -308,6 +308,17 @@ impl Desk for MacDesk {
             return vec![];
         }
         panel.URLs().iter().filter_map(|url| url.path()).map(|path| PathBuf::from(path.to_string())).collect()
+    }
+
+    fn save_as(&self, name: &str) -> Option<PathBuf> {
+        let panel = NSSavePanel::savePanel(self.main);
+        panel.setNameFieldStringValue(&text(name));
+        panel.setCanCreateDirectories(true);
+        self.come_to_front();
+        if panel.runModal() != NSModalResponseOK {
+            return None;
+        }
+        Some(PathBuf::from(panel.URL()?.path()?.to_string()))
     }
 
     fn confirm(&self, question: &str, detail: &str, yes: &str) -> bool {

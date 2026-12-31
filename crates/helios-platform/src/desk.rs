@@ -80,6 +80,8 @@ pub trait Desk {
 
     /// Waits for the user. Meanwhile news go on arriving.
     fn choose(&self, what: Choice) -> Vec<PathBuf>;
+    /// Asks where to save something, with this name to begin with. The system asks before a file is replaced. Waits for the user.
+    fn save_as(&self, name: &str) -> Option<PathBuf>;
     /// Waits for the user. Escape means no.
     fn confirm(&self, question: &str, detail: &str, yes: &str) -> bool;
     /// Bundle identifier or program path, and the name.

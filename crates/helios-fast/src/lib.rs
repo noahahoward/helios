@@ -1,6 +1,7 @@
 //! The part of Helios that moves: mouse, keys, its own browser window and the controllers that play in it.
 #![forbid(unsafe_code)]
 pub mod blocks;
+pub mod build;
 pub mod controller;
 pub mod fingers;
 pub mod games;

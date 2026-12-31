@@ -233,6 +233,52 @@ fn names_of_people_and_wishes_that_lean_on_the_talk_are_not_saved() {
     }
 }
 
+/// Only ways to say it that never mean anything else.
+#[test]
+fn a_wish_in_nearly_the_same_words_is_the_same_wish() {
+    use crate::habits::{filled, wish};
+    for same in [
+        &["turn on captions", "turn the captions on", "Switch captions on, please", "switch on the subtitles", "enable captions"][..],
+        &["turn off autoplay", "turn autoplay off", "disable autoplay"],
+        &["turn up the volume", "turn the volume up"],
+        &["full screen", "fullscreen", "go full-screen", "enter full screen", "go to fullscreen", "go into full screen"],
+        &["open a new tab", "new tab", "make a new tab", "open up a new tab", "open another tab", "create new tab"],
+        &["resume the video", "unpause my video", "resume the vid"],
+        &["change the color", "change the colour"],
+    ] {
+        for one in same {
+            assert!(wish(one).is_some() && wish(one) == wish(same[0]), "{one}: {:?} and {:?}", wish(one), wish(same[0]));
+        }
+    }
+    for (one, other) in [
+        ("turn captions on", "turn captions off"),
+        ("don't turn captions on", "turn captions on"),
+        ("exit full screen", "full screen"),
+        ("open a new tab", "open a new window"),
+        ("open the tab", "open a new tab"),
+        ("pause the video", "stop the video"),
+        ("switch the tab", "turn the tab"),
+        ("turn the page", "turn on the page"),
+    ] {
+        assert_ne!(wish(one), wish(other), "{one}");
+    }
+    assert_eq!(filled("search for {}", "search for subtitles").as_deref(), Some("subtitles"));
+}
+
+/// Saved by a version that kept the words as they were said.
+#[test]
+fn an_older_file_is_found_with_other_words_too() {
+    let b = taught("habit-older", &[]);
+    let mut other = Bench::new("habit-older-read", vec![], &[]);
+    fs::copy(file(&b), file(&other)).unwrap();
+    let text = saved(&other).replace(r#""wish":"pause video""#, r#""wish":"turn video off""#);
+    fs::write(file(&other), text).unwrap();
+    restart(&mut other);
+    film(&other);
+    assert_eq!(other.last("switch off the video"), done("Done."));
+    assert_eq!((other.screen.log(), other.asked().len()), (vec!["press pause (k)".to_string()], 0));
+}
+
 #[test]
 fn switched_off_nothing_is_learned_or_done() {
     let click = does(r#""do":"click","on":"e1""#);

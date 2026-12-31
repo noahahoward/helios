@@ -8,8 +8,6 @@ use helios_screens::HistoryRow;
 use slint::Model as _;
 use std::{
     fs,
-    io::Write as _,
-    path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -369,29 +367,14 @@ impl App {
         if text.is_empty() {
             return;
         }
-        // The dialog of the system chooses folders and files. A file stands for the folder it is in.
-        let Some(chosen) = self.ask(|desk| desk.choose(Choice::Files)).into_iter().next() else { return };
-        let folder = if chosen.is_dir() { chosen.as_path() } else { chosen.parent().unwrap_or(Path::new("/")) };
         let today = self.past.computer.get().map(|computer| format!(" {}", day(&computer.now()))).unwrap_or_default();
-        *self.past.report_note.borrow_mut() = match write_new(folder, &format!("Helios report{today}"), &text) {
-            Ok(name) => format!("Saved as “{name}”."),
-            Err(_) => "The report could not be saved there. Choose another folder.".into(),
+        let Some(place) = self.ask(|desk| desk.save_as(&format!("Helios report{today}.txt"))) else { return };
+        *self.past.report_note.borrow_mut() = match fs::write(&place, &text) {
+            Ok(()) => format!("Saved as “{}”.", place.file_name().unwrap_or_default().to_string_lossy()),
+            Err(_) => "The report could not be saved there. Choose another place.".into(),
         };
         self.refresh_report();
     }
-}
-
-/// Never over a file that is there already. Gives the name it got.
-fn write_new(folder: &Path, name: &str, text: &str) -> std::io::Result<String> {
-    for number in 1..100 {
-        let name = if number == 1 { format!("{name}.txt") } else { format!("{name} {number}.txt") };
-        match fs::OpenOptions::new().write(true).create_new(true).open(folder.join(&name)) {
-            Ok(mut file) => return file.write_all(text.as_bytes()).map(|()| name),
-            Err(problem) if problem.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(problem) => return Err(problem),
-        }
-    }
-    Err(std::io::ErrorKind::AlreadyExists.into())
 }
 
 #[cfg(test)]
@@ -423,15 +406,5 @@ mod tests {
         assert_eq!(short("1\n2\n3\n4\n5").as_deref(), Some("1\n2\n3\n4…"));
         assert_eq!(short(&"é".repeat(400)).map(|short| short.chars().count()), Some(281));
         assert_eq!((took(900), took(12_000), took(125_000), took(3_700_000)), (String::new(), "12 s".into(), "2 min 5 s".into(), "1 h 1 min".into()));
-    }
-
-    #[test]
-    fn a_report_never_replaces_a_file() {
-        let folder = std::env::temp_dir().join(helios_core::id::TaskId::new().0);
-        fs::create_dir_all(&folder).unwrap();
-        assert_eq!(write_new(&folder, "r", "one").unwrap(), "r.txt");
-        assert_eq!(write_new(&folder, "r", "two").unwrap(), "r 2.txt");
-        assert_eq!(fs::read_to_string(folder.join("r.txt")).unwrap(), "one");
-        fs::remove_dir_all(folder).unwrap();
     }
 }

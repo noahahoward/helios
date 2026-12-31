@@ -2154,10 +2154,10 @@ mod tests {
         let main = b.app.windows.borrow().main.as_ref().unwrap().clone_strong();
         let words = || main.get_actions().iter().map(|row| row.words.to_string()).collect::<Vec<_>>();
         assert!(main.get_saves_actions());
-        assert_eq!(words(), ["open new tab", "new window"]);
+        assert_eq!(words(), ["open new tab", "open new window"]);
         assert!(main.get_actions().row_data(0).unwrap().detail.starts_with("In Brave Browser. Used 2 times, last "));
         main.invoke_forget_action(0);
-        assert_eq!((words(), Habits::open(&file).list().len()), (vec!["new window".to_string()], 1));
+        assert_eq!((words(), Habits::open(&file).list().len()), (vec!["open new window".to_string()], 1));
         b.desk.answers.borrow_mut().push(false);
         main.invoke_forget_actions();
         assert_eq!(words().len(), 1);

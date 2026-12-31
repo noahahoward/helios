@@ -198,6 +198,18 @@ impl Apps for MacApps {
     }
 }
 
+/// The Helios that was there first opens its window, as if its icon had been clicked.
+pub fn show_the_first() {
+    autoreleasepool(|_| {
+        let me = NSRunningApplication::currentApplication();
+        let Some(id) = me.bundleIdentifier() else { return };
+        let others = NSRunningApplication::runningApplicationsWithBundleIdentifier(&id);
+        if let Some(place) = others.iter().find(|app| app.processIdentifier() != me.processIdentifier()).and_then(|app| app.bundleURL()) {
+            NSWorkspace::sharedWorkspace().openURL(&place);
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

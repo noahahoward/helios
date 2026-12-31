@@ -25,7 +25,7 @@ mod speak;
 mod surroundings;
 mod volume;
 
-pub use apps::MacApps;
+pub use apps::{MacApps, show_the_first};
 pub use cages::MacCages;
 pub use camera::MacCamera;
 pub use capture::{MacCapture, jpeg};

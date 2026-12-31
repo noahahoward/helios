@@ -52,7 +52,7 @@ struct Case {
 }
 const BLANK: &[&str] = &["chrome://newtab/"];
 /// The sentences of real people, with the name of this browser.
-const CASES: [Case; 31] = [
+const CASES: [Case; 33] = [
     Case { name: "beat-2048", pages: BLANK, from: "com.microsoft.VSCode", says: &["beat 2048"], is_done: |_, answer| answer.contains("I reached 2048") },
     Case { name: "tab-2048", pages: BLANK, from: CHROME_ID, says: &["open a new tab and beat 2048"], is_done: |_, answer| answer.contains("I reached 2048") },
     Case {
@@ -96,6 +96,14 @@ const CASES: [Case; 31] = [
         pages: BLANK,
         from: CHROME_ID,
         says: &["play Minecraft and build a tower as high as you can, out of wood"],
+        is_done: |_, answer| !answer.is_empty(),
+    },
+    Case { name: "long-house", pages: BLANK, from: CHROME_ID, says: &["build a house in minecraft"], is_done: |_, answer| !answer.is_empty() },
+    Case {
+        name: "long-wall",
+        pages: BLANK,
+        from: CHROME_ID,
+        says: &["play minecraft and build a stone wall, 6 blocks long"],
         is_done: |_, answer| !answer.is_empty(),
     },
     // The user takes the keyboard in the middle, says something and lets go: see `interrupts`.

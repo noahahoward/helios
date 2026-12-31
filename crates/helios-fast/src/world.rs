@@ -2,7 +2,7 @@
 use crate::{
     Leave, OwnWindow, Reading, Window, WindowTarget,
     blocks::Eyes,
-    steer::{Body, Controls, Facing, Order, Reins, drive},
+    steer::{Body, Controls, Facing, Order, Reins, Stroke, drive},
     window::{End, No},
 };
 use helios_core::{Problem, Rect};
@@ -26,12 +26,20 @@ pub struct Glance {
     pub facing: Facing,
     /// So often since the last glance something under the cross-hairs has become something else at once.
     pub changes: usize,
+    /// The picture in its full size, if it is taken from straight above: see `build`.
+    pub above: Option<Picture>,
+    /// How many strokes are done since the game began, and how many are still to come.
+    pub strokes: (usize, usize),
 }
 
 /// What comes next.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Next {
     Do(Order),
+    /// These from now on, one after the other. Nobody is needed for them, so whoever is asked meanwhile may just wait.
+    Strokes(Vec<Stroke>),
+    /// Whatever was ordered goes on.
+    Wait,
     /// The wish is fulfilled, or nothing more can be done for it. In words for the user.
     Over {
         words: String,
@@ -292,15 +300,18 @@ pub(crate) fn explore(
                 let picture = crop(&picture, stage.size);
                 // From the same size as all the others: fine grass looks different when it is smaller.
                 let view = thumb(&picture);
+                let above = (facing.down > 80.0).then(|| picture.clone());
                 let picture = shrink(picture, WIDEST);
                 let (is_same, changes) = {
                     let mut memory = memory.lock().unwrap_or_else(PoisonError::into_inner);
                     (memory.has_seen(&view, facing, Instant::now()), std::mem::take(&mut memory.changes))
                 };
-                match coach.next(&Glance { picture, is_same, facing, changes }) {
+                match coach.next(&Glance { picture, is_same, facing, changes, above, strokes: reins.strokes() }) {
                     Ok(Next::Do(order)) => {
                         reins.give(order, facing);
                     }
+                    Ok(Next::Strokes(strokes)) => reins.give_strokes(strokes),
+                    Ok(Next::Wait) => {}
                     Ok(Next::Over { words, is_done }) => break Ok((words, is_done)),
                     Err(problem) => break Err(No::Say(format!("{:?} {}", problem.code, problem.detail))),
                 }

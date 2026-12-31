@@ -54,6 +54,8 @@ struct Inner {
     way: Option<Option<Way>>,
     /// Rooms that are held. Nothing is loaded while there is one.
     rooms: u32,
+    /// The run whose engine has ended by itself.
+    fell: Option<u64>,
 }
 
 type Fits = Box<dyn Fn(&Model) -> Result<u64> + Send + Sync>;
@@ -82,7 +84,7 @@ fn secret() -> String {
 impl Keeper {
     /// `folder` is for the socket, the key and the log; `engine` is the program.
     pub fn new(cages: Arc<dyn Cages>, engine: PathBuf, folder: PathBuf, fits: impl Fn(&Model) -> Result<u64> + Send + Sync + 'static) -> Self {
-        let inner = Inner { model: None, state: State::Off, run: 0, child: None, users: 0, until: Instant::now(), way: None, rooms: 0 };
+        let inner = Inner { model: None, state: State::Off, run: 0, child: None, users: 0, until: Instant::now(), way: None, rooms: 0, fell: None };
         Self(Arc::new(Shared { cages, engine, folder, fits: Box::new(fits), beside: false, inner: Mutex::new(inner), changed: Condvar::new() }))
     }
 
@@ -250,6 +252,9 @@ impl Keeper {
                 return;
             }
             let is_running = inner.child.as_mut().is_some_and(|child| child.is_running());
+            if !is_running {
+                inner.fell = Some(run);
+            }
             if !is_running || (inner.users == 0 && Instant::now() >= inner.until) {
                 self.let_go(inner);
                 return;
@@ -261,10 +266,21 @@ impl Keeper {
     /// With a `form`, the answer is in it, or the problem says that this model cannot do that.
     pub fn ask(&self, messages: &[Message], limit: u32, form: Option<&Form>, stop: (&StopSignal, StopToken), tell: &mut dyn FnMut(&str)) -> Result<Answer> {
         self.open();
-        let answer = self.ready(stop).and_then(|()| match form {
-            None => self.talk(chat::body(messages, limit, None, self.slot(0)), limit, None, stop, tell),
-            Some(form) => self.formed(messages, limit, form, self.slot(0), stop, tell),
-        });
+        let mut once = |run: &mut u64| {
+            self.ready(stop)?;
+            *run = self.inner().run;
+            match form {
+                None => self.talk(chat::body(messages, limit, None, self.slot(0)), limit, None, stop, tell),
+                Some(form) => self.formed(messages, limit, form, self.slot(0), stop, tell),
+            }
+        };
+        let mut run = 0;
+        let mut answer = once(&mut run);
+        if answer.as_ref().is_err_and(|problem| problem.code == ErrorCode::EngineCrashed) && self.has_fallen(run, stop) {
+            // Nothing has been done with half an answer, so asking for it again is harmless.
+            self.begin(self.inner());
+            answer = once(&mut run);
+        }
         self.close(helios_core::tunables::MODEL_IDLE);
         // Closing the connection looks like a dead engine from here. What counts is why.
         stop.0.check(stop.1)?;
@@ -304,6 +320,20 @@ impl Keeper {
         stop.0.check(stop.1)?;
         // Let go meanwhile, to make room for another model: then there was no model for this, and nothing has crashed.
         answer.map_err(|problem| if self.inner().run == run { problem } else { Problem::new(ErrorCode::NoModel) })
+    }
+
+    /// Whether the engine of this run has ended by itself, and not because somebody wanted it. The connection closes a moment earlier.
+    fn has_fallen(&self, run: u64, stop: (&StopSignal, StopToken)) -> bool {
+        let end = Instant::now() + LOOK * 8;
+        while Instant::now() < end && stop.0.check(stop.1).is_ok() {
+            let inner = self.inner();
+            if inner.run != run {
+                return inner.fell == Some(run);
+            }
+            drop(inner);
+            thread::sleep(Duration::from_millis(5));
+        }
+        false
     }
 
     fn slot(&self, slot: u8) -> Option<u8> {
@@ -463,6 +493,8 @@ mod tests {
         /// It takes this many looks at its health until it is ready.
         slow: u32,
         dies: bool,
+        /// So many starts end by themselves in the middle of an answer.
+        falls: u32,
         /// Connections that were closed in the middle of an answer.
         broken_off: Arc<AtomicU32>,
         /// Reads for this long before the first word.
@@ -509,7 +541,7 @@ mod tests {
             let listener = UnixListener::bind(socket).unwrap();
             listener.set_nonblocking(true).unwrap();
             let (alive, broken_off, asked) = (self.alive.clone(), self.broken_off.clone(), self.asked.clone());
-            let (mut slow, thinks) = (self.slow, self.thinks);
+            let (mut slow, thinks, falls) = (self.slow, self.thinks, self.starts.load(SeqCst) <= self.falls);
             thread::spawn(move || {
                 while alive.load(SeqCst) {
                     let Ok((mut stream, _)) = listener.accept() else {
@@ -542,6 +574,10 @@ mod tests {
                         if stream.write_all(event.as_bytes()).is_err() {
                             broken_off.fetch_add(1, SeqCst);
                             break;
+                        }
+                        if falls {
+                            alive.store(false, SeqCst);
+                            return;
                         }
                         thread::sleep(Duration::from_millis(20));
                     }
@@ -724,5 +760,32 @@ mod tests {
         b.cages.alive.store(false, SeqCst);
         b.until(State::Off);
         assert_eq!(b.ask(&mut |_| ()).unwrap().text, "It is 441.");
+    }
+
+    /// It ends in the middle of an answer. Nobody has to ask again, but it is tried only once more.
+    #[test]
+    fn an_answer_that_breaks_off_with_the_engine_is_asked_for_once_more() {
+        let b = Bench::new(Pretend { falls: 1, ..Pretend::default() });
+        assert_eq!(b.ask(&mut |_| ()).unwrap().text, "It is 441.");
+        assert_eq!(b.cages.starts.load(SeqCst), 2);
+        let b = Bench::new(Pretend { falls: 9, ..Pretend::default() });
+        assert_eq!(b.ask(&mut |_| ()).unwrap_err().code, ErrorCode::EngineCrashed);
+        assert_eq!(b.cages.starts.load(SeqCst), 2);
+    }
+
+    /// The user has switched the model off. That is no crash.
+    #[test]
+    fn a_model_that_was_ended_is_not_loaded_again() {
+        let b = Bench::new(Pretend { thinks: Duration::from_millis(200), ..Pretend::default() });
+        let keeper = b.keeper.clone();
+        thread::spawn(move || {
+            while keeper.state() != State::Ready {
+                thread::sleep(Duration::from_millis(1));
+            }
+            thread::sleep(Duration::from_millis(50));
+            keeper.end();
+        });
+        let _ = b.ask(&mut |_| ());
+        assert_eq!((b.cages.starts.load(SeqCst), b.keeper.state()), (1, State::Off));
     }
 }

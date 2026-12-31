@@ -504,10 +504,11 @@ impl Answers {
         }
         // What the brief holds goes to nobody else, and so neither does the way there.
         let strong = match &engine {
-            Engine::Here(quick) => self.thinker.as_ref().filter(|thinker| thinker.name().is_some()).map(|thinker| (thinker, quick)),
+            Engine::Here(quick) => self.thinker.as_ref().map(|thinker| (thinker, quick)),
             Engine::Outside(_) => None,
         };
-        tools.extend(strong.map(|_| Tool::Think));
+        let is_another = strong.is_some_and(|(thinker, _)| thinker.is_another());
+        tools.extend(is_another.then_some(Tool::Think));
         let (mut thoughts, mut turns) = (Thoughts::default(), 0);
         let mut messages = vec![Message::new(Speaker::System, rules(&self.settings, &tools, sees))];
         let was_in_app;
@@ -673,7 +674,7 @@ impl Answers {
             }
             // Asking it takes a while, so the window is read again afterwards.
             if let Some((thinker, quick)) = strong {
-                let is_struggling = may != May::Answer && choices.is_some() && seat.as_ref().is_some_and(Seat::is_struggling);
+                let is_struggling = is_another && may != May::Answer && choices.is_some() && seat.as_ref().is_some_and(Seat::is_struggling);
                 if let Some(why) = thoughts.due(&wish(&by_user, said_before), is_struggling, turns) {
                     let consulted = Consulted { question: &question, sees, wish: wish(&by_user, said_before), tools: &tools, seen: &seen };
                     let told = self.consult((thinker, quick), why, consulted, record, stop, report)?;
@@ -1041,7 +1042,7 @@ impl Answers {
         stop: StopToken,
         report: &dyn Fn(Phase),
     ) -> Result<(String, bool), Problem> {
-        let name = thinker.name().unwrap_or_default();
+        let name = thinker.name(quick);
         report(Phase::Helper(format!("Thinking it through with {name}…")));
         let earlier: String = {
             let talk = lock(&self.talk);
@@ -1065,7 +1066,7 @@ impl Answers {
         let screen = consulted.seen.as_ref().map(|(app, window)| (app.as_str(), window.as_str()));
         let brief = Brief {
             question: consulted.question,
-            sees: thinker.sees(),
+            sees: thinker.sees(quick),
             wish: &consulted.wish,
             earlier: &earlier,
             happened: &record.happened,

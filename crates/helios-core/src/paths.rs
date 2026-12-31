@@ -55,9 +55,47 @@ pub fn private_folder(folder: &Path) -> io::Result<()> {
     builder.create(folder)
 }
 
+/// Held as long as this Helios runs. The system lets go of it however the program ends.
+#[derive(Debug)]
+pub struct OnlyOne(#[allow(dead_code)] Option<fs::File>);
+
+/// None if another Helios works in this folder already: two would take each other's engines and write into the same files. One that
+/// is just quitting gets a moment. Without the file, for example on a full disk, Helios starts all the same.
+pub fn only_one(folder: &Path) -> Option<OnlyOne> {
+    let open = || {
+        private_folder(folder)?;
+        fs::OpenOptions::new().create(true).truncate(false).write(true).open(folder.join("running.lock"))
+    };
+    let Ok(file) = open() else { return Some(OnlyOne(None)) };
+    for _ in 0..20 {
+        match file.try_lock() {
+            Ok(()) => return Some(OnlyOne(Some(file))),
+            Err(fs::TryLockError::WouldBlock) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Err(fs::TryLockError::Error(_)) => return Some(OnlyOne(None)),
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_second_helios_notices_the_first() {
+        let folder = env::temp_dir().join(format!("helios-only-{}", std::process::id()));
+        let first = only_one(&folder);
+        assert!(first.is_some() && only_one(&folder).is_none());
+        let quits = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            drop(first);
+        });
+        assert!(only_one(&folder).is_some(), "the first one was just quitting");
+        quits.join().unwrap();
+        fs::write(folder.join("file"), "").unwrap();
+        assert!(only_one(&folder.join("file/below")).is_some(), "no lock is no reason not to start");
+        fs::remove_dir_all(folder).unwrap();
+    }
 
     fn support(user: &str) -> PathBuf {
         format!("/Users/{user}/Library/Application Support/Helios").into()

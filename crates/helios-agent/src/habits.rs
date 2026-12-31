@@ -188,7 +188,45 @@ fn said(request: &str) -> Option<Vec<Word>> {
     (!all.is_empty()).then_some(all)
 }
 
+/// Different ways to say the same: "turn the captions on" is "turn on captions". Only what never means anything else.
+fn alike(wish: &str) -> String {
+    let wish = wish.replace("fullscreen", "full screen").replace("full-screen", "full screen");
+    let mut words: Vec<&str> = wish
+        .split_whitespace()
+        .map(|word| match word {
+            "vid" => "video",
+            "subtitles" => "captions",
+            "unpause" => "resume",
+            "colour" => "color",
+            "favourite" => "favorite",
+            "favourites" => "favorites",
+            "theatre" => "theater",
+            word => word,
+        })
+        .collect();
+    match words[..] {
+        ["enable", _, ..] => _ = words.splice(..1, ["turn", "on"]),
+        ["disable", _, ..] => _ = words.splice(..1, ["turn", "off"]),
+        ["turn" | "switch", "on" | "off", _, ..] => words[0] = "turn",
+        ["turn" | "switch", _, .., way @ ("on" | "off")] | ["turn", _, .., way @ ("up" | "down")] => {
+            words.pop();
+            words.splice(..1, ["turn", way]);
+        }
+        ["go" | "enter", "full", "screen"] | ["go", "to" | "into", "full", "screen"] => words = vec!["full", "screen"],
+        ["new", what @ ("tab" | "window")]
+        | ["open" | "make" | "create" | "add", "new" | "another", what @ ("tab" | "window")]
+        | ["open", "up", "new" | "another", what @ ("tab" | "window")] => words = vec!["open", "new", what],
+        _ => {}
+    }
+    words.join(" ")
+}
+
 fn key_of(words: &[Word]) -> Option<String> {
+    plain_key(words).map(|key| alike(&key))
+}
+
+/// The words themselves. What stands before a slot is compared one by one.
+fn plain_key(words: &[Word]) -> Option<String> {
     let kept: Vec<_> = words.iter().filter(|word| !word.is_empty).map(|word| word.small.as_str()).collect();
     let is_usable = (1..=MOST_WORDS).contains(&kept.len()) && !kept.iter().any(|word| listed(word, LEANS));
     is_usable.then(|| kept.join(" "))
@@ -468,7 +506,7 @@ fn learned(request: &str, start: Option<&App>, trail: &Trail) -> Option<Habit> {
             let count = typed.split_whitespace().count();
             let from = all.len().checked_sub(count).filter(|from| *from > 0 && count > 0 && more.is_none())?;
             slot(&all[from..], request).filter(|text| text.to_lowercase() == typed.to_lowercase())?;
-            (format!("{} {SLOT}", key_of(&all[..from])?), Some(typed))
+            (format!("{} {SLOT}", plain_key(&all[..from])?), Some(typed))
         }
     };
     let steps: Option<Vec<_>> = done
@@ -605,7 +643,8 @@ fn read(json: &Json) -> Option<Habit> {
     let text = |name: &str| json.get(name).and_then(Json::as_str).filter(|text| text.len() <= 200).map(String::from);
     let number = |name: &str| json.get(name).and_then(Json::as_int).filter(|number| *number >= 0);
     let habit = Habit {
-        wish: text("wish")?,
+        // One from an older version is saved in the words it was said in.
+        wish: text("wish").map(|wish| if wish.ends_with(SLOT) { wish } else { alike(&wish) })?,
         app: text("app")?,
         name: text("name")?,
         host: text("host")?,

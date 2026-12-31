@@ -168,6 +168,9 @@ fn the_report_is_shown_before_it_is_saved() {
     b.app.save_report();
     assert_eq!(std::fs::read_to_string(place.join("Helios report 2026-03-01.txt")).unwrap(), shown);
     assert_eq!(window.get_report_note(), "Saved as “Helios report 2026-03-01.txt”.");
+    b.desk.files.borrow_mut()[0] = b.folder.join("not there");
+    b.app.save_report();
+    assert_eq!(window.get_report_note(), "The report could not be saved there. Choose another place.");
     b.app.close_report();
     assert_eq!(window.get_report(), "");
 }

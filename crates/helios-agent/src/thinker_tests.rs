@@ -50,10 +50,28 @@ const OFFERED: &str = r#"\\\"think\\\""#;
 fn without_a_chosen_model_nothing_is_different() {
     let t = two("t-none", &[&says("Hi.")], &[]);
     t.keeper.choose(None);
-    assert_eq!(t.b.last("think carefully about this"), done("Hi."));
+    assert_eq!(t.b.last("what do you think about this?"), done("Hi."));
     let asked = t.b.asked();
     assert!(asked.len() == 1 && !asked[0].contains(OFFERED) && !asked[0].contains("think (question)"), "{}", asked[0]);
     assert!(t.plans().is_empty());
+}
+
+/// Nobody has chosen one, and the user asks for thought: the model that talks thinks itself, when it is asked to and not else.
+#[test]
+fn without_a_chosen_model_the_one_that_talks_thinks() {
+    let t = two("t-own", &[&says("Quick."), PLAN, &says("Careful."), &says("Yes.")], &[]);
+    t.keeper.choose(None);
+    let phases = t.b.ask("think hard about this");
+    assert_eq!(phases.last(), Some(&done("Careful.")), "{phases:?}");
+    assert!(phases.contains(&Phase::Helper("Thinking it through with Holo…".into())), "{phases:?}");
+    let asked = t.b.asked();
+    assert!(asked[1].contains(r#""enable_thinking":true"#) && asked[2].contains(PLAN) && !asked[0].contains(OFFERED) && !asked[2].contains(OFFERED));
+    t.b.last("and now?");
+    assert_eq!(t.b.asked().len(), 4);
+    let t = two("t-own-stuck", &[USE, CLICK, CLICK, CLICK, &says("I cannot."), &says("I cannot."), &says("I cannot.")], &[]);
+    t.keeper.choose(None);
+    t.b.last("make it bold");
+    assert!(t.b.asked().iter().all(|asked| !asked.contains(r#""enable_thinking":true"#)), "not by itself");
 }
 
 /// The model that thinks gets the words and the brief, and not the camera, also one that could see.

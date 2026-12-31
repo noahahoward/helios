@@ -245,6 +245,10 @@ impl Desk for FakeDesk {
     fn show_in_dock(&self, shown: bool) {
         self.note(format!("dock {shown}"));
     }
+    /// Into the first folder of `files`.
+    fn save_as(&self, name: &str) -> Option<PathBuf> {
+        self.files.borrow().first().map(|folder| folder.join(name))
+    }
     fn choose(&self, _: Choice) -> Vec<PathBuf> {
         self.tell(DeskNews::KeyboardMoved);
         self.files.take()

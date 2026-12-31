@@ -162,7 +162,7 @@ export component PrivacyView inherits VerticalLayout {
         HorizontalLayout {
             alignment: start;
             spacing: 8px;
-            Push { text: "Choose a folder and save…"; main: true; clicked => { root.save-report(); } }
+            Push { text: "Save as…"; main: true; clicked => { root.save-report(); } }
             Push { text: "Close"; accessible-label: "Close the report"; clicked => { root.close-report(); } }
         }
     }

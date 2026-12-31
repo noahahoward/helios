@@ -9,7 +9,7 @@ yourself, with the line further down.
 
 - Work in your browser and apps: open, search, click, type, scroll, and answer questions about what is on the screen.
 - Watch: "What happens in this video?", "What does he say?", "Tell me when the game starts".
-- Play: 2048 in about two seconds, Tetris by looking at it, and simple things in Minecraft Classic.
+- Play: 2048 in about two seconds, Tetris by looking at it, and towers, holes, walls and small houses in Minecraft Classic.
 - Listen and speak, remember what has worked, look things up on the web without a browser, and look through the camera if you switch it on.
 
 How well that works is measured with real tasks and written down in [docs/findings/trials.md](docs/findings/trials.md), also what does not.

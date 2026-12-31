@@ -5,7 +5,8 @@ use helios_core::Point;
 use helios_core::{ErrorCode, Json, Problem, StopSignal, StopToken};
 use helios_engine::{Engine, Form, Message, Part, Speaker};
 use helios_fast::{
-    steer::{Hands, LONGEST, Order, Walk},
+    build::{Building, Land, Site, down, plan, up},
+    steer::{Facing, Hands, LONGEST, Order, Stroke, Walk},
     world::{Coach, Glance, Next},
 };
 use helios_platform::{Picture, feed::cut_out};
@@ -193,14 +194,14 @@ impl Pilot {
 }
 
 const JOBS: &str = "You sort what a user wants in a game. Fill in the form.
-job: tower (build a tower, a pillar, or get as high up as possible), hole (dig a hole, a shaft or down into the ground), explore (walk around, look at the world, \
+job: tower (build a tower, a pillar, or get as high up as possible), house (build a house, a hut, a cabin or a shelter), wall (build a wall or a fence), hole (dig a hole, a shaft or down into the ground), explore (walk around, look at the world, \
 play without a special wish), other (everything else: finding, breaking or building something, going somewhere)
 block: the number of the block it should be made of, or 0 if the user has not said
-many: how many blocks high or deep, or 0 if the user has not said";
+many: how many blocks high, deep or long, or 0 if the user has not said";
 const SORTED: &str = r#"root ::= job "\",\"block\":" [0-9] ",\"many\":" [0-9] [0-9]? "}"
-job ::= "tower" | "hole" | "explore" | "other"
+job ::= "tower" | "house" | "wall" | "hole" | "explore" | "other"
 "#;
-const SORTED_SCHEMA: &str = r#"{"type":"object","properties":{"job":{"type":"string","enum":["tower","hole","explore","other"]},"block":{"type":"integer","minimum":0,"maximum":9},"many":{"type":"integer","minimum":0,"maximum":99}},"required":["job","block","many"],"additionalProperties":false}"#;
+const SORTED_SCHEMA: &str = r#"{"type":"object","properties":{"job":{"type":"string","enum":["tower","house","wall","hole","explore","other"]},"block":{"type":"integer","minimum":0,"maximum":9},"many":{"type":"integer","minimum":0,"maximum":99}},"required":["job","block","many"],"additionalProperties":false}"#;
 const GROUND: &str = "You look for a place to build or dig in a game. The picture shows what the player sees. Fill in the form.
 see: where the player stands and what is around, in at most 12 words
 good: true if the player stands on dry land with room around and the sky above. False in or at the edge of water, in a hole, under a tree or right before a wall
@@ -214,6 +215,7 @@ const GROUNDED_SCHEMA: &str = r#"{"type":"object","properties":{"see":{"type":"s
 const PLACES: usize = 70;
 const HIGH: u32 = 20;
 const DEEP: u32 = 6;
+const LONG: u32 = 7;
 /// What one block takes, up and down.
 const ONE_UP: Duration = Duration::from_millis(660);
 const ONE_DOWN: Duration = Duration::from_millis(310);
@@ -224,6 +226,7 @@ const ONE_DOWN: Duration = Duration::from_millis(310);
 enum Job {
     Tower { thing: usize, high: u32 },
     Hole { deep: u32 },
+    Build { building: Building, thing: usize },
     Explore,
     Other,
 }
@@ -235,6 +238,9 @@ impl Job {
         let or = |usual: u32| if many == 0 { usual } else { many };
         Some(match json.get("job").and_then(Json::as_str)? {
             "tower" => Self::Tower { thing: usize::try_from(block).ok()?.max(1), high: or(HIGH) },
+            // Wooden planks, if nothing was said.
+            "house" => Self::Build { building: Building::House, thing: usize::try_from(if block == 0 { 3 } else { block }).ok()? },
+            "wall" => Self::Build { building: Building::Wall(or(LONG)), thing: usize::try_from(if block == 0 { 4 } else { block }).ok()? },
             "hole" => Self::Hole { deep: or(DEEP) },
             "explore" => Self::Explore,
             "other" => Self::Other,
@@ -246,9 +252,23 @@ impl Job {
 enum Stage {
     /// Looks for a place, so often already.
     Seeks(usize),
+    /// Has found one and presses nothing for a moment: on land nothing happens, and in water it sinks.
+    Stands(usize, Instant),
     /// So much work is left, and when it was last counted. A break counts for nothing.
     Works(Duration, Instant),
     /// Looks at what has become of it.
+    Shows,
+    /// Looks straight down since then, to see how the blocks lie.
+    Lies(Instant),
+    /// Does its strokes, which began at this number, and then that.
+    Strokes(usize, Then),
+}
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Then {
+    /// It stands on a few blocks of its own and sees how even the ground is.
+    LooksOut,
+    /// Here it is not. A few steps on it may be.
+    LooksAgain,
     Shows,
 }
 
@@ -316,6 +336,11 @@ pub(crate) struct Thinks<'a> {
     /// Changes under the cross-hairs since the work began, and how often it had looked for a place by then.
     worked: usize,
     sought: usize,
+    /// Glances in a row while it worked that showed nothing new.
+    same: usize,
+    /// It has stood still and sunk. So many looks it only walks on, or it would never get out of the water.
+    walks: usize,
+    strokes: Vec<Stroke>,
 }
 
 impl<'a> Thinks<'a> {
@@ -342,6 +367,9 @@ impl<'a> Thinks<'a> {
             looked: 0.0,
             worked: 0,
             sought: 0,
+            same: 0,
+            walks: 0,
+            strokes: vec![],
         }
     }
 
@@ -376,6 +404,10 @@ impl Thinks<'_> {
             Some(Job::Hole { .. }) => {
                 "To be down in a hole. Done means: in the second picture there is earth or stone right before the eyes, and not in the first one.".into()
             }
+            Some(Job::Build { building, .. }) => format!(
+                "To have {}. Done means: in the second picture something built of blocks stands there, large, near and finished, that was not there in the first one.",
+                called(building)
+            ),
             _ => self.wishes.join("\nThen: "),
         };
         let text = format!("THE USER WANTS\n{wish}\n\nWHAT WAS DONE\n{}", Vec::from(self.did.clone()).join("\n"));
@@ -427,7 +459,12 @@ impl Thinks<'_> {
         Ok(job)
     }
 
-    /// A tower or a hole, from beginning to end.
+    fn strokes(&mut self, strokes: Vec<Stroke>, then: Then, glance: &Glance) -> Next {
+        (self.stage, self.strokes) = (Stage::Strokes(glance.strokes.0, then), strokes.clone());
+        Next::Strokes(strokes)
+    }
+
+    /// A tower, a hole or a building, from beginning to end.
     fn work(&mut self, job: Job, glance: &Glance) -> Result<Next, Problem> {
         let picture = (self.around.jpeg)(&glance.picture)?;
         let level = |to: f64| to - glance.facing.down;
@@ -437,20 +474,37 @@ impl Thinks<'_> {
                 (climbs, GETS_DOWN + ONE_UP * high, "a tower")
             }
             Job::Hole { deep } => (Order { tilt: level(88.0), hands: Hands::Hit, lasts: LONGEST, ..Order::default() }, GETS_DOWN + ONE_DOWN * deep, "a hole"),
+            Job::Build { building, thing } => {
+                (Order { tilt: level(88.0), thing: Some(thing), lasts: LONGEST, ..Order::default() }, Duration::ZERO, called(building))
+            }
             Job::Explore | Job::Other => return Ok(Next::Do(Order::default())),
         };
         match self.stage {
-            Stage::Seeks(times) => {
+            Stage::Stands(_, since) if since.elapsed() < STANDS => {
+                std::thread::sleep(TICK);
+                Ok(Next::Do(Order { tilt: level(0.0), ..Order::default() }))
+            }
+            Stage::Seeks(times) | Stage::Stands(times, _) => {
                 let reply = self.fill(GROUND, (GROUNDED, GROUNDED_SCHEMA, START), vec![Part::Jpeg(picture.clone())])?;
                 let json = Json::parse(reply.trim().as_bytes()).ok();
                 let get = |name: &str| json.as_ref().and_then(|json| json.get(name));
                 let number = |name: &str| get(name).and_then(Json::as_int).filter(|number| (0..=1000).contains(number)).unwrap_or(500) as f64;
-                if times >= PLACES {
+                // Even ground is rarer than dry ground.
+                if times >= if matches!(job, Job::Build { .. }) { PLACES * 2 } else { PLACES } {
                     return Ok(Next::Over { words: format!("I found no good place for {what}. Tell me where to go, and I try again."), is_done: false });
                 }
-                if get("good") == Some(&Json::Bool(true)) {
-                    (self.before, self.stage, self.looked) = (Some(picture), Stage::Works(takes, Instant::now()), glance.facing.down);
-                    (self.worked, self.sought) = (0, times);
+                let is_good = get("good") == Some(&Json::Bool(true));
+                let has_stood = matches!(self.stage, Stage::Stands(..));
+                self.walks = if has_stood && !is_good { WALKS } else { self.walks.saturating_sub(1) };
+                let is_good = is_good && self.walks == 0;
+                if is_good && !has_stood {
+                    self.stage = Stage::Stands(times, Instant::now());
+                    return Ok(Next::Do(Order { tilt: level(0.0), ..Order::default() }));
+                }
+                if is_good {
+                    let begins = if matches!(job, Job::Build { .. }) { Stage::Lies(Instant::now()) } else { Stage::Works(takes, Instant::now()) };
+                    (self.before, self.stage, self.looked) = (Some(picture), begins, glance.facing.down);
+                    (self.worked, self.sought, self.same) = (0, times, 0);
                     (self.around.tell)(&format!("I am making {what}."));
                     return Ok(Next::Do(Order { tilt: order.tilt + OVER, ..order }));
                 }
@@ -460,8 +514,49 @@ impl Thinks<'_> {
                 let go = Move { see: String::new(), does: Do::Go, turn, tilt, at: (500.0, 500.0), thing: None };
                 Ok(Next::Do(self.pilot.order(&go, glance.is_same, glance.facing.down)))
             }
-            // Where nothing changes under the cross-hairs, nothing holds: it stands in water, or on something that cannot be broken.
-            Stage::Works(left, _) if self.worked + glance.changes == 0 && takes.saturating_sub(left) > GETS_DOWN + SHOWS_BY => {
+            // Until the head is down and the picture has come that shows it.
+            Stage::Lies(since) if since.elapsed() < LIES => {
+                std::thread::sleep(TICK);
+                Ok(Next::Wait)
+            }
+            Stage::Lies(_) => Ok(self.strokes(up(), Then::LooksOut, glance)),
+            Stage::Strokes(from, then) => {
+                std::thread::sleep(TICK);
+                if glance.strokes.1 > 0 {
+                    return Ok(Next::Wait);
+                }
+                // After a break it goes on where it was.
+                if let Some(left) = self.strokes.get(glance.strokes.0 - from..).filter(|left| !left.is_empty()) {
+                    return Ok(Next::Strokes(left.to_vec()));
+                }
+                match (then, job) {
+                    (Then::LooksOut, Job::Build { building, .. }) => {
+                        let site = glance.above.as_ref().map_or(Site::There(0.0, 6.0), |above| Land::seen(above).site(building));
+                        (self.around.note)(&format!("from above: {site:?}"));
+                        let ahead = match site {
+                            Site::Here(ahead) => glance.facing.right + ahead,
+                            Site::There(right, far) => {
+                                self.sought += 2;
+                                let way = Facing { right: glance.facing.right + right, down: 0.0 };
+                                let goes = Stroke::Hop(way, ONE_ON.mul_f64(far));
+                                return Ok(self.strokes([down(), vec![goes]].concat(), Then::LooksAgain, glance));
+                            }
+                        };
+                        let (strokes, missed) = plan(building, ahead);
+                        (self.around.note)(&format!("{} strokes, {missed} out of reach", strokes.len()));
+                        Ok(self.strokes([down(), strokes].concat(), Then::Shows, glance))
+                    }
+                    (Then::LooksAgain, _) => {
+                        self.stage = Stage::Seeks(self.sought);
+                        Ok(Next::Wait)
+                    }
+                    _ => {
+                        self.stage = Stage::Shows;
+                        Ok(Next::Wait)
+                    }
+                }
+            }
+            Stage::Works(left, _) if is_vain(takes.saturating_sub(left), self.worked + glance.changes, self.same + usize::from(glance.is_same)) => {
                 (self.around.note)("nothing holds here");
                 self.stage = Stage::Seeks(self.sought + 5);
                 self.sought += 5;
@@ -471,6 +566,7 @@ impl Thinks<'_> {
             }
             Stage::Works(left, last) if !left.is_zero() => {
                 self.worked += glance.changes;
+                self.same = if glance.is_same { self.same + 1 } else { 0 };
                 self.stage = Stage::Works(left.saturating_sub(last.elapsed().min(TICK * 3)), Instant::now());
                 // Nothing to think about, but the user may say something.
                 std::thread::sleep(TICK);
@@ -496,7 +592,25 @@ impl Thinks<'_> {
         }
     }
 }
+/// Nothing holds: it stands in water, or on something that cannot be broken. A block of the same colour is no change under the
+/// cross-hairs, so the whole view counts too: whoever rises or sinks sees something else.
+fn is_vain(works: Duration, changes: usize, same: usize) -> bool {
+    works > GETS_DOWN + SHOWS_BY && changes == 0 && same >= 3
+}
+/// So long it stands still before it begins, and so many looks it walks on after it has sunk.
+const WALKS: usize = 5;
+const STANDS: Duration = Duration::from_millis(700);
 const TICK: Duration = Duration::from_millis(200);
+/// What one block takes on foot.
+const ONE_ON: Duration = Duration::from_millis(250);
+const LIES: Duration = Duration::from_millis(1100);
+
+fn called(building: Building) -> &'static str {
+    match building {
+        Building::House => "a house",
+        Building::Wall(_) => "a wall",
+    }
+}
 const OVER: f64 = 30.0;
 const SHOWS_BY: Duration = Duration::from_secs(3);
 const GETS_DOWN: Duration = Duration::from_millis(900);
@@ -514,7 +628,7 @@ impl Coach for Thinks<'_> {
         if job == Job::Explore && (self.around.waits)() {
             return Ok(Next::Over { words: "I have stopped playing, because you want something else.".into(), is_done: true });
         }
-        if matches!(job, Job::Tower { .. } | Job::Hole { .. }) {
+        if matches!(job, Job::Tower { .. } | Job::Hole { .. } | Job::Build { .. }) {
             return self.work(job, glance);
         }
         // The veil over what is in reach is one change, and that it is gone another.
@@ -581,6 +695,15 @@ impl Coach for Thinks<'_> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_tower_of_the_colour_of_the_ground_is_not_given_up() {
+        let late = GETS_DOWN + SHOWS_BY + TICK;
+        assert!(is_vain(late, 0, 3), "in water every view is like the one before");
+        assert!(!is_vain(late, 0, 0), "it rises");
+        assert!(!is_vain(late, 1, 9), "something has changed under the cross-hairs");
+        assert!(!is_vain(GETS_DOWN, 0, 9), "too early to tell");
+    }
+
     const REPLY: &str = r#"{"see":"A tree to the right","do":"go","x":750,"y":500,"block":2}"#;
 
     #[test]
@@ -608,6 +731,8 @@ mod tests {
     fn sorts_what_is_wanted() {
         let job = |reply: &str| Job::read(reply);
         assert_eq!(job(r#"{"job":"tower","block":7,"many":0}"#), Some(Job::Tower { thing: 7, high: HIGH }));
+        assert_eq!(job(r#"{"job":"house","block":0,"many":0}"#), Some(Job::Build { building: Building::House, thing: 3 }));
+        assert_eq!(job(r#"{"job":"wall","block":1,"many":6}"#), Some(Job::Build { building: Building::Wall(6), thing: 1 }));
         assert_eq!(job(r#"{"job":"tower","block":0,"many":12}"#), Some(Job::Tower { thing: 1, high: 12 }));
         assert_eq!(job(r#"{"job":"hole","block":0,"many":3}"#), Some(Job::Hole { deep: 3 }));
         assert_eq!((job(r#"{"job":"delete","block":0,"many":3}"#), job(r#"{"job":"hole","block":0,"many":300}"#)), (None, None));

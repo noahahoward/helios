@@ -611,7 +611,7 @@ noa.setBlock = (id, x, y, z) => { const spot = y === undefined ? [...x] : [x, y,
 noa.addBlock = (id, ...spot) => { const done = add(id, ...spot); const cell = spot[0].length ? [...spot[0]] : spot.slice(0, 3); if (noa.getBlock(...cell) === id) was.placed.push([id, ...cell]); return done } })()";
 #[cfg(debug_assertions)]
 const COUNTED: &str =
-    "JSON.stringify([window.__was.from, window.__was.at(), 'broken', window.__was.broken.slice(-40), 'placed', window.__was.placed.slice(-60)])";
+    "JSON.stringify([window.__was.from, window.__was.at(), 'broken', window.__was.broken.slice(-40), 'placed', window.__was.placed.slice(-120)])";
 
 /// What was on the screen when a game was lost, for tests.
 #[cfg(debug_assertions)]

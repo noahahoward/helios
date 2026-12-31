@@ -2,6 +2,7 @@
 //! long as its last order lasts. Whoever gives the orders may think meanwhile. When there is no new one in time, it stands still.
 use crate::window::{End, Leave, No};
 use std::{
+    collections::VecDeque,
     sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
@@ -57,6 +58,37 @@ pub struct Order {
     pub lasts: Duration,
 }
 
+/// One step of a longer plan. The body does one after the other, each to its end, and nobody has to think in between.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Stroke {
+    /// One press with the head turned there.
+    Hit(Facing),
+    Place(Facing),
+    /// What is under the feet goes.
+    HitBelow,
+    /// Up by one block, which is put under the feet at the top of a jump.
+    Rise,
+    /// Looks there, and then walks for so long.
+    Walk(Facing, Walk, Duration),
+    /// Ahead, and up every step on the way.
+    Hop(Facing, Duration),
+    Rest(Duration),
+    /// The preview of the next block goes away, and nothing else happens.
+    EmptyHands,
+}
+impl Stroke {
+    pub fn facing(&self) -> Option<Facing> {
+        match self {
+            Self::Hit(facing) | Self::Place(facing) | Self::Walk(facing, ..) | Self::Hop(facing, _) => Some(*facing),
+            Self::HitBelow | Self::Rise | Self::Rest(_) | Self::EmptyHands => None,
+        }
+    }
+}
+/// After a turn the game draws the new view before it knows what is under the cross-hairs.
+const DRAWN: Duration = Duration::from_millis(70);
+/// Further than the head goes, so that it points straight down whatever was missed before.
+const OVER: f64 = 12.0;
+
 /// Keys and mouse of the window the game is in.
 pub trait Body {
     fn key(&mut self, name: &str, is_down: bool, leave: &Leave) -> Result<(), No>;
@@ -77,7 +109,7 @@ const JUMPS: (Duration, Duration) = (Duration::from_millis(1000), Duration::from
 const BUILDS: (Duration, Duration) = (Duration::from_millis(660), Duration::from_millis(330));
 /// Who puts a block under themselves has only a moment for it, at the top of the jump.
 const AT_THE_TOP: Duration = Duration::from_millis(230);
-pub const STRAIGHT: f64 = 89.0;
+pub const STRAIGHT: f64 = 89.4;
 const HOLDS: Duration = Duration::from_millis(35);
 /// Longer than this nothing goes on without a new order.
 pub const LONGEST: Duration = Duration::from_secs(4);
@@ -96,6 +128,9 @@ struct Given {
     facing: Facing,
     /// Rises with every order.
     number: u64,
+    /// What comes before every order, and how many of them have been done since the beginning.
+    strokes: VecDeque<Stroke>,
+    done: usize,
     is_over: bool,
 }
 
@@ -103,7 +138,15 @@ struct Given {
 pub struct Reins(Mutex<Given>);
 impl Default for Reins {
     fn default() -> Self {
-        Self(Mutex::new(Given { order: Order::default(), towards: Facing::default(), facing: Facing::default(), number: 0, is_over: false }))
+        Self(Mutex::new(Given {
+            order: Order::default(),
+            towards: Facing::default(),
+            facing: Facing::default(),
+            number: 0,
+            strokes: VecDeque::new(),
+            done: 0,
+            is_over: false,
+        }))
     }
 }
 impl Reins {
@@ -115,6 +158,18 @@ impl Reins {
         let mut given = self.given();
         given.towards = Facing { right: seen.right + order.turn, down: seen.down + order.tilt };
         (given.order, given.number) = (order, given.number + 1);
+        given.strokes.clear();
+    }
+    /// From now on these, one after the other.
+    pub fn give_strokes(&self, strokes: Vec<Stroke>) {
+        let mut given = self.given();
+        (given.order, given.towards, given.number) = (Order::default(), given.facing, given.number + 1);
+        given.strokes = strokes.into();
+    }
+    /// How many strokes are done since the beginning, and how many are still to come.
+    pub fn strokes(&self) -> (usize, usize) {
+        let given = self.given();
+        (given.done, given.strokes.len())
     }
     pub fn facing(&self) -> Facing {
         self.given().facing
@@ -123,6 +178,7 @@ impl Reins {
     pub fn begin(&self) {
         let mut given = self.given();
         (given.order, given.towards, given.number, given.is_over) = (Order::default(), given.facing, given.number + 1, false);
+        given.strokes.clear();
     }
     pub fn end(&self) {
         self.given().is_over = true;
@@ -204,6 +260,22 @@ fn follow(body: &mut dyn Body, reins: &Reins, controls: &Controls, pixels: f64, 
         if !goes_on() {
             return Err(No::End(End::Held(helios_core::Hold::User)));
         }
+        let next = reins.given().strokes.front().copied();
+        if let Some(stroke) = next {
+            held.want(body, &[], false, leave)?;
+            let mut arm = Arm { body: &mut *body, reins, controls, pixels, leave, goes_on, held: &mut *held };
+            if arm.does(stroke)? {
+                let mut given = reins.given();
+                // Somebody may have thought of something else meanwhile.
+                if given.strokes.front() == Some(&stroke) {
+                    given.strokes.pop_front();
+                }
+                given.towards = given.facing; // or it would turn back afterwards
+                given.done += 1;
+            }
+            (turn, tilt) = (0.0, 0.0);
+            continue;
+        }
         let begins = Instant::now();
         {
             let given = reins.given();
@@ -261,6 +333,146 @@ fn follow(body: &mut dyn Body, reins: &Reins, controls: &Controls, pixels: f64, 
             pressed = Some(Instant::now());
         }
         std::thread::sleep(TICK.saturating_sub(begins.elapsed()));
+    }
+}
+
+/// Does single strokes.
+struct Arm<'a> {
+    body: &'a mut dyn Body,
+    reins: &'a Reins,
+    controls: &'a Controls,
+    pixels: f64,
+    leave: &'a Leave,
+    goes_on: &'a dyn Fn() -> bool,
+    held: &'a mut Held,
+}
+impl Arm<'_> {
+    /// Waits, and asks all the time whether it may go on. False if it is over.
+    fn wait(&self, long: Duration) -> Result<bool, No> {
+        let end = Instant::now() + long;
+        loop {
+            self.leave.check()?;
+            if !(self.goes_on)() {
+                return Err(No::End(End::Held(helios_core::Hold::User)));
+            }
+            if self.reins.is_over() {
+                return Ok(false);
+            }
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ok(true);
+            }
+            std::thread::sleep(left.min(TICK));
+        }
+    }
+
+    fn turn(&mut self, to: Facing) -> Result<bool, No> {
+        let from = self.reins.facing();
+        let (mut turn, mut tilt) = (to.right - from.right, to.down - from.down);
+        while turn.abs() > 0.05 || tilt.abs() > 0.05 {
+            let most = 2.0 * TURNS * TICK.as_secs_f64();
+            let (right, down) = (turn.clamp(-most, most), tilt.clamp(-most, most));
+            self.body.look(right * self.pixels, down * self.pixels, self.leave)?;
+            (turn, tilt) = (turn - right, tilt - down);
+            {
+                let facing = &mut self.reins.given().facing;
+                (facing.right, facing.down) = (facing.right + right, (facing.down + down).clamp(-STRAIGHT, STRAIGHT));
+            }
+            if !self.wait(TICK)? {
+                return Ok(false);
+            }
+        }
+        self.wait(DRAWN)
+    }
+
+    fn press(&mut self, places: bool) -> Result<(), No> {
+        if self.controls.right_switches && self.held.builds != places {
+            press(self.body, true, self.leave)?;
+            self.held.builds = places;
+            std::thread::sleep(HOLDS);
+        }
+        press(self.body, places && !self.controls.right_switches, self.leave)
+    }
+
+    fn below(&mut self) -> Result<bool, No> {
+        let facing = self.reins.facing();
+        self.turn(Facing { right: facing.right, down: STRAIGHT + OVER })
+    }
+
+    /// False if it was broken off.
+    fn does(&mut self, stroke: Stroke) -> Result<bool, No> {
+        match stroke {
+            Stroke::Rest(long) => self.wait(long),
+            Stroke::EmptyHands => {
+                if self.controls.right_switches && self.held.builds {
+                    press(self.body, true, self.leave)?;
+                    self.held.builds = false;
+                }
+                self.wait(DRAWN)
+            }
+            Stroke::Hit(to) | Stroke::Place(to) => {
+                if !self.turn(to)? {
+                    return Ok(false);
+                }
+                self.press(matches!(stroke, Stroke::Place(_)))?;
+                self.wait(DRAWN)
+            }
+            Stroke::HitBelow => {
+                if !self.below()? {
+                    return Ok(false);
+                }
+                self.press(false)?;
+                self.wait(DRAWN)
+            }
+            Stroke::Rise => {
+                if !self.below()? {
+                    return Ok(false);
+                }
+                let start = Instant::now();
+                self.held.want(self.body, &[self.controls.jump], false, self.leave)?;
+                let at_the_top = self.wait(AT_THE_TOP)?;
+                if at_the_top {
+                    self.press(true)?;
+                }
+                self.held.want(self.body, &[], false, self.leave)?;
+                // Down on the new block before anything else.
+                Ok(at_the_top && self.wait((BUILDS.0 + DRAWN).saturating_sub(start.elapsed()))?)
+            }
+            Stroke::Hop(to, long) => {
+                if !self.turn(to)? {
+                    return Ok(false);
+                }
+                let end = Instant::now() + long;
+                while Instant::now() < end {
+                    for (keys, lasts) in [(&[self.controls.forward, self.controls.jump][..], JUMPS.1), (&[self.controls.forward][..], JUMPS.0 - JUMPS.1)] {
+                        self.held.want(self.body, keys, false, self.leave)?;
+                        if !self.wait(lasts.min(end.saturating_duration_since(Instant::now())))? {
+                            self.held.want(self.body, &[], false, self.leave)?;
+                            return Ok(false);
+                        }
+                    }
+                }
+                self.held.want(self.body, &[], false, self.leave)?;
+                // Until the feet are down again.
+                self.wait(BUILDS.0)
+            }
+            Stroke::Walk(to, walk, long) => {
+                if !self.turn(to)? {
+                    return Ok(false);
+                }
+                let key = match walk {
+                    Walk::Stay => None,
+                    Walk::Forward => Some(self.controls.forward),
+                    Walk::Back => Some(self.controls.back),
+                    Walk::Left => Some(self.controls.left),
+                    Walk::Right => Some(self.controls.right),
+                };
+                self.held.want(self.body, &key.into_iter().collect::<Vec<_>>(), false, self.leave)?;
+                let was_long = self.wait(long)?;
+                self.held.want(self.body, &[], false, self.leave)?;
+                Ok(was_long)
+            }
+        }
     }
 }
 
@@ -450,5 +662,46 @@ mod tests {
         let (puppet, _) = run(&[(0, order)], 400, false);
         assert!((puppet.right - 150.0).abs() < 2.0, "{}", puppet.right);
         assert_eq!(puppet.log, ["+2", "-2", "+LEFT", "-LEFT"]);
+    }
+
+    #[test]
+    fn does_strokes_one_after_the_other_and_counts_them() {
+        let (reins, stop, arbiter) = (Reins::default(), StopSignal::default(), Arbiter::default());
+        let leave = Leave::new(&stop, stop.token(), &arbiter, arbiter.epoch());
+        let mut puppet = Puppet::default();
+        let there = Facing { right: 30.0, down: 10.0 };
+        reins.give_strokes(vec![Stroke::Place(there), Stroke::Hit(there), Stroke::Rise, Stroke::Walk(there, Walk::Back, Duration::from_millis(50))]);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while reins.strokes().1 > 0 {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                reins.end();
+            });
+            drive(&mut puppet, &reins, &Controls { hits_once: true, right_switches: true, ..CONTROLS }, 5.0, &leave, &|| true).unwrap();
+        });
+        // The right button switches to building and back to breaking.
+        let (place, hit) = (["+RIGHT", "-RIGHT", "+LEFT", "-LEFT"], ["+RIGHT", "-RIGHT", "+LEFT", "-LEFT"]);
+        let rise = ["+space", "+RIGHT", "-RIGHT", "+LEFT", "-LEFT", "-space"];
+        assert_eq!(puppet.log, [&place[..], &hit, &rise, &["+s", "-s"], &["+RIGHT", "-RIGHT"]].concat());
+        assert!((puppet.right - 150.0).abs() < 1.0 && reins.strokes() == (4, 0), "{} {:?}", puppet.right, reins.strokes());
+    }
+
+    #[test]
+    fn a_stop_ends_strokes_and_lets_go() {
+        let (reins, stop, arbiter) = (Reins::default(), StopSignal::default(), Arbiter::default());
+        let leave = Leave::new(&stop, stop.token(), &arbiter, arbiter.epoch());
+        let mut puppet = Puppet::default();
+        reins.give_strokes(vec![Stroke::Walk(Facing::default(), Walk::Forward, Duration::from_secs(3)), Stroke::Rise]);
+        let start = Instant::now();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(200));
+                stop.trip(StopReason::Hotkey);
+            });
+            assert!(drive(&mut puppet, &reins, &CONTROLS, 5.0, &leave, &|| true).is_err());
+        });
+        assert!(start.elapsed() < Duration::from_millis(400), "{:?}", start.elapsed());
+        assert_eq!(puppet.log, ["+w", "-w"]);
     }
 }

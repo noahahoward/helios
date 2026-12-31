@@ -14,8 +14,15 @@ Still in progress, and still no app to download.
   Settings can write a report for a bug that has none of your words in it.
 - Games listen: open the bar while Tetris or Minecraft runs, the game waits, say "slower", "stop after 50 rows" or "now build a tower", and it
   goes on.
+- Say "think hard" or "do a deep analysis" and the model thinks before it answers, also without a second model for that. With MiniCPM-o 5.5 it
+  takes some seconds longer and gets puzzles right that it got wrong before.
+- Saved actions also fit when you say the same in slightly other words: "turn the captions on" and "enable captions".
+- "Build a house in Minecraft": five blocks wide, with a door, windows and a roof, in about a minute once it has found even ground. "Build a
+  stone wall, 6 blocks long" works the same way.
 - In Minecraft it swims to the shore, gets out of pits and says honestly when something did not work. Finding things still works only about
   every second time.
+- If the model stops in the middle of an answer, Helios starts it again and asks once more. A second copy of Helios shows the first one and
+  quits.
 - Fixed: a letter that mentions a game no longer starts it. Something else you ask for during a game or a film is done afterwards. Helios
   tells you when it can no longer see what it watches.
 

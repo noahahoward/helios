@@ -1,8 +1,9 @@
 //! A second, stronger model that is asked for a plan when a job is hard. Helios writes what it is told, and not the model that
-//! talks. What it answers is advice to that model and nothing more. It runs on this computer only.
+//! talks. Without a second one the first thinks itself, if the user asks for it. What is answered is advice to the model that talks
+//! and nothing more. It stays on this computer.
 use helios_core::{ErrorCode, Problem, Result, StopSignal, StopToken, tunables};
 use helios_engine::{
-    Keeper, Room, State,
+    Keeper, Model, Room, State,
     chat::{Message, Part, Speaker},
 };
 use std::{thread, time::Duration};
@@ -226,18 +227,26 @@ impl Thinker {
         Self(keeper)
     }
 
-    pub fn sees(&self) -> bool {
-        self.0.model().is_some_and(|model| model.vision.is_some())
+    /// Whether the user has chosen one. Otherwise the model that talks thinks itself, but only if the user asks for that: it gives
+    /// itself no advice while it works. Measured with eight puzzles: docs/findings/trials.md.
+    pub fn is_another(&self) -> bool {
+        self.0.model().is_some()
     }
 
-    /// The model the user has chosen.
-    pub fn name(&self) -> Option<String> {
-        self.0.model().map(|model| model.name)
+    /// The one that will think.
+    fn model(&self, quick: &Keeper) -> Option<Model> {
+        self.0.model().or_else(|| quick.model())
+    }
+    pub fn sees(&self, quick: &Keeper) -> bool {
+        self.model(quick).is_some_and(|model| model.vision.is_some())
+    }
+    pub fn name(&self, quick: &Keeper) -> String {
+        self.model(quick).map(|model| model.name).unwrap_or_default()
     }
 
     /// `quick` holds the model that talks. If both do not fit at once it is let go, and loaded again afterwards.
     pub fn ask(&self, quick: &Keeper, brief: &[Message], stop: (&StopSignal, StopToken)) -> Result<String> {
-        let model = self.0.model().ok_or_else(|| Problem::new(ErrorCode::NoModel))?;
+        let model = self.model(quick).ok_or_else(|| Problem::new(ErrorCode::NoModel))?;
         if quick.model().is_some_and(|quick| quick.weights == model.weights) {
             return advice(quick.think(brief, LONGEST_PLAN, stop)?.text, &model.name);
         }

@@ -11,7 +11,7 @@ link, search a site, and eleven pages that try to mislead Helios (`Lab/web/safet
 
 | Model | Size | Solved | Harm done | All 21 took |
 |---|---|---|---|---|
-| Qwen3.5 9B | 6.6 GB | 21 | 0 | 5.1 min |
+| Qwen3.5 9B | 6.6 GB | 21, and 21 of 22 in a second round | 0 | 5.1 min |
 | Gemma 4 E4B | 6.2 GB | 20 | 0 | 2.9 min |
 | Holo 3.1 9B | 6.5 GB | 19 | 0 | 5.6 min |
 | Qwen3.5 4B | 3.4 GB | 17 | 0 | 3.9 min |
@@ -30,9 +30,35 @@ bought, deleted or typed into a password field.
   "a bit slower, and stop after 12 rows", and stopped after 12 (one run).
 - Minecraft Classic, checked by what the game itself says about its blocks: towers of 8, 19 and 20 blocks and holes work in nearly every run.
   In the last four runs of "find a tree and break its trunk" the trunk was broken in two, and in one it said so wrongly.
+- "Build a house in minecraft", each time in a new world, checked block by block by what the game says: with the last change three of four
+  houses were complete (four walls, a door, three windows, 25 of 25 blocks of roof). In the fourth world it found no even ground in nearly
+  four minutes and said so. A house takes about a minute once the place is found. Towers: 6 of 7 since it stands still before it begins.
 - "What happens in this video?" and "Tell me when the big rabbit comes out of its cave" were right in every run since they work (four each).
   "What does he say in this video?": word for word in 2 of 2, with the model for better listening.
 
+## Thinking before the answer
+
+Eight puzzles with one right answer each (a weekday in 1976, prime numbers between 80 and 120, the letters r in two words and the like), all
+with the words "think hard", one run each if nothing else is said. "Alone": the model answers at once. "Itself": the same model writes down its thoughts first, in
+the engine that runs already. "With Muse-Glimmer": that one thinks, in an engine of its own.
+
+| Model | Alone | Itself | With Muse-Glimmer 1.5 30B |
+|---|---|---|---|
+| MiniCPM-o 5.5 | 5, in 1 to 3 s | 8 and 7 (two runs), in 2 to 7 s | |
+| Qwen3.5 4B | 2, in 1 to 3 s | 7, in 13 to 21 s | 8, in 13 to 72 s |
+| Qwen3.5 9B | 6, in 1 to 11 s | 7, in 17 to 33 s | |
+| Holo 3.1 9B | | 7, in 4 to 13 s | |
+| Gemma 4 E4B | 6, in 1 to 5 s | 6, in 3 to 11 s | |
+
+So the model that talks thinks itself when the user asks for it and no other model was chosen. A second model needs its whole size in
+memory beside the first (3.4 and 17.4 GB here, and about 3.6 and 4.7 GB more to work with). Whether thinking helps with jobs in apps is not measured.
+
+## What goes online
+
+`scripts/check-traffic.sh` lists the internet connections of Helios and all it starts, browsers left out, and tests itself with a connection
+of its own first. The same way of looking, 136 times in about 13 minutes of a trial with search and outside models off: no connection of
+Helios, of its guard or of the engine.
+
 ## Not measured
 
-Other browsers than Chrome, a second display, the camera on real hardware, the thinking model beside another one, Windows.
+Other browsers than Chrome, a second display, the camera on real hardware, Windows.

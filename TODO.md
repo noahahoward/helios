@@ -18,8 +18,9 @@ what has changed for the user goes into `CHANGELOG.md`.
       the user would help.
 - [ ] Try the microphone of the Mac with Bluetooth headphones on, and with the lid closed.
 - [ ] Judging what was said, with Qwen3.5 4B: 36 of 40 right. A remark without a request is sometimes taken for mumbling.
-- [ ] Saved actions: measure them in a real browser, check the names of controls there, and treat wishes in nearly the same words alike.
-- [ ] The thinking model: measure how much memory both take together, and how much better hard jobs get.
+- [ ] Saved actions: measure them in a real browser, and check the names of controls there.
+- [ ] The thinking model: measured with puzzles only. Try it with jobs in apps, and find out whether the model that talks should also think by
+      itself when it is stuck.
 - [ ] The model's own ears and voice (MiniCPM-o 5.5), which need a second engine.
 - [ ] The whole screen: try the Dock, Control Center and a question with a panel open on a real Mac.
 - [ ] Measure what a closer look costs in time.
@@ -32,14 +33,14 @@ what has changed for the user goes into `CHANGELOG.md`.
 - [ ] Text scrolled out of sight in a dialog of the system is not noticed.
 
 - [ ] Two wishes in one sentence: only opening, reminders, notes and the volume are recognised as the second one.
-- [ ] Minecraft: finding things works about every second time, and once in four it says so wrongly. Build houses and walls, not only towers.
+- [ ] Minecraft: finding things works about every second time, and once in four it says so wrongly. Even ground for a house is not always
+      found, and other buildings than towers, houses and walls are left to the model.
 - [ ] Vaults: the frame search is measured in Chrome only. Safari and Firefox lose the picture on long pages. Two ids of extensions for Edge
       are not confirmed, and extensions of Safari and Firefox are not known.
 - [ ] What happens to the permissions of somebody who installed from a disk image when the first update comes.
 
 - [ ] The camera on real hardware: the permission, the picture, and that it is off within 150 ms.
 - [ ] What is heard in a film with music or noise: the model may invent words.
-- [ ] The report for a bug goes into a folder that is chosen; a real "Save as" window is missing.
 
 ## Later
 
