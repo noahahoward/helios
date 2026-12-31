@@ -83,11 +83,12 @@ fn main() {
             ready.as_secs_f64(),
             if is_won { String::new() } else { format!("{:?}", outcome.end) }
         );
-        times.push(if is_won { took } else { Duration::MAX });
+        times.extend(is_won.then_some(took));
     }
     let _ = std::fs::remove_dir_all(&run);
     times.sort();
     let within = times.iter().filter(|time| **time <= Duration::from_secs(3)).count();
-    println!("{within} of {runs} within 3 seconds, median {:.2} s, slowest {:.2?}, with {}", times[runs / 2].as_secs_f64(), times[runs - 1], browser.id.0);
+    let (median, slowest) = (times.get(times.len() / 2), times.last());
+    println!("{within} of {runs} within 3 seconds; of the {} won: median {median:.2?}, slowest {slowest:.2?}, with {}", times.len(), browser.id.0);
     assert!(within * 10 >= runs * 9);
 }
