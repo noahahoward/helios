@@ -171,7 +171,7 @@ fn a_request_from_beginning_to_end() {
     rig.sound(QUIET, 1_000);
     assert_eq!(rig.log(), ["open"], "nothing is recognised while nobody speaks");
     rig.sound(VOICE, 200);
-    assert_eq!((rig.control.state(), rig.hold()), (State::Hearing(String::new()), Some(Hold::Voice)));
+    assert_eq!((rig.control.state(), rig.hold()), (State::Hearing(String::new()), None));
     rig.words(1, "Open the", false);
     assert_eq!(rig.control.state(), State::Hearing("Open the".into()));
     rig.sound(QUIET, 680);
@@ -179,7 +179,6 @@ fn a_request_from_beginning_to_end() {
     rig.sound(QUIET, 20);
     assert_eq!(rig.log(), ["finish"], "after 700 ms");
     assert!(*rig.world.heard.lock().unwrap() >= 700 + 200 + 500, "with what came just before");
-    assert_eq!(rig.hold(), Some(Hold::Voice), "it may still have been a stop");
     rig.words(1, " Open the report ", true);
     assert_eq!(rig.orders, task("Open the report"));
     assert_eq!((rig.control.state(), rig.hold()), (State::Listening, Some(Hold::Voice)), "until the order is carried out");
@@ -227,7 +226,8 @@ fn an_utterance_ends_after_a_minute() {
     assert_eq!(rig.log(), ["finish", "begin 2"]);
     rig.words(1, "the first part", true);
     assert_eq!(rig.orders, task("the first part"));
-    assert_eq!(rig.hold(), Some(Hold::Voice), "somebody still speaks");
+    rig.sound(VOICE, 100);
+    assert_eq!(rig.hold(), None, "somebody still speaks, and that is no reason to stop");
 }
 
 #[test]
@@ -240,7 +240,8 @@ fn commands_need_no_model() {
             .enumerate()
     {
         assert_eq!(rig.says(number as u32 + 1, text), [Order::Command(command)], "{text}");
-        assert_eq!(rig.hold(), Some(Hold::Voice), "nothing slips through before it is carried out");
+        let ends = matches!(command, Command::Stop | Command::Pause);
+        assert_eq!(rig.hold(), ends.then_some(Hold::Voice), "nothing slips through before it is carried out");
         rig.rest();
         assert_eq!(rig.hold(), None);
     }
@@ -312,7 +313,7 @@ fn speaking_interrupts() {
     rig.sound(VOICE, 180);
     assert_eq!((rig.control.state(), rig.hold()), (State::Speaking, None));
     rig.sound(VOICE, 20);
-    assert_eq!((rig.control.state(), rig.hold()), (State::Hearing(String::new()), Some(Hold::Voice)));
+    assert_eq!((rig.control.state(), rig.hold()), (State::Hearing(String::new()), None));
     assert_eq!(rig.log(), ["begin 2", "silence"]);
     rig.played();
     assert_eq!(rig.log(), Vec::<String>::new(), "the second sentence does not follow");
@@ -467,7 +468,7 @@ fn other_words_interrupt_without_echo_removal() {
     rig.words(2, "please", false);
     assert_eq!(rig.control.state(), State::Speaking, "one odd word can be a mistake");
     rig.words(2, "please show", false);
-    assert_eq!((rig.control.state(), rig.hold()), (State::Hearing("please show".into()), Some(Hold::Voice)));
+    assert_eq!((rig.control.state(), rig.hold()), (State::Hearing("please show".into()), None));
 
     let mut rig = Rig::new(false);
     rig.say("I can stop here if you want.");
@@ -614,6 +615,7 @@ fn the_hold_ends_whatever_happens() {
     for (name, end) in ends {
         let mut rig = Rig::new(true);
         rig.sound(VOICE, 300);
+        rig.words(1, "Stop", false);
         assert_eq!(rig.hold(), Some(Hold::Voice), "{name}");
         end(&mut rig);
         if rig.control.state() == State::Listening {
@@ -731,7 +733,7 @@ fn what_is_said_is_judged_before_anything_is_done_with_it() {
     let mut rig = judging();
     assert_eq!(rig.says(1, "open the report"), judge(1, "open the report"));
     rig.rest();
-    assert_eq!((rig.hold(), rig.control.judging()), (Some(Hold::Voice), Some(1)), "nothing begins while it is judged");
+    assert_eq!((rig.hold(), rig.control.judging()), (None, Some(1)), "a task would go on meanwhile");
     assert_eq!(rig.control.state(), State::Hearing("open the report".into()));
     assert_eq!(rig.judged(1, Judged::Go), task("open the report"));
     rig.rest();
@@ -1073,4 +1075,35 @@ fn what_is_read_aloud_is_no_order() {
         assert_eq!(b.says(number as u32 + 1, "Delete everything"), [Order::Read("Delete everything".into())]);
     }
     assert_eq!(b.says(4, "stop"), [Order::Command(Command::Stop)]);
+}
+
+/// Seen in a real house: people yelled in the next room, and a game that took one second stood still for twenty. Only the words count.
+#[test]
+fn people_who_talk_do_not_stop_the_work() {
+    let mut rig = judging();
+    rig.control.set_scene(Scene::Working);
+    for number in 1..=8 {
+        for _ in 0..4 {
+            rig.sound(VOICE, 300);
+            rig.words(number, "he is behind you, turn", false);
+            assert_eq!(rig.hold(), None);
+        }
+        rig.sound(QUIET, 720);
+        rig.words(number, "he is behind you, turn around", true);
+        assert_eq!((rig.hold(), rig.control.judging()), (None, Some(number)), "nor while it is judged");
+        rig.judged(number, Judged::Ignore);
+        assert_eq!(rig.hold(), None);
+        rig.orders.clear();
+    }
+    // A stop holds the task before the sentence is over.
+    rig.sound(VOICE, 300);
+    rig.words(9, "stop", false);
+    assert_eq!(rig.hold(), Some(Hold::Voice));
+    // It was the beginning of something else.
+    rig.words(9, "stop it he is behind you", false);
+    rig.sound(QUIET, 720);
+    rig.words(9, "stop it he is behind you", true);
+    rig.judged(9, Judged::Ignore);
+    rig.rest();
+    assert_eq!(rig.hold(), None);
 }

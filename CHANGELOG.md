@@ -4,6 +4,11 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.24.2 — 2026-12-31
+Still in progress, and still no app to download.
+- Fixed: Helios stood still whenever it heard a voice, also a faint one from the next room. Now it goes on working while people talk, and answers you
+  beside its work. It stops only for words that mean a stop or a change.
+
 ## 0.24.1 — 2026-12-31
 Still in progress, and still no app to download.
 - Fixed: after your no on a card, Helios could look for another way to the same thing. Told not to buy something in one shop, it went to another one

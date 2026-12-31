@@ -384,9 +384,21 @@ impl VoiceControl {
     /// The hold ends with the first news after the last utterance. So what an order says has been done before Helios may act
     /// again, and nothing slips through between "stop" and the stop.
     fn settle_hold(&mut self) {
-        if !self.somebody_speaks() && self.judging().is_none() {
+        if !self.utterances.iter().any(|one| self.is_stop(one)) {
             self.let_go();
         }
+    }
+
+    /// So far it is nothing but a stop, and not one that Helios is just saying itself.
+    fn is_stop(&self, one: &Utterance) -> bool {
+        stop_of(&plain(&one.words)).is_some() && !self.echo.is_beginning(&one.words, one.began)
+    }
+
+    /// Only for words that mean a stop or a change. While somebody merely talks, to Helios or to others, the task goes on: there may be people
+    /// in the next room for hours. Whatever is asked meanwhile is judged and answered beside it.
+    fn pause_task(&mut self) {
+        self.arbiter.hold(Hold::Voice);
+        self.holds = true;
     }
 
     fn let_go(&mut self) {
@@ -457,9 +469,8 @@ impl VoiceControl {
 
     /// While Helios speaks, what it hears may be itself. Then only a voice that lasts, or words Helios did not say, count.
     fn notice_somebody(&mut self, now: Instant) {
-        if self.utterances.last().is_some_and(|one| one.is_held) && !self.holds {
-            self.arbiter.hold(Hold::Voice);
-            self.holds = true;
+        if self.utterances.last().is_some_and(|one| self.is_stop(one)) {
+            self.pause_task();
         }
         let lasts = self.ear.voiced() >= INTERRUPT && self.microphone == Microphone::Open { echo_is_removed: true };
         let Some(one) = self.utterances.last_mut().filter(|one| !one.is_somebody) else { return };
@@ -479,8 +490,6 @@ impl VoiceControl {
             });
             self.fall_silent(now);
             self.cut_off = left.unwrap_or_default();
-            self.arbiter.hold(Hold::Voice);
-            self.holds = true;
         }
     }
 
@@ -544,11 +553,9 @@ impl VoiceControl {
         let is_person = clear.is_some_and(|clear| clear.saturating_duration_since(one.began) <= VOICE_MIXED);
         self.fall_silent(now);
         self.last_use = now;
-        // Too short to be noticed while Helios spoke, but it was somebody. Nothing may begin before the order is carried out.
-        self.arbiter.hold(Hold::Voice);
-        self.holds = true;
-        // Somebody who wants to stop always can. "Go on" sounds like a yes.
+        // Somebody who wants to stop always can. "Go on" sounds like a yes. Nothing may begin before that is carried out.
         if let Some(stop) = stop {
+            self.pause_task();
             self.obey(stop);
             return Some(Order::Command(stop));
         }

@@ -214,7 +214,7 @@ fn a_task_that_ends_while_somebody_speaks() {
     b.until("it runs", |b| b.seen().len() == 1);
     b.voice.talks();
     b.hear();
-    assert_eq!(b.hold(), Some(Hold::Voice));
+    assert_eq!(b.hold(), None, "it works on while somebody speaks");
     b.end.send(Phase::Done("There.".into())).unwrap();
     b.until("the end", |b| b.status() == "There.");
     b.voice.pauses();

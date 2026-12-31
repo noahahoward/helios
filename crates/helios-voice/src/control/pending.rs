@@ -60,8 +60,7 @@ impl VoiceControl {
             Judged::Go | Judged::Talk | Judged::Instead if pending.saw_approval => return Some(self.go(&pending)),
             Judged::Go => return Some(self.go(&pending)),
             Judged::Instead => {
-                self.arbiter.hold(Hold::Voice);
-                self.holds = true;
+                self.pause_task();
                 return Some(Order::Instead(pending.words));
             }
             Judged::Talk => {

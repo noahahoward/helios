@@ -5,6 +5,8 @@ what has changed for the user goes into `CHANGELOG.md`.
 
 ## Wanted next
 
+- [ ] Use the computer like a very fast person, and open no windows of its own. Games such as 2048 are played in the default browser of the user, in
+      front, with real keys. Today they open a small window of Helios, sometimes behind the others.
 - [ ] Merge into `main`, so that updates begin to arrive: Helios follows only that branch. The install line in the README works for everybody
       from then on.
 - [ ] "Only my voice" with a real microphone: does it still know the user on another day, with noise, with headphones? See `docs/findings/voiceprint.md`.
