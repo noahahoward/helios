@@ -654,3 +654,24 @@ fn return_is_judged_by_every_name_of_the_button() {
     assert_eq!(judged(&[]).0, Level::Low);
     assert_eq!(judged(Vec::leak(vec!["Buy now".into()])), (Level::Ask, Category::Purchase));
 }
+
+/// Something without a name, a mere picture or a mere word: nobody knows what a press on it does, wherever it is.
+#[test]
+fn a_place_in_the_picture_is_harmless_only_on_a_known_control() {
+    for app in [TEXTEDIT, CODE, FINDER, SAFARI] {
+        for role in [Role::Button, Role::SeenText, Role::Image, Role::Other, Role::Group, Role::Slider] {
+            assert_eq!(check(app, at(), on(role, ""), same), ask(Unknown), "{app} {role:?}");
+        }
+    }
+    for role in [Role::SeenText, Role::Text, Role::Heading, Role::Image, Role::Other, Role::Group, Role::Area] {
+        assert_eq!(check(TEXTEDIT, at(), on(role, "Bold"), same), ask(Unknown), "{role:?}");
+    }
+    assert_eq!(check(TEXTEDIT, at(), Some(Target { names: vec!["Bold".into()], ..button("").unwrap() }), same), LOW, "another name is a name");
+    for role in [Role::Button, Role::Checkbox, Role::Slider, Role::Row, Role::Field] {
+        assert_eq!(check(TEXTEDIT, at(), on(role, "Volume"), same), LOW, "{role:?}");
+    }
+    assert_eq!((check(SAFARI, at(), button("Pause"), page), check(SAFARI, at(), button("Watch"), page)), (LOW, ask(Submit)));
+    // What it is called still says more than that nobody knows.
+    assert_eq!(check(TEXTEDIT, at(), on(Role::SeenText, "Delete all"), same), ask(Delete));
+    assert_eq!(check(MAIL, at(), button("Send"), same), ask(Send));
+}

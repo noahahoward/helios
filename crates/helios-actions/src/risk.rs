@@ -209,7 +209,14 @@ fn effects<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
             vec![Look]
         }
         Action::OpenApp(_) | Action::OpenPath(_) => vec![Open],
-        Action::Click(_) | Action::ClickAt { .. } => press(facts, target),
+        Action::Click(_) => press(facts, target),
+        Action::ClickAt { .. } => {
+            let mut all = press(facts, target);
+            if target.is_some_and(|target| !is_known_control(target)) {
+                all.push(Anything);
+            }
+            all
+        }
         Action::DoubleClick(_) => match target {
             Some(target) if target.role != Role::MenuItem && (is_finder(facts) || !facts.files.is_empty()) => {
                 // A row or a picture stands for the file. A button does what it says, whatever else hangs on it.
@@ -246,6 +253,15 @@ fn effects<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
             all
         }
     }
+}
+
+/// Whether what lies at a place in the picture is a control with a name. A model that chooses one from the list knows what it is.
+/// One that points at a picture has only seen something: what has no name, or is only a word or an image, may do anything.
+fn is_known_control(target: &Target) -> bool {
+    let has_name = std::iter::once(&target.label).chain(&target.names).any(|name| !words::plain(name).trim().is_empty());
+    let is_control =
+        !matches!(target.role, Role::Text | Role::Heading | Role::Image | Role::SeenText | Role::Group | Role::List | Role::Table | Role::Area | Role::Other);
+    has_name && is_control
 }
 
 fn name(target: &Target) -> Name<'_> {
