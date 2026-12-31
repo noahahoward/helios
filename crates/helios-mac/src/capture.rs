@@ -105,10 +105,7 @@ impl Content {
             return Err(Problem::about(ErrorCode::BlockedByRule, "it does not listen to itself"));
         }
         let apps = NSArray::from_slice(&[self.app(app)?]);
-        let pid = i32::try_from(app.pid).map_err(|_| gone())?;
-        if !private_windows(Some(pid)).ok_or_else(|| unsupported("nobody can say which windows there are"))?.is_empty() {
-            return Err(Problem::about(ErrorCode::BlockedByRule, "a window that asks not to be captured"));
-        }
+        may_be_heard(app.pid)?;
         let display = self.displays.first().ok_or_else(gone)?;
         // SAFETY: valid objects of the kinds the header names.
         Ok(unsafe { SCContentFilter::initWithDisplay_includingApplications_exceptingWindows(SCContentFilter::alloc(), display, &apps, &NSArray::new()) })
@@ -350,6 +347,20 @@ pub(crate) fn private_windows(pid: Option<i32>) -> Option<Vec<u32>> {
     autoreleasepool(|_| Some(windows_there()?.into_iter().filter(is_meant).map(|window| window.number).collect()))
 }
 
+/// Sound comes from a whole process, so every window of it counts, also a hidden or minimised one. No if one asks not to be
+/// captured, or if macOS does not say which windows there are.
+pub(crate) fn may_be_heard(pid: u32) -> Result<()> {
+    autoreleasepool(|_| is_quiet(pid, listed(CGWindowListOption::OptionAll).as_deref()))
+}
+
+fn is_quiet(pid: u32, windows: Option<&[OnScreen]>) -> Result<()> {
+    let windows = windows.ok_or_else(|| Problem::about(ErrorCode::BlockedByRule, "nobody can say which windows there are"))?;
+    if windows.iter().any(|window| window.is_private && u32::try_from(window.pid) == Ok(pid)) {
+        return Err(Problem::about(ErrorCode::BlockedByRule, "a window that asks not to be captured"));
+    }
+    Ok(())
+}
+
 /// Whether the text of the window of this app at this place has to be left alone, because it or one that cannot be told apart
 /// from it asks not to be captured. Windows that are not on screen count too: a window can be read while it is put away.
 pub(crate) fn asks_to_be_left_alone(pid: u32, frame: Option<Rect>) -> bool {
@@ -489,6 +500,16 @@ pub fn jpeg(picture: &Picture) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_window_that_asks_to_be_left_out_keeps_the_whole_app_from_being_heard() {
+        // Where it is does not count: a hidden or minimised window is listed like any other.
+        let window = |pid, is_private| OnScreen { pid, number: 1, is_private, frame: Rect::new(-9000.0, 0.0, 0.0, 0.0) };
+        assert!(is_quiet(7, Some(&[window(7, false), window(8, true)])).is_ok());
+        for windows in [Some(&[window(7, false), window(7, true)][..]), None] {
+            assert_eq!(is_quiet(7, windows).map_err(|problem| problem.code), Err(ErrorCode::BlockedByRule));
+        }
+    }
     use objc2_app_kit::{NSGraphicsContext, NSStringDrawing};
     use objc2_foundation::{NSPoint, NSString};
 

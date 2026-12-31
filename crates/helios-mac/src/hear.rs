@@ -1,7 +1,7 @@
 //! The sound one app plays, from ScreenCaptureKit. It stays in memory, at most the last minute of it (see `Heard`). Nothing here
 //! writes it to disk or into a log. macOS shows its own sign that the screen and its sound are taken.
 use crate::{
-    capture::{Content, private_windows, unsupported},
+    capture::{Content, may_be_heard, unsupported},
     feed::{end, why},
     ffi::*,
 };
@@ -20,20 +20,63 @@ use objc2::{
 use objc2_foundation::{NSError, NSObject};
 use objc2_screen_capture_kit::{SCStream, SCStreamConfiguration, SCStreamDelegate, SCStreamOutput, SCStreamOutputType};
 use std::{
-    sync::mpsc,
+    sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
 
 /// How long macOS may take to begin. Usually it is a tenth of a second.
 const PATIENCE: Duration = Duration::from_secs(3);
+/// So often it is asked, while sound comes in, whether the app may still be heard.
+const ASKED_EVERY: Duration = Duration::from_millis(500);
 /// Bytes. macOS sends some hundredths of a second at a time, so a piece this large is no sound of its.
 const LARGEST_PIECE: usize = 4 << 20;
+
+/// Whether the app may be heard, by the number of its process.
+type May = Arc<dyn Fn() -> Result<()> + Send + Sync>;
+
+/// What has been heard, and the rule it is heard under. If the rule says no, everything goes.
+#[derive(Clone)]
+struct Kept {
+    heard: Heard,
+    may: May,
+}
+
+impl Kept {
+    /// False if it may not be heard any more.
+    fn ask(&self) -> bool {
+        (self.may)().map_err(|why| self.heard.end(why)).is_ok()
+    }
+    /// Asked before and after the sound is taken: what came between would be in it.
+    fn clip(&self) -> Result<Clip> {
+        self.ask();
+        let clip = self.heard.clip()?;
+        self.ask();
+        self.heard.clip().map(|_| clip)
+    }
+}
+
+struct Told {
+    kept: Kept,
+    asked: Mutex<Instant>,
+}
+
+impl Told {
+    /// False if nothing more is to be taken.
+    fn goes_on(&self) -> bool {
+        let mut asked = self.asked.lock().unwrap_or_else(|broken| broken.into_inner());
+        if asked.elapsed() < ASKED_EVERY {
+            return true;
+        }
+        *asked = Instant::now();
+        self.kept.ask()
+    }
+}
 
 define_class!(
     // SAFETY: NSObject asks nothing of its subclasses, and this one has no Drop of its own.
     #[unsafe(super(NSObject))]
     #[name = "HeliosSound"]
-    #[ivars = Heard]
+    #[ivars = Told]
     struct Ear;
 
     // SAFETY: nothing is asked.
@@ -45,14 +88,19 @@ define_class!(
     unsafe impl SCStreamDelegate for Ear {
         #[unsafe(method(stream:didStopWithError:))]
         fn has_ended(&self, _stream: &SCStream, error: &NSError) {
-            self.ivars().end(why(error.code()));
+            self.ivars().kept.heard.end(why(error.code()));
         }
     }
 
     impl Ear {
         #[unsafe(method(stream:didOutputSampleBuffer:ofType:))]
-        fn has_come(&self, _stream: *const SCStream, sample: Ref, kind: SCStreamOutputType) {
-            if kind == SCStreamOutputType::Audio && !sample.is_null() {
+        fn has_come(&self, stream: *const SCStream, sample: Ref, kind: SCStreamOutputType) {
+            if !self.ivars().goes_on() {
+                // SAFETY: null, or the stream that calls, valid for the time of this call.
+                if let Some(stream) = unsafe { Retained::retain(stream.cast_mut()) } {
+                    end(&stream);
+                }
+            } else if kind == SCStreamOutputType::Audio && !sample.is_null() {
                 // SAFETY: macOS gives a valid sample for the time of this call.
                 unsafe { self.take(sample) };
             }
@@ -61,8 +109,8 @@ define_class!(
 );
 
 impl Ear {
-    fn new(heard: Heard) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(heard);
+    fn new(kept: Kept) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(Told { kept, asked: Mutex::new(Instant::now()) });
         // SAFETY: the beginning of every NSObject.
         unsafe { msg_send![super(this), init] }
     }
@@ -93,7 +141,7 @@ impl Ear {
             return;
         }
         let samples = mono(&bytes, format.channels as usize, format.flags & kAudioFormatFlagIsNonInterleaved != 0);
-        self.ivars().push(format.rate as u32, &samples);
+        self.ivars().kept.heard.push(format.rate as u32, &samples);
     }
 }
 
@@ -119,25 +167,20 @@ fn how() -> Retained<SCStreamConfiguration> {
 struct Listens {
     stream: Retained<SCStream>,
     _ear: Retained<Ear>,
-    heard: Heard,
-    pid: i32,
+    kept: Kept,
 }
 // SAFETY: a stream belongs to no thread; macOS itself calls it from its own. It is only started and stopped here.
 unsafe impl Send for Listens {}
 
 impl Hearing for Listens {
     fn heard(&self) -> Result<Clip> {
-        // A window that asks not to be captured may have come up since.
-        if private_windows(Some(self.pid)).is_none_or(|windows| !windows.is_empty()) {
-            self.heard.end(Problem::about(ErrorCode::BlockedByRule, "a window that asks not to be captured"));
-        }
-        self.heard.clip()
+        self.kept.clip()
     }
 }
 
 impl Drop for Listens {
     fn drop(&mut self) {
-        self.heard.stop();
+        self.kept.heard.stop();
         end(&self.stream);
     }
 }
@@ -158,13 +201,14 @@ fn listen_if(is_allowed: bool, app: &App) -> Result<Box<dyn Hearing>> {
     if !is_allowed {
         return Err(Problem::new(ErrorCode::ScreenNotAllowed));
     }
-    let pid = i32::try_from(app.pid).map_err(|_| Problem::about(ErrorCode::AppNotFound, &app.name))?;
+    let pid = app.pid;
     autoreleasepool(|_| {
         // SAFETY: connects to the window server, see `capture`.
         unsafe { CGMainDisplayID() };
         let filter = Content::now()?.sound_of(app)?;
         let heard = Heard::default();
-        let ear = Ear::new(heard.clone());
+        let kept = Kept { heard: heard.clone(), may: Arc::new(move || may_be_heard(pid)) };
+        let ear = Ear::new(kept.clone());
         let queue = DispatchQueue::new("helios.sound", None);
         // SAFETY: valid objects of the kinds the header names. The stream holds neither of the two, so `Listens` does.
         let stream = unsafe {
@@ -175,7 +219,7 @@ fn listen_if(is_allowed: bool, app: &App) -> Result<Box<dyn Hearing>> {
             stream
         };
         start(&stream, &ear, &heard)?;
-        Ok(Box::new(Listens { stream, _ear: ear, heard, pid }) as Box<dyn Hearing>)
+        Ok(Box::new(Listens { stream, _ear: ear, kept }) as Box<dyn Hearing>)
     })
 }
 
@@ -302,7 +346,7 @@ mod tests {
     #[test]
     fn takes_what_macos_sends_and_nothing_else() {
         let heard = Heard::default();
-        let ear = Ear::new(heard.clone());
+        let ear = Ear::new(Kept { heard: heard.clone(), may: Arc::new(|| Ok(())) });
         let send = |sample: &CFRetained<CFType>, kind: SCStreamOutputType| {
             // SAFETY: the method above, which does not look at the stream.
             let () = unsafe { msg_send![&*ear, stream: std::ptr::null::<SCStream>(), didOutputSampleBuffer: raw(sample), ofType: kind] };
@@ -317,6 +361,41 @@ mod tests {
         heard.stop();
         send(&sample(&[0.5, -0.5], 1, float, 32), SCStreamOutputType::Audio);
         assert!(heard.clip().is_err(), "nothing after a stop");
+    }
+
+    #[test]
+    fn a_window_that_comes_up_ends_it_while_the_sound_comes_in() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let is_private = Arc::new(AtomicBool::new(false));
+        let (heard, now) = (Heard::default(), is_private.clone());
+        let may: May = Arc::new(move || if now.load(SeqCst) { Err(Problem::new(ErrorCode::BlockedByRule)) } else { Ok(()) });
+        let ear = Ear::new(Kept { heard: heard.clone(), may });
+        let send = || {
+            let sample = sample(&[0.5, -0.5], 1, kAudioFormatFlagIsFloat, 32);
+            let (no_stream, kind) = (std::ptr::null::<SCStream>(), SCStreamOutputType::Audio);
+            // SAFETY: the method above, as macOS calls it, without a stream.
+            let () = unsafe { msg_send![&*ear, stream: no_stream, didOutputSampleBuffer: raw(&sample), ofType: kind] };
+        };
+        send();
+        is_private.store(true, SeqCst);
+        send();
+        assert_eq!(heard.clip().unwrap().samples.len(), 4, "it is not asked with every piece");
+        std::thread::sleep(ASKED_EVERY);
+        send();
+        assert!(!heard.is_on(), "nobody has read the sound, and it is gone");
+        assert_eq!(heard.clip().err().map(|problem| problem.code), Some(ErrorCode::BlockedByRule));
+    }
+
+    #[test]
+    fn a_window_that_comes_up_while_the_sound_is_taken_throws_it_away() {
+        use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+        let asked = AtomicU32::new(0);
+        // Yes before the sound is taken, no after it.
+        let may: May = Arc::new(move || if asked.fetch_add(1, SeqCst) == 0 { Ok(()) } else { Err(Problem::new(ErrorCode::BlockedByRule)) });
+        let kept = Kept { heard: Heard::default(), may };
+        kept.heard.push(RATE, &[0.5; 10]);
+        assert_eq!(kept.clip().err().map(|problem| problem.code), Some(ErrorCode::BlockedByRule));
+        assert!(!kept.heard.is_on());
     }
 
     #[test]
