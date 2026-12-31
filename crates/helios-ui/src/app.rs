@@ -169,6 +169,10 @@ use update::Update;
 use voice::Voice;
 pub use voice::VoiceParts;
 
+fn needs_no_window(starts_quietly: bool, is_in_menu_bar: bool) -> bool {
+    starts_quietly && is_in_menu_bar
+}
+
 impl App {
     /// `runner` works on the tasks. It is made here, because it has to hear every stop and to ask for the user's yes.
     pub fn new(
@@ -291,7 +295,8 @@ impl App {
     }
 
     /// Call it once, when the windows can be made.
-    pub fn start(&self) {
+    /// `quietly`: only the sun in the menu bar, as after an update.
+    pub fn start(&self, quietly: bool) {
         let me = self.me.clone();
         self.desk.listen(Rc::new(move |news| me.upgrade().is_some_and(|app| app.news(news))));
         let session = Mutex::new(Session::new(self.model.borrow().arbiter.clone()));
@@ -307,10 +312,12 @@ impl App {
         self.connect_update();
         self.guide.borrow_mut().movement = self.settings.get(&CURSOR_MOVEMENT);
         self.show_tray();
-        if self.settings.get(&KNOWS_HELIOS) {
-            self.show_main(None)
-        } else {
+        if !self.settings.get(&KNOWS_HELIOS) {
             self.show_welcome()
+        } else if needs_no_window(quietly, self.settings.get(&KEEP_IN_MENU_BAR)) {
+            self.desk.show_in_dock(false)
+        } else {
+            self.show_main(None)
         }
         if let Some(problem) = problem {
             self.model.borrow_mut().tell(problem);
@@ -1807,7 +1814,7 @@ mod tests {
                 None => with_model.then(|| worker.clone() as Arc<dyn Runner>),
             })
             .unwrap();
-            app.start();
+            app.start(false);
             Self { app, desk, front, shortcuts, permissions, voice, worker, end, folder }
         }
         fn known(name: &str) -> Self {
@@ -1850,6 +1857,17 @@ mod tests {
         fn status(&self) -> String {
             self.app.status.get_now().words.into()
         }
+    }
+
+    /// After an update nobody has asked for a window. Without the sun in the menu bar there would be nothing to be seen of Helios.
+    #[test]
+    fn comes_back_without_a_window() {
+        assert!(needs_no_window(true, true));
+        assert!(!needs_no_window(true, false) && !needs_no_window(false, true));
+        let b = Bench::known("quiet");
+        b.app.windows.borrow_mut().open.clear();
+        b.app.start(true);
+        assert_eq!(b.open(), ["main"], "tests run without the sun");
     }
 
     #[test]

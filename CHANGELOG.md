@@ -11,6 +11,7 @@ Still in progress, and still no app to download.
   pause or a locked screen ends them at once.
 - If nobody knows what lies at a place, Helios asks. If the window has moved or looks different, it looks again before it clicks.
 - Play, pause, mute and full screen on video pages need no yes any more.
+- After an update Helios comes back quietly, without opening its window.
 - You decide whether Helios saves your conversations: what you say, what it answers and what it does, in a file on your computer. It
   asks on the first pages and is off until you switch it on. Under your name you can look at them and delete them.
 

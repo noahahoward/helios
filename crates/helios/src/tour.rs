@@ -179,7 +179,7 @@ fn with(folder: &Path, steps: fn(&Rc<Tour>) -> Vec<Step>) -> Result<(), Box<dyn 
     };
     let shelf = crate::parts::shelf(&settings);
     let app = App::new(system, settings, Some(shelf), None, |_| Some(Arc::new(Actor)))?;
-    app.start();
+    app.start(false);
     let tour = Rc::new(Tour { app, desk, folder: folder.into(), notes: RefCell::default(), before });
     let steps = steps(&tour);
     next(tour, steps.into());
