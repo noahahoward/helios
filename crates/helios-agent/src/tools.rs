@@ -34,6 +34,23 @@ pub enum Call {
     Ask(String),
 }
 
+impl Call {
+    /// For the memory of the model.
+    pub fn words(&self) -> String {
+        match self {
+            Call::Answer(text) => format!("answer {text}"),
+            Call::Calculate(what) => format!("calculate {what}"),
+            Call::OpenApp(name) => format!("open_app {name}"),
+            Call::OpenPage(address) => format!("open_page {address}"),
+            Call::Timer { minutes, about } => format!("timer {minutes} minutes: {about}"),
+            Call::Remember(text) => format!("remember {text}"),
+            Call::Search(query) => format!("search {query}"),
+            Call::UseApp(name) => format!("You worked in {name}"),
+            Call::Ask(question) => format!("You asked the user \"{question}\""),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reply {
     /// What the user hears or reads now.
@@ -68,9 +85,11 @@ impl Tool {
                 "open_page (address) opens a web page for the user, beginning with https://, only if the user wants to see it. You cannot read it"
             }
             Tool::UseApp => {
-                "use_app (name) shows you the window of an app and lets you work in it: read, click, type. For everything the user wants to know or have done in an app. name is the name of an app, never of a field, a button or a menu: for those use the app in front"
+                "use_app (name) shows you the window of an app and lets you work in it: read, click, type. Only if the user wants to know or have done something there. name is the name of an app, never of a field, a button or a menu: for those use the app in front"
             }
-            Tool::Ask => "ask (question) asks the user, if only they can decide it or have to do something themselves, such as typing a password",
+            Tool::Ask => {
+                "ask (question) only while you work in an app and cannot go on: the user has to choose between things you see there, or to type a password. Never to ask what they want"
+            }
             Tool::Timer => "timer (minutes, about) reminds the user later, only if the user asks for a reminder",
             Tool::Remember => "remember (text) keeps a fact for all later talks, only if the user asks for it",
             Tool::Search => {

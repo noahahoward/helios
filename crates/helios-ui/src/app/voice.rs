@@ -12,15 +12,18 @@ use std::sync::mpsc;
 
 /// The window of the orb in points: the orb below, and above it room for words. Before it was shown once, nobody can ask it.
 const ORB: (f64, f64) = (420.0, 176.0);
-/// What the orb takes without words, and how far its middle is from the bottom.
+/// What the orb takes without words, and how far its middle is from the bottom and from the right.
 const ORB_ALONE: f64 = 104.0;
 const ORB_MIDDLE: f64 = 58.0;
 /// So near to its middle a click is meant for the orb.
 const ORB_REACH: f64 = 36.0;
 
+/// Only on a narrower display do the orb in the corner and the windows in the middle need the same room.
+const ROOM_FOR_BOTH: f64 = 1300.0;
+
 /// `floor` is the lowest place that is free.
 fn orb_place(area: Rect, floor: f64) -> Rect {
-    Rect::new(area.x + (area.width - ORB.0) / 2.0, floor - ORB.1, ORB.0, ORB.1)
+    Rect::new(area.x + area.width - ORB.0, floor - ORB.1, ORB.0, ORB.1)
 }
 
 pub struct VoiceParts {
@@ -85,7 +88,7 @@ impl Voice {
     }
     /// How much of the bottom of this part of a display it takes.
     pub(super) fn takes(&self, area: Rect) -> f64 {
-        if !self.orb.window().is_visible() || self.area.get() != Some(area) {
+        if !self.orb.window().is_visible() || self.area.get() != Some(area) || area.width >= ROOM_FOR_BOTH {
             0.0
         } else if self.has_words.get() {
             ORB.1
@@ -266,7 +269,8 @@ impl App {
         let Some(voice) = &self.voice else { return };
         let may = speaks(self.settings.get(&SPOKEN_REPLIES), what, was_spoken) && !self.model.borrow().arbiter.is_locked();
         // Whoever types or answers a dialog needs the Escape key and quiet.
-        if may && !self.bar_is_open.get() && !self.asks.get() && self.show_orb(voice, false) {
+        let writes = self.bar_is_open.get() && !(self.bar_stays.get() && self.bar_window.get_words().trim().is_empty());
+        if may && !writes && !self.asks.get() && self.show_orb(voice, false) {
             voice.control.borrow_mut().say(words, Instant::now());
             self.refresh_voice();
         }
@@ -348,10 +352,10 @@ impl App {
     /// Clicks go through the orb to what lies behind it, unless the pointer of the user is on it. While Helios works, it could be
     /// its own click on something behind the orb, so then nothing is held back.
     fn feel_for_the_pointer(&self, voice: &Voice) {
-        voice.orb.set_has_room(!self.status.window().is_visible());
+        voice.orb.set_has_room(!self.status.window().is_visible() || voice.area.get().is_some_and(|area| area.width >= ROOM_FOR_BOTH));
         let Some(area) = voice.area.get() else { return };
         let (at, place) = (self.desk.mouse(), orb_place(area, self.floor(area)));
-        let is_near = (at.x - place.x - ORB.0 / 2.0).hypot(at.y - place.y - ORB.1 + ORB_MIDDLE) <= ORB_REACH;
+        let is_near = (at.x - place.x - ORB.0 + ORB_MIDDLE).hypot(at.y - place.y - ORB.1 + ORB_MIDDLE) <= ORB_REACH;
         let works = {
             let model = self.model.borrow();
             model.is_running() && model.arbiter.current().is_none_or(|hold| hold == Hold::Voice)
@@ -471,7 +475,7 @@ mod tests {
             let floor = area.y + area.height - 90.0; // the Dock is there
             let place = orb_place(area, floor);
             assert!(place.x >= area.x && place.y >= area.y && place.x + place.width <= area.x + area.width);
-            assert_eq!((place.center().x, place.y + place.height), (area.center().x, floor), "in the middle, above the Dock");
+            assert_eq!((place.x + place.width, place.y + place.height), (area.x + area.width, floor), "in the corner, above the Dock");
         }
     }
 }

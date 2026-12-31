@@ -102,7 +102,7 @@ export component Orb inherits Rectangle {
     }
 }
 
-// The orb at the bottom of the screen, with a quiet line above it for what was heard. A click on it opens the bar for typing.
+// The orb in the corner of the screen, with a quiet line above it for what was heard. A click on it opens the bar for typing.
 export component OrbView inherits Rectangle {
     in property <OrbFace> face;
     in property <float> loudness;
@@ -120,7 +120,7 @@ export component OrbView inherits Rectangle {
     width: 420px;
     height: 176px;
     orb := Orb {
-        x: (parent.width - self.width) / 2;
+        x: parent.width - self.width;
         y: parent.height - self.height;
         face: root.face;
         loudness: root.loudness;
@@ -129,7 +129,7 @@ export component OrbView inherits Rectangle {
     touch := TouchArea {
         width: 72px;
         height: 72px;
-        x: (parent.width - self.width) / 2;
+        x: parent.width - 58px - self.width / 2;
         y: parent.height - 58px - self.height / 2;
         mouse-cursor: pointer;
         accessible-role: button;
@@ -141,7 +141,7 @@ export component OrbView inherits Rectangle {
         property <length> most: 396px;
         width: min(most, line.preferred-width);
         height: line.preferred-height;
-        x: (parent.width - self.width) / 2;
+        x: parent.width - self.width - 12px;
         // Right above the light of the orb.
         y: 76px - self.height;
         border-radius: min(18px, self.height / 2);

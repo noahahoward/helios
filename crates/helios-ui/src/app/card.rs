@@ -172,6 +172,8 @@ impl App {
 
     /// The action that was allowed needs its app in front again.
     fn hide_card(&self) {
+        // The answer to a card is no sign that the user has gone on to something else.
+        self.bar_returns.set(self.bar_returns.get().map(|_| self.desk.user_presses()));
         let has_keyboard = self.desk.has_keyboard(&self.card_window.window().window_handle());
         let _ = self.card_window.hide();
         let front = self.card_front.take();

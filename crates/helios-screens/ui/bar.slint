@@ -41,6 +41,8 @@ export component BarView inherits Rectangle {
     callback resized;
     changed height => { root.resized(); }
     public function take-focus() { input.focus(); }
+    // Escape was pressed here. The window goes only when the key comes up, or the rest of it would reach the app behind.
+    property <bool> leaves;
     border-radius: Theme.round-window;
     background: Theme.floating;
     border-width: 1px;
@@ -65,9 +67,13 @@ export component BarView inherits Rectangle {
                     accessible-label: "What should Helios do?";
                     key-pressed(event) => {
                         if event.text == Key.Return && !event.modifiers.shift { root.submit(event.modifiers.alt); return accept; }
-                        if event.text == Key.Escape { root.cancel(); return accept; }
+                        if event.text == Key.Escape { root.leaves = true; return accept; }
                         if event.text == Key.UpArrow && (self.text == "" || event.modifiers.alt) { root.earlier(); return accept; }
                         if event.text == Key.DownArrow && event.modifiers.alt { root.later(); return accept; }
+                        reject
+                    }
+                    key-released(event) => {
+                        if event.text == Key.Escape && root.leaves { root.leaves = false; root.cancel(); return accept; }
                         reject
                     }
                     if input.text == "": Text { x: 0; y: 0; text: root.adds ? "Add something to this task" : "What should Helios do?"; color: Theme.quiet; font-size: 20px; accessible-role: none; }

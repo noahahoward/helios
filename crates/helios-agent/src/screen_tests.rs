@@ -297,6 +297,20 @@ fn hears_the_user_while_it_works() {
 }
 
 #[test]
+fn remembers_what_it_did_in_an_app() {
+    let b = Bench::new("did", bold(), &[USE, CLICK, &says("It is bold."), &says("I made it bold."), &says("Gladly.")]);
+    ticks(&b);
+    b.ask("make it bold");
+    b.ask("what did you do?");
+    let asked = b.asked().pop().unwrap();
+    assert!(asked.contains("You worked in TextEdit") && asked.contains("click") && asked.contains("Bold"), "{asked}");
+    assert_eq!(asked.matches("The app in front is").count(), 1, "only where the user is now");
+    assert_eq!(asked.matches("what stood in the window").count(), 1, "for one more question");
+    b.ask("thanks");
+    assert!(!b.asked().pop().unwrap().contains("what stood in the window"), "and not for ever");
+}
+
+#[test]
 fn asks_before_it_sends_and_takes_no_for_an_answer() {
     let send = r#"{"say":"","do":"click","on":"e1","expect":""}"#;
     let b = Bench::new("sends", vec![control(Role::Button, "Send", 0)], &[USE, send, &says("I did not send it.")]);

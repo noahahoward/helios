@@ -167,6 +167,21 @@ fn what_is_said_aloud_follows_the_setting() {
     }
 }
 
+/// The bar is still open after sending. Only somebody who writes needs quiet.
+#[test]
+fn speaks_while_the_bar_is_open_but_not_to_somebody_who_writes() {
+    for (writes, expected) in [("", vec!["Done it.".to_string()]), ("and then", vec![])] {
+        let b = Bench::known(&format!("voice-open-bar-{}", writes.len())).allowed();
+        b.app.settings.set(&SPOKEN_REPLIES, &SpokenReplies::Everything).unwrap();
+        b.send("first");
+        b.until("it runs", |b| b.seen().len() == 1);
+        b.app.bar_window.set_words(writes.into());
+        b.end.send(Phase::Done("Done it.".into())).unwrap();
+        b.until("the end", |b| b.status() == "Done it.");
+        assert_eq!((b.said(), b.app.bar_is_open.get()), (expected, true), "{writes}");
+    }
+}
+
 /// A task ends while Helios still speaks: the result follows, and the orb stays until the last word.
 #[test]
 fn a_task_that_ends_while_helios_speaks() {
@@ -480,7 +495,7 @@ fn clicks_go_through_the_orb_unless_they_are_for_it() {
         b.desk.take_log()
     };
     // The free part of the display is 1000 wide and ends at 725.
-    let (middle, beside) = (Point::new(500.0, 725.0 - 58.0), Point::new(560.0, 725.0 - 58.0));
+    let (middle, beside) = (Point::new(1000.0 - 58.0, 725.0 - 58.0), Point::new(1000.0 - 118.0, 725.0 - 58.0));
     assert_eq!(clicks(&b, middle), ["touchable true"]);
     assert_eq!(clicks(&b, middle), Vec::<String>::new());
     assert_eq!(clicks(&b, beside), ["touchable false"]);

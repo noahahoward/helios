@@ -223,16 +223,21 @@ impl Input for MacInput {
     }
     /// Counts what came from devices. Measured on macOS 27.3: events of programs do not move these numbers.
     fn user_events(&self) -> UserEvents {
-        let count = |kinds: &[CGEventType]| {
-            let one = |kind: &CGEventType| CGEventSource::counter_for_event_type(CGEventSourceStateID::HIDSystemState, *kind);
-            kinds.iter().map(one).fold(0, u32::wrapping_add)
-        };
-        UserEvents {
-            keys: count(&[CGEventType::KeyDown]),
-            buttons: count(&[CGEventType::LeftMouseDown, CGEventType::RightMouseDown, CGEventType::OtherMouseDown]),
-            wheel: count(&[CGEventType::ScrollWheel]),
-            moves: count(&[CGEventType::MouseMoved, CGEventType::LeftMouseDragged, CGEventType::RightMouseDragged]),
-        }
+        user_events()
+    }
+}
+
+/// Only what real devices did. Helios' own events are not among it.
+pub(crate) fn user_events() -> UserEvents {
+    let count = |kinds: &[CGEventType]| {
+        let one = |kind: &CGEventType| CGEventSource::counter_for_event_type(CGEventSourceStateID::HIDSystemState, *kind);
+        kinds.iter().map(one).fold(0, u32::wrapping_add)
+    };
+    UserEvents {
+        keys: count(&[CGEventType::KeyDown]),
+        buttons: count(&[CGEventType::LeftMouseDown, CGEventType::RightMouseDown, CGEventType::OtherMouseDown]),
+        wheel: count(&[CGEventType::ScrollWheel]),
+        moves: count(&[CGEventType::MouseMoved, CGEventType::LeftMouseDragged, CGEventType::RightMouseDragged]),
     }
 }
 

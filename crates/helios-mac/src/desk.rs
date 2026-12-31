@@ -227,6 +227,11 @@ impl Desk for MacDesk {
         NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
     }
 
+    fn user_presses(&self) -> u32 {
+        let all = crate::input::user_events();
+        all.keys.wrapping_add(all.buttons)
+    }
+
     fn is_ready(&self, handle: &dyn HasWindowHandle) -> bool {
         window(handle).is_some()
     }

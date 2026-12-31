@@ -145,6 +145,7 @@ pub struct FakeDesk {
     pub answers: RefCell<Vec<bool>>,
     pub files: RefCell<Vec<PathBuf>>,
     pub mouse_at: Cell<Point>,
+    pub presses: Cell<u32>,
 }
 
 impl FakeDesk {
@@ -178,6 +179,9 @@ impl Desk for FakeDesk {
     }
     fn reduces_motion(&self) -> bool {
         false
+    }
+    fn user_presses(&self) -> u32 {
+        self.presses.get()
     }
     fn is_ready(&self, _: &dyn HasWindowHandle) -> bool {
         true

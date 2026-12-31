@@ -54,6 +54,8 @@ pub trait Desk {
     /// The display without menu bar, Dock or taskbar.
     fn work_area(&self, display: u32) -> Option<Rect>;
     fn reduces_motion(&self) -> bool;
+    /// How many keys and buttons the user has pressed so far, in any app. Only for finding out whether there were more.
+    fn user_presses(&self) -> u32;
 
     /// The system makes a window only a moment after it was shown for the first time.
     fn is_ready(&self, window: &dyn HasWindowHandle) -> bool;

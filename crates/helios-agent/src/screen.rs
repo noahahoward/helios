@@ -159,6 +159,27 @@ impl Seat<'_> {
         self.now.as_ref().map(|(scene, ..)| scene.choices())
     }
 
+    /// The action in words that still mean something when the window is gone.
+    pub fn describe(&self, action: &Action) -> String {
+        let name = |id: &String| {
+            let label = self.now.as_ref().and_then(|(scene, ..)| scene.element(id)).map(|element| clean(&element.label)).unwrap_or_default();
+            format!("\"{}\"", label.chars().take(80).collect::<String>())
+        };
+        match action {
+            Action::Click(on) => format!("clicked {}", name(on)),
+            Action::DoubleClick(on) => format!("clicked {} twice", name(on)),
+            Action::RightClick(on) => format!("clicked {} with the right button", name(on)),
+            Action::Hover(on) => format!("moved the pointer to {}", name(on)),
+            Action::Type { on, text, .. } => format!("wrote \"{text}\" into {}", name(on)),
+            Action::Press { keys, times } => format!("pressed {keys} {times} times"),
+            Action::Scroll { on, .. } => format!("scrolled {}", name(on)),
+            Action::Drag { from, to } => format!("dragged {} to {}", name(from), name(to)),
+            Action::Menu(path) => format!("chose {} from the menu", path.join(" > ")),
+            Action::OpenApp(what) | Action::OpenPath(what) => format!("opened {what}"),
+            Action::Look(_) | Action::Wait { .. } | Action::ClickAt { .. } | Action::DragAt { .. } => "looked and waited".into(),
+        }
+    }
+
     /// One action on the window the model has just seen. The line is for the model.
     pub fn act(&mut self, step: &Step, stop: StopToken) -> Result<String> {
         let (scene, words, epoch) = self.now.take().ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;

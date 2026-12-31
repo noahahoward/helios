@@ -162,8 +162,9 @@ export component CardView inherits Rectangle {
     callback resized;
     property <bool> writes: words != "";
     property <bool> has-answer: writes || chosen >= 0;
+    property <bool> leaves;
     // Nothing is chosen at the start: whoever types on in another app must not press anything here.
-    public function begin() { root.words = ""; root.chosen = -1; body.to-start(); keys.focus(); }
+    public function begin() { root.leaves = false; root.words = ""; root.chosen = -1; body.to-start(); keys.focus(); }
     public function take-focus() { keys.focus(); }
     function answer() {
         if root.writes { root.instead(root.words); } else if root.chosen >= 0 { root.pick(root.chosen); }
@@ -178,8 +179,13 @@ export component CardView inherits Rectangle {
 
     keys := FocusScope {
         focus-on-click: false;
+        // The window goes only when the key comes up, or the rest of it would reach the app behind.
+        capture-key-released(event) => {
+            if event.text == Key.Escape && root.leaves { root.leaves = false; root.stop(); return accept; }
+            reject
+        }
         capture-key-pressed(event) => {
-            if event.text == Key.Escape { root.stop(); return accept; }
+            if event.text == Key.Escape { root.leaves = true; return accept; }
             if event.text == Key.Return && event.modifiers.control {
                 // A key that is held down since before the card came says nothing about it.
                 if !event.repeat && !event.modifiers.shift && !event.modifiers.alt {

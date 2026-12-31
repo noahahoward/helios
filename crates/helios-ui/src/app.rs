@@ -108,6 +108,10 @@ pub struct App {
     tray: RefCell<Option<Tray>>,
     windows: RefCell<Windows>,
     bar_is_open: Cell<bool>,
+    /// Something was sent from the bar, which stays for the answer.
+    bar_stays: Cell<bool>,
+    /// The bar has stepped aside for work in an app. How much the user had pressed by then.
+    bar_returns: Cell<Option<u32>>,
     /// The open bar holds the model that is here.
     holds_model: Cell<bool>,
     /// A question or a file dialog is on the screen. The bar loses the keyboard and must stay.
@@ -231,6 +235,8 @@ impl App {
             tray: RefCell::default(),
             windows: RefCell::default(),
             bar_is_open: Cell::new(false),
+            bar_stays: Cell::new(false),
+            bar_returns: Cell::new(None),
             holds_model: Cell::new(false),
             asks: Cell::new(false),
             front: RefCell::default(),
@@ -254,7 +260,7 @@ impl App {
     fn connect(&self) {
         connect!(self, self.bar_window,
             on_submit => |app, next| app.submit(next);
-            on_cancel => |app| app.close_bar(false);
+            on_cancel => |app| app.leave_bar();
             on_earlier => |app| app.browse_history(Bar::earlier);
             on_later => |app| app.browse_history(Bar::later);
             on_choose_file => |app| app.choose_files();
@@ -535,7 +541,7 @@ impl App {
     }
 
     pub fn toggle_bar(&self) {
-        if self.bar_is_open.get() { self.close_bar(false) } else { self.open_bar() }
+        if self.bar_is_open.get() { self.leave_bar() } else { self.open_bar() }
     }
 
     pub fn open_bar(&self) {
@@ -551,6 +557,7 @@ impl App {
         }
         *self.front.borrow_mut() = front.clone();
         self.bar_is_open.set(true);
+        self.bar_returns.set(None);
         self.cover_card();
         if let Some(shelf) = self.shelf.as_ref().filter(|_| !self.asks_outside()) {
             shelf.keeper().open(); // it loads while the user is still typing
@@ -634,6 +641,7 @@ impl App {
     }
 
     fn put_bar_away(&self) {
+        self.bar_stays.set(false);
         self.bar.borrow_mut().text = self.bar_window.get_words().into();
         self.bar_is_open.set(false);
         if let Some(shelf) = self.shelf.as_ref().filter(|_| self.holds_model.take()) {
@@ -668,7 +676,41 @@ impl App {
             // Asked now and not when the bar opened: the task may have ended meanwhile.
             if !next && model.takes_additions() { model.add(task) } else { model.send(task) }
         }
-        self.close_bar(true);
+        self.bar_sent();
+    }
+
+    /// The bar stays for the answer and for what comes next. What was sent goes on meanwhile.
+    fn bar_sent(&self) {
+        self.bar.borrow_mut().open(self.front.borrow().clone(), self.model.borrow().requests(), None);
+        self.show_files();
+        self.bar_stays.set(true);
+        self.model.borrow_mut().bar_closed(true);
+        self.refresh();
+        self.place_bar();
+    }
+
+    /// Work in an app needs the keyboard and all of the window. If the user is just writing, the work waits instead.
+    fn step_aside(&self) {
+        if !self.bar_window.get_words().trim().is_empty() {
+            self.model.borrow_mut().bar_opened();
+            return later_here(self, App::refresh);
+        }
+        self.bar_returns.set(Some(self.desk.user_presses()));
+        self.put_bar_away();
+        if let Some(app) = &*self.front.borrow() {
+            *self.card_front.borrow_mut() = Some(app.clone());
+            self.desk.step_back(app);
+        }
+    }
+
+    /// The user is done with the bar and with the answer above it.
+    fn leave_bar(&self) {
+        self.close_bar(false);
+        let is_read = self.model.borrow().activity().phase.is_over();
+        if is_read {
+            self.model.borrow_mut().clear();
+            self.refresh();
+        }
     }
 
     fn browse_history(&self, go: fn(&mut Bar)) {
@@ -771,6 +813,11 @@ impl App {
             (_, false) => self.watchdog.stop(),
             _ => {}
         }
+        if matches!(phase, Phase::Reading(_) | Phase::WaitingForUser) && self.bar_is_open.get() && self.bar_stays.get() {
+            self.step_aside();
+        } else if !phase.is_running() && phase.is_over() && self.bar_returns.take() == Some(self.desk.user_presses()) {
+            later_here(self, App::open_bar); // nobody has done anything else meanwhile
+        }
         // Something starts or goes on, so the cursor may move again. Not earlier: a stopped task may still be ending.
         if phase.is_running() && self.model.borrow().arbiter.current() != Some(Hold::Stopped) {
             self.guide.borrow().freezer().thaw();
@@ -823,7 +870,7 @@ impl App {
         let time = if self.model.borrow().activity().phase == Phase::Stopped { tunables::STOPPED_SHOWN } else { tunables::ANSWER_SHOWN };
         self.hiding.start(TimerMode::SingleShot, time, move || {
             let Some(app) = me.upgrade() else { return };
-            if app.status_frame().contains(app.desk.mouse()) || app.speaks_now() {
+            if app.status_frame().contains(app.desk.mouse()) || app.speaks_now() || app.bar_is_open.get() {
                 later_here(&app, App::hide_status_later); // somebody is reading it or listening to it
             } else {
                 app.model.borrow_mut().clear();
@@ -998,7 +1045,9 @@ impl App {
     fn window_with_keyboard(&self) -> Option<&'static str> {
         let windows = self.windows.borrow();
         let has = |window: &slint::Window| self.desk.has_keyboard(&window.window_handle());
-        if windows.main.as_ref().is_some_and(|w| has(w.window())) {
+        if self.bar_is_open.get() && has(self.bar_window.window()) {
+            Some("bar")
+        } else if windows.main.as_ref().is_some_and(|w| has(w.window())) {
             Some("main")
         } else if windows.settings.as_ref().is_some_and(|w| has(w.window())) {
             Some("settings")
@@ -1010,6 +1059,7 @@ impl App {
     fn bring_back(&self, name: &str) {
         let windows = self.windows.borrow();
         let window = match name {
+            "bar" => Some(self.bar_window.window().window_handle()).filter(|_| self.bar_is_open.get()),
             "main" => windows.main.as_ref().map(|w| w.window().window_handle()),
             "settings" => windows.settings.as_ref().map(|w| w.window().window_handle()),
             _ => windows.welcome.as_ref().map(|w| w.window().window_handle()),
@@ -1694,10 +1744,18 @@ mod tests {
             self.app.hear_news(Instant::now());
             slint::platform::update_timers_and_animations();
         }
+        /// Sends something from the bar and leaves it open.
+        fn send(&self, words: &str) {
+            self.app.open_bar();
+            self.app.bar_window.set_words(words.into());
+            self.app.submit(false);
+        }
+        /// Sends something and closes the bar right away.
         fn ask(&self, words: &str, next: bool) {
             self.app.open_bar();
             self.app.bar_window.set_words(words.into());
             self.app.submit(next);
+            self.app.close_bar(true);
         }
         fn seen(&self) -> Vec<(&'static str, String)> {
             self.worker.seen.lock().unwrap().iter().map(|(how, task)| (*how, task.request.clone())).collect()
@@ -1742,13 +1800,79 @@ mod tests {
         let b = Bench::known("request");
         b.app.settings.set(&KEEP_IN_MENU_BAR, &true).unwrap();
         b.app.closed("main");
-        b.ask("Make a folder", false);
-        assert!(!b.app.bar_is_open.get());
-        assert!(b.desk.take_log().contains(&"back to Safari".into()), "the app from before has the keyboard again");
+        b.send("Make a folder");
+        assert!(b.app.bar_is_open.get() && b.app.bar_words().is_empty(), "it stays, ready for the next one");
         b.until("it runs", |b| !b.seen().is_empty());
         assert_eq!(b.worker.seen.lock().unwrap()[0].1.starting_app.as_ref().unwrap().name, "Safari");
         b.end.send(Phase::Done("There it is.".into())).unwrap();
         b.until("the answer", |b| b.status() == "There it is.");
+    }
+
+    /// Question and answer, one after the other, without opening the bar again. Escape ends all of it.
+    #[test]
+    fn a_talk_goes_on_in_the_bar() {
+        let b = Bench::known("goes-on");
+        b.send("first");
+        b.until("it runs", |b| b.seen().len() == 1);
+        assert_eq!(b.app.model.borrow().arbiter.current(), None, "the open bar does not hold what was sent");
+        b.end.send(Phase::Done("One.".into())).unwrap();
+        b.until("the answer", |b| b.status() == "One.");
+        // A window that appears takes the keyboard. The bar gets it back.
+        b.until("the bar has the keyboard after it", |b| {
+            let log = b.desk.log.borrow();
+            log.windows(4).any(|four| four == ["float", "come forward", "float", "come forward"])
+        });
+        assert!(b.app.bar_is_open.get());
+        assert!(b.app.status_frame().y + b.app.status_frame().height <= b.app.bar_frame().y, "the answer stands above it");
+        b.app.bar_window.set_words("second".into());
+        b.app.submit(false);
+        b.until("the next one runs", |b| b.seen().len() == 2);
+        assert_eq!(b.app.model.borrow().requests(), ["second", "first"]);
+        b.end.send(Phase::Done("Two.".into())).unwrap();
+        b.until("the next answer", |b| b.status() == "Two.");
+        // The key goes down and nothing happens yet: the app behind would get the rest of it.
+        let key = |event: fn(slint::SharedString) -> slint::platform::WindowEvent| {
+            b.app.bar_window.window().dispatch_event(slint::platform::WindowEvent::WindowActiveChanged(true));
+            b.app.bar_window.window().dispatch_event(event(slint::platform::Key::Escape.into()));
+        };
+        b.app.bar_window.invoke_take_focus();
+        b.desk.take_log();
+        key(|text| slint::platform::WindowEvent::KeyPressed { text });
+        assert!(b.app.bar_is_open.get() && !b.desk.take_log().contains(&"back to Safari".into()));
+        key(|text| slint::platform::WindowEvent::KeyReleased { text });
+        assert!(!b.app.bar_is_open.get() && b.desk.take_log().contains(&"back to Safari".into()));
+        assert_eq!(b.app.model.borrow().activity().phase, Phase::Idle, "the answer goes with it");
+    }
+
+    /// While Helios works in an app, the bar covers nothing and takes no key. It comes back with the answer, unless the user has
+    /// gone on to something else.
+    #[test]
+    fn the_bar_steps_aside_for_work_in_apps() {
+        for (name, goes_on) in [("aside", false), ("aside-elsewhere", true)] {
+            let b = Bench::known(name);
+            b.send("make it bold");
+            b.until("it runs", |b| b.seen().len() == 1);
+            b.desk.take_log();
+            b.end.send(Phase::Reading("Safari".into())).unwrap();
+            b.until("it steps aside", |b| !b.app.bar_is_open.get());
+            assert!(b.desk.take_log().contains(&"back to Safari".into()));
+            b.desk.presses.set(u32::from(goes_on));
+            b.end.send(Phase::Done("It is bold.".into())).unwrap();
+            b.until("the answer", |b| b.status() == "It is bold.");
+            assert_eq!(b.app.bar_is_open.get(), !goes_on);
+        }
+        // Somebody is just writing the next thing. Their keys must not go into the app.
+        let b = Bench::known("aside-writes");
+        b.send("make it bold");
+        b.until("it runs", |b| b.seen().len() == 1);
+        b.app.bar_window.set_words("and al".into());
+        b.end.send(Phase::Reading("Safari".into())).unwrap();
+        b.until("it waits", |b| b.app.model.borrow().activity().phase == Phase::Paused);
+        assert!(b.app.bar_is_open.get());
+        b.app.bar_window.set_words("and also red".into());
+        b.app.submit(false);
+        b.until("it goes on", |b| !b.app.bar_is_open.get() && b.app.model.borrow().arbiter.current().is_none());
+        assert_eq!(b.seen()[1], ("add", "and also red".to_string()));
     }
 
     /// Helios' own window may stand open in the background all day.
@@ -1762,9 +1886,8 @@ mod tests {
             if sent {
                 b.app.bar_window.set_words("Make a folder".into());
                 b.app.submit(false);
-            } else {
-                b.app.close_bar(false);
             }
+            b.app.close_bar(false);
             assert!(b.desk.take_log().contains(&"back to Safari".into()), "sent: {sent}");
         }
         *b.front.0.lock().unwrap() = other("Helios", std::process::id());
