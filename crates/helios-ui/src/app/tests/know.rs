@@ -128,6 +128,12 @@ fn eight_sentences_and_helios_knows_the_voice() {
     r.reads(&quoted(&r.sentence()), 2500);
     assert!(r.kept() && !r.0.voice.is_open() && r.button() == "Forget it");
     assert!(!r.0.app.model.borrow().is_running(), "nothing that was read is an order");
+    // The file is lost while the voice is known: nobody is told that others are left out.
+    r.1.set_net(None);
+    r.0.app.refresh_settings();
+    assert!(r.window().get_knows().contains("listens to everybody") && r.window().get_knows_failed() && r.button() == "Get it again");
+    r.window().invoke_change_known();
+    assert!(r.1.has_net() && r.kept() && r.button() == "Forget it");
     // From now on what is said is an order again.
     r.window().invoke_change_known();
     assert!(!r.kept() && !r.1.has_net() && r.button() == "Start");

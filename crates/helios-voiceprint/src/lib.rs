@@ -5,10 +5,11 @@
 mod bands;
 mod file;
 mod net;
+mod rate;
 
 pub use net::Net;
 
-/// Samples per second of everything this takes.
+/// Samples per second that the network knows.
 pub const RATE: u32 = 16_000;
 /// With less speech than this, strangers sound like the user too often to say anything.
 pub const LEAST: f32 = 1.5;
@@ -57,9 +58,10 @@ fn speech(samples: &[f32]) -> (&[f32], f32) {
     (&samples[first * PIECE..(last + 1) * PIECE], seconds)
 }
 
-/// The voiceprint of what is said in these samples. None if that is too little to tell.
-pub fn print(net: &Net, samples: &[f32]) -> Option<Voiceprint> {
-    let (speech, seconds) = speech(samples);
+/// The voiceprint of what is said in these samples, of which there are `rate` in a second. None if that is too little to tell.
+pub fn print(net: &Net, samples: &[f32], rate: u32) -> Option<Voiceprint> {
+    let samples = rate::to_ours(samples, rate)?;
+    let (speech, seconds) = speech(&samples);
     if seconds < LEAST {
         return None;
     }

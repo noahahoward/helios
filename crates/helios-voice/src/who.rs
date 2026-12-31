@@ -2,18 +2,19 @@
 //! is compared with the voiceprint of the user. The words arrive together with the verdict. Nothing of the sound is kept.
 use helios_core::Result;
 use helios_platform::{By, Clip, Listener, Words};
-use helios_voiceprint::{Net, RATE, Voiceprint, print};
+use helios_voiceprint::{Net, Voiceprint, print};
 use std::{
     cell::RefCell,
     sync::{Arc, Mutex, MutexGuard, OnceLock},
     thread,
+    time::Duration,
 };
 
 /// Below this it is somebody else. With 40 people and noise or another voice behind them, 3 of 1000 sentences of the right one were below it,
 /// and 86 of 100 of all others. Whoever it lets through is still judged by what they say.
 const SOMEBODY_ELSE: f32 = 0.2;
 /// Sentences are not longer than this, and whatever comes after it changes nothing.
-const LONGEST: usize = 30 * RATE as usize;
+const LONGEST: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 struct State {
@@ -25,7 +26,9 @@ struct State {
     heard: Option<Voiceprint>,
 }
 
-/// What is known of the voice of the user. The same for all who hold one.
+/// What is known of the voice of the user. This keeps the talk of others away from Helios. It is no lock: a short sentence says too little
+/// about who spoke, so it counts, and whatever needs a yes gets it on the screen only.
+/// The same for all who hold one.
 #[derive(Clone, Default)]
 pub struct Acquaintance(Arc<Mutex<State>>);
 
@@ -59,8 +62,8 @@ impl Acquaintance {
         state.net.clone().filter(|_| state.learns || state.user.is_some())
     }
 
-    fn who(&self, net: &Net, samples: &[f32]) -> By {
-        let print = print(net, samples);
+    fn who(&self, net: &Net, heard: &Clip) -> By {
+        let print = print(net, &heard.samples, heard.rate);
         let mut state = self.state();
         if state.learns {
             state.heard = print;
@@ -78,14 +81,15 @@ impl Acquaintance {
 struct Sentence {
     net: Arc<Net>,
     knows: Acquaintance,
-    samples: Mutex<Vec<f32>>,
+    /// As the microphone gives it.
+    heard: Mutex<Clip>,
     who: OnceLock<By>,
 }
 impl Sentence {
     fn who(&self) -> By {
         *self.who.get_or_init(|| {
-            let samples = std::mem::take(&mut *self.samples.lock().unwrap_or_else(|broken| broken.into_inner()));
-            self.knows.who(&self.net, &samples)
+            let heard = std::mem::take(&mut *self.heard.lock().unwrap_or_else(|broken| broken.into_inner()));
+            self.knows.who(&self.net, &heard)
         })
     }
 }
@@ -114,7 +118,7 @@ impl Listener for Knowing {
             self.now.take();
             return self.inside.begin(number, tell);
         };
-        let sentence = Arc::new(Sentence { net, knows: self.knows.clone(), samples: Mutex::default(), who: OnceLock::new() });
+        let sentence = Arc::new(Sentence { net, knows: self.knows.clone(), heard: Mutex::default(), who: OnceLock::new() });
         *self.now.borrow_mut() = Some(sentence.clone());
         self.inside.begin(
             number,
@@ -130,10 +134,14 @@ impl Listener for Knowing {
     }
 
     fn hear(&self, clip: &Clip) {
-        if let Some(sentence) = self.now.borrow().as_ref().filter(|_| clip.rate == RATE) {
-            let mut samples = sentence.samples.lock().unwrap_or_else(|broken| broken.into_inner());
-            let room = LONGEST.saturating_sub(samples.len()).min(clip.samples.len());
-            samples.extend(&clip.samples[..room]);
+        if let Some(sentence) = &*self.now.borrow() {
+            let mut heard = sentence.heard.lock().unwrap_or_else(|broken| broken.into_inner());
+            if heard.rate != clip.rate {
+                *heard = Clip { rate: clip.rate, samples: vec![] }; // another microphone in the middle of the sentence: what was before does not fit
+            }
+            if heard.lasts() < LONGEST {
+                heard.samples.extend(&clip.samples);
+            }
         }
         self.inside.hear(clip);
     }
@@ -163,7 +171,7 @@ mod tests {
         let listener = Knowing::new(Box::new(voice.clone()), knows.clone());
         let (send, told) = mpsc::channel();
         listener.begin(1, Arc::new(move |_, words| send.send(words.unwrap()).unwrap())).unwrap();
-        listener.hear(&Clip { rate: RATE, samples: vec![0.1; RATE as usize] });
+        listener.hear(&Clip { rate: 48_000, samples: vec![0.1; 48_000] });
         voice.understands("open", false);
         listener.finish();
         voice.understands("open Finder", true);

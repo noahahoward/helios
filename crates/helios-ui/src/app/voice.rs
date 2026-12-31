@@ -121,7 +121,7 @@ impl Voice {
                     let waits = waits.clone();
                     later(move |app| {
                         waits.store(false, SeqCst);
-                        app.refresh_settings();
+                        app.known_changed();
                     });
                 }
             });

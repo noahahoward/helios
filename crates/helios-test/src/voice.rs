@@ -46,9 +46,10 @@ impl FakeVoice {
     /// A tone of this loudness in decibels, in the pieces in which it really comes.
     pub fn sound(&self, level: f32, ms: u32) {
         let height = 10f32.powf(level / 20.0) * 2f32.sqrt();
-        let samples: Vec<_> = (0..320).map(|i| (i as f32 * std::f32::consts::TAU / 80.0).sin() * height).collect();
+        // As many samples as the microphone of a Mac gives.
+        let samples: Vec<_> = (0..960).map(|i| (i as f32 * std::f32::consts::TAU / 240.0).sin() * height).collect();
         for _ in 0..ms / 20 {
-            self.tell(Mic::Clip(Clip { rate: 16_000, samples: samples.clone() }));
+            self.tell(Mic::Clip(Clip { rate: 48_000, samples: samples.clone() }));
         }
     }
     /// Somebody speaks, and is quiet long enough to have ended.

@@ -6,6 +6,9 @@ the other chapters to test. **Not measured yet: a real microphone, a real room, 
 The network is WeSpeaker ResNet34-LM (26.5 MB, CC-BY-4.0). Ours in Rust gives the same voiceprints as the original (likeness 1.00000 where
 both get the same sound) and takes about 80 ms for a sentence on an M5 Max.
 
+Microphones give 24,000 to 48,000 samples a second and the network wants 16,000. The same speech at 24,000, 44,100 and 48,000 has a likeness of at
+least 0.93 to itself at 16,000 (24 people), while the most similar stranger among them had 0.47.
+
 How many strangers it finds if it may turn away the right person once in 100 times:
 
 | Speech | Quiet | Fan, 10 dB | Another voice, 10 dB |

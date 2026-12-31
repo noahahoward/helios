@@ -121,9 +121,17 @@ impl App {
         let name = &know.knows.shelf.rows()[0].entry.name;
         match know.knows.shelf.rows()[0].standing {
             _ if know.reading.borrow().is_some() => self.end_voice(),
-            _ if know.is_known.get() => self.forget_voice(),
+            _ if know.is_known.get() && know.knows.who.has_net() => self.forget_voice(),
             Standing::Away | Standing::Paused(_) => know.knows.shelf.want(name),
             Standing::Coming(_) => know.knows.shelf.pause(name),
+            // The voice is known, but not what it takes to compare it.
+            Standing::Here | Standing::On if know.is_known.get() => {
+                know.knows.shelf.want(name);
+                if !know.load() {
+                    know.knows.shelf.remove(name);
+                    know.knows.shelf.want(name);
+                }
+            }
             Standing::Here | Standing::On => {
                 know.knows.shelf.want(name);
                 if self.model.borrow().can_stop() {
@@ -140,6 +148,14 @@ impl App {
                     self.voice_has_ended();
                 }
             }
+        }
+        self.refresh_settings();
+    }
+
+    /// Something has arrived or is gone.
+    pub(super) fn known_changed(&self) {
+        if let Some(know) = self.know().filter(|know| know.is_known.get()) {
+            know.load();
         }
         self.refresh_settings();
     }
@@ -208,14 +224,19 @@ impl App {
         let reading = know.reading.borrow().as_ref().map(|reading| reading.step);
         let (detail, button) = match (&row.standing, reading) {
             (_, Some(step)) => (format!("Sentence {} of {}. It stands beside the orb.", step + 1, SENTENCES.len()), "Cancel"),
-            _ if know.is_known.get() => ("Helios knows your voice and does not listen to others. Anybody can still say “stop”.".into(), "Forget it"),
+            _ if know.is_known.get() && know.knows.who.has_net() => (
+                "Helios knows your voice and leaves out what others say. From very short sentences it cannot tell, so those count from anybody.".into(),
+                "Forget it",
+            ),
+            (Standing::Coming(_), _) => words::knowing(row),
+            _ if know.is_known.get() => ("The file that tells voices apart is gone, so Helios listens to everybody.".into(), "Get it again"),
             (Standing::Here | Standing::On, _) => ("You read eight short sentences aloud. That takes a minute.".into(), "Start"),
             _ => words::knowing(row),
         };
         let problem = know.problem.get();
         window.set_knows(if problem.is_empty() { detail } else { problem.into() }.into());
         window.set_knows_button(button.into());
-        window.set_knows_failed(!problem.is_empty() || row.problem.is_some());
+        window.set_knows_failed(!problem.is_empty() || row.problem.is_some() || know.is_known.get() && !know.knows.who.has_net());
     }
 }
 

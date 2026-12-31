@@ -7,7 +7,7 @@ feature or a visible change in how something works, the first only for a rewrite
 ## 0.24.0 — 2026-12-31
 Still in progress, and still no app to download.
 - **Only my voice**, under Settings → Voice: read eight short sentences aloud once, and Helios no longer listens to other people in the room. If it is
-  not sure, it listens as before. Anybody can still say "stop". It keeps no recording, only a list of numbers that says how your voice sounds,
+  not sure, it listens as before, and so it does with very short sentences. Anybody can still say "stop". It keeps no recording, only a list of numbers that says how your voice sounds,
   and you can have it forgotten with one press. So far it is tested with public recordings only, not in a real room.
 - When Helios does not listen because it was not your voice, the orb says so.
 
