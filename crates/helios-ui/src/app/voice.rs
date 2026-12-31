@@ -98,6 +98,7 @@ impl Voice {
                         waits.store(false, SeqCst);
                         app.ears_changed();
                         app.refresh_settings();
+                        app.refresh_running();
                     });
                 }
             });
@@ -110,6 +111,7 @@ impl Voice {
                     later(move |app| {
                         waits.store(false, SeqCst);
                         app.mouth_changed();
+                        app.refresh_running();
                     });
                 }
             });
@@ -122,6 +124,7 @@ impl Voice {
                     later(move |app| {
                         waits.store(false, SeqCst);
                         app.known_changed();
+                        app.refresh_running();
                     });
                 }
             });

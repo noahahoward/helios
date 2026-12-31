@@ -6,6 +6,7 @@ import { Advanced, AdvancedView, Source } from "advanced.slint";
 import { CameraState } from "camera.slint";
 import { ActionsView, ActionRow } from "actions.slint";
 import { HistoryView, HistoryRow, PrivacyView } from "history.slint";
+import { Running, RunningView } from "activity.slint";
 
 export enum Sign { cursor, window, mic, camera }
 export enum Standing { away, coming, paused, here, on }
@@ -551,13 +552,17 @@ export component MainView inherits Rectangle {
             Place { name: "Settings"; icon: @image-url("icons/gear.svg"); clicked => { root.settings(); } }
         }
         Rectangle { width: 1px; background: Theme.line; }
+        VerticalLayout {
+        horizontal-stretch: 1;
         Rectangle {
-            horizontal-stretch: 1;
+            vertical-stretch: 1;
             if root.page == 0: TasksView { history: root.history; has-history: root.has-history; history-query <=> root.history-query; history-problem: root.history-problem; search-history(text) => { root.search-history(text); } copy-answer(id) => { root.copy-answer(id); } ask-again(id) => { root.ask-again(id); } delete-task(id) => { root.delete-task(id); } delete-tasks => { root.delete-tasks(); } unfold-task(id) => { root.unfold-task(id); } shortcut: root.shortcut; has-model: root.has-model; show-models => { root.page = 1; } new-task => { root.new-task(); } }
             if root.page == 1: ModelsView { models: root.models; counts: root.counts; suggestion: root.suggestion; suggestion-name: root.suggestion-name; dismiss-suggestion => { root.dismiss-suggestion(); } download(i) => { root.download(i); } pause(i) => { root.pause(i); } use(i) => { root.use(i); } off => { root.off(); } remove(i) => { root.remove(i); } think(i) => { root.think(i); } }
             if root.page == 3: AccountView { name: root.name; answers: root.answers; keeps-talks: root.keeps-talks; has-talks: root.has-talks; set-keeps-talks(on) => { root.set-keeps-talks(on); } show-talks => { root.show-talks(); } delete-talks => { root.delete-talks(); } instructions: root.instructions; notes: root.notes; problem: root.account-problem; set-notes(text) => { root.set-notes(text); } set-name(text) => { root.set-name(text); } set-answers(i) => { root.set-answers(i); } set-instructions(text) => { root.set-instructions(text); } }
             if root.page == 4: ActionsView { actions: root.actions; ties: root.ties; saves: root.saves-actions; problem: root.actions-problem; set-saves(on) => { root.set-saves-actions(on); } forget(i) => { root.forget-action(i); } forget-tie(i) => { root.forget-tie(i); } forget-all => { root.forget-actions(); } }
             if root.page == 2: PermissionsView { rows: root.rows; apps: root.apps; has-app-list: root.has-app-list; note: root.note; act(i) => { root.act(i); } help(i) => { root.help(i); } allow(i) => { root.allow(i); } add-app => { root.add-app(); } }
+        }
+        if Running.title != "": RunningView { }
         }
     }
 }

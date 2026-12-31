@@ -3,6 +3,7 @@ import { Theme, IconPush, Push, Label, Quiet, Rule } from "theme.slint";
 import { Sun, Glow } from "sun.slint";
 import { Advanced } from "advanced.slint";
 import { CameraState } from "camera.slint";
+import { Doings, StepsView } from "activity.slint";
 
 export struct Line { words: string, glow: Glow }
 
@@ -53,6 +54,8 @@ export component StatusView inherits Rectangle {
             Label { text: root.aside; horizontal-stretch: 1; vertical-alignment: center; accessible-live-region: polite; }
         }
         if root.aside != "": Rule { }
+        // These stand where the words beside the sun do. What can be pressed begins five points further left.
+        if Doings.cause != "": HorizontalLayout { padding-left: 43px; Quiet { text: Doings.cause; font-size: 12px; wrap: no-wrap; overflow: elide; } }
         HorizontalLayout {
             spacing: 13px;
             VerticalLayout { alignment: center; Sun { glow: root.now.glow; } }
@@ -69,7 +72,7 @@ export component StatusView inherits Rectangle {
                 spacing: 4px;
                 horizontal-stretch: 0;
                 alignment: end;
-                if root.recent.length > 0 && !root.long: VerticalLayout { alignment: center; IconPush { name: root.open ? "Hide the last steps" : "Show the last steps"; icon: @image-url("icons/more.svg"); clicked => { root.open = !root.open; } } }
+                if root.recent.length > 0 && !root.long && Doings.did == "" && Doings.missed == "": VerticalLayout { alignment: center; IconPush { name: root.open ? "Hide the last steps" : "Show the last steps"; icon: @image-url("icons/more.svg"); clicked => { root.open = !root.open; } } }
                 if root.long: VerticalLayout { alignment: center; IconPush { name: "Copy"; icon: @image-url("icons/copy.svg"); clicked => { root.copy(root.now.words); } } }
                 if root.running && root.paused: VerticalLayout { alignment: center; padding-right: 4px; Push { text: "Continue"; main: true; clicked => { root.resume(); } } }
                 if root.running && !root.paused: VerticalLayout { alignment: center; IconPush { name: "Pause"; icon: @image-url("icons/pause.svg"); enabled: !root.stopping; clicked => { root.pause(); } } }
@@ -83,7 +86,11 @@ export component StatusView inherits Rectangle {
             height: min(230px, answer.preferred-height);
             answer := VerticalLayout { padding-left: 43px; padding-right: 14px; Label { text: root.now.words; } }
         }
-        if root.open && root.recent.length > 0: VerticalLayout {
+        if Doings.did != "" || Doings.missed != "": HorizontalLayout {
+            padding-left: 38px;
+            StepsView { did: Doings.did; missed: Doings.missed; steps: Doings.steps; open: root.open; toggle => { root.open = !root.open; } }
+        }
+        if root.open && root.recent.length > 0 && Doings.did == "" && Doings.missed == "": VerticalLayout {
             padding-left: 43px;
             padding-bottom: 4px;
             spacing: 6px;

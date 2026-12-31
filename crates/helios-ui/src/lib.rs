@@ -23,7 +23,7 @@ pub use bar::{Bar, FollowUp};
 pub use corners::{Corner, Corners};
 pub use guide::{Freeze, Guide};
 #[cfg(unix)]
-pub use hands::AppHands;
+pub use hands::{AppHands, Reminder, Reminders};
 pub use keys::ShortcutKeys;
 pub use model::{Activity, Given, Model};
 #[cfg(unix)]

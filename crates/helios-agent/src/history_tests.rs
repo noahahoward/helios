@@ -249,3 +249,17 @@ fn many_are_read_quickly() {
     eprintln!("5000 tasks read in {took:?}");
     assert!(took.as_secs() < 2, "{took:?}");
 }
+
+#[test]
+fn a_line_of_an_earlier_version_is_read_and_steps_come_back() {
+    let old =
+        r#"{"v":1,"id":3,"at":5,"day":"2026-12-30","time":"09:00","spoken":true,"request":"a","answer":"b","outcome":"done","code":"","app":"","tookMs":1}"#;
+    let read = Entry::read(old).expect("an old line");
+    assert!(read.steps.is_empty() && read.cause() == Some(crate::trace::Cause::Voice));
+    let step = crate::trace::Step { kind: crate::trace::Kind::Click, name: String::new(), end: crate::trace::End::Failed, took_ms: 7 };
+    let new = Entry { steps: vec![step], started_by: Some(crate::trace::Cause::Reminder), ..read };
+    assert_eq!(Entry::read(&new.write().to_string()), Some(new.clone()));
+    // A kind of a later version is left out, and the task stays.
+    let later = new.write().to_string().replace("\"click\"", "\"fly\"");
+    assert_eq!(Entry::read(&later), Some(Entry { steps: vec![], ..new }));
+}

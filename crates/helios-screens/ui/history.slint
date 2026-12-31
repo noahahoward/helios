@@ -1,9 +1,10 @@
 // The history of tasks on the page with the tasks, and the privacy part of the settings.
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme, Label, Quiet, Push, Segments, Rule, Group, Field, Pressable, FocusRing } from "theme.slint";
+import { Doings, StepRow, StepsView } from "activity.slint";
 
 // One line of the list: the heading of a day, or one task.
-export struct HistoryRow { id: int, heading: string, request: string, answer: string, detail: string, state: string, tone: int, can-copy: bool, can-unfold: bool, unfolded: bool, over: bool }
+export struct HistoryRow { id: int, heading: string, request: string, answer: string, detail: string, state: string, tone: int, can-copy: bool, can-unfold: bool, unfolded: bool, over: bool, cause: string, did: string, missed: string, steps: [StepRow], steps-open: bool }
 
 // A small thing to do with one task.
 component Small inherits Pressable {
@@ -32,6 +33,11 @@ component Task inherits VerticalLayout {
     padding-bottom: 8px;
     spacing: 4px;
     Label { text: root.entry.request; font-weight: 600; }
+    // Five points out, so that the words stand where those around them do.
+    if root.entry.cause != "" || root.entry.did != "" || root.entry.missed != "": HorizontalLayout {
+        padding-left: -5px;
+        StepsView { cause: root.entry.cause; did: root.entry.did; missed: root.entry.missed; steps: root.entry.steps; open: root.entry.steps-open; toggle => { Doings.toggle-steps(root.entry.id); } }
+    }
     if root.entry.answer != "": Label { text: root.entry.answer; }
     HorizontalLayout {
         spacing: 8px;

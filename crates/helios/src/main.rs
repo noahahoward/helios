@@ -118,6 +118,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let search = parts::search().with_outside(outside_search.clone());
     let known = engines.clone();
     let hands = parts::hands(&settings, search.clone(), helios_ui::App::remind);
+    let reminders = hands.reminders();
     let screen = parts::input()?;
     let arcade = parts::arcade(screen.clone());
     let habits = helios_agent::Habits::open(&paths::support().join("actions.json"));
@@ -127,6 +128,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // What comes of the steps of a task, for the answer beside it.
     let progress = helios_agent::progress::Progress::default();
     let told = progress.clone();
+    let traced = progress.clone();
     let system = parts::system(&settings)?;
     // A film is written down by the model of dictation, the same one, so that the user's choice counts for both.
     let ear = system.voice.as_ref().and_then(|voice| voice.dictation.as_ref()).map(|shelf| shelf.keeper().clone());
@@ -152,6 +154,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let beside = helios_agent::aside::Aside::new(shelf.keeper().clone(), settings.clone()).with_journal(paths::logs()).with_progress(progress);
     let app = helios_ui::App::new(system, settings, Some(shelf), Some(search), answers)?;
     app.set_aside(beside);
+    app.follow_steps(traced);
+    app.follow_reminders(reminders);
     app.keep_talks_in(paths::logs());
     app.keep_actions(habits, net);
     app.keep_history(parts::history(), parts::computer(), parts::about(), paths::logs());

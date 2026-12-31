@@ -10,6 +10,9 @@ use slint::{
 };
 use std::{cell::RefCell, fs, path::Path, rc::Rc};
 
+#[path = "pictures/lines.rs"]
+mod lines;
+
 thread_local!(static LAST: RefCell<Option<Rc<MinimalSoftwareWindow>>> = const { RefCell::new(None) });
 
 struct Paper;
@@ -548,6 +551,8 @@ fn every_screen() {
         draw("bar-adding", dark, 180, 640, &bar);
 
         history(dark, scheme);
+        lines::history(dark, scheme);
+        lines::status(dark, scheme);
         cards(dark, scheme);
         orbs(dark, scheme);
         updates(dark, scheme);
@@ -862,4 +867,5 @@ fn every_screen() {
             draw(&format!("welcome-{}", page + 1), dark, 540, 620, &welcome);
         }
     }
+    lines::keyboard();
 }

@@ -124,8 +124,7 @@ fn row(task: &Entry, pending: Option<&str>, unfolded: bool) -> HistoryRow {
         (None, Outcome::Stopped) => ("Stopped", 0),
         (None, Outcome::Failed) => ("Failed", 3),
     };
-    let spoken = if task.spoken { "spoken".into() } else { String::new() };
-    let detail = [task.when.time.clone(), task.app.clone(), took(task.took_ms), spoken];
+    let detail = [task.when.time.clone(), task.app.clone(), took(task.took_ms)];
     let answer = task.answer.trim(); // empty lines around it would only tear the row apart
     let short = short(answer);
     HistoryRow {
@@ -140,6 +139,7 @@ fn row(task: &Entry, pending: Option<&str>, unfolded: bool) -> HistoryRow {
         tone,
         can_copy: !answer.is_empty(),
         over: pending.is_none(),
+        ..HistoryRow::default()
     }
 }
 
@@ -199,7 +199,7 @@ impl App {
         let history = self.past.history.borrow();
         let query = self.past.query.borrow();
         let words: Vec<String> = query.to_lowercase().split_whitespace().map(Into::into).collect();
-        let running = usize::from(model.is_running());
+        let (running, about) = (usize::from(model.is_running()), model.about());
         // Those that are not over, the newest first, and then what the history has.
         let open: Vec<_> = model.open_tasks().enumerate().map(|(at, task)| (task, Some(if at < running { "Working…" } else { "Waiting" }))).collect();
         let open_matches = |task: &Entry| words.iter().all(|word| task.request.to_lowercase().contains(word));
@@ -214,7 +214,11 @@ impl App {
                 last = Some(&task.when.day);
                 rows.push(HistoryRow { heading: heading(&task.when.day, &today).into(), ..HistoryRow::default() });
             }
-            rows.push(row(task, pending, self.past.unfolded.get() == Some(task.id) && pending.is_none()));
+            let mut one = row(task, pending, self.past.unfolded.get() == Some(task.id) && pending.is_none());
+            // Only the first of those that are not over is at work.
+            let works = running > 0 && open.first().is_some_and(|(first, _)| first.id == task.id);
+            self.say_about(&mut one, task, works.then_some(&about.steps[..]));
+            rows.push(one);
         }
         let problem = problem(&history);
         // With a problem the page shows itself even without tasks, or nobody would hear of it.

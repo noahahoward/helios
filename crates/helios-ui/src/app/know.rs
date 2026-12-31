@@ -73,6 +73,11 @@ fn together(prints: &[Voiceprint]) -> Option<Voiceprint> {
 }
 
 impl Know {
+    /// The one with the network for it, which may be on its way.
+    pub(super) fn shelf(&self) -> &Shelf {
+        &self.knows.shelf
+    }
+
     pub(super) fn new(knows: Knows) -> Self {
         let user = read_print(&knows.file);
         let know = Self { is_known: Cell::new(user.is_some()), knows, reading: RefCell::default(), problem: Cell::default() };

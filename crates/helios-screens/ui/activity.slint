@@ -1,0 +1,165 @@
+// The small grey lines that say what is happening: what was done for an answer, why a task began, and what is still going on.
+import { Theme, Quiet, Push, Icon, Rule, Pressable, FocusRing } from "theme.slint";
+
+// One step of a task. `sign` is 0 for done, 1 for did not work and 2 for what the user said no to.
+export struct StepRow { words: string, sign: int, took: string }
+
+// One thing that is still going on.
+export struct RunningRow { id: int, words: string, time: string, can-stop: bool }
+
+// A line of the menu of the symbol.
+export struct MenuLine { words: string, can-stop: bool }
+
+// What stands in the status display, and what the lines of the history call.
+export global Doings {
+    in property <string> cause;
+    in property <string> did;
+    in property <string> missed;
+    in property <[StepRow]> steps;
+    callback toggle-steps(int);
+}
+
+export global Running {
+    // "2 running tasks". Empty if nothing runs.
+    in property <string> title;
+    in property <[RunningRow]> rows;
+    in-out property <bool> open;
+    callback stop(int);
+}
+
+component Small inherits Quiet {
+    font-size: 12px;
+    wrap: no-wrap;
+    vertical-alignment: center;
+    accessible-role: none;
+}
+
+// A grey line with a chevron. A long text is cut, what follows it never is.
+component Disclosure inherits Pressable {
+    in property <string> text;
+    in property <string> after;
+    in property <bool> open;
+    name: after == "" ? text : text + ", " + after;
+    height: 22px;
+    horizontal-stretch: 0;
+    border-radius: 6px;
+    background: self.down ? Theme.pressed : self.hovered ? Theme.pressed.transparentize(45%) : transparent;
+    accessible-expandable: true;
+    accessible-expanded: open;
+    animate background { duration: Theme.quick; }
+    HorizontalLayout {
+        padding-left: 5px;
+        padding-right: 5px;
+        if root.text != "": Small { text: root.text; overflow: elide; min-width: 24px; horizontal-stretch: 0; }
+        // A dot and no comma: before it, the words may have been cut.
+        if root.after != "": Small { text: (root.text == "" ? "" : " · ") + root.after; horizontal-stretch: 0; }
+        VerticalLayout {
+            alignment: center;
+            padding-left: 4px;
+            horizontal-stretch: 0;
+            Icon { source: root.open ? @image-url("icons/down.svg") : @image-url("icons/right.svg"); size: 11px; colorize: Theme.quiet; }
+        }
+    }
+    FocusRing { on: root.focused; round: 6px; }
+}
+
+// Opens and closes smoothly, and at once for whoever asks for less movement.
+component Folding inherits Rectangle {
+    in property <bool> open;
+    height: open ? inside.preferred-height : 0px;
+    clip: true;
+    animate height { duration: Theme.quick; easing: ease-out; }
+    inside := VerticalLayout {
+        y: 0;
+        height: self.preferred-height;
+        // Nothing hidden is read out.
+        visible: root.height > 0px;
+        @children
+    }
+}
+
+component StepLine inherits HorizontalLayout {
+    in property <StepRow> step;
+    spacing: 7px;
+    height: 20px;
+    accessible-role: text;
+    accessible-label: step.words + (step.sign == 1 ? ", did not work" : step.sign == 2 ? ", you said no" : ", done") + (step.took == "" ? "" : ", " + step.took);
+    VerticalLayout {
+        alignment: center;
+        Icon {
+            source: root.step.sign == 1 ? @image-url("icons/close.svg") : root.step.sign == 2 ? @image-url("icons/no.svg") : @image-url("icons/tick.svg");
+            size: 11px;
+            colorize: root.step.sign == 1 ? Theme.bad : root.step.sign == 2 ? Theme.ember : Theme.good;
+        }
+    }
+    Small { text: root.step.words; overflow: elide; min-width: 24px; horizontal-stretch: 0; }
+    Small { text: root.step.took; opacity: 0.75; horizontal-stretch: 0; }
+    Rectangle { horizontal-stretch: 1; }
+}
+
+// Why it began and what was done, with the steps under it when opened. Stands left, as wide as its words need.
+export component StepsView inherits VerticalLayout {
+    in property <string> cause;
+    in property <string> did;
+    in property <string> missed;
+    in property <[StepRow]> steps;
+    in property <bool> open;
+    callback toggle;
+    spacing: 1px;
+    if root.cause != "": HorizontalLayout {
+        padding-left: 5px;
+        Small { text: root.cause; accessible-role: text; overflow: elide; }
+    }
+    if root.did != "" || root.missed != "": HorizontalLayout {
+        alignment: start;
+        Disclosure { text: root.did; after: root.missed; open: root.open; clicked => { root.toggle(); } }
+    }
+    if root.did != "" || root.missed != "": Folding {
+        open: root.open;
+        VerticalLayout {
+            padding-left: 5px;
+            padding-top: 2px;
+            padding-bottom: 3px;
+            for step in root.steps: StepLine { step: step; }
+        }
+    }
+}
+
+// At the bottom of the main window.
+export component RunningView inherits VerticalLayout {
+    Rule { }
+    VerticalLayout {
+        padding-left: 27px;
+        padding-right: 27px;
+        padding-top: 7px;
+        padding-bottom: 7px;
+        spacing: 4px;
+        HorizontalLayout {
+            alignment: start;
+            Disclosure { text: Running.title; open: Running.open; clicked => { Running.open = !Running.open; } }
+        }
+        Folding {
+            open: Running.open;
+            // With very many, the list scrolls and the page above keeps its room.
+            list := Flickable {
+                height: min(184px, rows.preferred-height);
+                content-height: rows.preferred-height;
+                rows := VerticalLayout {
+                    padding-left: 5px;
+                    padding-right: 5px;
+                    for row in Running.rows: HorizontalLayout {
+                        height: 36px;
+                        spacing: 12px;
+                        Small { text: row.words; color: Theme.text; overflow: elide; min-width: 40px; horizontal-stretch: 1; accessible-role: text; }
+                        Small { text: row.time; horizontal-stretch: 0; accessible-role: text; }
+                        VerticalLayout {
+                            alignment: center;
+                            width: 68px;
+                            if row.can-stop: Push { text: "Stop"; accessible-label: "Stop: " + row.words; height: 26px; clicked => { Running.stop(row.id); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

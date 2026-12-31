@@ -2,10 +2,11 @@
 //! on each line, for the user alone.
 //!
 //! Only words the user asked and words Helios answered are kept, with secrets in them hidden. Never pictures, sound, text
-//! read from the screen, files or their names.
+//! read from the screen, files or their names. Of what was done only the kinds of steps and the names of apps are kept.
 //!
 //! The file is never changed in place: a new one is written beside it and then takes its place. A file that does not make
 //! sense is kept beside the new one.
+use crate::trace::{Cause, Step};
 use helios_actions::text::hidden;
 use helios_core::{Json, settings::KeepHistory};
 use std::{
@@ -71,11 +72,20 @@ pub struct Entry {
     /// The app Helios worked in, or the one in front when the user asked. May be empty.
     pub app: String,
     pub took_ms: u64,
+    /// What was done, as kinds and names of apps. Files of earlier versions have none.
+    pub steps: Vec<Step>,
+    /// Why it began, if it was neither typed nor spoken. `spoken` says that.
+    pub started_by: Option<Cause>,
     /// Whether it may be in the file. Not if it was asked while nothing was to be kept.
     pub kept: bool,
 }
 
 impl Entry {
+    /// Why it began. None if the user has just typed it.
+    pub fn cause(&self) -> Option<Cause> {
+        self.started_by.clone().or_else(|| self.spoken.then_some(Cause::Voice))
+    }
+
     fn write(&self) -> Json {
         let members = [
             ("v", Json::Int(VERSION)),
@@ -90,6 +100,8 @@ impl Entry {
             ("code", Json::text(&self.code)),
             ("app", Json::text(&self.app)),
             ("tookMs", Json::Int(self.took_ms.try_into().unwrap_or(i64::MAX))),
+            ("steps", Json::List(self.steps.iter().map(Step::write).collect())),
+            ("startedBy", Json::text(self.started_by.as_ref().map(Cause::word).unwrap_or_default())),
         ];
         Json::Object(members.map(|(name, value)| (name.to_string(), value)).into())
     }
@@ -111,6 +123,9 @@ impl Entry {
             code: text("code")?,
             app: text("app")?,
             took_ms: number("tookMs")?.try_into().ok()?,
+            // Not there in files of earlier versions, and a step of a later one is left out.
+            steps: json.get("steps").and_then(Json::as_list).map_or_else(Vec::new, |steps| steps.iter().filter_map(Step::read).collect()),
+            started_by: json.get("startedBy").and_then(Json::as_str).and_then(Cause::read),
             kept: true,
         })
     }

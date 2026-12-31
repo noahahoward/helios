@@ -122,6 +122,7 @@ pub struct App {
     card_front: RefCell<Option<OtherApp>>,
     /// None where nobody can talk to Helios.
     voice: Option<Voice>,
+    lines: lines::Lines,
     camera: Option<Cameras>,
     beside: OnceCell<Beside>,
     update: Update,
@@ -185,6 +186,7 @@ mod card;
 mod history;
 mod know;
 mod leave;
+mod lines;
 mod mouth;
 mod outside;
 mod update;
@@ -283,6 +285,7 @@ impl App {
             card_shown: Cell::new(None),
             card_front: RefCell::default(),
             voice,
+            lines: lines::Lines::default(),
             camera,
             beside: OnceCell::new(),
             update,
@@ -969,6 +972,7 @@ impl App {
         }
         self.refresh_card();
         self.say_replies();
+        self.refresh_lines();
     }
 
     fn phase_changed(&self, before: Option<&Phase>, phase: &Phase) {
@@ -1004,6 +1008,10 @@ impl App {
         self.follow_dock();
         self.place_status();
         self.status.global::<Theme>().set_still(self.desk.reduces_motion());
+        // The steps of a new task begin folded, like those of every one.
+        if phase.is_running() && !before.is_some_and(Phase::is_running) {
+            self.status.set_open(false);
+        }
         let appears = before.is_none_or(|before| *before == Phase::Idle);
         let typing_in = if appears { self.window_with_keyboard() } else { None };
         let front = self.apps.front().map(|app| app.pid);
@@ -1202,6 +1210,7 @@ impl App {
                 on_off => |app| if let Some(shelf) = &app.shelf { shelf.switch_off() };
             );
             self.connect_advanced(main.global::<Advanced>());
+            self.connect_lines(&main);
             self.windows.borrow_mut().main = Some(main);
         }
         self.access.borrow_mut().refresh();
@@ -1355,7 +1364,10 @@ impl App {
         }
         if self.tray.borrow().is_none() {
             let Ok(tray) = Tray::new() else { return };
-            connect!(self, tray, on_command => |app, command| app.command(command););
+            connect!(self, tray,
+                on_command => |app, command| app.command(command);
+                on_stop_running => |app, index| app.stop_menu_line(index);
+            );
             let _ = tray.show();
             *self.tray.borrow_mut() = Some(tray);
             self.show_camera();
@@ -1511,7 +1523,7 @@ impl App {
             window.set_search_progress(format!("{} of {} MB", progress.done / 1_000_000, progress.total.div_ceil(1_000_000)).into());
             window.set_search_problem(search.problem().map(|problem| problem.message()).unwrap_or_default().into());
         }
-        self.refresh(); // the button that offers it goes
+        self.refresh(); // the button that offers it goes, and the list of what runs follows
     }
 
     /// A timer is over. From any thread.
@@ -1613,6 +1625,7 @@ impl App {
     }
 
     fn refresh_models(&self) {
+        self.refresh_running();
         let windows = self.windows.borrow();
         let Some(shelf) = &self.shelf else { return };
         let row = |row: shelf::Row| {
@@ -1874,6 +1887,7 @@ mod tests {
     mod history;
     mod know;
     mod leave;
+    mod lines;
     mod mouth;
     mod outside;
     mod update;

@@ -180,6 +180,13 @@ impl Shelf {
         self.0.entries.iter().find(|entry| entry.name == name)
     }
 
+    /// The names of those on their way. Only looks at what is noted, so it may be asked often.
+    pub fn downloading(&self) -> Vec<String> {
+        let mut names: Vec<_> = self.coming().iter().filter(|(_, job)| job.is_running).map(|(name, _)| name.clone()).collect();
+        names.sort();
+        names
+    }
+
     pub fn rows(&self) -> Vec<Row> {
         let machine = self.0.computer.memory();
         let recommended = catalog::recommended(&self.0.entries, machine).map(|entry| entry.name.clone());

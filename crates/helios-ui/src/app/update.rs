@@ -41,6 +41,11 @@ fn words(state: &State, waits: bool) -> (String, &'static str) {
 }
 
 impl App {
+    /// A new version is being fetched and built.
+    pub(super) fn is_updating(&self) -> bool {
+        self.update.updater.as_ref().is_some_and(|updater| matches!(updater.borrow().state(), State::Updating(..)))
+    }
+
     pub(super) fn updates_itself(&self) -> bool {
         self.update.updater.is_some()
     }

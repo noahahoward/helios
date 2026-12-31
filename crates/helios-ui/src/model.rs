@@ -6,6 +6,8 @@ use helios_agent::{
     Approvals, Card, NewTask, Phase, Runner, TaskOrigin,
     act::Leads,
     history::{Entry, Outcome, When},
+    progress::Progress,
+    trace::{Cause, Step},
 };
 use helios_core::{Arbiter, EmergencyStop, ErrorCode, Hold, Point, Problem, Rect, StopPart, StopReason, StopSignal, tunables};
 use helios_platform::{Cursor, Shortcut};
@@ -20,6 +22,22 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+
+/// What the task that runs is at, as far as it is more than work on a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Doing {
+    #[default]
+    Task,
+    Film,
+    Game,
+}
+
+/// What is said about a task beside its answer.
+#[derive(Debug, Clone, Default)]
+pub struct About {
+    pub steps: Vec<Step>,
+    pub cause: Option<Cause>,
+}
 
 /// What is shown. While something holds Helios, the phase is "paused", whatever the task itself reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -165,6 +183,13 @@ pub struct Model {
     finished: Vec<Entry>,
     /// Goes up whenever the tasks that are not over yet change.
     tasks_version: u64,
+    /// Where the task that runs writes down its steps.
+    progress: Progress,
+    /// Numbers the tasks that are not over, downwards, so they are never mistaken for those of the history.
+    opened: i32,
+    /// How the last task ended, and what is said about it.
+    last: Option<(Phase, About)>,
+    doing: Doing,
     clock: Box<dyn Fn() -> When>,
     reminders: VecDeque<String>,
     /// The number of the task that runs. News from an earlier one do not count.
@@ -237,6 +262,10 @@ impl Model {
             current: None,
             finished: vec![],
             tasks_version: 0,
+            progress: Progress::default(),
+            opened: 0,
+            last: None,
+            doing: Doing::Task,
             clock: Box::new(When::default),
             reminders: VecDeque::new(),
             running: None,
@@ -360,6 +389,39 @@ impl Model {
         any
     }
 
+    // For the lines beside the answer and at the bottom
+
+    /// The same one as whoever works on the tasks writes into.
+    pub fn set_progress(&mut self, progress: Progress) {
+        self.progress = progress;
+    }
+
+    /// What belongs to what is shown now: the task that runs, or the one whose end is on the screen.
+    pub fn about(&self) -> About {
+        match &self.current {
+            Some((entry, _)) => About { steps: self.progress.trace(), cause: entry.cause() },
+            None => self.last.as_ref().filter(|(phase, _)| *phase == self.activity.phase).map(|(_, about)| about.clone()).unwrap_or_default(),
+        }
+    }
+
+    /// The task that runs, since when, and what it is at.
+    pub fn current_task(&self) -> Option<(&Entry, Instant, Doing)> {
+        self.current.as_ref().map(|(entry, began)| (entry, *began, self.doing))
+    }
+
+    pub fn waiting_tasks(&self) -> impl Iterator<Item = &Entry> {
+        self.waiting.iter().map(|(_, entry)| entry)
+    }
+
+    /// One that waits for its turn will not get it.
+    pub fn drop_waiting_task(&mut self, id: i32) {
+        if let Some(at) = self.waiting.iter().position(|(_, entry)| entry.id == id)
+            && let Some((_, entry)) = self.waiting.remove(at)
+        {
+            self.close(entry, None, &Phase::Stopped);
+        }
+    }
+
     // For the history
 
     /// Says what time it is, for the history.
@@ -398,8 +460,10 @@ impl Model {
         self.drop_waiting();
     }
 
-    fn entry(&self, request: &NewTask) -> Entry {
+    fn entry(&mut self, request: &NewTask) -> Entry {
+        self.opened -= 1;
         Entry {
+            id: self.opened,
             when: (self.clock)(),
             spoken: request.origin == TaskOrigin::Spoken,
             request: request.request.clone(),
@@ -420,6 +484,10 @@ impl Model {
         };
         (entry.outcome, entry.answer, entry.code) = (outcome, answer, code.into());
         entry.took_ms = began.map_or(0, |began| began.elapsed().as_millis().try_into().unwrap_or(u64::MAX));
+        if began.is_some() {
+            entry.steps = self.progress.take_trace();
+        }
+        self.last = Some((phase.clone(), About { steps: entry.steps.clone(), cause: entry.cause() }));
         self.finished.push(entry);
         self.tasks_version += 1;
     }
@@ -503,6 +571,8 @@ impl Model {
             self.close(entry, None, &phase);
             return; // there is no stop key
         }
+        self.progress.start_trace();
+        self.doing = Doing::Task;
         self.current = Some((entry, Instant::now()));
         self.tasks_version += 1;
         self.started += 1;
@@ -682,6 +752,7 @@ impl Model {
     /// Something the user should know although there is no task.
     pub fn tell(&mut self, problem: Problem) {
         if !self.is_running() {
+            self.last = None;
             self.show(Phase::Failed(problem));
         }
     }
@@ -827,6 +898,15 @@ impl Model {
             self.reported = phase.clone();
             if let (Phase::Reading(app), Some((entry, _))) = (&phase, &mut self.current) {
                 entry.app.clone_from(app);
+                self.progress.read(app);
+            }
+            // Watching and playing go on for long, and the list of what is going on says so.
+            if let Phase::Saying(words) = &phase {
+                if words.starts_with("I am watching") {
+                    self.doing = Doing::Film;
+                } else if words.starts_with("I am playing") {
+                    self.doing = Doing::Game;
+                }
             }
             // How it ended is shown when it really has. Until then it can be stopped.
             if !phase.is_over() {

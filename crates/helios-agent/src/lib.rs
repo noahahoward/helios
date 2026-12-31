@@ -37,6 +37,7 @@ pub mod task;
 #[cfg(unix)]
 mod thinker;
 pub mod tools;
+pub mod trace;
 
 #[cfg(unix)]
 pub use allowance::Allowance;

@@ -12,7 +12,8 @@ import { Advanced, Source, SourceState, Trial } from "advanced.slint";
 import { Glow } from "sun.slint";
 import { HistoryRow } from "history.slint";
 import { CameraState } from "camera.slint";
-export { ActionRow, Palette, Theme, Advanced, Source, SourceState, Trial, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, LanguageRow, VoiceRow, SearchState, Fact, TypedPart, KeySign, OrbFace, HistoryRow, CameraState, Leaving }
+import { Doings, Running, StepRow, RunningRow, MenuLine } from "activity.slint";
+export { ActionRow, Palette, Theme, Advanced, Source, SourceState, Trial, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, LanguageRow, VoiceRow, SearchState, Fact, TypedPart, KeySign, OrbFace, HistoryRow, CameraState, Leaving, Doings, Running, StepRow, RunningRow, MenuLine }
 
 export enum Command { ask, talk, open, settings, about, licences, updates, project, pause, resume, stop, quit }
 
@@ -52,6 +53,10 @@ export component Tray inherits SystemTrayIcon {
     in property <string> pause-keys;
     in property <string> stop-keys;
     callback command(Command);
+    // What is still going on: "2 running tasks", and a line for each that stops it.
+    in property <string> running-title;
+    in property <[MenuLine]> running-tasks;
+    callback stop-running(int);
     // The menu bar may be dark while the windows are light.
     property <bool> dark: Palette.color-scheme == ColorScheme.dark;
     icon: camera ? (dark ? @image-url("icons/camera-full-light.svg") : @image-url("icons/camera-full.svg")) : voice == VoiceSign.listens ? (dark ? @image-url("icons/mic-full-light.svg") : @image-url("icons/mic-full.svg")) : voice == VoiceSign.speaks ? (dark ? @image-url("icons/speaks-light.svg") : @image-url("icons/speaks.svg")) : paused ? (dark ? @image-url("icons/pause-light.svg") : @image-url("icons/pause.svg")) : running ? (dark ? @image-url("icons/sun-full-light.svg") : @image-url("icons/sun-full.svg")) : dark ? @image-url("icons/sun-light.svg") : @image-url("icons/sun.svg");
@@ -60,6 +65,11 @@ export component Tray inherits SystemTrayIcon {
         MenuItem { title: "Ask Helios…   " + root.ask-keys; activated => { root.command(Command.ask); } }
         MenuItem { title: root.voice == VoiceSign.listens ? "Stop listening" : root.voice == VoiceSign.speaks ? "Stop speaking" : "Talk to Helios"; activated => { root.command(Command.talk); } }
         MenuSeparator { }
+        if root.running-title != "": Menu {
+            title: root.running-title;
+            for task[i] in root.running-tasks: MenuItem { title: task.words; enabled: task.can-stop; activated => { root.stop-running(i); } }
+        }
+        if root.running-title != "": MenuSeparator { }
         if root.running && !root.paused: MenuItem { title: "Pause   " + root.pause-keys; activated => { root.command(Command.pause); } }
         if root.running && root.paused: MenuItem { title: "Continue   " + root.pause-keys; activated => { root.command(Command.resume); } }
         if root.running: MenuItem { title: "Stop task   " + root.stop-keys; activated => { root.command(Command.stop); } }

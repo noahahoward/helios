@@ -10,7 +10,7 @@ use helios_platform::{AppId, Apps, Computer, files::Files};
 use std::{
     sync::{Arc, Mutex},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// Characters of all notes together. The oldest go first.
@@ -20,6 +20,41 @@ const VOLUME_STEP: f32 = 0.1875;
 
 type Ring = Arc<dyn Fn(String) + Send + Sync>;
 
+/// A reminder that is set.
+#[derive(Debug, Clone)]
+pub struct Reminder {
+    pub number: u64,
+    pub about: String,
+    pub due: Instant,
+}
+
+/// The reminders that are set and not over, so that they can be shown and taken back. All clones are the same.
+#[derive(Debug, Clone, Default)]
+pub struct Reminders(Arc<Mutex<(u64, Vec<Reminder>)>>);
+
+impl Reminders {
+    fn set(&self) -> std::sync::MutexGuard<'_, (u64, Vec<Reminder>)> {
+        self.0.lock().unwrap_or_else(|broken| broken.into_inner())
+    }
+    pub fn add(&self, about: &str, due: Instant) -> u64 {
+        let mut set = self.set();
+        set.0 += 1;
+        let number = set.0;
+        set.1.push(Reminder { number, about: about.into(), due });
+        number
+    }
+    /// Takes it away. False if it was gone already, and then it must not ring.
+    pub fn cancel(&self, number: u64) -> bool {
+        let mut set = self.set();
+        let before = set.1.len();
+        set.1.retain(|one| one.number != number);
+        set.1.len() < before
+    }
+    pub fn list(&self) -> Vec<Reminder> {
+        self.set().1.clone()
+    }
+}
+
 pub struct AppHands {
     apps: Arc<dyn Apps>,
     computer: Arc<dyn Computer>,
@@ -27,6 +62,7 @@ pub struct AppHands {
     settings: Settings,
     /// Runs when a timer is over, on any thread.
     ring: Ring,
+    reminders: Reminders,
     /// One minute. Shorter in tests.
     minute: Duration,
     /// So that two notes at once do not overwrite each other.
@@ -41,7 +77,22 @@ impl AppHands {
     }
 
     pub fn new(apps: Arc<dyn Apps>, computer: Arc<dyn Computer>, search: Search, settings: Settings, ring: impl Fn(String) + Send + Sync + 'static) -> Self {
-        Self { apps, computer, search, settings, ring: Arc::new(ring), minute: Duration::from_secs(60), notes: Mutex::default(), files: None }
+        Self {
+            apps,
+            computer,
+            search,
+            settings,
+            ring: Arc::new(ring),
+            reminders: Reminders::default(),
+            minute: Duration::from_secs(60),
+            notes: Mutex::default(),
+            files: None,
+        }
+    }
+
+    /// Those that are set, for the list of what is going on.
+    pub fn reminders(&self) -> Reminders {
+        self.reminders.clone()
     }
 
     fn installed(&self) -> Vec<(AppId, String)> {
@@ -114,9 +165,13 @@ impl Hands for AppHands {
 
     fn timer(&self, minutes: u32, about: &str) -> Result<String> {
         let (ring, about, time) = (self.ring.clone(), about.trim().to_string(), self.minute * minutes);
+        let reminders = self.reminders.clone();
+        let number = reminders.add(&about, Instant::now() + time);
         thread::spawn(move || {
             thread::sleep(time);
-            ring(about);
+            if reminders.cancel(number) {
+                ring(about);
+            }
         });
         Ok(format!("The user will be reminded in {minutes} minutes, if Helios is still running then."))
     }
