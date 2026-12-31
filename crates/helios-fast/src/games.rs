@@ -36,7 +36,7 @@ enum How {
         rules: Rules,
     },
     /// A world that is seen through somebody's eyes. A model says what to do there, and the body does it.
-    World { page: &'static str, game: &'static str, controls: Controls },
+    World { page: &'static str, game: &'static str, controls: Controls, hint: &'static str },
 }
 
 /// A game may be lost by bad luck. Then another one begins.
@@ -88,7 +88,11 @@ const GAMES: [Game; 3] = [
                 things: &["1", "2", "3", "4", "5", "6", "7", "8", "9"],
                 around: 7854.0,
                 hits_once: true,
+                right_switches: true,
             },
+            hint: "This is Minecraft Classic. The blocks in the bar at the lower edge are yours and never run out, so nothing has to be collected before you build: \
+1 stone, 2 dirt, 3 wooden planks, 4 cobblestone, 5 sand, 6 gravel, 7 wood, 8 leaves, 9 a mushroom. Nothing can hurt you. \
+Build on land and not in water: if you stand in water, go to land first.",
         },
     },
 ];
@@ -101,6 +105,10 @@ pub struct Wish {
     pub rows: Option<u32>,
 }
 impl Wish {
+    /// What the one who says what to do has to know.
+    pub fn hint(&self) -> &'static str {
+        if let How::World { hint, .. } = self.game.how { hint } else { "" }
+    }
     /// Whether somebody has to say what to do in it.
     pub fn needs_coach(&self) -> bool {
         matches!(self.game.how, How::World { .. })
@@ -253,7 +261,7 @@ impl Arcade {
         match &wish.game.how {
             How::Merge { pages, own } => self.merge(wish.game.name, window, pages, own, &leave),
             How::Blocks { page, start, rules } => self.stack(wish, window, &app, (page, *start, rules), &leave, tell),
-            How::World { page, game, controls } => {
+            How::World { page, game, controls, .. } => {
                 let coach = coach.ok_or_else(|| Problem::about(ErrorCode::ControllerStuck, wish.game.name).because("nobody says what to do"))?;
                 self.explore((window, &app), (page, game, controls), coach, (signal, stop, arbiter), tell)
             }
@@ -450,7 +458,8 @@ impl Arcade {
 #[cfg(debug_assertions)]
 const COUNTS: &str = "(() => { if (window.__was) return; const at = () => [...noa.entities.getPosition(noa.playerEntity)].map(Math.floor); const from = at(); \
 const was = window.__was = { broken: [], placed: [], from, at }; const set = noa.setBlock.bind(noa); \
-noa.setBlock = (id, x, y, z) => { const spot = y === undefined ? [...x] : [x, y, z]; (id ? was.placed : was.broken).push([id || noa.getBlock(...spot), ...spot]); return set(id, x, y, z) } })()";
+noa.setBlock = (id, x, y, z) => { const spot = y === undefined ? [...x] : [x, y, z]; (id ? was.placed : was.broken).push([id || noa.getBlock(...spot), ...spot]); return set(id, x, y, z) }; const add = noa.addBlock.bind(noa); \
+noa.addBlock = (id, ...spot) => { const done = add(id, ...spot); const cell = spot[0].length ? [...spot[0]] : spot.slice(0, 3); if (noa.getBlock(...cell) === id) was.placed.push([id, ...cell]); return done } })()";
 #[cfg(debug_assertions)]
 const COUNTED: &str =
     "JSON.stringify([window.__was.from, window.__was.at(), 'broken', window.__was.broken.slice(-40), 'placed', window.__was.placed.slice(-60)])";

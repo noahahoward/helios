@@ -336,8 +336,10 @@ impl Answers {
             let (jpeg, tell) = (|picture: &_| arcade.jpeg(picture), |how: &str| report(Phase::Saying(how.into())));
             let more = || self.said_meanwhile();
             let write = |line: &str| self.journal.note(&engine.name(), || line.into());
-            let mut thinks = coach::Thinks::new(&engine, (&self.signal, stop), &jpeg, (&more, &tell, &write), &task.request);
+            let mut thinks = coach::Thinks::new(&engine, (&self.signal, stop), &jpeg, (&more, &tell, &write), (&task.request, wish.hint()));
             if wish.needs_coach() {
+                // What it says about the game it has read there, and what is read somewhere is no word of the user.
+                self.has_seen("");
                 if !engine.sees() {
                     return Err(engine.cannot_see());
                 }

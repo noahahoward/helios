@@ -50,7 +50,7 @@ struct Case {
 }
 const BLANK: &[&str] = &["chrome://newtab/"];
 /// The sentences of real people, with the name of this browser.
-const CASES: [Case; 14] = [
+const CASES: [Case; 15] = [
     Case { name: "beat-2048", pages: BLANK, from: "com.microsoft.VSCode", says: &["beat 2048"], is_done: |_, answer| answer.contains("I reached 2048") },
     Case { name: "tab-2048", pages: BLANK, from: CHROME_ID, says: &["open a new tab and beat 2048"], is_done: |_, answer| answer.contains("I reached 2048") },
     Case {
@@ -88,6 +88,7 @@ const CASES: [Case; 14] = [
         says: &["play Minecraft: find a tree and break its trunk"],
         is_done: |_, answer| !answer.is_empty(),
     },
+    Case { name: "long-hole", pages: BLANK, from: CHROME_ID, says: &["dig a hole in minecraft, 5 blocks deep"], is_done: |_, answer| !answer.is_empty() },
     Case {
         name: "long-tower",
         pages: BLANK,

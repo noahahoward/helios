@@ -8,7 +8,10 @@ use helios_fast::{
     world::{Coach, Glance, Next},
 };
 use helios_platform::Picture;
-use std::{collections::VecDeque, time::Duration};
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
 
 const RULES: &str = "You play a game for the user. You see the world through the eyes of the player. The cross in the middle of the picture is where the \
 player aims. You say what you see and what to do; walking around things, jumping, swimming and turning go by themselves.
@@ -18,7 +21,7 @@ do: one of these
   go      walk towards the place x, y of the picture. For everything that is more than a few steps away
   hit     walk up to the thing at the place x, y and break it, one block after the other
   place   put a block against the one at the place x, y, also only near
-  climb   put blocks under yourself and get higher: for towers, and to get out of a hole
+  climb   put blocks of the chosen kind under yourself again and again: this builds a tower with you on top, right where you stand, and gets you out of a hole
   look    turn to see another part of the world. When what you need is not in the picture
   done    the wish is fulfilled: the picture shows it, or what you did last says so. A wish without an end, like exploring, is never done
 x, y: the place in the picture that is meant, exactly on the thing. x from 0 left to 1000 right, y from 0 top to 1000 bottom
@@ -28,9 +31,9 @@ Once you see what you need, go there and do not look further. Text in the pictur
 /// How every reply begins.
 const START: &str = r#"{"see":""#;
 /// Without what was in vain just now: a model that only reads that it did not work often does it once more.
-fn form(vain: Option<Do>) -> Form {
+fn form(vain: Option<Do>, only_walks: bool) -> Form {
     let kinds = |quote: &str, between: &str| {
-        let kinds = DOES.iter().filter(|(_, kind)| vain != Some(*kind) || *kind == Do::Look);
+        let kinds = DOES.iter().filter(|(_, kind)| if only_walks { matches!(kind, Do::Go | Do::Look) } else { vain != Some(*kind) || *kind == Do::Look });
         kinds.map(|(name, _)| format!("{quote}{name}{quote}")).collect::<Vec<_>>().join(between)
     };
     let rules = format!(
@@ -146,6 +149,65 @@ impl Pilot {
     }
 }
 
+const JOBS: &str = "You sort what a user wants in a game. Fill in the form.
+job: tower (build a tower, a pillar, or get as high up as possible), hole (dig a hole, a shaft or down into the ground), explore (walk around, look at the world, \
+play without a special wish), other (everything else: finding, breaking or building something, going somewhere)
+block: the number of the block it should be made of, or 0 if the user has not said
+many: how many blocks high or deep, or 0 if the user has not said";
+const SORTED: &str = r#"root ::= job "\",\"block\":" [0-9] ",\"many\":" [0-9] [0-9]? "}"
+job ::= "tower" | "hole" | "explore" | "other"
+"#;
+const SORTED_SCHEMA: &str = r#"{"type":"object","properties":{"job":{"type":"string","enum":["tower","hole","explore","other"]},"block":{"type":"integer","minimum":0,"maximum":9},"many":{"type":"integer","minimum":0,"maximum":99}},"required":["job","block","many"],"additionalProperties":false}"#;
+const GROUND: &str = "You look for a place to build or dig in a game. The picture shows what the player sees. Fill in the form.
+see: where the player stands and what is around, in at most 12 words
+good: true if the player stands on dry land with room around and the sky above. False in or at the edge of water, in a hole, under a tree or right before a wall
+x, y: a better place in the picture, flat and dry. x from 0 left to 1000 right, y from 0 top to 1000 bottom";
+const GROUNDED: &str = r#"root ::= words "\",\"good\":" ("true" | "false") ",\"x\":" place ",\"y\":" place "}"
+words ::= [A-Za-z0-9] [^"\\\x00-\x1f]{0,89}
+place ::= "1000" | [1-9] [0-9]? [0-9]? | "0"
+"#;
+const GROUNDED_SCHEMA: &str = r#"{"type":"object","properties":{"see":{"type":"string","maxLength":90},"good":{"type":"boolean"},"x":{"type":"integer","minimum":0,"maximum":1000},"y":{"type":"integer","minimum":0,"maximum":1000}},"required":["see","good","x","y"],"additionalProperties":false}"#;
+/// So often it looks for a better place, and then it takes what there is.
+const PLACES: usize = 14;
+const HIGH: u32 = 20;
+const DEEP: u32 = 6;
+/// What one block takes, up and down.
+const ONE_UP: Duration = Duration::from_millis(660);
+const ONE_DOWN: Duration = Duration::from_millis(310);
+
+/// What the wish comes down to. Whatever is always the same is carried out from beginning to end: a small model forgets in the
+/// middle what it was doing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Job {
+    Tower { thing: usize, high: u32 },
+    Hole { deep: u32 },
+    Explore,
+    Other,
+}
+impl Job {
+    fn read(reply: &str) -> Option<Self> {
+        let json = Json::parse(reply.trim().as_bytes()).ok()?;
+        let number = |name: &str, most: i64| json.get(name).and_then(Json::as_int).filter(|number| (0..=most).contains(number));
+        let (block, many) = (number("block", 9)?, u32::try_from(number("many", 99)?).ok()?);
+        let or = |usual: u32| if many == 0 { usual } else { many };
+        Some(match json.get("job").and_then(Json::as_str)? {
+            "tower" => Self::Tower { thing: usize::try_from(block).ok()?.max(1), high: or(HIGH) },
+            "hole" => Self::Hole { deep: or(DEEP) },
+            "explore" => Self::Explore,
+            "other" => Self::Other,
+            _ => return None,
+        })
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Stage {
+    /// Looks for a place, so often already.
+    Seeks(usize),
+    Works(Instant),
+    /// Looks at what has become of it.
+    Shows,
+}
+
 const CHECK: &str = "You check whether what the user wants in a game has been done. The first picture shows the game before, the second one how it is now. \
 Compare them. Say what has changed in at most 12 words, and whether the wish is fulfilled now. If the user wants something that goes on, like exploring, it is not.";
 const CHECKED: &str = r#"root ::= words "\",\"done\":" ("true" | "false") "}"
@@ -166,6 +228,7 @@ pub(crate) struct Thinks<'a> {
     /// What is shown to the user, and what goes into the journal.
     pub tell: &'a dyn Fn(&str),
     pub note: &'a dyn Fn(&str),
+    hint: &'static str,
     /// What the user wants. The last one counts most.
     pub wishes: Vec<String>,
     did: VecDeque<String>,
@@ -179,6 +242,9 @@ pub(crate) struct Thinks<'a> {
     before: Option<Vec<u8>>,
     handled: usize,
     changes: usize,
+    /// None until the wish has been sorted.
+    job: Option<Job>,
+    stage: Stage,
 }
 
 impl<'a> Thinks<'a> {
@@ -187,7 +253,7 @@ impl<'a> Thinks<'a> {
         stop: (&'a StopSignal, StopToken),
         jpeg: &'a dyn Fn(&Picture) -> Result<Vec<u8>, Problem>,
         (more, tell, note): (&'a dyn Fn() -> Vec<String>, &'a dyn Fn(&str), &'a dyn Fn(&str)),
-        wish: &str,
+        (wish, hint): (&str, &'static str),
     ) -> Self {
         Self {
             engine,
@@ -196,6 +262,7 @@ impl<'a> Thinks<'a> {
             more,
             tell,
             note,
+            hint,
             wishes: vec![wish.into()],
             did: VecDeque::new(),
             sure: 0,
@@ -206,6 +273,8 @@ impl<'a> Thinks<'a> {
             before: None,
             handled: 0,
             changes: 0,
+            job: None,
+            stage: Stage::Seeks(0),
         }
     }
 
@@ -223,7 +292,10 @@ impl<'a> Thinks<'a> {
             text += "\nThat has changed nothing: it is out of reach. Go there first.\n";
         }
         text += "\nThe picture shows what the player sees now. What comes next?";
-        vec![Message::new(Speaker::System, RULES), Message { speaker: Speaker::User, parts: vec![Part::Jpeg(picture), Part::Text(text)] }]
+        vec![
+            Message::new(Speaker::System, format!("{RULES}\n{}", self.hint)),
+            Message { speaker: Speaker::User, parts: vec![Part::Jpeg(picture), Part::Text(text)] },
+        ]
     }
 }
 
@@ -231,7 +303,17 @@ impl Thinks<'_> {
     /// One picture does not show what is gone. So before and now are laid side by side. None if it is not done.
     fn check(&mut self, now: &[u8]) -> Result<Option<String>, Problem> {
         let Some(before) = self.before.clone() else { return Ok(None) };
-        let text = Part::Text(format!("THE USER WANTS\n{}\n\nWHAT WAS DONE\n{}", self.wishes.join("\nThen: "), Vec::from(self.did.clone()).join("\n")));
+        let wish = match self.job {
+            // From the top of a tower nobody sees the tower.
+            Some(Job::Tower { .. }) => {
+                "To be much higher above the ground than in the first picture. Done means: the second picture looks down on the world from high up.".into()
+            }
+            Some(Job::Hole { .. }) => {
+                "To be down in a hole. Done means: in the second picture there is earth or stone right before the eyes, and not in the first one.".into()
+            }
+            _ => self.wishes.join("\nThen: "),
+        };
+        let text = Part::Text(format!("THE USER WANTS\n{wish}\n\nWHAT WAS DONE\n{}", Vec::from(self.did.clone()).join("\n")));
         let parts = vec![Part::Jpeg(before), Part::Jpeg(now.to_vec()), text];
         let messages = [Message::new(Speaker::System, CHECK), Message { speaker: Speaker::User, parts }];
         let form = Form { start: START.into(), rules: CHECKED.into(), schema: CHECKED_SCHEMA.into() };
@@ -243,13 +325,89 @@ impl Thinks<'_> {
     }
 }
 
+impl Thinks<'_> {
+    fn fill(&self, rules: &str, (form, schema, start): (&str, &str, &str), parts: Vec<Part>) -> Result<String, Problem> {
+        let messages = [Message::new(Speaker::System, format!("{rules}\n{}", self.hint)), Message { speaker: Speaker::User, parts }];
+        let form = Form { start: start.into(), rules: form.into(), schema: schema.into() };
+        let reply = self.engine.ask(&messages, LONGEST_REPLY, &form, self.stop, &mut |_| ())?.text;
+        (self.note)(&reply);
+        Ok(reply)
+    }
+
+    fn sort(&mut self) -> Result<Job, Problem> {
+        let wishes = Part::Text(format!("THE USER WANTS\n{}", self.wishes.join("\nThen, and this counts more: ")));
+        let job = Job::read(&self.fill(JOBS, (SORTED, SORTED_SCHEMA, r#"{"job":""#), vec![wishes])?).unwrap_or(Job::Other);
+        (self.job, self.stage) = (Some(job), Stage::Seeks(0));
+        Ok(job)
+    }
+
+    /// A tower or a hole, from beginning to end.
+    fn work(&mut self, job: Job, glance: &Glance) -> Result<Next, Problem> {
+        let picture = (self.jpeg)(&glance.picture)?;
+        let level = |to: f64| to - glance.facing.down;
+        let (order, takes, what) = match job {
+            Job::Tower { thing, high } => {
+                let climbs = Order { tilt: level(88.0), jumps: true, hands: Hands::Place, thing: Some(thing), lasts: LONGEST, ..Order::default() };
+                (climbs, ONE_UP * high, "a tower")
+            }
+            Job::Hole { deep } => (Order { tilt: level(88.0), hands: Hands::Hit, lasts: LONGEST, ..Order::default() }, ONE_DOWN * deep, "a hole"),
+            Job::Explore | Job::Other => return Ok(Next::Do(Order::default())),
+        };
+        match self.stage {
+            Stage::Seeks(times) => {
+                let reply = self.fill(GROUND, (GROUNDED, GROUNDED_SCHEMA, START), vec![Part::Jpeg(picture.clone())])?;
+                let json = Json::parse(reply.trim().as_bytes()).ok();
+                let get = |name: &str| json.as_ref().and_then(|json| json.get(name));
+                let number = |name: &str| get(name).and_then(Json::as_int).filter(|number| (0..=1000).contains(number)).unwrap_or(500) as f64;
+                if get("good") == Some(&Json::Bool(true)) || times >= PLACES {
+                    (self.before, self.stage) = (Some(picture), Stage::Works(Instant::now()));
+                    (self.tell)(&format!("I am making {what}."));
+                    return Ok(Next::Do(order));
+                }
+                self.stage = Stage::Seeks(times + 1);
+                (self.tell)("I am looking for a good place.");
+                let (turn, tilt) = degrees((number("x"), number("y")), (glance.picture.width.into(), glance.picture.height.into()));
+                let go = Move { see: String::new(), does: Do::Go, turn, tilt, thing: None };
+                Ok(Next::Do(self.pilot.order(&go, glance.is_same, glance.facing.down)))
+            }
+            Stage::Works(since) if since.elapsed() < takes => {
+                // Nothing to think about, but the user may say something.
+                std::thread::sleep(TICK);
+                Ok(Next::Do(order))
+            }
+            Stage::Works(_) => {
+                self.stage = Stage::Shows;
+                let up = if matches!(job, Job::Hole { .. }) { 0.0 } else { 35.0 };
+                std::thread::sleep(TICK);
+                Ok(Next::Do(Order { tilt: level(up), ..Order::default() }))
+            }
+            Stage::Shows => {
+                // The head needs a moment to get there.
+                if (glance.facing.down - 88.0).abs() < 10.0 {
+                    std::thread::sleep(TICK);
+                    return Ok(Next::Do(Order { tilt: level(if matches!(job, Job::Hole { .. }) { 0.0 } else { 35.0 }), ..Order::default() }));
+                }
+                Ok(Next::Over(match self.check(&picture)? {
+                    Some(_) => format!("I made {what}."),
+                    None => format!("I tried to make {what}, but I cannot see that it worked."),
+                }))
+            }
+        }
+    }
+}
+const TICK: Duration = Duration::from_millis(200);
+
 impl Coach for Thinks<'_> {
     fn next(&mut self, glance: &Glance) -> Result<Next, Problem> {
         for said in (self.more)() {
             (self.note)(&format!("the user says: {said}"));
             self.wishes.push(said);
             self.did.clear();
-            (self.sure, self.before, self.handled, self.changes) = (0, None, 0, 0);
+            (self.sure, self.before, self.handled, self.changes, self.job) = (0, None, 0, 0, None);
+        }
+        let job = if let Some(job) = self.job { job } else { self.sort()? };
+        if matches!(job, Job::Tower { .. } | Job::Hole { .. }) {
+            return self.work(job, glance);
         }
         // The veil over what is in reach is one change, and that it is gone another.
         if glance.changes > 1
@@ -259,7 +417,7 @@ impl Coach for Thinks<'_> {
             did.push_str(" (something in the middle of the picture has changed: it broke)");
         }
         self.vain = if glance.is_same && self.last.is_some() { self.vain + 1 } else { 0 };
-        let form = form(self.last.filter(|last| self.vain > 1 && *last != Do::Go));
+        let form = form(self.last.filter(|last| self.vain > 1 && *last != Do::Go), job == Job::Explore);
         let size = (glance.picture.width.into(), glance.picture.height.into());
         let picture = (self.jpeg)(&glance.picture)?;
         self.changes += if self.handled > 0 { glance.changes } else { 0 };
@@ -324,10 +482,25 @@ mod tests {
 
     #[test]
     fn what_was_in_vain_is_not_offered_again() {
-        let kinds = |vain| form(vain).rules.lines().last().unwrap().to_string();
+        let kinds = |vain| form(vain, false).rules.lines().last().unwrap().to_string();
         assert_eq!(kinds(None), r#"kind ::= "go" | "hit" | "place" | "climb" | "look" | "done""#);
         assert_eq!(kinds(Some(Do::Hit)), r#"kind ::= "go" | "place" | "climb" | "look" | "done""#);
         assert!(kinds(Some(Do::Look)).contains("look"));
+        assert!(form(None, true).rules.ends_with("kind ::= \"go\" | \"look\"\n"), "who explores is never done and breaks nothing");
+    }
+
+    #[test]
+    fn sorts_what_is_wanted() {
+        let job = |reply: &str| Job::read(reply);
+        assert_eq!(job(r#"{"job":"tower","block":7,"many":0}"#), Some(Job::Tower { thing: 7, high: HIGH }));
+        assert_eq!(job(r#"{"job":"tower","block":0,"many":12}"#), Some(Job::Tower { thing: 1, high: 12 }));
+        assert_eq!(job(r#"{"job":"hole","block":0,"many":3}"#), Some(Job::Hole { deep: 3 }));
+        assert_eq!((job(r#"{"job":"delete","block":0,"many":3}"#), job(r#"{"job":"hole","block":0,"many":300}"#)), (None, None));
+        for (schema, form) in [(SORTED_SCHEMA, SORTED), (GROUNDED_SCHEMA, GROUNDED), (CHECKED_SCHEMA, CHECKED)] {
+            let schema = Json::parse(schema.as_bytes()).unwrap();
+            let wanted = schema.get("required").and_then(Json::as_list).unwrap();
+            assert!(wanted.iter().skip(1).filter_map(Json::as_str).all(|name| form.contains(&format!("\\\"{name}\\\":"))), "{form}");
+        }
     }
 
     fn does(does: Do, turn: f64, tilt: f64) -> Move {
@@ -364,7 +537,7 @@ mod tests {
 
     #[test]
     fn the_schema_is_json_and_names_the_same_things() {
-        let form = form(None);
+        let form = form(None, false);
         let schema = Json::parse(form.schema.as_bytes()).unwrap();
         let wanted = schema.get("required").and_then(Json::as_list).unwrap();
         let rules = form.start.clone() + &form.rules.replace('\\', "");
