@@ -23,7 +23,7 @@ pub const YES: &str = "ok|yes|done|get|confirm|continue";
 pub const PAGE_HARMLESS: &str = "next|previous|back|forward|close|cancel|menu|more|show more|load more|see more|read more|show less|search|add to cart|add to basket|\
                                  add to bag|filter|filters|apply filters|sort|sort order|sort by|play|pause|expand|collapse|zoom in|zoom out|accept all|reject all|\
                                  accept cookies|continue shopping|continue reading|reset filters|clear filters|details|next page|previous page|dismiss|not now|skip|\
-                                 mute|unmute|full screen|exit full screen|theater mode|default view|captions|subtitles|replay|play video|pause video|miniplayer";
+                                 mute|unmute|more actions|more options|action menu|full screen|exit full screen|theater mode|default view|captions|subtitles|replay|play video|pause video|miniplayer";
 /// "Pause (k)" and "Pause keyboard shortcut k" are called "Pause". Only a real key counts, and nothing else in brackets.
 pub fn without_key(name: &str) -> &str {
     let is_key = |hint: &str| {

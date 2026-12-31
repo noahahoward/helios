@@ -19,6 +19,8 @@ mod looks;
 pub mod scene;
 #[cfg(unix)]
 pub mod screen;
+#[cfg(unix)]
+mod sites;
 pub mod sums;
 pub mod task;
 #[cfg(unix)]

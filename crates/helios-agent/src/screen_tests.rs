@@ -457,8 +457,8 @@ fn a_file_or_an_app_is_no_page() {
 fn the_browser_means_the_address_the_user_has_named() {
     for name in ["browser", "default web browser"] {
         let b = Bench::new("browser", bold(), &[&format!(r#"{{"say":"","do":"use_app","name":"{name}"}}"#), &says("It is open.")]);
-        assert_eq!(b.last("go to wikipedia.org, please."), done("It is open."));
-        assert_eq!(b.did(), ["page https://wikipedia.org"], "{name}");
+        assert_eq!(b.last("go to tidepools.org, please."), done("It is open."));
+        assert_eq!(b.did(), ["page https://tidepools.org"], "{name}");
     }
     let b = Bench::new("browser-none", bold(), &[r#"{"say":"","do":"use_app","name":"browser"}"#, &says("Which page?")]);
     b.last("open the browser");
@@ -824,10 +824,10 @@ fn a_cannot_is_not_repeated_for_ever() {
 /// "Opening the page and setting a reminder", twice in the same words, and nothing was done.
 #[test]
 fn who_only_announces_has_to_act() {
-    let page = r#"{"say":"","do":"open_page","address":"https://wikipedia.org"}"#;
+    let page = r#"{"say":"","do":"open_page","address":"https://tidepools.org"}"#;
     let b = Bench::new("announces", bold(), &[&says("Opening the page."), &says("Opening the page."), page, &claims("It is open.", "done")]);
-    assert_eq!(b.last("open wikipedia.org"), done("It is open."));
-    assert_eq!(b.did(), ["page https://wikipedia.org"]);
+    assert_eq!(b.last("open tidepools.org"), done("It is open."));
+    assert_eq!(b.did(), ["page https://tidepools.org"]);
     let can_answer = |asked: &str| asked.contains(r#"answer\\\""#);
     let asked = b.asked();
     assert_eq!(asked.iter().map(|asked| can_answer(asked.split("messages").next().unwrap())).collect::<Vec<_>>(), [true, true, false, true]);
@@ -939,3 +939,89 @@ fn a_no_is_asked_for_only_once() {
 }
 #[path = "thinker_tests.rs"]
 mod thinker_tests;
+
+/// A bench with a browser in front.
+fn browser(name: &str, title: &str, elements: Vec<Element>, script: &[&str]) -> Bench {
+    let b = Bench::new(name, elements, script);
+    let app = App { id: AppId("com.brave.Browser".into()), name: "Brave Browser".into(), ..b.screen.world().tree.app.clone() };
+    let mut world = b.screen.world();
+    (world.tree.app, world.front) = (app.clone(), app);
+    world.tree.window.as_mut().unwrap().title = title.into();
+    drop(world);
+    b
+}
+
+#[test]
+fn opens_a_well_known_site_without_a_model() {
+    let b = browser("site", "New Tab - Brave", bold(), &[]);
+    assert_eq!(b.last("open youtube"), done("YouTube is open."));
+    assert_eq!((b.did(), b.asked().len()), (vec!["page https://www.youtube.com".to_string()], 0));
+    assert_eq!(b.last("search wikipedia for tide pools"), done("These are the results for \"tide pools\" on Wikipedia."));
+    assert_eq!((b.did(), b.asked().len()), (vec!["page https://en.wikipedia.org/w/index.php?search=tide+pools".to_string()], 0));
+}
+
+/// It clicked on channels and menus of the page that was there, and never searched.
+#[test]
+fn a_video_is_searched_for_before_the_model_chooses() {
+    let film = Element { in_page: true, page: "https://www.youtube.com/results".into(), ..control(Role::Link, "Otters at play", 0) };
+    let click = r#"{"say":"","do":"click","on":"e1","expect":""}"#;
+    let b = browser("find-video", "funny otter video - YouTube", vec![film], &[click, &claims("It plays.", "done")]);
+    b.screen.on_press("Otters at play", |world| world.tree.window.as_mut().unwrap().title = "Otters at play - YouTube".into());
+    b.last("find me a funny otter video and play it");
+    assert_eq!(b.did(), ["page https://www.youtube.com/results?search_query=funny+otter+video"]);
+    let asked = b.asked();
+    assert!(asked[0].contains("begins: screen of Brave Browser") && asked[0].contains("Do not search for it again"), "{}", asked[0]);
+    assert!(crate::habits::Habits::open(&b.folder.join("actions.json")).list().is_empty(), "the search is not among its steps, so it is not saved");
+}
+
+/// "Open new tab, play tetris": the word stood in the address field, and it opened another tab.
+#[test]
+fn what_is_only_written_into_the_address_field_is_not_there_yet() {
+    let fields = || vec![control(Role::Field, "Address and search bar", 0), control(Role::Button, "New Tab", 1), control(Role::Text, "0", 2)];
+    let tab = r#"{"say":"","do":"click","on":"e2","expect":""}"#;
+    let write = r#"{"say":"","do":"type","on":"e1","text":"tetris","replace":true,"expect":""}"#;
+    let b = browser("only-written", "Mail - Brave", fields(), &[tab, write, tab, &says("Here it is.")]);
+    b.screen.on_press("New Tab", |world| {
+        world.tree.window.as_mut().unwrap().title = "New Tab - Brave".into();
+        world.tree.elements[2] = control(Role::Text, "1", 2);
+    });
+    b.last("open new tab, play tetris");
+    let asked = b.asked();
+    let last = asked.last().unwrap();
+    assert!(last.contains("Nothing was opened or searched yet: press return now"), "{last}");
+    assert!(last.contains("this is a new tab already"), "{last}");
+    assert_eq!(b.screen.log().iter().filter(|did| did.contains("new tab")).count(), 1);
+}
+
+/// "More actions" was pressed four times to play the video beside it, even after the user had said not to.
+#[test]
+fn the_wrong_button_is_not_pressed_for_ever() {
+    let more = r#"{"say":"","do":"click","on":"e1","expect":"The film is running"}"#;
+    let script = [USE, more, more, more, &says("I cannot find it.")];
+    let b = Bench::new("wrong-one", vec![control(Role::Button, "More actions", 0), control(Role::Text, "0", 1)], &script);
+    let mut times = 0;
+    b.screen.on_press("More actions", move |world| {
+        times += 1;
+        world.tree.elements[1] = control(Role::Text, &format!("menu {times}"), 1);
+    });
+    b.last("show me the film");
+    assert_eq!(b.screen.log().iter().filter(|did| did.contains("more actions")).count(), 2);
+    assert!(b.asked().last().unwrap().contains("It is the wrong control"), "{:?}", b.asked().last());
+    for (label, is_free) in [("5", true), ("Next page", true), ("Skip ahead", true), ("More actions", false)] {
+        assert_eq!(crate::screen::goes_step_by_step(label), is_free, "{label}");
+    }
+}
+
+/// The model wrote "Helios only looked. Nothing was changed." itself, because its last answers ended like that.
+#[test]
+fn the_note_below_an_answer_is_not_kept_as_its_words() {
+    let b = Bench::new("note", bold(), &[&claims("It is bold.", "done"), &claims("It is bold.", "done"), &claims("It is bold.", "done"), &says("Yes.")]);
+    let end = b.last("make it bold");
+    assert!(matches!(&end, Phase::NotDone(text) if text.starts_with("It is bold.\n\n")), "{end:?}");
+    let Phase::NotDone(text) = end else { return };
+    let note = text.strip_prefix("It is bold.\n\n").unwrap().to_string();
+    b.last("why?");
+    let last = b.asked().last().unwrap().clone();
+    assert!(last.contains(&note), "it is told what Helios has said: {last}");
+    assert!(!last.contains(&format!("It is bold.\\n\\n{note}")) && !last.contains(&format!("It is bold.\\\\n\\\\n{note}")), "{last}");
+}

@@ -29,6 +29,10 @@ const DONE_YET: &str = "\nIf that was all the user wanted, answer now. Otherwise
 /// "Play" that has become "Pause", or a box that is on now.
 const UNDOES: &str = "not done: you have just pressed this and it has worked. Pressing it once more would undo it or change nothing. If the user has what \
 they wanted, answer now.";
+/// "More actions", four times in a row, to play the video beside it.
+const WRONG_ONE: &str = "not done: you have pressed this twice, and it did not do what you expected, or the user does not want it. It is the wrong control. Choose \
+another one. The title of a thing opens it.";
+const TAB_IS_THERE: &str = "not done: this is a new tab already. Write where to go, or what to search for, into its address field, and press return.";
 const AGAIN: &str = "not done: you have tried exactly this on exactly this screen. Do something else, or ask the user.";
 
 /// What it takes to work in apps.
@@ -58,6 +62,10 @@ pub(crate) struct Seat<'a> {
     about_picture: &'static str,
     /// The control it has just pressed with success, as it was before, and how much the user had said by then.
     pressed: Option<(Element, usize)>,
+    /// How often a control was pressed without what was expected, by its name, and how much the user had said by then.
+    in_vain: HashMap<String, (usize, usize)>,
+    /// It has opened a new tab in this task.
+    has_new_tab: bool,
     /// The model has not asked for this app.
     pub sat_by_itself: bool,
     /// The app it has looked at last.
@@ -119,6 +127,8 @@ impl Screen {
             sight: self.eyes.as_ref().filter(|_| sees).map(Eyes::open),
             about_picture: "",
             pressed: None,
+            in_vain: HashMap::new(),
+            has_new_tab: false,
             sat_by_itself: false,
             looked_at: None,
             trail: Trail::default(),
@@ -152,7 +162,8 @@ pub(crate) fn hint(app: &App) -> &'static str {
     match Group::of(&app.id.0) {
         Some(Group::Browser) => {
             "In a browser press these keys: cmd+t opens a new tab, cmd+w closes the tab, ctrl+tab goes to the next one, cmd+left goes back, and \
-             cmd+l goes to the address, where you write a page or words to search for and press return.\n"
+             cmd+l goes to the address, where you write a page or words to search for and press return. For a game or anything else on the web, search for it \
+             like this and click a result.\n"
         }
         Some(Group::Messaging) if app.id.0 == "com.apple.MobileSMS" => {
             "In Messages: choose the talk with that person if it is in the list and not selected. First write the text into the field Message, and only then press return to send it. If there is no such talk, \
@@ -164,6 +175,13 @@ pub(crate) fn hint(app: &App) -> &'static str {
         }
         _ => "",
     }
+}
+
+/// Keys of a calculator, and "Next" on the way to page five: they are pressed again and again.
+pub(crate) fn goes_step_by_step(label: &str) -> bool {
+    let first = label.split_whitespace().next().unwrap_or_default().to_lowercase();
+    const STEPS: [&str; 10] = ["next", "previous", "back", "forward", "skip", "increase", "decrease", "increment", "decrement", "delete"];
+    label.chars().count() < 3 || STEPS.contains(&first.as_str())
 }
 
 fn seat_name(app: &Option<App>) -> String {
@@ -310,6 +328,25 @@ impl Seat<'_> {
             self.failures += SAME_AGAIN;
             return Ok(UNDOES.into()); // whether the first press has worked is known already
         }
+        let said = self.work.by_user.len();
+        let name = presses.as_ref().filter(|element| !goes_step_by_step(&element.label)).map(|element| format!("{:?} {}", element.role, element.label));
+        if name.as_ref().and_then(|name| self.in_vain.get(name)).is_some_and(|(times, then)| *times >= 2 && *then == said) {
+            self.failures += SAME_AGAIN;
+            self.last = Some(Verdict::Refused);
+            return Ok(WRONG_ONE.into());
+        }
+        let is_browser = Group::of(&self.work.app.id.0) == Some(Group::Browser);
+        let opens_tab = is_browser
+            && match &step.action {
+                Action::Press { keys, .. } => keys.is("cmd+t"),
+                _ => presses.as_ref().is_some_and(|element| !element.in_page && element.label.eq_ignore_ascii_case("new tab")),
+            };
+        let is_empty_tab = scene.tree.window.as_ref().is_some_and(|window| window.title.starts_with("New Tab"));
+        if opens_tab && is_empty_tab && self.has_new_tab && !self.work.by_user.to_lowercase().contains("tabs") {
+            self.failures += 1;
+            self.last = Some(Verdict::Refused);
+            return Ok(TAB_IS_THERE.into());
+        }
         self.pressed = None;
         let target = presses.as_ref().or_else(|| scene.targets(&step.action).ok().and_then(|(element, _)| element));
         let done = Done::before(&scene.tree, &step.action, target);
@@ -321,6 +358,17 @@ impl Seat<'_> {
                 }
                 let has_worked = matches!(outcome.verdict, Verdict::Confirmed | Verdict::Unexpected);
                 self.failures = if has_worked { 0 } else { self.failures + 1 };
+                self.has_new_tab |= opens_tab && has_worked;
+                if let Some(name) = name {
+                    let now = self.work.by_user.len();
+                    let was = self.in_vain.get(&name).filter(|(_, then)| *then == said).map_or(0, |(times, _)| *times);
+                    match outcome.verdict {
+                        Verdict::Unexpected | Verdict::NoEffect => _ = self.in_vain.insert(name, (was + 1, now)),
+                        // The user has said what to do instead of this.
+                        Verdict::Declined if now > said => _ = self.in_vain.insert(name, (2, now)),
+                        _ => {}
+                    }
+                }
                 self.pressed = presses.filter(|_| has_worked).map(|element| (element, self.work.by_user.len()));
                 // The list may be the same although the picture is another one. Whoever is told to look again may point there again.
                 if !(outcome.verdict == Verdict::Refused && matches!(step.action, Action::ClickAt { .. })) {
@@ -328,7 +376,7 @@ impl Seat<'_> {
                     *tried = (tried.0 + 1, has_worked);
                 }
                 self.trail.after(done, &outcome.verdict, &outcome.line);
-                let more = if outcome.verdict == Verdict::Confirmed { DONE_YET } else { "" };
+                let more = if outcome.verdict == Verdict::Confirmed && !outcome.line.contains(crate::act::ONLY_WRITTEN) { DONE_YET } else { "" };
                 self.last = Some(outcome.verdict);
                 Ok(outcome.line + more)
             }

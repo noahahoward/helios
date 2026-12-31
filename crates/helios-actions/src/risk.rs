@@ -180,9 +180,11 @@ fn key(keys: &Combo) -> &str {
 }
 /// Keys of a video page that only play, pause, wind, mute or change the picture. On other pages the same letters may delete a mail.
 fn plays_with(letter: &str, page: Option<&str>) -> bool {
+    is_youtube(page) && matches!(letter, "k" | "j" | "l" | "m" | "f" | "t" | "c" | "i")
+}
+fn is_youtube(page: Option<&str>) -> bool {
     let host = page.and_then(|page| page.strip_prefix("https://")).map(|rest| rest.split(['/', '?', '#']).next().unwrap_or_default());
     matches!(host, Some("www.youtube.com" | "youtube.com" | "m.youtube.com" | "music.youtube.com"))
-        && matches!(letter, "k" | "j" | "l" | "m" | "f" | "t" | "c" | "i")
 }
 fn is_one_of(keys: &Combo, list: &str) -> bool {
     list.split_whitespace().any(|combo| keys.is(combo))
@@ -486,7 +488,9 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
         }
     };
     // Every single name has to be harmless. One that says something else means that the page hides something.
-    let is_harmless = in_page && all.iter().all(|name| is(words::without_key(name), words::PAGE_HARMLESS));
+    // YouTube calls the picture of a channel a button. It leads to that channel, whatever name somebody has given it.
+    let is_channel = |name: &str| is_youtube(facts.page_address) && name.starts_with("Go to channel ");
+    let is_harmless = in_page && (all.iter().all(|name| is(words::without_key(name), words::PAGE_HARMLESS)) || is_channel(all[0]));
     let is_calculator = facts.app.eq_ignore_ascii_case("com.apple.calculator");
     let is_half_read = facts.is_half_read || facts.dialog.iter().any(|text| words::is_cut(text));
     // In a dialog any name may be the yes. Only the ways out are known.

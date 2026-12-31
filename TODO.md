@@ -21,13 +21,15 @@ what has changed for the user goes into `CHANGELOG.md`.
       the user would help.
 - [ ] Ask a browser for its page already when the bar opens over it. The first look at one takes about two seconds.
 - [ ] The whole display as live picture, so that Helios can use the Dock, the menu bar and several apps.
-- [ ] Saved actions: what has worked once is done the next time without the model, checked at every step, with a list to delete from.
 - [ ] Talking during a task: the answer does not see what came of each step, and does not remember the last exchange.
 - [ ] Try the microphone of the Mac with Bluetooth headphones on, and with the lid closed.
 - [ ] Judging what was said, with Qwen3.5 4B: 36 of 40 right. A remark without a request is sometimes taken for mumbling.
-- [ ] "Find … on YouTube" goes straight to the page with the results of that site, instead of looking for its search field.
-- [ ] A control that was pressed twice in a task and did not lead to what was expected is not offered a third time.
 - [ ] Suggest a stronger model to people whose computer has room for it: Qwen3.5 4B gets lost in tasks with several steps.
+- [ ] Saved actions: measure them in a real browser, check the names of controls there, and treat wishes in nearly the same words alike.
+- [ ] The thinking model: measure how much memory both take together, and how much better hard jobs get.
+- [ ] Answers sometimes invent facts about a page, such as a rating nobody gave.
+- [ ] "Play" and the name of a game: search for it and start it, also with the smallest model.
+- [ ] The model's own ears and voice (MiniCPM-o 5.5), which need a second engine.
 - [ ] Started at login, Helios opens its window. It should come up as quietly as after an update.
 - [ ] Live picture: try it with a second display, a locked screen and Escape.
 - [ ] Find out for each model whether it points well before it may click in the picture.
@@ -43,7 +45,6 @@ what has changed for the user goes into `CHANGELOG.md`.
 
 - [ ] The separate browser window and small controllers for fast jobs, connected to the app. Before that: ask the browser itself
       whether anything on the page was not read (closed parts of a page, text made by its style sheet).
-- [ ] A stronger model that thinks for the quick one: for big jobs, deep analysis and after repeated errors.
 - [ ] Small programs the model writes for games and other fast things, with a list where they can be ended.
 - [ ] Wait for a missing permission instead of ending the task.
 - [ ] Rules for names of buttons in other languages than English.

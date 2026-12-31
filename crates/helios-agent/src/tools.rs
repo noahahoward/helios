@@ -321,6 +321,11 @@ fn fits(json: &Json, tool: Tool) -> bool {
 
 /// "Open Mail, please": the app that is meant, if that is all the user wants. A small model sometimes says that it cannot.
 pub fn opens(request: &str, find: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    find(&opened(request)?)
+}
+
+/// A request in small letters, without the words that are only polite.
+pub(crate) fn bare(request: &str) -> String {
     let mut rest = request.trim().trim_end_matches(['.', '!', '?']).to_lowercase();
     for (start, end) in [
         ("please ", " please"),
@@ -333,10 +338,16 @@ pub fn opens(request: &str, find: &dyn Fn(&str) -> Option<String>) -> Option<Str
         rest = rest.strip_prefix(start).unwrap_or(&rest).trim_start_matches(',').trim().to_string();
         rest = rest.strip_suffix(end).unwrap_or(&rest).trim_end_matches(',').trim().to_string();
     }
+    rest
+}
+
+/// What is to be opened, whatever it is.
+pub(crate) fn opened(request: &str) -> Option<String> {
+    let rest = bare(request);
     const VERBS: [&str; 10] = ["open up ", "open ", "launch ", "start ", "switch to ", "go to ", "bring up ", "bring ", "öffne ", "starte "];
     let name = VERBS.iter().find_map(|verb| rest.strip_prefix(verb))?;
     let name = name.strip_prefix("the ").or_else(|| name.strip_prefix("my ")).unwrap_or(name).trim();
-    find(name)
+    Some(name.to_string())
 }
 
 /// Only a complete reply in exactly this form counts. Nothing is repaired or guessed.

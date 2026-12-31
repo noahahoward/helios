@@ -58,6 +58,11 @@ pub struct Outcome {
     pub scene: Scene,
 }
 
+/// So long a page may take to come up.
+const PAGE_COMES: Duration = Duration::from_secs(4);
+/// Small models type into the address of a browser, read "confirmed", and forget the rest.
+pub(crate) const ONLY_WRITTEN: &str = ". It is only written there. Nothing was opened or searched yet: press return now";
+
 /// One task at work.
 pub struct Work {
     pub task: TaskId,
@@ -162,6 +167,23 @@ impl Hand {
         self.fingers.glide(at, seconds, self.arbiter.epoch())
     }
 
+    /// The browser in front, once it shows a page with these words in its title. After a while whatever it shows is taken.
+    pub fn wait_for_page(&self, title: &str, stop: StopToken) -> Result<Option<App>> {
+        let end = Instant::now() + PAGE_COMES;
+        loop {
+            self.signal.check(stop)?;
+            let browser = self.apps.front().filter(|app| Group::of(&app.id.0) == Some(Group::Browser));
+            let is_there = |app: &App| {
+                let window = self.reader.read(app, LIMITS).ok().and_then(|tree| tree.window);
+                window.is_some_and(|window| window.title.to_lowercase().contains(title))
+            };
+            if browser.as_ref().is_some_and(is_there) || Instant::now() >= end {
+                return Ok(browser);
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     /// Before the first look at an app. A browser shows what is in its page only after it was asked for it.
     pub fn wake(&self, app: &App, stop: StopToken) -> Result<()> {
         if self.is_closed(app) || !self.reader.wake(app) {
@@ -211,7 +233,7 @@ impl Hand {
                 || crate::tools::is_named(name, &work.by_user)
                 || crate::looks::apps_for(&work.by_user).contains(&name.as_str()),
             has_typed_here: work.typed.contains(&work.window(scene)),
-            is_known_address: crate::tools::may_open(&address, &work.by_user, work.has_read_outside),
+            is_known_address: crate::tools::may_open(&address, &work.by_user, work.has_read_outside) || crate::sites::is_named_home(&address, &work.by_user),
             opens: opens.map(|(id, _, path)| (id, path)),
             own_pid: self.own_pid,
         }
@@ -341,6 +363,10 @@ impl Hand {
             // Small models take what is written for sent.
             if matches!(Group::of(&work.app.id.0), Some(Group::Messaging | Group::Mail)) {
                 outcome.line += ". It is only written and not sent yet";
+            }
+            let is_address = Group::of(&work.app.id.0) == Some(Group::Browser) && !field.in_page && field.role == Role::Field;
+            if is_address || field.is_search {
+                outcome.line += ONLY_WRITTEN;
             }
         }
         if self.arbiter.epoch() != epoch {

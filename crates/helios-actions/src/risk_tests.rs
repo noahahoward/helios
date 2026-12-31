@@ -735,3 +735,17 @@ fn the_keys_of_a_video_page_need_no_yes() {
         assert_ne!(check(SAFARI, press(key), None, page), LOW, "{key}");
     }
 }
+
+/// Cards came up for the picture of a channel and for a menu beside a video.
+#[test]
+fn looking_around_on_a_video_page_needs_no_yes() {
+    let on = |address: &'static str| move |facts: &mut Facts| (facts.in_web_page, facts.page_address) = (true, Some(address));
+    let video = on("https://www.youtube.com/results?search_query=x");
+    for name in ["Go to channel Funniest Moments Fan", "Go to channel Buy Now", "More actions", "Action menu"] {
+        assert_eq!(check(SAFARI, click(), button(name), video), LOW, "{name}");
+    }
+    assert_eq!(check(SAFARI, click(), button("More actions"), on("https://example.com")), LOW);
+    for (name, page) in [("Go to channel Fans", on("https://example.com")), ("Join this channel", video), ("Go to checkout", video), ("Subscribe", video)] {
+        assert_ne!(check(SAFARI, click(), button(name), page), LOW, "{name}");
+    }
+}

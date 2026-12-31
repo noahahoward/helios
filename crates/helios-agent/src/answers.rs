@@ -9,7 +9,7 @@ use crate::{
     journal::Journal,
     looks,
     screen::{self, Screen, Seat},
-    sums,
+    sites, sums,
     thinker::{self, Brief, Thinker, Thoughts, Why},
     tools::{self, Call, Claim, Loud, Private, Reply, Tool},
 };
@@ -312,6 +312,18 @@ impl Answers {
             self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), Claim::Done), None);
             return Ok(Phase::Done(text));
         }
+        // The same goes for a well-known site.
+        let is_free_to_go = |task: &NewTask| task.origin != TaskOrigin::Handoff && task.attachments.is_empty() && self.hands.tools().contains(&Tool::OpenPage);
+        if apps.is_some()
+            && is_free_to_go(task)
+            && let Some((site, address)) = sites::home(&task.request)
+        {
+            self.go(address, task, stop, record)?;
+            lock(&self.talk).by_user += &format!("{}\n", task.request);
+            let text = format!("{site} is open.");
+            self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), Claim::Done), None);
+            return Ok(Phase::Done(text));
+        }
         // Whether it sees stays the same for the whole talk, so the engine has to read these rules only once.
         let sees = engine.sees() && apps.is_some_and(|screen| screen.eyes.is_some());
         // A task handed over by a model is not in the user's words.
@@ -360,6 +372,25 @@ impl Answers {
                     self.keep(Message::new(Speaker::User, task.request.clone()), record, (end.text(), claims), None);
                     return Ok(end);
                 }
+            }
+        }
+        // Searching on a site needs no model. Choosing from what it has found does.
+        let in_browser = task.starting_app.as_ref().is_some_and(|app| Group::of(&app.id.0) == Some(Group::Browser));
+        let searched = apps.filter(|_| carried.is_none() && is_free_to_go(task)).and_then(|screen| Some((screen, sites::find(&task.request, in_browser)?)));
+        let there;
+        let (mut task, mut results) = (task, None);
+        if let Some((screen, find)) = searched {
+            self.go(&find.address, task, stop, record)?;
+            if find.is_all {
+                lock(&self.talk).by_user += &format!("{}\n", task.request);
+                let text = format!("These are the results for \"{}\" on {}.", find.what, find.site);
+                self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), Claim::Done), None);
+                return Ok(Phase::Done(text));
+            }
+            if let Some(browser) = screen.hand.wait_for_page(&find.what, stop)? {
+                there = NewTask { starting_app: Some(browser), ..task.clone() };
+                task = &there;
+                results = Some(find);
             }
         }
         if !engine.is_ready() {
@@ -445,7 +476,14 @@ impl Answers {
             let named = looks::named_for_it(&order, &find).or_else(plays_there);
             named.or_else(|| looks::apps_for(&order).iter().find_map(|name| find(name)))
         };
-        if let (Some(screen), Some(app)) = (apps, is_for())
+        if let (Some(screen), Some(app), Some(find)) = (apps, &task.starting_app, &results) {
+            seat = self.sit_here(screen, app, task, &by_user, sees, stop)?;
+            let line = format!(
+                "Helios has just opened the results for \"{}\" on {} in {}. Do not search for it again. Click the title of the result that fits best, then do what else the user wants.",
+                find.what, find.site, app.name
+            );
+            say_more(&mut messages, &line);
+        } else if let (Some(screen), Some(app)) = (apps, is_for())
             && seat.is_none()
             && task.starting_app.as_ref().is_none_or(|here| here.name != app)
             && (looks::needs_look(&order, false) || !looks::apps_for(&order).is_empty())
@@ -809,13 +847,15 @@ impl Answers {
             *text = text.replacen(&front, "", 1).replacen(CANNOT_NO_MORE, "", 1);
         }
         let deeds = &record.deeds;
+        // The talk keeps what the model has said. If the note below it stood there as well, the model would write such notes itself.
+        let said = text.clone();
         let end = match () {
             () if deeds.bear_out(claims) && is_settled => Phase::Done(text),
             () if deeds.bear_out(claims) || deeds.may_bear_out(claims) => Phase::Unconfirmed(text),
             () => Phase::NotDone(format!("{text}\n\n{}", deeds.notice(claims, before.has_changed))),
         };
         // Saved only if it went straight: every step confirmed, the answer borne out, and nothing added or used besides.
-        let is_straight = returns == 0 && !was_replayed && by_user.len() == said_before + task.request.len() + 1;
+        let is_straight = returns == 0 && !was_replayed && results.is_none() && by_user.len() == said_before + task.request.len() + 1;
         if let (Some(habits), Some(trail), Phase::Done(_), Some(Claim::Done)) = (habits, trail, &end, claims)
             && is_straight
             && did.iter().all(|(call, _)| matches!(call, Call::UseApp(_)))
@@ -823,9 +863,10 @@ impl Answers {
             habits.learn(&task.request, task.starting_app.as_ref(), &trail);
         }
         let claims = if matches!(end, Phase::NotDone(_)) { Claim::NotDone } else { claims.unwrap_or(Claim::Nothing) };
-        if let Phase::Done(text) | Phase::Unconfirmed(text) | Phase::NotDone(text) = &end {
-            self.keep(question, record, (text.clone(), claims), seen);
+        if let Phase::NotDone(text) = &end {
+            note(&mut record.happened, text.strip_prefix(&said).unwrap_or_default().trim());
         }
+        self.keep(question, record, (said, claims), seen);
         Ok(end)
     }
 
@@ -901,6 +942,16 @@ impl Answers {
         seat.iter_mut().for_each(|seat| seat.sat_by_itself = true);
         self.journal.note("helios", || format!("looks at {} by itself", app.name));
         Ok(seat)
+    }
+
+    /// Opens a page Helios has put together itself, from a site it knows and the words of the user.
+    fn go(&self, address: &str, task: &NewTask, stop: StopToken, record: &mut Record) -> Result<(), Problem> {
+        let call = Call::OpenPage(address.into());
+        let told = self.carry_out(&call, &Known { by_user: &task.request, outside: false }, stop)?;
+        self.journal.note("helios", || format!("{} (without the model): {}", call.words(), told.line));
+        note(&mut record.happened, &format!("{}: {}", call.words(), told.line));
+        record.deeds.used(&call, told.is_done, false);
+        if told.is_done { Ok(()) } else { Err(Problem::new(ErrorCode::PathNotAllowed)) }
     }
 
     fn keep(&self, mut question: Message, record: &Record, (answer, claims): (String, Claim), seen: Option<(String, String)>) {

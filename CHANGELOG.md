@@ -4,6 +4,17 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.14.0 — 2026-12-31
+Still in progress, and still no app to download.
+- "Find a funny video of otters" and "search Wikipedia for tide pools" go straight to the results of that site. "Open YouTube" opens it at
+  once.
+- What worked once, Helios now does at once when you say the same again, without asking the model. A new page, "Saved actions", lists
+  them, forgets one or all, and switches this off.
+- A second, stronger model can think for the quick one: when you ask for a deep analysis, or when something keeps going wrong. You choose
+  it on the Models page with "Thinks about hard jobs".
+- Helios no longer stops after writing into the address field, opens no second empty tab, and gives up on a button that was wrong twice.
+- Looking at a channel or opening the menu beside a video needs no yes.
+
 ## 0.13.1 — 2026-12-31
 Still in progress, and still no app to download.
 - Pausing a YouTube video needs no yes, whether Helios clicks the button or presses the key for it.
