@@ -424,3 +424,27 @@ fn a_symbol_is_found_by_the_name_of_its_app_and_asks() {
         assert!(s.b.screen.log().is_empty());
     }
 }
+
+#[test]
+fn says_when_it_cannot_see_what_it_watches_and_leaves_other_wishes_for_later() {
+    let (s, task) = in_a_browser("until-blind", &[r#"{"see":"Nothing yet","now":false}"#, &says("Mail is open.")]);
+    let world = s.b.screen.clone();
+    let (signal, answers) = (s.b.signal.clone(), s.b.answers.clone());
+    let leaves = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(answers.add(NewTask::new("then open Mail")).is_none());
+        // Another tab: another address, at another place.
+        world.world().tree.elements.insert(0, Element { value: Some("example.com/other".into()), ..control(Role::Field, "Address", 7) });
+        std::thread::sleep(std::time::Duration::from_millis(1600));
+        assert!(answers.has_more(), "it was not taken for a word about the film");
+        signal.trip(StopReason::Hotkey);
+    });
+    let phases = Mutex::new(vec![]);
+    let token = s.b.signal.token();
+    let first = Element { value: Some("example.com/film".into()), ..control(Role::Field, "Address", 6) };
+    s.b.screen.world().tree.elements.insert(0, first);
+    s.b.answers.run(NewTask { request: "Tell me when the light turns green".into(), ..task }, token, &|phase| phases.lock().unwrap().push(phase));
+    leaves.join().unwrap();
+    let phases = phases.into_inner().unwrap();
+    assert!(phases.iter().any(|phase| matches!(phase, Phase::Saying(words) if words.starts_with("I cannot see it at the moment"))), "{phases:?}");
+}

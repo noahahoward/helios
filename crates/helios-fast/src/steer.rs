@@ -70,11 +70,14 @@ const TICK: Duration = Duration::from_millis(16);
 const TURNS: f64 = 240.0;
 /// Between two presses of a button.
 const PRESSES: Duration = Duration::from_millis(260);
-/// From one jump to the next, and how long the key is held. A jump that is pressed before the feet are down again is lost.
-const JUMPS: Duration = Duration::from_millis(660);
-const RISES: Duration = Duration::from_millis(330);
+/// From one jump to the next, and how long the key is held. A jump that is pressed before the feet are down again is lost. In
+/// water only a long press rises: with a short one nobody gets to the shore (measured in Minecraft Classic).
+const JUMPS: (Duration, Duration) = (Duration::from_millis(1000), Duration::from_millis(900));
+/// The same for building under oneself, which needs its beat.
+const BUILDS: (Duration, Duration) = (Duration::from_millis(660), Duration::from_millis(330));
 /// Who puts a block under themselves has only a moment for it, at the top of the jump.
 const AT_THE_TOP: Duration = Duration::from_millis(230);
+pub const STRAIGHT: f64 = 89.0;
 const HOLDS: Duration = Duration::from_millis(35);
 /// Longer than this nothing goes on without a new order.
 pub const LONGEST: Duration = Duration::from_secs(4);
@@ -116,6 +119,11 @@ impl Reins {
     pub fn facing(&self) -> Facing {
         self.given().facing
     }
+    /// After a break: nothing is to be done yet, and the head is where it was.
+    pub fn begin(&self) {
+        let mut given = self.given();
+        (given.order, given.towards, given.number, given.is_over) = (Order::default(), given.facing, given.number + 1, false);
+    }
     pub fn end(&self) {
         self.given().is_over = true;
     }
@@ -134,18 +142,31 @@ struct Held {
 }
 impl Held {
     fn want(&mut self, body: &mut dyn Body, keys: &[&'static str], hits: bool, leave: &Leave) -> Result<(), No> {
-        for key in self.keys.extract_if(.., |key| !keys.contains(key)).collect::<Vec<_>>() {
-            body.key(key, false, leave)?;
+        // Letting go is always right and always tried, for every one of them, whatever became of the others.
+        let lets_go = leave.for_letting_go();
+        let mut result = Ok(());
+        self.keys.retain(|key| {
+            let let_go = if keys.contains(key) { return true } else { body.key(key, false, &lets_go) };
+            let is_held = let_go.is_err();
+            result = std::mem::replace(&mut result, Ok(())).and(let_go);
+            is_held
+        });
+        if self.left && !hits {
+            let let_go = body.button(false, false, &lets_go);
+            self.left = let_go.is_err();
+            result = result.and(let_go);
         }
+        result?;
+        // What goes down counts as held before anybody knows whether it has arrived: a stop may come in between.
         for key in keys {
             if !self.keys.contains(key) {
-                body.key(key, true, leave)?;
                 self.keys.push(key);
+                body.key(key, true, leave)?;
             }
         }
-        if self.left != hits {
-            body.button(false, hits, leave)?;
-            self.left = hits;
+        if hits && !self.left {
+            self.left = true;
+            body.button(false, true, leave)?;
         }
         Ok(())
     }
@@ -167,10 +188,10 @@ pub fn drive(body: &mut dyn Body, reins: &Reins, controls: &Controls, pixels: f6
 
 /// The game looks at the button once in every picture it draws.
 fn press(body: &mut dyn Body, is_right: bool, leave: &Leave) -> Result<(), No> {
-    body.button(is_right, true, leave)?;
+    let down = body.button(is_right, true, leave);
     std::thread::sleep(HOLDS);
-    // Letting go is always allowed.
-    body.button(is_right, false, &leave.for_letting_go())
+    // Letting go is always allowed, and needed also if nobody knows whether the press has arrived.
+    down.and(body.button(is_right, false, &leave.for_letting_go()))
 }
 
 fn follow(body: &mut dyn Body, reins: &Reins, controls: &Controls, pixels: f64, leave: &Leave, goes_on: &dyn Fn() -> bool, held: &mut Held) -> Result<(), No> {
@@ -197,8 +218,8 @@ fn follow(body: &mut dyn Body, reins: &Reins, controls: &Controls, pixels: f64, 
         if let Some(key) =
             order.thing.take().filter(|thing| in_hand.replace(*thing) != Some(*thing)).and_then(|thing| controls.things.get(thing.checked_sub(1)?))
         {
-            body.key(key, true, leave)?;
-            body.key(key, false, leave)?;
+            let down = body.key(key, true, leave);
+            down.and(body.key(key, false, &leave.for_letting_go()))?;
         }
         let is_on = since.elapsed() < order.lasts.min(LONGEST);
         let walk = match order.walk {
@@ -210,8 +231,9 @@ fn follow(body: &mut dyn Body, reins: &Reins, controls: &Controls, pixels: f64, 
             Walk::Right => Some(controls.right),
         };
         // One press is one jump, and in water a longer one rises. So it is pressed again and again.
-        let in_jump = Duration::from_millis((jumping.elapsed().as_millis() % JUMPS.as_millis()) as u64);
-        let jump = (is_on && order.jumps && in_jump < RISES).then_some(controls.jump);
+        let (every, rises) = if order.hands == Hands::Place { BUILDS } else { JUMPS };
+        let in_jump = Duration::from_millis((jumping.elapsed().as_millis() % every.as_millis()) as u64);
+        let jump = (is_on && order.jumps && in_jump < rises).then_some(controls.jump);
         // Turning comes first: hitting while the view still moves hits something else.
         let is_turning = turn.abs() > 0.2 || tilt.abs() > 0.2;
         let keys: Vec<_> = walk.into_iter().chain(jump).collect();
@@ -222,11 +244,12 @@ fn follow(body: &mut dyn Body, reins: &Reins, controls: &Controls, pixels: f64, 
             body.look(right * pixels, down * pixels, leave)?;
             (turn, tilt) = (turn - right, tilt - down);
             let facing = &mut reins.given().facing;
-            (facing.right, facing.down) = (facing.right + right, facing.down + down);
+            // No head goes further than straight down or up, and there it is known for sure where it points.
+            (facing.right, facing.down) = (facing.right + right, (facing.down + down).clamp(-STRAIGHT, STRAIGHT));
         } else if is_on
             && (order.hands == Hands::Place || order.hands == Hands::Hit && controls.hits_once)
             && pressed.is_none_or(|pressed| pressed.elapsed() > PRESSES)
-            && !(order.jumps && order.hands == Hands::Place && !(AT_THE_TOP..RISES).contains(&in_jump))
+            && !(order.jumps && order.hands == Hands::Place && !(AT_THE_TOP..rises).contains(&in_jump))
         {
             let places = order.hands == Hands::Place;
             if controls.right_switches && held.builds != places {
@@ -309,6 +332,45 @@ mod tests {
         assert_eq!(puppet.log, ["+w", "-w"], "nobody has said anything for a while");
     }
 
+    /// The stop comes while the browser is still at the press.
+    struct Late(Puppet, StopSignal);
+    impl Body for Late {
+        fn key(&mut self, name: &str, is_down: bool, leave: &Leave) -> Result<(), No> {
+            self.0.key(name, is_down, leave)?;
+            if is_down {
+                self.1.trip(StopReason::Hotkey);
+            }
+            Ok(leave.check()?)
+        }
+        fn look(&mut self, _: f64, _: f64, _: &Leave) -> Result<(), No> {
+            Ok(())
+        }
+        fn button(&mut self, is_right: bool, is_down: bool, leave: &Leave) -> Result<(), No> {
+            self.0.button(is_right, is_down, leave)?;
+            if is_down {
+                self.1.trip(StopReason::Hotkey);
+            }
+            Ok(leave.check()?)
+        }
+    }
+
+    #[test]
+    fn a_stop_in_the_middle_of_a_press_lets_it_go_as_well() {
+        for (order, wanted) in [
+            (walks(Walk::Forward, 1000), ["+w", "-w"]),
+            (Order { hands: Hands::Hit, ..walks(Walk::Stay, 1000) }, ["+LEFT", "-LEFT"]),
+            (Order { hands: Hands::Place, ..walks(Walk::Stay, 1000) }, ["+RIGHT", "-RIGHT"]),
+            (Order { thing: Some(1), ..walks(Walk::Stay, 1000) }, ["+1", "-1"]),
+        ] {
+            let (reins, stop, arbiter) = (Reins::default(), StopSignal::default(), Arbiter::default());
+            let leave = Leave::new(&stop, stop.token(), &arbiter, arbiter.epoch());
+            let mut late = Late(Puppet::default(), stop.clone());
+            reins.give(order, Facing::default());
+            assert!(drive(&mut late, &reins, &CONTROLS, 1.0, &leave, &|| true).is_err());
+            assert_eq!(late.0.log, wanted);
+        }
+    }
+
     #[test]
     fn a_stop_lets_everything_go() {
         let order = Order { hands: Hands::Hit, jumps: true, ..walks(Walk::Forward, 3000) };
@@ -359,7 +421,7 @@ mod tests {
 
     #[test]
     fn jumps_again_and_again() {
-        let (puppet, _) = run(&[(0, Order { jumps: true, ..walks(Walk::Forward, 2000) })], 850, false);
+        let (puppet, _) = run(&[(0, Order { jumps: true, ..walks(Walk::Forward, 2000) })], 1150, false);
         assert_eq!(puppet.log, ["+w", "+space", "-space", "+space", "-w", "-space"]);
     }
 

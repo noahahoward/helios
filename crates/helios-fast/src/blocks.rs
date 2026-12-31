@@ -119,7 +119,8 @@ impl Colours {
 }
 
 /// Whether to go on, asked after every piece.
-pub type GoesOn<'a> = dyn FnMut(&Tally) -> bool + 'a;
+/// None is the end, otherwise it waits so long before the next piece.
+pub type GoesOn<'a> = dyn FnMut(&Tally) -> Option<Duration> + 'a;
 
 /// Plays until the game is lost, `goes_on` says no, or something ends it. The field has to be on the picture, with a piece in it.
 pub fn play(eyes: &dyn Eyes, well: &Well, gate: &mut Gate, rules: &Rules, goes_on: &mut GoesOn) -> Result<Tally, No> {
@@ -199,9 +200,8 @@ pub fn play(eyes: &dyn Eyes, well: &Well, gate: &mut Gate, rules: &Rules, goes_o
         let (after, rows) = board.drop(piece, goal).unwrap_or((board, 0));
         (expected, waits, since) = (Some(after), Instant::now(), Instant::now());
         (tally.rows, tally.pieces) = (tally.rows + rows, tally.pieces + 1);
-        if !goes_on(&tally) {
-            return Ok(tally);
-        }
+        let Some(rest) = goes_on(&tally) else { return Ok(tally) };
+        gate.pause(rest)?;
     }
 }
 

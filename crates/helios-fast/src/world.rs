@@ -33,7 +33,10 @@ pub struct Glance {
 pub enum Next {
     Do(Order),
     /// The wish is fulfilled, or nothing more can be done for it. In words for the user.
-    Over(String),
+    Over {
+        words: String,
+        is_done: bool,
+    },
 }
 
 /// Who gives the orders. It gets what is seen now and may take its time.
@@ -242,20 +245,29 @@ pub(crate) struct Stage<'a> {
     pub home: &'a WindowTarget,
     /// Pixels of the mouse for one degree.
     pub pixels: f64,
+    /// Knows where the head points, also after a break.
+    pub reins: &'a Reins,
 }
 
 /// Plays until the coach has nothing more to say, or something ends it. The coach thinks on this thread, the body moves on another.
-pub(crate) fn explore(window: &mut OwnWindow, stage: &Stage, coach: &mut dyn Coach, leave: &Leave, goes_on: &(dyn Fn() -> bool + Sync)) -> Result<String, No> {
-    let reins = Reins::default();
+pub(crate) fn explore(
+    window: &mut OwnWindow,
+    stage: &Stage,
+    coach: &mut dyn Coach,
+    leave: &Leave,
+    goes_on: &(dyn Fn() -> bool + Sync),
+) -> Result<(String, bool), No> {
+    let reins = stage.reins;
+    reins.begin();
     let mut body = AtHome { window, home: stage.home, seen: None };
     std::thread::scope(|scope| {
         let (tell, told) = mpsc::channel();
-        let (at, own, controls, pixels) = (&reins, leave.clone(), stage.controls, stage.pixels);
+        let (at, own, controls, pixels) = (reins, leave.clone(), stage.controls, stage.pixels);
         scope.spawn(move || _ = tell.send(drive(&mut body, at, controls, pixels, &own, goes_on)));
         // What was seen while the coach thought. It is looked at all the time, or hopping on the spot would look like getting on.
         let memory = Mutex::new(Memory::default());
         let is_over = AtomicBool::new(false);
-        let (memory, over, at) = (&memory, &is_over, &reins);
+        let (memory, over, at) = (&memory, &is_over, reins);
         std::thread::scope(|scope| {
             scope.spawn(move || {
                 while !over.load(SeqCst) {
@@ -292,7 +304,7 @@ pub(crate) fn explore(window: &mut OwnWindow, stage: &Stage, coach: &mut dyn Coa
                         }
                         reins.give(order, facing);
                     }
-                    Ok(Next::Over(words)) => break Ok(words),
+                    Ok(Next::Over { words, is_done }) => break Ok((words, is_done)),
                     Err(problem) => break Err(No::Say(format!("{:?} {}", problem.code, problem.detail))),
                 }
             };

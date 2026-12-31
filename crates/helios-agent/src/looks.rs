@@ -84,6 +84,15 @@ pub(crate) fn needs_hands(wish: &str) -> bool {
     orders(wish).iter().any(|order| HANDS.contains(&order.as_str()))
 }
 
+/// "Then open Mail" and "text Anna that I'm late", said while a game runs or a film is watched: that is something else.
+pub(crate) fn is_elsewhere(wish: &str) -> bool {
+    const ELSEWHERE: [&str; 20] = [
+        "open", "launch", "switch", "email", "mail", "text", "message", "send", "write", "remind", "search", "google", "close", "call", "facetime", "schedule",
+        "set", "turn", "mute", "remember",
+    ];
+    orders(wish).first().is_some_and(|order| ELSEWHERE.contains(&order.as_str())) || !apps_for(wish).is_empty()
+}
+
 /// Whether the window in front has to be read before the model says anything. `was_there`: the talk was about an app just now.
 pub(crate) fn needs_look(wish: &str, was_there: bool) -> bool {
     let (wish, orders) = (wish.to_lowercase(), orders(wish));
@@ -281,6 +290,16 @@ mod tests {
             ["Lisbon.", "Hello!", "I can read, click and type in Brave Browser and other apps.", "Be brave and try it.", "You will be reminded in 10 minutes."]
         {
             assert!(!speaks_of_the_screen(answer, &brave) || answer.contains("brave and"), "{answer}");
+        }
+    }
+
+    #[test]
+    fn knows_what_is_not_about_the_game() {
+        for wish in ["then open Mail", "text Anna that I'm late", "remind me in ten minutes", "please send Bob an email"] {
+            assert!(is_elsewhere(wish), "{wish}");
+        }
+        for wish in ["now build a tower, 8 blocks high", "go to the trees", "slower", "break that one", "stop digging and climb up"] {
+            assert!(!is_elsewhere(wish), "{wish}");
         }
     }
 

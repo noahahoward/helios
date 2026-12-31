@@ -52,7 +52,7 @@ struct Case {
 }
 const BLANK: &[&str] = &["chrome://newtab/"];
 /// The sentences of real people, with the name of this browser.
-const CASES: [Case; 28] = [
+const CASES: [Case; 30] = [
     Case { name: "beat-2048", pages: BLANK, from: "com.microsoft.VSCode", says: &["beat 2048"], is_done: |_, answer| answer.contains("I reached 2048") },
     Case { name: "tab-2048", pages: BLANK, from: CHROME_ID, says: &["open a new tab and beat 2048"], is_done: |_, answer| answer.contains("I reached 2048") },
     Case {
@@ -97,6 +97,23 @@ const CASES: [Case; 28] = [
         from: CHROME_ID,
         says: &["play Minecraft and build a tower as high as you can, out of wood"],
         is_done: |_, answer| !answer.is_empty(),
+    },
+    // The user takes the keyboard in the middle, says something and lets go: see `interrupts`.
+    Case {
+        name: "talk-tetris",
+        pages: BLANK,
+        from: CHROME_ID,
+        says: &["play tetris"],
+        is_done: |_, answer| {
+            answer.contains("I cleared 12") || answer.contains("I cleared 13") || answer.contains("I cleared 14") || answer.contains("I cleared 15")
+        },
+    },
+    Case {
+        name: "talk-minecraft",
+        pages: BLANK,
+        from: CHROME_ID,
+        says: &["play Minecraft and look around"],
+        is_done: |_, answer| answer.contains("I made a tower"),
     },
     Case {
         name: "look-up",
@@ -463,6 +480,7 @@ fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Se
         let _ = MacApps.activate(&from); // only to the front: the fence lets nobody read or press there
     }
     let (signal, arbiter) = (StopSignal::default(), Arbiter::default());
+    let holds = arbiter.clone();
     let approvals = Approvals::new(signal.clone());
     let (cards, asked) = (approvals.clone(), Arc::new(Mutex::new(vec![])));
     let titles = asked.clone();
@@ -487,9 +505,10 @@ fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Se
         .with_screen(screen)
         .with_journal(folder.into())
         .with_arcade(crate::parts::arcade(input.clone()));
+    let answers = Arc::new(answers);
     let is_over = Arc::new(AtomicBool::new(false));
     let (over, late) = (is_over.clone(), signal.clone());
-    let is_long = case.name.starts_with("long");
+    let is_long = case.name.starts_with("long") || case.name.starts_with("talk");
     let clock = thread::spawn(move || {
         let seconds = std::env::var("HELIOS_TRIAL_SECONDS").ok().and_then(|seconds| seconds.parse().ok()).map(Duration::from_secs);
         let end = Instant::now() + seconds.unwrap_or(if is_long { LONGEST * 4 } else { LONGEST });
@@ -503,6 +522,10 @@ fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Se
         }
         is_late
     });
+    let says_meanwhile = [("talk-tetris", "a bit slower, and stop after 12 rows"), ("talk-minecraft", "now build a tower, 8 blocks high")];
+    if let Some((_, words)) = says_meanwhile.iter().find(|(name, _)| *name == case.name) {
+        interrupts(answers.clone(), holds, words);
+    }
     let (start, mut answer) = (Instant::now(), String::new());
     for says in case.says {
         let last = Mutex::new(String::new());
@@ -537,6 +560,17 @@ fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Se
         asked.lock().unwrap(),
         answer.replace('\n', " ").chars().take(110).collect::<String>()
     )
+}
+
+/// What it looks like to Helios when somebody opens the bar while it plays, writes something and sends it.
+fn interrupts(answers: Arc<Answers>, arbiter: Arbiter, words: &'static str) {
+    thread::spawn(move || {
+        thread::sleep(Duration::from_secs(if words.contains("tower") { 35 } else { 18 }));
+        arbiter.hold(helios_core::Hold::User);
+        thread::sleep(Duration::from_secs(4));
+        answers.add(NewTask::new(words));
+        arbiter.release(helios_core::Hold::User);
+    });
 }
 
 fn the_hands(fence: &Fence, settings: &Settings) -> Arc<dyn helios_agent::Hands> {

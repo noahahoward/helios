@@ -4,11 +4,11 @@ use crate::{
     Controller, Gate, Grant, Job, Leave, OwnWindow, Part, Shown,
     blocks::{self, Eyes, Rules, Tally},
     find_browser,
-    steer::Controls,
+    steer::{Body, Controls, Reins},
     window::{End, No, WindowTarget, site},
     world::{self, Coach, Stage},
 };
-use helios_core::{Arbiter, ErrorCode, Json, Problem, StopSignal, StopToken};
+use helios_core::{Arbiter, ErrorCode, Hold, Json, Problem, StopSignal, StopToken};
 use helios_platform::{App, Apps, Browsers, Cages, Feed, Input, Limits, Picture, ScreenReader};
 use std::{
     path::PathBuf,
@@ -115,22 +115,83 @@ impl Wish {
     }
 }
 
-/// "Beat 2048", "can you win 2048 for me?". A question about it is none of that.
+/// "Beat 2048", "can you win 2048 for me?", "open a new tab and play Tetris". The game has to be what the user orders: a question about
+/// it, or a letter in which it is mentioned, is none of that.
 pub fn meant(request: &str) -> Option<Wish> {
+    const POLITE: [&str; 22] = [
+        "please", "can", "could", "would", "will", "you", "hey", "helios", "now", "then", "ok", "okay", "just", "so", "i", "want", "like", "to", "let", "s",
+        "us", "me",
+    ];
     let request = request.to_lowercase();
-    let words: Vec<_> = request.split(|sign: char| !sign.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
-    let game = GAMES.iter().find(|game| words.contains(&game.name.to_lowercase().as_str()))?;
-    let plays = words.iter().any(|word| matches!(*word, "beat" | "play" | "win" | "solve" | "finish" | "complete" | "master"));
-    // In a world one also builds and digs. But "build a Minecraft server" is no game.
-    let builds = matches!(game.how, How::World { .. })
-        && request.contains("in minecraft")
-        && words.iter().any(|word| matches!(*word, "build" | "dig" | "mine" | "walk" | "explore" | "go"));
-    let plays = plays || builds;
-    let asks = words.first().is_some_and(|word| matches!(*word, "what" | "how" | "why" | "who" | "when" | "where" | "is" | "did" | "does" | "should"));
-    let is_long = words.len() > if matches!(game.how, How::World { .. }) { 40 } else { 14 };
-    let is_not = words.iter().any(|word| matches!(*word, "not" | "don" | "dont" | "stop" | "pause"));
-    let rows = words.windows(2).find(|pair| matches!(pair[1], "rows" | "row" | "lines" | "line")).and_then(|pair| pair[0].parse().ok());
-    (plays && !asks && !is_long && !is_not).then_some(Wish { game, rows })
+    let words = |text: &str| -> Vec<String> { text.split(|sign: char| !sign.is_alphanumeric()).filter(|word| !word.is_empty()).map(String::from).collect() };
+    let all = words(&request);
+    let game = GAMES.iter().find(|game| all.iter().any(|word| *word == game.name.to_lowercase()))?;
+    let is_world = matches!(game.how, How::World { .. });
+    let begins_it = |word: &str| {
+        matches!(word, "beat" | "play" | "win" | "solve" | "finish" | "complete" | "master")
+            || is_world && matches!(word, "build" | "dig" | "mine" | "walk" | "explore" | "go" | "find" | "break" | "climb" | "look")
+    };
+    // Every part of the sentence begins with an order, and all of them are about playing, or open the way to it.
+    let parts = request.replace(" then ", ",").replace(" and ", ",");
+    let orders: Vec<String> =
+        parts.split([',', '.', '!', '?', ';', ':', '\n']).filter_map(|part| words(part).into_iter().find(|word| !POLITE.contains(&word.as_str()))).collect();
+    let opens = |word: &str| matches!(word, "open" | "start" | "launch" | "make" | "new") || word == game.name.to_lowercase();
+    let first = orders.iter().position(|word| begins_it(word))?;
+    // What comes after the game has been named may be anything that is done in it: "and clear 40 lines".
+    let is_plain = orders[..first].iter().all(|word| opens(word));
+    let is_long = all.len() > if is_world { 40 } else { 14 };
+    // "Build a Minecraft server" is no game, "play" always is.
+    let is_in_it = !is_world || matches!(orders[first].as_str(), "play") || request.contains("in minecraft") || request.contains("open minecraft");
+    let is_elsewhere = ["server", "video", "song", "music", "theme", "movie", "tutorial"].iter().any(|word| all.iter().any(|one| one == word));
+    let rows = all.windows(2).find(|pair| matches!(pair[1].as_str(), "rows" | "row" | "lines" | "line")).and_then(|pair| pair[0].parse().ok());
+    (is_plain && !is_long && is_in_it && !is_elsewhere).then_some(Wish { game, rows })
+}
+
+/// Between the game and the user.
+pub struct Talk<'a> {
+    /// Hears now and then how it goes.
+    pub tell: &'a dyn Fn(String),
+    /// What the user has said about it since the last time.
+    pub more: &'a dyn Fn() -> Vec<String>,
+    /// The user wants something else as well, which has to wait for the end of this.
+    pub waits: &'a dyn Fn() -> bool,
+}
+
+/// Whether these words are about how falling blocks are played.
+pub fn is_about_blocks(words: &str) -> bool {
+    let mut pace = Pace { rows: None, rest: Duration::from_secs(1), is_enough: false };
+    let before = pace;
+    pace.hear(words, 0);
+    pace != before
+}
+
+/// How falling blocks are to be played, as the user has said it so far.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Pace {
+    rows: Option<u32>,
+    /// Between two pieces.
+    rest: Duration,
+    is_enough: bool,
+}
+impl Pace {
+    /// "Slower", "until 50 rows", "10 more rows", "that is enough". Anything else changes nothing. `cleared` rows are there already.
+    fn hear(&mut self, words: &str, cleared: u32) {
+        let words = words.to_lowercase();
+        let all: Vec<_> = words.split(|sign: char| !sign.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
+        let has = |any: &[&str]| all.iter().any(|word| any.contains(word));
+        if has(&["slower", "slow"]) {
+            self.rest = (self.rest * 2).max(Duration::from_millis(400)).min(Duration::from_secs(3));
+        } else if has(&["faster", "fast", "quicker", "quick", "speed"]) {
+            self.rest = if self.rest > Duration::from_millis(400) { self.rest / 2 } else { Duration::ZERO };
+        }
+        let is_rows = |word: &str| matches!(word, "rows" | "row" | "lines" | "line");
+        let number = all.iter().position(|word| word.parse::<u32>().is_ok()).filter(|at| all[*at + 1..].iter().take(2).any(|word| is_rows(word)));
+        let is_more = number.is_some_and(|at| all[at + 1..].first() == Some(&"more") || at > 0 && matches!(all[at - 1], "another" | "more"));
+        let rows = number.and_then(|at| all[at].parse::<u32>().ok()).map(|rows| if is_more { cleared.saturating_add(rows) } else { rows });
+        self.rows = rows.or(self.rows);
+        // "Stop after 50 rows" is no "stop".
+        self.is_enough |= rows.is_none() && has(&["enough", "stop", "quit", "end"]);
+    }
 }
 
 /// How it went.
@@ -148,9 +209,16 @@ pub enum Played {
         took: Duration,
     },
     /// What the one who gave the orders says about it.
-    Explored(String),
+    Explored {
+        words: String,
+        is_done: bool,
+    },
 }
 impl Played {
+    /// Whether what was wished has come out, as far as Helios can tell.
+    pub fn is_done(&self) -> bool {
+        !matches!(self, Played::Explored { is_done: false, .. })
+    }
     /// For the user.
     pub fn words(&self) -> String {
         match self {
@@ -158,7 +226,7 @@ impl Played {
                 let again = if *games > 1 { format!(" It took {games} games.") } else { String::new() };
                 format!("I reached {highest} in {:.1} seconds, with {moves} moves.{again}", took.as_secs_f64())
             }
-            Played::Explored(words) => words.clone(),
+            Played::Explored { words, .. } => words.clone(),
             Played::Stacked { tally, took } => {
                 let end = if tally.is_lost { " Then the game was over." } else { "" };
                 format!("I cleared {} rows with {} pieces in {:.0} seconds.{end}", tally.rows, tally.pieces, took.as_secs_f64())
@@ -231,14 +299,14 @@ impl Arcade {
         self.window().take();
     }
 
-    /// Plays until it is won, or for as long as was wished. `tell` hears now and then how it goes. The coach is for games that
+    /// Plays until it is won, or for as long as was wished. The coach is for games that
     /// need one.
     pub fn play(
         &self,
         wish: Wish,
         (signal, stop): (&StopSignal, StopToken),
         arbiter: &Arbiter,
-        tell: &dyn Fn(String),
+        talk: &Talk,
         coach: Option<&mut dyn Coach>,
     ) -> Result<Played, Problem> {
         let mut kept = self.window();
@@ -257,48 +325,59 @@ impl Arcade {
         // The user has asked for it, so it comes to the front.
         let app = App { pid: window.process(), id: browser.id.clone(), name: browser.id.0.clone() };
         let _ = self.apps.activate(&app);
-        let leave = Leave::new(signal, stop, arbiter, arbiter.epoch());
         match &wish.game.how {
-            How::Merge { pages, own } => self.merge(wish.game.name, window, pages, own, &leave),
-            How::Blocks { page, start, rules } => self.stack(wish, window, &app, (page, *start, rules), &leave, tell),
+            How::Merge { pages, own } => self.merge(wish.game.name, window, pages, own, (signal, stop, arbiter)),
+            How::Blocks { page, start, rules } => self.stack(wish, window, &app, (page, *start, rules), (signal, stop, arbiter), talk),
             How::World { page, game, controls, .. } => {
                 let coach = coach.ok_or_else(|| Problem::about(ErrorCode::ControllerStuck, wish.game.name).because("nobody says what to do"))?;
-                self.explore((window, &app), (page, game, controls), coach, (signal, stop, arbiter), tell)
+                self.explore((window, &app), (page, game, controls), coach, (signal, stop, arbiter), talk.tell)
             }
         }
     }
 
-    fn merge(&self, name: &str, window: &mut OwnWindow, pages: &[(&'static str, &str)], own: &(&str, &str), leave: &Leave) -> Result<Played, Problem> {
+    fn merge(&self, name: &str, window: &mut OwnWindow, pages: &[(&'static str, &str)], own: &(&str, &str), control: Control) -> Result<Played, Problem> {
         let own = self.pages.iter().map(|folder| folder.join(own.0)).filter(|file| file.exists()).map(|file| (Page::Own(file), own.1));
         let pages = pages.iter().filter(|_| !self.is_offline).map(|(address, part)| (Page::Web(address), *part)).chain(own);
         let jobs: Vec<_> = pages.filter_map(|(page, part)| Some((page, part_of(part)?))).collect();
         let stuck = |why: String| Problem::about(ErrorCode::ControllerStuck, name).because(why);
         let mut last = stuck("no page".into());
+        let mut leave = now(control);
         for games in 1..=TRIES {
-            for (page, part) in &jobs {
-                let Part::MergeGrid { keys, .. } = part else { continue };
+            let mut all = jobs.iter().peekable();
+            while let Some((page, part)) = all.peek() {
+                let Part::MergeGrid { keys, .. } = part else {
+                    all.next();
+                    continue;
+                };
                 let mut grant = Grant::new(WindowTarget::Own { site: page.site() }).keys(keys);
                 grant.time = LONGEST;
                 let controller = Controller::prepare(&*self.cages, &self.run, &Job::Part(part.clone())).map_err(stuck)?;
                 let opens = Instant::now();
-                if let Err(problem) = page.open(window, leave) {
+                if let Err(problem) = page.open(window, &leave) {
                     if problem.code == ErrorCode::Stopped {
-                        return Err(problem);
+                        leave = after_break(control)?;
+                        continue; // the same page once more
                     }
                     last = problem;
+                    all.next();
                     continue;
                 }
-                let outcome = controller.run(&mut *window, &grant, leave, Some(self.input.clone()));
+                let outcome = controller.run(&mut *window, &grant, &leave, Some(self.input.clone()));
                 let number = |answer: &Json, name: &str| answer.get(name).and_then(Json::as_int).unwrap_or_default();
                 match &outcome.end {
                     End::Done(answer) if answer.get("result") == Some(&Json::text("reached")) => {
                         return Ok(Played::Merged { highest: number(answer, "highest"), moves: number(answer, "moves"), took: opens.elapsed(), games });
                     }
-                    End::Stopped | End::Held(_) => return Err(Problem::new(ErrorCode::Stopped)),
+                    // It takes two seconds, so it begins anew.
+                    End::Stopped | End::Held(_) => {
+                        leave = after_break(control)?;
+                        continue;
+                    }
                     End::Gone => return Err(Problem::new(ErrorCode::TargetGone)),
                     End::Done(_) => break, // lost: the first page again, with a new game
                     end => last = stuck(format!("{end:?}")),
                 }
+                all.next();
             }
         }
         Err(last)
@@ -340,12 +419,16 @@ impl Arcade {
         let mut leave = Leave::new(signal, stop, arbiter, arbiter.epoch());
         window.lend_pointer(&leave).map_err(|no| stuck(format!("{no:?}")))?;
         window.go(page, &leave)?;
-        let mut pixels = None;
+        let (mut pixels, reins) = (None, Reins::default());
         loop {
             let hands = self.input.user_events();
             let goes_on = || {
                 let now = self.input.user_events();
-                (now.keys, now.buttons, now.wheel) == (hands.keys, hands.buttons, hands.wheel)
+                let is_free = (now.keys, now.buttons, now.wheel) == (hands.keys, hands.buttons, hands.wheel);
+                if !is_free {
+                    arbiter.hold(Hold::User);
+                }
+                is_free
             };
             let played = (|| {
                 let eyes = self.watch(app, &leave).map_err(|problem| match problem.code {
@@ -355,25 +438,23 @@ impl Arcade {
                 let size = self.enter(window, &eyes, (game, controls.around), &mut pixels, &leave)?;
                 #[cfg(debug_assertions)]
                 window.truth(COUNTS, &leave);
-                let stage = Stage { eyes: &eyes, controls, size, home: &home, pixels: pixels.unwrap_or(controls.around / 360.0) };
+                let stage = Stage { eyes: &eyes, controls, size, home: &home, pixels: pixels.unwrap_or(controls.around / 360.0), reins: &reins };
                 world::explore(window, &stage, coach, &leave, &goes_on)
             })();
             #[cfg(debug_assertions)]
             eprintln!("WORLD {:?}", window.truth(COUNTED, &leave));
-            // The game has the pointer as long as this is not pressed.
-            let _ = window.let_pointer_go(&leave);
+            // Without its pointer the game opens a menu. In a break it keeps it: it is only lent, and that of the user is free.
+            if !matches!(played, Err(No::End(End::Held(_)))) {
+                let _ = window.let_pointer_go(&leave);
+            }
             match played {
-                Ok(words) => return Ok(Played::Explored(words)),
+                Ok((words, is_done)) => return Ok(Played::Explored { words, is_done }),
                 Err(No::End(End::Stopped)) => return Err(Problem::new(ErrorCode::Stopped)),
                 Err(No::End(End::Held(hold))) => {
-                    signal.check(stop)?;
-                    if arbiter.current().is_none() {
-                        arbiter.hold(hold);
+                    if hold != Hold::Voice {
+                        tell("I have stopped moving. Press Continue, and I go on.".into());
                     }
-                    tell("I have stopped moving. Press Continue, and I go on.".into());
-                    arbiter.wait_until_clear()?;
-                    signal.check(stop)?;
-                    leave = Leave::new(signal, stop, arbiter, arbiter.epoch());
+                    leave = after_break((signal, stop, arbiter))?;
                 }
                 Err(No::End(End::Gone)) => return Err(Problem::new(ErrorCode::TargetGone)),
                 Err(no) => return Err(stuck(format!("{no:?}"))),
@@ -393,6 +474,9 @@ impl Arcade {
                 std::thread::sleep(Duration::from_millis(200));
                 continue;
             };
+            if pixels.is_some() {
+                return Ok((width, height)); // it is in the world since before the break
+            }
             window.tap(left + width / 2.0, top + height / 2.0, leave)?;
             std::thread::sleep(Duration::from_millis(700));
             #[cfg(debug_assertions)]
@@ -412,46 +496,111 @@ impl Arcade {
         window: &mut OwnWindow,
         app: &App,
         (page, start, rules): (&'static str, (&str, f64, f64), &Rules),
-        leave: &Leave,
-        tell: &dyn Fn(String),
+        (signal, stop, arbiter): (&StopSignal, StopToken, &Arbiter),
+        talk: &Talk,
     ) -> Result<Played, Problem> {
         let stuck = |why: String| Problem::about(ErrorCode::ControllerStuck, wish.game.name).because(why);
-        window.go(page, leave)?;
-        let eyes = self.watch(app, leave)?;
         let ended = |no: No| match no {
             No::End(End::Stopped | End::Held(_)) => Problem::new(ErrorCode::Stopped),
             No::End(End::Gone) => Problem::new(ErrorCode::TargetGone),
             no => stuck(format!("{no:?}")),
         };
+        let mut leave = Leave::new(signal, stop, arbiter, arbiter.epoch());
+        window.go(page, &leave)?;
+        let eyes = self.watch(app, &leave)?;
         let mut grant = Grant::new(WindowTarget::Own { site: site(page) }).keys(&rules.keys());
         (grant.time, grant.actions, grant.is_known_game) = (LONGEST_BLOCKS, u32::MAX, true);
         let (begins, mut told, mut before) = (Instant::now(), 0, Tally::default());
-        for number in 1..=TRIES {
-            let well = blocks::begin(&eyes, window, start, leave, Duration::from_secs(40)).map_err(ended)?;
-            let mut goes_on = |tally: &Tally| {
-                let rows = before.rows + tally.rows;
-                if rows >= told + 10 {
-                    told = rows;
-                    tell(format!("{rows} rows so far."));
+        let mut pace = Pace { rows: wish.rows, rest: Duration::ZERO, is_enough: false };
+        'games: for number in 1..=TRIES {
+            let well = loop {
+                match blocks::begin(&eyes, window, start, &leave, Duration::from_secs(40)) {
+                    Err(No::End(End::Held(_))) => leave = after_break((signal, stop, arbiter))?,
+                    begun => break begun.map_err(ended)?,
                 }
-                wish.rows.is_none_or(|wanted| rows < wanted)
             };
-            let mut gate = Gate::new(&mut *window, &grant, leave, Some(self.input.clone()));
-            let tally = blocks::play(&eyes, &well, &mut gate, rules, &mut goes_on).map_err(ended)?;
+            // One game, with as many breaks as the user wants.
+            let tally = loop {
+                let mut latest = Tally::default();
+                let mut goes_on = |tally: &Tally| {
+                    latest = *tally;
+                    let rows = before.rows + tally.rows;
+                    (talk.more)().iter().for_each(|words| pace.hear(words, rows));
+                    // Without an end of its own it makes room for what the user wants next.
+                    pace.is_enough |= pace.rows.is_none() && (talk.waits)();
+                    if rows >= told + 10 {
+                        told = rows;
+                        (talk.tell)(format!("{rows} rows so far."));
+                    }
+                    (!pace.is_enough && pace.rows.is_none_or(|wanted| rows < wanted)).then_some(pace.rest)
+                };
+                let mut gate = Gate::new(&mut *window, &grant, &leave, Some(self.input.clone()));
+                match blocks::play(&eyes, &well, &mut gate, rules, &mut goes_on) {
+                    Ok(tally) => break tally,
+                    Err(No::End(End::TimeUp)) => {
+                        before = before.and(latest);
+                        break 'games;
+                    }
+                    Err(No::End(End::Held(hold))) => {
+                        before = before.and(latest);
+                        // The game waits as well, or everything would fall while nobody plays.
+                        press_escape(window, &leave.for_letting_go()).map_err(ended)?;
+                        if hold != Hold::Voice {
+                            (talk.tell)("The game is paused. Tell me something, or press Continue.".into());
+                        }
+                        leave = after_break((signal, stop, arbiter))?;
+                        (talk.more)().iter().for_each(|words| pace.hear(words, before.rows));
+                        if pace.is_enough || pace.rows.is_none() && (talk.waits)() {
+                            break 'games;
+                        }
+                        press_escape(window, &leave.for_letting_go()).map_err(ended)?;
+                        (talk.tell)("I go on playing.".into());
+                        // It counts down first.
+                        let since = Instant::now();
+                        while since.elapsed() < Duration::from_secs(8)
+                            && !eyes.newest(Instant::now()).is_ok_and(|picture| well.look(&picture).piece().is_some())
+                        {
+                            signal.check(stop)?; // a new break waits until there is something to pause
+                            std::thread::sleep(Duration::from_millis(30));
+                        }
+                    }
+                    Err(no) => return Err(ended(no)),
+                }
+            };
             before = before.and(tally);
             #[cfg(debug_assertions)]
             if tally.is_lost {
                 keep_picture(&eyes, number);
             }
             // One that ended before it had really begun was no game. One that was lost on the way to so many rows begins anew.
-            let is_enough = !tally.is_lost || wish.rows.is_none() && tally.pieces > 20;
+            let is_enough = !tally.is_lost || pace.rows.is_none() && tally.pieces > 20;
             if is_enough || number == TRIES {
                 break;
             }
         }
-        let tally = before;
-        Ok(Played::Stacked { tally, took: begins.elapsed() })
+        Ok(Played::Stacked { tally: before, took: begins.elapsed() })
     }
+}
+
+/// The stop, and who may hold.
+type Control<'a> = (&'a StopSignal, StopToken, &'a Arbiter);
+fn now((signal, stop, arbiter): Control) -> Leave {
+    Leave::new(signal, stop, arbiter, arbiter.epoch())
+}
+/// Waits until nothing holds Helios any more. It holds nothing itself: whoever did may have let go long ago, and nobody would let go
+/// of a second one. Only a stop ends it for good.
+fn after_break(control: Control) -> Result<Leave, Problem> {
+    let (signal, stop, arbiter) = control;
+    signal.check(stop)?;
+    arbiter.wait_until_clear()?;
+    signal.check(stop)?;
+    Ok(now(control))
+}
+
+/// Pauses the game, and lets it go on.
+fn press_escape(window: &mut OwnWindow, leave: &Leave) -> Result<(), No> {
+    Body::key(window, "esc", true, leave)?;
+    Body::key(window, "esc", false, leave)
 }
 
 /// Counts the blocks that are broken and placed, for tests.
@@ -502,6 +651,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hears_how_it_is_to_be_played() {
+        let mut pace = Pace { rows: None, rest: Duration::ZERO, is_enough: false };
+        let mut after = |words: &str| {
+            pace.hear(words, 30);
+            (pace.rows, pace.rest.as_millis(), pace.is_enough)
+        };
+        assert_eq!(after("a bit slower please"), (None, 400, false));
+        assert_eq!(after("slower"), (None, 800, false));
+        assert_eq!(after("play faster and stop after 50 rows").0, Some(50));
+        assert_eq!(after("nice").0, Some(50));
+        assert_eq!(after("10 more rows").0, Some(40), "more than the 30 there are");
+        assert_eq!(after("another 5 lines").0, Some(35));
+        assert!(is_about_blocks("a bit slower") && is_about_blocks("enough") && !is_about_blocks("then open Mail") && !is_about_blocks("text Anna I'm late"));
+        assert!(after("that's enough").2);
+    }
+
+    #[test]
     fn knows_when_it_is_to_play() {
         for (wish, name, rows) in [
             ("beat 2048", "2048", None),
@@ -511,6 +677,25 @@ mod tests {
             ("play tetris and clear 40 lines", "Tetris", Some(40)),
         ] {
             assert_eq!(meant(wish).map(|wish| (wish.game.name, wish.rows)), Some((name, rows)), "{wish}");
+        }
+        for wish in [
+            "Write Anna that I will play Tetris later",
+            "Email Bob I can't play Tetris tonight",
+            "Find me a video about how to play Tetris",
+            "find a video of somebody who plays minecraft and play it",
+            "build a minecraft server",
+            "remind me to play tetris",
+            "open my notes and play tetris music",
+        ] {
+            assert!(meant(wish).is_none(), "{wish}");
+        }
+        for wish in [
+            "play Minecraft: find a tree and break its trunk",
+            "dig a hole in minecraft, 5 blocks deep",
+            "open minecraft and build a tower",
+            "I want you to play minecraft",
+        ] {
+            assert_eq!(meant(wish).map(|wish| wish.game.name), Some("Minecraft"), "{wish}");
         }
         for wish in ["what is 2048?", "how do I beat 2048?", "is 2048 a power of two?", "2048 times 3", "don't play 2048", "stop playing tetris", "beat 20480"]
         {

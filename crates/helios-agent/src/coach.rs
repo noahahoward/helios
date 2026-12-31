@@ -167,8 +167,8 @@ words ::= [A-Za-z0-9] [^"\\\x00-\x1f]{0,89}
 place ::= "1000" | [1-9] [0-9]? [0-9]? | "0"
 "#;
 const GROUNDED_SCHEMA: &str = r#"{"type":"object","properties":{"see":{"type":"string","maxLength":90},"good":{"type":"boolean"},"x":{"type":"integer","minimum":0,"maximum":1000},"y":{"type":"integer","minimum":0,"maximum":1000}},"required":["see","good","x","y"],"additionalProperties":false}"#;
-/// So often it looks for a better place, and then it takes what there is.
-const PLACES: usize = 14;
+/// So often it looks for a better place, and then it gives up. Swimming to the shore takes a while.
+const PLACES: usize = 70;
 const HIGH: u32 = 20;
 const DEEP: u32 = 6;
 /// What one block takes, up and down.
@@ -203,7 +203,8 @@ impl Job {
 enum Stage {
     /// Looks for a place, so often already.
     Seeks(usize),
-    Works(Instant),
+    /// So much work is left, and when it was last counted. A break counts for nothing.
+    Works(Duration, Instant),
     /// Looks at what has become of it.
     Shows,
 }
@@ -221,8 +222,9 @@ const CHECKS: usize = 3;
 pub(crate) struct Around<'a> {
     /// The way models take a picture.
     pub jpeg: &'a dyn Fn(&Picture) -> Result<Vec<u8>, Problem>,
-    /// What the user has said since the last time.
+    /// What the user has said about the game since the last time, and whether they want something else that has to wait.
     pub more: &'a dyn Fn() -> Vec<String>,
+    pub waits: &'a dyn Fn() -> bool,
     /// What is shown to the user, and what goes into the journal.
     pub tell: &'a dyn Fn(&str),
     pub note: &'a dyn Fn(&str),
@@ -250,6 +252,11 @@ pub(crate) struct Thinks<'a> {
     /// None until the wish has been sorted.
     job: Option<Job>,
     stage: Stage,
+    /// How the head stood in the picture from before, so that the one afterwards can be compared.
+    looked: f64,
+    /// Changes under the cross-hairs since the work began, and how often it had looked for a place by then.
+    worked: usize,
+    sought: usize,
 }
 
 impl<'a> Thinks<'a> {
@@ -271,6 +278,9 @@ impl<'a> Thinks<'a> {
             changes: 0,
             job: None,
             stage: Stage::Seeks(0),
+            looked: 0.0,
+            worked: 0,
+            sought: 0,
         }
     }
 
@@ -301,23 +311,29 @@ impl Thinks<'_> {
         let Some(before) = self.before.clone() else { return Ok(None) };
         let wish = match self.job {
             // From the top of a tower nobody sees the tower.
-            Some(Job::Tower { .. }) => {
-                "To be much higher above the ground than in the first picture. Done means: the second picture looks down on the world from high up.".into()
-            }
+            Some(Job::Tower { .. }) => "To stand higher up. Both pictures look in the same direction. Done means: the second one is taken from higher above the ground, so that the ground lies deeper and one sees further and over what stood in the way.".into(),
             Some(Job::Hole { .. }) => {
                 "To be down in a hole. Done means: in the second picture there is earth or stone right before the eyes, and not in the first one.".into()
             }
             _ => self.wishes.join("\nThen: "),
         };
-        let text = Part::Text(format!("THE USER WANTS\n{wish}\n\nWHAT WAS DONE\n{}", Vec::from(self.did.clone()).join("\n")));
-        let parts = vec![Part::Jpeg(before), Part::Jpeg(now.to_vec()), text];
-        let messages = [Message::new(Speaker::System, CHECK), Message { speaker: Speaker::User, parts }];
+        let text = format!("THE USER WANTS\n{wish}\n\nWHAT WAS DONE\n{}", Vec::from(self.did.clone()).join("\n"));
         let form = Form { start: START.into(), rules: CHECKED.into(), schema: CHECKED_SCHEMA.into() };
-        let reply = self.engine.ask(&messages, LONGEST_REPLY, &form, self.stop, &mut |_| ())?;
-        (self.around.note)(&format!("(is it done?) {}", reply.text));
-        let json = Json::parse(reply.text.trim().as_bytes()).ok();
-        let is_done = json.as_ref().and_then(|json| json.get("done")) == Some(&Json::Bool(true));
-        Ok(json.as_ref().filter(|_| is_done).and_then(|json| json.get("see")).and_then(Json::as_str).map(String::from))
+        let mut done = None;
+        // Asked twice, the second time about the very thing: that the leaves are gone does not mean that the tree has fallen.
+        for closer in ["", "\n\nBe strict. Name the very thing the user wants to have done, and say whether exactly that is so in the second picture."] {
+            let parts = vec![Part::Jpeg(before.clone()), Part::Jpeg(now.to_vec()), Part::Text(text.clone() + closer)];
+            let messages = [Message::new(Speaker::System, CHECK), Message { speaker: Speaker::User, parts }];
+            let reply = self.engine.ask(&messages, LONGEST_REPLY, &form, self.stop, &mut |_| ())?;
+            (self.around.note)(&format!("(is it done?) {}", reply.text));
+            let json = Json::parse(reply.text.trim().as_bytes()).ok();
+            if json.as_ref().and_then(|json| json.get("done")) != Some(&Json::Bool(true)) {
+                return Ok(None);
+            }
+            // What it says first is about the game, and the second answer about the question.
+            done = done.or_else(|| json.as_ref().and_then(|json| json.get("see")).and_then(Json::as_str).map(String::from));
+        }
+        Ok(done)
     }
 }
 
@@ -344,9 +360,9 @@ impl Thinks<'_> {
         let (order, takes, what) = match job {
             Job::Tower { thing, high } => {
                 let climbs = Order { tilt: level(88.0), jumps: true, hands: Hands::Place, thing: Some(thing), lasts: LONGEST, ..Order::default() };
-                (climbs, ONE_UP * high, "a tower")
+                (climbs, GETS_DOWN + ONE_UP * high, "a tower")
             }
-            Job::Hole { deep } => (Order { tilt: level(88.0), hands: Hands::Hit, lasts: LONGEST, ..Order::default() }, ONE_DOWN * deep, "a hole"),
+            Job::Hole { deep } => (Order { tilt: level(88.0), hands: Hands::Hit, lasts: LONGEST, ..Order::default() }, GETS_DOWN + ONE_DOWN * deep, "a hole"),
             Job::Explore | Job::Other => return Ok(Next::Do(Order::default())),
         };
         match self.stage {
@@ -355,10 +371,14 @@ impl Thinks<'_> {
                 let json = Json::parse(reply.trim().as_bytes()).ok();
                 let get = |name: &str| json.as_ref().and_then(|json| json.get(name));
                 let number = |name: &str| get(name).and_then(Json::as_int).filter(|number| (0..=1000).contains(number)).unwrap_or(500) as f64;
-                if get("good") == Some(&Json::Bool(true)) || times >= PLACES {
-                    (self.before, self.stage) = (Some(picture), Stage::Works(Instant::now()));
+                if times >= PLACES {
+                    return Ok(Next::Over { words: format!("I found no good place for {what}. Tell me where to go, and I try again."), is_done: false });
+                }
+                if get("good") == Some(&Json::Bool(true)) {
+                    (self.before, self.stage, self.looked) = (Some(picture), Stage::Works(takes, Instant::now()), glance.facing.down);
+                    (self.worked, self.sought) = (0, times);
                     (self.around.tell)(&format!("I am making {what}."));
-                    return Ok(Next::Do(order));
+                    return Ok(Next::Do(Order { tilt: order.tilt + OVER, ..order }));
                 }
                 self.stage = Stage::Seeks(times + 1);
                 (self.around.tell)("I am looking for a good place.");
@@ -366,32 +386,46 @@ impl Thinks<'_> {
                 let go = Move { see: String::new(), does: Do::Go, turn, tilt, thing: None };
                 Ok(Next::Do(self.pilot.order(&go, glance.is_same, glance.facing.down)))
             }
-            Stage::Works(since) if since.elapsed() < takes => {
+            // Where nothing changes under the cross-hairs, nothing holds: it stands in water, or on something that cannot be broken.
+            Stage::Works(left, _) if self.worked + glance.changes == 0 && takes.saturating_sub(left) > GETS_DOWN + SHOWS_BY => {
+                (self.around.note)("nothing holds here");
+                self.stage = Stage::Seeks(self.sought + 5);
+                self.sought += 5;
+                // Away from here, not back to the same place.
+                let away = Move { see: String::new(), does: Do::Go, turn: 90.0, tilt: 0.0, thing: None };
+                Ok(Next::Do(self.pilot.order(&away, false, glance.facing.down)))
+            }
+            Stage::Works(left, last) if !left.is_zero() => {
+                self.worked += glance.changes;
+                self.stage = Stage::Works(left.saturating_sub(last.elapsed().min(TICK * 3)), Instant::now());
                 // Nothing to think about, but the user may say something.
                 std::thread::sleep(TICK);
-                Ok(Next::Do(order))
+                // At first further than the head goes: then it points straight down, whatever was missed before.
+                Ok(Next::Do(if takes.saturating_sub(left) < GETS_DOWN { Order { tilt: order.tilt + OVER, ..order } } else { order }))
             }
-            Stage::Works(_) => {
+            Stage::Works(..) => {
                 self.stage = Stage::Shows;
-                let up = if matches!(job, Job::Hole { .. }) { 0.0 } else { 35.0 };
+                (self.around.note)(&format!("{} changes while it worked", self.worked));
                 std::thread::sleep(TICK);
-                Ok(Next::Do(Order { tilt: level(up), ..Order::default() }))
+                Ok(Next::Do(Order { tilt: level(self.looked), ..Order::default() }))
             }
             Stage::Shows => {
                 // The head needs a moment to get there.
                 if (glance.facing.down - 88.0).abs() < 10.0 {
                     std::thread::sleep(TICK);
-                    return Ok(Next::Do(Order { tilt: level(if matches!(job, Job::Hole { .. }) { 0.0 } else { 35.0 }), ..Order::default() }));
+                    return Ok(Next::Do(Order { tilt: level(self.looked), ..Order::default() }));
                 }
-                Ok(Next::Over(match self.check(&picture)? {
-                    Some(_) => format!("I made {what}."),
-                    None => format!("I tried to make {what}, but I cannot see that it worked."),
-                }))
+                let is_done = self.check(&picture)?.is_some();
+                let words = if is_done { format!("I made {what}.") } else { format!("I tried to make {what}, but I cannot see that it worked.") };
+                Ok(Next::Over { words, is_done })
             }
         }
     }
 }
 const TICK: Duration = Duration::from_millis(200);
+const OVER: f64 = 30.0;
+const SHOWS_BY: Duration = Duration::from_secs(3);
+const GETS_DOWN: Duration = Duration::from_millis(900);
 
 impl Coach for Thinks<'_> {
     fn next(&mut self, glance: &Glance) -> Result<Next, Problem> {
@@ -402,6 +436,10 @@ impl Coach for Thinks<'_> {
             (self.sure, self.before, self.handled, self.changes, self.job) = (0, None, 0, 0, None);
         }
         let job = if let Some(job) = self.job { job } else { self.sort()? };
+        // Looking around has no end of its own.
+        if job == Job::Explore && (self.around.waits)() {
+            return Ok(Next::Over { words: "I have stopped playing, because you want something else.".into(), is_done: true });
+        }
         if matches!(job, Job::Tower { .. } | Job::Hole { .. }) {
             return self.work(job, glance);
         }
@@ -421,7 +459,7 @@ impl Coach for Thinks<'_> {
         if self.changes > 1 && self.handled >= CHECKS {
             (self.handled, self.changes) = (1, 0);
             if let Some(done) = self.check(&picture)? {
-                return Ok(Next::Over(done));
+                return Ok(Next::Over { words: done, is_done: true });
             }
         }
         let messages = self.asks(picture.clone());
@@ -437,7 +475,7 @@ impl Coach for Thinks<'_> {
         if next.does == Do::Done {
             self.sure += 1;
             if self.sure >= SURE {
-                return Ok(Next::Over(next.see));
+                return Ok(Next::Over { words: next.see, is_done: true });
             }
             return Ok(Next::Do(Order::default()));
         }

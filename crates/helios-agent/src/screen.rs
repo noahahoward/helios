@@ -488,10 +488,11 @@ impl Seat<'_> {
         let since = Instant::now();
         let mut scene = self.screen.hand.read(&self.work.app)?;
         // Nobody has waited for this page yet, or it was not done when that was given up.
-        if self.steps == 0 || scene.is_loading() {
+        // Whoever only watches takes everything as it is.
+        if !self.is_watching && (self.steps == 0 || scene.is_loading()) {
             scene = self.screen.hand.calm(&self.work, scene, stop)?;
         }
-        let since = if self.steps == 0 { Instant::now() } else { since };
+        let since = if self.steps == 0 && !self.is_watching { Instant::now() } else { since };
         let closer = self.closer.take();
         if closer.as_deref() == Some("screen") {
             scene.others = self.screen.hand.bars();

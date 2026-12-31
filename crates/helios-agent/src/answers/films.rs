@@ -3,10 +3,12 @@
 //! No picture is kept any longer than the answer takes.
 use super::{Answers, Claim, Record, lock, note};
 use crate::{
-    screen::{Screen, Seat, TabPlace, tab_place},
+    looks,
+    scene::Scene,
+    screen::{Screen, Seat, tab_place},
     task::{NewTask, Phase},
 };
-use helios_actions::Group;
+use helios_actions::{Group, Role};
 use helios_core::{Json, Problem, StopToken};
 use helios_engine::{Engine, Form, Message, Part, Speaker};
 use helios_platform::{App, picture::Fingerprint};
@@ -25,6 +27,8 @@ const PICTURES: usize = 8;
 const APART: Duration = Duration::from_millis(if cfg!(test) { 15 } else { 2000 });
 /// Between two looks while it waits for something.
 const LOOKS_EVERY: Duration = Duration::from_millis(if cfg!(test) { 15 } else { 700 });
+/// So long without a picture, and the user has to know.
+const BLIND: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 12 });
 const LONGEST: Duration = Duration::from_secs(2 * 60 * 60);
 const LONGEST_TEXT: usize = 1500;
 const LONGEST_REPLY: u32 = 500;
@@ -96,11 +100,36 @@ struct Watch<'a, 's> {
     seat: Seat<'s>,
     report: &'a dyn Fn(Phase),
     stop: StopToken,
-    /// Where the tab stands that is watched. In another one there is something else to be seen.
-    place: Option<TabPlace>,
+    /// What is watched. In another tab there is something else to be seen.
+    place: Option<Place>,
     text: String,
     /// Hears everything that stood in the window, before any model gets it.
     seen: &'a dyn Fn(&str),
+}
+/// The page and its tab. A page may change in its tab, and a tab may be pushed aside or its window moved: only when both are others,
+/// something else is in front.
+#[derive(Debug, Clone, PartialEq)]
+struct Place {
+    window: Option<helios_platform::WindowMark>,
+    address: Option<String>,
+    /// From the corner of its window, in whole points.
+    tab: Option<(i64, i64)>,
+}
+impl Place {
+    fn of(scene: &Scene) -> Self {
+        let (_, window, tab) = tab_place(scene);
+        let line = scene.tree.elements.iter().find(|element| element.role == Role::Field && !element.in_page);
+        let corner = scene.tree.window.as_ref().map(|window| (window.frame.x.round() as i64, window.frame.y.round() as i64));
+        let tab = tab.zip(corner).map(|(tab, corner)| (tab.0 - corner.0, tab.1 - corner.1));
+        Self { window, address: line.and_then(|line| line.value.clone()).filter(|address| !address.is_empty()), tab }
+    }
+    fn is_still(&self, now: &Self) -> bool {
+        // An app without tabs has only its window.
+        let has_no_tabs = self.address.is_none() && self.tab.is_none();
+        let is_same_page = self.address.is_some() && self.address == now.address;
+        let is_same_tab = self.tab.is_some() && self.tab == now.tab;
+        self.window == now.window && (has_no_tabs || is_same_page || is_same_tab)
+    }
 }
 struct Frame {
     jpeg: Vec<u8>,
@@ -113,10 +142,11 @@ impl Watch<'_, '_> {
         let words = self.seat.look(self.report, self.stop)?;
         (self.seen)(&words);
         let Some((scene, view)) = self.seat.watched() else { return Ok(None) };
-        let here = tab_place(scene);
-        if self.place.get_or_insert(here) != &here {
+        let here = Place::of(scene);
+        if self.place.as_ref().is_some_and(|place| !place.is_still(&here)) {
             return Ok(None);
         }
+        self.place = Some(here);
         self.text = words.chars().take(LONGEST_TEXT).collect();
         Ok(Some(Frame { jpeg: view.jpeg.clone(), print: Fingerprint::of(&view.picture) }))
     }
@@ -183,7 +213,7 @@ impl Answers {
         if count == 0 {
             return Ok(None);
         }
-        let stands_still = prints.windows(2).all(|two| !two[0].differs(&two[1]));
+        let stands_still = prints.len() > 1 && prints.windows(2).all(|two| !two[0].differs(&two[1]));
         let still = if stands_still { "\nNothing has moved in all that time: it may be paused, or it is no video. Say so." } else { "" };
         let mark = helios_core::id::TaskId::new().0;
         let text = &watch.text;
@@ -194,12 +224,28 @@ impl Answers {
 
     fn watch_until(&self, engine: &Engine, task: &NewTask, watch: &mut Watch) -> Result<Option<String>, Problem> {
         let (start, mut before, mut wish) = (Instant::now(), None::<Frame>, task.request.clone());
+        // When it was last to be seen, how long in all, and whether the user knows that it is not.
+        let (mut seen, mut watched, mut has_said) = (Instant::now(), Duration::ZERO, false);
         while start.elapsed() < LONGEST {
             let since = Instant::now();
-            for more in self.said_meanwhile() {
+            for more in self.said_meanwhile(&|words| !looks::is_elsewhere(words)) {
                 wish += &format!("\nThen the user said, and this counts more: {more}");
             }
-            if let Some(now) = watch.look()? {
+            let now = watch.look()?;
+            if now.is_none() && seen.elapsed() > BLIND {
+                if watch.place.is_none() {
+                    return Ok(Some("I cannot see that window, so I cannot watch it.".into()));
+                }
+                if !std::mem::replace(&mut has_said, true) {
+                    (watch.report)(Phase::Saying("I cannot see it at the moment. Go back to it, and I watch on.".into()));
+                }
+            }
+            if let Some(now) = now {
+                watched += seen.elapsed().min(BLIND);
+                seen = Instant::now();
+                if std::mem::take(&mut has_said) {
+                    (watch.report)(Phase::Saying("I see it again and watch on.".into()));
+                }
                 // Where nothing has changed, nothing has happened. The first time it may be so already.
                 let has_changed =
                     before.as_ref().is_none_or(|before| before.print.as_ref().zip(now.print.as_ref()).is_none_or(|(one, other)| one.differs(other)));
@@ -223,7 +269,8 @@ impl Answers {
             }
             self.pause_until(since + LOOKS_EVERY, watch.stop)?;
         }
-        Ok(Some("I have watched for two hours, and it has not happened. I have stopped watching.".into()))
+        let minutes = watched.as_secs() / 60;
+        Ok(Some(format!("I have stopped watching. In the {minutes} minutes in which I could see it, it has not happened.")))
     }
 
     fn pause_until(&self, then: Instant, stop: StopToken) -> Result<(), Problem> {

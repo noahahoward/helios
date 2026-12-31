@@ -353,12 +353,16 @@ impl Answers {
             report(Phase::Saying(format!("I am playing {name}.")));
             lock(&self.talk).by_user += &format!("{}\n", task.request);
             let (jpeg, tell) = (|picture: &_| arcade.jpeg(picture), |how: &str| report(Phase::Saying(how.into())));
-            let more = || self.said_meanwhile();
+            // In a world nearly everything may be meant for the game, but not what opens an app or goes to somebody.
+            let is_about = |words: &str| if wish.needs_coach() { !looks::is_elsewhere(words) } else { games::is_about_blocks(words) };
+            let more = || self.said_meanwhile(&is_about);
+            let waits = || self.has_more();
+            let talk = games::Talk { tell: &|how| report(Phase::Saying(how)), more: &more, waits: &waits };
             let write = |line: &str| self.journal.note(&engine.name(), || line.into());
             let mut thinks = coach::Thinks::new(
                 &engine,
                 (&self.signal, stop),
-                coach::Around { jpeg: &jpeg, more: &more, tell: &tell, note: &write },
+                coach::Around { jpeg: &jpeg, more: &more, waits: &waits, tell: &tell, note: &write },
                 (&task.request, wish.hint()),
             );
             if wish.needs_coach() {
@@ -374,13 +378,14 @@ impl Answers {
                 }
             }
             let coach = wish.needs_coach().then_some(&mut thinks as &mut dyn helios_fast::world::Coach);
-            let played = arcade.play(wish, (&self.signal, stop), &screen.hand.arbiter, &|how| report(Phase::Saying(how)), coach);
+            let played = arcade.play(wish, (&self.signal, stop), &screen.hand.arbiter, &talk, coach);
             let played = played.inspect_err(|problem| self.journal.note("helios", || format!("did not play {name}: {:?} {}", problem.code, problem.detail)))?;
             self.journal.note("helios", || format!("played {name} (without the model): {played:?}"));
             let text = played.words();
             record.note(&format!("played {name}: {text}"));
-            self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), Claim::Done), None);
-            return Ok(Phase::Done(text));
+            let (claim, end) = if played.is_done() { (Claim::Done, Phase::Done(text.clone())) } else { (Claim::NotDone, Phase::NotDone(text.clone())) };
+            self.keep(Message::new(Speaker::User, task.request.clone()), record, (text, claim), None);
+            return Ok(end);
         }
         // Watching is no work in the app. A model that sees gets many pictures, and nothing is pressed.
         if let (Some(screen), Some(film)) = (apps, films::meant(&task.request))
@@ -1133,15 +1138,24 @@ impl Answers {
         }
     }
 
-    /// The same for a game that somebody plays with their eyes.
-    fn said_meanwhile(&self) -> Vec<String> {
+    /// The same for a game, or for something that is watched: only what is about it. The rest stays and is done afterwards.
+    fn said_meanwhile(&self, is_about: &dyn Fn(&str) -> bool) -> Vec<String> {
         let mut said = vec![];
-        let mut added = lock(&self.added);
-        while let Some(addition) = added.as_mut().and_then(|added| added.pop_front_if(|addition| addition.attachments.is_empty())) {
-            lock(&self.talk).by_user += &format!("{}\n", addition.request);
-            said.push(addition.request);
+        if let Some(added) = lock(&self.added).as_mut() {
+            added.retain(|addition| {
+                let is_for_this = addition.attachments.is_empty() && is_about(&addition.request);
+                if is_for_this {
+                    said.push(addition.request.clone());
+                }
+                !is_for_this
+            });
         }
+        said.iter().for_each(|words| self.user_words(words));
         said
+    }
+    /// Whether something waits that the user has said meanwhile.
+    fn has_more(&self) -> bool {
+        lock(&self.added).as_ref().is_some_and(|added| !added.is_empty())
     }
 
     pub(crate) fn user_words(&self, words: &str) {
