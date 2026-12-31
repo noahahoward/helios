@@ -368,7 +368,9 @@ impl Scene {
         let mut all = self.dialog();
         if let Some(element) = element.filter(|element| element.in_page) {
             let is_near = |other: &&Element| matches!(other.role, Role::Text | Role::Heading) && gap(element.frame, other.frame) <= ON_PAGE;
-            let asks = |text: &&String| words::count(text) > 1 && (!is_english || words::takes_away(text) || words::is_cut(text));
+            // A clock or a counter is no question, and it would be another one a moment later.
+            let says_something = |text: &str| text.chars().any(char::is_alphabetic) && !is_time(text);
+            let asks = |text: &&String| words::count(text) > 1 && (!is_english && says_something(text) || words::takes_away(text) || words::is_cut(text));
             let texts = self.tree.elements.iter().filter(is_near).flat_map(|other| std::iter::once(&other.label).chain(&other.value));
             all.extend(texts.filter(asks).cloned());
         }
@@ -389,7 +391,7 @@ impl Scene {
 
     /// What a yes to this action was about, besides the control itself: what stands in the fields, what is chosen and selected,
     /// a price beside the control and what a dialog says. Not what has the keyboard, because that changes with the card.
-    pub fn agreed(&self, action: &Action) -> Vec<String> {
+    pub fn agreed(&self, action: &Action, is_english: bool) -> Vec<String> {
         if matches!(action, Action::OpenApp(_) | Action::OpenPath(_)) {
             return vec![]; // it is not about this window
         }
@@ -409,7 +411,7 @@ impl Scene {
         let target = self.targets(action).ok().and_then(|(element, _)| element);
         let nearby = target.map(|element| self.nearby(element)).unwrap_or_default();
         all.extend(nearby.into_iter().filter(|text| is_price(text)));
-        all.extend(self.question(target, true));
+        all.extend(self.question(target, is_english));
         all
     }
 
@@ -600,7 +602,25 @@ mod tests {
             (assessment.level, assessment.category)
         };
         assert_eq!(assess(false), (Level::Ask, Category::Unknown));
-        assert_eq!(assess(true), (Level::Ask, Category::Submit));
+        assert_eq!(assess(true), (Level::Ask, Category::Unknown), "only the computer is in English");
+    }
+
+    /// The card and the second look speak of the same texts. A counter beside the button is no question.
+    #[test]
+    fn a_yes_on_a_foreign_page_is_bound_to_the_texts_that_were_judged() {
+        let in_page = |element: Element| Element { in_page: true, ..element };
+        let shown = |question: &str, count: &str| {
+            let texts = [question, count].map(|text| in_page(element(Role::Text, text)));
+            let button = in_page(element(Role::Button, "Weiter"));
+            scene("com.apple.Safari", [button].into_iter().chain(texts).collect())
+        };
+        let then = shown("Wollen Sie das behalten?", "12 345");
+        let asks_else = shown("Wollen Sie alles verlieren?", "12 345");
+        let counts_on = shown("Wollen Sie das behalten?", "12 346");
+        let agreed = |scene: &Scene, is_english| scene.agreed(&click("e1"), is_english);
+        assert_ne!(agreed(&then, false), agreed(&asks_else, false));
+        assert_eq!(agreed(&then, false), agreed(&counts_on, false));
+        assert_eq!(agreed(&then, true), agreed(&asks_else, true), "in English only what takes away counts");
     }
 
     #[test]

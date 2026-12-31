@@ -56,7 +56,7 @@ pub const INSTALL: &str = "installieren|ausführen|erlauben|zulassen|trotzdem ö
                            executar|ativar|aprovar|atualizar agora|abrir mesmo assim|\
                            installeren|installeer|uitvoeren|toestaan|activeren|autoriseren|goedkeuren|nu bijwerken|toch openen";
 
-/// What hands something in. Not confirm, accept or continue.
+/// What hands something in. Not confirm, accept or continue. It asks every time, as anything in another language does.
 pub const SUBMIT: &str = "einreichen|antworten|kommentieren|registrieren|anmelden|konto erstellen|\
                           soumettre|répondre|commenter|s'inscrire|se connecter|créer un compte|\
                           responder|comentar|registrarse|iniciar sesión|crear cuenta|\

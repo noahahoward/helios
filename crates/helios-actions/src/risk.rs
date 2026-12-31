@@ -460,8 +460,13 @@ fn judge(facts: &Facts, effect: &Effect) -> Vec<Found> {
         }
         Enter(into) => {
             let is_search = into.is_search || is(&into.label, "search|find|filter") || words::plain(&into.label).starts_with(" search the ");
+            // A question beside the field is not understood. Then return is judged like the button that would hand it in.
+            let is_unread_question = !facts.is_english && !is_search && into.role != Role::TextArea && (facts.in_dialog || !facts.dialog.is_empty());
+            let takes_away = || facts.dialog.iter().any(|text| words::takes_away(text) || says(text, foreign::DELETE));
             match into.role {
                 _ if group == Some(Group::Messaging) => ask("return sends", Send),
+                _ if is_unread_question && takes_away() => ask("return answers a question that deletes", Delete),
+                _ if is_unread_question => ask("another language", Category::Unknown),
                 Role::TextArea if facts.in_web_page && group != Some(Group::Mail) => ask("return may send", Send),
                 Role::TextArea => vec![],
                 _ if is_search && !facts.menu_is_open => vec![],
@@ -550,8 +555,6 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
     let is_half_read = facts.is_half_read || facts.dialog.iter().any(|text| words::is_cut(text));
     // In a dialog any name may be the yes. Only the ways out are known.
     let is_way_out = is_way_abroad || all.iter().all(|name| is(name, words::WAY_OUT));
-    // It hands something in and is nothing else. What a dialog or a text beside it asks before is not understood.
-    let mut is_submit_abroad = false;
     if !is_harmless && !is_calculator {
         // A box to tick sends and buys nothing by itself.
         ask(!is_switch && (hits(words::SEND) || hits(foreign::SEND)) || is_switch && hits("share"), "says send", Send);
@@ -568,8 +571,10 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
         ask(hits(words::INSTALL) || hits(foreign::INSTALL), "says install", Install);
         ask(hits(words::ACCOUNT), "says turn off", Security);
         let may_submit = !is_switch && (in_page || group == Some(Group::Browser) || facts.has_typed_here);
-        ask(may_submit && (hits(words::SUBMIT) || hits(foreign::SUBMIT)), "says submit", Submit);
-        is_submit_abroad = may_submit && !facts.in_dialog && facts.dialog.is_empty() && all.iter().all(|name| is(name, foreign::SUBMIT));
+        ask(may_submit && hits(words::SUBMIT), "says submit", Submit);
+        // What a form asks before it hands something in is not understood, so a yes is never good for a whole task. Also where the
+        // computer is in English and only the page is not.
+        ask(may_submit && hits(foreign::SUBMIT), "another language", Category::Unknown);
     }
     ask(!is_content && facts.in_dialog && is_half_read && !is_way_out, "a dialog nobody has read to its end", Category::Unknown);
     ask(all.iter().any(|name| words::is_disguised(name)), "letters in disguise", Category::Unknown);
@@ -577,7 +582,7 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
     // The Apple menu is reached from every app.
     ask(role == Role::MenuItem && hits("system settings|system preferences"), "opens the system settings", Security);
     let may_do_much = in_page || facts.in_dialog || role == Role::MenuItem || matches!(group, Some(Group::Mail | Group::Messaging | Group::Browser));
-    let is_known_abroad = is_way_abroad || is_harmless_abroad || is_submit_abroad;
+    let is_known_abroad = is_way_abroad || is_harmless_abroad;
     ask(!facts.is_english && !is_only_name && may_do_much && !is_known_abroad, "another language", Category::Unknown);
     ask(is_finder(facts) && matches!(role, Role::MenuItem | Role::SeenText) && !finder_knows(facts, name.label), "an item in Finder", Install);
     ask(
