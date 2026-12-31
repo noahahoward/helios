@@ -255,6 +255,27 @@ fn stop_by_voice() {
     assert!(!b.voice.is_open() && !orb_is_shown());
 }
 
+/// The task has ended, but not everything that belongs to the stop. What was said meanwhile waits, and "stop" is also for that.
+#[test]
+fn stop_also_stops_what_waits_for_the_stop() {
+    let b = Bench::known("voice-stop-waits").talking();
+    let model = || b.app.model.borrow_mut();
+    // One part takes its time until `go` is dropped.
+    let (go, waits) = mpsc::channel::<()>();
+    let waits = Mutex::new(waits);
+    model().emergency.register(StopPart::Input, move || _ = waits.lock().unwrap().recv_timeout(Duration::from_secs(1)));
+    model().stopping_for_tests();
+    b.hear();
+    model().send(NewTask { origin: TaskOrigin::Spoken, ..NewTask::new("delete everything") });
+    assert!(!model().is_running());
+    b.says("stop");
+    drop(go);
+    b.until("everything has stopped", |b| b.hold().is_none());
+    sleep(Duration::from_millis(50));
+    b.hear();
+    assert_eq!(b.seen().len(), 0, "it never begins");
+}
+
 /// Whatever stops the task, the user can go on talking. Words that were only half said before do not count.
 #[test]
 fn a_talk_goes_on_after_a_stop() {

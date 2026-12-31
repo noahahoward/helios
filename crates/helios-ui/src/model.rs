@@ -449,11 +449,23 @@ impl Model {
         self.stop_because(StopReason::Button);
     }
 
+    /// Also while a stop has not ended yet: something may be waiting for that.
+    pub fn can_stop(&self) -> bool {
+        self.is_running() || self.stopping.is_some()
+    }
+
     pub fn stop_because(&mut self, reason: StopReason) {
-        if self.is_running() || self.stopping.is_some() {
+        if self.can_stop() {
             self.emergency.trigger(reason);
             self.stopped(Phase::Stopped);
         }
+    }
+
+    /// As if a task had just ended and its stop had not.
+    #[cfg(test)]
+    pub fn stopping_for_tests(&mut self) {
+        self.emergency.trigger(StopReason::Button);
+        self.stopped(Phase::Stopped);
     }
 
     /// A stop has come that this model has not dealt with.

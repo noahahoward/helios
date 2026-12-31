@@ -184,6 +184,25 @@ fn a_request_from_beginning_to_end() {
     assert_eq!(rig.hold(), None);
 }
 
+/// Somebody presses Stop in the middle of a sentence and goes on speaking. The rest of it is no new request.
+#[test]
+fn the_rest_of_a_sentence_is_nothing_after_a_stop() {
+    let mut rig = Rig::new(true);
+    rig.sound(VOICE, 400);
+    rig.words(1, "and then delete", false);
+    rig.control.quiet(rig.now);
+    rig.log();
+    rig.talk(3);
+    assert_eq!((rig.log(), rig.hold(), rig.control.state()), (vec![], None, State::Listening), "it is not even recognised");
+    rig.sound(QUIET, 720);
+    assert_eq!(rig.says(2, "how late is it"), task("how late is it"), "the next sentence counts again");
+    // After a stop in silence nothing gets lost.
+    rig.rest();
+    rig.sound(QUIET, 1_000);
+    rig.control.quiet(rig.now);
+    assert_eq!(rig.says(3, "and tomorrow"), task("and tomorrow"));
+}
+
 #[test]
 fn a_click_is_no_utterance() {
     let mut rig = Rig::new(true);

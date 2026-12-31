@@ -102,6 +102,8 @@ pub struct VoiceControl {
     ear: Ear,
     /// What was heard just before, because nobody notices a word before it has begun.
     before: VecDeque<(Instant, Clip)>,
+    /// Since a stop in the middle of a sentence. The rest of it is not listened to.
+    ignores_since: Option<Instant>,
     /// Only the last one can still be going on. The others wait for their final words.
     utterances: Vec<Utterance>,
     speech: Option<Speech>,
@@ -133,6 +135,7 @@ impl VoiceControl {
             scene: Scene::Idle,
             ear: Ear::default(),
             before: VecDeque::new(),
+            ignores_since: None,
             utterances: vec![],
             speech: None,
             echo: Echo::default(),
@@ -182,6 +185,7 @@ impl VoiceControl {
         self.sound.open(Arc::new(move |mic| tell(News(Inner::Mic(session, mic)))))?;
         self.microphone = Microphone::Opening;
         self.ear = Ear::default();
+        self.ignores_since = None;
         (self.last_clip, self.last_use) = (now, now);
         Ok(())
     }
@@ -205,6 +209,8 @@ impl VoiceControl {
         if !self.utterances.is_empty() {
             self.listener.cancel();
         }
+        let is_speaking = self.ear.silent() < UTTERANCE_PAUSE && (!self.ear.voiced().is_zero() || self.utterances.iter().any(|one| one.ended.is_none()));
+        self.ignores_since = is_speaking.then_some(now);
         self.utterances.clear();
         self.before.clear();
         self.fall_silent(now);
@@ -291,6 +297,13 @@ impl VoiceControl {
     fn hear(&mut self, clip: Clip, now: Instant) -> Option<Order> {
         self.last_clip = now;
         self.ear.hear(&clip);
+        if let Some(since) = self.ignores_since {
+            // Until the next pause. A noise that never ends must not make Helios deaf.
+            if self.ear.silent() < UTTERANCE_PAUSE && now.duration_since(since) < UTTERANCE_LONGEST {
+                return None;
+            }
+            self.ignores_since = None;
+        }
         let is_open = self.utterances.last().is_some_and(|one| one.ended.is_none());
         if is_open {
             self.listener.hear(&clip);
