@@ -7,6 +7,7 @@
   "hears": false,
   "licence": "Apache-2.0",
   "first": false,
+  "stronger": false,
   "architecture": "qwen35",
   "files": [
    {
@@ -35,6 +36,7 @@
   "hears": false,
   "licence": "Apache-2.0",
   "first": false,
+  "stronger": false,
   "architecture": "qwen35",
   "files": [
    {
@@ -63,6 +65,7 @@
   "hears": false,
   "licence": "Apache-2.0",
   "first": true,
+  "stronger": false,
   "architecture": "qwen35",
   "files": [
    {
@@ -91,6 +94,7 @@
   "hears": true,
   "licence": "Apache-2.0",
   "first": false,
+  "stronger": false,
   "architecture": "gemma4",
   "files": [
    {
@@ -119,6 +123,7 @@
   "hears": false,
   "licence": "Apache-2.0",
   "first": false,
+  "stronger": false,
   "architecture": "qwen35",
   "files": [
    {
@@ -147,6 +152,7 @@
   "hears": false,
   "licence": "Apache-2.0",
   "first": false,
+  "stronger": false,
   "architecture": "qwen35",
   "files": [
    {
@@ -175,6 +181,7 @@
   "hears": false,
   "licence": "Apache-2.0",
   "first": false,
+  "stronger": false,
   "architecture": "minicpm5_moe",
   "files": [
    {
@@ -195,6 +202,7 @@
   "hears": false,
   "licence": "Apache-2.0",
   "first": false,
+  "stronger": false,
   "architecture": "muse-glimmer",
   "files": [
    {
@@ -223,6 +231,7 @@
   "hears": false,
   "licence": "Apache-2.0",
   "first": false,
+  "stronger": true,
   "architecture": "qwen35moe",
   "files": [
    {

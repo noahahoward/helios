@@ -9,6 +9,7 @@ export enum Standing { away, coming, paused, here, on }
 export struct ModelRow { name: string, line: string, facts: string, standing: Standing, part: float, progress: string, problem: string, best: bool, tight: bool, ours: bool, thinks: bool, group: int }
 export struct AppRow { name: string, allowed: bool, waiting: bool }
 export struct PermissionRow { name: string, why: string, state: string, good: bool, button: string, help: bool, sign: Sign }
+export struct LanguageRow { name: string, on: bool }
 export struct KeyRow { name: string, keys: string, problem: string, listening: bool }
 
 component Title inherits Label { font-size: 26px; font-weight: 700; letter-spacing: -0.3px; }
@@ -125,7 +126,13 @@ export component ModelsView inherits Rectangle {
     callback off;
     callback remove(int);
     callback think(int);
-    ScrollView {
+    // The row of a stronger model worth a look, or -1. And the one the user asked to see.
+    in property <int> suggestion: -1;
+    in property <string> suggestion-name;
+    callback dismiss-suggestion;
+    property <int> wanted: -1;
+    property <int> asked;
+    scroll := ScrollView {
         VerticalLayout {
             padding: 32px;
             padding-top: 28px;
@@ -133,6 +140,13 @@ export component ModelsView inherits Rectangle {
             Title { text: "Models"; }
             Rectangle { height: 6px; }
             Label { text: "The model is the part of Helios that thinks. " + (Advanced.model.on ? "Right now it is not on this computer." : "It runs on this computer, and one is enough."); color: Theme.quiet; }
+            if root.suggestion >= 0 && !Advanced.model.on: HorizontalLayout {
+                padding-top: 14px;
+                spacing: 8px;
+                Quiet { text: "This computer has room for " + root.suggestion-name + ", which may do better with tasks of several steps."; vertical-alignment: center; horizontal-stretch: 1; }
+                VerticalLayout { alignment: center; Push { text: "Show"; accessible-label: "Show " + root.suggestion-name; clicked => { root.wanted = root.suggestion; root.asked += 1; } } }
+                VerticalLayout { alignment: center; IconPush { name: "Do not suggest a stronger model again"; icon: @image-url("icons/close.svg"); icon-size: 12px; clicked => { root.dismiss-suggestion(); } } }
+            }
             if Advanced.model.on: VerticalLayout {
                 padding-top: 20px;
                 Group {
@@ -160,7 +174,21 @@ export component ModelsView inherits Rectangle {
                     VerticalLayout {
                         for model[i] in root.models: VerticalLayout {
                             if model.group == group: VerticalLayout {
+                                // Counts up each time the user asks to see this one.
+                                property <int> called: root.wanted == i ? root.asked : 0;
+                                changed called => {
+                                    if self.called > 0 {
+                                        scroll.content-y = -max(0px, min(self.absolute-position.y - scroll.absolute-position.y - scroll.content-y - 40px, scroll.content-height - scroll.visible-height));
+                                    }
+                                }
                                 if i > 0 && root.models[i - 1].group == group: Rule { }
+                                if root.wanted == i: HorizontalLayout {
+                                    // Kept off the edges, or it would cut the round corners of the group.
+                                    padding-top: 8px;
+                                    padding-left: 16px;
+                                    padding-right: 16px;
+                                    Rectangle { height: 3px; border-radius: 1.5px; background: Theme.sun; }
+                                }
                                 ModelLine {
                                     model: model;
                                     offers-thinking: true;
@@ -474,6 +502,9 @@ export component MainView inherits Rectangle {
     callback off;
     callback think(int);
     callback remove(int);
+    in property <int> suggestion: -1;
+    in property <string> suggestion-name;
+    callback dismiss-suggestion;
     callback new-task;
     callback settings;
     callback act(int);
@@ -499,7 +530,7 @@ export component MainView inherits Rectangle {
         Rectangle {
             horizontal-stretch: 1;
             if root.page == 0: TasksView { requests: root.requests; shortcut: root.shortcut; has-model: root.has-model; show-models => { root.page = 1; } new-task => { root.new-task(); } }
-            if root.page == 1: ModelsView { models: root.models; counts: root.counts; download(i) => { root.download(i); } pause(i) => { root.pause(i); } use(i) => { root.use(i); } off => { root.off(); } remove(i) => { root.remove(i); } think(i) => { root.think(i); } }
+            if root.page == 1: ModelsView { models: root.models; counts: root.counts; suggestion: root.suggestion; suggestion-name: root.suggestion-name; dismiss-suggestion => { root.dismiss-suggestion(); } download(i) => { root.download(i); } pause(i) => { root.pause(i); } use(i) => { root.use(i); } off => { root.off(); } remove(i) => { root.remove(i); } think(i) => { root.think(i); } }
             if root.page == 3: AccountView { name: root.name; answers: root.answers; keeps-talks: root.keeps-talks; has-talks: root.has-talks; set-keeps-talks(on) => { root.set-keeps-talks(on); } show-talks => { root.show-talks(); } delete-talks => { root.delete-talks(); } instructions: root.instructions; notes: root.notes; problem: root.account-problem; set-notes(text) => { root.set-notes(text); } set-name(text) => { root.set-name(text); } set-answers(i) => { root.set-answers(i); } set-instructions(text) => { root.set-instructions(text); } }
             if root.page == 4: ActionsView { actions: root.actions; saves: root.saves-actions; problem: root.actions-problem; set-saves(on) => { root.set-saves-actions(on); } forget(i) => { root.forget-action(i); } forget-all => { root.forget-actions(); } }
             if root.page == 2: PermissionsView { rows: root.rows; apps: root.apps; has-app-list: root.has-app-list; note: root.note; act(i) => { root.act(i); } help(i) => { root.help(i); } allow(i) => { root.allow(i); } add-app => { root.add-app(); } }
@@ -508,6 +539,42 @@ export component MainView inherits Rectangle {
 }
 
 export enum SearchState { away, coming, preparing, here }
+
+// One of many that can be ticked.
+component Choice inherits Rectangle {
+    in property <string> name;
+    in property <bool> on;
+    callback clicked;
+    height: 28px;
+    border-radius: Theme.round-control;
+    background: touch.has-hover ? Theme.pressed.transparentize(45%) : transparent;
+    accessible-role: checkbox;
+    accessible-label: name;
+    accessible-checkable: true;
+    accessible-checked: on;
+    accessible-action-default => { root.clicked(); }
+    focus := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return { root.clicked(); return accept; }
+            reject
+        }
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+    Rectangle {
+        x: 6px;
+        y: 6px;
+        width: 16px;
+        height: 16px;
+        border-radius: 5px;
+        background: root.on ? Theme.sun : transparent;
+        border-width: root.on ? 0px : 1px;
+        border-color: Theme.quiet.transparentize(40%);
+        if root.on: Text { text: "✓"; color: Theme.on-sun; font-size: 11px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; accessible-role: none; }
+    }
+    Label { x: 30px; width: parent.width - 34px; height: parent.height; vertical-alignment: center; text: root.name; font-size: 13px; wrap: no-wrap; overflow: elide; accessible-role: none; }
+    FocusRing { on: focus.has-focus; }
+}
 
 component Setting inherits HorizontalLayout {
     in property <string> name;
@@ -547,6 +614,8 @@ export component SettingsView inherits Rectangle {
     in property <[KeyRow]> keys;
     in property <string> problem;
     callback set-corner(bool);
+    in property <bool> push-to-talk;
+    callback set-push-to-talk(bool);
     // What the shortcut opens: 0 typing, 1 voice.
     in property <int> opens;
     callback set-opens(int);
@@ -574,6 +643,10 @@ export component SettingsView inherits Rectangle {
     in property <string> dictation;
     in property <string> dictation-button;
     in property <bool> dictation-failed;
+    in property <string> languages-line;
+    in property <[LanguageRow]> languages;
+    in-out property <bool> choosing-languages;
+    callback toggle-language(int);
     callback set-replies(int);
     callback set-voice-corner(bool);
     callback change-voice;
@@ -600,6 +673,8 @@ export component SettingsView inherits Rectangle {
                         if i == 1: Rule { }
                         Setting { name: key.name; detail: key.problem; warns: true; Push { text: key.listening ? "Press the keys…" : key.keys; accessible-label: key.name + ": " + (key.listening ? "press the new keys now" : key.keys); clicked => { root.record(i); } } }
                     }
+                    Rule { }
+                    Setting { name: "Hold to talk"; detail: "Keep the shortcut that opens Helios down, speak, and let go to send. A short press works as before."; Toggle { name: "Hold to talk"; on: root.push-to-talk; toggled(on) => { root.set-push-to-talk(on); } } }
                     Rule { }
                     Setting { name: "Bottom left corner"; detail: "Throw the mouse into it to open Helios."; Toggle { name: "Bottom left corner opens Helios"; on: root.corner; toggled(on) => { root.set-corner(on); } } }
                 }
@@ -633,6 +708,21 @@ export component SettingsView inherits Rectangle {
                     if root.voice-problem != "": Rule { }
                     if root.dictation != "": Setting { name: "Better listening"; detail: root.dictation; warns: root.dictation-failed; Push { text: root.dictation-button; accessible-label: root.dictation-button + ", better listening"; clicked => { root.change-dictation(); } } }
                     if root.dictation != "": Rule { }
+                    Setting { name: "Languages you speak"; detail: root.languages-line; Push { text: root.choosing-languages ? "Done" : "Change…"; accessible-label: root.choosing-languages ? "Done choosing languages" : "Change the languages you speak"; clicked => { root.choosing-languages = !root.choosing-languages; } } }
+                    if root.choosing-languages: HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        padding-bottom: 12px;
+                        spacing: 6px;
+                        for column in 3: VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: start;
+                            for language[i] in root.languages: VerticalLayout {
+                                if Math.mod(i, 3) == column: Choice { name: language.name; on: language.on; clicked => { root.toggle-language(i); } }
+                            }
+                        }
+                    }
+                    Rule { }
                     VerticalLayout {
                         padding: 16px;
                         padding-top: 11px;

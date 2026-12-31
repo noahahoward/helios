@@ -8,6 +8,8 @@ pub mod guide;
 #[cfg(unix)]
 pub mod hands;
 pub mod keys;
+#[cfg(unix)]
+pub mod languages;
 pub mod model;
 #[cfg(unix)]
 pub mod shelf;

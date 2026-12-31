@@ -5,6 +5,7 @@ use crate::{
     shelf::{self, Standing},
     words,
 };
+use helios_actions::Group;
 use helios_agent::{Approvals, Phase, Runner};
 use helios_core::{
     ErrorCode, Hold, Point, Problem, Rect, Settings, StopReason,
@@ -14,14 +15,14 @@ use helios_core::{
     session::Session,
     settings::{
         AnswerLength, CURSOR_MOVEMENT, CursorMovement, FULL_ACCESS, FULL_AUTONOMY, HOT_CORNERS, KEEP_IN_MENU_BAR, KEEP_TALKS, KNOWS_HELIOS, OPEN_AT_LOGIN,
-        Opens, POINTER_GOES_ALONG, SHORTCUT_OPENS, USER_ANSWERS, USER_INSTRUCTIONS, USER_NAME, USER_NOTES,
+        Opens, POINTER_GOES_ALONG, PUSH_TO_TALK, SHORTCUT_OPENS, USER_ANSWERS, USER_INSTRUCTIONS, USER_NAME, USER_NOTES,
     },
     tunables,
     watchdog::Watchdog,
 };
 use helios_models::{Fit, Progress, Search, search};
 use helios_platform::{
-    Allowed, App as OtherApp, AppId, Apps, Choice, Cursor, Desk, DeskNews, Overlay, Permission, Permissions, SessionNews, Shortcut, Shortcuts,
+    Allowed, App as OtherApp, AppId, Apps, Choice, Cursor, Desk, DeskNews, Overlay, Permission, Permissions, ScreenReader, SessionNews, Shortcut, Shortcuts,
 };
 use helios_screens::{
     Advanced, AppRow, BarWindow, CardWindow, Command, FileChip, KeyRow, MainWindow, ModelRow, SearchState, SettingsWindow, StatusWindow, Theme, Tray,
@@ -63,6 +64,8 @@ pub struct System {
     pub shortcuts: Box<dyn Shortcuts>,
     /// The app that shows files. It runs everywhere, so it is offered from the start.
     pub files: Option<(AppId, String)>,
+    /// For asking a browser for its page before a task needs it.
+    pub reader: Option<Arc<dyn ScreenReader>>,
     /// None where nobody can talk to Helios.
     pub voice: Option<VoiceParts>,
     /// None if this copy cannot renew itself.
@@ -80,6 +83,9 @@ struct Windows {
 
 pub struct App {
     me: Weak<App>,
+    reader: Option<Arc<dyn ScreenReader>>,
+    /// Looks now and then for browsers that were woken and are not used any more.
+    resting: Timer,
     desk: Rc<dyn Desk>,
     apps: Arc<dyn Apps>,
     settings: Settings,
@@ -133,6 +139,8 @@ pub struct App {
     settings_problem: RefCell<String>,
     shown: RefCell<Option<Phase>>,
     hiding: Timer,
+    /// Runs from the press of the key that opens Helios until it counts as held.
+    holding: Timer,
     asking: Timer,
     allowing: Timer,
     gliding: Timer,
@@ -208,8 +216,10 @@ impl App {
         model.on_news(|| later(App::pump));
         let (mailbox, emergency) = (model.mailbox(), model.emergency.clone());
         let (keys_mailbox, keys_emergency) = (mailbox.clone(), emergency.clone());
-        model.keys = Some(ShortcutKeys::new(system.shortcuts, settings.clone(), move |which| keys_mailbox.pressed(which, &keys_emergency)));
-        model.on_summon = Some(Box::new(|| later(App::summon)));
+        model.keys = Some(ShortcutKeys::new(system.shortcuts, settings.clone(), move |which, down| {
+            if down { keys_mailbox.pressed(which, &keys_emergency) } else { keys_mailbox.released(which) }
+        }));
+        model.on_summon = Some(Box::new(|down| later(move |app| app.summon_key(down))));
         let guide = Guide::new(system.overlay, system.desk.displays());
         let freezer = guide.freezer();
         emergency.register(StopPart::Cursor, move || freezer.freeze());
@@ -227,6 +237,8 @@ impl App {
         let app = Rc::new_cyclic(|me| Self {
             me: me.clone(),
             desk: system.desk,
+            reader: system.reader,
+            resting: Timer::default(),
             apps: system.apps,
             settings,
             shelf,
@@ -268,6 +280,7 @@ impl App {
             settings_problem: RefCell::default(),
             shown: RefCell::default(),
             hiding: Timer::default(),
+            holding: Timer::default(),
             asking: Timer::default(),
             allowing: Timer::default(),
             gliding: Timer::default(),
@@ -275,6 +288,7 @@ impl App {
         });
         APP.with(|current| *current.borrow_mut() = app.me.clone());
         app.connect();
+        app.ears_changed();
         Ok(app)
     }
 
@@ -302,7 +316,7 @@ impl App {
     }
 
     /// Call it once, when the windows can be made.
-    /// `quietly`: only the sun in the menu bar, as after an update.
+    /// `quietly`: only the sun in the menu bar, as after an update. A start at login is as quiet.
     pub fn start(&self, quietly: bool) {
         let me = self.me.clone();
         self.desk.listen(Rc::new(move |news| me.upgrade().is_some_and(|app| app.news(news))));
@@ -315,21 +329,37 @@ impl App {
             keys.worst().cloned()
         };
         self.watch_corners();
+        let me = self.me.clone();
+        self.resting.start(TimerMode::Repeated, tunables::PAGES_CHECK, move || {
+            if let Some(app) = me.upgrade() {
+                app.let_browsers_rest();
+            }
+        });
         self.connect_orb();
         self.connect_update();
         self.guide.borrow_mut().movement = self.settings.get(&CURSOR_MOVEMENT);
         self.show_tray();
         if !self.settings.get(&KNOWS_HELIOS) {
             self.show_welcome()
-        } else if needs_no_window(quietly, self.settings.get(&KEEP_IN_MENU_BAR)) {
-            self.desk.show_in_dock(false)
+        } else if quietly {
+            self.come_up(true)
         } else {
-            self.show_main(None)
+            let me = self.me.clone();
+            self.desk.when_launched(Box::new(move |at_login| {
+                if let Some(app) = me.upgrade() {
+                    app.come_up(at_login);
+                }
+            }));
         }
         if let Some(problem) = problem {
             self.model.borrow_mut().tell(problem);
         }
         self.refresh();
+    }
+
+    /// The window, unless nobody has asked for one.
+    fn come_up(&self, quietly: bool) {
+        if needs_no_window(quietly, self.settings.get(&KEEP_IN_MENU_BAR)) { self.desk.show_in_dock(false) } else { self.show_main(None) }
     }
 
     // News
@@ -530,6 +560,9 @@ impl App {
     /// Before the program ends. The microphone first.
     fn let_go_of_everything(&self) {
         self.end_voice();
+        if let Some(reader) = &self.reader {
+            reader.rest(Duration::ZERO);
+        }
         if let Some(shelf) = &self.shelf {
             shelf.end();
         }
@@ -570,6 +603,27 @@ impl App {
 
     // The bar
 
+    /// A short press does what the shortcut always did, once the key is up. Held, it talks until it is let go.
+    pub fn summon_key(&self, down: bool) {
+        if !down {
+            if self.holding.running() {
+                self.holding.stop();
+                self.summon();
+            } else {
+                self.release_to_send();
+            }
+        } else if self.voice.is_some() && self.settings.get(&PUSH_TO_TALK) {
+            let me = self.me.clone();
+            self.holding.start(TimerMode::SingleShot, tunables::HOLD_TO_TALK, move || {
+                if let Some(app) = me.upgrade() {
+                    app.hold_to_talk();
+                }
+            });
+        } else {
+            self.summon();
+        }
+    }
+
     /// The shortcut. The user decides what it starts.
     pub fn summon(&self) {
         if self.settings.get(&SHORTCUT_OPENS) == Opens::Voice && self.voice.is_some() { self.toggle_voice() } else { self.toggle_bar() }
@@ -591,6 +645,9 @@ impl App {
             self.access.borrow_mut().remember(app.id.clone(), app.name.clone());
         }
         *self.front.borrow_mut() = front.clone();
+        if let Some(app) = &front {
+            self.wake_browser(app);
+        }
         self.bar_is_open.set(true);
         self.bar_returns.set(None);
         self.cover_card();
@@ -617,6 +674,26 @@ impl App {
                 app.keep_keyboard(KEYBOARD_TRIES);
             }
         });
+    }
+
+    /// The first look at the page of a browser takes about two seconds, so it is asked while the user still types. Beside the
+    /// windows, because a browser that is busy answers late.
+    fn wake_browser(&self, app: &OtherApp) {
+        if let Some(reader) = self.reader.clone()
+            && Group::of(&app.id.0) == Some(Group::Browser)
+        {
+            let app = app.clone();
+            std::thread::spawn(move || reader.wake(&app));
+        }
+    }
+
+    /// Not during a task, which may wait a long time for the user and then read on.
+    fn let_browsers_rest(&self) {
+        if let Some(reader) = &self.reader
+            && !self.model.borrow().is_running()
+        {
+            reader.rest(tunables::PAGES_UNUSED);
+        }
     }
 
     /// Whoever opens the bar wants to type at once. macOS does not always let an app come to the front at the first try.
@@ -1061,6 +1138,7 @@ impl App {
                 on_use => |app, row| app.with_model(row, Shelf::choose);
                 on_remove => |app, row| app.with_model(row, Shelf::remove);
                 on_think => |app, row| app.with_model(row, Shelf::think);
+                on_dismiss_suggestion => |app| { if let Some(shelf) = &app.shelf { shelf.stop_suggesting() } };
                 on_set_name => |app, name| { app.keep(&USER_NAME, name.to_string()); app.refresh_account() };
                 on_set_answers => |app, index| app.set_answers(index);
                 on_set_keeps_talks => |app, on| app.set_keeps_talks(on);
@@ -1150,6 +1228,7 @@ impl App {
                 on_set_open_at_login => |app, on| app.set_open_at_login(on);
                 on_set_menu_bar => |app, on| { app.keep(&KEEP_IN_MENU_BAR, on); app.show_tray() };
                 on_set_corner => |app, on| { app.keep(&HOT_CORNERS, on); app.watch_corners() };
+                on_set_push_to_talk => |app, on| app.keep(&PUSH_TO_TALK, on);
                 on_set_opens => |app, index| app.keep(&SHORTCUT_OPENS, if index == 1 { Opens::Voice } else { Opens::Typing });
                 on_set_cursor => |app, index| app.set_cursor(index);
                 on_set_goes_along => |app, on| app.keep(&POINTER_GOES_ALONG, on);
@@ -1323,6 +1402,7 @@ impl App {
         window.set_open_at_login(self.desk.opens_at_login());
         window.set_menu_bar(self.settings.get(&KEEP_IN_MENU_BAR));
         window.set_corner(self.settings.get(&HOT_CORNERS));
+        window.set_push_to_talk(self.settings.get(&PUSH_TO_TALK));
         window.set_opens(i32::from(self.settings.get(&SHORTCUT_OPENS) == Opens::Voice));
         window.set_goes_along(self.settings.get(&POINTER_GOES_ALONG));
         window.set_is_free(self.settings.get(&FULL_AUTONOMY));
@@ -1503,6 +1583,9 @@ impl App {
             welcome.set_has_model(rows.iter().any(|row| matches!(row.standing, helios_screens::Standing::On | helios_screens::Standing::Coming)));
         }
         let Some(main) = &windows.main else { return };
+        let suggestion = shelf.suggestion();
+        main.set_suggestion(suggestion.map_or(-1, |row| row as i32));
+        main.set_suggestion_name(suggestion.and_then(|row| rows.get(row)).map(|row| row.name.clone()).unwrap_or_default());
         main.set_counts(list([0, 1, 2].map(|group| rows.iter().filter(|row| row.group == group).count() as i32)));
         main.set_models(list(rows));
         main.set_has_model(self.has_model());
@@ -1513,7 +1596,8 @@ impl App {
     fn refresh_permissions(&self) {
         let access = self.access.borrow();
         let all = self.settings.get(&FULL_ACCESS);
-        let rows = words::PERMISSIONS.map(|what| words::permission(what, &access, all));
+        let rows =
+            words::PERMISSIONS.map(|what| words::permission(if what == Permission::Microphone { access.voice_permission() } else { what }, &access, all));
         let windows = self.windows.borrow();
         if let Some(main) = &windows.main {
             main.set_rows(list(rows.clone()));
@@ -1535,15 +1619,33 @@ impl App {
         }
     }
 
+    fn permission_of_row(&self, row: i32) -> Option<Permission> {
+        let what = words::PERMISSIONS.get(row as usize).copied()?;
+        Some(if what == Permission::Microphone { self.access.borrow().voice_permission() } else { what })
+    }
+
+    /// The model of better listening came or went, and with it the need for the dictation of the system.
+    fn ears_changed(&self) {
+        let writes_itself = self.voice.as_ref().and_then(|voice| voice.dictation.as_ref()).is_some_and(|shelf| shelf.on().is_some());
+        if self.access.borrow_mut().set_writes_itself(writes_itself) {
+            self.refresh_permissions();
+            if writes_itself {
+                self.forget_dictation_problem();
+            }
+        }
+    }
+
     fn ask_permission(&self, row: i32) {
-        let Some(what) = words::PERMISSIONS.get(row as usize) else { return };
-        self.access.borrow_mut().ask(*what);
+        let Some(what) = self.permission_of_row(row) else { return };
+        self.access.borrow_mut().ask(what);
         self.wait_for_permission();
     }
 
     fn help_permission(&self, row: i32) {
-        let Some(what) = words::PERMISSIONS.get(row as usize).copied() else { return };
-        let steps = if what == Permission::Microphone {
+        let Some(what) = self.permission_of_row(row) else { return };
+        let steps = if what == Permission::Hearing {
+            "1. Open the settings with the button below and switch Helios on.\n2. Quit Helios and open it again."
+        } else if what == Permission::Microphone {
             "1. Open the settings with the button below and switch Helios on.\n2. Do the same under Speech Recognition, on the page beside it.\n\
              3. Quit Helios and open it again."
         } else {
@@ -1708,6 +1810,8 @@ mod tests {
     mod voice;
 
     thread_local!(static UPDATER: RefCell<Option<crate::update::Updater>> = const { RefCell::new(None) });
+    thread_local!(static EARS: RefCell<Option<Shelf>> = const { RefCell::new(None) });
+    thread_local!(static PAGES: RefCell<Option<Arc<dyn ScreenReader>>> = const { RefCell::new(None) });
 
     struct Paper;
     impl Platform for Paper {
@@ -1833,8 +1937,10 @@ mod tests {
                     sound: Arc::new(voice.clone()),
                     listener: Box::new(voice.clone()),
                     speaker: Box::new(voice.clone()),
-                    dictation: None,
+                    dictation: EARS.take(),
+                    languages: vec!["en-US".into(), "de-DE".into()],
                 }),
+                reader: PAGES.take(),
                 updater: UPDATER.take(),
             };
             let (shelf, runner) = make(&folder, &settings);
@@ -1897,6 +2003,45 @@ mod tests {
         b.app.windows.borrow_mut().open.clear();
         b.app.start(true);
         assert_eq!(b.open(), ["main"], "tests run without the sun");
+    }
+
+    /// Whoever only logs in has not asked for a window either.
+    #[test]
+    fn starts_at_login_without_a_window() {
+        let b = Bench::known("login");
+        b.desk.holds_launch.set(true);
+        b.app.windows.borrow_mut().open.clear();
+        b.app.start(false);
+        assert!(b.open().is_empty(), "the system says only when it has launched Helios how it did");
+        b.app.settings.set(&KEEP_IN_MENU_BAR, &true).unwrap();
+        b.desk.take_log();
+        b.desk.launched(true);
+        assert!(b.open().is_empty() && b.desk.take_log() == ["dock false"]);
+        b.app.come_up(false);
+        assert_eq!(b.open(), ["main"], "started by hand");
+    }
+
+    /// Only a browser is asked ahead, and it is let go again when nothing runs.
+    #[test]
+    fn a_browser_in_front_is_asked_for_its_page_when_the_bar_opens() {
+        let screen = FakeScreen::new("com.apple.Safari", "Safari", vec![]);
+        screen.world().asleep = Some((0, vec![]));
+        PAGES.set(Some(screen.clone()));
+        let b = Bench::known("pages");
+        b.app.open_bar();
+        assert!(!screen.world().is_waking, "Finder and the like are left alone");
+        b.app.close_bar(false);
+        *b.front.0.lock().unwrap() = OtherApp { pid: 7, id: AppId("com.apple.Safari".into()), name: "Safari".into() };
+        b.app.open_bar();
+        b.until("asked", |_| screen.world().is_waking);
+        b.app.let_browsers_rest();
+        assert_eq!(screen.world().log, ["rest 600"]);
+        b.app.close_bar(false);
+        b.ask("work", false);
+        b.app.let_browsers_rest();
+        assert_eq!(screen.world().log.len(), 1, "not while a task runs");
+        b.app.let_go_of_everything();
+        assert_eq!(screen.world().log.last().map(String::as_str), Some("rest 0"), "nothing stays awake behind Helios");
     }
 
     #[test]

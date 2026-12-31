@@ -3,13 +3,13 @@ import { BarView, FileChip } from "bar.slint";
 import { StatusView, Line } from "status.slint";
 import { CardView, Fact, TypedPart, KeySign } from "card.slint";
 import { ActionRow } from "actions.slint";
-import { MainView, SettingsView, WelcomeView, AppRow, PermissionRow, KeyRow, Sign, ModelRow, Standing, SearchState } from "pages.slint";
+import { MainView, SettingsView, WelcomeView, AppRow, PermissionRow, KeyRow, LanguageRow, Sign, ModelRow, Standing, SearchState } from "pages.slint";
 import { OrbView, OrbFace } from "orb.slint";
 import { Theme } from "theme.slint";
 import { UpdateView } from "update.slint";
 import { Advanced, Source, SourceState, Trial } from "advanced.slint";
 import { Glow } from "sun.slint";
-export { ActionRow, Palette, Theme, Advanced, Source, SourceState, Trial, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, SearchState, Fact, TypedPart, KeySign, OrbFace }
+export { ActionRow, Palette, Theme, Advanced, Source, SourceState, Trial, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, LanguageRow, SearchState, Fact, TypedPart, KeySign, OrbFace }
 
 export enum Command { ask, talk, open, settings, about, licences, updates, project, pause, resume, stop, quit }
 
@@ -226,6 +226,9 @@ export component MainWindow inherits Framed {
     callback off <=> view.off;
     callback remove <=> view.remove;
     callback think <=> view.think;
+    in property <int> suggestion <=> view.suggestion;
+    in property <string> suggestion-name <=> view.suggestion-name;
+    callback dismiss-suggestion <=> view.dismiss-suggestion;
     callback new-task <=> view.new-task;
     callback settings <=> view.settings;
     callback act <=> view.act;
@@ -264,6 +267,8 @@ export component SettingsWindow inherits Framed {
     callback set-auto-update <=> view.set-auto-update;
     in property <bool> corner <=> view.corner;
     callback set-corner <=> view.set-corner;
+    in property <bool> push-to-talk <=> view.push-to-talk;
+    callback set-push-to-talk <=> view.set-push-to-talk;
     in property <int> opens <=> view.opens;
     callback set-opens <=> view.set-opens;
     callback record <=> view.record;
@@ -274,6 +279,10 @@ export component SettingsWindow inherits Framed {
     in property <string> dictation <=> view.dictation;
     in property <string> dictation-button <=> view.dictation-button;
     in property <bool> dictation-failed <=> view.dictation-failed;
+    in property <string> languages-line <=> view.languages-line;
+    in property <[LanguageRow]> languages <=> view.languages;
+    in-out property <bool> choosing-languages <=> view.choosing-languages;
+    callback toggle-language <=> view.toggle-language;
     callback set-replies <=> view.set-replies;
     callback set-voice-corner <=> view.set-voice-corner;
     callback change-voice <=> view.change-voice;

@@ -24,8 +24,9 @@ pub struct Access {
     system: Arc<dyn Permissions>,
     pub control: Allowed,
     pub screen: Allowed,
-    /// Microphone and dictation. One of the two is not enough.
+    /// Microphone and dictation, and one of the two is not enough. Only the microphone if Helios writes down speech itself.
     pub voice: Allowed,
+    writes_itself: bool,
     apps: Vec<KnownApp>,
     waits: Option<(Awaited, u32)>,
     asked: Vec<Permission>,
@@ -34,7 +35,8 @@ pub struct Access {
 impl Access {
     /// `always` are apps to offer from the start: the one that shows files runs everywhere, and most tasks need it.
     pub fn new(system: Arc<dyn Permissions>, always: Option<(AppId, String)>) -> Self {
-        let mut access = Self { system, control: Allowed::No, screen: Allowed::No, voice: Allowed::No, apps: vec![], waits: None, asked: vec![] };
+        let mut access =
+            Self { system, control: Allowed::No, screen: Allowed::No, voice: Allowed::No, writes_itself: false, apps: vec![], waits: None, asked: vec![] };
         if let Some((id, name)) = always {
             access.remember(id, name);
         }
@@ -57,7 +59,7 @@ impl Access {
 
     /// Looks without ever asking the user anything. True if something changed.
     pub fn refresh(&mut self) -> bool {
-        let now = [Permission::Control, Permission::Screen, Permission::Microphone].map(|what| self.system.state(what));
+        let now = [Permission::Control, Permission::Screen, self.voice_permission()].map(|what| self.system.state(what));
         let mut changed = now != [self.control, self.screen, self.voice];
         [self.control, self.screen, self.voice] = now;
         for app in &mut self.apps {
@@ -66,6 +68,17 @@ impl Access {
             app.is_allowed = is_allowed;
         }
         changed
+    }
+
+    /// What voice needs, which the model of better listening changes.
+    pub fn voice_permission(&self) -> Permission {
+        if self.writes_itself { Permission::Hearing } else { Permission::Microphone }
+    }
+
+    /// True if something changed.
+    pub fn set_writes_itself(&mut self, writes_itself: bool) -> bool {
+        let is_new = std::mem::replace(&mut self.writes_itself, writes_itself) != writes_itself;
+        self.refresh() || is_new
     }
 
     /// The button of a permission. The first time the system may ask with a dialog of its own. For using apps macOS often shows
@@ -79,7 +92,8 @@ impl Access {
         if !first || what == Permission::Control {
             self.system.open_settings(what);
         }
-        self.waits = Some((if what == Permission::Microphone { Awaited::Voice } else { Awaited::Anything }, PATIENCE));
+        let is_voice = matches!(what, Permission::Microphone | Permission::Hearing);
+        self.waits = Some((if is_voice { Awaited::Voice } else { Awaited::Anything }, PATIENCE));
     }
 
     /// Help is for those who have tried.

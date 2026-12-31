@@ -25,6 +25,9 @@ pub const ANYWAY: Key<String> = Key { name: "models.anyway", fallback: String::n
 /// The model that is asked about hard jobs, if the user has chosen one. It may be the one that is switched on.
 pub const THINKING: Key<String> = Key { name: "models.thinking", fallback: String::new };
 
+/// The user does not want to be told about a stronger model.
+pub const NO_SUGGESTION: Key<bool> = Key { name: "models.noSuggestion", fallback: || false };
+
 /// A brief, the thought about it and the plan fit into this many tokens.
 pub const THINKING_CONTEXT: u64 = 16_384;
 
@@ -184,6 +187,27 @@ impl Shelf {
             }
         };
         self.0.entries.iter().map(row).collect()
+    }
+
+    /// The row of a stronger model to point to: a light one is on, and this computer has room for more.
+    pub fn suggestion(&self) -> Option<usize> {
+        if self.0.settings.get(&NO_SUGGESTION) {
+            return None;
+        }
+        let rows = self.rows();
+        let on = rows.iter().find(|row| row.standing == Standing::On)?;
+        if !on.entry.is_light() {
+            return None;
+        }
+        rows.iter().position(|row| {
+            let is_free = !matches!(row.standing, Standing::On | Standing::Coming(_));
+            row.entry.stronger && row.fit == Fit::Fits && is_free && row.entry.bytes() > on.entry.bytes()
+        })
+    }
+
+    pub fn stop_suggesting(&self) {
+        let _ = self.0.settings.set(&NO_SUGGESTION, &true);
+        self.wake();
     }
 
     /// The model that is switched on and here.
@@ -427,6 +451,7 @@ mod tests {
             hears: false,
             licence: "MIT".into(),
             first: false,
+            stronger: name == "large",
             architecture: "qwen35".into(),
             files: vec![file(Role::Weights, "w"), file(Role::Vision, "v")],
         }
@@ -477,6 +502,27 @@ mod tests {
             self.shelf.end();
             let _ = fs::remove_dir_all(&self.folder);
         }
+    }
+
+    /// Only where a light model is on, the stronger one fits well and nobody has waved it away.
+    #[test]
+    fn a_stronger_model_is_pointed_to_once_there_is_room() {
+        let mut b = Bench::new("stronger");
+        assert_eq!(b.shelf.suggestion(), None, "without a model there is nothing to improve on");
+        b.shelf.download("light");
+        b.until("light", |standing| *standing == Standing::On);
+        assert_eq!(b.shelf.suggestion(), None, "the files of a test are tiny, so nothing is larger than the one that is on");
+        let mut larger = entry("large");
+        larger.files[0].bytes *= 100;
+        let settings = Settings::open(&b.folder.join("settings.json"));
+        let library = Library { own: b.folder.join("own"), shared: None };
+        let keeper = Keeper::new(Arc::new(NoCages), "/engine".into(), b.folder.join("run"), |_| Ok(1));
+        let entries = vec![entry("light"), larger];
+        b.shelf = Shelf::with((entries, &MAIN), library, keeper, Arc::new(Small), b.net.clone(), settings, Duration::from_millis(1));
+        assert_eq!(b.shelf.suggestion(), Some(1));
+        b.shelf.stop_suggesting();
+        assert_eq!(b.shelf.suggestion(), None);
+        assert_eq!(Bench::shelf(&b.folder, b.net.clone()).suggestion(), None, "for good");
     }
 
     /// One click, and Helios can answer.

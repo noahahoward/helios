@@ -928,3 +928,106 @@ fn a_card_that_appears_meanwhile_also_stops_talk_and_another_task() {
         assert_eq!(rig.judged(1, judged), [Order::ConfirmOnScreen]);
     }
 }
+
+impl Rig {
+    /// The key goes down. The microphone hears a moment later.
+    fn press(&mut self) {
+        let was_open = self.control.is_open();
+        self.control.hold(self.now).unwrap();
+        if !was_open {
+            self.mic(Mic::Open { echo_is_removed: true });
+        }
+    }
+    fn let_go_of_the_key(&mut self) {
+        self.control.release(self.now);
+        self.pump();
+    }
+}
+
+#[test]
+fn what_is_said_while_the_key_is_held_is_sent_when_it_is_let_go() {
+    let mut rig = Rig::off();
+    rig.press();
+    rig.sound(VOICE, 400);
+    rig.sound(QUIET, 2_000);
+    rig.sound(VOICE, 400);
+    assert_eq!(rig.log(), ["open", "begin 1"], "a pause ends nothing while the key is down");
+    rig.let_go_of_the_key();
+    assert_eq!(rig.log(), ["finish", "close"]);
+    assert!(!rig.control.is_open() && matches!(rig.control.state(), State::Hearing(_)), "the final words are still to come");
+    rig.control.set_can_judge(true);
+    rig.words(1, "uh", true);
+    assert_eq!(rig.orders, task("uh"), "who holds a key means Helios, so nothing is judged or taken for mumbling");
+    assert_eq!(rig.control.state(), State::Off);
+}
+
+#[test]
+fn a_held_key_with_nothing_said_sends_nothing() {
+    let mut rig = Rig::off();
+    rig.press();
+    rig.sound(QUIET, 2_000);
+    rig.let_go_of_the_key();
+    assert_eq!((rig.log(), rig.control.state(), rig.hold()), (vec!["open".into(), "close".into()], State::Off, None));
+    assert!(rig.orders.is_empty());
+}
+
+#[test]
+fn a_key_held_while_voice_is_on_ends_only_the_sentence() {
+    let mut rig = Rig::new(true);
+    rig.press();
+    rig.sound(VOICE, 400);
+    rig.let_go_of_the_key();
+    assert_eq!(rig.log(), ["open", "begin 1", "finish"]);
+    rig.words(1, "open the notes", true);
+    assert_eq!((rig.orders.clone(), rig.control.is_open()), (task("open the notes"), true));
+}
+
+/// A stop, or anything else that ends voice, also ends what the key was doing.
+#[test]
+fn letting_go_after_a_stop_does_nothing() {
+    for ends in [VoiceControl::quiet, VoiceControl::end] {
+        let mut rig = Rig::off();
+        rig.press();
+        rig.sound(VOICE, 400);
+        ends(&mut rig.control, rig.now);
+        assert!(!rig.control.is_open(), "it was open only for the key");
+        rig.log();
+        rig.let_go_of_the_key();
+        assert_eq!((rig.log(), rig.control.state(), rig.orders.len()), (vec![], State::Off, 0));
+    }
+}
+
+/// Also while the final words are awaited: then the recogniser has to forget them.
+#[test]
+fn an_end_after_the_key_was_let_go_drops_the_sentence() {
+    let mut rig = Rig::off();
+    rig.press();
+    rig.sound(VOICE, 400);
+    rig.let_go_of_the_key();
+    rig.log();
+    rig.control.end(rig.now);
+    assert_eq!(rig.log(), ["cancel"]);
+    rig.words(1, "delete everything", true);
+    assert_eq!((rig.control.state(), rig.orders.len()), (State::Off, 0));
+}
+
+/// The news that the key was let go can get lost. The microphone does not stay open for that.
+#[test]
+fn a_key_that_is_never_let_go_counts_as_let_go_after_a_minute() {
+    let mut rig = Rig::off();
+    rig.press();
+    rig.talk(62);
+    assert!(!rig.control.is_open());
+    assert_eq!(rig.log().iter().filter(|line| *line == "close").count(), 1);
+}
+
+#[test]
+fn a_held_key_never_answers_a_card() {
+    let mut rig = Rig::off();
+    rig.control.set_scene(Scene::Approval);
+    rig.press();
+    rig.sound(VOICE, 400);
+    rig.let_go_of_the_key();
+    rig.words(1, "yes, allow it", true);
+    assert_eq!(rig.orders, [Order::ConfirmOnScreen]);
+}

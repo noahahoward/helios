@@ -49,10 +49,14 @@ impl FakeShortcuts {
     }
 
     pub fn press(&self, keys: Keys) {
+        self.turn(keys, true);
+        self.turn(keys, false);
+    }
+    /// The key goes down, or comes up again.
+    fn turn(&self, keys: Keys, down: bool) {
         let found: Vec<_> = self.active.borrow().values().filter(|(mine, _)| *mine == keys).map(|(_, pressed)| pressed.clone()).collect();
         for pressed in found {
-            pressed(true);
-            pressed(false);
+            pressed(down);
         }
     }
 }
@@ -115,6 +119,7 @@ impl Permissions for FakePermissions {
             Permission::Screen if granted.screen => Allowed::All,
             Permission::Microphone if granted.microphone && granted.dictation => Allowed::All,
             Permission::Microphone if granted.microphone || granted.dictation => Allowed::Some,
+            Permission::Hearing if granted.microphone => Allowed::All,
             _ => Allowed::No,
         }
     }
@@ -132,6 +137,7 @@ impl Permissions for FakePermissions {
 }
 
 type Tell = Rc<dyn Fn(DeskNews) -> bool>;
+type Then = Box<dyn FnOnce(bool)>;
 
 /// A desktop without windows. Tests say what the user does and read what Helios did.
 #[derive(Default)]
@@ -148,9 +154,16 @@ pub struct FakeDesk {
     pub files: RefCell<Vec<PathBuf>>,
     pub mouse_at: Cell<Point>,
     pub presses: Cell<u32>,
+    /// The system has not finished launching Helios yet. `launched` says how it did.
+    pub holds_launch: Cell<bool>,
+    then: RefCell<Option<Then>>,
 }
 
 impl FakeDesk {
+    pub fn launched(&self, at_login: bool) {
+        let then = self.then.take().expect("somebody waits for the launch");
+        then(at_login);
+    }
     pub fn tell(&self, news: DeskNews) -> bool {
         let tell = self.tell.borrow().clone();
         tell.is_some_and(|tell| tell(news))
@@ -215,6 +228,13 @@ impl Desk for FakeDesk {
     }
     fn step_back(&self, to: &App) {
         self.note(format!("back to {}", to.name));
+    }
+    fn when_launched(&self, then: Box<dyn FnOnce(bool)>) {
+        if self.holds_launch.get() {
+            *self.then.borrow_mut() = Some(then);
+        } else {
+            then(false);
+        }
     }
     fn show_in_dock(&self, shown: bool) {
         self.note(format!("dock {shown}"));

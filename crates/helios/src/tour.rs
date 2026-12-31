@@ -174,6 +174,7 @@ fn with(folder: &Path, steps: fn(&Rc<Tour>) -> Vec<Step>) -> Result<(), Box<dyn 
         session: Box::new(MacSession::default()),
         shortcuts: Box::new(MacShortcuts::new(main)),
         files: Some((AppId("com.apple.finder".into()), "Finder".into())),
+        reader: None,
         voice: None, // nobody has asked for the microphone here
         updater: None,
     };

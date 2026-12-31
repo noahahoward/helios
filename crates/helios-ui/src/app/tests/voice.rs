@@ -3,8 +3,9 @@ use super::*;
 use helios_actions::Category;
 use helios_agent::{Answer, Reply, TaskOrigin};
 use helios_core::StopSignal;
+use helios_core::settings::{PUSH_TO_TALK, VOICE_LANGUAGES};
 use helios_engine::{Keeper, Model};
-use helios_platform::Mic;
+use helios_platform::{Computer, Mic};
 use helios_screens::{OrbFace, VoiceSign};
 use helios_voice::{SPOKEN_REPLIES, SpokenReplies};
 use std::thread::sleep;
@@ -645,6 +646,129 @@ fn the_bar_and_dialogs_end_voice() {
         assert!(!b.shortcuts.has(ESCAPE) && !b.app.speaks_now(), "Escape belongs to the dialog");
     });
     b.check();
+}
+
+/// Held, the key that opens Helios talks; a short press is what it always was.
+#[test]
+fn holding_the_shortcut_talks_and_letting_go_sends() {
+    let b = Bench::known("voice-hold").allowed();
+    // The system tells the main thread through the event loop, which tests do not have.
+    let key = |down| b.app.summon_key(down);
+    key(true);
+    assert!(!b.voice.is_open() && !b.app.bar_is_open.get(), "nobody knows yet which it is");
+    key(false);
+    assert!(b.app.bar_is_open.get() && !b.voice.is_open(), "a short press opens the bar");
+    key(true);
+    b.until("it listens", |b| b.voice.is_open());
+    assert!(!b.app.bar_is_open.get());
+    b.voice.tell(Mic::Open { echo_is_removed: true });
+    b.voice.talks();
+    b.voice.pauses();
+    b.hear();
+    key(false);
+    assert!(!b.voice.is_open() && orb_is_shown(), "closed at once, and the words are still to come");
+    b.voice.understands("open the report", true);
+    b.until("sent", |b| b.seen().len() == 1);
+    b.until("gone", |_| !orb_is_shown());
+    assert_eq!(b.seen()[0].1, "open the report");
+    // With the switch off the key acts when it goes down, as before.
+    b.app.settings.set(&PUSH_TO_TALK, &false).unwrap();
+    key(true);
+    assert!(b.app.bar_is_open.get());
+    key(false);
+    assert!(b.app.bar_is_open.get());
+}
+
+/// Without the permission there is nothing to talk to, and letting go changes nothing.
+#[test]
+fn holding_the_shortcut_without_the_microphone_shows_what_is_missing() {
+    let b = Bench::known("voice-hold-denied");
+    b.app.summon_key(true);
+    b.until("the page", |b| b.app.windows.borrow().main.as_ref().unwrap().get_page() == 2);
+    b.app.summon_key(false);
+    assert!(!b.voice.is_open() && !b.app.bar_is_open.get());
+}
+
+/// The languages of the computer are ticked until the user ticks others.
+#[test]
+fn the_languages_are_chosen_in_the_settings() {
+    let b = Bench::known("voice-languages");
+    b.app.show_settings();
+    let settings = b.app.windows.borrow().settings.as_ref().unwrap().clone_strong();
+    let ticked = || settings.get_languages().iter().filter(|one| one.on).map(|one| one.name.to_string()).collect::<Vec<_>>();
+    assert_eq!(ticked(), ["English", "German"]);
+    assert_eq!(settings.get_languages_line(), "English, German. Without better listening, only English is heard.");
+    let french = settings.get_languages().iter().position(|one| one.name == "French").unwrap();
+    settings.invoke_toggle_language(french as i32);
+    assert_eq!(ticked(), ["English", "French", "German"]);
+    assert_eq!(b.app.settings.get(&VOICE_LANGUAGES), "en\nde\nfr");
+    settings.invoke_toggle_language(french as i32);
+    assert_eq!(ticked(), ["English", "German"]);
+}
+
+/// The model of better listening, as if it were downloaded: the files have their size and take no room.
+fn better_listening(name: &str, on: bool) -> (Shelf, std::path::PathBuf) {
+    let folder = std::env::temp_dir().join(format!("helios-ears-{name}-{}", std::process::id()));
+    let library = helios_models::Library { own: folder.clone(), shared: None };
+    let entry = helios_models::catalog::dictation(FakeComputer.memory());
+    for file in &entry.files {
+        let place = library.place(file);
+        std::fs::create_dir_all(place.parent().unwrap()).unwrap();
+        std::fs::File::create(place).unwrap().set_len(file.bytes).unwrap();
+    }
+    let settings = Settings::open(&folder.join("settings.json"));
+    if on {
+        settings.set(&shelf::DICTATION, &entry.name).unwrap();
+    }
+    let cages = Arc::new(ScriptedServer::default());
+    let keeper = Keeper::new(cages.clone(), "/engine".into(), folder.join("run"), |_| Ok(1));
+    let fetch = Arc::new(helios_models::CagedFetch { cages, program: "/none".into() });
+    (Shelf::dictation(library, keeper, Arc::new(FakeComputer), fetch, settings), folder)
+}
+
+/// With better listening on, this computer's own dictation has nothing to do, so nobody is asked to allow it.
+#[test]
+fn with_better_listening_only_the_microphone_is_asked_for() {
+    let (ears, folder) = better_listening("only-mic", true);
+    EARS.set(Some(ears.clone()));
+    let b = Bench::known("voice-own-ears");
+    let row = |b: &Bench| slint::Model::row_data(&b.app.windows.borrow().main.as_ref().unwrap().get_rows(), 2).unwrap();
+    assert_eq!(row(&b).name, "Microphone");
+    b.app.toggle_voice();
+    assert!(!b.voice.is_open() && b.permissions.log().is_empty());
+    b.app.ask_permission(2);
+    assert_eq!(b.permissions.log(), ["ask Hearing"]);
+    b.permissions.set(|granted| granted.microphone = true);
+    b.desk.tell(DeskNews::CameToFront);
+    b.app.access.borrow_mut().tick();
+    assert!(!b.app.access.borrow().is_waiting(), "there is no second question");
+    assert!(row(&b).good && row(&b).state == "Allowed");
+    b.app.toggle_voice();
+    assert!(b.voice.is_open());
+    // Without the model the dictation of the system is needed again.
+    b.app.change_dictation();
+    b.turn();
+    assert_eq!(row(&b).name, "Microphone and dictation");
+    assert!(!b.voice.is_open() && !row(&b).good);
+    b.app.toggle_voice();
+    assert!(!b.voice.is_open());
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn better_listening_takes_away_what_the_old_dictation_complained_about() {
+    let (ears, folder) = better_listening("old-complaint", false);
+    EARS.set(Some(ears));
+    let b = Bench::known("voice-old-complaint").allowed();
+    b.voice.refuse(Some(ErrorCode::VoiceFilesMissing));
+    b.app.toggle_voice();
+    b.check();
+    b.app.act();
+    let settings = b.app.windows.borrow().settings.as_ref().unwrap().clone_strong();
+    assert!(settings.get_voice_problem().contains("Dictation"));
+    settings.invoke_change_dictation();
+    assert!(settings.get_voice_problem().is_empty(), "{}", settings.get_voice_problem());
+    let _ = std::fs::remove_dir_all(folder);
 }
 
 /// The first use shows what the permission is for. Only the button there makes the system ask, and nothing opens by itself.

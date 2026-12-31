@@ -46,6 +46,7 @@ impl Permissions for MacPermissions {
             // SAFETY: only looks, shows nothing.
             Permission::Screen if unsafe { CGPreflightScreenCaptureAccess() } => Allowed::All,
             Permission::Microphone => crate::listen::allowed(),
+            Permission::Hearing if crate::listen::hears() => Allowed::All,
             // The camera comes later.
             _ => Allowed::No,
         }
@@ -63,6 +64,7 @@ impl Permissions for MacPermissions {
             // SAFETY: shows macOS's own dialog.
             (Permission::Screen, _) => _ = unsafe { CGRequestScreenCaptureAccess() },
             (Permission::Microphone, _) => crate::listen::ask(),
+            (Permission::Hearing, _) => crate::listen::ask_microphone(),
             _ => {}
         }
     }
@@ -73,7 +75,7 @@ impl Permissions for MacPermissions {
             Permission::Screen => "Privacy_ScreenCapture",
             // Two switches on two pages: first the one that is missing.
             Permission::Microphone if crate::listen::hears() => "Privacy_SpeechRecognition",
-            Permission::Microphone => "Privacy_Microphone",
+            Permission::Microphone | Permission::Hearing => "Privacy_Microphone",
             Permission::Camera => "Privacy_Camera",
         };
         let address = format!("x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?{page}");

@@ -25,6 +25,16 @@ fn draw<T: ComponentHandle>(name: &str, dark: bool, height: u32, width: u32, scr
     draw_over(name, dark, height, width, screen, |_, _| Rgb8Pixel::default());
 }
 
+/// A click into a window nobody sees. The pointer of this computer stays where it is.
+fn click<T: ComponentHandle>(screen: &T, x: f32, y: f32) {
+    use slint::platform::{PointerEventButton::Left, WindowEvent};
+    let position = slint::LogicalPosition::new(x, y);
+    screen.window().dispatch_event(WindowEvent::PointerMoved { position });
+    screen.window().dispatch_event(WindowEvent::PointerPressed { position, button: Left });
+    screen.window().dispatch_event(WindowEvent::PointerReleased { position, button: Left });
+    slint::platform::update_timers_and_animations();
+}
+
 /// `behind` is what a window without a background of its own stands in front of.
 fn draw_over<T: ComponentHandle>(name: &str, dark: bool, height: u32, width: u32, screen: &T, behind: impl Fn(u32, u32) -> Rgb8Pixel) {
     let window = LAST.with(|last| last.borrow().clone()).expect("a window");
@@ -452,16 +462,18 @@ fn every_screen() {
                     best: true,
                     ..model("Holo 3.1 9B", "Made for using apps. The best start for most Macs.", "6.5 GB, sees pictures, by H Company", Standing::Away, 0)
                 },
-                model("Qwen3.5 4B", "Quick answers with little memory.", "3.4 GB, sees pictures, by Alibaba", Standing::Here, 0),
+                model("Qwen3.5 4B", "Quick answers with little memory.", "3.4 GB, sees pictures, by Alibaba", Standing::On, 0),
                 ModelRow {
                     part: 0.7,
                     progress: "Paused at 6.4 of 9.1 GB".into(),
                     problem: "No internet connection. Only downloads need one.".into(),
                     ..model("MiniCPM5 15B", "Very quick for its size. Reads text only.", "9.1 GB, text only, by OpenBMB", Standing::Paused, 0)
                 },
-                model("MiniCPM-o 5.5", "Large and quick.", "22.3 GB, sees pictures, by OpenBMB", Standing::On, 1),
+                ModelRow { thinks: true, ..model("MiniCPM-o 5.5", "Large and quick.", "22.3 GB, sees pictures, by OpenBMB", Standing::Here, 1) },
                 ModelRow { ..model("Muse-Glimmer 1.5 30B", "Careful and clever, but slow.", "17.4 GB, sees pictures, by Meta", Standing::Away, 2) },
             ]));
+            main.set_suggestion(4);
+            main.set_suggestion_name("MiniCPM-o 5.5".into());
             main.set_name("Ada Lovelace".into());
             main.set_initial("A".into());
             let saved = |words: &str, detail: &str| ActionRow { words: words.into(), detail: detail.into() };
@@ -486,6 +498,27 @@ fn every_screen() {
             let app = |name: &str, allowed, waiting| AppRow { name: name.into(), allowed, waiting };
             main.set_apps(list(vec![app("Safari", true, false), app("Mail", false, false), app("Notes", false, true), app("Finder", true, false)]));
             draw(name, dark, if name == "models" { 960 } else { 600 }, 900, &main);
+            if name == "models" {
+                draw("models-small-window", dark, 560, 720, &main);
+                // "Show" on the line about a stronger model, which is further down than a small window reaches.
+                click(&main, 614.0, 130.0);
+                draw("models-shown", dark, 560, 720, &main);
+            }
+            if name == "permissions" {
+                let ears = PermissionRow { name: "Microphone".into(), state: "Allowed".into(), good: true, button: "".into(), ..voice.clone() };
+                main.set_rows(list(vec![control.clone(), screen.clone(), ears]));
+                draw("permissions-own-ears", dark, 600, 900, &main);
+            }
+            if name == "actions" {
+                let long = "search for the opening hours of the library on the corner of the market square and read them to me";
+                let detail = "In Brave Browser on a-rather-long-name-of-a-site.example.com. Used 12 times, last 30 days ago.";
+                main.set_actions(list(vec![saved(long, detail), saved("open new tab", "In Brave Browser. Used once, last yesterday.")]));
+                draw("actions-long", dark, 600, 720, &main);
+                main.set_actions(list(vec![]));
+                main.set_saves_actions(false);
+                main.set_actions_problem("The list could not be saved. It holds until Helios quits.".into());
+                draw("actions-none", dark, 600, 900, &main);
+            }
         }
 
         let settings = SettingsWindow::new().unwrap();
@@ -505,7 +538,50 @@ fn every_screen() {
         settings.set_search_progress("24 of 60 MB".into());
         settings.set_replies(1);
         settings.set_voice_corner(true);
-        draw("settings", dark, 1015, 560, &settings);
+        settings.set_push_to_talk(true);
+        settings.set_dictation("Better listening is on. It runs only here.".into());
+        settings.set_dictation_button("Remove".into());
+        settings.set_languages_line("English, German. Without better listening, only English is heard.".into());
+        let names = [
+            "Arabic",
+            "Cantonese",
+            "Chinese",
+            "Czech",
+            "Danish",
+            "Dutch",
+            "English",
+            "Filipino",
+            "Finnish",
+            "French",
+            "German",
+            "Greek",
+            "Hindi",
+            "Hungarian",
+            "Indonesian",
+            "Italian",
+            "Japanese",
+            "Korean",
+            "Macedonian",
+            "Malay",
+            "Persian",
+            "Polish",
+            "Portuguese",
+            "Romanian",
+            "Russian",
+            "Spanish",
+            "Swedish",
+            "Thai",
+            "Turkish",
+            "Vietnamese",
+        ];
+        settings.set_languages(list(names.map(|name| LanguageRow { name: name.into(), on: matches!(name, "English" | "German") }).to_vec()));
+        draw("settings", dark, 1140, 560, &settings);
+        settings.set_choosing_languages(true);
+        settings.show().unwrap();
+        settings.window().set_size(slint::LogicalSize::new(560.0, 860.0));
+        settings.invoke_show_voice();
+        draw("settings-languages", dark, 860, 560, &settings);
+        settings.set_choosing_languages(false);
         settings.set_replies(2);
         settings.set_voice_problem(
             "macOS cannot turn speech into text on this Mac yet. Switch Dictation on, add your language and wait until macOS has loaded it.".into(),

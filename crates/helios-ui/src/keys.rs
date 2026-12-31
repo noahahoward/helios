@@ -34,7 +34,8 @@ pub fn is_allowed(which: Shortcut, keys: Keys) -> bool {
     keys.modifiers & (COMMAND | ALT | CONTROL) != 0 || (which == Shortcut::Stop && keys.code == CODES[0])
 }
 
-type Pressed = Arc<dyn Fn(Shortcut) + Send + Sync>;
+/// Which key, and whether it went down or came up.
+type Pressed = Arc<dyn Fn(Shortcut, bool) + Send + Sync>;
 
 pub struct ShortcutKeys {
     system: Box<dyn Shortcuts>,
@@ -51,7 +52,7 @@ pub struct ShortcutKeys {
 }
 
 impl ShortcutKeys {
-    pub fn new(system: Box<dyn Shortcuts>, settings: Settings, pressed: impl Fn(Shortcut) + Send + Sync + 'static) -> Self {
+    pub fn new(system: Box<dyn Shortcuts>, settings: Settings, pressed: impl Fn(Shortcut, bool) + Send + Sync + 'static) -> Self {
         let keys = Shortcut::ALL.iter().map(|which| (*which as u8, settings.get(setting(*which)))).collect();
         Self { system, settings, pressed: Arc::new(pressed), keys, problems: BTreeMap::new(), registered: BTreeSet::new(), is_unsaved: false }
     }
@@ -159,11 +160,7 @@ impl ShortcutKeys {
             return Err(Problem::about(ErrorCode::ShortcutTaken, self.system.label(keys)));
         }
         let pressed = self.pressed.clone();
-        let tell = move |down| {
-            if down {
-                pressed(which);
-            }
-        };
+        let tell = move |down| pressed(which, down);
         self.system.take(which, keys, Arc::new(tell))?;
         self.registered.insert(which as u8);
         Ok(())
@@ -186,7 +183,7 @@ mod tests {
         (STOP.fallback)()
     }
     fn center(system: &FakeShortcuts, settings: &Settings) -> ShortcutKeys {
-        ShortcutKeys::new(Box::new(system.clone()), settings.clone(), |_| {})
+        ShortcutKeys::new(Box::new(system.clone()), settings.clone(), |_, _| {})
     }
 
     #[test]
@@ -203,7 +200,7 @@ mod tests {
     fn arm_and_disarm() {
         let (system, seen) = (FakeShortcuts::default(), Arc::new(Mutex::new(vec![])));
         let heard = seen.clone();
-        let mut keys = ShortcutKeys::new(Box::new(system.clone()), settings(), move |which| heard.lock().unwrap().push(which));
+        let mut keys = ShortcutKeys::new(Box::new(system.clone()), settings(), move |which, down| heard.lock().unwrap().push((which, down)));
         keys.start();
         assert!(!system.has(stop()) && system.has(keys.keys(Shortcut::Summon)));
         keys.arm_stop().unwrap();
@@ -211,7 +208,7 @@ mod tests {
         system.press(stop());
         keys.disarm_stop();
         system.press(stop());
-        assert_eq!(*seen.lock().unwrap(), [Shortcut::Stop]);
+        assert_eq!(*seen.lock().unwrap(), [(Shortcut::Stop, true), (Shortcut::Stop, false)]);
     }
 
     /// Without a stop key Helios must not work. So arming may only succeed if there really is one.

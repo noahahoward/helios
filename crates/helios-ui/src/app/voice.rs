@@ -4,10 +4,11 @@
 //! comes first and goes last, and whether it is there follows only from what voice really does.
 use super::aside::Back;
 use super::*;
+use crate::languages;
 use helios_agent::{Asks, NewTask, Reply, TaskOrigin};
 use helios_core::{Arbiter, settings::VOICE_CORNER};
 use helios_platform::{Listener, Sound, Speaker, SystemPage};
-use helios_screens::{OrbWindow, VoiceSign};
+use helios_screens::{LanguageRow, OrbWindow, VoiceSign};
 use helios_voice::{Command as Said, News, Order, SPOKEN_REPLIES, Scene, SpokenReplies, State, VoiceControl, speaks};
 use std::sync::mpsc;
 
@@ -33,10 +34,13 @@ pub struct VoiceParts {
     pub speaker: Box<dyn Speaker>,
     /// The model that can listen instead of the system. `listener` knows by itself when it is there.
     pub dictation: Option<Shelf>,
+    /// Those of this computer, like "en-US". They count until the user chooses others.
+    pub languages: Vec<String>,
 }
 
 pub(super) struct Voice {
     pub(super) dictation: Option<Shelf>,
+    computer_speaks: Vec<String>,
     control: RefCell<VoiceControl>,
     news: mpsc::Receiver<News>,
     pub(super) orb: OrbWindow,
@@ -78,6 +82,7 @@ impl Voice {
                     let waits = waits.clone();
                     later(move |app| {
                         waits.store(false, SeqCst);
+                        app.ears_changed();
                         app.refresh_settings();
                     });
                 }
@@ -85,6 +90,7 @@ impl Voice {
         }
         Ok(Self {
             dictation: parts.dictation,
+            computer_speaks: parts.languages,
             stops: Cell::new(arbiter.stops()),
             control: RefCell::new(VoiceControl::new(arbiter, parts.sound, parts.listener, parts.speaker, tell)),
             news,
@@ -131,16 +137,30 @@ impl Voice {
 impl App {
     /// The corner, the menu and the button all do this.
     pub fn toggle_voice(&self) {
-        if self.voice.as_ref().is_none_or(|voice| voice.state() == State::Off) { self.start_voice() } else { self.end_voice() }
+        if self.voice.as_ref().is_none_or(|voice| voice.state() == State::Off) { self.start_voice(false) } else { self.end_voice() }
+    }
+
+    /// The key that opens Helios is held down.
+    pub(super) fn hold_to_talk(&self) {
+        self.start_voice(true);
+    }
+
+    /// The key is up again, and what was said while it was down goes off.
+    pub(super) fn release_to_send(&self) {
+        if let Some(voice) = &self.voice {
+            voice.control.borrow_mut().release(Instant::now());
+            self.refresh_voice();
+        }
     }
 
     /// The microphone opens only here, right after the user asked for it.
-    fn start_voice(&self) {
+    fn start_voice(&self, for_the_key: bool) {
         let now = Instant::now();
         let Some(voice) = &self.voice else { return };
         if self.asks.get() || self.model.borrow().arbiter.is_locked() {
             return;
         }
+        self.ears_changed();
         self.access.borrow_mut().refresh();
         if !matches!(self.access.borrow().voice, Allowed::All | Allowed::NotNeeded) {
             self.show_main(Some(2)); // it says what for, and only its button makes the system ask
@@ -157,7 +177,10 @@ impl App {
         if !self.show_orb(voice, is_elsewhere) {
             return;
         }
-        let started = voice.control.borrow_mut().start(now);
+        let started = {
+            let mut control = voice.control.borrow_mut();
+            if for_the_key { control.hold(now) } else { control.start(now) }
+        };
         match started {
             Ok(()) => {
                 if let Some(shelf) = self.shelf.as_ref().filter(|_| !voice.keeps_model.replace(true)) {
@@ -543,13 +566,14 @@ impl App {
             on_set_replies => |app, index| app.keep(&SPOKEN_REPLIES, words::REPLIES[index.clamp(0, 3) as usize]);
             on_set_voice_corner => |app, on| { app.keep(&VOICE_CORNER, on); app.watch_corners() };
             on_change_dictation => |app| app.change_dictation();
+            on_toggle_language => |app, index| app.toggle_language(index);
             on_change_voice => |app| app.desk.open_page(SystemPage::Voice);
             on_fix_voice => |app| if let Some(page) = app.voice_fix().and_then(|fix| fix.page) { app.desk.open_page(page) };
         );
     }
 
     /// The one button for it: get it, wait, go on, or give it back.
-    fn change_dictation(&self) {
+    pub(super) fn change_dictation(&self) {
         let Some(shelf) = self.voice.as_ref().and_then(|voice| voice.dictation.as_ref()) else { return };
         let Some(row) = shelf.rows().into_iter().next() else { return };
         let name = &row.entry.name;
@@ -562,7 +586,40 @@ impl App {
                 shelf.remove(name);
             }
         }
+        self.ears_changed();
         self.refresh_settings();
+    }
+
+    fn toggle_language(&self, index: i32) {
+        let Some(voice) = &self.voice else { return };
+        let listed = languages::listed(&languages::spoken(&self.settings, &voice.computer_speaks));
+        if let Some((code, ..)) = listed.get(index as usize) {
+            let failed = languages::toggle(&self.settings, &voice.computer_speaks, code).is_err();
+            *self.settings_problem.borrow_mut() = if failed { UNSAVED } else { "" }.into();
+            self.refresh_settings();
+        }
+    }
+
+    fn refresh_languages(&self, window: &SettingsWindow) {
+        let Some(voice) = &self.voice else { return };
+        let spoken = languages::spoken(&self.settings, &voice.computer_speaks);
+        let names = languages::names(&spoken);
+        let writes_itself = voice.dictation.as_ref().is_some_and(|shelf| shelf.on().is_some());
+        window.set_languages_line(words::languages(&names, writes_itself).into());
+        window.set_languages(list(languages::listed(&spoken).into_iter().map(|(_, name, on)| LanguageRow { name: name.into(), on })));
+    }
+
+    /// What the dictation of the system could not do no longer matters once it is not used.
+    pub(super) fn forget_dictation_problem(&self) {
+        let Some(voice) = &self.voice else { return };
+        let is_its = |problem: &Problem| {
+            matches!(problem.code, ErrorCode::VoiceFilesMissing | ErrorCode::ListeningFailed | ErrorCode::LanguageNotSupported | ErrorCode::SpeechNotAllowed)
+        };
+        if voice.problem.borrow().as_ref().is_some_and(is_its) {
+            voice.problem.take();
+            self.model.borrow_mut().forget_aside();
+            self.refresh();
+        }
     }
 
     fn voice_fix(&self) -> Option<words::Fix> {
@@ -570,6 +627,7 @@ impl App {
     }
 
     pub(super) fn refresh_voice_settings(&self, window: &SettingsWindow) {
+        self.refresh_languages(window);
         let replies: SpokenReplies = self.settings.get(&SPOKEN_REPLIES);
         window.set_replies(words::REPLIES.iter().position(|one| *one == replies).unwrap_or_default() as i32);
         window.set_voice_corner(self.settings.get(&VOICE_CORNER));

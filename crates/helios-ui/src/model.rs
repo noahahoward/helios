@@ -60,6 +60,7 @@ enum News {
     TooLong(u64),
     /// The stop key was pressed while there was only voice to end.
     VoiceEnds,
+    SummonReleased,
 }
 
 /// Where the cursor of Helios goes, and what it shows.
@@ -115,6 +116,13 @@ impl Mailbox {
         self.leave(News::Stopped);
     }
 
+    /// Only for the key that opens Helios does it matter when it comes up again.
+    pub fn released(&self, which: Shortcut) {
+        if which == Shortcut::Summon {
+            self.leave(News::SummonReleased);
+        }
+    }
+
     /// Runs on whatever thread the system uses. Stop works right here, the windows follow when they can.
     pub fn pressed(&self, which: Shortcut, stop: &EmergencyStop) {
         if which == Shortcut::Stop && self.ends_only_voice.load(SeqCst) {
@@ -140,8 +148,8 @@ pub struct Model {
     /// The card the windows show.
     card: Option<Arc<Card>>,
     pub keys: Option<ShortcutKeys>,
-    /// Called when the summon shortcut was pressed.
-    pub on_summon: Option<Box<dyn Fn()>>,
+    /// Called when the summon shortcut goes down, with true, and when it comes up again.
+    pub on_summon: Option<Box<dyn Fn(bool)>>,
     runner: Option<Arc<dyn Runner>>,
     mailbox: Mailbox,
     news: mpsc::Receiver<News>,
@@ -305,7 +313,12 @@ impl Model {
                 News::Ended(task) if self.running == Some(task) => self.ended(),
                 News::Pressed(Shortcut::Summon) => {
                     if let Some(summon) = &self.on_summon {
-                        summon();
+                        summon(true);
+                    }
+                }
+                News::SummonReleased => {
+                    if let Some(summon) = &self.on_summon {
+                        summon(false);
                     }
                 }
                 News::Pressed(Shortcut::Pause) => self.toggle_pause(),
@@ -827,7 +840,14 @@ mod tests {
             let mut model = Model::with_limit(Some(script.clone()), limit);
             let (mailbox, emergency) = (model.mailbox(), model.emergency.clone());
             let settings = Settings::open(&std::env::temp_dir().join(helios_core::id::TaskId::new().0));
-            let mut keys = ShortcutKeys::new(Box::new(system.clone()), settings, move |which| mailbox.pressed(which, &emergency));
+            let mut keys =
+                ShortcutKeys::new(
+                    Box::new(system.clone()),
+                    settings,
+                    move |which, down| {
+                        if down { mailbox.pressed(which, &emergency) } else { mailbox.released(which) }
+                    },
+                );
             keys.start();
             model.keys = Some(keys);
             Self { model, script, system }
@@ -1359,10 +1379,10 @@ mod tests {
         let mut b = Bench::new();
         let summoned = std::rc::Rc::new(std::cell::Cell::new(0));
         let count = summoned.clone();
-        b.model.on_summon = Some(Box::new(move || count.set(count.get() + 1)));
+        b.model.on_summon = Some(Box::new(move |down| count.set(count.get() + if down { 1 } else { 10 })));
         b.system.press((keys::SUMMON.fallback)());
         b.model.pump();
-        assert_eq!(summoned.get(), 1);
+        assert_eq!(summoned.get(), 11, "down and up again");
         b.begin();
         for phase in [Phase::Paused, Phase::Thinking] {
             b.system.press((keys::PAUSE.fallback)());

@@ -12,7 +12,7 @@ use helios_mac::{
 };
 use helios_models::{CagedFetch, Library, Outside, Search, outside::Job};
 use helios_platform::AppId;
-use helios_ui::{AppHands, Shelf, System, VoiceParts, shelf};
+use helios_ui::{AppHands, Shelf, System, VoiceParts, languages, shelf};
 use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 /// A program that belongs to Helios: inside the app, or beside this program while it is being developed.
@@ -50,9 +50,14 @@ pub fn voice(settings: &Settings) -> VoiceParts {
     let keeper = Keeper::new(cages.clone(), helper("llama-server"), paths::run().join("ear"), fits);
     let fetch = Arc::new(CagedFetch { cages, program: helper("helios-download") });
     let dictation = Shelf::dictation(Library::usual(), keeper.clone(), Arc::new(MacComputer), fetch, settings.clone());
+    // The first one goes to the dictation of macOS, which listens for one language only.
+    let chosen = settings.clone();
+    let system = MacListener::choosing(move || languages::chosen(&chosen).into_iter().next());
+    let kept = settings.clone();
     VoiceParts {
         sound: Arc::new(MacSound::default()),
-        listener: Box::new(Dictation::new(keeper, Box::new(MacListener::default()), &helios_mac::languages())),
+        listener: Box::new(Dictation::new(keeper, Box::new(system), move || languages::spoken(&kept, &helios_mac::languages()))),
+        languages: helios_mac::languages(),
         speaker: Box::new(MacSpeaker::default()),
         dictation: Some(dictation),
     }
@@ -68,6 +73,7 @@ pub fn system(settings: &Settings) -> Result<System, &'static str> {
         session: Box::new(MacSession::default()),
         shortcuts: Box::new(MacShortcuts::new(main)),
         files: Some((AppId("com.apple.finder".into()), "Finder".into())),
+        reader: Some(Arc::new(MacReader::default())),
         // Making them opens nothing and asks for nothing.
         voice: Some(voice(settings)),
         updater: updater(),

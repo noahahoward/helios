@@ -6,11 +6,13 @@ use helios_platform::{
     Action, App, Element, Limits, NativeElement, Recheck, Role, ScreenReader, State, Tree, Value, WindowMark, WindowRef, WindowThere,
     tree::{self, Context, EVERYWHERE, Source, Thing},
 };
+use objc2_app_kit::NSWorkspace;
 use objc2_core_foundation::{CFArray, CFBoolean, CFNumber, CFRetained, CFString, CFType, CFURL, CGPoint, CGSize};
 use std::{
     any::Any,
     ptr::NonNull,
     sync::{Arc, Mutex, MutexGuard, Once},
+    time::{Duration, Instant},
 };
 
 /// How long an app may take for one answer, in seconds.
@@ -444,6 +446,33 @@ impl Windows {
     }
 }
 
+/// The apps that show their pages because Helios asked, each with what it was asked by, and when it was last read. One list for
+/// every reader, because each of them may wake an app and any of them may read it.
+#[derive(Default)]
+struct Woken(Vec<(u32, &'static str, Instant)>);
+
+impl Woken {
+    fn woke(&mut self, pid: u32, by: &'static str, now: Instant) {
+        self.0.retain(|(other, ..)| *other != pid);
+        self.0.push((pid, by, now));
+    }
+    fn used(&mut self, pid: u32, now: Instant) {
+        self.0.iter_mut().filter(|(other, ..)| *other == pid).for_each(|one| one.2 = now);
+    }
+    /// Takes those off the list that nobody has read for this long.
+    fn unused(&mut self, limit: Duration, now: Instant) -> Vec<(u32, &'static str)> {
+        let is_old = |read: Instant| now.saturating_duration_since(read) >= limit;
+        let old = self.0.iter().filter(|(.., read)| is_old(*read)).map(|&(pid, by, _)| (pid, by)).collect();
+        self.0.retain(|(.., read)| !is_old(*read));
+        old
+    }
+}
+
+fn woken() -> MutexGuard<'static, Woken> {
+    static WOKEN: Mutex<Woken> = Mutex::new(Woken(Vec::new()));
+    WOKEN.lock().unwrap_or_else(|broken| broken.into_inner())
+}
+
 /// The context menu that was seen last, because an app says nowhere that it has one open. And the windows.
 #[derive(Clone, Default)]
 pub struct MacReader(Arc<Mutex<Option<Ax>>>, Arc<Mutex<Windows>>);
@@ -522,6 +551,7 @@ impl ScreenReader for MacReader {
     fn read(&self, app: &App, limits: Limits) -> Result<Tree> {
         let gone = || Problem::about(ErrorCode::AppNotFound, &app.name);
         let root = Ax::app(app.pid).ok_or_else(gone)?;
+        woken().used(app.pid, Instant::now());
         self.windows().read = None;
         let asked = root.ask(["AXFocusedWindow", "AXMainWindow", "AXMenuBar", "AXFocusedUIElement"]);
         let [focused, main, bar, keyboard] = asked.map_err(|status| problem(status, &app.name))?;
@@ -832,11 +862,30 @@ impl ScreenReader for MacReader {
     fn wake(&self, app: &App) -> bool {
         let Some(root) = Ax::app(app.pid).filter(|_| crate::apps::shows_pages_only_when_asked(app)) else { return false };
         // The first is for apps made with Electron, the second for browsers. Neither knows the name of the other.
-        ["AXManualAccessibility", "AXEnhancedUserInterface"].iter().any(|name| {
+        let by = ["AXManualAccessibility", "AXEnhancedUserInterface"].into_iter().find(|name| {
             let is_awake = || root.ask([name]).is_ok_and(|[on]| flag(&on) == Some(true));
             // Browsers answer that they cannot do it, and do it.
             !is_awake() && (root.set(name, CFBoolean::new(true)).is_ok() || is_awake())
-        })
+        });
+        match by {
+            Some(by) => woken().woke(app.pid, by, Instant::now()),
+            None => woken().used(app.pid, Instant::now()),
+        }
+        by.is_some()
+    }
+
+    fn rest(&self, unused_for: Duration) {
+        // VoiceOver reads the same pages.
+        if NSWorkspace::sharedWorkspace().isVoiceOverEnabled() {
+            return;
+        }
+        let old = woken().unused(unused_for, Instant::now());
+        for (pid, by) in old {
+            if let Some(root) = Ax::app(pid) {
+                // As with waking, a browser may answer that it cannot.
+                let _ = root.set(by, CFBoolean::new(false));
+            }
+        }
     }
 }
 
@@ -879,6 +928,23 @@ mod tests {
         assert_eq!(sheet_among(list(&["AXButton", ""]), 5), (None, true), "one of them could not be read");
         assert_eq!(sheet_among(list(&["AXButton", "AXGroup"]), 2), (None, true), "there may be more");
         assert_eq!(sheet_among(list(&["AXButton", "AXSheet"]), 2), (Some(1), false), "found, whatever else there is");
+    }
+
+    #[test]
+    fn a_browser_is_let_sleep_again_once_nobody_has_read_it_for_a_while() {
+        let (mut woken, start) = (Woken::default(), Instant::now());
+        let at = |minutes: u64| start + Duration::from_secs(60 * minutes);
+        let limit = Duration::from_secs(600);
+        woken.woke(7, "AXEnhancedUserInterface", start);
+        woken.woke(8, "AXManualAccessibility", start);
+        woken.used(8, at(5));
+        woken.used(9, at(5)); // never woken by Helios
+        assert!(woken.unused(limit, at(9)).is_empty());
+        assert_eq!(woken.unused(limit, at(10)), [(7, "AXEnhancedUserInterface")]);
+        assert!(woken.unused(limit, at(14)).is_empty());
+        assert_eq!(woken.unused(limit, at(15)), [(8, "AXManualAccessibility")]);
+        woken.woke(7, "AXEnhancedUserInterface", start);
+        assert_eq!(woken.unused(Duration::ZERO, start).len(), 1, "all of them before Helios quits");
     }
 
     #[test]
