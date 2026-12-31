@@ -516,9 +516,14 @@ export component SettingsView inherits Rectangle {
     // What keeps voice from working here and how to change that, and the button for it.
     in property <string> voice-problem;
     in property <string> voice-fix;
+    // Empty where there is no model to listen.
+    in property <string> dictation;
+    in property <string> dictation-button;
+    in property <bool> dictation-failed;
     callback set-replies(int);
     callback set-voice-corner(bool);
     callback change-voice;
+    callback change-dictation;
     callback fix-voice;
     // How high it is without scrolling.
     out property <length> whole: all.preferred-height;
@@ -570,6 +575,8 @@ export component SettingsView inherits Rectangle {
                 VerticalLayout {
                     if root.voice-problem != "": Setting { name: "Voice did not work"; detail: root.voice-problem; warns: true; if root.voice-fix != "": Push { text: root.voice-fix; main: true; clicked => { root.fix-voice(); } } }
                     if root.voice-problem != "": Rule { }
+                    if root.dictation != "": Setting { name: "Better listening"; detail: root.dictation; warns: root.dictation-failed; Push { text: root.dictation-button; accessible-label: root.dictation-button + ", better listening"; clicked => { root.change-dictation(); } } }
+                    if root.dictation != "": Rule { }
                     VerticalLayout {
                         padding: 16px;
                         padding-top: 11px;

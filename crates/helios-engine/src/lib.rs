@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 pub mod chat;
 #[cfg(unix)]
+pub mod dictation;
+#[cfg(unix)]
 pub mod http;
 #[cfg(unix)]
 pub mod keeper;
@@ -10,6 +12,8 @@ pub mod launch;
 pub mod outside;
 
 pub use chat::{Answer, Form, Message, Part, Speaker, Way};
+#[cfg(unix)]
+pub use dictation::Dictation;
 #[cfg(unix)]
 pub use keeper::{Keeper, Model, State};
 #[cfg(unix)]

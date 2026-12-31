@@ -13,6 +13,8 @@ pub enum Part {
     Text(String),
     /// JPEG or PNG.
     Jpeg(Vec<u8>),
+    /// Sound, for a model that hears.
+    Wav(Vec<u8>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,6 +83,10 @@ pub(crate) fn said(message: &Message) -> Json {
             let kind = if bytes.starts_with(b"\x89PNG") { "png" } else { "jpeg" };
             let address = Json::text(format!("data:image/{kind};base64,{}", base64(bytes)));
             object(vec![("type", Json::text("image_url")), ("image_url", object(vec![("url", address)]))])
+        }
+        Part::Wav(bytes) => {
+            let sound = object(vec![("data", Json::text(base64(bytes))), ("format", Json::text("wav"))]);
+            object(vec![("type", Json::text("input_audio")), ("input_audio", sound)])
         }
     };
     let role = match message.speaker {

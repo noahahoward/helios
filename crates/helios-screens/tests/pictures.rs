@@ -126,6 +126,10 @@ fn outside(dark: bool, scheme: slint::language::ColorScheme) {
         settings.global::<Theme>().set_still(true);
         settings.set_menu_bar_name("Keep Helios in the menu bar".into());
         settings.set_search(SearchState::Here);
+        settings.set_dictation(
+            "Understands you much better than the dictation of this computer, also with noise and other people talking. It runs only here. 2.5 GB.".into(),
+        );
+        settings.set_dictation_button("Download".into());
         let advanced = settings.global::<Advanced>();
         advanced.set_open(open);
         advanced.set_model(model);

@@ -61,6 +61,14 @@ pub fn all() -> Vec<Entry> {
     read(include_bytes!("../catalog.json")).expect("the catalogue is part of the program and tested")
 }
 
+/// The one model that writes down speech best on this computer. The larger one understands people better in company, and needs
+/// about 3 GB beside the model that answers.
+pub fn dictation(machine: Memory) -> Entry {
+    let all = read(include_bytes!("../dictation.json")).expect("the catalogue is part of the program and tested");
+    let is_large = machine.physical >= 32 * memory::GB;
+    all.into_iter().find(|entry| entry.first == is_large).expect("there is one of each")
+}
+
 fn read(bytes: &[u8]) -> Option<Vec<Entry>> {
     let Ok(Json::List(items)) = Json::parse(bytes) else { return None };
     items.iter().map(entry).collect()
@@ -120,6 +128,16 @@ mod tests {
         let mut names: Vec<_> = entries.iter().map(|entry| &entry.name).collect();
         names.dedup();
         assert_eq!(names.len(), entries.len());
+    }
+
+    #[test]
+    fn the_dictation_suits_the_computer() {
+        assert_eq!([dictation(mac(16)).name, dictation(mac(32)).name, dictation(mac(128)).name], ["Qwen3-ASR 0.6B", "Qwen3-ASR 1.7B", "Qwen3-ASR 1.7B"]);
+        for entry in [dictation(mac(16)), dictation(mac(32))] {
+            assert!(entry.hears && entry.file(Role::Weights).is_some() && entry.file(Role::Vision).is_some(), "the second file holds its ear");
+            assert!(entry.files.iter().all(|file| file.sha256.len() == 64 && file.revision.len() == 40 && file.path.ends_with(".gguf")));
+            assert!(all().iter().all(|other| other.name != entry.name), "it answers no questions");
+        }
     }
 
     /// Macs let the graphics part use about two thirds of a small memory, and more of a large one.

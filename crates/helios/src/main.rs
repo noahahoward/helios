@@ -71,7 +71,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let screen = parts::screen(&kept, screen, &given.signal, given.approvals, given.arbiter, Some(given.cursor));
         Some(std::sync::Arc::new(helios_agent::Answers::new(engines, hands, given.signal, kept).with_screen(screen).with_journal(paths::logs())) as _)
     };
-    let app = helios_ui::App::new(parts::system()?, settings, Some(shelf), Some(search), answers)?;
+    let system = parts::system(&settings)?;
+    let app = helios_ui::App::new(system, settings, Some(shelf), Some(search), answers)?;
     app.connect_outside(known, outside_search);
     app.start();
     slint::run_event_loop_until_quit()?;
