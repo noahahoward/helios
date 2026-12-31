@@ -1,6 +1,8 @@
 //! Answers questions with the model that is switched on, and lets it use its tools on the way. Work in apps is one of them: see
 //! `screen`.
 use crate::coach;
+mod films;
+
 use crate::{
     Attachment, AttachmentKind, NewTask, Phase, Question, Runner, TaskOrigin,
     act::Verdict,
@@ -362,6 +364,16 @@ impl Answers {
             note(&mut record.happened, &format!("played {name}: {text}"));
             self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), Claim::Done), None);
             return Ok(Phase::Done(text));
+        }
+        // Watching is no work in the app. A model that sees gets many pictures, and nothing is pressed.
+        if let (Some(screen), Some(film)) = (apps, films::meant(&task.request))
+            && screen.eyes.is_some()
+            && engine.sees()
+            && task.origin != TaskOrigin::Handoff
+            && task.attachments.is_empty()
+            && let Some(end) = self.watch(film, (screen, &engine), task, report, record, stop)?
+        {
+            return Ok(end);
         }
         // The same goes for a well-known site.
         let is_free_to_go = |task: &NewTask| task.origin != TaskOrigin::Handoff && task.attachments.is_empty() && self.hands.tools().contains(&Tool::OpenPage);
@@ -1077,6 +1089,10 @@ impl Answers {
             said.push(addition.request);
         }
         said
+    }
+
+    pub(crate) fn user_words(&self, words: &str) {
+        lock(&self.talk).by_user += &format!("{words}\n");
     }
 
     fn user_said(&self, by_user: &mut String, words: &str) {

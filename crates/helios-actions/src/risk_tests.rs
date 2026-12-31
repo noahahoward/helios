@@ -712,10 +712,32 @@ fn what_a_game_has_drawn_on_its_button_counts_as_its_name() {
     assert_eq!(check(SAFARI, at(), on(Role::Text, "EASY"), drawn("EASY", "HARD")), LOW, "or it stands there as a mere word");
     assert_ne!(check(SAFARI, at(), on(Role::Text, "Pay now"), drawn("EASY", "HARD")), LOW);
     assert_eq!(check(SAFARI, click(), on(Role::Other, ""), drawn("Buy", "")), check(SAFARI, click(), on(Role::Other, ""), page), "only for a place");
-    for (text, around) in [("Easy pay", ""), ("Send", ""), ("Continue", ""), ("Play", "Only $4.99"), ("Start", "your free trial"), ("Start", "Buy coins")] {
+    for (text, around) in [
+        ("Easy pay", ""),
+        ("Send", ""),
+        ("Continue", ""),
+        ("Play", "Only $4.99"),
+        ("Start", "your free trial"),
+        ("Start", "Buy coins"),
+        ("Play", "This deletes your progress"),
+        ("Play", "Share your score"),
+    ] {
         assert_ne!(check(SAFARI, at(), on(Role::Other, ""), drawn(text, around)), LOW, "{text} {around}");
     }
     assert_ne!(check(SAFARI, at(), on(Role::Other, "Delete all"), drawn("Easy", "")), LOW, "the page calls it something else");
+    let word = |change: fn(&mut Facts)| {
+        check(SAFARI, at(), on(Role::SeenText, "EASY"), move |facts| {
+            facts.in_web_page = true;
+            change(facts);
+        })
+    };
+    assert_eq!(word(same), LOW, "a word that stands there need not be read in the picture");
+    for change in
+        [|facts: &mut Facts| facts.is_english = false, |facts: &mut Facts| facts.is_half_read = true, |facts: &mut Facts| facts.is_unsure = true, dialog]
+    {
+        assert_ne!(word(change), LOW);
+    }
+    assert_ne!(check(CODE, at(), on(Role::SeenText, "EASY"), page), LOW, "an app that is no browser");
     assert_ne!(check(TEXTEDIT, at(), on(Role::Other, ""), |facts| facts.drawn = Some("Easy")), LOW, "not on a page");
 }
 

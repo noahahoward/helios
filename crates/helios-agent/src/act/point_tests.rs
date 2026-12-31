@@ -374,6 +374,8 @@ fn presses_what_a_game_has_drawn_and_asks_about_everything_else() {
         [(true, "EASY", "HARD", true), (true, "EASY", "Buy coins", false), (true, "Send", "", false), (false, "EASY", "HARD", false)]
     {
         let mut s = Sees::new(vec![board(is_page)]);
+        let browser = helios_platform::AppId("com.google.Chrome".into());
+        (s.b.work.app.id, s.b.screen.world().tree.app.id) = (browser.clone(), browser);
         s.feed.write(words, middle(0.0));
         s.feed.write(beside, middle(60.0));
         let asked = Arc::new(std::sync::Mutex::new(0));

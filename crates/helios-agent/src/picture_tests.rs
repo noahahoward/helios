@@ -287,10 +287,77 @@ fn a_word_on_a_page_that_is_named_is_clicked_at_its_place() {
     let place = word.frame;
     let click = r#"{"say":"","do":"click","label":"EASY","on":"e1","expect":""}"#;
     let s = seeing("word", vec![control(Role::Button, "Tab search", 0), word], &[USE, click, &says("The game has begun.")], true);
+    s.b.screen.world().tree.app.id = AppId("com.google.Chrome".into());
     s.feed.write("EASY", place);
     s.b.ask("start the game on easy");
     let log = s.b.input.log();
     let middle = format!("move {} {}", place.x + place.width / 2.0, place.y + place.height / 2.0);
     assert!(log.contains(&middle) && log.contains(&"left down".to_string()), "{log:?} {}", s.b.asked()[2]);
     assert!(s.b.screen.log().is_empty(), "the button with that number stays alone");
+}
+
+fn in_a_browser(name: &str, script: &[&str]) -> (Sees, NewTask) {
+    let s = seeing(name, bold(), script, true);
+    s.b.screen.world().tree.app.id = AppId("com.google.Chrome".into());
+    let app = s.b.screen.world().tree.app.clone();
+    (s, NewTask { starting_app: Some(app), ..NewTask::new("What happens in this video?") })
+}
+
+#[test]
+fn watches_a_video_for_a_while_and_answers() {
+    let (s, task) = in_a_browser("video", &[r#"{"answer":"A cat jumps off a shelf."}"#, &says("Yes.")]);
+    let feed = s.feed.clone();
+    s.feed.before_look(4, move || feed.paint(helios_core::Rect::new(0.0, 0.0, 600.0, 400.0), 250));
+    let phases = Mutex::new(vec![]);
+    s.b.answers.run(task, s.b.signal.token(), &|phase| phases.lock().unwrap().push(phase));
+    assert_eq!(phases.lock().unwrap().last(), Some(&done("A cat jumps off a shelf.")));
+    let asked = s.b.asked();
+    assert_eq!(asked[0].matches(PICTURE).count(), 8, "one question with all pictures");
+    assert!(asked[0].contains("second 0:") && !asked[0].contains("Nothing has moved"), "{}", asked[0]);
+    assert!(s.b.screen.log().is_empty() && s.b.input.log().is_empty(), "nothing is pressed");
+    assert!(!s.feed.is_on(), "and it stops looking");
+    s.b.ask("is it funny?");
+    assert!(!s.b.asked()[1].contains(PICTURE), "no picture stays in the talk");
+}
+
+#[test]
+fn says_so_if_nothing_moves() {
+    let (s, task) = in_a_browser("paused", &[r#"{"answer":"The video is paused."}"#]);
+    s.b.answers.run(task, s.b.signal.token(), &|_| ());
+    assert!(s.b.asked()[0].contains("Nothing has moved in all that time"));
+}
+
+#[test]
+fn tells_when_it_has_happened_and_does_not_mind_the_mouse() {
+    let see = |now: bool| format!(r#"{{"see":"The light is {}","now":{now}}}"#, if now { "green" } else { "red" });
+    // Yes once and then no was a wrong alarm.
+    let (s, task) = in_a_browser("until", &[&see(false), &see(true), &see(false), &see(true), &see(true)]);
+    let feed = s.feed.clone();
+    let paints = std::thread::spawn(move || {
+        for bright in [250, 10, 200, 30, 220, 50, 240, 20] {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            feed.paint(helios_core::Rect::new(0.0, 0.0, 600.0, 400.0), bright);
+        }
+    });
+    let last = Mutex::new(None);
+    s.b.answers.run(NewTask { request: "Tell me when the light turns green".into(), ..task }, s.b.signal.token(), &|phase| *last.lock().unwrap() = Some(phase));
+    paints.join().unwrap();
+    assert_eq!(*last.lock().unwrap(), Some(done("It is so now: The light is green.")));
+    assert_eq!(s.b.asked().len(), 5);
+}
+
+#[test]
+fn a_stop_ends_the_watching() {
+    let (s, task) = in_a_browser("until-stop", &[r#"{"see":"Nothing yet","now":false}"#]);
+    let signal = s.b.signal.clone();
+    let stops = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        signal.trip(StopReason::Hotkey);
+    });
+    let last = Mutex::new(None);
+    let token = s.b.signal.token();
+    s.b.answers.run(NewTask { request: "Tell me when the light turns green".into(), ..task }, token, &|phase| *last.lock().unwrap() = Some(phase));
+    stops.join().unwrap();
+    assert_eq!(*last.lock().unwrap(), Some(Phase::Stopped));
+    assert!(!s.feed.is_on());
 }

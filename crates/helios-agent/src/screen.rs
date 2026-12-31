@@ -91,6 +91,8 @@ pub(crate) struct Seat<'a> {
     closer: Option<String>,
     /// The last thing it did was to ask for that.
     has_looked: bool,
+    /// It only watches, so nobody takes anything over by using the mouse, and no cursor is shown.
+    is_watching: bool,
 }
 impl Drop for Seat<'_> {
     fn drop(&mut self) {
@@ -157,6 +159,7 @@ impl Screen {
             trail: Trail::default(),
             closer: None,
             has_looked: false,
+            is_watching: false,
         };
         if let Some(takeover) = &self.takeover {
             takeover.start();
@@ -455,7 +458,7 @@ impl Seat<'_> {
         if self.steps == 0 {
             report(Phase::Reading(self.work.app.name.clone()));
         }
-        if let Some(cursor) = &self.screen.hand.cursor {
+        if let Some(cursor) = self.screen.hand.cursor.as_ref().filter(|_| !self.is_watching) {
             cursor.show(helios_platform::Cursor::Observing);
         }
         let may_control = self.screen.hand.allowance.permissions.may_control(&self.work.app.id);
@@ -532,6 +535,22 @@ impl Seat<'_> {
     /// The window it has just looked at.
     pub fn tree(&self) -> Option<&helios_platform::Tree> {
         self.now.as_ref().map(|(scene, ..)| &scene.tree)
+    }
+
+    /// From now on it presses nothing, and the user may use mouse and keyboard.
+    pub fn only_watches(&mut self) {
+        self.is_watching = true;
+        if let Some(takeover) = &self.screen.takeover {
+            takeover.stop();
+        }
+    }
+    /// The next look is at the window alone, also if others lie over it.
+    pub fn watch_window(&mut self) {
+        self.closer = Some("window".into());
+    }
+    /// What it has just looked at, with its picture.
+    pub fn watched(&self) -> Option<(&Scene, &crate::eyes::View)> {
+        self.now.as_ref().and_then(|(scene, ..)| Some((scene, scene.view.as_deref()?)))
     }
 
     /// From the next look on with pictures, for a model that sees.

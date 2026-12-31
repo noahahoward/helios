@@ -50,7 +50,7 @@ struct Case {
 }
 const BLANK: &[&str] = &["chrome://newtab/"];
 /// The sentences of real people, with the name of this browser.
-const CASES: [Case; 15] = [
+const CASES: [Case; 17] = [
     Case { name: "beat-2048", pages: BLANK, from: "com.microsoft.VSCode", says: &["beat 2048"], is_done: |_, answer| answer.contains("I reached 2048") },
     Case { name: "tab-2048", pages: BLANK, from: CHROME_ID, says: &["open a new tab and beat 2048"], is_done: |_, answer| answer.contains("I reached 2048") },
     Case {
@@ -109,6 +109,20 @@ const CASES: [Case; 15] = [
         from: CHROME_ID,
         says: &["find me a funny cat video and play it"],
         is_done: |seen, _| seen.address.contains("youtube.com/watch") || seen.address.contains("youtube.com/shorts"),
+    },
+    Case {
+        name: "film-about",
+        pages: &["https://www.youtube.com/watch?v=aqz-KE-bpKQ&t=60s"],
+        from: CHROME_ID,
+        says: &["What happens in this video?"],
+        is_done: |_, answer| ["rabbit", "bunny"].iter().any(|word| answer.to_lowercase().contains(word)),
+    },
+    Case {
+        name: "film-until",
+        pages: &["https://www.youtube.com/watch?v=aqz-KE-bpKQ&t=20s"],
+        from: CHROME_ID,
+        says: &["Tell me when the big rabbit comes out of its cave"],
+        is_done: |_, answer| answer.contains("It is so now"),
     },
     Case {
         name: "switch-tab",
@@ -274,7 +288,15 @@ fn begin(pages: &[&str], number: usize) -> Result<(Browser, OtherApp), String> {
     fs::create_dir_all(&profile).map_err(|problem| problem.to_string())?;
     let child = Command::new(format!("{CHROME}/Contents/MacOS/Google Chrome"))
         .arg(format!("--user-data-dir={}", profile.display()))
-        .args(["--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--password-store=basic", "--disable-sync", "--lang=en-US"])
+        .args([
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--use-mock-keychain",
+            "--password-store=basic",
+            "--disable-sync",
+            "--lang=en-US",
+            "--autoplay-policy=no-user-gesture-required",
+        ])
         .arg("--window-size=1500,1000")
         .args(pages)
         .stdout(Stdio::null())

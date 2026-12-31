@@ -73,7 +73,10 @@ impl Hand {
         }
         // What is in the list only now, the model has never seen there.
         let found = self.spot(now, spot.at)?;
-        // It looks as it did, or this ends below.
+        // What was read there only counts as long as all of it looks as it did, also what stands beside the button.
+        if spot.drawn.is_some() && !view.still_says(spot.at, Instant::now()) {
+            return Err(format!("what is there looks different now. {LOOK_AGAIN}"));
+        }
         now.spot = Some(Spot { is_known: found.is_known && spot.is_known, drawn: spot.drawn.clone(), beside: spot.beside.clone(), ..found });
         now.view = Some(view.clone());
         looks_the_same(now, Instant::now())

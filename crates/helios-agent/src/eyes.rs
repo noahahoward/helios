@@ -126,6 +126,13 @@ impl View {
         // Two of them, and nobody knows which one is meant.
         if let [one] = &here[..] { (Some(one.clone()), beside) } else { (None, here.into_iter().chain(beside).collect()) }
     }
+    /// Whether everything that was read by `words_at` still looks the same. If nobody can say, it does not.
+    pub(crate) fn still_says(&self, at: Point, since: Instant) -> bool {
+        let print = |picture: &Picture| cut_out(picture, at, READS).as_ref().and_then(Fingerprint::of);
+        self.feed
+            .newest(since)
+            .is_ok_and(|now| now.captured == self.picture.captured && print(&self.picture).zip(print(&now)).is_some_and(|(before, now)| !before.differs(&now)))
+    }
     /// Whether anything in the window looks different now. If nobody can say, it does not.
     pub fn has_changed(&self, at: Point) -> bool {
         self.feed.newest(Instant::now()).is_ok_and(|now| {

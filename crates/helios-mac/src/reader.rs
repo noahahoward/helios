@@ -475,7 +475,8 @@ fn still<V: Copy>(kept: Option<(u32, Instant, V)>, pid: u32, holds: Duration, is
     kept.filter(|(of, when, _)| !is_anew && *of == pid && when.elapsed() < holds).map(|(.., value)| value)
 }
 
-fn part(node: &Ax) -> Option<Part<Ax>> {
+/// `is_searched`: the app is one whose search for frames is known to find all of them. An empty answer of any other proves nothing.
+fn part(node: &Ax, is_searched: bool) -> Option<Part<Ax>> {
     let [role, subrole, children] = node.ask(["AXRole", "AXSubrole", "AXChildren"]).ok()?;
     let mut is_whole = !is_broken(&children) && !is_broken(&subrole);
     let role = text(&role)?;
@@ -486,7 +487,7 @@ fn part(node: &Ax) -> Option<Part<Ax>> {
     };
     let mut address = String::new();
     let mut value = String::new();
-    let frames = if role == "AXWebArea" { node.frames() } else { None };
+    let frames = if is_searched && role == "AXWebArea" { node.frames() } else { None };
     if role == "AXWebArea" {
         address = answer("AXURL").and_then(|url| Some(url.downcast_ref::<CFURL>()?.string().to_string())).unwrap_or_default();
     }
@@ -817,6 +818,9 @@ impl MacReader {
             return vault;
         }
         let Some(root) = Ax::app(app.pid) else { return Vault::Unknown };
+        // Chromium, and everything made of it: there the search was measured.
+        let is_searched = crate::apps::shows_pages_only_when_asked(app);
+        let part = |node: &Ax| part(node, is_searched);
         let mut kept = still(known.framed, app.pid, FRAMED_HOLDS, is_anew);
         let mut vault = asked(is_anew, || {
             let front = root.ask(["AXFocusedWindow", "AXMainWindow"]).ok().and_then(|[focused, main]| {
@@ -922,7 +926,8 @@ impl ScreenReader for MacReader {
         if vaults::shows_pages(&app.id.0) {
             // What the pages are now, so what was found in them before is old.
             self.known().framed = None;
-            let holds = || around_pages(window.clone(), part).0;
+            // Only what is around the pages counts here, so nobody searches in them.
+            let holds = || around_pages(window.clone(), |node| part(node, false)).0;
             // A page that is being built changes under the questions, so it is asked once more.
             match Some(holds()).filter(|holds| *holds != Holds::Unknown).unwrap_or_else(holds) {
                 Holds::Yes => return Err(Problem::new(ErrorCode::VaultInFront)),

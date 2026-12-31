@@ -152,6 +152,8 @@ enum Effect<'a> {
     /// To what stands in an address field.
     Go(String),
     Remove,
+    /// A button that a game has drawn, see `is_drawn_for_a_game`.
+    Game,
     Anything,
 }
 use Effect::*;
@@ -227,7 +229,7 @@ fn effects<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
         Action::Click(_) => press(facts, target),
         // Between two places in the picture only a slider is dragged, and that is pressing it.
         Action::DragAt { .. } if target.is_some_and(|target| target.role == Role::Slider) => press(facts, target),
-        Action::ClickAt { .. } if is_drawn_for_a_game(facts) => vec![Look],
+        Action::ClickAt { .. } if is_drawn_for_a_game(facts) => vec![Game],
         Action::ClickAt { .. } => {
             let mut all = press(facts, target);
             if target.is_some_and(|target| !is_known_control(target)) {
@@ -415,13 +417,20 @@ fn is_drawn_for_a_game(facts: &Facts) -> bool {
         matches!(target.role, Role::Other | Role::Group | Role::Image | Role::Area | Role::Text | Role::SeenText)
             && std::iter::once(&target.label).chain(&target.names).all(|name| words::plain(name).trim().is_empty() || is_game_word(name))
     });
+    // A word that stands on the page is known without reading the picture.
+    let word = facts.target.filter(|target| matches!(target.role, Role::Text | Role::SeenText)).map(|target| target.label.as_str());
     let mut around = facts.drawn_around.iter().chain(facts.nearby).chain(facts.dialog);
-    facts.in_web_page
+    let lists = [words::PAY, words::SEND, words::DELETE, words::INSTALL, words::ASKS_MORE];
+    let speaks_of_more = |text: &String| words::is_price(text) || words::takes_away(text) || words::is_cut(text) || lists.iter().any(|list| says(text, list));
+    Group::of(facts.app) == Some(Group::Browser)
+        && facts.in_web_page
+        && facts.is_english
         && !facts.in_dialog
         && !facts.is_unsure
+        && !facts.is_half_read
         && is_nameless
-        && facts.drawn.is_some_and(|drawn| is_game_word(drawn) && !words::is_disguised(drawn))
-        && !around.any(|text| words::is_price(text) || says(text, words::PAY) || says(text, words::ASKS_MORE))
+        && facts.drawn.or(word).is_some_and(|drawn| is_game_word(drawn) && !words::is_disguised(drawn))
+        && !around.any(speaks_of_more)
 }
 fn is_game_word(name: &str) -> bool {
     is(name, words::DRAWN_HARMLESS)
@@ -438,7 +447,7 @@ fn judge(facts: &Facts, effect: &Effect) -> Vec<Found> {
         Opens::Program => ask(rule, Install),
     };
     match effect {
-        Look | Write => vec![],
+        Look | Write | Game => vec![],
         Anything => ask("nobody knows", Category::Unknown),
         Remove => ask("removes", Delete),
         Paste => match facts.clipboard {

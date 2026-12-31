@@ -88,11 +88,23 @@ pub fn find(app: &App, window: &WindowRef, all: &[Candidate]) -> Option<usize> {
     if let Some((place, _)) = same.min_by(|(_, one), (_, other)| gap(&one.frame).total_cmp(&gap(&other.frame))) {
         return Some(place);
     }
-    let is_part = |one: &str, other: &str| !one.is_empty() && other.contains(one);
+    // macOS shortens a long title in the middle for the list, and a browser puts a loudspeaker behind it.
+    let is_part = |one: &str, other: &str| match one.split_once('…') {
+        Some((head, tail)) if head.chars().count() >= KNOWN_BY => {
+            let tail = tail.trim_end_matches(|sign: char| !sign.is_alphanumeric());
+            other.strip_prefix(head).is_some_and(|rest| rest.contains(tail))
+        }
+        _ => {
+            let one = one.trim_end_matches(['🔊', '🔇', ' ']);
+            !one.is_empty() && other.contains(one)
+        }
+    };
     let mut alike = here().filter(|(_, one)| is_part(&one.title, &window.title) || is_part(&window.title, &one.title));
     alike.next().filter(|_| alike.next().is_none()).map(|(place, _)| place)
 }
 
+/// So many letters before the gap tell a shortened title from others.
+const KNOWN_BY: usize = 8;
 /// Less sure than this is a guess.
 const SURE: f32 = 0.4;
 const MOST_LINES: usize = 120;
@@ -250,6 +262,10 @@ mod tests {
         assert_eq!(find("New Tab - Browser", &[("New Tab", 0.0), ("Tab", 0.0)]), None, "nobody knows which");
         assert_eq!(find("New Tab - Browser", &[("New Tab", 3.0), ("", 0.0)]), None, "elsewhere, or without any title");
         assert_eq!(find("", &[("New Tab", 0.0)]), None);
+        let film = "A long film about a rabbit and its friends - Films - Audio playing - Browser";
+        assert_eq!(find(film, &[("A long film about…its friends - Films 🔊", 0.0)]), Some(0), "shortened by the system");
+        assert_eq!(find("Song - Browser", &[("Song 🔊", 0.0)]), Some(0));
+        assert_eq!(find(film, &[("A long film about…its enemies - Films 🔊", 0.0), ("…", 0.0), ("A…r", 0.0)]), None);
     }
 
     fn element(role: Role, label: &str, value: Option<&str>, frame: Rect) -> Element {
