@@ -278,6 +278,9 @@ const MOST_LOOKED: usize = 3000;
 const MOST_WINDOWS_ASKED: u32 = 64;
 /// How far into a page a frame is looked for. What an extension lays over a page stands near its top, and is met early.
 const MOST_IN_PAGES: usize = 600;
+/// For a picture that has been made, which is only used if everything in the pages could be looked at.
+const MOST_IN_PAGES_ANEW: usize = 3000;
+const LONGEST_IN_PAGES_ANEW: Duration = Duration::from_millis(500);
 /// An app that takes longer than this for so many questions is slow, and then nobody knows.
 const LONGEST_IN_PAGES: Duration = Duration::from_millis(300);
 
@@ -286,6 +289,8 @@ enum Holds {
     Yes,
     No,
     Unknown,
+    /// No vault among what was looked at, and there is more.
+    TooLong,
 }
 
 /// Whether the page of a window is a password vault, and what is in its pages, to be looked through for frames. Nothing in a
@@ -330,10 +335,9 @@ fn around_pages<T>(window: T, look: impl Fn(&T) -> Option<Part<T>>) -> (Holds, V
 /// nearest to the first and the last of what stands beside it, is looked at first: what is laid over a page mostly stands after
 /// all that is in it.
 ///
-/// Unknown if something could not be asked, or if the time has passed. Left open: a page with more things than are looked at
-/// counts as looked through, so a frame that stands deep in the middle of a long page can be missed. The walk that reads the
-/// window leaves such a frame out of the text and says that it was there.
-fn holds_framed<T>(inside: Vec<T>, longest: Duration, look: impl Fn(&T) -> Option<Part<T>>) -> Holds {
+/// Unknown if something could not be asked or the time has passed, TooLong if there is more than `most`: neither is a no. macOS
+/// has no public way to ask a page for its frames alone, so they are walked to.
+fn holds_framed<T>(inside: Vec<T>, most: usize, longest: Duration, look: impl Fn(&T) -> Option<Part<T>>) -> Holds {
     // By how far it is from the top and the ends, then by when it was met.
     let mut waiting = BTreeMap::new();
     let mut met = 0_usize;
@@ -346,7 +350,7 @@ fn holds_framed<T>(inside: Vec<T>, longest: Duration, look: impl Fn(&T) -> Optio
     };
     wait(&mut waiting, 0, inside);
     let (end, mut is_unknown) = (Instant::now() + longest, false);
-    for _ in 0..MOST_IN_PAGES {
+    for _ in 0..most {
         let Some(((far, _), node)) = waiting.pop_first() else { break };
         if Instant::now() >= end {
             return Holds::Unknown;
@@ -361,25 +365,31 @@ fn holds_framed<T>(inside: Vec<T>, longest: Duration, look: impl Fn(&T) -> Optio
         }
         wait(&mut waiting, far + 1, part.parts);
     }
-    if is_unknown { Holds::Unknown } else { Holds::No }
+    match () {
+        () if is_unknown => Holds::Unknown,
+        () if !waiting.is_empty() => Holds::TooLong,
+        () => Holds::No,
+    }
 }
 
 /// The pages of the window in front first, and with a count of their own, so that those of other windows take nothing from them.
-fn holds_framed_in<T>(front: Vec<T>, others: Vec<T>, longest: Duration, look: impl Fn(&T) -> Option<Part<T>>) -> Holds {
-    match holds_framed(front, longest, &look) {
+fn holds_framed_in<T>(front: Vec<T>, others: Vec<T>, most: usize, longest: Duration, look: impl Fn(&T) -> Option<Part<T>>) -> Holds {
+    match holds_framed(front, most, longest, &look) {
         Holds::Yes => Holds::Yes,
-        first => match holds_framed(others, longest, &look) {
+        first => match holds_framed(others, most, longest, &look) {
             Holds::No => first,
+            Holds::TooLong if first == Holds::Unknown => first,
             second => second,
         },
     }
 }
 
-/// Asked once more if not everything could be asked: what is in a page comes and goes while it is looked at. Not if it took long.
-fn asked_twice(mut ask: impl FnMut() -> Vault) -> Vault {
+/// Asked once more if not everything could be asked: what is in a page comes and goes while it is looked at. Not if it took long,
+/// and never after a picture was made: what could not be asked then may have been in it.
+fn asked(is_anew: bool, mut ask: impl FnMut() -> Vault) -> Vault {
     let start = Instant::now();
     match ask() {
-        Vault::Unknown if start.elapsed() < LONGEST_IN_PAGES => ask(),
+        Vault::Unknown if !is_anew && start.elapsed() < LONGEST_IN_PAGES => ask(),
         answer => answer,
     }
 }
@@ -396,7 +406,7 @@ fn vault_of<T: Clone + PartialEq>(
     let mut beside = vec![];
     match holds {
         Holds::Yes => return Vault::InFront,
-        Holds::Unknown => return Vault::Unknown,
+        Holds::Unknown | Holds::TooLong => return Vault::Unknown,
         Holds::No => {}
     }
     let Some(windows) = windows else { return Vault::Unknown };
@@ -414,7 +424,7 @@ fn vault_of<T: Clone + PartialEq>(
     }
     match framed(inside, beside) {
         Holds::Yes => Vault::NoPicture,
-        Holds::Unknown => Vault::Unknown,
+        Holds::Unknown | Holds::TooLong => Vault::Unknown,
         Holds::No => Vault::No,
     }
 }
@@ -739,7 +749,7 @@ impl MacReader {
         }
         let Some(root) = Ax::app(app.pid) else { return Vault::Unknown };
         let mut kept = still(known.framed, app.pid, FRAMED_HOLDS, is_anew);
-        let mut vault = asked_twice(|| {
+        let mut vault = asked(is_anew, || {
             let front = root.ask(["AXFocusedWindow", "AXMainWindow"]).ok().and_then(|[focused, main]| {
                 let is_answered = !is_broken(&focused) && !is_broken(&main);
                 is_answered.then(|| ax(&focused).or(ax(&main)))
@@ -747,8 +757,11 @@ impl MacReader {
             let windows = root.try_all("AXWindows", MOST_WINDOWS_ASKED);
             let framed = |inside, beside| {
                 kept.take().unwrap_or_else(|| {
-                    let found = holds_framed_in(inside, beside, LONGEST_IN_PAGES, part);
-                    known.framed = (found != Holds::Unknown).then(|| (app.pid, Instant::now(), found));
+                    let (most, longest) = if is_anew { (MOST_IN_PAGES_ANEW, LONGEST_IN_PAGES_ANEW) } else { (MOST_IN_PAGES, LONGEST_IN_PAGES) };
+                    let found = holds_framed_in(inside, beside, most, longest, part);
+                    // The quick look only decides whether a picture is worth making. It is asked anew before the picture is used.
+                    let found = if found == Holds::TooLong && !is_anew { Holds::No } else { found };
+                    known.framed = matches!(found, Holds::Yes | Holds::No).then(|| (app.pid, Instant::now(), found));
                     found
                 })
             };
@@ -843,7 +856,9 @@ impl ScreenReader for MacReader {
             // A page that is being built changes under the questions, so it is asked once more.
             match Some(holds()).filter(|holds| *holds != Holds::Unknown).unwrap_or_else(holds) {
                 Holds::Yes => return Err(Problem::new(ErrorCode::VaultInFront)),
-                Holds::Unknown => return Err(Problem::about(ErrorCode::BlockedByRule, "it cannot tell whether a password vault is open in this window")),
+                Holds::Unknown | Holds::TooLong => {
+                    return Err(Problem::about(ErrorCode::BlockedByRule, "it cannot tell whether a password vault is open in this window"));
+                }
                 Holds::No => {}
             }
         }
@@ -927,6 +942,10 @@ impl ScreenReader for MacReader {
 
     fn vault_now(&self, app: &App) -> Vault {
         self.ask_for_vault(app, true)
+    }
+
+    fn shown_on(&self, display: Rect) -> Option<Vec<u32>> {
+        crate::capture::pids_on(display)
     }
 
     /// `Ok` also if the app did not answer in time: it may have done it, so the screen has to say.
@@ -1211,7 +1230,12 @@ mod tests {
         }
         fn vault(&self, front: usize, windows: &[usize]) -> Vault {
             let look = |node: &usize| self.look(node);
-            vault_of(Some(Some(front)), Some(windows.to_vec()), |inside, beside| holds_framed_in(inside, beside, Duration::from_secs(60), look), look)
+            vault_of(
+                Some(Some(front)),
+                Some(windows.to_vec()),
+                |inside, beside| holds_framed_in(inside, beside, MOST_IN_PAGES_ANEW, Duration::from_secs(60), look),
+                look,
+            )
         }
         /// Rows of a long page, each with a few things in it.
         fn rows(&mut self, count: usize) -> Vec<usize> {
@@ -1249,9 +1273,12 @@ mod tests {
         assert_eq!(mac.holds(window), Holds::No);
         assert!(mac.looks.get() < 120, "only what is around the page: {}", mac.looks.get());
         mac.looks.set(0);
-        assert_eq!(mac.vault(window, &[window]), Vault::No);
-        // A long look asks before and after the picture: together no more than one search of 1500 did.
-        assert!(mac.looks.get() <= MOST_IN_PAGES + 250, "{}", mac.looks.get());
+        // More than even the longer look gets through: it is read, and no picture shows it.
+        assert_eq!(mac.vault(window, &[window]), Vault::Unknown);
+        assert!(mac.looks.get() <= MOST_IN_PAGES_ANEW + 120, "{}", mac.looks.get());
+        let rows = mac.rows(500);
+        let shorter = mac.window("https://example.com/", "example.com", 100, rows);
+        assert_eq!(mac.vault(shorter, &[shorter]), Vault::No);
     }
 
     #[test]
@@ -1299,10 +1326,12 @@ mod tests {
         mac.unreadable.push(gone);
         assert_eq!((mac.holds(window), mac.vault(window, &[window])), (Holds::No, Vault::Unknown), "a thing that cannot be asked");
         mac.unreadable.clear();
-        let slow = holds_framed(mac.rows(3), Duration::ZERO, |node| mac.look(node));
+        let slow = holds_framed(mac.rows(3), MOST_IN_PAGES, Duration::ZERO, |node| mac.look(node));
         assert_eq!(slow, Holds::Unknown, "no time left");
         let long = mac.rows(MOST_IN_PAGES);
-        assert_eq!(holds_framed(long, Duration::from_secs(60), |node| mac.look(node)), Holds::No, "a long page stays one that can be pictured");
+        let search = |most| holds_framed(long.clone(), most, Duration::from_secs(60), |node| mac.look(node));
+        assert_eq!(search(MOST_IN_PAGES), Holds::TooLong, "a count that is used up is not a no");
+        assert_eq!(search(MOST_IN_PAGES_ANEW), Holds::No, "the longer look gets through it");
     }
 
     #[test]
@@ -1310,7 +1339,7 @@ mod tests {
         let mut mac = Pretend::default();
         let menu = mac.add("AXWebArea", "chrome-extension://nngceckbapebfimnlniiiahkandclblb/overlay/menu.html", vec![]);
         // Deep enough that half the count would not reach it, among rows on both sides.
-        let mut in_page = mac.rows(MOST_IN_PAGES * 3 / 20);
+        let mut in_page = mac.rows(MOST_IN_PAGES_ANEW * 3 / 20);
         let deep = (0..5).fold(menu, |inner, _| mac.add("AXGroup", "", vec![inner]));
         in_page.insert(in_page.len() / 2, deep);
         let front = mac.window("https://example.com/", "example.com", 1, in_page);
@@ -1329,9 +1358,25 @@ mod tests {
         let gone = mac.add("AXGroup", "", vec![]);
         let window = mac.window("https://example.com/", "example.com", 1, vec![gone]);
         mac.flaky.set(Some(gone));
-        assert_eq!(asked_twice(|| mac.vault(window, &[window])), Vault::No);
+        assert_eq!(asked(false, || mac.vault(window, &[window])), Vault::No);
         mac.unreadable.push(gone);
-        assert_eq!(asked_twice(|| mac.vault(window, &[window])), Vault::Unknown);
+        assert_eq!(asked(false, || mac.vault(window, &[window])), Vault::Unknown);
+    }
+
+    #[test]
+    fn after_a_picture_what_could_not_be_asked_is_not_asked_again() {
+        let mut mac = Pretend::default();
+        let gone = mac.add("AXGroup", "", vec![]);
+        let window = mac.window("https://example.com/", "example.com", 1, vec![gone]);
+        // Once it cannot be asked, and a second question would be a clean no: the page may have changed back meanwhile.
+        mac.flaky.set(Some(gone));
+        let mut questions = 0;
+        let answer = asked(true, || {
+            questions += 1;
+            mac.vault(window, &[window])
+        });
+        assert_eq!((answer, questions), (Vault::Unknown, 1));
+        assert_eq!(asked(true, || mac.vault(window, &[window])), Vault::No, "the next picture is another one");
     }
 
     #[test]

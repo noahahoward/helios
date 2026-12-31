@@ -184,6 +184,20 @@ impl Hand {
         self.reader.bars(&pids).into_iter().filter_map(owned).take(80).collect()
     }
 
+    /// The other browsers that a picture of this display, made from now on, may show: those with a window there that are not
+    /// left out for a vault.
+    pub(crate) fn shown_browsers(&self, display: Rect, work: u32) -> Vec<App> {
+        let (on, never) = (self.reader.shown_on(display), self.never_shown());
+        let may_show = |app: &App| {
+            app.pid != work
+                && vaults::shows_pages(&app.id.0)
+                && on.as_ref().is_none_or(|on| on.contains(&app.pid))
+                && !never(app.pid, &app.id.0)
+                && self.vault(app) == Vault::No
+        };
+        self.apps.running().into_iter().filter(may_show).collect()
+    }
+
     /// What no picture of the whole screen may show: these apps, and a browser as long as one of its windows shows a vault.
     pub(crate) fn hides(&self) -> Hides {
         let (never, reader) = (self.never_shown(), self.reader.clone());

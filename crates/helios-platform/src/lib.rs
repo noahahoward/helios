@@ -186,6 +186,10 @@ pub trait ScreenReader: Send + Sync {
     fn vault_now(&self, app: &App) -> Vault {
         self.vault(app)
     }
+    /// The processes with a window on this display. None if nobody can say.
+    fn shown_on(&self, _display: Rect) -> Option<Vec<u32>> {
+        None
+    }
 }
 /// What else the safety rules have to know, asked anew before every action.
 pub trait Surroundings: Send + Sync {

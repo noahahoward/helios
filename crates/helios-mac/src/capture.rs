@@ -293,6 +293,14 @@ fn windows_there() -> Option<Vec<OnScreen>> {
     listed(CGWindowListOption::OptionOnScreenOnly)
 }
 
+/// The processes with a window on screen that lies on this display. None if macOS does not say.
+pub(crate) fn pids_on(display: Rect) -> Option<Vec<u32>> {
+    autoreleasepool(|_| {
+        let windows = windows_there()?;
+        Some(windows.iter().filter(|window| window.frame.overlap(&display).is_some()).filter_map(|window| u32::try_from(window.pid).ok()).collect())
+    })
+}
+
 fn listed(which: CGWindowListOption) -> Option<Vec<OnScreen>> {
     let windows = CGWindowListCopyWindowInfo(which, 0)?;
     // SAFETY: a list of dictionaries with names for keys, as the header says. It is read the way Foundation reads it.

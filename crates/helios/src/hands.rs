@@ -373,6 +373,9 @@ impl ScreenReader for Only {
     fn vault_now(&self, app: &OtherApp) -> helios_platform::Vault {
         self.reader.vault_now(app)
     }
+    fn shown_on(&self, display: Rect) -> Option<Vec<u32>> {
+        self.reader.shown_on(display)
+    }
     fn recheck(&self, element: &Element) -> Recheck {
         self.reader.recheck(element)
     }

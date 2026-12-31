@@ -462,6 +462,8 @@ impl Seat<'_> {
             self.wait_for(Permission::Screen, report, stop)?; // without it, it goes on with the list
         }
         let hand = &self.screen.hand;
+        // The other browsers in a picture of the whole screen.
+        let mut beside = vec![];
         if let Some(sight) = &mut self.sight
             && hand.vault(&self.work.app) == Vault::No
             && !scene.tree.has_vault
@@ -470,7 +472,10 @@ impl Seat<'_> {
             let at = scene.tree.window.as_ref().map_or_else(|| hand.fingers.pointer(), |window| window.frame.center());
             let display = hand.around.display_at(at).filter(|_| closer.as_deref() != Some("window"));
             (scene.view, self.about_picture) = match display {
-                Some(display) => sight.see_screen(&scene, (display, hand.hides()), since, &hand.arbiter),
+                Some(display) => {
+                    beside = hand.shown_browsers(display, self.work.app.pid);
+                    sight.see_screen(&scene, (display, hand.hides()), since, &hand.arbiter)
+                }
                 None => sight.see(&scene, since, &hand.arbiter),
             };
         }
@@ -479,7 +484,9 @@ impl Seat<'_> {
         if vault == Vault::InFront {
             return Err(Problem::new(ErrorCode::VaultInFront));
         }
-        if (vault != Vault::No || scene.tree.has_vault)
+        // Each of them asked anew, now that the picture is made. The window alone does not show them.
+        let is_beside = scene.view.as_ref().is_some_and(|view| view.is_screen) && beside.iter().any(|app| hand.vault_now(app) != Vault::No);
+        if (vault != Vault::No || scene.tree.has_vault || is_beside)
             && let Some(sight) = &mut self.sight
         {
             sight.close();

@@ -32,6 +32,10 @@ pub struct World {
     pub vault: Vault,
     /// What is found when it is asked anew, if the page has changed meanwhile.
     pub vault_now: Option<Vault>,
+    /// The same for other apps than that of `tree`, by their process.
+    pub vaults_beside: Vec<(u32, Vault)>,
+    /// The processes with a window on the display. None: nobody can say.
+    pub on_display: Option<Vec<u32>>,
     /// The permission to control apps is missing, as the reader notices it.
     pub is_forbidden: bool,
     pub clipboard: Option<String>,
@@ -130,6 +134,8 @@ impl FakeScreen {
             vaults: vec![],
             vault: Vault::No,
             vault_now: None,
+            vaults_beside: vec![],
+            on_display: None,
             is_forbidden: false,
             clipboard: None,
             secret: false,
@@ -320,10 +326,14 @@ impl ScreenReader for FakeScreen {
         let world = self.world();
         if app.pid == world.tree.app.pid { world.vault } else { Vault::No }
     }
+    fn shown_on(&self, _: Rect) -> Option<Vec<u32>> {
+        self.world().on_display.clone()
+    }
     fn vault_now(&self, app: &App) -> Vault {
         let changed = {
             let world = self.world();
-            world.vault_now.filter(|_| app.pid == world.tree.app.pid)
+            let beside = world.vaults_beside.iter().find(|(pid, _)| *pid == app.pid).map(|(_, vault)| *vault);
+            beside.or(world.vault_now.filter(|_| app.pid == world.tree.app.pid))
         };
         changed.unwrap_or_else(|| self.vault(app))
     }

@@ -124,6 +124,25 @@ fn a_picture_is_dropped_if_the_page_has_changed_while_it_was_made() {
     assert!(asked[1].contains("password vault is open in this browser") && !asked[1].contains(PICTURE));
 }
 
+#[test]
+fn another_browser_on_the_screen_is_asked_after_the_picture_is_made() {
+    use helios_platform::{App, Vault};
+    // Without a window on the display it is not asked. With one, anything but a clear no drops the picture.
+    for (on_display, vault, is_dropped) in
+        [(None, Vault::Unknown, true), (Some(vec![7, 9]), Vault::NoPicture, true), (Some(vec![7]), Vault::Unknown, false), (None, Vault::No, false)]
+    {
+        let s = seeing("beside", bold(), &[USE, &says("It is bold.")], true);
+        let app = App { pid: 9, id: AppId("com.google.Chrome".into()), name: "Chrome".into() };
+        let area = helios_core::Rect::new(0.0, 0.0, 100.0, 100.0);
+        s.b.screen.world().others = vec![helios_test::Other { app, area, window: None, elements: vec![] }];
+        s.b.screen.world().vaults_beside = vec![(9, vault)];
+        s.b.screen.world().on_display = on_display;
+        s.b.ask("is it bold?");
+        assert!(s.feed.log().first().is_some_and(|line| line.starts_with("screen")), "a picture was made");
+        assert_eq!(!s.b.asked()[1].contains(PICTURE), is_dropped, "{vault:?}");
+    }
+}
+
 /// Nobody here can say which words the model has read in the picture. So none of them may leave, as with an attached picture.
 #[test]
 fn words_from_the_picture_stay_here() {
