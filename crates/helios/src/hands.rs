@@ -486,13 +486,15 @@ pub fn use_model() -> Result<(), Box<dyn Error>> {
             screen.hand.apps = Arc::new(Only { app: app.clone(), reader: MacReader::default() });
             // A new one each time, so that no talk goes on.
             let mut answers = Answers::new(keeper.clone(), hands.clone(), signal.clone(), settings.clone()).with_screen(screen);
+            let has_thinker = thinker.is_some();
             if let Some(thinker) = thinker.clone() {
                 answers = answers.with_thinker(thinker);
             }
             let is_over = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let (over, late) = (is_over.clone(), signal.clone());
             thread::spawn(move || {
-                let end = Instant::now() + LONGEST;
+                // Moving models about and thinking take their time.
+                let end = Instant::now() + if has_thinker { LONGEST * 10 } else { LONGEST };
                 while Instant::now() < end && !over.load(std::sync::atomic::Ordering::SeqCst) {
                     thread::sleep(Duration::from_millis(50));
                 }

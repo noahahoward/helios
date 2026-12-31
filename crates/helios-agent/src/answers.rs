@@ -111,7 +111,6 @@ const THOUGHT: &str = "a plan";
 /// What of a task goes to the model that thinks.
 struct Consulted<'a> {
     question: &'a Message,
-    sees: bool,
     wish: String,
     tools: &'a [Tool],
     seen: &'a Option<(String, String)>,
@@ -131,6 +130,8 @@ enum May {
 struct Record {
     happened: Vec<String>,
     deeds: Deeds,
+    /// What searches have found.
+    found: String,
 }
 
 /// What a tool has to say, and whether it did what it is for.
@@ -355,9 +356,12 @@ impl Answers {
             if let Some((thinker, quick)) = strong {
                 let is_struggling = may != May::Answer && choices.is_some() && seat.as_ref().is_some_and(Seat::is_struggling);
                 if let Some(why) = thoughts.due(&wish(&by_user, said_before), is_struggling, turns) {
-                    let consulted = Consulted { question: &question, sees: engine.sees(), wish: wish(&by_user, said_before), tools: &tools, seen: &seen };
+                    let consulted = Consulted { question: &question, wish: wish(&by_user, said_before), tools: &tools, seen: &seen };
                     let told = self.consult((thinker, quick), why, consulted, record, stop, report)?;
                     outside |= told.1;
+                    if !told.1 {
+                        thoughts.give_up();
+                    }
                     say_more(&mut messages, &told.0);
                     continue;
                 }
@@ -489,9 +493,12 @@ impl Answers {
                     report(Phase::Saying(say));
                 }
                 thoughts.asked();
-                let consulted = Consulted { question: &question, sees: engine.sees(), wish: wish(&by_user, said_before), tools: &tools, seen: &seen };
+                let consulted = Consulted { question: &question, wish: wish(&by_user, said_before), tools: &tools, seen: &seen };
                 let told = self.consult((thinker, quick), Why::Model(asks.clone()), consulted, record, stop, report)?;
                 outside |= told.1;
+                if !told.1 {
+                    thoughts.give_up();
+                }
                 messages.push(Message::new(Speaker::Model, reply.text));
                 messages.push(Message::new(Speaker::User, told.0));
                 continue;
@@ -583,6 +590,7 @@ impl Answers {
                         searches += 1;
                         outside = true;
                         lock(&self.talk).outside += &result;
+                        record.found += &result;
                     }
                     result
                 }
@@ -637,10 +645,16 @@ impl Answers {
     ) -> Result<(String, bool), Problem> {
         let name = thinker.name().unwrap_or_default();
         report(Phase::Helper(format!("Thinking it through with {name}…")));
-        let (found, earlier) = {
+        let earlier: String = {
             let talk = lock(&self.talk);
-            let found = talk.outside.trim_start_matches(SEEN).trim_start_matches(THOUGHT).to_string();
-            (found, talk.turns.last().map(|turn| turn.answer.clone()))
+            let text = |part: &Part| if let Part::Text(text) = part { Some(text.clone()) } else { None };
+            let past = |turn: &Turn| {
+                let mut texts = turn.question.parts.iter().filter_map(text);
+                let asked = texts.next().unwrap_or_default();
+                let done = texts.next_back();
+                thinker::past(&asked, done.as_deref(), &turn.answer)
+            };
+            talk.turns.iter().skip(talk.turns.len().saturating_sub(thinker::PAST_TASKS)).map(past).collect()
         };
         let asks = if let Why::Model(asks) = &why { Some(asks.as_str()) } else { None };
         let mut actions: Vec<_> = consulted.tools.iter().filter(|tool| !matches!(tool, Tool::Answer | Tool::Think)).map(|tool| tool.line()).collect();
@@ -650,11 +664,11 @@ impl Answers {
         let screen = consulted.seen.as_ref().map(|(app, window)| (app.as_str(), window.as_str()));
         let brief = Brief {
             question: consulted.question,
-            sees: consulted.sees,
+            sees: thinker.sees(),
             wish: &consulted.wish,
-            earlier: earlier.as_deref(),
+            earlier: &earlier,
             happened: &record.happened,
-            found: &found,
+            found: &record.found,
             screen,
             actions,
             asks,

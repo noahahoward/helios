@@ -154,3 +154,56 @@ fn the_same_model_thinks_in_the_engine_it_is_in() {
     assert!(asked[1].contains(r#""enable_thinking":true"#) && asked[2].contains(PLAN) && asked[2].contains(r#""enable_thinking":false"#));
     assert!(t.plans().is_empty() && t.keeper.state() == helios_engine::State::Off);
 }
+
+/// "Now do a deep analysis": what was tried before is the job.
+#[test]
+fn a_follow_up_brief_holds_what_was_tried_before() {
+    let script = [USE, CLICK, &says("It did not work."), &says("It did not work."), &says("Quick."), &says("Careful.")];
+    let t = two("t-follow", &script, &[PLAN]);
+    t.b.last("make it bold");
+    t.b.last("now do a deep analysis");
+    let plan = t.plans()[0].clone();
+    assert!(plan.contains("make it bold") && plan.contains("You clicked") && plan.contains("It did not work."), "{plan}");
+    assert!(plan.contains("Nothing has been tried yet in this task"));
+}
+
+#[test]
+fn a_model_that_cannot_see_gets_no_picture() {
+    let t = two("t-blind", &[&says("Quick."), &says("A cat.")], &[PLAN]);
+    t.b.answers.engines.keeper.choose(Some(Model { vision: Some("/eyes".into()), ..model("Holo", "/w") }));
+    let picture = t.folder.with_extension("jpg");
+    fs::write(&picture, [0xFF, 0xD8, 1, 2]).unwrap();
+    let file = crate::Attachment { path: picture.clone(), kind: crate::AttachmentKind::Picture, bytes: 4 };
+    let task = NewTask { attachments: vec![file], ..NewTask::new("think carefully: what is this?") };
+    t.b.answers.run(task, t.b.signal.token(), &|_| ());
+    fs::remove_file(picture).unwrap();
+    assert!(t.b.asked()[0].contains("image_url"));
+    let plan = t.plans()[0].clone();
+    assert!(!plan.contains("image_url") && plan.contains("a picture that you cannot see"), "{plan}");
+}
+
+/// The quick one was put away during a long pause. It must not find its memory taken by the other one.
+#[test]
+fn a_model_that_is_away_is_not_locked_out() {
+    let t = two("t-away", &[], &[PLAN]);
+    let quick = t.b.answers.engines.keeper.clone();
+    assert_eq!(quick.state(), helios_engine::State::Off);
+    let brief = [helios_engine::chat::Message::new(helios_engine::Speaker::User, "?")];
+    let advice = t.b.answers.thinker.as_ref().unwrap().ask(&quick, &brief, (&t.b.signal, t.b.signal.token()));
+    assert_eq!(advice.as_deref(), Ok(PLAN));
+    assert_eq!((t.keeper.state(), quick.state()), (helios_engine::State::Off, helios_engine::State::Ready));
+}
+
+#[test]
+fn a_model_that_does_not_fit_is_not_tried_again() {
+    let tries = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counts = tries.clone();
+    let t = with_fits("t-once", &[THINK, THINK, &says("Without."), &says("Without.")], &[PLAN], move |model| {
+        counts.fetch_add(1, SeqCst);
+        Err(Problem::about(ErrorCode::NotEnoughMemory, &model.name))
+    });
+    t.b.last("plan it");
+    let first = tries.load(SeqCst);
+    assert!(!t.b.asked()[1].contains(OFFERED), "{}", t.b.asked()[1]);
+    assert!(first > 0 && tries.load(SeqCst) == first);
+}
