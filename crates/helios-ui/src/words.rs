@@ -121,7 +121,8 @@ fn newest(words: &str) -> String {
 pub fn voice_sign(is_open: bool, state: &State) -> VoiceSign {
     match state {
         _ if is_open => VoiceSign::Listens,
-        State::Off => VoiceSign::Off,
+        // Also while the words of a key that was let go are still to come.
+        State::Off | State::Hearing(_) => VoiceSign::Off,
         _ => VoiceSign::Speaks,
     }
 }

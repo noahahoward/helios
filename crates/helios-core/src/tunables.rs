@@ -42,6 +42,8 @@ pub const QUIT_LIMIT: Duration = Duration::from_secs(2);
 /// How long a model stays after an answer, and after the bar was closed without a request.
 pub const MODEL_IDLE: Duration = Duration::from_secs(120);
 pub const MODEL_UNUSED: Duration = Duration::from_secs(20);
+/// So long the key that opens Helios is held down before it means talking. Anything shorter opens it as usual.
+pub const HOLD_TO_TALK: Duration = Duration::from_millis(250);
 /// Voice. How long somebody has to be quiet until the utterance is over, and how long one may be.
 pub const UTTERANCE_PAUSE: Duration = Duration::from_millis(700);
 pub const UTTERANCE_LONGEST: Duration = Duration::from_secs(60);

@@ -49,10 +49,14 @@ impl FakeShortcuts {
     }
 
     pub fn press(&self, keys: Keys) {
+        self.turn(keys, true);
+        self.turn(keys, false);
+    }
+    /// The key goes down, or comes up again.
+    fn turn(&self, keys: Keys, down: bool) {
         let found: Vec<_> = self.active.borrow().values().filter(|(mine, _)| *mine == keys).map(|(_, pressed)| pressed.clone()).collect();
         for pressed in found {
-            pressed(true);
-            pressed(false);
+            pressed(down);
         }
     }
 }

@@ -137,11 +137,24 @@ impl Voice {
 impl App {
     /// The corner, the menu and the button all do this.
     pub fn toggle_voice(&self) {
-        if self.voice.as_ref().is_none_or(|voice| voice.state() == State::Off) { self.start_voice() } else { self.end_voice() }
+        if self.voice.as_ref().is_none_or(|voice| voice.state() == State::Off) { self.start_voice(false) } else { self.end_voice() }
+    }
+
+    /// The key that opens Helios is held down.
+    pub(super) fn hold_to_talk(&self) {
+        self.start_voice(true);
+    }
+
+    /// The key is up again, and what was said while it was down goes off.
+    pub(super) fn release_to_send(&self) {
+        if let Some(voice) = &self.voice {
+            voice.control.borrow_mut().release(Instant::now());
+            self.refresh_voice();
+        }
     }
 
     /// The microphone opens only here, right after the user asked for it.
-    fn start_voice(&self) {
+    fn start_voice(&self, for_the_key: bool) {
         let now = Instant::now();
         let Some(voice) = &self.voice else { return };
         if self.asks.get() || self.model.borrow().arbiter.is_locked() {
@@ -164,7 +177,10 @@ impl App {
         if !self.show_orb(voice, is_elsewhere) {
             return;
         }
-        let started = voice.control.borrow_mut().start(now);
+        let started = {
+            let mut control = voice.control.borrow_mut();
+            if for_the_key { control.hold(now) } else { control.start(now) }
+        };
         match started {
             Ok(()) => {
                 if let Some(shelf) = self.shelf.as_ref().filter(|_| !voice.keeps_model.replace(true)) {

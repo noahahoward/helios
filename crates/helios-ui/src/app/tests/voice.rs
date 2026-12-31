@@ -3,7 +3,7 @@ use super::*;
 use helios_actions::Category;
 use helios_agent::{Answer, Reply, TaskOrigin};
 use helios_core::StopSignal;
-use helios_core::settings::VOICE_LANGUAGES;
+use helios_core::settings::{PUSH_TO_TALK, VOICE_LANGUAGES};
 use helios_engine::{Keeper, Model};
 use helios_platform::{Computer, Mic};
 use helios_screens::{OrbFace, VoiceSign};
@@ -646,6 +646,47 @@ fn the_bar_and_dialogs_end_voice() {
         assert!(!b.shortcuts.has(ESCAPE) && !b.app.speaks_now(), "Escape belongs to the dialog");
     });
     b.check();
+}
+
+/// Held, the key that opens Helios talks; a short press is what it always was.
+#[test]
+fn holding_the_shortcut_talks_and_letting_go_sends() {
+    let b = Bench::known("voice-hold").allowed();
+    // The system tells the main thread through the event loop, which tests do not have.
+    let key = |down| b.app.summon_key(down);
+    key(true);
+    assert!(!b.voice.is_open() && !b.app.bar_is_open.get(), "nobody knows yet which it is");
+    key(false);
+    assert!(b.app.bar_is_open.get() && !b.voice.is_open(), "a short press opens the bar");
+    key(true);
+    b.until("it listens", |b| b.voice.is_open());
+    assert!(!b.app.bar_is_open.get());
+    b.voice.tell(Mic::Open { echo_is_removed: true });
+    b.voice.talks();
+    b.voice.pauses();
+    b.hear();
+    key(false);
+    assert!(!b.voice.is_open() && orb_is_shown(), "closed at once, and the words are still to come");
+    b.voice.understands("open the report", true);
+    b.until("sent", |b| b.seen().len() == 1);
+    b.until("gone", |_| !orb_is_shown());
+    assert_eq!(b.seen()[0].1, "open the report");
+    // With the switch off the key acts when it goes down, as before.
+    b.app.settings.set(&PUSH_TO_TALK, &false).unwrap();
+    key(true);
+    assert!(b.app.bar_is_open.get());
+    key(false);
+    assert!(b.app.bar_is_open.get());
+}
+
+/// Without the permission there is nothing to talk to, and letting go changes nothing.
+#[test]
+fn holding_the_shortcut_without_the_microphone_shows_what_is_missing() {
+    let b = Bench::known("voice-hold-denied");
+    b.app.summon_key(true);
+    b.until("the page", |b| b.app.windows.borrow().main.as_ref().unwrap().get_page() == 2);
+    b.app.summon_key(false);
+    assert!(!b.voice.is_open() && !b.app.bar_is_open.get());
 }
 
 /// The languages of the computer are ticked until the user ticks others.

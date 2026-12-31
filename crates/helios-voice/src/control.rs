@@ -91,6 +91,16 @@ struct Utterance {
     /// Since when the final words are awaited.
     ended: Option<Instant>,
     saw_approval: bool,
+    /// A key was held for it, so it is certainly meant for Helios.
+    is_held: bool,
+}
+
+/// The key that talks is down.
+#[derive(Clone, Copy)]
+struct Held {
+    since: Instant,
+    /// The microphone is open only for the key, and closes with it.
+    opened: bool,
 }
 
 /// One sentence plays while the next is being made.
@@ -117,6 +127,7 @@ pub struct VoiceControl {
     before: VecDeque<(Instant, Clip)>,
     /// Since a stop in the middle of a sentence. The rest of it is not listened to.
     ignores_since: Option<Instant>,
+    held: Option<Held>,
     /// Only the last one can still be going on. The others wait for their final words.
     utterances: Vec<Utterance>,
     speech: Option<Speech>,
@@ -159,6 +170,7 @@ impl VoiceControl {
             ear: Ear::default(),
             before: VecDeque::new(),
             ignores_since: None,
+            held: None,
             utterances: vec![],
             speech: None,
             cut_off: vec![],
@@ -222,12 +234,45 @@ impl VoiceControl {
         Ok(())
     }
 
+    /// A key that talks went down. Until `release`, a pause ends nothing and what is said is meant for Helios.
+    pub fn hold(&mut self, now: Instant) -> Result<()> {
+        if self.held.is_some() {
+            return Ok(());
+        }
+        let opened = self.microphone == Microphone::Closed;
+        self.start(now)?;
+        self.fall_silent(now);
+        self.ignores_since = None;
+        self.held = Some(Held { since: now, opened });
+        if let Some(one) = self.utterances.last_mut().filter(|one| one.ended.is_none()) {
+            (one.is_held, one.is_somebody) = (true, true);
+        }
+        Ok(())
+    }
+
+    /// The key was let go: what was said is complete. Nothing happens if voice has ended or was stopped since `hold`.
+    pub fn release(&mut self, now: Instant) {
+        let Some(held) = self.held.take() else { return };
+        if let Some(one) = self.utterances.last_mut().filter(|one| one.ended.is_none()) {
+            one.ended = Some(now);
+            self.listener.finish();
+        }
+        if held.opened {
+            self.microphone = Microphone::Closed;
+            self.sound.close();
+            self.before.clear();
+        }
+    }
+
     /// Closes the microphone and ends everything that was going on. What was half said is forgotten.
     pub fn end(&mut self, now: Instant) {
+        self.held = None;
         if self.microphone != Microphone::Closed {
             self.microphone = Microphone::Closed;
             self.listener.cancel();
             self.sound.close();
+        } else if !self.utterances.is_empty() {
+            self.listener.cancel(); // a key was let go, and the final words are still to come
         }
         self.utterances.clear();
         self.before.clear();
@@ -239,6 +284,9 @@ impl VoiceControl {
     /// After a stop: whatever was half said or half heard is forgotten, and nothing is said any more. The microphone stays open,
     /// because the user has ended a task and not the talk.
     pub fn quiet(&mut self, now: Instant) {
+        if self.held.take().is_some_and(|held| held.opened) {
+            return self.end(now);
+        }
         if !self.utterances.is_empty() {
             self.listener.cancel();
         }
@@ -364,7 +412,7 @@ impl VoiceControl {
         self.notice_somebody(now);
         let one = self.utterances.last_mut()?;
         one.last = one.last.max(now.checked_sub(self.ear.silent()).unwrap_or(now));
-        if self.ear.silent() >= UTTERANCE_PAUSE || now.duration_since(one.began) >= UTTERANCE_LONGEST {
+        if (self.ear.silent() >= UTTERANCE_PAUSE && self.held.is_none()) || now.duration_since(one.began) >= UTTERANCE_LONGEST {
             one.ended = Some(now);
             self.listener.finish();
         }
@@ -384,11 +432,12 @@ impl VoiceControl {
             }
         }
         self.utterances.push(Utterance {
+            is_held: self.held.is_some(),
             number: self.number,
             began,
             last: now,
             words: String::new(),
-            is_somebody: false,
+            is_somebody: self.held.is_some(),
             ended: None,
             saw_approval: self.scene == Scene::Approval,
         });
@@ -397,6 +446,10 @@ impl VoiceControl {
 
     /// While Helios speaks, what it hears may be itself. Then only a voice that lasts, or words Helios did not say, count.
     fn notice_somebody(&mut self, now: Instant) {
+        if self.utterances.last().is_some_and(|one| one.is_held) && !self.holds {
+            self.arbiter.hold(Hold::Voice);
+            self.holds = true;
+        }
         let lasts = self.ear.voiced() >= INTERRUPT && self.microphone == Microphone::Open { echo_is_removed: true };
         let Some(one) = self.utterances.last_mut().filter(|one| !one.is_somebody) else { return };
         // One odd word can be misheard. A stop counts at once only if Helios is not just beginning to say that; the final words
@@ -443,7 +496,8 @@ impl VoiceControl {
             self.go_on(now);
             return None;
         }
-        let is_near = self.echo.is_near(one.began);
+        // Who holds a key is a person, speaks to Helios, and has made it fall silent.
+        let is_near = !one.is_held && self.echo.is_near(one.began);
         let stop = match (is_near, one.is_somebody) {
             // It is known that a person speaks, so there is nothing to compare with.
             (true, true) => Echo::default().stop(text, one.began, one.last),
@@ -461,7 +515,7 @@ impl VoiceControl {
             return None;
         }
         // A filler is nothing to act on, unless Helios waits for an answer.
-        if stop.is_none() && !one.saw_approval && self.scene != Scene::Question && !self.expects_answer && is_filler(text) {
+        if stop.is_none() && !one.is_held && !one.saw_approval && self.scene != Scene::Question && !self.expects_answer && is_filler(text) {
             self.hesitates(now);
             self.go_on(now);
             return None;
@@ -489,7 +543,7 @@ impl VoiceControl {
                 self.obey(command);
                 Order::Command(command)
             }
-            None => self.sort(text, cut_off, now),
+            None => self.sort(text, cut_off, one.is_held, now),
         })
     }
 
@@ -513,19 +567,24 @@ impl VoiceControl {
     }
 
     fn late(&mut self, now: Instant) -> Option<Order> {
+        // The news that the key was let go can get lost.
+        if self.held.is_some_and(|held| now.duration_since(held.since) >= UTTERANCE_LONGEST) {
+            self.release(now);
+        }
         if self.speech.as_ref().is_some_and(|speech| now > speech.until) {
             self.fall_silent(now);
             return Some(Order::Failed(Problem::new(ErrorCode::AudioFailed)));
         }
-        if self.microphone == Microphone::Closed {
-            return None;
-        }
-        if now.duration_since(self.last_clip) > SOUND_LOST {
+        let is_closed = self.microphone == Microphone::Closed;
+        if !is_closed && now.duration_since(self.last_clip) > SOUND_LOST {
             return self.fail(Problem::new(ErrorCode::AudioFailed), now);
         }
         let waits = |one: &Utterance| one.ended.is_some_and(|ended| now.duration_since(ended) > FINAL_WORDS);
         if let Some(at) = self.utterances.iter().position(waits) {
             return self.settle(at, now);
+        }
+        if is_closed {
+            return None;
         }
         if let Some(order) = self.overdue(now) {
             return Some(order);

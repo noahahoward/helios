@@ -608,6 +608,8 @@ export component SettingsView inherits Rectangle {
     in property <[KeyRow]> keys;
     in property <string> problem;
     callback set-corner(bool);
+    in property <bool> push-to-talk;
+    callback set-push-to-talk(bool);
     // What the shortcut opens: 0 typing, 1 voice.
     in property <int> opens;
     callback set-opens(int);
@@ -665,6 +667,8 @@ export component SettingsView inherits Rectangle {
                         if i == 1: Rule { }
                         Setting { name: key.name; detail: key.problem; warns: true; Push { text: key.listening ? "Press the keys…" : key.keys; accessible-label: key.name + ": " + (key.listening ? "press the new keys now" : key.keys); clicked => { root.record(i); } } }
                     }
+                    Rule { }
+                    Setting { name: "Hold to talk"; detail: "Keep the shortcut that opens Helios down, speak, and let go to send. A short press works as before."; Toggle { name: "Hold to talk"; on: root.push-to-talk; toggled(on) => { root.set-push-to-talk(on); } } }
                     Rule { }
                     Setting { name: "Bottom left corner"; detail: "Throw the mouse into it to open Helios."; Toggle { name: "Bottom left corner opens Helios"; on: root.corner; toggled(on) => { root.set-corner(on); } } }
                 }

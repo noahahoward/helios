@@ -106,7 +106,8 @@ impl VoiceControl {
     }
 
     /// Words that are no command, joined to those that wait.
-    pub(super) fn sort(&mut self, text: &str, cut_off: Vec<String>, now: Instant) -> Order {
+    /// `is_meant` for Helios beyond doubt, so nobody is asked.
+    pub(super) fn sort(&mut self, text: &str, cut_off: Vec<String>, is_meant: bool, now: Instant) -> Order {
         let mut pending = Pending { words: text.into(), judge: None, since: now, cut_off, saw_approval: self.scene == Scene::Approval };
         if let Some(before) = self.pending.take() {
             pending.words = format!("{} {text}", before.words);
@@ -119,7 +120,7 @@ impl VoiceControl {
         if self.scene == Scene::Question && !pending.saw_approval {
             return Order::Answer(pending.words);
         }
-        if !self.can_judge || self.expects_answer || pending.saw_approval {
+        if is_meant || !self.can_judge || self.expects_answer || pending.saw_approval {
             return self.go(&pending);
         }
         self.judgements += 1;

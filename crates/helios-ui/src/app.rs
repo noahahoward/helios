@@ -14,7 +14,7 @@ use helios_core::{
     session::Session,
     settings::{
         AnswerLength, CURSOR_MOVEMENT, CursorMovement, FULL_ACCESS, FULL_AUTONOMY, HOT_CORNERS, KEEP_IN_MENU_BAR, KEEP_TALKS, KNOWS_HELIOS, OPEN_AT_LOGIN,
-        Opens, POINTER_GOES_ALONG, SHORTCUT_OPENS, USER_ANSWERS, USER_INSTRUCTIONS, USER_NAME, USER_NOTES,
+        Opens, POINTER_GOES_ALONG, PUSH_TO_TALK, SHORTCUT_OPENS, USER_ANSWERS, USER_INSTRUCTIONS, USER_NAME, USER_NOTES,
     },
     tunables,
     watchdog::Watchdog,
@@ -133,6 +133,8 @@ pub struct App {
     settings_problem: RefCell<String>,
     shown: RefCell<Option<Phase>>,
     hiding: Timer,
+    /// Runs from the press of the key that opens Helios until it counts as held.
+    holding: Timer,
     asking: Timer,
     allowing: Timer,
     gliding: Timer,
@@ -208,8 +210,10 @@ impl App {
         model.on_news(|| later(App::pump));
         let (mailbox, emergency) = (model.mailbox(), model.emergency.clone());
         let (keys_mailbox, keys_emergency) = (mailbox.clone(), emergency.clone());
-        model.keys = Some(ShortcutKeys::new(system.shortcuts, settings.clone(), move |which| keys_mailbox.pressed(which, &keys_emergency)));
-        model.on_summon = Some(Box::new(|| later(App::summon)));
+        model.keys = Some(ShortcutKeys::new(system.shortcuts, settings.clone(), move |which, down| {
+            if down { keys_mailbox.pressed(which, &keys_emergency) } else { keys_mailbox.released(which) }
+        }));
+        model.on_summon = Some(Box::new(|down| later(move |app| app.summon_key(down))));
         let guide = Guide::new(system.overlay, system.desk.displays());
         let freezer = guide.freezer();
         emergency.register(StopPart::Cursor, move || freezer.freeze());
@@ -268,6 +272,7 @@ impl App {
             settings_problem: RefCell::default(),
             shown: RefCell::default(),
             hiding: Timer::default(),
+            holding: Timer::default(),
             asking: Timer::default(),
             allowing: Timer::default(),
             gliding: Timer::default(),
@@ -580,6 +585,27 @@ impl App {
     }
 
     // The bar
+
+    /// A short press does what the shortcut always did, once the key is up. Held, it talks until it is let go.
+    pub fn summon_key(&self, down: bool) {
+        if !down {
+            if self.holding.running() {
+                self.holding.stop();
+                self.summon();
+            } else {
+                self.release_to_send();
+            }
+        } else if self.voice.is_some() && self.settings.get(&PUSH_TO_TALK) {
+            let me = self.me.clone();
+            self.holding.start(TimerMode::SingleShot, tunables::HOLD_TO_TALK, move || {
+                if let Some(app) = me.upgrade() {
+                    app.hold_to_talk();
+                }
+            });
+        } else {
+            self.summon();
+        }
+    }
 
     /// The shortcut. The user decides what it starts.
     pub fn summon(&self) {
@@ -1162,6 +1188,7 @@ impl App {
                 on_set_open_at_login => |app, on| app.set_open_at_login(on);
                 on_set_menu_bar => |app, on| { app.keep(&KEEP_IN_MENU_BAR, on); app.show_tray() };
                 on_set_corner => |app, on| { app.keep(&HOT_CORNERS, on); app.watch_corners() };
+                on_set_push_to_talk => |app, on| app.keep(&PUSH_TO_TALK, on);
                 on_set_opens => |app, index| app.keep(&SHORTCUT_OPENS, if index == 1 { Opens::Voice } else { Opens::Typing });
                 on_set_cursor => |app, index| app.set_cursor(index);
                 on_set_goes_along => |app, on| app.keep(&POINTER_GOES_ALONG, on);
@@ -1335,6 +1362,7 @@ impl App {
         window.set_open_at_login(self.desk.opens_at_login());
         window.set_menu_bar(self.settings.get(&KEEP_IN_MENU_BAR));
         window.set_corner(self.settings.get(&HOT_CORNERS));
+        window.set_push_to_talk(self.settings.get(&PUSH_TO_TALK));
         window.set_opens(i32::from(self.settings.get(&SHORTCUT_OPENS) == Opens::Voice));
         window.set_goes_along(self.settings.get(&POINTER_GOES_ALONG));
         window.set_is_free(self.settings.get(&FULL_AUTONOMY));
