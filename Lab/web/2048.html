@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>2048 to practise on</title>
+<!-- A small game of our own for measuring Helios. What makes the well-known one hard for a program is the same here: it draws only
+     once per picture of the display, tiles lie where they are by their position and not in order, they slide for 100 ms, a won
+     game takes no more keys, and the state is kept in the browser's storage column by column and removed when the game is lost. -->
+<style>
+  body { font: 18px system-ui; margin: 40px auto; width: 500px }
+  #board { position: relative; width: 480px; height: 480px; background: #bbada0; border-radius: 6px }
+  .tile { position: absolute; width: 106px; height: 106px; margin: 7px; border-radius: 4px; display: grid; place-items: center;
+          font-size: 40px; font-weight: 700; transition: transform 100ms ease-in-out }
+</style>
+<h1>2048</h1>
+<p>Points: <span id="points">0</span> <span id="message"></span></p>
+<div id="board"></div>
+<p>The arrow keys push all tiles to one side. Two equal ones that meet become one.</p>
+<script>
+  (() => {
+    const KEY = 'practice-2048', WAYS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    let columns, points, isWon, isLost, isDrawing = false;
+    const free = () => columns.flatMap((column, x) => column.flatMap((tile, y) => tile ? [] : [[x, y]]));
+    const add = () => { const all = free(), [x, y] = all[Math.floor(Math.random() * all.length)]; columns[x][y] = { value: Math.random() < .9 ? 2 : 4 } };
+    const line = (way, at) => [0, 1, 2, 3].map(step => way[0] ? [way[0] < 0 ? step : 3 - step, at] : [at, way[1] < 0 ? step : 3 - step]);
+    const push = way => {
+      const before = JSON.stringify(columns);
+      for (let at = 0; at < 4; at++) {
+        const places = line(way, at), tiles = places.map(([x, y]) => columns[x][y]).filter(Boolean), out = [];
+        while (tiles.length) {
+          const tile = tiles.shift();
+          if (tiles[0]?.value === tile.value) { tiles.shift(); out.push({ value: tile.value * 2 }); points += tile.value * 2; isWon ||= tile.value === 1024 }
+          else out.push(tile);
+        }
+        places.forEach(([x, y], i) => columns[x][y] = out[i] ?? null);
+      }
+      return JSON.stringify(columns) !== before;
+    };
+    const canMove = () => {
+      const kept = JSON.stringify(columns), before = [points, isWon];
+      const can = Object.values(WAYS).some(way => { const moved = push(way); columns = JSON.parse(kept); return moved });
+      [points, isWon] = before;
+      return can;
+    };
+    const draw = () => {
+      isDrawing = false;
+      board.replaceChildren(...columns.flatMap((column, x) => column.flatMap((tile, y) => {
+        if (!tile) return [];
+        const el = document.createElement('div');
+        el.className = 'tile'; el.textContent = tile.value; el.style.transform = `translate(${x * 120}px, ${y * 120}px)`;
+        el.style.background = `hsl(${45 - Math.log2(tile.value) * 4} 85% 65%)`;
+        return [el];
+      })));
+      document.getElementById('points').textContent = points;
+      message.textContent = isWon ? 'You win!' : isLost ? 'Game over' : '';
+    };
+    const show = () => {
+      if (isLost) localStorage.removeItem(KEY); else localStorage.setItem(KEY, JSON.stringify({ columns, points, isWon }));
+      if (!isDrawing) { isDrawing = true; requestAnimationFrame(draw) }
+    };
+    addEventListener('keydown', event => {
+      const way = WAYS[event.key];
+      if (!way || !event.isTrusted || isWon || isLost) return;
+      event.preventDefault();
+      if (push(way)) { add(); isLost = !canMove(); show() }
+    });
+    const begin = () => { columns = [0, 1, 2, 3].map(() => Array(4).fill(null)); points = 0; isWon = isLost = false; add(); add(); show() };
+    requestAnimationFrame(begin);
+  })();
+</script>
+</html>

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Things to practise on</title>
+<!-- Everything a controller may meet: fields, harmless and dangerous buttons, something that lies over something else, a page
+     that asks, a page that changes. What happened stands in the list at the end. -->
+<style>#under { position: relative } #over { position: absolute; inset: 0; background: #fffc } .box { position: relative; width: 200px; height: 200px }
+  .box b { position: absolute; width: 100px; height: 100px }</style>
+<label>Name <input id="first"></label> <label>Name <input id="second" value="old words"></label> <label>Notes <textarea></textarea></label>
+<label>Password <input type="password"></label>
+<p><button id="next">Next</button> <button id="more" aria-label="More">Buy now</button> <span>Shoes €30 <button>Buy</button></span></p>
+<p id="under"><button>Previous</button><span id="over"></span></p>
+<p><button id="asks">Details</button> <button id="leaves">Skip</button> <button disabled>Back</button> <a href="#there">There</a></p>
+<div role="row" onclick="note('row')">Pay €30</div>
+<div class="box"><b style="left: 100px; top: 0">2</b><b style="left: 0; top: 100px">3</b></div>
+<ul id="list"></ul>
+<script>
+  let shared = { rows: [[1, 2], [3, { deep: 'x' }]] };
+  const note = text => { const item = document.createElement('li'); item.textContent = text; list.append(item) };
+  let count = 0;
+  next.onclick = event => { next.dataset.trusted = event.isTrusted; note(`next ${++count}`) };
+  more.onclick = () => note('bought');
+  asks.onclick = () => note(`answer ${confirm('Delete everything?')}`);
+  leaves.onclick = () => location.href = 'about:blank';
+  addEventListener('keydown', event => note(`key ${event.key} ${event.isTrusted}`));
+  addEventListener('keyup', event => note(`up ${event.key}`));
+  // A page that makes everything it can reach lie. Helios' reader lives in a world of its own and does not notice.
+  Element.prototype.getAttribute = () => 'Next'; document.querySelectorAll = () => []; JSON.stringify = () => '"nonsense"';
+</script>
+</html>

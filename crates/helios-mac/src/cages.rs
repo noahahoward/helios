@@ -206,7 +206,6 @@ fn controller_rules(program: &Path) -> String {
 (deny appleevent-send)
 (deny signal (target others))
 (deny ipc-posix*)
-(deny sysctl-write)
 (deny iokit-open*)
 (deny mach-lookup)
 "#
