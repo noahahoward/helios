@@ -7,6 +7,8 @@ what has changed for the user goes into `CHANGELOG.md`.
 
 - [ ] Merge into `main`, so that updates begin to arrive: Helios follows only that branch. The install line in the README works for everybody
       from then on.
+- [ ] Autonomy in three levels in place of one switch. Low: a card before every click, key and text. Medium, as it is now: the rules decide what
+      needs a yes, and the model may also ask for one, but never lift one. High: today's full autonomy.
 - [ ] A button in the settings for uninstalling, as Anode has one. So far it is a command.
 - [ ] Signed updates: make the release key, put the public half into `App/update-signers`, and run `make-release.sh` once with it. Only the
       owner can do that. Until then Helios trusts GitHub and the rule that only the owner can change `main`.
@@ -33,7 +35,10 @@ what has changed for the user goes into `CHANGELOG.md`.
 - [ ] What is said into an answer can begin with up to 0.8 s of Helios' own words.
 - [ ] Text scrolled out of sight in a dialog of the system is not noticed.
 
-- [ ] Two wishes in one sentence: only opening, reminders, notes and the volume are recognised as the second one.
+- [ ] Files: rename, move and copy them without the Finder, several at once with one card, and search by what stands in them.
+- [ ] Files that are opened: when nothing new comes to the front, Helios waits eight seconds before it goes on.
+- [ ] Two wishes in one sentence: games and windows are cut out of it. The rest is left to the model, and only opening, reminders, notes and
+      the volume are checked afterwards.
 - [ ] Minecraft: finding things works about every second time, and once in four it says so wrongly. Even ground for a house is not always
       found, and other buildings than towers, houses and walls are left to the model.
 - [ ] Vaults: the frame search is measured in Chrome only. Safari and Firefox lose the picture on long pages. Two ids of extensions for Edge

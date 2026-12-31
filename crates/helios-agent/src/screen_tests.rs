@@ -15,7 +15,7 @@ use std::{
 
 /// Knows two apps and notes everything it is told to do.
 #[derive(Default)]
-struct Log(Mutex<Vec<String>>, Mutex<Option<Box<dyn FnOnce() + Send>>>);
+struct Log(Mutex<Vec<String>>, Mutex<Option<Box<dyn FnOnce() + Send>>>, Mutex<Option<Arc<dyn Files>>>);
 impl Log {
     fn note(&self, what: String) -> Result<String, Problem> {
         lock(&self.0).push(what);
@@ -49,6 +49,9 @@ impl Hands for Log {
     }
     fn now(&self) -> String {
         "Sunday".into()
+    }
+    fn files(&self) -> Option<Arc<dyn Files>> {
+        lock(&self.2).clone()
     }
 }
 
@@ -145,6 +148,8 @@ fn allowance(permissions: &FakePermissions) -> crate::Allowance {
     crate::Allowance { permissions: Arc::new(permissions.clone()), every: Duration::from_millis(10), most: Duration::from_millis(300) }
 }
 
+#[path = "files_tests.rs"]
+mod files;
 #[path = "habits_tests.rs"]
 mod habits;
 #[path = "picture_tests.rs"]
@@ -647,7 +652,8 @@ fn a_promise_after_reading_is_kept_only_with_a_yes() {
     assert!(b.asked()[3].contains("The user does not want that now") && !b.asked()[3].contains(r#"\\\"click\\\""#));
 
     // Taken back at once: nobody is asked anything.
-    let b = Bench::new("back", bold(), &[USE, &will, &claims("I did not do it.", "not done")]);
+    let not = claims("I did not do it.", "not done");
+    let b = Bench::new("back", bold(), &[USE, &will, &not, &not]);
     let seen = user_says(&b, 0, crate::Answer::Once);
     assert_eq!((b.last("make it bold"), lock(&seen).len()), (done("I did not do it."), 0));
 }
@@ -1523,7 +1529,7 @@ fn an_invented_path_is_refused_without_a_card_and_only_once() {
     let seen = Arc::new(Mutex::new(0));
     let (approvals, cards) = (b.approvals.clone(), seen.clone());
     b.approvals.on_change(move || *lock(&cards) += usize::from(approvals.card().is_some()));
-    b.last("open the recording");
+    b.last("open ~/Movies/recording.mov");
     let asked = b.asked();
     assert!(asked[2].contains("There is no file or folder at that path"), "{}", asked[2]);
     assert!(asked[3].contains("you have tried exactly this"), "{}", asked[3]);
@@ -1562,4 +1568,36 @@ fn a_later_part_begins_only_where_the_user_has_sent_it() {
     b.screen.world().front = slack;
     b.last("tell me a joke, then play 2048");
     assert!(b.asked().iter().all(|asked| !asked.contains("The app in front is Slack")), "nobody has spoken of it");
+}
+
+/// Seen with a real model: it wanted to open an app while it looked at another one, the tool for that was not there, and it said that
+/// it could not.
+#[test]
+fn an_app_can_be_opened_by_both_names_of_the_tool() {
+    let mail = r#"{"say":"","do":"open_app","name":"Mail"}"#;
+    let b = Bench::new("both-names", bold(), &[USE, mail, &claims("Mail is open.", "done")]);
+    b.screen.world().installed = vec![(helios_platform::AppId("com.apple.mail".into()), "Mail".into(), "/System/Applications/Mail.app".into())];
+    assert_eq!(b.last("could you get Mail up"), done("Mail is open."));
+    assert!(b.did().is_empty() && b.screen.log().iter().any(|line| line.contains("mail")), "by the rules for work in apps: {:?}", b.screen.log());
+}
+
+/// "Stop this. Just open Mail." needs no model.
+#[test]
+fn a_no_before_an_order_is_only_a_no() {
+    let b = Bench::new("no-before", bold(), &[]);
+    assert_eq!(b.last("Stop this. Just open Mail."), done("Mail is open."));
+    assert_eq!(b.did(), ["app Mail"]);
+}
+
+/// A false "I did it" is given back, and "then I did not" is no way out before anything was tried.
+#[test]
+fn a_false_claim_is_not_mended_by_giving_up() {
+    let b = Bench::new(
+        "false-claim",
+        bold(),
+        &[USE, &claims("It is bold.", "done"), &claims("I did not do it.", "not done"), CLICK, CLICK, &claims("It is bold.", "done")],
+    );
+    ticks(&b);
+    user_says(&b, 0, crate::Answer::Once);
+    assert_eq!(b.last("make it bold"), done("It is bold."));
 }

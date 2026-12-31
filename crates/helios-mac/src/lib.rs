@@ -11,6 +11,7 @@ mod desk;
 mod displays;
 mod feed;
 mod ffi;
+mod files;
 mod hear;
 mod input;
 mod listen;
@@ -35,6 +36,7 @@ pub use computer::busy;
 pub use desk::{MacDesk, leave_login};
 pub use displays::displays;
 pub use feed::MacFeed;
+pub use files::MacFiles;
 pub use hear::MacHears;
 pub use input::MacInput;
 #[cfg(debug_assertions)]

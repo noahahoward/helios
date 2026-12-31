@@ -141,7 +141,7 @@ pub fn search() -> Search {
 }
 
 pub fn hands(settings: &Settings, search: Search, ring: impl Fn(String) + Send + Sync + 'static) -> Arc<AppHands> {
-    Arc::new(AppHands::new(Arc::new(MacApps), Arc::new(MacComputer), search, settings.clone(), ring))
+    Arc::new(AppHands::new(Arc::new(MacApps), Arc::new(MacComputer), search, settings.clone(), ring).with_files(Arc::new(helios_mac::MacFiles)))
 }
 
 /// Plays games it knows in a browser window of its own.

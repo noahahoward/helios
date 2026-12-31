@@ -32,6 +32,18 @@ pub struct Model {
     pub repairs: Vec<String>,
 }
 
+/// All files of a model that comes in several: "x-00001-of-00003.gguf" and the two that follow it.
+fn parts(weights: &Path) -> Vec<PathBuf> {
+    let split = || {
+        let name = weights.file_name()?.to_str()?.strip_suffix(".gguf")?;
+        let (start, count) = name.rsplit_once("-of-")?;
+        let start = start.strip_suffix("-00001")?;
+        let many: usize = count.parse().ok().filter(|many| count.len() == 5 && (2..=99).contains(many))?;
+        Some((1..=many).map(|part| weights.with_file_name(format!("{start}-{part:05}-of-{count}.gguf"))).collect())
+    };
+    split().unwrap_or_else(|| vec![weights.into()])
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum State {
     Off,
@@ -214,7 +226,7 @@ impl Keeper {
             beside: self.0.beside,
             repairs: model.repairs.clone(),
         };
-        let readable: Vec<_> = [Some(&model.weights), model.vision.as_ref(), Some(&key_file)].into_iter().flatten().cloned().collect();
+        let readable: Vec<_> = parts(&model.weights).into_iter().chain(model.vision.clone()).chain([key_file.clone()]).collect();
         let child = self.0.cages.start(Cage::Engine, &self.0.engine, &arguments(&launch), &readable, &self.own())?;
         {
             let mut inner = self.inner();
@@ -629,6 +641,15 @@ mod tests {
     }
 
     /// The launch switches thinking off, so each request that wants it has to say so itself.
+    #[test]
+    fn a_model_in_parts_is_read_whole() {
+        let names = |path: &str| parts(Path::new(path)).iter().map(|part| part.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        assert_eq!(names("/m/x-00001-of-00002.gguf"), ["/m/x-00001-of-00002.gguf", "/m/x-00002-of-00002.gguf"]);
+        for whole in ["/m/x.gguf", "/m/x-00002-of-00002.gguf", "/m/x-00001-of-99999.gguf", "/m/x-00001-of-2.gguf"] {
+            assert_eq!(names(whole), [whole]);
+        }
+    }
+
     #[test]
     fn a_thought_is_asked_for_with_thinking_on() {
         let b = Bench::new(Pretend::default());

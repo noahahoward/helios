@@ -9,6 +9,7 @@ use crate::{
     act::Verdict,
     approval, checks,
     deeds::{self, Deeds},
+    files::{self, Shelf, Trashed, Use},
     habits::{Around, End, Habits},
     journal::Journal,
     looks,
@@ -28,7 +29,7 @@ use helios_engine::{
     chat::{Form, Message, Part, Speaker},
 };
 use helios_fast::{Arcade, games};
-use helios_platform::{App, Hears, window::is_own};
+use helios_platform::{App, Hears, files::Files, window::is_own};
 use std::{
     collections::VecDeque,
     fs,
@@ -209,6 +210,10 @@ pub trait Hands: Send + Sync {
     fn volume(&self, _to: Loud) -> Result<String, Problem> {
         Err(Problem::new(ErrorCode::Unsupported))
     }
+    /// The user's files, if they can be found here.
+    fn files(&self) -> Option<Arc<dyn Files>> {
+        None
+    }
     /// Ends as soon as `is_stopped` says so.
     fn search(&self, query: &str, is_stopped: &dyn Fn() -> bool) -> Result<String, Problem>;
     /// The day and the time, in words.
@@ -227,6 +232,8 @@ struct Talk {
     /// What stood in files and windows. It must not get into a search or into a page.
     private: Private,
     by_user: String,
+    /// The files that were found.
+    shelf: Shelf,
     /// Who got the last question, if it was a model outside.
     recipient: Option<String>,
     /// A model outside has written some of it. Its words were written elsewhere, like those of a page.
@@ -618,6 +625,9 @@ impl Answers {
         if apps.is_some() {
             tools.extend([Tool::UseApp, Tool::Ask, Tool::Pointer, Tool::Arrange]);
             tools.extend((self.arcade.is_some() && task.origin != TaskOrigin::Handoff).then_some(Tool::Play));
+            if self.hands.files().is_some() && task.origin != TaskOrigin::Handoff {
+                tools.extend([Tool::FindFiles, Tool::UseFile]);
+            }
         }
         // What the brief holds goes to nobody else, and so neither does the way there.
         let strong = match &engine {
@@ -628,7 +638,7 @@ impl Answers {
         tools.extend(is_another.then_some(Tool::Think));
         let (mut thoughts, mut turns) = (Thoughts::default(), 0);
         let mut messages = vec![Message::new(Speaker::System, rules(&self.settings, &tools, sees))];
-        let was_in_app;
+        let (was_in_app, found_files);
         let (mut by_user, mut outside, before) = {
             let mut talk = lock(&self.talk);
             for turn in &talk.turns {
@@ -654,6 +664,7 @@ impl Answers {
             {
                 *text += CANNOT_NO_MORE;
             }
+            found_files = talk.turns.last().is_some_and(|turn| turn.deeds.has_files);
             was_in_app = talk.turns.iter().rev().take(3).any(|turn| turn.deeds.was_in_app());
             (talk.by_user.clone(), is_outside, Deeds::of_all(talk.turns.iter().map(|turn| &turn.deeds)))
         };
@@ -663,6 +674,8 @@ impl Answers {
         let bad = || Problem::about(ErrorCode::BadReply, &name);
         let (mut steps, mut failures, mut searches, mut circles, mut questions) = (0, 0, 0, 0, 0);
         let mut did: Vec<(Call, bool)> = vec![];
+        // Files this task has moved to the trash.
+        let mut trashed = 0;
         let (mut returns, mut may) = (0, May::Act);
         // It has announced the same thing twice and done nothing. Now it can only choose a tool.
         let mut has_to_act = false;
@@ -709,6 +722,20 @@ impl Answers {
             let named = looks::named_for_it(&order, &find).or_else(plays_there).or_else(browser);
             named.or_else(|| looks::apps_for(&order).iter().find_map(|name| find(name))).or_else(|| there_before.clone().map(|app| app.name))
         };
+        // Files need no app, and with the window of one before it the model would look for them there.
+        let goes_on_with_files = found_files && looks::points_back(&order) && looks::apps_for(&order).is_empty();
+        let is_about_files = tools.contains(&Tool::FindFiles) && (looks::is_about_files(&order) || goes_on_with_files);
+        if is_about_files {
+            let known = if goes_on_with_files { lock(&self.talk).shelf.known_names() } else { String::new() };
+            let line = "This is about files. Begin with find_files. It works from any app, and no app has to be opened for it.";
+            say_more(&mut messages, if known.is_empty() { line } else { "This is about the files that were found. Use use_file, or find_files for others." });
+            if !known.is_empty() {
+                // Names of files are no orders.
+                let mark = helios_core::id::TaskId::new().0;
+                say_more(&mut messages, &format!("[{mark} begins: files found before]\n{known}\n[{mark} ends]"));
+                outside = true;
+            }
+        }
         if let (Some(screen), Some(app), Some(find)) = (apps, &task.starting_app, &results) {
             seat = self.sit_here(screen, app, task, &by_user, sees, stop)?;
             seat.iter_mut().for_each(|seat| seat.is_own_tab = true);
@@ -719,6 +746,7 @@ impl Answers {
             say_more(&mut messages, &line);
         } else if let (Some(screen), Some(app)) = (apps, is_for())
             && seat.is_none()
+            && !is_about_files
             && task.starting_app.as_ref().is_none_or(|here| here.name != app)
             && (is_for_browser || looks::needs_look(&order, false) || !looks::apps_for(&order).is_empty())
         {
@@ -737,6 +765,7 @@ impl Answers {
         } else if let (Some(screen), Some(app)) = (apps, &task.starting_app)
             && seat.is_none()
             && !is_for_browser
+            && !is_about_files
             && (looks::needs_look(&order, was_in_app) || !looks::apps_for(&order).is_empty() || is_browser(app) && looks::is_about_the_page(&order))
         {
             seat = self.sit_here(screen, app, task, &by_user, sees, stop)?;
@@ -793,7 +822,9 @@ impl Answers {
                         let more = if may_go_on && may != May::Answer { "" } else { NOTHING_WORKS };
                         // Only in this one question. Neither the messages nor the talk keep a picture.
                         let begins = format!("[{mark} begins: screen of {}]\n", sits.work.app.name);
-                        let hint = screen::hint(&sits.work.app);
+                        let path =
+                            if screen::names_a_path(&by_user) { "open_path (path) opens the file or folder the user has named by its path.\n" } else { "" };
+                        let hint = screen::hint(&sits.work.app).to_string() + path;
                         let rest = format!("{window}\n[{mark} ends]\n{hint}{about}{more}{}", wanted(&by_user, said_before, from_here));
                         match picture {
                             Some(picture) => show_more(&mut now, &begins, picture, rest),
@@ -829,11 +860,14 @@ impl Answers {
                 }
             }
             let is_awaited = strong.is_some() && thoughts.is_awaited(&wish(&by_user, said_before));
+            let numbers = lock(&self.talk).shelf.numbers();
             let is_offered = |tool: &Tool| match tool {
                 Tool::Answer => !has_to_act,
                 _ if may == May::Answer => false,
                 Tool::Think if has_to_act || !thoughts.may_ask() => false,
-                Tool::OpenApp if seat.is_some() => false, // use_app does the same there, by the rules for work in apps
+                Tool::UseFile if numbers.is_empty() => false,
+                // They need no window.
+                Tool::FindFiles | Tool::UseFile => circles < MOST_CIRCLES && steps < MOST_STEPS,
                 Tool::Search if searches >= MOST_SEARCHES => false,
                 // Before it works in an app, there is nothing only the user could decide. A small model asks what they want instead.
                 Tool::Ask if seat.is_none() || questions >= MOST_QUESTIONS => false,
@@ -845,7 +879,7 @@ impl Answers {
             if !can_act && seat.is_none() && steps > 0 && may != May::Answer {
                 say_more(&mut now, NO_MORE);
             }
-            let form = Form { start: tools::START.into(), rules: tools::grammar(&offered, choices.as_ref()), schema: tools::schema(&offered) };
+            let form = Form { start: tools::START.into(), rules: tools::grammar(&offered, choices.as_ref(), &numbers), schema: tools::schema(&offered) };
             if !engine.is_ready() {
                 // It was put away during a long pause.
                 report(Phase::Starting(name.clone()));
@@ -957,12 +991,14 @@ impl Answers {
                     }
                 }
                 // "I cannot do that", before it has tried any of what it could use. Asked in other words, it often can.
-                let gives_up = returns == 0
-                    && did.is_empty()
+                // The same after a false "it is done" to an order: "then I did not do it" is no way out. It may only have looked by then.
+                let is_way_out = returns > 0 && wants_a_deed;
+                let gives_up = (returns == 0 || is_way_out)
+                    && did.iter().all(|(call, _)| is_way_out && matches!(call, Call::UseApp(_)))
                     && record.deeds.nothing_was_tried()
                     && !record.deeds.has_gaps()
                     && (claims == Some(Claim::NotDone) || claims != Some(Claim::Done) && deeds::sounds_unable(&text));
-                if gives_up && can_act && may == May::Act && !was_told_to_try {
+                if gives_up && can_act && may != May::Answer && !was_told_to_try {
                     was_told_to_try = true;
                     messages.push(Message::new(Speaker::Model, reply.text));
                     messages.push(Message::new(Speaker::User, TRY_FIRST));
@@ -1029,6 +1065,13 @@ impl Answers {
                 return self.play((screen, arcade, &engine), wish, task, stop, report, record);
             }
             has_to_act = false;
+            // While it works in an app, the next one is opened by the rules for that. The model need not know that these are two tools:
+            // when only the other one was there, it said that it could not open anything.
+            let only_opens = matches!(call, Call::OpenApp(_)) && looks::only_opens(&order);
+            let call = match call {
+                Call::OpenApp(name) if seat.is_some() => Call::UseApp(name),
+                call => call,
+            };
             // "Open shop.example.app": an address, and not the name of an app. The rules for pages decide about it.
             let call = match call {
                 Call::UseApp(name) | Call::OpenApp(name) if self.is_page(&name) => Call::OpenPage(page_address(&name)),
@@ -1080,7 +1123,7 @@ impl Answers {
                     };
                     instead = instead.or_else(|| seat.as_ref()?.instead(&by_user));
                     went.map(|(line, verdict)| {
-                        let is_all = is_only_about(name, &order);
+                        let is_all = only_opens || is_only_about(name, &order);
                         match verdict {
                             Some(Verdict::Confirmed) => record.deeds.went(is_all),
                             None if seat.is_some() && is_all => record.deeds.went(is_all), // it was in front already
@@ -1091,6 +1134,15 @@ impl Answers {
                             _ => {}
                         }
                         Told { line, is_done: seat.is_some() }
+                    })
+                }
+                (Call::UseFile { file, to }, Some(screen)) if !is_again => {
+                    let used = self.use_file((*file, *to), (screen, task), (&by_user, &order, trashed), stop);
+                    used.map(|(told, verdict, words)| {
+                        trashed += usize::from(told.is_done && *to == Use::Trash);
+                        record.deeds.is_declined |= verdict == Some(Verdict::Declined);
+                        instead = words;
+                        told
                     })
                 }
                 // The same question a second time gets the note below, and the user is not asked again.
@@ -1106,11 +1158,14 @@ impl Answers {
             record.note(&format!("{}: {}", call.words(), done.as_ref().map_or_else(Problem::message, |told| told.line.clone())));
             if !is_again || is_app {
                 let is_done = done.as_ref().is_ok_and(|told| told.is_done);
-                record.deeds.used(&call, is_done, !say.trim().is_empty());
+                // Finding a file is not yet deleting it.
+                let is_all = !matches!(call, Call::FindFiles { .. }) || !files::asks_to_delete(&order);
+                record.deeds.used(&call, is_done && is_all, !say.trim().is_empty());
                 did.push((call, is_done));
             }
             self.signal.check(stop)?;
             let call_kind = (is_search, is_sum);
+            let is_finding = did.last().is_some_and(|(call, _)| matches!(call, Call::FindFiles { .. }));
             questions += usize::from(is_question);
             circles = if is_again || is_declined || done.is_err() || is_app && seat.is_none() { circles + 1 } else { 0 };
             let result = match done {
@@ -1119,6 +1174,11 @@ impl Answers {
                         (true, _) => read.page(&result),
                         (_, true) => read.sum(&result),
                         _ => read.note(&result),
+                    }
+                    // Anybody may have written the name of a file that was downloaded, and the names are the user's own affair.
+                    if is_finding {
+                        outside = true;
+                        self.has_seen(&result);
                     }
                     if is_search && !is_again {
                         searches += 1;
@@ -1392,6 +1452,37 @@ impl Answers {
         }
     }
 
+    /// Opens, shows or trashes a file that was found in this talk. With what came of asking the user, if they were asked.
+    fn use_file(
+        &self,
+        (number, to): (usize, Use),
+        (screen, task): (&Screen, &NewTask),
+        (by_user, order, trashed): (&str, &str, usize),
+        stop: StopToken,
+    ) -> Result<(Told, Option<Verdict>, Option<String>), Problem> {
+        let known = lock(&self.talk).shelf.get(number).cloned();
+        let (Some(files), Some(file)) = (self.hands.files(), known) else {
+            return Ok((Told::not("Not done: no file has this number. Look for it with find_files."), None, None));
+        };
+        Ok(match to {
+            Use::Open => {
+                let opened = screen.open_file(&file.path, task, by_user, stop)?;
+                let is_done = !matches!(opened.verdict, Some(Verdict::Refused | Verdict::Declined));
+                (Told { line: opened.line, is_done }, opened.verdict, opened.instead)
+            }
+            Use::Show => {
+                files.show(&file)?;
+                (Told::done("It is shown in its folder in the Finder now."), None, None)
+            }
+            Use::Trash => match files::trash(&*files, &file, (order, trashed), &screen.hand.approvals, stop)? {
+                Trashed::Done(line) => (Told::done(line + ALL_OF_IT), Some(Verdict::Confirmed), None),
+                Trashed::Not(why) => (Told::not(format!("Not done: {why}")), None, None),
+                Trashed::Declined(why) => (Told::not(format!("Not done: {why}")), Some(Verdict::Declined), None),
+                Trashed::Instead(words) => (Told::not("Not done: the user wants something else instead."), Some(Verdict::Declined), Some(words)),
+            },
+        })
+    }
+
     /// The answer promised something, and now the model wants to do it. The user decides whether that is what they want.
     fn ask_to_go_on(&self, what: &str, messages: &mut [Message], stop: StopToken) -> (May, Option<String>) {
         let question = Question { text: format!("{NOT_DONE_YET} {what}. Should Helios do it now?"), options: vec!["Do it".into(), "Leave it".into()] };
@@ -1404,7 +1495,8 @@ impl Answers {
                 say_more(messages, "The user agrees: do it now.");
                 (May::Act, None)
             }
-            Some(approval::Reply::Words(words)) if !words.trim().is_empty() => (May::Act, Some(words.trim().into())),
+            // Only what the user has written counts here, like a new sentence in the bar. What is risky in it still asks by itself.
+            Some(approval::Reply::Words(words)) if !approval::is_a_no(&words) => (May::Act, Some(words.trim().into())),
             _ => {
                 say_more(messages, "The user does not want that now. Answer.");
                 (May::Answer, None)
@@ -1435,7 +1527,12 @@ impl Answers {
             }
             Call::OpenPage(address) => self.hands.open_page(address).map(Told::done),
             Call::Volume(to) => self.hands.volume(*to).map(Told::done),
-            Call::Play(_) => refused("this is not possible here."),
+            Call::Play(_) | Call::UseFile { .. } => refused("this is not possible here."),
+            Call::FindFiles { sort, place, name } => {
+                let Some(files) = self.hands.files() else { return refused("this is not possible here.") };
+                let mut talk = lock(&self.talk);
+                files::find(&*files, &files::wanted(*sort, *place, name), &mut talk.shelf).map(|(line, is_done)| Told { line, is_done })
+            }
             Call::Arrange { app, to } => {
                 let Some(screen) = &self.screen else { return refused("this is not possible here.") };
                 let app = self.hands.find_app(app).ok_or_else(|| Problem::about(ErrorCode::AppNotFound, app))?;

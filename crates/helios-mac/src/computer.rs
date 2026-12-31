@@ -27,6 +27,17 @@ fn graphics() -> u64 {
     })
 }
 
+/// The clock on the wall at that time.
+pub fn moment(time: std::time::SystemTime) -> Moment {
+    let time = time.duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64);
+    let mut clock = Clock::default();
+    // SAFETY: both belong to us, and the structure has the layout of the header.
+    unsafe { localtime_r(&raw const time, &raw mut clock) };
+    let small = |number: i32| u8::try_from(number).unwrap_or(0);
+    let (month, day) = (small(clock.month + 1), small(clock.day));
+    Moment { year: clock.year + 1900, month, day, weekday: small(clock.weekday), hour: small(clock.hour), minute: small(clock.minute) }
+}
+
 impl Computer for MacComputer {
     fn volume(&self) -> Result<(f32, bool)> {
         crate::volume::volume()
@@ -36,13 +47,7 @@ impl Computer for MacComputer {
     }
 
     fn now(&self) -> Moment {
-        let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64);
-        let mut clock = Clock::default();
-        // SAFETY: both belong to us, and the structure has the layout of the header.
-        unsafe { localtime_r(&raw const time, &raw mut clock) };
-        let small = |number: i32| u8::try_from(number).unwrap_or(0);
-        let (month, day) = (small(clock.month + 1), small(clock.day));
-        Moment { year: clock.year + 1900, month, day, weekday: small(clock.weekday), hour: small(clock.hour), minute: small(clock.minute) }
+        moment(std::time::SystemTime::now())
     }
 
     fn memory(&self) -> Memory {

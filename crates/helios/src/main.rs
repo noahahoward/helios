@@ -3,6 +3,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(all(debug_assertions, target_os = "macos"))]
+mod files;
+#[cfg(all(debug_assertions, target_os = "macos"))]
 mod hands;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod talk;
@@ -41,6 +43,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(debug_assertions)]
     if std::env::args().nth(1).as_deref() == Some("--trial") {
         return trial::run();
+    }
+    #[cfg(debug_assertions)]
+    if std::env::args().nth(1).as_deref() == Some("--files") {
+        return files::run();
     }
     #[cfg(debug_assertions)]
     if std::env::args().nth(1).as_deref() == Some("--talk") {

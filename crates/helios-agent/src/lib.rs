@@ -14,12 +14,12 @@ mod coach;
 mod deeds;
 #[cfg(unix)]
 pub mod eyes;
+pub mod files;
 #[cfg(unix)]
 pub mod habits;
 pub mod history;
 #[cfg(unix)]
 pub mod journal;
-#[cfg(unix)]
 mod looks;
 pub mod progress;
 pub mod scene;

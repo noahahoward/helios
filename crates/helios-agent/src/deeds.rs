@@ -2,6 +2,7 @@
 //! decided by what the tools and the screen have shown.
 use crate::{
     act::Verdict,
+    files::Use,
     tools::{Call, Claim},
 };
 use helios_actions::Action;
@@ -16,6 +17,8 @@ pub(crate) struct Deeds {
     pub has_opened: bool,
     pub has_noted: bool,
     pub has_volume: bool,
+    /// It was about files of the user.
+    pub has_files: bool,
     /// Something was tried, and nobody could see whether it worked.
     may_have_changed: bool,
     /// Another app has come to the front. Nothing was done in it by that.
@@ -44,7 +47,10 @@ fn deed(call: &Call) -> Option<&'static str> {
         Call::Volume(_) => Some("changing the volume"),
         Call::Arrange { .. } => Some("moving the window"),
         Call::Play(_) => Some("the game"),
-        Call::Answer(_) | Call::Calculate(_) | Call::Search(_) | Call::UseApp(_) | Call::Ask(_) | Call::Think(_) => None,
+        Call::UseFile { to: Use::Open, .. } => Some("opening the file"),
+        Call::UseFile { to: Use::Show, .. } => Some("showing the file"),
+        Call::UseFile { to: Use::Trash, .. } => Some("deleting the file"),
+        Call::Answer(_) | Call::Calculate(_) | Call::Search(_) | Call::UseApp(_) | Call::Ask(_) | Call::Think(_) | Call::FindFiles { .. } => None,
     }
 }
 
@@ -65,15 +71,16 @@ impl Deeds {
 
     /// `was_told`: the user has heard that it is being done.
     pub fn used(&mut self, call: &Call, is_done: bool, was_told: bool) {
+        self.has_files |= matches!(call, Call::FindFiles { .. } | Call::UseFile { .. });
         let Some(deed) = deed(call) else {
             self.has_looked |= is_done && matches!(call, Call::UseApp(_));
-            self.has_found |= is_done && matches!(call, Call::Calculate(_) | Call::Search(_));
+            self.has_found |= is_done && matches!(call, Call::Calculate(_) | Call::Search(_) | Call::FindFiles { .. });
             return;
         };
         if is_done {
             self.has_changed = true;
             self.has_timer |= matches!(call, Call::Timer { .. });
-            self.has_opened |= matches!(call, Call::OpenApp(_) | Call::OpenPage(_));
+            self.has_opened |= matches!(call, Call::OpenApp(_) | Call::OpenPage(_) | Call::UseFile { .. });
             self.has_noted |= matches!(call, Call::Remember(_));
             self.has_volume |= matches!(call, Call::Volume(_));
         }

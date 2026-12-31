@@ -47,8 +47,19 @@ unsafe extern "C" {
 pub const kUCKeyActionDisplay: u16 = 3;
 pub const kUCKeyTranslateNoDeadKeysMask: u32 = 1;
 
+/// For `MDQueryExecute`: it returns when everything is found.
+pub const kMDQuerySynchronous: usize = 1;
+
 #[link(name = "CoreServices", kind = "framework")]
 unsafe extern "C" {
+    pub fn MDQueryCreate(allocator: Ref, question: Ref, values: Ref, sorting: Ref) -> Ref;
+    pub fn MDQuerySetSearchScope(query: Ref, folders: Ref, options: u32);
+    pub fn MDQuerySetMaxCount(query: Ref, most: isize);
+    pub fn MDQueryExecute(query: Ref, options: usize) -> u8;
+    pub fn MDQueryGetResultCount(query: Ref) -> isize;
+    pub fn MDQueryGetResultAtIndex(query: Ref, place: isize) -> Ref;
+    pub fn MDItemCopyAttribute(item: Ref, name: Ref) -> Ref;
+    pub static kMDItemPath: Ref;
     pub fn UCKeyTranslate(
         layout: Ref,
         code: u16,

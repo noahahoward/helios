@@ -68,7 +68,7 @@ const ABOUT_THE_SCREEN: [&str; 26] = [
 /// What is pointed at with these was talked about just before.
 const POINTS_BACK: [&str; 14] = ["it", "that", "this", "again", "there", "here", "still", "now", "one", "them", "those", "these", "no", "wrong"];
 
-fn words(text: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|sign: char| !sign.is_alphanumeric()).filter(|word| !word.is_empty())
 }
 
@@ -140,6 +140,45 @@ pub(crate) fn apps_for(wish: &str) -> &'static [&'static str] {
     }
 }
 
+/// "Find the newest screen recording", "delete that screenshot": about files, wherever it is asked. Not about what stands in front.
+pub(crate) fn is_about_files(wish: &str) -> bool {
+    const KINDS: [&str; 20] = [
+        "file",
+        "files",
+        "folder",
+        "folders",
+        "document",
+        "documents",
+        "pdf",
+        "pdfs",
+        "recording",
+        "recordings",
+        "screenshot",
+        "screenshots",
+        "download",
+        "downloads",
+        "datei",
+        "dateien",
+        "ordner",
+        "bildschirmaufnahme",
+        "bildschirmfoto",
+        "bildschirmfotos",
+    ];
+    let wish = wish.to_lowercase();
+    let orders = orders(&wish);
+    let is_order = orders.iter().any(|order| {
+        matches!(
+            order.as_str(),
+            "find" | "delete" | "remove" | "trash" | "open" | "show" | "locate" | "search" | "look" | "get" | "list" | "where" | "what" | "which"
+        ) || matches!(order.as_str(), "finde" | "suche" | "lösche" | "öffne" | "zeig" | "zeige" | "wo" | "do")
+    });
+    let is_web = words(&wish).any(|word| matches!(word, "website" | "page" | "tab" | "browser" | "online" | "web"));
+    // "Do I have my tax return on here?"
+    let is_kept = ["on here", "on this mac", "on this computer", "on my mac", "on my computer"].iter().any(|place| wish.contains(place))
+        && ["do i have", "where", "find", "is there"].iter().any(|asks| wish.contains(asks));
+    is_order && !is_web && !means_here(&wish) && (is_kept || words(&wish).any(|word| KINDS.contains(&word)))
+}
+
 /// "Pause my video", asked from an app that plays none: the browser that runs is meant.
 pub(crate) fn is_about_a_video(wish: &str) -> bool {
     const PLAYS: [&str; 9] = ["play", "pause", "skip", "resume", "stop", "mute", "unmute", "rewind", "continue"];
@@ -177,9 +216,23 @@ pub(crate) fn is_about_the_page(wish: &str) -> bool {
         && (asks || shops)
         && !["in the world", "in the us", "on earth", "today", "right now"].iter().any(|end| wish.contains(end))
 }
-/// "This" and "here" are what stands in front of the user.
+/// "Could you get Mail up": whoever has opened the app has done all of it.
+pub(crate) fn only_opens(wish: &str) -> bool {
+    let orders = orders(wish);
+    orders.len() < 2
+        && orders
+            .iter()
+            .all(|order| matches!(order.as_str(), "open" | "launch" | "get" | "bring" | "pull" | "show" | "start" | "switch" | "go" | "are" | "why"))
+}
+/// "Ok delete it": what was talked about just before.
+pub(crate) fn points_back(wish: &str) -> bool {
+    let wish = wish.to_lowercase();
+    words(&wish).count() <= 12 && words(&wish).any(|word| POINTS_BACK.contains(&word))
+}
+/// "This" and "here" are what stands in front of the user. "On here" is the whole computer.
 pub(crate) fn means_here(wish: &str) -> bool {
-    words(&wish.to_lowercase()).any(|word| matches!(word, "this" | "here" | "these"))
+    let wish = ["on here", "on this mac", "on this computer", "on this laptop"].iter().fold(wish.to_lowercase(), |wish, words| wish.replace(words, ""));
+    words(&wish).any(|word| matches!(word, "this" | "here" | "these"))
 }
 
 /// The app the user has named for it, as in "in WhatsApp" or "with Spotify".
@@ -253,6 +306,23 @@ mod tests {
             "open shop.example.app",
         ] {
             assert!(!needs_look(wish, false), "{wish}");
+        }
+    }
+
+    #[test]
+    fn knows_when_it_is_about_files() {
+        for wish in [
+            "Can you find and delete the newest screen recording I just made?",
+            "so now you can find and delete the most recent screen recording.",
+            "open my latest screenshot",
+            "where is my tax document?",
+            "do I have a pdf about the lease?",
+            "do I have my tax return somewhere on here?",
+        ] {
+            assert!(is_about_files(wish), "{wish}");
+        }
+        for wish in ["delete this file", "open a new tab", "download the file from this page", "stop the recording", "hello", "open Mail"] {
+            assert!(!is_about_files(wish), "{wish}");
         }
     }
 

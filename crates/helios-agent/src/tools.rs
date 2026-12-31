@@ -1,11 +1,15 @@
 //! What a model that talks can do besides answering. The tools belong to Helios and not to a model: every reply has the same
 //! strict form, which the engine enforces, so any model can use them.
+use crate::files::Use;
 use helios_actions::{
     Choices,
     text::{Pieces, words},
 };
 use helios_core::{ErrorCode, Json, Point, Problem, Rect, Result};
-use helios_platform::window::Area;
+use helios_platform::{
+    files::{Place, Sort},
+    window::Area,
+};
 use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +30,10 @@ pub enum Tool {
     Arrange,
     /// Plays one of the games Helios can play by itself.
     Play,
+    /// Looks for files of the user.
+    FindFiles,
+    /// Opens, shows or trashes one that was found.
+    UseFile,
     /// Asks a stronger model for a plan.
     Think,
 }
@@ -109,15 +117,31 @@ pub enum Call {
     Calculate(String),
     OpenApp(String),
     OpenPage(String),
-    Timer { minutes: u32, about: String },
+    Timer {
+        minutes: u32,
+        about: String,
+    },
     Remember(String),
     Search(String),
     UseApp(String),
     Ask(String),
     Pointer(Spot),
     Volume(Loud),
-    Arrange { app: String, to: Area },
+    Arrange {
+        app: String,
+        to: Area,
+    },
     Play(&'static str),
+    FindFiles {
+        sort: Sort,
+        place: Place,
+        name: String,
+    },
+    /// By its number.
+    UseFile {
+        file: usize,
+        to: Use,
+    },
     Think(String),
 }
 
@@ -138,6 +162,8 @@ impl Call {
             Call::Volume(to) => format!("volume {}", to.word()),
             Call::Arrange { app, to } => format!("arrange {app}: {}", to.word()),
             Call::Play(game) => format!("play {game}"),
+            Call::FindFiles { sort, place, name } => format!("find_files {} {} {name}", sort.word(), place.word()).trim_end().into(),
+            Call::UseFile { file, to } => format!("use_file f{file}: {}", to.word()),
             Call::Think(question) => format!("think {question}"),
         }
     }
@@ -158,6 +184,10 @@ impl Call {
             Call::Volume(to) => format!("change the volume ({})", to.word()),
             Call::Arrange { app, to } => format!("move the window of {app} ({})", to.word()),
             Call::Play(game) => format!("play {game}"),
+            Call::FindFiles { .. } => "look for the file".into(),
+            Call::UseFile { to: Use::Open, .. } => "open the file".into(),
+            Call::UseFile { to: Use::Show, .. } => "show the file in its folder".into(),
+            Call::UseFile { to: Use::Trash, .. } => "move the file to the Trash".into(),
         }
     }
 }
@@ -215,6 +245,8 @@ impl Tool {
             Tool::Volume => "volume",
             Tool::Arrange => "arrange",
             Tool::Play => "play_game",
+            Tool::FindFiles => "find_files",
+            Tool::UseFile => "use_file",
             Tool::Think => "think",
         }
     }
@@ -242,6 +274,12 @@ impl Tool {
             }
             Tool::Play => {
                 "play_game (game) plays 2048, Tetris or Minecraft for the user, by itself and in a window of its own. You need no tab and no page for it. Only for these three games"
+            }
+            Tool::FindFiles => {
+                "find_files (kind, place, name) finds files on this computer, the newest first: screen recordings, screenshots, documents and so on. Use it whenever the user speaks of a file, also to open or delete it. You need no app for it. name is a part of its name, or empty if the user has not said one. You cannot know a path without it"
+            }
+            Tool::UseFile => {
+                "use_file (file, to) does something with one file that find_files has found: open, show it in its folder, or trash. file is its number, such as f1. If the user wants it deleted, use trash: Helios asks the user itself"
             }
             Tool::Pointer => {
                 "move_pointer (to) moves the user's mouse pointer or cursor to a part of the screen: top, bottom, left, right, middle, top left and so on. To move it onto a button or a link, work in the app instead"
@@ -273,6 +311,8 @@ impl Tool {
             Tool::Volume => &[("to", "volumes")],
             Tool::Arrange => &[("app", "short"), ("to", "areas")],
             Tool::Play => &[("game", "games")],
+            Tool::FindFiles => &[("kind", "kinds"), ("place", "folders"), ("name", "part")],
+            Tool::UseFile => &[("file", "files"), ("to", "uses")],
             Tool::Think => &[("question", "long")],
         }
     }
@@ -282,8 +322,8 @@ impl Tool {
 pub const START: &str = "{\"say\":\"";
 
 /// The form of a reply in the language of the engine, after `START`. The model can write nothing else. With a window before it, it
-/// can also choose one of the actions that are possible there.
-pub fn grammar(tools: &[Tool], screen: Option<&Choices>) -> String {
+/// can also choose one of the actions that are possible there. `files` are the numbers of those that were found.
+pub fn grammar(tools: &[Tool], screen: Option<&Choices>, files: &[usize]) -> String {
     let mut rules = String::from("root ::= char{0,200} \"\\\",\\\"do\\\":\" tool \"}\"\n");
     let field = |(name, rule): &(&str, &str)| format!("\",\\\"{name}\\\":\" {rule}");
     let tool = |tool: &Tool| format!("\"\\\"{}\\\"\" {}", tool.word(), tool.fields().iter().map(field).collect::<Vec<_>>().join(" "));
@@ -295,6 +335,13 @@ pub fn grammar(tools: &[Tool], screen: Option<&Choices>) -> String {
     rules += &format!("places ::= {}\n", Spot::ALL.map(|spot| format!("\"\\\"{}\\\"\"", spot.word())).join(" | "));
     rules += &format!("areas ::= {}\n", Area::ALL.map(|area| format!("\"\\\"{}\\\"\"", area.word())).join(" | "));
     rules += &format!("games ::= {}\n", helios_fast::games::names().map(|name| format!("\"\\\"{name}\\\"\"")).join(" | "));
+    rules += &format!("kinds ::= {}\n", Sort::ALL.map(|sort| format!("\"\\\"{}\\\"\"", sort.word())).join(" | "));
+    rules += &format!("folders ::= {}\n", Place::ALL.map(|place| format!("\"\\\"{}\\\"\"", place.word())).join(" | "));
+    rules += &format!("uses ::= {}\n", Use::ALL.map(|one| format!("\"\\\"{}\\\"\"", one.word())).join(" | "));
+    rules += "part ::= \"\\\"\" char{0,60} \"\\\"\"\n";
+    if !files.is_empty() {
+        rules += &format!("files ::= {}\n", files.iter().map(|number| format!("\"\\\"f{number}\\\"\"")).collect::<Vec<_>>().join(" | "));
+    }
     rules += "volumes ::= \"\\\"\" (\"up\" | \"down\" | \"mute\" | \"unmute\" | \"100\" | [1-9]? [0-9]) \"\\\"\"\n";
     rules += "char ::= [^\"\\\\\\x7F\\x00-\\x1F] | [\\\\] ([\"\\\\bfnrt] | \"u\" [0-9a-fA-F]{4})\n";
     rules
@@ -323,6 +370,10 @@ pub fn schema(tools: &[Tool]) -> String {
     )
 }
 
+fn file_number(word: &str) -> Option<usize> {
+    word.strip_prefix('f')?.parse().ok()
+}
+
 /// What the engine here enforces while the model writes. A server outside may not, so it is looked at again.
 fn fits(json: &Json, tool: Tool) -> bool {
     let Json::Object(members) = json else { return false };
@@ -336,6 +387,11 @@ fn fits(json: &Json, tool: Tool) -> bool {
             (_, Some((_, "places"))) => value.as_str().is_some_and(|word| Spot::ALL.iter().any(|spot| spot.word() == word)),
             (_, Some((_, "areas"))) => value.as_str().is_some_and(|word| Area::ALL.iter().any(|area| area.word() == word)),
             (_, Some((_, "games"))) => value.as_str().is_some_and(|word| helios_fast::games::names().contains(&word)),
+            (_, Some((_, "kinds"))) => value.as_str().is_some_and(|word| Sort::ALL.iter().any(|sort| sort.word() == word)),
+            (_, Some((_, "folders"))) => value.as_str().is_some_and(|word| Place::ALL.iter().any(|place| place.word() == word)),
+            (_, Some((_, "uses"))) => value.as_str().is_some_and(|word| Use::ALL.iter().any(|one| one.word() == word)),
+            (_, Some((_, "files"))) => value.as_str().is_some_and(|word| file_number(word).is_some()),
+            (_, Some((_, "part"))) => length <= 60,
             (_, Some((_, "volumes"))) => value.as_str().is_some_and(|word| Loud::read(word).is_some()),
             (_, Some((_, "claims"))) => *value == Json::Null || value.as_str().is_some_and(|word| Claim::read(word).is_some()),
             (_, Some(_)) => true,
@@ -352,12 +408,20 @@ pub fn opens(request: &str, find: &dyn Fn(&str) -> Option<String>) -> Option<Str
 /// A request in small letters, without the words that are only polite.
 pub(crate) fn bare(request: &str) -> String {
     let mut rest = request.trim().trim_end_matches(['.', '!', '?']).to_lowercase();
+    // "Stop this. Just open Finder."
+    while let Some((first, more)) = rest.split_once(['.', '!', ',', ';'])
+        && !more.trim().is_empty()
+        && crate::approval::is_a_no(first)
+    {
+        rest = more.trim().to_string();
+    }
     for (start, end) in [
         ("please ", " please"),
         ("hey helios ", " for me"),
         ("helios ", " now"),
         ("can you ", " app"),
         ("could you ", " to the front"),
+        ("just ", " please"),
         ("please ", " to the foreground"),
     ] {
         rest = rest.strip_prefix(start).unwrap_or(&rest).trim_start_matches(',').trim().to_string();
@@ -407,6 +471,21 @@ pub fn parse(text: &str, tools: &[Tool]) -> Result<Reply> {
         Tool::Play => {
             let game = word("game")?;
             Call::Play(helios_fast::games::names().into_iter().find(|name| *name == game).ok_or_else(|| bad("no such game"))?)
+        }
+        Tool::FindFiles => {
+            let (kind, place) = (word("kind")?, word("place")?);
+            Call::FindFiles {
+                sort: Sort::ALL.into_iter().find(|sort| sort.word() == kind).ok_or_else(|| bad("no such kind"))?,
+                place: Place::ALL.into_iter().find(|one| one.word() == place).ok_or_else(|| bad("no such place"))?,
+                name: word("name")?,
+            }
+        }
+        Tool::UseFile => {
+            let to = word("to")?;
+            Call::UseFile {
+                file: file_number(&word("file")?).ok_or_else(|| bad("no such file"))?,
+                to: Use::ALL.into_iter().find(|one| one.word() == to).ok_or_else(|| bad("no such use"))?,
+            }
         }
         Tool::Timer => {
             let minutes = json.get("minutes").and_then(Json::as_int).and_then(|minutes| u32::try_from(minutes).ok());
@@ -585,7 +664,7 @@ mod tests {
 
     #[test]
     fn the_form_offers_only_these_tools() {
-        let rules = grammar(&[Tool::Answer, Tool::Timer], None);
+        let rules = grammar(&[Tool::Answer, Tool::Timer], None, &[]);
         assert!(
             rules.contains(
                 r#"tool ::= "\"answer\"" ",\"text\":" "\"" char+ "\"" ",\"claims\":" claims | "\"timer\"" ",\"minutes\":" minutes ",\"about\":" short"#

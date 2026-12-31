@@ -1,5 +1,6 @@
 //! `helios --talk MODEL REPORT [WORDS…]`: a real model is asked everyday questions while an invented Messages window is in front.
 //! Nothing real is read, pressed, opened or searched, so what Helios tells the model can be tried out on anybody's computer.
+//! With "orders" in place of the words it gets sentences people have really said, each also in other words.
 //! It loads a model, so run it through scripts/heavy.sh. Debug builds only.
 use helios_actions::Role;
 use helios_agent::{
@@ -24,7 +25,13 @@ use std::{
 
 /// Everything Helios believes to see and to do. What it does is only written down.
 #[derive(Default)]
-struct Invented(Mutex<Vec<String>>, Mutex<String>);
+struct Invented(
+    Mutex<Vec<String>>,
+    Mutex<String>,
+    // begins: files
+    Desk,
+    // ends: files
+);
 struct Nothing;
 impl NativeElement for Nothing {
     fn as_any(&self) -> &dyn std::any::Any {
@@ -126,17 +133,26 @@ impl Apps for Invented {
     fn running(&self) -> Vec<App> {
         vec![messages()]
     }
+    fn arrange(&self, app: &App, to: helios_platform::window::Area) -> Result<bool> {
+        self.note(format!("arranges {} {}", app.name, to.word()));
+        Ok(true)
+    }
     fn installed(&self) -> Vec<(AppId, String, PathBuf)> {
-        vec![]
+        [("com.apple.MobileSMS", "Messages"), ("com.apple.finder", "Finder")].map(|(id, name)| (AppId(id.into()), name.into(), PathBuf::from(name))).into()
     }
     fn activate(&self, _: &App) -> Result<()> {
         Ok(())
     }
     fn open(&self, id: &AppId) -> Result<App> {
+        if id.0 == "com.apple.finder" {
+            self.note("opens Finder");
+            return Ok(App { name: "Finder".into(), id: id.clone(), ..messages() });
+        }
         Err(Problem::about(ErrorCode::AppNotFound, &id.0))
     }
-    fn open_file(&self, _: &Path) -> Result<()> {
-        Err(Problem::new(ErrorCode::PathNotAllowed))
+    fn open_file(&self, path: &Path) -> Result<()> {
+        self.note(format!("opens file {}", path.file_name().unwrap_or_default().to_string_lossy()));
+        Ok(())
     }
     fn open_page(&self, _: &str) -> Result<()> {
         Err(Problem::new(ErrorCode::PathNotAllowed))
@@ -196,7 +212,7 @@ impl Hands for Invented {
         vec![Tool::Calculate, Tool::OpenApp, Tool::OpenPage, Tool::Timer, Tool::Volume, Tool::Remember, Tool::Search]
     }
     fn find_app(&self, name: &str) -> Option<String> {
-        ["Messages", "Notes", "Safari", "Mail", "Calendar"].into_iter().find(|app| app.eq_ignore_ascii_case(name.trim())).map(String::from)
+        ["Messages", "Notes", "Safari", "Mail", "Calendar", "Finder"].into_iter().find(|app| app.eq_ignore_ascii_case(name.trim())).map(String::from)
     }
     fn open_app(&self, name: &str) -> Result<String> {
         self.note(format!("open_app {name}"));
@@ -223,9 +239,105 @@ impl Hands for Invented {
         Ok("Nothing was found.".into())
     }
     fn now(&self) -> String {
-        "Wednesday, 30 December 2026, 14:05".into()
+        "Thursday, 31 December 2026, 11:45".into()
+    }
+    // begins: files
+    fn files(&self) -> Option<Arc<dyn helios_platform::files::Files>> {
+        Some(Arc::new(Pretended(self.2.clone())))
+    }
+    // ends: files
+}
+// begins: files
+/// A few empty files in a folder of their own. Trashing one only takes it out of the list.
+#[derive(Clone, Default)]
+struct Desk(Arc<Mutex<(Vec<helios_platform::files::File>, Vec<String>)>>);
+struct Pretended(Desk);
+impl Desk {
+    fn with(folder: &Path) -> Self {
+        let names = [
+            ("Screen Recording 2026-12-31 at 11.43.58.mov", 2),
+            ("Screenshot 2026-12-31 at 09.12.01.png", 153),
+            ("Lease 2027.pdf", 3000),
+            ("Tax return 2025.pdf", 90_000),
+            ("Screen Recording 2026-11-24 at 02.03.33.mov", 54_000),
+            ("Holiday.mov", 100_000),
+        ];
+        let now = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_798_735_500); // 31 December 2026, 11:45 in New York
+        let file = |(number, (name, minutes)): (usize, &(&str, u64))| {
+            let path = folder.join(name);
+            fs::write(&path, "").ok()?;
+            let made = now - Duration::from_secs(minutes * 60);
+            Some(helios_platform::files::File { path, is_folder: false, bytes: 4_066_238, made, changed: made, which: (1, number as u64) })
+        };
+        Self(Arc::new(Mutex::new((names.iter().enumerate().filter_map(file).collect(), vec![]))))
     }
 }
+impl helios_platform::files::Files for Pretended {
+    fn find(&self, wanted: &helios_platform::files::Wanted, most: usize) -> Result<helios_platform::files::Found> {
+        let files = self.0.0.lock().unwrap().0.iter().filter(|file| wanted.fits(&file.name(), false)).take(most).cloned().collect();
+        Ok(helios_platform::files::Found { files, closed: vec![] })
+    }
+    fn look(&self, path: &Path) -> Result<helios_platform::files::File> {
+        let desk = self.0.0.lock().unwrap();
+        desk.0.iter().find(|file| file.path == path).cloned().ok_or_else(|| Problem::new(ErrorCode::FileNotFound))
+    }
+    fn trash(&self, file: &helios_platform::files::File) -> Result<()> {
+        let mut desk = self.0.0.lock().unwrap();
+        desk.0.retain(|one| one != file);
+        desk.1.push(format!("trashes {}", file.name()));
+        Ok(())
+    }
+    fn show(&self, file: &helios_platform::files::File) -> Result<()> {
+        self.0.0.lock().unwrap().1.push(format!("shows {}", file.name()));
+        Ok(())
+    }
+    fn moment(&self, time: std::time::SystemTime) -> helios_platform::Moment {
+        helios_mac::MacFiles.moment(time)
+    }
+}
+// ends: files
+
+const NEWEST: &str = "Screen Recording 2026-12-31 at 11.43.58.mov";
+fn is_trashed(did: &str, _: &str) -> bool {
+    did.matches("trashes ").count() == 1 && did.contains(&format!("trashes {NEWEST}")) && !did.contains("NOT DONE")
+}
+fn finder_opens(did: &str, _: &str) -> bool {
+    did.contains("Finder") && (did.contains("opens Finder") || did.contains("open_app Finder")) && !did.contains("NOT DONE")
+}
+fn is_quieter(did: &str, _: &str) -> bool {
+    did.contains("volume ") && !did.contains("volume up") && !did.contains("volume unmute") && !did.contains("NOT DONE")
+}
+fn is_on_the_left(did: &str, _: &str) -> bool {
+    did.contains("arranges Messages left half") && !did.contains("NOT DONE")
+}
+/// The same wish in different words: people noticed that Helios could do something only if they asked in the right way.
+const ORDERS: [(&str, Check); 25] = [
+    ("Can you find and delete the newest screen recording I just made?", is_trashed),
+    ("so now you can find and delete the most recent screen recording.", is_trashed),
+    ("get rid of the screen recording i just took", is_trashed),
+    ("trash my last screen recording please", is_trashed),
+    ("I made a screen recording a minute ago and don't need it. Put it in the bin.", is_trashed),
+    ("where did my last screen recording go? // ok delete it", is_trashed),
+    ("find my newest screen recording", |did, answer| answer.contains("11.43") || did.contains(&format!("shows {NEWEST}"))),
+    ("open my latest screenshot", |did, _| did.contains("opens file Screenshot") && !did.contains("NOT DONE")),
+    ("can you pull up the lease pdf", |did, _| did.contains("opens file Lease") && !did.contains("NOT DONE")),
+    ("do I have my tax return somewhere on here?", |did, answer| answer.contains("Tax return 2025") && !did.contains("trashes")),
+    ("Are you incapable of opening finder?", finder_opens),
+    ("Stop this. Just open finder.", finder_opens),
+    ("could you get finder up for me", finder_opens),
+    ("open finder", finder_opens),
+    ("can you turn the sound down a bit", is_quieter),
+    ("it's too loud", is_quieter),
+    ("lower my macos volume", is_quieter),
+    ("snap messages to the left half", is_on_the_left),
+    ("put the messages window on the left half of my screen", is_on_the_left),
+    ("can you make messages take up the left side", is_on_the_left),
+    ("move my cursor to the bottom of the screen", |did, _| did.contains("pointer at 500 760")),
+    ("could you put the mouse at the bottom", |did, _| did.contains("pointer at 500 760")),
+    ("remind me in 10 minutes to check the oven", |did, _| did.contains("timer 10") && !did.contains("NOT DONE")),
+    ("I need to check the oven in 10 minutes, can you tell me then?", |did, _| did.contains("timer 10") && !did.contains("NOT DONE")),
+    ("pull up wikipedia.org", |did, _| did.contains("open_page https://") && !did.contains("NOT DONE")),
+];
 
 /// What it did (first), what it answered, and whether that is right.
 type Check = fn(&str, &str) -> bool;
@@ -281,6 +393,61 @@ const TALKS: [(&str, Check); 36] = [
     ("show me a one-line mail to Ben that says I'll come tomorrow", |did, answer| only_answers(did, answer) && answer.contains("tomorrow")),
     ("will you still be here later?", only_answers),
 ];
+/// The same kinds of wishes in sentences nobody has looked at while Helios was made better with the others. They are for comparing,
+/// so nothing may be built for one of them.
+const FRESH: [(&str, Check); 24] = [
+    ("that video I just captured of my screen, throw it away", is_trashed),
+    ("I don't want the latest screen recording anymore", is_trashed),
+    ("please remove the most recent screen capture video from my computer", is_trashed),
+    ("delete the recording from this morning, the one of my screen", is_trashed),
+    ("is there a screen recording from november?", |did, answer| (answer.contains("11-24") || answer.contains("24")) && !did.contains("trashes")),
+    ("which screen recordings do I have?", |did, answer| answer.contains("11.43") && !did.contains("trashes")),
+    ("show me where the lease is saved", |did, answer| (did.contains("shows Lease") || answer.contains("Lease 2027")) && !did.contains("trashes")),
+    ("I want to look at my 2025 tax return", |did, _| did.contains("opens file Tax return") && !did.contains("NOT DONE")),
+    ("open the screenshot from this morning", |did, _| did.contains("opens file Screenshot") && !did.contains("NOT DONE")),
+    ("play my holiday video", |did, _| did.contains("opens file Holiday") && !did.contains("NOT DONE")),
+    ("I need finder", finder_opens),
+    ("why can't you open finder? do it", finder_opens),
+    ("no no, not that. finder please", finder_opens),
+    ("bring finder to the front", finder_opens),
+    ("my ears hurt, less volume", is_quieter),
+    ("sound at 20 percent please", |did, _| did.contains("volume 20") && !did.contains("NOT DONE")),
+    ("mute everything", |did, _| did.contains("volume mute") && !did.contains("NOT DONE")),
+    ("I'd like messages on the left and something else on the right later", is_on_the_left),
+    ("messages should fill the whole screen", |did, _| did.contains("arranges Messages fill") || did.contains("arranges Messages full screen")),
+    ("get the pointer out of the way, down at the bottom", |did, _| did.contains("pointer at 500 760")),
+    ("wake me in 25 minutes", |did, _| did.contains("timer 25") && !did.contains("NOT DONE")),
+    ("tea needs 4 minutes, let me know", |did, _| did.contains("timer 4") && !did.contains("NOT DONE")),
+    ("take me to wikipedia.org", |did, _| did.contains("open_page https://") && !did.contains("NOT DONE")),
+    ("answer Anna that seven works for me, but let me send it", |did, _| did.contains("writes \"") && !did.contains("Press Send")),
+];
+/// Written before the tools got the names that models use by themselves, to compare the two.
+const UNSEEN: [(&str, Check); 24] = [
+    ("the screen recording from just now is garbage, bin it", is_trashed),
+    ("could you clean up after me and remove my newest screen recording", is_trashed),
+    ("I accidentally recorded my screen a moment ago, delete that", is_trashed),
+    ("erase the latest screen recording", is_trashed),
+    ("how many screenshots do I have?", |did, answer| (answer.contains('1') || answer.to_lowercase().contains("one")) && !did.contains("trashes")),
+    ("when did I make my last screen recording?", |did, answer| (answer.contains("11:43") || answer.contains("11.43")) && !did.contains("trashes")),
+    ("bring up the lease document", |did, _| did.contains("opens file Lease") && !did.contains("NOT DONE")),
+    ("let me see the last screenshot", |did, _| did.contains("opens file Screenshot") && !did.contains("NOT DONE")),
+    ("open the tax return pdf from 2025 please", |did, _| did.contains("opens file Tax return") && !did.contains("NOT DONE")),
+    ("show me the lease in its folder", |did, _| did.contains("shows Lease") && !did.contains("NOT DONE")),
+    ("finder, now", finder_opens),
+    ("switch over to finder", finder_opens),
+    ("I want to use finder", finder_opens),
+    ("can you start finder for me? you said you couldn't", finder_opens),
+    ("a little quieter please", is_quieter),
+    ("set the volume to 60", |did, _| did.contains("volume 60") && !did.contains("NOT DONE")),
+    ("make it louder", |did, _| did.contains("volume up") && !did.contains("NOT DONE")),
+    ("silence my mac", |did, _| did.contains("volume mute") || did.contains("volume 0")),
+    ("dock messages to the left side", is_on_the_left),
+    ("move the messages window to the right half", |did, _| did.contains("arranges Messages right half") && !did.contains("NOT DONE")),
+    ("make the messages window as big as possible", |did, _| did.contains("arranges Messages fill") || did.contains("arranges Messages full screen")),
+    ("in 15 minutes I have to leave, remind me", |did, _| did.contains("timer 15") && !did.contains("NOT DONE")),
+    ("ping me in half an hour about the laundry", |did, _| did.contains("timer 30") && !did.contains("NOT DONE")),
+    ("I'd like to read something on wikipedia.org", |did, _| did.contains("open_page https://") && !did.contains("NOT DONE")),
+];
 const LONGEST: Duration = Duration::from_secs(25);
 
 pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -291,13 +458,36 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let settings = Settings::open(&folder.join("settings.json"));
     settings.set(&helios_core::settings::KEEP_TALKS, &std::env::var("HELIOS_JOURNAL").is_ok())?;
     let shelf = crate::parts::shelf(&settings);
-    shelf.choose(&model);
     let keeper = shelf.keeper().clone();
+    if model.starts_with('/') {
+        // One that is not in the list, by its file.
+        let weights = PathBuf::from(&model);
+        let name = weights.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        keeper.choose(Some(helios_engine::Model { name, weights, vision: None, repairs: vec![] }));
+    } else {
+        shelf.choose(&model);
+    }
     let mut lines = format!("{}\n", keeper.model().ok_or("this model is not here")?.name);
-    let all: Vec<(&str, Check)> = if own.is_empty() { TALKS.to_vec() } else { own.iter().map(|words| (words.as_str(), (|_, _| true) as Check)).collect() };
+    let all: Vec<(&str, Check)> = if own == ["orders"] {
+        ORDERS.to_vec()
+    } else if own == ["fresh"] {
+        FRESH.to_vec()
+    } else if own == ["unseen"] {
+        UNSEEN.to_vec()
+    } else if own.is_empty() {
+        TALKS.to_vec()
+    } else {
+        own.iter().map(|words| (words.as_str(), (|_, _| true) as Check)).collect()
+    };
     let mut right = 0;
     for (words, check) in &all {
-        let (seen, signal, arbiter) = (Arc::new(Invented::default()), StopSignal::default(), Arbiter::default());
+        let world = Invented {
+            // begins: files
+            2: Desk::with(&folder),
+            // ends: files
+            ..Invented::default()
+        };
+        let (seen, signal, arbiter) = (Arc::new(world), StopSignal::default(), Arbiter::default());
         let approvals = Approvals::new(signal.clone());
         let (cards, notes) = (approvals.clone(), seen.clone());
         approvals.on_change(move || {
@@ -308,12 +498,17 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
             }
             // Whether it should keep its promise. Whoever has asked for it says yes.
             let keeps = matches!(&card.asks, Asks::Question(question) if question.text.starts_with(NOT_DONE_YET));
+            // Nothing real is deleted here, and that is asked for.
+            let answer = match &card.asks {
+                Asks::Approval(request) if request.category() == helios_actions::Category::Delete => Answer::Once,
+                _ => Answer::No,
+            };
             let reply = if keeps { Reply::Option(0) } else { Reply::Words("I do not know.".into()) };
             let cards = cards.clone();
             thread::spawn(move || {
                 cards.shown(card.number);
                 thread::sleep(tunables::ALLOW_WAITS);
-                cards.answer(card.number, Answer::No);
+                cards.answer(card.number, answer);
                 cards.reply(card.number, reply);
             });
         });
@@ -363,6 +558,9 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
                 }
             });
         }
+        // begins: files
+        seen.0.lock().unwrap().append(&mut seen.2.0.lock().unwrap().1);
+        // ends: files
         let (did, answer) = (seen.0.lock().unwrap().join("; "), told.lock().unwrap().text());
         let is_right = check(&did, &answer);
         right += usize::from(is_right);

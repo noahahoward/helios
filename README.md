@@ -8,6 +8,7 @@ yourself, with the line further down.
 ## What it can do today
 
 - Work in your browser and apps: open, search, click, type, scroll, and answer questions about what is on the screen.
+- Find, open and delete your files: "delete my newest screen recording". It moves them to the Trash, after you said yes.
 - Watch: "What happens in this video?", "What does he say?", "Tell me when the game starts".
 - Play: 2048 in about two seconds, Tetris by looking at it, and towers, holes, walls and small houses in Minecraft Classic.
 - Listen and speak, remember what has worked, look things up on the web without a browser, and look through the camera if you switch it on.
@@ -80,6 +81,8 @@ history and models stay unless you say otherwise. With `--list` it only shows. I
   them, or keep none: then nothing is written and the list is gone when you quit.
 - Whole conversations are written to a file on your Mac only if you switch that on. What has worked once is saved there
   too, so it can be done again without the model.
+- When you ask for a file, Helios looks through the names, sizes and dates of your files on your Mac. It never searches your Library or hidden
+  folders, and a model that runs elsewhere is not told about any of them.
 - **Save a report for a bug** writes a text file you read first. It has no requests, answers or names, and Helios sends
   it nowhere.
 - No account, no analytics.

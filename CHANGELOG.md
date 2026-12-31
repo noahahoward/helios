@@ -4,6 +4,16 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.20.0 — 2026-12-31
+Still in progress, and still no app to download.
+- Helios finds your files: "Find my newest screen recording", "open the lease PDF", "delete the screenshot I just took". It looks for the real
+  file instead of guessing a name. Deleting means moving to the Trash, and it asks first, with the name, the folder, the date and the size.
+- If you write something else on a card instead of allowing it, such as "Stop this. Just open Finder", Helios does that now.
+- Helios no longer says that it cannot do something before it has tried, and "I did it" without having done it is sent back to the model.
+- Several wishes in one sentence are done one after the other: "open a new tab, make the window fill the screen, and beat 2048".
+- Windows go where you want them: "put Mail on the left half", "make this fill the screen".
+- Fixed: while Helios worked in one app, the model could not find the way to open another one and said that it was not able to.
+
 ## 0.19.0 — 2026-12-31
 Still in progress, and still no app to download.
 - Helios can be uninstalled: `~/Applications/Helios.app/Contents/Resources/uninstall.sh` shows everything it would delete, with sizes, and asks

@@ -54,6 +54,8 @@ pub struct Choices {
     pub can_point: bool,
     /// And it may drag from one place in it to another.
     pub can_drag_at: bool,
+    /// The user has named a path. Otherwise a model only makes one up.
+    pub can_open_path: bool,
 }
 
 /// Its word, its fields with the names of their rules, and its line in the instructions.
@@ -122,7 +124,7 @@ impl Choices {
             (many, DRAG),
             (!self.any.is_empty(), HOVER),
             (self.has_menu, MENU),
-            (true, OPEN_PATH),
+            (self.can_open_path, OPEN_PATH),
             (self.can_look, LOOK),
             (true, WAIT),
             (self.can_point, CLICK_AT),
@@ -240,6 +242,7 @@ mod tests {
             can_look: true,
             can_point: true,
             can_drag_at: true,
+            can_open_path: true,
         }
     }
     fn read(choices: &Choices, fields: &str) -> Option<Step> {
@@ -313,10 +316,10 @@ mod tests {
     #[test]
     fn offers_only_what_is_possible() {
         let nothing = Choices::default();
-        assert_eq!(nothing.rows().iter().map(|row| row.0).collect::<Vec<_>>(), ["press", "open_path", "wait"]);
+        assert_eq!(nothing.rows().iter().map(|row| row.0).collect::<Vec<_>>(), ["press", "wait"]);
         assert_eq!(read(&nothing, r#""do":"click_at","x":5,"y":5"#), None, "without a picture nobody points");
         let points = Choices { can_point: true, ..Choices::default() };
-        assert_eq!(points.rows().iter().map(|row| row.0).collect::<Vec<_>>(), ["press", "open_path", "wait", "click_at"]);
+        assert_eq!(points.rows().iter().map(|row| row.0).collect::<Vec<_>>(), ["press", "wait", "click_at"]);
         assert_eq!(read(&points, r#""do":"drag_at","x":1,"y":2,"x2":3,"y2":4"#), None, "dragging is something else");
         let (rules, words) = (all().rules(), all().alternatives().join(" | "));
         assert!(rules.contains("press-id ::= \"\\\"e1\\\"\" | \"\\\"e3\\\"\"\n") && !nothing.rules().contains("-id"));

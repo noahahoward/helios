@@ -116,7 +116,18 @@ impl Drop for Seat<'_> {
 pub(crate) fn lines(sees: bool) -> Vec<&'static str> {
     let one = || vec!["e1".to_string()];
     let any = vec!["e1".to_string(), "e2".to_string()];
-    Choices { pressable: one(), editable: one(), scrollable: one(), any, has_menu: true, can_look: true, can_point: sees, can_drag_at: sees }.lines()
+    Choices {
+        pressable: one(),
+        editable: one(),
+        scrollable: one(),
+        any,
+        has_menu: true,
+        can_look: true,
+        can_point: sees,
+        can_drag_at: sees,
+        can_open_path: false,
+    }
+    .lines()
 }
 
 impl Screen {
@@ -190,6 +201,40 @@ impl Screen {
         seat.last = None;
         let instead = seat.instead(by_user);
         Ok(Sits { seat: has_come.then_some(seat), line, verdict, instead })
+    }
+}
+
+impl Screen {
+    /// Opens a file that Helios has found itself, by the same rules as every other way to open one.
+    pub(crate) fn open_file(&self, path: &std::path::Path, task: &NewTask, by_user: &str, stop: StopToken) -> Result<Sits<'_>> {
+        let hand = &self.hand;
+        let front = || hand.apps.front().filter(|app| app.pid != hand.own_pid && !is_own(app.pid));
+        let anywhere = || hand.apps.running().into_iter().find(|app| app.pid != hand.own_pid);
+        let app = task.starting_app.clone().or_else(front).or_else(anywhere).ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;
+        let mut work = Work::new(TaskId::new(), by_user, app.clone());
+        work.has_read_outside = true;
+        work.expects(&app); // it is not about the app that happens to be in front
+        let empty = Tree {
+            app,
+            window: None,
+            menu: vec![],
+            elements: vec![],
+            default_button: None,
+            menu_is_open: false,
+            truncated: false,
+            is_unsure: false,
+            has_vault: false,
+        };
+        let step = Step { action: Action::OpenPath(path.to_string_lossy().into_owned()), expect: String::new() };
+        let outcome = hand.act(&mut work, Scene::new(empty), &step, hand.arbiter.epoch(), stop)?;
+        let instead = work.by_user.get(by_user.len()..).map(str::trim).filter(|more| !more.is_empty()).map(String::from);
+        let line = match (&outcome.verdict, front()) {
+            (Verdict::Refused | Verdict::Declined, _) | (_, None) => outcome.line,
+            (_, Some(front)) => {
+                format!("It is opened. {} is in front now. To read it or to work in it, call use_app with the name {}.", front.name, front.name)
+            }
+        };
+        Ok(Sits { seat: None, line, verdict: Some(outcome.verdict), instead })
     }
 }
 
@@ -395,6 +440,12 @@ pub(crate) fn speaks_of(words: &str, label: &str) -> bool {
     let (said, name) = (bare(words), bare(label));
     let known = name.iter().filter(|word| said.contains(word)).count();
     known > 0 && if name.len() < 3 { known == name.len() } else { known * 2 >= name.len() }
+}
+
+/// Whether the user has written a path. A model may only repeat one: whatever it writes by itself is made up.
+pub(crate) fn names_a_path(by_user: &str) -> bool {
+    let is_path = |word: &str| word.len() > 2 && (word.starts_with("~/") || word.starts_with('/'));
+    by_user.split_whitespace().any(|word| is_path(word.trim_matches(['"', '\'', '`', '(', ')'])))
 }
 
 /// Whether what is written into an address is to be opened. Not if writing it is all that was asked for.
@@ -604,7 +655,7 @@ impl Seat<'_> {
     }
 
     pub fn choices(&self) -> Option<Choices> {
-        self.now.as_ref().map(|(scene, ..)| scene.choices())
+        self.now.as_ref().map(|(scene, ..)| Choices { can_open_path: names_a_path(&self.work.by_user), ..scene.choices() })
     }
 
     /// Which app it looks at, and how many controls it sees there.
@@ -854,7 +905,8 @@ impl Seat<'_> {
         let question = Question { text: "This is taking long. Should Helios go on?".into(), options: vec!["Go on".into(), "End it here".into()] };
         let goes_on = match self.screen.hand.approvals.question(question, stop) {
             Reply::Option(0) => true,
-            Reply::Words(words) => {
+            // A new order gets as many steps as a new task.
+            Reply::Words(words) if !crate::approval::is_a_no(&words) => {
                 self.work.heard(&words);
                 true
             }

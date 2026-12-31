@@ -222,6 +222,7 @@ impl Scene {
             can_look: true,
             can_point: self.view.is_some(),
             can_drag_at: self.view.as_ref().is_some_and(|view| view.is_screen),
+            can_open_path: false,
         }
     }
 

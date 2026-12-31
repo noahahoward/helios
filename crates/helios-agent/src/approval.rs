@@ -15,6 +15,37 @@ use std::{
 const LONGEST_NAME: usize = 40;
 const MOST_OPTIONS: usize = 4;
 
+/// Whether somebody who writes instead of pressing a button only means no: "stop", "no thanks", "leave it".
+pub(crate) fn is_a_no(words: &str) -> bool {
+    const EMPTY: [&str; 13] = ["please", "thanks", "thank", "you", "it", "that", "this", "now", "do", "helios", "just", "bitte", "danke"];
+    const NO: [&str; 21] = [
+        "no",
+        "nope",
+        "nah",
+        "not",
+        "don't",
+        "dont",
+        "never",
+        "stop",
+        "cancel",
+        "leave",
+        "end",
+        "quit",
+        "abort",
+        "enough",
+        "wait",
+        "nevermind",
+        "nein",
+        "stopp",
+        "nicht",
+        "non",
+        "mind",
+    ];
+    let words = words.to_lowercase().replace('’', "'");
+    let mut told = words.split(|sign: char| !sign.is_alphanumeric() && sign != '\'').filter(|word| !word.is_empty() && !EMPTY.contains(word)).peekable();
+    told.peek().is_none() || told.all(|word| NO.contains(&word))
+}
+
 /// Something about the action, as it stands on the screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fact {
@@ -352,6 +383,7 @@ impl Approvals {
             return if self.0.signal.check(stop).is_ok() { Answer::Once } else { Answer::No };
         }
         match self.wait(Asks::Approval(request.cleaned()), stop) {
+            Verdict::Answer(Answer::Instead(words)) if is_a_no(&words) => Answer::No,
             Verdict::Answer(answer) => answer,
             Verdict::Expired => Answer::Expired,
             Verdict::Closed | Verdict::Reply(_) => Answer::No,
@@ -589,6 +621,18 @@ mod tests {
             }
             asked.join().unwrap().is_yes() && self.approvals.0.state().last == last
         }
+    }
+
+    #[test]
+    fn a_written_no_is_a_no() {
+        for no in ["no", "No!", "stop", "Stop it.", "no thanks", "don’t", "never mind", "cancel that please", "nein danke", " "] {
+            assert!(is_a_no(no), "{no}");
+        }
+        for order in ["Stop this. Just open Finder.", "no, the blue one", "send it to Ben", "leave out the last line", "wait for Anna", "yes"] {
+            assert!(!is_a_no(order), "{order}");
+        }
+        let b = Bench::new();
+        assert_eq!(b.decide(b.request(Category::Send, "Mail"), Answer::Instead("no, stop".into())), Answer::No);
     }
 
     #[test]

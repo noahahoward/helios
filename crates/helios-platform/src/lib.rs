@@ -4,6 +4,7 @@ pub mod camera;
 pub mod desk;
 pub mod displays;
 pub mod feed;
+pub mod files;
 pub mod hear;
 pub mod picture;
 pub mod tree;
