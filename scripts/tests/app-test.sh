@@ -26,7 +26,7 @@ check "no debugger may attach, not even to a debug build" "$(allows "$app" | gre
 ./build-mac.sh release > /dev/null; check "a release build works" "$?" 0
 check "macOS takes the next build for the same program" "$(requirement "$app")" "$first"
 check "the seal holds" "$(codesign --verify --strict --deep "$app" 2>&1)" ""
-check "a release asks for nothing but microphone and camera" "$(allows "$app")" "com.apple.security.device.audio-input com.apple.security.device.camera"
+check "a release asks for nothing but microphone, camera, calendars and reminders" "$(allows "$app")" "com.apple.security.device.audio-input com.apple.security.device.camera com.apple.security.personal-information.calendars"
 check "app and engine are hardened" "$(hardened "$app") $(hardened "$engine")" "1 1"
 check "the engine carries the same certificate and may do nothing special" "$(leaf "$engine") $(allows "$engine")" "$(leaf "$app") "
 check "the engine runs from inside the app" "$("$engine" --version 2>&1 | grep -c "$(sed -n 's/^LLAMA_TAG=b//p' Engines/pins.env)")" 1

@@ -340,3 +340,13 @@ pub struct RUsage {
 unsafe extern "C" {
     pub fn getrusage(who: i32, usage: *mut RUsage) -> i32;
 }
+
+/// For `renamex_np`: fails if something has the new name.
+pub const RENAME_EXCL: u32 = 4;
+/// For `clonefile`: a link is copied as a link.
+pub const CLONE_NOFOLLOW: u32 = 1;
+
+unsafe extern "C" {
+    pub fn renamex_np(from: *const std::ffi::c_char, to: *const std::ffi::c_char, flags: u32) -> i32;
+    pub fn clonefile(from: *const std::ffi::c_char, to: *const std::ffi::c_char, flags: u32) -> i32;
+}

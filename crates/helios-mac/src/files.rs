@@ -25,7 +25,7 @@ const DAYS: [Option<u32>; 3] = [Some(30), Some(365), None];
 #[derive(Clone, Copy, Default)]
 pub struct MacFiles;
 
-fn read(path: &Path) -> io::Result<File> {
+pub(crate) fn read(path: &Path) -> io::Result<File> {
     let data = fs::symlink_metadata(path)?;
     let made = data.created().or_else(|_| data.modified())?;
     // What looks like one file to the user, such as a document of Pages, may be a folder.

@@ -24,6 +24,8 @@
 	<string>public.app-category.productivity</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Helios adds an entry to your calendar when you ask for one, and reads it back to check it. It stays with your calendar.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Helios looks through the camera only while you switch it on. Pictures stay on this Mac.</string>
 	<key>NSDesktopFolderUsageDescription</key>
@@ -40,6 +42,8 @@
 	<string>Helios listens only while you talk to it. Audio stays on this Mac.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Helios adds a reminder when you ask for one, and reads it back to check it. It stays with your reminders.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Helios turns what you say into text on this Mac.</string>
 </dict>

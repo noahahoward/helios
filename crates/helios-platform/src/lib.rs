@@ -1,14 +1,18 @@
 //! helios-platform: what the shared code needs from a system. No implementation here.
 #![forbid(unsafe_code)]
 pub mod camera;
+pub mod changes;
 pub mod desk;
+pub mod diary;
 pub mod displays;
 pub mod feed;
 pub mod files;
 pub mod hear;
 pub mod picture;
+pub mod table;
 pub mod tree;
 pub mod voice;
+pub mod when;
 pub mod window;
 
 pub use camera::{CAMERA_PIXELS, Camera, CameraDevice};
