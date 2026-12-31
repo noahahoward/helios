@@ -14,7 +14,7 @@ pub mod shelf;
 pub mod words;
 
 pub use access::{Access, KnownApp};
-pub use app::{App, System};
+pub use app::{App, System, VoiceParts};
 pub use bar::{Bar, FollowUp};
 pub use corners::{Corner, Corners};
 pub use guide::{Freeze, Glide, Guide};

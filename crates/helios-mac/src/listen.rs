@@ -22,12 +22,15 @@ type Tell = Arc<dyn Fn(u32, Result<Words>) + Send + Sync>;
 
 /// Talking needs both: the microphone, and turning speech into text. Only looks, never asks.
 pub(crate) fn allowed() -> Allowed {
-    let hears = microphone() == AVAudioApplicationRecordPermission::Granted;
-    match (hears, may_recognise()) {
+    match (hears(), may_recognise()) {
         (true, true) => Allowed::All,
         (false, false) => Allowed::No,
         _ => Allowed::Some,
     }
+}
+
+pub(crate) fn hears() -> bool {
+    microphone() == AVAudioApplicationRecordPermission::Granted
 }
 
 fn may_recognise() -> bool {

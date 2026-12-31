@@ -61,6 +61,12 @@ pub const ECHO_MEMORY: Duration = Duration::from_secs(10);
 pub const ECHO_BEGINS: Duration = Duration::from_millis(300);
 /// Speaking is given up if nothing moves on for this long.
 pub const SPEECH_LOST: Duration = Duration::from_secs(10);
+/// How often voice looks whether something is late, or whether it has to end.
+pub const VOICE_TICK: Duration = Duration::from_millis(100);
+/// How long a remark stays beside the orb, and how long it says at the start which key ends it.
+pub const VOICE_NOTE: Duration = Duration::from_secs(5);
+/// Letters of what was heard that fit beside the orb. The newest are shown.
+pub const VOICE_WORDS: usize = 80;
 /// A question to the user that nobody answered ends after this time. That is never a yes.
 pub const CARD_EXPIRES: Duration = Duration::from_secs(300);
 /// Allow does nothing this long after its card appeared or got the keyboard back, so that nobody presses it with a click meant for something else.

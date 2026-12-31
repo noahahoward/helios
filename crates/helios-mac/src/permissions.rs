@@ -71,6 +71,8 @@ impl Permissions for MacPermissions {
         let page = match what {
             Permission::Control => "Privacy_Accessibility",
             Permission::Screen => "Privacy_ScreenCapture",
+            // Two switches on two pages: first the one that is missing.
+            Permission::Microphone if crate::listen::hears() => "Privacy_SpeechRecognition",
             Permission::Microphone => "Privacy_Microphone",
             Permission::Camera => "Privacy_Camera",
         };

@@ -77,6 +77,8 @@ pub struct Key<T> {
 pub const OPEN_AT_LOGIN: Key<bool> = Key { name: "general.openAtLogin", fallback: || false };
 pub const KEEP_IN_MENU_BAR: Key<bool> = Key { name: "general.menuBar", fallback: || true };
 pub const HOT_CORNERS: Key<bool> = Key { name: "general.hotCorners", fallback: || true };
+/// The one at the bottom right, for talking. macOS may use it as well.
+pub const VOICE_CORNER: Key<bool> = Key { name: "voice.corner", fallback: || true };
 /// What the user said on the first page about apps: all of them, or only those they choose.
 pub const FULL_ACCESS: Key<bool> = Key { name: "agent.fullAccess", fallback: || true };
 /// The local account: what the user says about themselves. It stays in this file on this computer.

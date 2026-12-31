@@ -26,23 +26,23 @@ fn request(category: Category) -> Request {
 
 impl Bench {
     /// With a task that is being worked on.
-    fn working(name: &str) -> Self {
+    pub(super) fn working(name: &str) -> Self {
         let b = Self::known(name);
         b.ask("first", false);
         b.until("it runs", |b| b.seen().len() == 1);
         b.desk.take_log();
         b
     }
-    fn start(&self, category: Category) -> JoinHandle<Answer> {
+    pub(super) fn start(&self, category: Category) -> JoinHandle<Answer> {
         let (approvals, token) = (self.app.approvals.clone(), self.app.model.borrow().signal.token());
         std::thread::spawn(move || approvals.ask(request(category), token))
     }
-    fn request(&self, category: Category) -> JoinHandle<Answer> {
+    pub(super) fn request(&self, category: Category) -> JoinHandle<Answer> {
         let asked = self.start(category);
         self.until("a card", |b| b.app.card_shown.get().is_some());
         asked
     }
-    fn question(&self, options: &[&str]) -> JoinHandle<Reply> {
+    pub(super) fn question(&self, options: &[&str]) -> JoinHandle<Reply> {
         let model = self.app.model.borrow();
         let (approvals, token) = (model.approvals.clone(), model.signal.token());
         let question = Question { text: "Which one?".into(), options: options.iter().map(|option| option.to_string()).collect() };
@@ -51,11 +51,11 @@ impl Bench {
         self.until("a card", |b| b.app.card_shown.get().is_some());
         asked
     }
-    fn until_ready(&self) {
+    pub(super) fn until_ready(&self) {
         self.until("Allow can be pressed", |b| b.app.card_window.get_ready());
     }
     #[track_caller]
-    fn answer<T>(&self, asked: JoinHandle<T>) -> T {
+    pub(super) fn answer<T>(&self, asked: JoinHandle<T>) -> T {
         self.until("the card goes", |b| asked.is_finished() && b.app.card_shown.get().is_none());
         asked.join().unwrap()
     }
@@ -90,7 +90,7 @@ impl Bench {
     }
     /// Nothing the user did so far was an answer.
     #[track_caller]
-    fn still_asks<T>(&self, asked: &JoinHandle<T>, why: &str) {
+    pub(super) fn still_asks<T>(&self, asked: &JoinHandle<T>, why: &str) {
         for _ in 0..20 {
             self.turn();
             sleep(Duration::from_millis(1));

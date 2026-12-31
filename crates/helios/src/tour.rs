@@ -85,6 +85,7 @@ pub fn run(folder: &Path) -> Result<(), Box<dyn Error>> {
         session: Box::new(MacSession::default()),
         shortcuts: Box::new(MacShortcuts::new(main)),
         files: Some((AppId("com.apple.finder".into()), "Finder".into())),
+        voice: None, // nobody has asked for the microphone here
     };
     let shelf = crate::parts::shelf(&settings);
     let app = App::new(system, settings, Some(shelf), None, |_, _| Some(Arc::new(Actor)))?;

@@ -5,7 +5,7 @@ use slint::{
     ComponentHandle, ModelRc, PhysicalSize, PlatformError, Rgb8Pixel, SharedPixelBuffer, VecModel,
     platform::{
         Platform, WindowAdapter,
-        software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
+        software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType},
     },
 };
 use std::{cell::RefCell, fs, path::Path, rc::Rc};
@@ -22,23 +22,79 @@ impl Platform for Paper {
 }
 
 fn draw<T: ComponentHandle>(name: &str, dark: bool, height: u32, width: u32, screen: &T) {
+    draw_over(name, dark, height, width, screen, |_, _| Rgb8Pixel::default());
+}
+
+/// `behind` is what a window without a background of its own stands in front of.
+fn draw_over<T: ComponentHandle>(name: &str, dark: bool, height: u32, width: u32, screen: &T, behind: impl Fn(u32, u32) -> Rgb8Pixel) {
     let window = LAST.with(|last| last.borrow().clone()).expect("a window");
     screen.show().unwrap();
     screen.window().dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: 2.0 });
     window.set_size(PhysicalSize::new(width * 2, height * 2));
-    let mut picture = SharedPixelBuffer::<Rgb8Pixel>::new(width * 2, height * 2);
+    let mut drawn = vec![PremultipliedRgbaColor::default(); (width * height * 4) as usize];
     window.request_redraw();
     slint::platform::update_timers_and_animations();
     assert!(window.draw_if_needed(|renderer| {
-        renderer.render(picture.make_mut_slice(), width as usize * 2);
+        renderer.render(&mut drawn, width as usize * 2);
     }));
+    let mut picture = SharedPixelBuffer::<Rgb8Pixel>::new(width * 2, height * 2);
+    for ((at, pixel), over) in (0..).zip(picture.make_mut_slice()).zip(&drawn) {
+        let below = behind(at % (width * 2), at / (width * 2));
+        let mix = |below: u8, over: u8, alpha: u8| over.saturating_add((u32::from(below) * u32::from(255 - alpha) / 255) as u8);
+        *pixel = Rgb8Pixel::new(mix(below.r, over.red, over.alpha), mix(below.g, over.green, over.alpha), mix(below.b, over.blue, over.alpha));
+    }
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/pictures");
     fs::create_dir_all(&folder).unwrap();
     let mut file = format!("P6\n{} {}\n255\n", width * 2, height * 2).into_bytes();
     file.extend(picture.as_bytes());
     fs::write(folder.join(format!("{name}-{}.ppm", if dark { "dark" } else { "light" })), file).unwrap();
-    let first = picture.as_slice()[0];
-    assert!(picture.as_slice().iter().any(|pixel| *pixel != first), "{name} is empty");
+    let first = drawn[0];
+    let is_same = |one: &PremultipliedRgbaColor| (one.red, one.green, one.blue, one.alpha) == (first.red, first.green, first.blue, first.alpha);
+    assert!(!drawn.iter().all(is_same), "{name} is empty");
+}
+
+/// Every face of the orb, in front of a page with text and of a dark desktop. The two with `still` are for people who asked for
+/// less movement.
+fn orbs(dark: bool, scheme: slint::language::ColorScheme) {
+    let behind = |x: u32, y: u32| {
+        let (shade, line) = ((y / 6) as u8, !dark && y % 44 < 12 && x > 60 && (x * 7 + y / 44 * 131) % 97 > 22);
+        if dark {
+            Rgb8Pixel::new(24 + shade / 2, 32 + shade / 2, 58 + shade)
+        } else if line {
+            Rgb8Pixel::new(176, 180, 190)
+        } else {
+            Rgb8Pixel::new(250, 250, 252)
+        }
+    };
+    let heard = "… and put the invoices from March into the folder on my desktop";
+    for (name, face, loudness, still, words, key) in [
+        ("orb-opening", OrbFace::Opening, 0.0, false, "One moment…", ""),
+        ("orb-listening", OrbFace::Listening, 0.1, false, "Listening", "esc"),
+        ("orb-resting", OrbFace::Listening, 0.0, false, "", ""),
+        ("orb-hearing-quiet", OrbFace::Hearing, 0.3, false, "Open the", ""),
+        ("orb-hearing-loud", OrbFace::Hearing, 1.0, false, heard, ""),
+        ("orb-thinking", OrbFace::Thinking, 0.0, false, "", ""),
+        ("orb-speaking", OrbFace::Speaking, 0.0, false, "", ""),
+        ("orb-again", OrbFace::Listening, 0.0, false, "Please say that again.", ""),
+        ("orb-confirm", OrbFace::Confirm, 0.0, false, "Please confirm on the screen.", ""),
+        ("orb-still-listening", OrbFace::Listening, 0.0, true, "", ""),
+        ("orb-still-hearing", OrbFace::Hearing, 0.6, true, "Open the report", ""),
+        ("orb-still-thinking", OrbFace::Thinking, 0.0, true, "", ""),
+        ("orb-still-speaking", OrbFace::Speaking, 0.0, true, "", ""),
+    ] {
+        let orb = OrbWindow::new().unwrap();
+        orb.global::<Palette>().set_color_scheme(scheme);
+        orb.global::<Theme>().set_still(still);
+        orb.set_face(face);
+        orb.set_loudness(loudness);
+        orb.set_words(words.into());
+        orb.set_ends_with(key.into());
+        if !still {
+            orb.set_clock(1.3);
+            orb.set_turn(200.0);
+        }
+        draw_over(name, dark, 116, 420, &orb, behind);
+    }
 }
 
 /// The cards with which Helios asks for a yes, and one with a question.
@@ -146,6 +202,15 @@ fn every_screen() {
             false,
             Sign::Window,
         );
+        let voice = row(
+            "Microphone and dictation",
+            "Lets you talk to Helios. It listens only while the orb is on the screen, and this computer turns what you say into text.",
+            if dark { "Allowed" } else { "Not allowed. Only needed if you want to talk to Helios." },
+            dark,
+            if dark { "" } else { "Allow…" },
+            false,
+            Sign::Mic,
+        );
 
         let bar = BarWindow::new().unwrap();
         bar.global::<Palette>().set_color_scheme(scheme);
@@ -160,6 +225,7 @@ fn every_screen() {
         draw("bar-adding", dark, 180, 640, &bar);
 
         cards(dark, scheme);
+        orbs(dark, scheme);
 
         let line = |words: &str, glow| Line { words: words.into(), glow };
         for (name, height, set) in [
@@ -179,6 +245,14 @@ fn every_screen() {
                     s.set_now(line("Reading Mail", Glow::Working));
                     s.set_has_earlier(true);
                     s.set_earlier(line("18% of 2,450 is 441.", Glow::Done));
+                }),
+            ),
+            (
+                "status-aside",
+                112,
+                Box::new(|s| {
+                    s.set_now(line("Reading Mail", Glow::Working));
+                    s.set_aside("The sound device stopped working.".into());
                 }),
             ),
             (
@@ -265,7 +339,11 @@ fn every_screen() {
             main.set_requests(list(requests));
             main.set_has_model(name != "tasks-no-model");
             main.set_shortcut("⌃ Space".into());
-            main.set_rows(list(vec![PermissionRow { state: "Allowed for some apps (Finder, Safari)".into(), help: true, ..control.clone() }, screen.clone()]));
+            main.set_rows(list(vec![
+                PermissionRow { state: "Allowed for some apps (Finder, Safari)".into(), help: true, ..control.clone() },
+                screen.clone(),
+                voice.clone(),
+            ]));
             main.set_has_app_list(true);
             main.set_note("macOS shows a small indicator while Helios uses another app. That is normal.".into());
             let app = |name: &str, allowed, waiting| AppRow { name: name.into(), allowed, waiting };
@@ -288,7 +366,18 @@ fn every_screen() {
         settings.set_search(if dark { SearchState::Coming } else { SearchState::Away });
         settings.set_search_part(0.4);
         settings.set_search_progress("24 of 60 MB".into());
-        draw("settings", dark, 800, 560, &settings);
+        settings.set_replies(1);
+        settings.set_voice_corner(true);
+        draw("settings", dark, 1015, 560, &settings);
+        settings.set_replies(2);
+        settings.set_voice_problem(
+            "macOS cannot turn speech into text on this Mac yet. Switch Dictation on, add your language and wait until macOS has loaded it.".into(),
+        );
+        settings.set_voice_fix("Open Dictation".into());
+        settings.show().unwrap();
+        settings.window().set_size(slint::LogicalSize::new(560.0, 760.0));
+        settings.invoke_show_voice();
+        draw("settings-voice", dark, 760, 560, &settings);
 
         for page in 0..4 {
             let welcome = WelcomeWindow::new().unwrap();

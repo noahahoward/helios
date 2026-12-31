@@ -95,6 +95,11 @@ impl Arbiter {
         }
     }
 
+    /// Nobody sits in front of the screen now. `Hold::Locked` stays longer, until somebody lets Helios go on.
+    pub fn is_locked(&self) -> bool {
+        self.state().session_is_locked
+    }
+
     /// Ends this pause and every weaker one, never a stronger one. `release(Locked)` is therefore what Continue does, and it
     /// does nothing as long as the session is locked. `release(Stopped)` ends the stop and nothing else: whoever took the
     /// mouse and then stopped a task has not said that the next one may act.
@@ -211,7 +216,9 @@ mod tests {
         assert_eq!(arbiter.current(), Some(Hold::Locked));
         arbiter.release(Hold::Locked);
         assert_eq!(arbiter.current(), Some(Hold::Locked), "still locked, so Continue does nothing");
+        assert!(arbiter.is_locked());
         arbiter.session(false);
+        assert!(!arbiter.is_locked());
         assert_eq!(arbiter.current(), Some(Hold::Locked), "unlocking alone does not go on either");
         arbiter.hold(Hold::User);
         arbiter.release(Hold::Locked);

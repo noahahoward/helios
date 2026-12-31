@@ -1,10 +1,10 @@
 //! The parts for macOS, put together.
 use helios_core::{Settings, paths};
 use helios_engine::Keeper;
-use helios_mac::{MacApps, MacCages, MacComputer, MacDesk, MacOverlay, MacPermissions, MacSession, MacShortcuts};
+use helios_mac::{MacApps, MacCages, MacComputer, MacDesk, MacListener, MacOverlay, MacPermissions, MacSession, MacShortcuts, MacSound, MacSpeaker};
 use helios_models::{CagedFetch, Library, Search};
 use helios_platform::AppId;
-use helios_ui::{AppHands, Shelf, System, shelf};
+use helios_ui::{AppHands, Shelf, System, VoiceParts, shelf};
 use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 /// A program that belongs to Helios: inside the app, or beside this program while it is being developed.
@@ -29,6 +29,8 @@ pub fn system() -> Result<System, &'static str> {
         session: Box::new(MacSession::default()),
         shortcuts: Box::new(MacShortcuts::new(main)),
         files: Some((AppId("com.apple.finder".into()), "Finder".into())),
+        // Making them opens nothing and asks for nothing.
+        voice: Some(VoiceParts { sound: Arc::new(MacSound::default()), listener: Box::new(MacListener::default()), speaker: Box::new(MacSpeaker::default()) }),
     })
 }
 

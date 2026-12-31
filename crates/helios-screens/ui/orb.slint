@@ -1,0 +1,146 @@
+import { Theme, Icon, Label, Keycap } from "theme.slint";
+
+export enum OrbFace { opening, listening, hearing, thinking, speaking, confirm }
+
+component Disc inherits Rectangle {
+    in property <length> size;
+    width: size;
+    height: size;
+    border-radius: size / 2;
+}
+
+// Helios when it listens. The same light as the sun, but its rays have melted into petals that move like a voice. Each face can be
+// told apart without movement as well. Nothing here is turned or scaled as a whole, because not every way of drawing can do that.
+export component Orb inherits Rectangle {
+    in property <OrbFace> face;
+    // What the microphone hears, from 0 to 1.
+    in property <float> loudness;
+    in property <bool> awake;
+    // Seconds, and how far the petals have turned in degrees.
+    in-out property <float> clock;
+    in-out property <float> turn;
+    property <bool> is-lit: face != OrbFace.opening;
+    property <bool> hears: face == OrbFace.hearing;
+    property <bool> thinks: face == OrbFace.thinking;
+    property <float> level: hears ? loudness : 0;
+    property <float> breath: Theme.still ? 0 : sin(clock * 100deg);
+    property <length> core: (face == OrbFace.confirm ? 44px : thinks ? 34px : 38px) + level * 5px + (face == OrbFace.listening ? breath * 1.4px : 0px);
+    // How far the petals reach out from behind the core.
+    property <length> reach: hears ? 6px + level * 17px : face == OrbFace.listening ? 4.6px + breath * 1.6px : face == OrbFace.speaking ? 5px : 0px;
+    width: 116px;
+    height: 116px;
+    accessible-role: none;
+    animate level { duration: 110ms; easing: ease-out; }
+    animate core, reach { duration: Theme.still ? 0ms : 120ms; easing: ease-out; }
+
+    Timer {
+        interval: 33ms;
+        running: root.awake && root.is-lit && root.face != OrbFace.confirm && !Theme.still;
+        triggered => {
+            root.clock = mod(root.clock + 0.033, 3600);
+            root.turn = mod(root.turn + (root.thinks ? 6.6 : root.hears ? 1.6 : 0.6), 360);
+        }
+    }
+
+    // The light around it.
+    Disc {
+        size: 86px + root.level * 30px + root.breath * 4px;
+        visible: root.is-lit;
+        opacity: 0.55 + root.level * 0.45;
+        background: @radial-gradient(circle, #f59a2394 0%, #f59a2352 45%, #f59a2300 71%);
+    }
+    // Waves that go out while Helios speaks.
+    for i in 3: Disc {
+        property <float> way: mod(root.clock * 0.42 + i / 3, 1);
+        visible: root.face == OrbFace.speaking;
+        size: 46px + way * 66px;
+        opacity: (1 - way) * (Theme.dark ? 0.85 : 1);
+        border-width: 2.4px - way * 1.2px;
+        border-color: Theme.dark ? Theme.glow : Theme.sun;
+    }
+    // What the rays of the sun have become. While somebody speaks, every petal answers a little differently.
+    for i in 5: Disc {
+        property <angle> at: (root.turn + i * 72) * 1deg;
+        property <length> out: root.reach * (root.hears ? 0.8 + 0.2 * sin(root.clock * 420deg + i * 144deg) : 1);
+        visible: root.is-lit && !root.thinks;
+        size: root.core * 0.86;
+        x: (parent.width - self.size) / 2 + out * cos(at);
+        y: (parent.height - self.size) / 2 + out * sin(at);
+        opacity: 0.5;
+        background: @linear-gradient(160deg, Theme.glow 0%, Theme.sun 80%);
+    }
+    // While it thinks, one light circles it like a comet, brightest in front.
+    for i in root.thinks ? 16 : 0: Path {
+        property <angle> from: (root.turn + i * 11) * 1deg;
+        property <angle> to: from + 11.6deg;
+        width: 116px;
+        height: 116px;
+        viewbox-width: 116;
+        viewbox-height: 116;
+        stroke: Theme.dark ? Theme.glow : Theme.sun;
+        stroke-width: 1px + i * 0.32px;
+        stroke-line-cap: i == 15 ? LineCap.round : LineCap.butt;
+        opacity: 0.06 + i * 0.062;
+        MoveTo { x: 58 + 27 * cos(from); y: 58 + 27 * sin(from); }
+        ArcTo { x: 58 + 27 * cos(to); y: 58 + 27 * sin(to); radius-x: 27; radius-y: 27; sweep: true; }
+    }
+    Disc {
+        size: root.core;
+        background: root.is-lit ? @linear-gradient(160deg, #ffd891 0%, Theme.glow 28%, Theme.sun 82%) : Theme.floating;
+        border-width: root.is-lit ? 0px : 3px;
+        border-color: Theme.sun;
+        drop-shadow-blur: 9px;
+        drop-shadow-offset-y: 2px;
+        drop-shadow-color: root.is-lit ? #7a3d0066 : #00000033;
+    }
+    if root.face == OrbFace.confirm: Icon {
+        source: @image-url("icons/ask.svg");
+        size: 24px;
+        colorize: Theme.on-sun;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+}
+
+// The orb in the corner, with a quiet line beside it for what was heard. It takes no click and no key.
+export component OrbView inherits Rectangle {
+    in property <OrbFace> face;
+    in property <float> loudness;
+    in property <bool> awake;
+    in property <string> words;
+    // The key that ends it, or nothing.
+    in property <string> ends-with;
+    in-out property <float> clock <=> orb.clock;
+    in-out property <float> turn <=> orb.turn;
+    width: 420px;
+    height: 116px;
+    orb := Orb {
+        x: parent.width - self.width;
+        face: root.face;
+        loudness: root.loudness;
+        awake: root.awake;
+    }
+    if root.words != "": Rectangle {
+        property <length> most: 292px;
+        width: min(most, line.preferred-width);
+        height: line.preferred-height;
+        x: orb.x + 10px - self.width;
+        y: (parent.height - self.height) / 2;
+        border-radius: min(18px, self.height / 2);
+        background: Theme.floating;
+        border-width: 1px;
+        border-color: Theme.edge;
+        accessible-role: text;
+        accessible-label: root.words;
+        accessible-live-region: polite;
+        line := HorizontalLayout {
+            width: parent.width;
+            padding: 8px;
+            padding-left: 14px;
+            padding-right: root.ends-with == "" ? 14px : 9px;
+            spacing: 9px;
+            Label { text: root.words; vertical-alignment: center; horizontal-stretch: 1; accessible-role: none; }
+            if root.ends-with != "": VerticalLayout { alignment: center; Keycap { keys: root.ends-with; } }
+        }
+    }
+}

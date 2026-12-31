@@ -1,0 +1,488 @@
+//! Talking to Helios as the user meets it. No microphone opens and nothing is heard: `FakeVoice` stands for all of it.
+use super::*;
+use helios_actions::Category;
+use helios_agent::{Answer, Reply, TaskOrigin};
+use helios_platform::Mic;
+use helios_screens::{OrbFace, VoiceSign};
+use helios_voice::{SPOKEN_REPLIES, SpokenReplies};
+use std::thread::sleep;
+
+const ESCAPE: Keys = Keys { code: keys::ESCAPE, modifiers: 0 };
+/// What is said so soon after Helios has spoken could be Helios itself.
+const NO_ECHO: Duration = Duration::from_millis(400);
+
+fn orb_is_shown() -> bool {
+    APP.with(|app| app.borrow().upgrade()).is_some_and(|app| app.voice.as_ref().unwrap().orb.window().is_visible())
+}
+
+impl Bench {
+    fn allowed(self) -> Self {
+        self.permissions.set(|granted| (granted.microphone, granted.dictation) = (true, true));
+        self.voice.watch(|| assert!(orb_is_shown(), "something listens or speaks without the orb"));
+        self.desk.take_log();
+        self
+    }
+    /// The user has just begun to talk to Helios.
+    fn talking(self) -> Self {
+        let b = self.allowed();
+        b.app.toggle_voice();
+        b.check();
+        b.voice.tell(Mic::Open { echo_is_removed: true });
+        b.hear();
+        b
+    }
+    /// The orb is there exactly as long as something is open or speaks.
+    #[track_caller]
+    fn check(&self) {
+        let is_on = self.app.speaks_now() || self.voice.is_open();
+        assert_eq!(orb_is_shown(), is_on, "open: {}, speaks: {}", self.voice.is_open(), self.app.speaks_now());
+        assert!(is_on || !self.voice.is_playing());
+        assert_eq!(self.app.voice.as_ref().unwrap().sign() != VoiceSign::Off, is_on, "the menu bar");
+    }
+    #[track_caller]
+    fn hear(&self) {
+        self.turn();
+        self.check();
+    }
+    /// Somebody says this, and the dictation understands it.
+    #[track_caller]
+    fn says(&self, words: &str) {
+        self.voice.talks();
+        self.voice.pauses();
+        self.hear();
+        self.voice.understands(words, true);
+        self.hear();
+    }
+    fn orb(&self) -> (OrbFace, String) {
+        let orb = &self.app.voice.as_ref().unwrap().orb;
+        (orb.get_face(), orb.get_words().into())
+    }
+    fn said(&self) -> Vec<String> {
+        self.voice.take_log().into_iter().filter_map(|line| line.strip_prefix("say ").map(Into::into)).collect()
+    }
+    /// The sentence that plays ends.
+    #[track_caller]
+    fn played(&self) {
+        self.voice.played();
+        self.hear();
+    }
+    fn stops(&self) -> u64 {
+        self.app.model.borrow().arbiter.stops()
+    }
+    fn hold(&self) -> Option<Hold> {
+        self.app.model.borrow().arbiter.current()
+    }
+}
+
+#[test]
+fn the_orb_comes_first_and_goes_last() {
+    let b = Bench::known("voice-orb").allowed();
+    b.check();
+    for end in ["corner", "menu", "escape", "microphone"] {
+        b.app.command(Command::Talk);
+        assert!(b.voice.is_open() && b.orb().0 == OrbFace::Opening, "nobody should speak into a deaf microphone");
+        b.check();
+        b.voice.tell(Mic::Open { echo_is_removed: true });
+        b.hear();
+        assert_eq!(b.orb(), (OrbFace::Listening, "Listening".into()));
+        b.voice.talks();
+        b.hear();
+        b.voice.understands("Open the", false);
+        b.hear();
+        assert_eq!(b.orb(), (OrbFace::Hearing, "Open the".into()));
+        assert!(b.app.voice.as_ref().unwrap().orb.get_loudness() > 0.5);
+        match end {
+            "corner" => {
+                for at in [Point::new(500.0, 400.0), Point::new(999.0, 799.0)] {
+                    b.desk.tell(DeskNews::Mouse { at, dragging: false });
+                }
+                b.until("closed by the corner", |b| !b.voice.is_open());
+            }
+            "menu" => b.app.command(Command::Talk),
+            "escape" => b.shortcuts.press(ESCAPE),
+            _ => b.voice.tell(Mic::Failed(Problem::new(ErrorCode::NoMicrophone))),
+        }
+        b.hear();
+        assert!(!b.voice.is_open() && !orb_is_shown() && !b.shortcuts.has(ESCAPE), "{end}");
+        assert_eq!((b.seen().len(), b.stops(), b.hold()), (0, 0, None), "half a sentence is no request, {end}");
+    }
+}
+
+/// The app in front keeps the keyboard, and so does a card that has it.
+#[test]
+fn the_orb_takes_no_keyboard() {
+    let b = Bench::working("voice-keyboard").allowed();
+    b.desk.keyboard.set(false); // Safari has it
+    b.app.toggle_voice();
+    assert_eq!(b.desk.take_log(), ["hover"]);
+    b.app.end_voice();
+    let asked = b.request(Category::Send);
+    b.desk.take_log();
+    b.app.toggle_voice();
+    assert_eq!(b.desk.take_log(), ["hover", "float", "come forward"], "back to the card");
+    b.app.card_window.invoke_refuse();
+    assert_eq!(b.answer(asked), Answer::No);
+}
+
+#[test]
+fn a_spoken_request_goes_to_the_model_and_is_answered_aloud() {
+    let b = Bench::known("voice-request").talking();
+    b.says("How many files are there?");
+    b.until("it runs", |b| b.seen().len() == 1);
+    {
+        let seen = b.worker.seen.lock().unwrap();
+        assert_eq!((seen[0].1.origin, seen[0].1.starting_app.as_ref().unwrap().name.as_str()), (TaskOrigin::Spoken, "Safari"));
+        assert_eq!(seen[0].1.request, "How many files are there?", "in the user's own words");
+    }
+    assert_eq!(b.orb().0, OrbFace::Thinking);
+    b.end.send(Phase::Done("There are three. Two are new.".into())).unwrap();
+    b.until("the answer", |b| b.status() == "There are three. Two are new.");
+    b.hear();
+    assert_eq!((b.orb().0, b.said()), (OrbFace::Speaking, vec!["There are three.".to_string(), "Two are new.".into()]));
+    b.played();
+    b.played();
+    assert_eq!((b.orb().0, b.voice.is_open()), (OrbFace::Listening, true));
+}
+
+#[test]
+fn what_is_said_aloud_follows_the_setting() {
+    for (setting, expected) in [
+        (SpokenReplies::Off, &[][..]),
+        (SpokenReplies::Automatic, &[]),
+        (SpokenReplies::ResultsAndQuestions, &["Done it."]),
+        (SpokenReplies::Everything, &["Opening the folder", "Done it."]),
+    ] {
+        let b = Bench::working(&format!("voice-setting-{setting:?}")).allowed();
+        b.app.settings.set(&SPOKEN_REPLIES, &setting).unwrap();
+        b.end.send(Phase::Saying("Opening the folder".into())).unwrap();
+        b.until("a step", |b| b.status() == "Opening the folder");
+        b.end.send(Phase::Done("Done it.".into())).unwrap();
+        b.until("the end", |b| b.status() == "Done it.");
+        b.hear();
+        while b.voice.is_playing() {
+            b.played();
+        }
+        assert_eq!(b.said(), expected, "{setting:?}, and the request was typed");
+        assert!(!orb_is_shown());
+    }
+}
+
+/// A task ends while Helios still speaks: the result follows, and the orb stays until the last word.
+#[test]
+fn a_task_that_ends_while_helios_speaks() {
+    let b = Bench::working("voice-end").allowed();
+    b.app.settings.set(&SPOKEN_REPLIES, &SpokenReplies::Everything).unwrap();
+    b.ask("second", true);
+    b.end.send(Phase::Saying("Opening the folder".into())).unwrap();
+    b.until("it speaks", |b| b.voice.is_playing());
+    // The next task begins in the same moment, so this answer is never the newest.
+    b.end.send(Phase::Done("The first.".into())).unwrap();
+    b.until("the second runs", |b| b.seen().len() == 2);
+    b.end.send(Phase::Done("The second.".into())).unwrap();
+    b.until("its end", |b| b.status() == "The second.");
+    for _ in 0..3 {
+        assert!(b.voice.is_playing() && orb_is_shown());
+        b.played();
+    }
+    assert_eq!(b.said(), ["Opening the folder", "The first.", "The second."]);
+    assert!(!orb_is_shown());
+}
+
+/// Somebody still speaks when the task ends. Helios does not talk over them, and the words become a task of their own.
+#[test]
+fn a_task_that_ends_while_somebody_speaks() {
+    let b = Bench::known("voice-over").talking();
+    b.says("first");
+    b.until("it runs", |b| b.seen().len() == 1);
+    b.voice.talks();
+    b.hear();
+    assert_eq!(b.hold(), Some(Hold::Voice));
+    b.end.send(Phase::Done("There.".into())).unwrap();
+    b.until("the end", |b| b.status() == "There.");
+    b.voice.pauses();
+    b.hear();
+    b.voice.understands("and the blue one", true);
+    b.hear();
+    assert_eq!(b.said(), Vec::<String>::new());
+    b.until("the next", |b| b.seen().last() == Some(&("run", "and the blue one".into())));
+}
+
+#[test]
+fn adds_to_the_task_and_commands_it() {
+    let b = Bench::working("voice-commands").talking();
+    b.says("the blue one");
+    assert_eq!(b.seen().last(), Some(&("add", "the blue one".into())));
+    b.says("pause");
+    assert_eq!((b.hold(), b.status().as_str(), b.orb().0), (Some(Hold::Button), "Paused. You are in control.", OrbFace::Listening));
+    b.says("and the red one");
+    assert!(b.hold() == Some(Hold::Button) && b.orb().1.contains("continue"), "words alone do not end a pause");
+    b.says("continue");
+    b.voice.sound(-60.0, 20);
+    b.hear();
+    assert_eq!(b.hold(), None);
+    b.says("let the helper do it");
+    assert_eq!(b.orb().1, "No helper model is set.");
+}
+
+#[test]
+fn stop_by_voice() {
+    let b = Bench::working("voice-stop").talking();
+    let reasons = Arc::new(Mutex::new(vec![]));
+    let seen = reasons.clone();
+    let _listens = b.app.model.borrow().signal.on_trip(move |reason| seen.lock().unwrap().push(reason));
+    b.voice.talks();
+    b.voice.pauses();
+    b.hear();
+    b.voice.understands("Stop!", true);
+    b.app.hear_news(Instant::now());
+    assert_eq!((b.stops(), reasons.lock().unwrap().as_slice()), (1, &[StopReason::Voice][..]), "when the order is carried out, not later");
+    assert!(!b.voice.is_open() && !orb_is_shown());
+    b.end.send(Phase::Stopped).unwrap();
+    b.until("stopped", |b| b.status() == "Stopped" && b.hold().is_none());
+    assert!(b.said().is_empty() && b.seen().len() == 1);
+}
+
+/// "Stop" without a task only ends voice, and the next task runs.
+#[test]
+fn stop_with_nothing_to_stop() {
+    let b = Bench::known("voice-stop-idle").talking();
+    b.says("never mind");
+    assert!(!b.voice.is_open() && b.hold().is_none() && b.app.model.borrow().activity().phase == Phase::Idle);
+    b.ask("first", false);
+    b.until("it runs", |b| b.seen().len() == 1);
+}
+
+/// The first sentence is broken off, which looks like its end. The second one must not follow.
+#[test]
+fn nothing_is_said_after_a_stop() {
+    let b = Bench::working("voice-sentences").allowed();
+    b.app.settings.set(&SPOKEN_REPLIES, &SpokenReplies::Everything).unwrap();
+    b.end.send(Phase::Saying("Opening the folder. Then the file. Then the print.".into())).unwrap();
+    b.until("it speaks", |b| b.voice.is_playing());
+    b.voice.take_log();
+    b.shortcuts.press(ESCAPE);
+    assert_eq!(b.stops(), 1);
+    b.until("silent", |b| !b.voice.is_playing()); // from the thread of the stop
+    b.hear();
+    b.end.send(Phase::Stopped).unwrap();
+    b.until("stopped", |b| b.status() == "Stopped");
+    assert_eq!((b.said(), orb_is_shown()), (vec![], false));
+}
+
+/// The key stops the task that works. If it is paused or there is none, it ends only voice.
+#[test]
+fn escape_ends_what_there_is() {
+    let b = Bench::working("voice-escape").talking();
+    b.app.command(Command::Pause);
+    assert!(b.shortcuts.has(ESCAPE));
+    b.shortcuts.press(ESCAPE);
+    b.hear();
+    assert!(!b.voice.is_open() && b.stops() == 0 && b.app.model.borrow().is_running() && !b.shortcuts.has(ESCAPE));
+    b.app.toggle_voice();
+    b.app.command(Command::Resume);
+    b.shortcuts.press(ESCAPE);
+    assert_eq!(b.stops(), 1, "a task that goes on is stopped");
+    b.hear();
+    assert!(!b.voice.is_open());
+    let b = Bench::known("voice-escape-new").talking();
+    b.says("first");
+    b.shortcuts.press(ESCAPE);
+    assert_eq!(b.stops(), 1, "before the task only voice would have ended");
+}
+
+/// Nobody knows whose voice it is, so no words allow anything, whether the card can be seen already or not.
+#[test]
+fn words_are_no_answer_to_a_card() {
+    let b = Bench::working("voice-card").talking();
+    let asked = b.start(Category::Send);
+    while b.app.approvals.card().is_none() {
+        sleep(Duration::from_millis(1));
+    }
+    b.voice.talks();
+    b.voice.pauses();
+    b.app.hear_news(Instant::now());
+    assert!(b.app.card_shown.get().is_none(), "the windows do not know of it yet");
+    b.voice.understands("yes, send it", true);
+    b.app.hear_news(Instant::now());
+    assert_eq!((b.seen().len(), b.orb().1.as_str()), (1, "Please confirm on the screen."), "nor is it an addition");
+    b.until_ready();
+    for words in ["yes", "allow", "go on", "approve it", "let the helper do it"] {
+        b.says(words);
+        b.still_asks(&asked, words);
+        assert_eq!((b.orb().0, b.orb().1.as_str(), b.seen().len()), (OrbFace::Confirm, "Please confirm on the screen.", 1));
+    }
+    assert!(b.said().is_empty(), "it is only shown");
+    b.says("stop");
+    assert_eq!(b.answer(asked), Answer::No);
+    assert_eq!((b.stops(), b.voice.is_open()), (1, false));
+}
+
+#[test]
+fn a_question_is_asked_and_answered_aloud() {
+    let b = Bench::known("voice-question").talking();
+    b.says("open the report");
+    b.until("it runs", |b| b.seen().len() == 1);
+    let asked = b.question(&["The old one", "The new one"]);
+    b.hear();
+    for _ in 0..3 {
+        b.played();
+    }
+    assert_eq!(b.said(), ["Which one?", "The old one", "The new one"]);
+    assert_eq!(b.orb(), (OrbFace::Listening, "What is your answer?".into()));
+    sleep(NO_ECHO);
+    b.says("the second");
+    assert_eq!(b.answer(asked), Reply::Words("the second".into()));
+    assert_eq!(b.seen().len(), 1);
+}
+
+/// It could be Helios itself, or somebody in between. The user hears nothing more and is asked once.
+#[test]
+fn what_is_said_into_an_answer_is_no_order() {
+    let b = Bench::known("voice-echo").talking();
+    b.app.say(helios_voice::Reply::Result, "There are three files in the folder.", true);
+    b.hear();
+    b.says("delete all of them");
+    assert_eq!((b.seen().len(), b.orb().1.as_str(), b.voice.is_playing()), (0, "Please say that again.", false));
+}
+
+#[test]
+fn nobody_listens_behind_a_locked_screen() {
+    let b = Bench::known("voice-lock").talking();
+    let arbiter = b.app.model.borrow().arbiter.clone();
+    arbiter.session(true);
+    b.hear();
+    assert!(!b.voice.is_open());
+    b.app.toggle_voice();
+    b.app.say(helios_voice::Reply::Result, "Done.", true);
+    b.check();
+    assert!(!b.voice.is_open() && b.said().is_empty());
+    arbiter.session(false);
+    b.app.toggle_voice();
+    assert!(b.voice.is_open());
+    // The pause from the first time still lasts, so nothing else tells of the second.
+    arbiter.session(true);
+    b.app.tick_voice(Instant::now());
+    b.check();
+    assert!(!b.voice.is_open());
+}
+
+#[test]
+fn quitting_closes_the_microphone_first() {
+    let b = Bench::known("voice-quit").talking();
+    assert!(b.desk.tell(DeskNews::Quit) && !b.voice.is_open());
+    b.check();
+    let b = Bench::working("voice-quit-task").talking();
+    b.desk.answers.borrow_mut().push(true);
+    assert!(b.desk.tell(DeskNews::Quit) && !b.voice.is_open());
+    b.check();
+    let b = Bench::known("voice-drop").talking();
+    let voice = b.voice.clone();
+    drop(b);
+    assert!(!voice.is_open(), "also if Helios just goes");
+}
+
+#[test]
+fn ends_when_nobody_says_anything() {
+    let b = Bench::known("voice-silence").talking();
+    b.voice.sound(-60.0, 20);
+    b.app.hear_news(Instant::now() + tunables::LISTEN_IDLE);
+    b.check();
+    assert!(!b.voice.is_open() && b.app.model.borrow().activity().phase == Phase::Idle, "and says nothing about it");
+}
+
+/// Whoever types or answers a dialog does not talk to Helios.
+#[test]
+fn the_bar_and_dialogs_end_voice() {
+    let b = Bench::known("voice-bar").talking();
+    b.app.open_bar();
+    b.check();
+    assert!(!b.voice.is_open());
+    b.app.bar_window.set_words("half a thought".into());
+    b.desk.take_log();
+    b.app.bar_window.invoke_talk();
+    b.check();
+    assert!(b.voice.is_open() && !b.app.bar_is_open.get());
+    assert_eq!(b.desk.take_log(), ["back to Safari", "hover"], "and no window of Helios comes in between");
+    b.app.ask(|_| assert!(!b.voice.is_open()));
+    b.app.ask(|_| {
+        b.app.toggle_voice();
+        assert!(!b.voice.is_open(), "not in the middle of a dialog");
+    });
+    b.app.open_bar();
+    assert_eq!(b.app.bar_window.get_words(), "half a thought");
+    b.app.close_bar(false);
+    b.app.say(helios_voice::Reply::Result, "There are three.", true);
+    assert!(b.shortcuts.has(ESCAPE));
+    b.app.ask(|_| {
+        b.app.say(helios_voice::Reply::Result, "Two are new.", true);
+        assert!(!b.shortcuts.has(ESCAPE) && !b.app.speaks_now(), "Escape belongs to the dialog");
+    });
+    b.check();
+}
+
+/// The first use shows what the permission is for. Only the button there makes the system ask, and nothing opens by itself.
+#[test]
+fn the_microphone_is_asked_for_at_the_first_use() {
+    let b = Bench::known("voice-permission");
+    let row = |b: &Bench| slint::Model::row_data(&b.app.windows.borrow().main.as_ref().unwrap().get_rows(), 2).unwrap();
+    b.app.toggle_voice();
+    b.check();
+    assert!(b.app.windows.borrow().main.as_ref().unwrap().get_page() == 2 && !b.voice.is_open());
+    assert!(b.permissions.log().is_empty() && row(&b).button == "Allow…" && !row(&b).good);
+    b.app.ask_permission(2);
+    assert_eq!(b.permissions.log(), ["ask Microphone"]);
+    b.permissions.set(|granted| granted.microphone = true);
+    assert!(b.app.access.borrow_mut().tick() && b.app.access.borrow().is_waiting(), "the second question is still open");
+    b.app.toggle_voice();
+    assert!(!b.voice.is_open() && !row(&b).good && row(&b).state == "Only one of the two is allowed.");
+    b.permissions.set(|granted| granted.dictation = true);
+    b.desk.tell(DeskNews::CameToFront);
+    assert!(row(&b).good && row(&b).button.is_empty() && !b.voice.is_open());
+    b.app.toggle_voice();
+    assert!(b.voice.is_open());
+}
+
+#[test]
+fn says_how_to_make_it_work() {
+    let b = Bench::known("voice-fix").allowed();
+    b.voice.refuse(Some(ErrorCode::VoiceFilesMissing));
+    b.app.toggle_voice();
+    b.check();
+    assert_eq!((b.status().as_str(), b.app.status.get_button().as_str()), ("Voice needs a speech model.", "Set up voice"));
+    b.app.act();
+    let settings = b.app.windows.borrow().settings.as_ref().unwrap().clone_strong();
+    assert!(settings.get_voice_problem().contains("Dictation"));
+    b.desk.take_log();
+    settings.invoke_fix_voice();
+    settings.invoke_change_voice();
+    assert_eq!(b.desk.take_log(), ["page Dictation", "page Voice"]);
+    b.voice.refuse(None);
+    b.app.toggle_voice();
+    assert!(b.voice.is_open() && settings.get_voice_problem().is_empty());
+    settings.invoke_set_replies(3);
+    assert_eq!(b.app.settings.get(&SPOKEN_REPLIES), SpokenReplies::Everything);
+    assert_eq!(settings.get_replies(), 3);
+}
+
+/// Neither the task nor an answer that nobody has read yet may vanish behind it.
+#[test]
+fn a_broken_microphone_hides_nothing() {
+    let b = Bench::working("voice-broken").talking();
+    b.voice.tell(Mic::Failed(Problem::new(ErrorCode::AudioFailed)));
+    b.hear();
+    assert_eq!((b.status().as_str(), b.app.status.get_aside().as_str()), ("Thinking…", "The sound device stopped working."));
+    b.end.send(Phase::Done("There it is.".into())).unwrap();
+    b.until("the answer", |b| b.status() == "There it is.");
+    b.app.toggle_voice();
+    assert_eq!(b.app.status.get_aside(), "", "it works again");
+    b.voice.tell(Mic::Failed(Problem::new(ErrorCode::NoMicrophone)));
+    b.hear();
+    assert_eq!((b.status().as_str(), b.app.status.get_aside().as_str()), ("There it is.", "No microphone found."));
+    let b = Bench::known("voice-broken-twice").allowed();
+    for _ in 0..2 {
+        b.app.toggle_voice();
+        b.voice.tell(Mic::Failed(Problem::new(ErrorCode::NoMicrophone)));
+        b.hear();
+        assert_eq!((b.status().as_str(), b.app.status.get_aside().as_str()), ("No microphone found.", ""), "said once is enough");
+    }
+}
