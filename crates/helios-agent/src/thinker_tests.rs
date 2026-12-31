@@ -142,6 +142,7 @@ fn a_stop_ends_the_thinking() {
     assert_eq!(t.b.last("plan it"), Phase::Stopped);
     assert_eq!(t.keeper.state(), helios_engine::State::Off);
     assert_eq!(t.b.asked().len(), 1);
+    thread::sleep(Duration::from_millis(200)); // the load that was broken off may still be writing into its folder
 }
 
 /// The model that talks thinks itself, in the engine that runs already.
