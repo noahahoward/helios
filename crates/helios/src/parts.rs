@@ -69,7 +69,7 @@ pub fn system(settings: &Settings) -> Result<System, &'static str> {
 pub fn shelf(settings: &Settings) -> Shelf {
     let kept = settings.clone();
     let cages = Arc::new(MacCages::new(helper("helios-guard")));
-    let keeper = Keeper::new(cages.clone(), helper("llama-server"), paths::run(), move |model| shelf::fits(&MacComputer, &kept, model));
+    let keeper = Keeper::new(cages.clone(), helper("llama-server"), paths::run(), move |model| shelf::fits(&MacComputer, &kept, model)).with_beside();
     let fetch = Arc::new(CagedFetch { cages, program: helper("helios-download") });
     Shelf::new(Library::usual(), keeper, Arc::new(MacComputer), fetch, settings.clone())
 }

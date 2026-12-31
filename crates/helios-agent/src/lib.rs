@@ -5,6 +5,8 @@ pub mod act;
 pub mod answers;
 pub mod approval;
 #[cfg(unix)]
+pub mod aside;
+#[cfg(unix)]
 mod deeds;
 #[cfg(unix)]
 pub mod eyes;

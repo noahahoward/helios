@@ -99,8 +99,8 @@ pub(crate) fn said(message: &Message) -> Json {
     object(vec![("role", Json::text(role)), ("content", content)])
 }
 
-/// The request as the engine wants it.
-pub fn body(messages: &[Message], limit: u32, form: Option<(&Form, Way)>) -> String {
+/// The request as the engine wants it. `slot` is the place in the engine, if it has more than one.
+pub fn body(messages: &[Message], limit: u32, form: Option<(&Form, Way)>, slot: Option<u8>) -> String {
     let mut said: Vec<_> = messages.iter().map(self::said).collect();
     let mut members = vec![
         ("model", Json::text("main")),
@@ -111,6 +111,9 @@ pub fn body(messages: &[Message], limit: u32, form: Option<(&Form, Way)>) -> Str
         ("reasoning_effort", Json::text("none")),
         ("chat_template_kwargs", object(vec![("enable_thinking", Json::Bool(false))])),
     ];
+    if let Some(slot) = slot {
+        members.push(("id_slot", Json::Int(slot.into())));
+    }
     if let Some((form, way)) = form {
         let rules = match way {
             Way::Direct => format!("root ::= {} rest\n{}", Json::text(&form.start), form.rules.replacen("root ::=", "rest ::=", 1)),
@@ -152,7 +155,8 @@ mod tests {
             assert_eq!(base64(bytes), text);
         }
         let picture = Message { speaker: Speaker::User, parts: vec![Part::Text("what \"is\" this?".into()), Part::Jpeg(b"foo".to_vec())] };
-        let body = body(&[Message::new(Speaker::System, "Be brief."), picture], 50, None);
+        let body = body(&[Message::new(Speaker::System, "Be brief."), picture], 50, None, None);
+        assert!(!body.contains("id_slot"));
         let json = Json::parse(body.as_bytes()).unwrap();
         assert_eq!(json.get("max_tokens").and_then(Json::as_int), Some(50));
         assert!(body.contains(r#"{"role":"system","content":"Be brief."}"#), "{body}");
@@ -164,10 +168,11 @@ mod tests {
     #[test]
     fn a_form_is_sent_in_the_way_the_model_takes_it() {
         let form = Form { start: "{\"say\":\"".into(), rules: "root ::= char\nchar ::= [a-z]\n".into(), schema: String::new() };
-        let sent = |way| Json::parse(body(&[Message::new(Speaker::User, "hi")], 9, Some((&form, way))).as_bytes()).unwrap();
+        let sent = |way| Json::parse(body(&[Message::new(Speaker::User, "hi")], 9, Some((&form, way)), Some(1)).as_bytes()).unwrap();
         let text = |json: &Json, key: &str| json.get(key).and_then(Json::as_str).map(String::from);
         let count = |json: &Json| if let Some(Json::List(messages)) = json.get("messages") { messages.len() } else { 0 };
         let direct = sent(Way::Direct);
+        assert_eq!(direct.get("id_slot").and_then(Json::as_int), Some(1));
         assert_eq!(text(&direct, "grammar").as_deref(), Some("root ::= \"{\\\"say\\\":\\\"\" rest\nrest ::= char\nchar ::= [a-z]\n"));
         assert_eq!((count(&direct), text(&direct, "continue_final_message")), (1, None));
         let continued = sent(Way::Continued);

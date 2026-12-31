@@ -2,10 +2,13 @@
 //! anything: an approval is given on the screen, never by voice, because nobody knows whose voice it was.
 use crate::{
     Command, Ear, Echo, command,
-    commands::{plain, stop_of},
+    commands::{is_filler, plain, stop_of},
 };
+mod pending;
 use helios_core::{Arbiter, ErrorCode, Hold, Problem, Result, tunables::*};
 use helios_platform::{Clip, Listener, Mic, Sound, Speaker, Words};
+pub use pending::Judged;
+use pending::Pending;
 use std::{
     collections::VecDeque,
     sync::Arc,
@@ -52,6 +55,12 @@ pub enum Order {
     NewTask(String),
     Answer(String),
     AddToTask(String),
+    /// Ask the model whether these words are finished and meant for Helios, and hand what it says to `judged` with this number.
+    /// Only after `set_can_judge`.
+    Judge {
+        number: u32,
+        words: String,
+    },
     /// Show "Please say that again." Somebody spoke while Helios did, so nobody knows whose words they are. Helios is silent now.
     SayAgain,
     /// Show "Please confirm on the screen."
@@ -118,6 +127,9 @@ pub struct VoiceControl {
     number: u32,
     session: u32,
     holds: bool,
+    can_judge: bool,
+    judgements: u32,
+    pending: Option<Pending>,
     last_clip: Instant,
     last_use: Instant,
 }
@@ -151,6 +163,9 @@ impl VoiceControl {
             number: 0,
             session: 0,
             holds: false,
+            can_judge: false,
+            judgements: 0,
+            pending: None,
             last_clip: now,
             last_use: now,
         }
@@ -161,6 +176,8 @@ impl VoiceControl {
             State::Hearing(utterance.words.clone())
         } else if self.speech.is_some() {
             State::Speaking
+        } else if let Some(pending) = &self.pending {
+            State::Hearing(pending.words.clone())
         } else if self.microphone == Microphone::Closed {
             State::Off
         } else if self.microphone == Microphone::Opening {
@@ -208,6 +225,7 @@ impl VoiceControl {
         }
         self.utterances.clear();
         self.before.clear();
+        self.forget();
         self.fall_silent(now);
         self.let_go();
     }
@@ -222,6 +240,7 @@ impl VoiceControl {
         self.ignores_since = is_speaking.then_some(now);
         self.utterances.clear();
         self.before.clear();
+        self.forget();
         self.fall_silent(now);
         self.let_go();
         self.last_use = now;
@@ -231,6 +250,7 @@ impl VoiceControl {
         self.scene = scene;
         if scene == Scene::Approval {
             self.utterances.iter_mut().for_each(|one| one.saw_approval = true);
+            self.has_seen_approval();
         }
     }
 
@@ -299,7 +319,7 @@ impl VoiceControl {
     /// The hold ends with the first news after the last utterance. So what an order says has been done before Helios may act
     /// again, and nothing slips through between "stop" and the stop.
     fn settle_hold(&mut self) {
-        if !self.somebody_speaks() {
+        if !self.somebody_speaks() && self.judging().is_none() {
             self.let_go();
         }
     }
@@ -434,6 +454,13 @@ impl VoiceControl {
             self.go_on(now);
             return None;
         }
+        // A filler is nothing to act on, unless Helios waits for an answer.
+        if stop.is_none() && !one.saw_approval && self.scene != Scene::Question && is_filler(text) {
+            self.hesitates(now);
+            self.go_on(now);
+            return None;
+        }
+        let cut_off = std::mem::take(&mut self.cut_off);
         let is_person = clear.is_some_and(|clear| clear.saturating_duration_since(one.began) <= VOICE_MIXED);
         self.fall_silent(now);
         self.last_use = now;
@@ -442,6 +469,7 @@ impl VoiceControl {
         self.holds = true;
         // Somebody who wants to stop always can. "Go on" sounds like a yes.
         if let Some(stop) = stop {
+            self.obey(stop);
             return Some(Order::Command(stop));
         }
         if one.saw_approval {
@@ -450,11 +478,12 @@ impl VoiceControl {
         if is_near && !is_person {
             return Some(Order::SayAgain);
         }
-        Some(match (command(text), self.scene) {
-            (Some(command), _) => Order::Command(command),
-            (None, Scene::Question) => Order::Answer(text.into()),
-            (None, Scene::Working) => Order::AddToTask(text.into()),
-            (None, _) => Order::NewTask(text.into()),
+        Some(match command(text) {
+            Some(command) => {
+                self.obey(command);
+                Order::Command(command)
+            }
+            None => self.sort(text, cut_off, now),
         })
     }
 
@@ -492,8 +521,13 @@ impl VoiceControl {
         if let Some(at) = self.utterances.iter().position(waits) {
             return self.settle(at, now);
         }
-        let is_busy =
-            self.speech.is_some() || matches!(self.scene, Scene::Working | Scene::Approval) || self.utterances.iter().any(|one| !one.words.is_empty());
+        if let Some(order) = self.overdue(now) {
+            return Some(order);
+        }
+        let is_busy = self.pending.is_some()
+            || self.speech.is_some()
+            || matches!(self.scene, Scene::Working | Scene::Approval)
+            || self.utterances.iter().any(|one| !one.words.is_empty());
         if is_busy {
             self.last_use = now;
         } else if self.utterances.is_empty() && now.duration_since(self.last_use) >= LISTEN_IDLE {

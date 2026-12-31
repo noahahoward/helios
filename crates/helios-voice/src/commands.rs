@@ -28,6 +28,14 @@ pub fn command(text: &str) -> Option<Command> {
     command_of(&plain(text))
 }
 
+/// Sounds that mean nothing by themselves. Kept tiny: what is not here is judged by the model.
+const FILLERS: &[&str] = &["uh", "uhh", "um", "umm", "uhm", "er", "erm", "ah", "eh", "hm", "hmm", "mm", "mhm"];
+
+pub(crate) fn is_filler(text: &str) -> bool {
+    let words = plain(text);
+    !words.is_empty() && words.iter().all(|word| FILLERS.contains(&word.as_str()))
+}
+
 /// These two only make Helios do less, so a false one does no harm and a missed one does.
 pub(crate) fn stop_of(words: &[String]) -> Option<Command> {
     command_of(words).filter(|command| matches!(command, Command::Stop | Command::Pause))

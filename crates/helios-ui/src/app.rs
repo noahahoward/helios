@@ -109,6 +109,7 @@ pub struct App {
     card_front: RefCell<Option<OtherApp>>,
     /// None where nobody can talk to Helios.
     voice: Option<Voice>,
+    beside: OnceCell<Beside>,
     update: Update,
     tray: RefCell<Option<Tray>>,
     windows: RefCell<Windows>,
@@ -160,11 +161,13 @@ macro_rules! connect {
     )+};
 }
 
+mod aside;
 mod card;
 mod outside;
 mod update;
 mod voice;
 
+use aside::Beside;
 use update::Update;
 use voice::Voice;
 pub use voice::VoiceParts;
@@ -245,6 +248,7 @@ impl App {
             card_shown: Cell::new(None),
             card_front: RefCell::default(),
             voice,
+            beside: OnceCell::new(),
             update,
             tray: RefCell::default(),
             windows: RefCell::default(),
