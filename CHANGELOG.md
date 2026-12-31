@@ -4,6 +4,13 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.13.0 — 2026-12-31
+Still in progress, and still no app to download.
+- You can talk to Helios while it works. It answers questions at once and goes on, takes new directions, or drops the task for another.
+- With Bluetooth headphones on, Helios listens through the microphone of the Mac, so that music and films keep their good sound.
+- Full autonomy: a button that sends and pays at once still asks, and so does one nobody knows beside a price. The question before you
+  switch it on names everything it allows.
+
 ## 0.12.0 — 2026-12-31
 Still in progress, and still no app to download.
 - Helios knows which app is for what: "send a text to Ada that dinner is ready" goes to Messages, writes it and asks before it sends.

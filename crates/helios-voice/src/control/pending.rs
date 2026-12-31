@@ -11,6 +11,10 @@ pub enum Judged {
     Wait,
     /// Mumbling, thinking aloud, talking to somebody else.
     Ignore,
+    /// To be answered while the task goes on.
+    Talk,
+    /// The task is given up for this.
+    Instead,
 }
 
 pub(super) struct Pending {
@@ -30,6 +34,11 @@ impl VoiceControl {
         self.can_judge = can_judge;
     }
 
+    /// Helios asked something in words, so what comes next is its answer: it is neither judged nor taken for a filler.
+    pub fn set_expects_answer(&mut self, expects_answer: bool) {
+        self.expects_answer = expects_answer;
+    }
+
     /// The number of the judgement that is still wanted.
     pub fn judging(&self) -> Option<u32> {
         self.pending.as_ref()?.judge
@@ -47,7 +56,18 @@ impl VoiceControl {
         }
         let mut pending = self.pending.take()?;
         match judged {
+            // Whatever they were for: with a card open meanwhile, the answer is on the screen.
+            Judged::Go | Judged::Talk | Judged::Instead if pending.saw_approval => return Some(self.go(&pending)),
             Judged::Go => return Some(self.go(&pending)),
+            Judged::Instead => {
+                self.arbiter.hold(Hold::Voice);
+                self.holds = true;
+                return Some(Order::Instead(pending.words));
+            }
+            Judged::Talk => {
+                self.settle_hold();
+                return Some(Order::Talk(pending.words));
+            }
             Judged::Wait => {
                 (pending.judge, pending.since) = (None, now);
                 self.pending = Some(pending);
@@ -99,7 +119,7 @@ impl VoiceControl {
         if self.scene == Scene::Question && !pending.saw_approval {
             return Order::Answer(pending.words);
         }
-        if !self.can_judge || pending.saw_approval {
+        if !self.can_judge || self.expects_answer || pending.saw_approval {
             return self.go(&pending);
         }
         self.judgements += 1;

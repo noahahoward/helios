@@ -341,8 +341,9 @@ impl Approvals {
         if request.assessment.level != Level::Ask {
             return Answer::No;
         }
-        // Money is never spent without a yes: a page can make a model want something.
-        if self.is_free() && request.assessment.category != Category::Purchase {
+        // Money and secrets never go without a yes: a page can make a model want something. Any rule that sees them counts, also if
+        // another one has decided what the card is about.
+        if self.is_free() && !request.assessment.may_cost {
             return if self.0.signal.check(stop).is_ok() { Answer::Once } else { Answer::No };
         }
         match self.wait(Asks::Approval(request.cleaned()), stop) {
@@ -533,7 +534,7 @@ mod tests {
         fn request(&self, category: Category, app: &str) -> Request {
             Request {
                 task: self.task.clone(),
-                assessment: Assessment { level: Level::Ask, category, rule: "R00" },
+                assessment: Assessment { level: Level::Ask, category, rule: "R00", may_cost: false },
                 app: AppId(app.into()),
                 app_name: app.into(),
                 in_web_page: false,
@@ -878,7 +879,7 @@ mod tests {
     fn what_helios_never_does_is_not_even_asked() {
         let b = Bench::new();
         for (level, category) in [(Level::Never, Category::Security), (Level::Never, Category::Credential), (Level::Low, Category::Nothing)] {
-            let request = Request { assessment: Assessment { level, category, rule: "R03" }, ..b.request(category, "safari") };
+            let request = Request { assessment: Assessment { level, category, rule: "R03", may_cost: false }, ..b.request(category, "safari") };
             assert_eq!(b.approvals.ask(request, b.signal.token()), Answer::No);
         }
         assert_eq!(b.approvals.0.state().last, 0);

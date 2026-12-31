@@ -51,6 +51,8 @@ pub struct Assessment {
     pub category: Category,
     /// What decided, for the history.
     pub rule: &'static str,
+    /// One of the rules says that it may cost money or give away a secret, whichever of them has decided.
+    pub may_cost: bool,
 }
 
 /// A control as it really is on the screen.
@@ -592,16 +594,25 @@ fn guards(facts: &Facts, effects: &[Effect]) -> Vec<Found> {
 
 /// What is forbidden wins, then what asks every time, then what the user may have allowed for the whole task. In another order a
 /// yes for the task would cover what has to be asked every time.
+/// Whether money or a secret may go with it. Nobody knows what a button without a name does, so a price near it is enough.
+fn may_cost(facts: &Facts, found: &[Found]) -> bool {
+    let has = |any: &[Category]| found.iter().any(|(_, _, category)| any.contains(category));
+    let says_price = |text: &String| words::is_price(text) || text.split_whitespace().any(words::is_price);
+    has(&[Category::Purchase, Category::Share, Category::Credential])
+        || has(&[Category::Unknown, Category::Submit]) && (facts.nearby.iter().any(says_price) || facts.dialog.iter().any(says_price))
+}
+
 pub fn assess(facts: &Facts) -> Assessment {
     let effects = effects(facts);
     let mut found = guards(facts, &effects);
     found.extend(effects.iter().flat_map(|effect| judge(facts, effect)));
     let first = |level, for_task| found.iter().find(|(_, found, category)| *found == level && category.can_be_allowed_for_task() == for_task);
     let decides = first(Level::Never, false).or_else(|| first(Level::Ask, false)).or_else(|| first(Level::Ask, true));
-    decides.map_or(Assessment { level: Level::Low, category: Category::Nothing, rule: "harmless" }, |(rule, level, category)| Assessment {
+    decides.map_or(Assessment { level: Level::Low, category: Category::Nothing, rule: "harmless", may_cost: false }, |(rule, level, category)| Assessment {
         level: *level,
         category: *category,
         rule,
+        may_cost: may_cost(facts, &found),
     })
 }
 

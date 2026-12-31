@@ -22,8 +22,9 @@ what has changed for the user goes into `CHANGELOG.md`.
 - [ ] Ask a browser for its page already when the bar opens over it. The first look at one takes about two seconds.
 - [ ] The whole display as live picture, so that Helios can use the Dock, the menu bar and several apps.
 - [ ] Saved actions: what has worked once is done the next time without the model, checked at every step, with a list to delete from.
+- [ ] Talking during a task: the answer does not see what came of each step, and does not remember the last exchange.
+- [ ] Try the microphone of the Mac with Bluetooth headphones on, and with the lid closed.
 - [ ] Judging what was said, with Qwen3.5 4B: 36 of 40 right. A remark without a request is sometimes taken for mumbling.
-- [ ] With Bluetooth headphones, listen through the microphone of the Mac, so that the sound stays good.
 - [ ] Started at login, Helios opens its window. It should come up as quietly as after an update.
 - [ ] Live picture: try it with a second display, a locked screen and Escape.
 - [ ] Find out for each model whether it points well before it may click in the picture.
@@ -40,7 +41,6 @@ what has changed for the user goes into `CHANGELOG.md`.
 - [ ] The separate browser window and small controllers for fast jobs, connected to the app. Before that: ask the browser itself
       whether anything on the page was not read (closed parts of a page, text made by its style sheet).
 - [ ] A stronger model that thinks for the quick one: for big jobs, deep analysis and after repeated errors.
-- [ ] Talk with the user while a task goes on, and notice what was not meant for Helios.
 - [ ] Small programs the model writes for games and other fast things, with a list where they can be ended.
 - [ ] Wait for a missing permission instead of ending the task.
 - [ ] Rules for names of buttons in other languages than English.

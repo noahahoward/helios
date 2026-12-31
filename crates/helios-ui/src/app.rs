@@ -1384,8 +1384,8 @@ impl App {
     /// Off at once, on only after the user has read what that means.
     fn set_is_free(&self, on: bool) {
         let question = "Let Helios do everything by itself?";
-        let detail = "It will send messages, delete files and install things without asking you first. A web page or a mail can contain text that tries to \
-                      trick a model, and then nobody would stop it. It still asks before it spends money, never types passwords, and Escape stops it.";
+        let detail = "It will send messages, delete files, install things, change settings and run commands without asking you first. A web page or a mail can contain text that tries to \
+                      trick a model, and then nobody would stop it. It still asks before it spends money or gives away something like a card number, never types passwords, and Escape stops it.";
         if !on || self.ask(|desk| desk.confirm(question, detail, "Turn on")) {
             self.keep(&FULL_AUTONOMY, on);
         }

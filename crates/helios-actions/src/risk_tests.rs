@@ -1,4 +1,5 @@
 use super::{Action, Category, Combo, Facts, File, Level, Role, Save, Target, assess};
+use crate::Assessment;
 
 const MAIL: &str = "com.apple.mail";
 const SLACK: &str = "com.tinyspeck.slackmacgap";
@@ -52,6 +53,10 @@ fn menu(path: &[&str]) -> Action {
 
 /// An app that is expected, in English, with nothing special. Each case changes what it is about.
 fn check(app: &str, action: Action, target: Option<Target>, change: impl Fn(&mut Facts)) -> (Level, Category) {
+    let assessment = assessed(app, action, target, change);
+    (assessment.level, assessment.category)
+}
+fn assessed(app: &str, action: Action, target: Option<Target>, change: impl Fn(&mut Facts)) -> Assessment {
     let mut facts = Facts {
         action: &action,
         app,
@@ -81,8 +86,7 @@ fn check(app: &str, action: Action, target: Option<Target>, change: impl Fn(&mut
         is_english: true,
     };
     change(&mut facts);
-    let assessment = assess(&facts);
-    (assessment.level, assessment.category)
+    assess(&facts)
 }
 const LOW: (Level, Category) = (Level::Low, Category::Nothing);
 fn ask(category: Category) -> (Level, Category) {
@@ -688,4 +692,26 @@ fn a_place_in_the_picture_is_harmless_only_on_a_known_control() {
     // What it is called still says more than that nobody knows.
     assert_eq!(check(TEXTEDIT, at(), on(Role::SeenText, "Delete all"), same), ask(Delete));
     assert_eq!(check(MAIL, at(), button("Send"), same), ask(Send));
+}
+
+/// With full autonomy only this still asks, so it has to be seen whichever rule has decided.
+#[test]
+fn money_is_seen_behind_every_other_reason() {
+    let two = |label: &str, other: &str| button(label).map(|target| Target { names: vec![other.into()], ..target });
+    let unsure = |facts: &mut Facts| (facts.is_unsure, facts.in_web_page) = (true, true);
+    let default = |facts: &mut Facts| (facts.default_button, facts.in_dialog) = (Some("Buy"), true);
+    let price: &'static [String] = Box::leak(Box::new(["Total: 30.00 €".to_string(), "$12".to_string()]));
+    for (what, assessment) in [
+        ("two names", assessed(SAFARI, click(), two("Send", "Buy now"), page)),
+        ("the other way round", assessed(SAFARI, click(), two("Buy now", "Send"), page)),
+        ("unsure", assessed(SAFARI, click(), button("Buy"), unsure)),
+        ("the key for the default button", assessed(TEXTEDIT, press("return"), None, default)),
+        ("a price beside a button nobody knows", assessed(SAFARI, click(), button(""), |facts| (facts.nearby, facts.in_web_page) = (price, true))),
+        ("a card number", assessed(SAFARI, Action::Type { on: "e1".into(), text: "4111 1111 1111 1111".into(), replace: true }, field("Notes"), page)),
+    ] {
+        assert!(assessment.level != Level::Low && assessment.may_cost, "{what}: {assessment:?}");
+    }
+    for (what, assessment) in [("send", assessed(MAIL, click(), button("Send"), same)), ("delete", assessed(FINDER, click(), button("Delete"), same))] {
+        assert!(assessment.level == Level::Ask && !assessment.may_cost, "{what}: {assessment:?}");
+    }
 }
