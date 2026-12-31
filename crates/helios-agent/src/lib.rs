@@ -43,4 +43,4 @@ pub use eyes::Eyes;
 pub use habits::{Habits, Saved};
 #[cfg(unix)]
 pub use screen::Screen;
-pub use task::{Attachment, AttachmentKind, Brain, NewTask, Phase, Runner, TaskOrigin};
+pub use task::{Attachment, AttachmentKind, Brain, CameraPicture, NewTask, Phase, Runner, TaskOrigin};

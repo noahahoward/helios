@@ -58,7 +58,15 @@ impl Bar {
         }
         let previous = self.follow_up.as_ref().filter(|_| self.follows_up).map(|f| f.task.clone());
         let origin = if previous.is_some() { TaskOrigin::FollowUp } else { TaskOrigin::Typed };
-        let task = NewTask { request: request.into(), origin, attachments: std::mem::take(&mut self.files), brain, previous, starting_app: self.app.clone() };
+        let task = NewTask {
+            request: request.into(),
+            origin,
+            attachments: std::mem::take(&mut self.files),
+            camera: None,
+            brain,
+            previous,
+            starting_app: self.app.clone(),
+        };
         self.text.clear();
         self.place = None;
         Some(task)

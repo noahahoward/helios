@@ -346,6 +346,21 @@ fn hears_the_user_while_it_works() {
     assert!(lock(&b.answers.talk).by_user.contains("Kowalski blue\nthe dark one"), "both are words of the user");
 }
 
+/// The camera is on and the user adds something: the frame of that moment goes along, and the talk keeps none.
+#[test]
+fn what_is_added_brings_its_own_frame() {
+    let b = Bench::with("adds-camera", bold(), &[USE, CLICK, &says("It is bold."), &says("Yes.")], Some("/v".into()), |_, _| None);
+    ticks(&b);
+    let answers = b.answers.clone();
+    let added = NewTask { camera: Some(crate::CameraPicture(vec![0xFF, 0xD8, 12])), ..NewTask::new("and make it like this") };
+    b.screen.before_read(2, move |_| assert!(answers.add(added.clone()).is_none()));
+    assert_eq!(b.last("make it bold"), done("It is bold."));
+    b.last("thanks");
+    let asked = b.asked();
+    assert!(asked[2].contains("The user adds: and make it like this") && asked[2].contains("/9gM") && asked[2].contains("from the camera"), "{}", asked[2]);
+    assert!(!asked.last().unwrap().contains("/9gM"));
+}
+
 #[test]
 fn remembers_what_it_did_in_an_app() {
     let b = Bench::new("did", bold(), &[USE, CLICK, &says("It is bold."), &says("I made it bold."), &says("Gladly.")]);

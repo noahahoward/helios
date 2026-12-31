@@ -32,12 +32,25 @@ pub struct Attachment {
     pub bytes: u64,
 }
 
+/// The frame of the camera that goes with one question, as a JPEG. It is kept in memory only, is gone with the question, and
+/// a print of a task does not show it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CameraPicture(pub Vec<u8>);
+
+impl std::fmt::Debug for CameraPicture {
+    fn fmt(&self, to: &mut std::fmt::Formatter) -> std::fmt::Result {
+        to.write_str("CameraPicture")
+    }
+}
+
 /// What the user asks for.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct NewTask {
     pub request: String,
     pub origin: TaskOrigin,
     pub attachments: Vec<Attachment>,
+    /// Set while the camera is on in the bar.
+    pub camera: Option<CameraPicture>,
     pub brain: Brain,
     /// The task this one follows up on.
     pub previous: Option<TaskId>,
@@ -48,6 +61,11 @@ pub struct NewTask {
 impl NewTask {
     pub fn new(request: impl Into<String>) -> Self {
         Self { request: request.into(), ..Self::default() }
+    }
+
+    /// Whether files or a picture come with the words. A model has to read those, and what is in them is no word of the user.
+    pub fn brings_more(&self) -> bool {
+        !self.attachments.is_empty() || self.camera.is_some()
     }
 }
 
