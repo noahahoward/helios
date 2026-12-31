@@ -5,23 +5,19 @@ what has changed for the user goes into `CHANGELOG.md`.
 
 ## Wanted next
 
+- [ ] Merge into `main`, so that updates begin to arrive: Helios follows only that branch.
+- [ ] `install.sh`, one line for people who want to build Helios themselves. The README names it already.
+- [ ] Signed updates: Helios takes only versions that carry a signature of the owner's key. Today it trusts GitHub and the rule
+      that only the owner can change `main`.
 - [ ] Try talking into an answer, and answers with loudspeakers, with a real microphone. So far only tested with a pretended one.
-- [ ] Try the new prompt with the other recommended models, not only with the smallest (`helios --talk`).
 - [ ] Grabbing the mouse while Helios moves it: try it with a real hand.
 
 ## Smaller faults
 
+- [ ] MiniCPM5 15B said once that it had written a text and had done nothing. An answer that claims something was done should be
+      compared with what was done.
+- [ ] Qwen3.5 2B looks into the app in front too often (19 of 26 everyday sentences right, the others 22 to 26).
 - [ ] What is said into an answer can begin with up to 0.8 s of Helios' own words.
-- [ ] "Stop" and a new sentence right after it: the sentence is lost.
-- [ ] A model that fails its very first check cannot be used until it is chosen again.
-- [ ] If a window disappears after an unclear step, the task is reported as done.
-- [ ] Something that was so already is reported as "could not see that it worked".
-- [ ] Ticks in open menus are not read.
-- [ ] Going from voice to typing overwrites a draft in the bar. An earlier request that was changed is lost with the next arrow key.
-- [ ] "notes.txt" or "report.pdf" is taken for a web address. "Do not open example.com" can open it.
-- [ ] Some long numbers are taken for card numbers.
-- [ ] Shortcuts with digits on keyboards where digits need shift.
-- [ ] A reminder hides a failure nobody has read yet.
 - [ ] Text scrolled out of sight in a dialog of the system is not noticed.
 
 ## Later

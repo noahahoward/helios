@@ -70,8 +70,10 @@ answer. do: one tool, with its own fields:";
 const ALREADY: &str = "You have done exactly this already, and it was not done again. Use what you have and answer now, or do something else.";
 const NO_SEARCH: &str = "Web search is not installed. Answer with what you know. If that is not enough or may be out of date, say so.";
 /// Endings of files that are also endings of addresses.
-const FILE_ENDINGS: [&str; 19] =
-    ["zip", "md", "sh", "py", "rs", "pl", "mov", "ps", "cc", "so", "bz", "gz", "java", "pub", "rip", "doc", "pages", "numbers", "key"];
+const FILE_ENDINGS: [&str; 28] = [
+    "txt", "pdf", "docx", "xlsx", "pptx", "png", "jpg", "csv", "js", "zip", "md", "sh", "py", "rs", "pl", "mov", "ps", "cc", "so", "bz", "gz", "java", "pub",
+    "rip", "doc", "pages", "numbers", "key",
+];
 /// How many tools one question may use. Then the model has to answer with what it has.
 const MOST_STEPS: usize = 6;
 /// And how many searches.
@@ -214,6 +216,8 @@ impl Answers {
         let mut did: Vec<Call> = vec![];
         let mut seat: Option<Seat> = None;
         let mut seen = None;
+        // A window that is gone cannot show any more whether the last step worked.
+        let mut is_lost = false;
         let text = loop {
             self.take_additions(&mut messages, &mut by_user);
             let mut now = messages.clone();
@@ -248,6 +252,7 @@ impl Answers {
                     Err(problem) => {
                         say_more(&mut messages, &format!("The window of {} cannot be read any more: {}", sits.work.app.name, problem.message()));
                         now = messages.clone();
+                        is_lost |= !sits.is_settled();
                         seat = None;
                     }
                 }
@@ -333,7 +338,12 @@ impl Answers {
                 Call::UseApp(name) | Call::OpenApp(name) if name.to_lowercase().contains("browser") && self.hands.find_app(&name).is_none() => {
                     let wish = wish(&by_user, said_before);
                     let ends = |sign: char| matches!(sign, '.' | ',' | '!' | '?' | ';' | ':' | '"' | '\'' | '(' | ')');
-                    let page = wish.split_whitespace().map(|word| word.trim_matches(ends)).filter(|word| self.is_page(word)).collect::<Vec<_>>();
+                    // "Do not open that one, open the browser."
+                    let is_wanted = |part: &&str| {
+                        !part.to_lowercase().replace('’', "'").split_whitespace().any(|word| matches!(word, "not" | "don't" | "never" | "without"))
+                    };
+                    let parts = wish.split([',', ';', '!', '?', '\n']).flat_map(|part| part.split(". ")).filter(is_wanted);
+                    let page = parts.flat_map(str::split_whitespace).map(|word| word.trim_matches(ends)).filter(|word| self.is_page(word)).collect::<Vec<_>>();
                     if let [page] = page[..] { Call::OpenPage(page_address(page)) } else { Call::UseApp(name) }
                 }
                 call => call,
@@ -352,7 +362,8 @@ impl Answers {
                         }),
                     }
                 }
-                (Call::Ask(question), Some(screen)) => self.ask_user(screen, question, &mut by_user, stop),
+                // The same question a second time gets the note below, and the user is not asked again.
+                (Call::Ask(question), Some(screen)) if !is_again => self.ask_user(screen, question, &mut by_user, stop),
                 _ if is_again => Ok(ALREADY.into()),
                 (Call::OpenApp(_) | Call::OpenPage(_), _) => self.carry_out(&call, &known, stop).map(|line| line + ALL_OF_IT),
                 _ => self.carry_out(&call, &known, stop),
@@ -390,7 +401,7 @@ impl Answers {
         if text.is_empty() {
             return Err(bad());
         }
-        let is_settled = seat.as_ref().is_none_or(Seat::is_settled);
+        let is_settled = !is_lost && seat.as_ref().is_none_or(Seat::is_settled);
         drop(seat);
         // Where the user was then does not matter any more.
         let mut question = question;
@@ -1089,6 +1100,15 @@ mod tests {
         *lock(&b.answers.talk) = Talk::default();
         b.ask("remember that I like ads", &[wishes[0], &says("Done.")]);
         assert_eq!(b.did(), ["remember likes ads"], "a new talk is free of it");
+    }
+
+    /// The engine hiccups at the very first question. That must not count against the model for good.
+    #[test]
+    fn a_first_failure_is_not_the_last_word() {
+        let b = Bench::new("hiccup", &[&says("Hello.")]);
+        b.engine.fails.store(2, std::sync::atomic::Ordering::SeqCst);
+        assert!(matches!(b.last("hello"), Phase::Failed(_)));
+        assert_eq!(b.last("hello"), Phase::Done("Hello.".into()));
     }
 
     /// A model that never comes to an end, and one that says nonsense.

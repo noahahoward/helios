@@ -21,7 +21,7 @@ const MOST_PARENTS: usize = 60;
 const SAME: f64 = 2.0;
 /// The best name first.
 const NAMES: [&str; 5] = ["AXTitle", "AXDescription", "AXFilename", "AXPlaceholderValue", "AXHelp"];
-const ASKED: [&str; 18] = [
+const ASKED: [&str; 19] = [
     "AXRole",
     "AXSubrole",
     "AXTitle",
@@ -40,6 +40,7 @@ const ASKED: [&str; 18] = [
     "AXModal",
     "AXFilename",
     "AXURL",
+    "AXMenuItemMarkChar",
 ];
 /// Buttons every window has. macOS only draws them and gives them no name.
 const WINDOW_BUTTONS: [(&str, &str); 4] =
@@ -288,6 +289,8 @@ impl Source for Reading {
             state(on == Some(1.0), State::On);
             state(on == Some(2.0), State::Mixed);
         }
+        // Only one with a mark says so. Most items cannot have one, and then "off" would be wrong.
+        state(role == Role::MenuItem && text(get("AXMenuItemMarkChar")).is_some_and(|mark| mark.contains(['✓', '✔'])), State::On);
         if matches!(role, Role::Disclosure | Role::Row | Role::Popup) {
             let is_open = flag(get("AXExpanded"));
             state(is_open == Some(true), State::Expanded);

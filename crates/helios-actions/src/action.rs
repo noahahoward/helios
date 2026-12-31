@@ -62,12 +62,13 @@ const DOUBLE: Row = ("double_click", &[("on", "press-id")], "double_click (on) o
 const RIGHT: Row = ("right_click", &[("on", "press-id")], "right_click (on) opens the context menu of an item");
 const TYPE: Row =
     ("type", &[("on", "edit-id"), ("text", "text-1900"), ("replace", "flag")], "type (on, text, replace) writes into a field. replace true empties it first");
-const PRESS: Row = ("press", &[("keys", "keys"), ("times", "to-20")], "press (keys, times) presses a key or shortcut such as \"return\", \"cmd+s\", \"down\"");
+// The examples must be harmless: a small model copies them, and then saves what nobody asked it to save.
+const PRESS: Row = ("press", &[("keys", "keys"), ("times", "to-20")], "press (keys, times) presses a key or shortcut such as \"return\", \"cmd+f\", \"down\"");
 const SCROLL: Row =
     ("scroll", &[("on", "scroll-id"), ("to", "side"), ("pages", "to-5")], "scroll (on, to, pages) scrolls a list or area up, down, left or right");
 const DRAG: Row = ("drag", &[("from", "any-id"), ("to", "any-id")], "drag (from, to) drags one item onto another");
 const HOVER: Row = ("hover", &[("on", "any-id")], "hover (on) moves the pointer over an item");
-const MENU: Row = ("menu", &[("path", "path")], "menu (path) chooses from the menu bar, for example [\"File\",\"Save As…\"]");
+const MENU: Row = ("menu", &[("path", "path")], "menu (path) chooses from the menu bar, for example [\"View\",\"Zoom In\"]");
 const OPEN_PATH: Row = ("open_path", &[("path", "text-400")], "open_path (path) opens a file or folder");
 const LOOK: Row = ("look", &[("at", "look-id")], "look (at) gets a picture of \"window\", \"screen\" or one item");
 const WAIT: Row = ("wait", &[("seconds", "to-30"), ("for", "text-60")], "wait (seconds, for) waits until this text appears");
@@ -244,6 +245,14 @@ mod tests {
         assert_eq!(cases.len(), all().rows().len(), "one for each");
         for (fields, action) in cases {
             assert_eq!(read(&all(), fields), Some(Step { action, expect: "Saved".into() }), "{fields}");
+        }
+    }
+
+    #[test]
+    fn no_example_speaks_of_saving() {
+        // A small model copies the examples, also when the user did not ask for it.
+        for line in all().lines() {
+            assert!(!line.contains("cmd+s") && !line.contains("Save"), "{line}");
         }
     }
 

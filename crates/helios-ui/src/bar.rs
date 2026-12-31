@@ -26,6 +26,11 @@ pub struct Bar {
 impl Bar {
     /// `app` is the one in front right now, before the bar takes the keyboard. What was typed last time is still there.
     pub fn open(&mut self, app: Option<App>, history: &[String], follow_up: Option<FollowUp>) {
+        // The bar was closed on an earlier request. The history may have grown since, so go back to the user's own words.
+        self.keep_edit();
+        if let Some((_, draft)) = self.place.take() {
+            self.text = draft;
+        }
         let (text, files) = (std::mem::take(&mut self.text), std::mem::take(&mut self.files));
         *self = Self { text, files, app, follow_up, history: history.to_vec(), ..Self::default() };
     }
@@ -59,7 +64,17 @@ impl Bar {
         Some(task)
     }
 
+    /// An earlier request the user changed is their newest draft. Without this, the next arrow would throw the change away.
+    fn keep_edit(&mut self) {
+        if let Some((index, draft)) = &mut self.place
+            && self.history.get(*index) != Some(&self.text)
+        {
+            *draft = self.text.clone();
+        }
+    }
+
     pub fn earlier(&mut self) {
+        self.keep_edit();
         let next = self.place.as_ref().map_or(0, |(index, _)| index + 1);
         if let Some(request) = self.history.get(next) {
             let draft = self.place.take().map_or_else(|| self.text.clone(), |(_, draft)| draft);
@@ -69,6 +84,7 @@ impl Bar {
     }
 
     pub fn later(&mut self) {
+        self.keep_edit();
         match self.place.take() {
             Some((0, draft)) => self.text = draft,
             Some((index, draft)) => {
@@ -150,6 +166,30 @@ mod tests {
         let mut bar = bar("half a thought");
         bar.open(Some(safari()), &[], None);
         assert_eq!(bar.text, "half a thought");
+    }
+
+    #[test]
+    fn a_draft_waits_when_the_bar_closes_on_an_earlier_request() {
+        let mut bar = bar("draft");
+        bar.earlier();
+        bar.open(None, &["newer still".into(), "newest".into()], None);
+        assert_eq!(bar.text, "draft");
+    }
+
+    #[test]
+    fn a_changed_earlier_request_is_kept() {
+        let mut bar = bar("draft");
+        bar.earlier();
+        bar.text = "newest, changed".into();
+        bar.earlier();
+        assert_eq!(bar.text, "older");
+        bar.later();
+        bar.later();
+        assert_eq!(bar.text, "newest, changed");
+        bar.earlier();
+        bar.text = "changed again".into();
+        bar.open(None, &[], None);
+        assert_eq!(bar.text, "changed again");
     }
 
     #[test]

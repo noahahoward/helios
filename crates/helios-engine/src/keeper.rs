@@ -275,14 +275,22 @@ impl Keeper {
         }
         let form = Form { start: "{\"say\":\"".into(), rules: "root ::= [a-z]{1,8} \"\\\",\\\"ok\\\":true}\"\n".into(), schema: String::new() };
         let question = [Message::new(Speaker::User, "Answer with JSON: {\"say\":\"hello\",\"ok\":true}")];
-        let mut found = None;
+        let (mut found, mut failed) = (None, None);
         for way in [Way::Direct, Way::Continued] {
             let reply = self.talk(&question, 40, Some((&form, way)), stop, &mut |_| ());
             stop.0.check(stop.1)?;
-            if reply.is_ok_and(|reply| helios_core::Json::parse(reply.text.trim().as_bytes()).is_ok_and(|json| json.get("ok").is_some())) {
-                found = Some(way);
-                break;
+            match reply {
+                Ok(reply) if helios_core::Json::parse(reply.text.trim().as_bytes()).is_ok_and(|json| json.get("ok").is_some()) => {
+                    found = Some(way);
+                    break;
+                }
+                Ok(_) => {}
+                Err(problem) => failed = Some(problem),
             }
+        }
+        // If the engine itself failed, nobody knows what the model can do. The next question finds out.
+        if let (None, Some(problem)) = (found, failed) {
+            return Err(problem);
         }
         self.inner().way = Some(found);
         Ok(found)

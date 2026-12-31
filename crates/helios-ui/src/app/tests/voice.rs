@@ -557,6 +557,41 @@ fn the_orb_gives_its_hint_only_where_there_is_room() {
     assert!(b.app.status.window().is_visible() && !has_room(&b));
 }
 
+/// What stands in the bar from the last time is not lost when somebody goes from talking to typing.
+#[test]
+fn what_was_said_comes_after_the_draft() {
+    let b = Bench::known("voice-draft").allowed();
+    b.app.open_bar();
+    b.app.bar_window.set_words("half a thought".into());
+    b.app.close_bar(false);
+    let b = b.talking();
+    b.voice.talks();
+    b.hear();
+    b.voice.understands("and the rest", false);
+    b.hear();
+    b.app.voice.as_ref().unwrap().orb.invoke_pressed();
+    assert_eq!(b.app.bar_words(), "half a thought and the rest ");
+}
+
+/// "Stop. Open the notes instead." Both count.
+#[test]
+fn a_new_sentence_right_after_stop_is_heard() {
+    let b = Bench::working("voice-stop-then").talking();
+    b.voice.talks();
+    b.voice.pauses();
+    b.voice.talks(); // the next sentence has begun before "stop" was understood
+    b.hear();
+    b.voice.understands_earlier("stop");
+    b.hear();
+    assert_eq!(b.stops(), 1);
+    b.voice.pauses();
+    b.hear();
+    b.voice.understands("open the notes instead", true);
+    b.hear();
+    b.end.send(Phase::Stopped).unwrap();
+    b.until("the next one", |b| b.seen().last() == Some(&("run", "open the notes instead".into())));
+}
+
 /// The shortcut starts what the user has chosen, and the same one ends it.
 #[test]
 fn the_shortcut_can_start_voice() {

@@ -254,6 +254,8 @@ enum Verdict {
 struct Open {
     card: Arc<Card>,
     until: Instant,
+    /// It was in front once. From then on its time runs, and covering it does not give it more.
+    was_seen: bool,
     /// Since when it is in front and has the keyboard.
     shown: Option<Instant>,
     verdict: Option<Verdict>,
@@ -378,13 +380,15 @@ impl Approvals {
         state.last += 1;
         let card = Arc::new(Card { number: state.last, asks });
         let until = Instant::now() + shared.expires;
-        state.open = Some(Open { card: card.clone(), until, shown: None, verdict: None });
+        state.open = Some(Open { card: card.clone(), until, was_seen: false, shown: None, verdict: None });
         drop(state);
         self.tell();
 
         let mut state = shared.state();
         let verdict = loop {
             let given = state.open.as_mut().and_then(|open| open.verdict.take());
+            // Read anew every time: the first showing moves it.
+            let until = state.open.as_ref().map_or(until, |open| open.until);
             let left = until.saturating_duration_since(Instant::now());
             // A stop is stronger than a yes that came just before it.
             if is_stopped() {
@@ -427,6 +431,11 @@ impl Approvals {
     /// again with every call.
     pub fn shown(&self, number: u64) {
         if let Some(open) = self.0.state().waiting(number) {
+            // The bar or a dialog can hold a card back. That must not eat the time to answer it.
+            if !open.was_seen {
+                open.was_seen = true;
+                open.until = Instant::now() + self.0.expires;
+            }
             open.shown = Some(Instant::now());
         }
     }
@@ -632,6 +641,20 @@ mod tests {
         assert!(!b.approvals.answer(card, Answer::ForTask), "too late");
         assert!(!b.approvals.is_open() && !b.is_free(b.request(Category::Submit, "safari")));
         assert_eq!(b.question(&["a"]).join().unwrap(), Reply::Expired);
+    }
+
+    /// The bar can hold a card back. Its time begins when it is seen, and only once.
+    #[test]
+    fn the_time_begins_with_the_first_showing() {
+        let b = Bench::new();
+        let asked = b.ask(b.request(Category::Send, "mail"));
+        let card = b.card_after(0);
+        let soon = Instant::now() + Duration::from_secs(2);
+        b.approvals.0.state().open.as_mut().map(|open| (open.was_seen, open.until) = (false, soon)).unwrap();
+        b.approvals.shown(card);
+        assert!(b.approvals.0.state().open.as_ref().unwrap().until > soon);
+        assert!(b.approvals.answer(card, Answer::Once));
+        assert_eq!(asked.join().unwrap(), Answer::Once);
     }
 
     /// The time is over, but the thread that waits has not noticed yet.

@@ -21,6 +21,8 @@ pub struct ScriptedEngine {
     pub answers: Arc<Mutex<VecDeque<String>>>,
     /// What it was asked, as sent.
     pub asked: Arc<Mutex<Vec<String>>>,
+    /// So many questions end in an error of the engine first.
+    pub fails: Arc<std::sync::atomic::AtomicU32>,
 }
 
 struct Program(Arc<AtomicBool>);
@@ -56,7 +58,7 @@ impl Drop for Program {
 
 impl ScriptedEngine {
     pub fn new(answers: &[&str]) -> Self {
-        Self { answers: Arc::new(Mutex::new(answers.iter().map(|text| text.to_string()).collect())), asked: Arc::default() }
+        Self { answers: Arc::new(Mutex::new(answers.iter().map(|text| text.to_string()).collect())), asked: Arc::default(), fails: Arc::default() }
     }
 
     fn reply(&self, body: String) -> String {
@@ -100,6 +102,11 @@ impl Cages for ScriptedEngine {
                 }
                 let mut body = vec![0; length];
                 from.read_exact(&mut body).unwrap();
+                if engine.fails.load(SeqCst) > 0 {
+                    engine.fails.fetch_sub(1, SeqCst);
+                    let _ = stream.write_all(b"HTTP/1.1 500 Oh\r\nContent-Length: 0\r\n\r\n");
+                    continue;
+                }
                 let text = engine.reply(String::from_utf8(body).unwrap());
                 let event = format!("data: {{\"choices\":[{{\"delta\":{{\"content\":{}}}}}]}}\n\ndata: [DONE]\n\n", Json::text(text));
                 let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\n\r\n{event}").as_bytes());

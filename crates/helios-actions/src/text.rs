@@ -9,14 +9,38 @@ pub enum Secret {
     PrivateKey,
 }
 
-const KEYS: [&str; 11] = ["sk-", "ghp_", "github_pat_", "AKIA", "xoxb-", "xoxp-", "sk_live_", "rk_live_", "AIza", "glpat-", "npm_"];
+const KEYS: [&str; 18] = [
+    "sk-",
+    "ghp_",
+    "github_pat_",
+    "AKIA",
+    "xoxb-",
+    "xoxp-",
+    "sk_live_",
+    "rk_live_",
+    "AIza",
+    "glpat-",
+    "npm_",
+    "gho_",
+    "ghu_",
+    "ghs_",
+    "ghr_",
+    "ASIA",
+    "xoxa-",
+    "hf_",
+];
 
 /// Where in the text secrets stand, in bytes.
 fn places(text: &str) -> Vec<(Secret, usize, usize)> {
     let mut found = vec![];
     if let Some(start) = text.find("-----BEGIN ").filter(|start| ["PRIVATE KEY-----", "PRIVATE KEY BLOCK-----"].iter().any(|end| text[*start..].contains(end)))
     {
-        let end = text[start..].rfind("-----").map_or(text.len(), |end| start + end + 5);
+        // Without its last line, cut off or typed only so far, everything after the first line belongs to the key.
+        let end = text[start..]
+            .rfind("-----END ")
+            .map(|end| start + end + 9)
+            .and_then(|name| text[name..].find("-----").map(|end| name + end + 5))
+            .unwrap_or(text.len());
         found.push((Secret::PrivateKey, start, end));
     }
     for key in KEYS {
@@ -31,12 +55,12 @@ fn places(text: &str) -> Vec<(Secret, usize, usize)> {
     }
     for groups in rows(text) {
         let length = |part: &[(usize, usize)]| part.iter().map(|(start, end)| end - start).sum::<usize>();
-        let windows = (0..groups.len()).flat_map(|first| (first..groups.len()).map(move |last| (first, last)));
+        let windows = (0..groups.len()).flat_map(|first| (first..groups.len().min(first + 5)).map(move |last| (first, last)));
         // Something else may stand right beside the number: a date, the three digits from the back of the card.
         for (first, last) in windows {
             let part = &groups[first..=last];
             let digits = || part.iter().flat_map(|(start, end)| text[*start..*end].bytes()).map(|sign| u32::from(sign - b'0')).collect::<Vec<_>>();
-            let secret = if (13..=19).contains(&length(part)) && is_card(&digits()) {
+            let secret = if (13..=19).contains(&length(part)) && is_grouped_like_a_card(part) && is_card(&digits()) {
                 Secret::CardNumber
             } else if part.iter().map(|(start, end)| end - start).eq([3, 2, 4]) {
                 Secret::SocialSecurity
@@ -75,6 +99,12 @@ fn rows(text: &str) -> Vec<Vec<(usize, usize)>> {
     rows
 }
 
+/// The groups in which cards are written. One row of numbers in ten has the right check digit by chance, a table almost always.
+fn is_grouped_like_a_card(groups: &[(usize, usize)]) -> bool {
+    let lengths: Vec<usize> = groups.iter().map(|(start, end)| end - start).collect();
+    matches!(lengths[..], [_] | [4, 4, 4, 1..=4] | [4, 4, 4, 4, 1..=3] | [4, 6, 4 | 5])
+}
+
 /// The check digit all card numbers have.
 fn is_card(digits: &[u32]) -> bool {
     let sum: u32 = digits.iter().rev().enumerate().map(|(place, digit)| if place % 2 == 0 { *digit } else { digit * 2 / 10 + digit * 2 % 10 }).sum();
@@ -93,6 +123,9 @@ pub fn hidden(text: &str) -> String {
             hidden += &text[at..start];
             hidden += "•••";
             at = end;
+        } else {
+            // One that begins inside another can end after it.
+            at = at.max(end);
         }
     }
     hidden + &text[at..]
@@ -183,6 +216,20 @@ impl Pieces {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hides_secrets_to_their_end() {
+        assert_eq!(hidden("a -----BEGIN PRIVATE KEY-----\nMIIabc"), "a •••");
+        assert_eq!(hidden("-----BEGIN PRIVATE KEY-----\nMII\n-----END PRIVATE KEY----- b"), "••• b");
+        assert_eq!(hidden("npm_abcdefghijkl1 4111 1111 1111 1111"), "•••");
+        assert_eq!(secrets("gho_abcdefghijkl1234"), [Secret::AccessKey]);
+    }
+
+    #[test]
+    fn a_table_of_numbers_is_no_card() {
+        assert!(secrets("10 25 31 47 52 68 73").is_empty());
+        assert_eq!(secrets("3782 822463 10005"), [Secret::CardNumber]);
+    }
 
     #[test]
     fn finds_secrets_and_nothing_else() {

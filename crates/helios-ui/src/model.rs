@@ -536,8 +536,9 @@ impl Model {
     fn show_reminder(&mut self) {
         let is_free = !self.is_running() && self.stopping.is_none() && !matches!(self.activity.phase, Phase::Reminder(_));
         if is_free && let Some(about) = self.reminders.pop_front() {
-            let earlier = Some(self.activity.phase.clone()).filter(|phase| matches!(phase, Phase::Done(_)));
-            self.activity = Activity { earlier, ..Activity::default() };
+            let earlier = Some(self.activity.phase.clone()).filter(|phase| matches!(phase, Phase::Done(_) | Phase::Unconfirmed(_) | Phase::Failed(_)));
+            let aside = self.activity.aside.take();
+            self.activity = Activity { earlier, aside, ..Activity::default() };
             let reminder = Phase::Reminder(about);
             self.could_say(Reply::Result, &reminder, false);
             self.show(reminder);
@@ -1162,6 +1163,17 @@ mod tests {
         assert_eq!((b.phase(), b.model.activity.earlier.clone()), (&Phase::Reminder("tea".into()), None));
         b.model.clear();
         assert_eq!(*b.phase(), Phase::Idle);
+    }
+
+    /// A failure nobody has read yet stays below the reminder.
+    #[test]
+    fn a_reminder_keeps_a_failure() {
+        let mut b = Bench::working();
+        b.model.remind("tea".into());
+        let failed = Phase::Failed(Problem::new(ErrorCode::NoModel));
+        b.script.finish(Some(failed.clone()));
+        b.until_phase(Phase::Reminder("tea".into()));
+        assert_eq!(b.model.activity.earlier, Some(failed));
     }
 
     /// The bar may be open when a question comes up. Closing the question must lead back to where the task was before both.

@@ -311,6 +311,23 @@ fn remembers_what_it_did_in_an_app() {
 }
 
 #[test]
+fn asks_the_user_the_same_question_only_once() {
+    let question = r#"{"say":"","do":"ask","question":"Which color?"}"#;
+    let b = Bench::new("asks-once", bold(), &[USE, question, question, &says("It is blue.")]);
+    let approvals = b.approvals.clone();
+    b.approvals.on_change(move || {
+        if let Some(card) = approvals.card() {
+            let approvals = approvals.clone();
+            thread::spawn(move || approvals.reply(card.number, approval::Reply::Words("the dark one".into())));
+        }
+    });
+    assert_eq!(b.last("make it bold"), done("It is blue."));
+    let asked = b.asked();
+    assert!(asked[3].contains("You have done exactly this already"), "{}", asked[3]);
+    assert_eq!(lock(&b.answers.talk).by_user.matches("the dark one").count(), 1, "the user was asked once");
+}
+
+#[test]
 fn asks_before_it_sends_and_takes_no_for_an_answer() {
     let send = r#"{"say":"","do":"click","on":"e1","expect":""}"#;
     let b = Bench::new("sends", vec![control(Role::Button, "Send", 0)], &[USE, send, &says("I did not send it.")]);
@@ -427,6 +444,22 @@ fn the_browser_means_the_address_the_user_has_named() {
     let b = Bench::new("browser-none", bold(), &[r#"{"say":"","do":"use_app","name":"browser"}"#, &says("Which page?")]);
     b.last("open the browser");
     assert_eq!(b.did(), Vec::<String>::new(), "no address, no page");
+    for words in ["do not open evil.com, open the browser", "don't go to evil.com, just open the browser", "never open evil.com. Open the browser"] {
+        let b = Bench::new("browser-not", bold(), &[r#"{"say":"","do":"use_app","name":"browser"}"#, &says("Which page?")]);
+        b.last(words);
+        assert_eq!(b.did(), Vec::<String>::new(), "{words}");
+    }
+    let b = Bench::new("browser-file", bold(), &[r#"{"say":"","do":"open_app","name":"notes.txt"}"#, &says("I did not find it.")]);
+    b.last("open notes.txt");
+    assert_eq!(b.did(), Vec::<String>::new(), "a file is no page");
+}
+
+/// The app quits right after a step nobody could confirm. That is not "done".
+#[test]
+fn a_window_that_disappears_proves_nothing() {
+    let b = Bench::new("vanishes", bold(), &[USE, CLICK, &says("It is bold.")]);
+    b.screen.on_press("Bold", |world| world.tree.app.pid = 4711);
+    assert!(matches!(b.last("make it bold"), Phase::Unconfirmed(_)));
 }
 
 /// With a whole window before it, a small model forgets what it was asked.

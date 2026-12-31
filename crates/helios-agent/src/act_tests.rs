@@ -264,6 +264,19 @@ fn never_claims_that_something_worked() {
     assert_eq!((outcome.verdict, outcome.line.as_str()), (Verdict::NoEffect, "no change was seen"));
 }
 
+#[test]
+fn what_was_so_already_is_done() {
+    let field = Element { value: Some("Ada".into()), ..control(Role::Field, "Name", 0) };
+    let tab = Element { states: vec![State::Selected], ..control(Role::Tab, "Form", 1) };
+    let radio = Element { states: vec![State::On], ..control(Role::Radio, "L", 2) };
+    let mut b = Bench::new(vec![field, tab, radio, control(Role::Radio, "S", 3)]);
+    for action in [write("e1", "Ada", true), click("e2"), click("e3")] {
+        let outcome = b.act(action).unwrap();
+        assert_eq!((outcome.verdict, outcome.line.as_str()), (Verdict::Confirmed, "confirmed: it was so already"));
+    }
+    assert_eq!(b.act(click("e4")).unwrap().verdict, Verdict::NoEffect);
+}
+
 /// A page swaps the button in the moment between looking and pressing.
 #[test]
 fn nothing_happens_if_the_screen_has_changed() {

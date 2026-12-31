@@ -93,6 +93,10 @@ impl MacInput {
                 }
             }
         }
+        // Where digits need Shift, as on a French keyboard, their keys are still the ones shortcuts mean.
+        for (digit, code) in [("1", 18), ("2", 19), ("3", 20), ("4", 21), ("5", 23), ("6", 22), ("7", 26), ("8", 28), ("9", 25), ("0", 29)] {
+            letters.entry(digit.to_string()).or_insert(code);
+        }
         Self { state: Mutex::default(), letters }
     }
 
@@ -141,9 +145,8 @@ impl State {
 
     fn pressed(&mut self, what: Held, down: bool) -> Result<Event> {
         let at = self.at.filter(|_| !matches!(what, Held::Key(_)));
-        self.held.retain(|held| *held != what);
-        if down {
-            self.held.push(what);
+        if matches!(what, Held::Key(_)) {
+            self.click = None; // a click after a key is a new one, not the second of two
         }
         let event = match what {
             Held::Key(code) => CGEvent::new_keyboard_event(source().as_deref(), code, down).ok_or_else(blocked)?,
@@ -166,6 +169,11 @@ impl State {
                 event
             }
         };
+        // Only now that the event exists. Else a failure would turn the next move into a drag nobody began.
+        self.held.retain(|held| *held != what);
+        if down {
+            self.held.push(what);
+        }
         Ok(with_flags(event, &self.held))
     }
 }

@@ -644,6 +644,7 @@ impl Hand {
                 let now = Seen::of(&scene);
                 return Ok(told(scene, before, &now, action, expect));
             }
+            _ if is_so_already(&scene, action) => return Ok(Outcome { verdict: Verdict::Confirmed, line: "confirmed: it was so already".into(), scene }),
             _ => "no change was seen".into(),
         };
         Ok(Outcome { verdict: Verdict::NoEffect, line, scene })
@@ -734,6 +735,19 @@ fn moved(before: &Scene, now: &Scene, action: &Action) -> Option<Action> {
         }
         _ => action.clone(),
     })
+}
+
+/// Nothing has changed, because there was nothing to change: the text stood there, or this one was chosen. The numbers of the
+/// controls still hold, because the window is the same.
+fn is_so_already(scene: &Scene, action: &Action) -> bool {
+    let Ok((Some(element), _)) = scene.targets(action) else { return false };
+    match action {
+        Action::Type { text, replace: true, .. } => element.value.as_deref().is_some_and(|value| same_text(value, text)),
+        Action::Click(_) => {
+            matches!(element.role, Role::Tab | Role::Radio | Role::Row) && element.states.iter().any(|state| matches!(state, State::Selected | State::On))
+        }
+        _ => false,
+    }
 }
 
 /// What can be seen of a window, in a form that can be compared.

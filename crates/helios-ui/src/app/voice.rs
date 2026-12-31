@@ -211,7 +211,14 @@ impl App {
         let note = |words: &str| *voice.note.borrow_mut() = Some((words.into(), Instant::now() + tunables::VOICE_NOTE));
         match order {
             // First what Helios is doing, and if that is nothing, the talk itself.
-            Order::Command(Said::Stop) if self.model.borrow().can_stop() => self.model.borrow_mut().stop_because(StopReason::Voice),
+            Order::Command(Said::Stop) if self.model.borrow().can_stop() => {
+                self.model.borrow_mut().stop_because(StopReason::Voice);
+                // Voice knows of its own stop. Taken for news, it would swallow the sentence after "stop". Any other stop still counts.
+                let stops = self.model.borrow().arbiter.stops();
+                if stops == voice.stops.get() + 1 {
+                    voice.stops.set(stops);
+                }
+            }
             Order::Command(Said::Stop) => self.end_voice(),
             Order::Command(Said::Pause) => self.model.borrow_mut().pause(),
             Order::Command(Said::Continue) => self.model.borrow_mut().resume(),
@@ -376,7 +383,9 @@ impl App {
         let heard = if let State::Hearing(words) = voice.state() { words } else { String::new() };
         self.open_bar();
         if self.bar_is_open.get() && !heard.trim().is_empty() {
-            self.bar_window.set_words(format!("{} ", heard.trim()).as_str().into());
+            // After what stands in the bar from the last time.
+            let draft = self.bar.borrow().text.trim().to_string();
+            self.bar_window.set_words(format!("{draft} {} ", heard.trim()).trim_start().into());
             self.bar.borrow_mut().text = self.bar_window.get_words().into();
         }
     }

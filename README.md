@@ -23,24 +23,32 @@ To check your download first, compare this with the checksum on the release page
 
     shasum -a 256 ~/Downloads/Helios-X.Y.Z.dmg
 
-Prefer to build it yourself? macOS does not block that. You need Xcode and three tools from Homebrew:
+Prefer to build it yourself? macOS does not block that. You need Xcode, [Rust](https://rustup.rs) and three tools from Homebrew:
 
-    brew install cmake ninja xcodegen
+    brew install cmake ninja jq
     curl -fsSL https://raw.githubusercontent.com/noahahoward/helios/main/install.sh | bash
 
 ### Then
 
 Press **Download** on a model, press **Start**, and press ⌃Space anywhere to ask for something.
 
+## Updates
+
+Helios can keep itself up to date. It asks once whether it may, and you can change that under **Settings → Updates** or press
+**Check for updates** there. Once a day it then looks here on GitHub whether there is a new version, tells you in two sentences what
+it brings, builds it on your Mac from the source of the branch `main`, and restarts when you are not using it. That needs the same
+tools as building it yourself. If anything goes wrong, the Helios you have stays.
+
 ## Privacy
 
 - The models run on your Mac. The app itself contains no networking code. Small separate programs go online, each only for its own job:
   - **Download** asks huggingface.co for the model you picked and sends nothing about you.
   - **Web search**, if you have installed it, sends the words of a search to search engines and reads the pages that fit.
+  - **Updates**, if you have switched them on or press the button, get the source of Helios from GitHub with `git`. Nothing about you is sent.
   - Under **Advanced** you can choose a model or a search on another server. Then what you ask goes there. Both are off until you switch them on.
 - What Helios sees and hears stays in memory. Screenshots, camera pictures and sound are never saved.
 - The list of your tasks stays on this Mac for 30 days. You can shorten that or switch it off.
-- No account, no analytics, no update checks.
+- No account, no analytics.
 
 ## Requirements
 

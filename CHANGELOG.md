@@ -4,6 +4,17 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.7.0 — 2026-12-31
+Still in progress, and still no app to download.
+- Helios can keep itself up to date. It asks once, tells you what each version brings, and restarts only when you are not using it.
+- "Check for updates" in the settings and in the menu.
+- "Stop" and a new sentence right after it: both count.
+- What you say comes after what already stands in the box, and an earlier request you have changed is not lost.
+- "It was so already" counts as done. If a window disappears after an unclear step, Helios does not say that it worked.
+- Ticks in menus are read. File names like notes.txt are no web pages, and "do not open that page" is respected.
+- A model whose very first answer fails can be used right after it.
+- Tables of numbers are no longer taken for card numbers.
+
 ## 0.6.0 — 2026-12-31
 Still in progress, and still no app to download.
 - The box stays after an answer, so you can simply go on. It steps aside while Helios works in an app and comes back with the answer.

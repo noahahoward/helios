@@ -23,6 +23,7 @@ branch=main
 ready=$source/target/ready/Helios.app
 # An app that was opened with a click knows none of the places where tools are installed.
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+for tools in "$HOME"/.rustup/toolchains/*-apple-darwin/bin; do PATH="$PATH:$tools"; done   # rustup without its shortcuts
 export GIT_TERMINAL_PROMPT=0                 # nobody is there to answer
 unset $(git rev-parse --local-env-vars 2>/dev/null) || true
 

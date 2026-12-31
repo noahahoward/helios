@@ -14,6 +14,8 @@ struct World {
     log: Mutex<Vec<String>>,
     mic: Mutex<Option<TellMic>>,
     words: Mutex<Option<(u32, TellWords)>>,
+    /// The utterance before the last one.
+    earlier: Mutex<Option<(u32, TellWords)>>,
     playing: Mutex<Vec<Done>>,
     refuses: Mutex<Option<ErrorCode>>,
     watch: Mutex<Option<fn()>>,
@@ -61,6 +63,11 @@ impl FakeVoice {
         let (number, tell) = self.0.words.lock().unwrap().clone().expect("an utterance");
         tell(number, Ok(Words { number, text: text.into(), is_final }));
     }
+    /// The final words of the utterance before the last one. They may come when the next has begun.
+    pub fn understands_earlier(&self, text: &str) {
+        let (number, tell) = self.0.earlier.lock().unwrap().clone().expect("two utterances");
+        tell(number, Ok(Words { number, text: text.into(), is_final: true }));
+    }
     /// The sentence that plays was heard to its end.
     pub fn played(&self) {
         let done = self.0.playing.lock().unwrap().remove(0);
@@ -106,7 +113,8 @@ impl Listener for FakeVoice {
         self.0.refuses.lock().unwrap().map_or(Ok(()), |code| Err(Problem::new(code)))
     }
     fn begin(&self, number: u32, tell: TellWords) -> Result<()> {
-        *self.0.words.lock().unwrap() = Some((number, tell));
+        let before = self.0.words.lock().unwrap().replace((number, tell));
+        *self.0.earlier.lock().unwrap() = before;
         Ok(())
     }
     fn hear(&self, _: &Clip) {}

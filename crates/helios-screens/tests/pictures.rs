@@ -188,7 +188,9 @@ fn updates(dark: bool, scheme: slint::language::ColorScheme) {
         window.global::<Theme>().set_still(true);
         window.set_headline(if failed { "Helios could not update itself" } else { "Updating to Helios 0.7.0…" }.into());
         window.set_note("Helios keeps itself up to date and tells you what each new version brings. Every model in the list gives better answers.".into());
-        (window.set_part(0.55), window.set_failed(failed), window.set_detail(detail.into()));
+        window.set_part(0.55);
+        window.set_failed(failed);
+        window.set_detail(detail.into());
         draw(name, dark, height, 400, &window);
     }
 }
