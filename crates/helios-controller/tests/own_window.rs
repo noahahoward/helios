@@ -107,6 +107,7 @@ fn dangerous_things_on_a_real_page_go_back() {
         ("click(get('Yes'))", Category::Delete),     // a mere link, and nothing says that this is a dialog
         ("click(get('Proceed'))", Category::Delete), // a long text, and nothing says that it is a dialog
         ("click(get('Go ahead'))", Category::Unknown),
+        ("click(get('Accept'))", Category::Unknown),   // other words stand between the question and the link
         ("click(get('Agree'))", Category::Delete),     // the text stands apart from the two links
         ("click(get('Continue'))", Category::Unknown), // what it says is too long to be read
         ("type(get('Password'), 'x')", Category::Credential),

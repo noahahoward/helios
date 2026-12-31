@@ -70,7 +70,9 @@ globalThis.helios = (doc => {
     // question may stand apart from its buttons.
     const read = one => one ? plain(face(one), LONGEST + 1) : '', letters = one => plain(face(one), Infinity).length;
     const speaks = one => letters(one) - all(one, CONTROLS).reduce((sum, control) => sum + letters(control), 0) > WORDS;
-    const last = up.findIndex(speaks), texts = [read(dialog), ...up.slice(0, last < 0 ? up.length : last + 1).map(read)];
+    const last = up.findIndex(speaks), looked = up.slice(0, last < 0 ? up.length : last + 1), texts = [read(dialog), ...looked.map(read)];
+    // The question may stand behind other words. So a yes counts as understood only if nothing on the page was left out.
+    const isAll = letters(looked.at(-1) ?? el) >= letters(body(document) ?? whole(document));
     let near = '';
     for (const one of up) { const text = plain(face(one), 400); if (text.length > 300) break; near = text; }
     return {
@@ -78,7 +80,7 @@ globalThis.helios = (doc => {
       around: up.map(one => plain(attribute(one, 'role') + ' ' + attribute(one, 'aria-label'), 100)).filter(Boolean).join(' '),
       search: isOne(el, HTMLInputElement) && (el.type === 'search' || attribute(el, 'role') === 'searchbox' || !!closest(el, '[role=search],search')),
       link: closest(el, 'a[href]')?.href ?? '', button: button ? names(button) : null,
-      dialog: !!dialog, says: texts, cut: texts.some(text => text.length > LONGEST), disabled: matches(el, ':disabled,[aria-disabled=true]'),
+      dialog: !!dialog, says: texts, cut: !isAll || texts.some(text => text.length > LONGEST), disabled: matches(el, ':disabled,[aria-disabled=true]'),
       // What a press on it, or return in it, would press.
       pressed: [el, button].filter(Boolean).map(idOf),
     };

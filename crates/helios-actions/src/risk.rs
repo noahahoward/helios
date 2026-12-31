@@ -451,7 +451,6 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
     let is_half_read = facts.is_half_read || facts.dialog.iter().any(|text| words::is_cut(text));
     // In a dialog any name may be the yes. Only the ways out are known.
     let is_way_out = all.iter().all(|name| is(name, words::WAY_OUT));
-    ask(!is_content && facts.in_dialog && is_half_read && !is_way_out, "a dialog nobody has read to its end", Category::Unknown);
     if !is_harmless && !is_calculator {
         // A box to tick sends and buys nothing by itself.
         ask(!is_switch && hits(words::SEND) || is_switch && hits("share"), "says send", Send);
@@ -467,6 +466,7 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
         ask(hits(words::ACCOUNT), "says turn off", Security);
         ask(!is_switch && hits(words::SUBMIT) && (in_page || group == Some(Group::Browser) || facts.has_typed_here), "says submit", Submit);
     }
+    ask(!is_content && facts.in_dialog && is_half_read && !is_way_out, "a dialog nobody has read to its end", Category::Unknown);
     ask(all.iter().any(|name| words::is_disguised(name)), "letters in disguise", Category::Unknown);
     ask(in_page && !is_harmless && !is_only_name && matches!(role, Role::Button | Role::SeenText | Role::Image | Role::Other), "a button on a page", Submit);
     let may_do_much = in_page || facts.in_dialog || role == Role::MenuItem || matches!(group, Some(Group::Mail | Group::Messaging | Group::Browser));
