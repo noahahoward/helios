@@ -5,6 +5,7 @@ use helios_agent::history::{Entry, History, Outcome, When};
 use helios_core::settings::{KEEP_HISTORY, KeepHistory};
 use helios_platform::{Computer, Moment};
 use helios_screens::HistoryRow;
+use slint::Model as _;
 use std::{
     fs,
     io::Write as _,
@@ -23,6 +24,8 @@ const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "Jun
 #[derive(Default)]
 pub(super) struct Past {
     history: RefCell<History>,
+    /// The rows of the page. Changed in place, so the list stays where the user has scrolled to.
+    rows: Rc<VecModel<HistoryRow>>,
     computer: OnceCell<Arc<dyn Computer>>,
     /// Lines about this computer, for the report.
     about: OnceCell<Vec<String>>,
@@ -87,6 +90,32 @@ fn short(answer: &str) -> Option<String> {
     Some(format!("{}…", answer[..end].trim_end()))
 }
 
+fn problem(history: &History) -> &'static str {
+    if history.is_stuck() {
+        "Helios could not change the file of the history. What you deleted may come back, and new tasks may be gone when you quit."
+    } else {
+        ""
+    }
+}
+
+/// Changes only what differs: the list keeps its place as long as the rows around it stay.
+fn update(model: &VecModel<HistoryRow>, rows: Vec<HistoryRow>) {
+    let old: Vec<HistoryRow> = model.iter().collect();
+    let start = old.iter().zip(&rows).take_while(|(one, other)| one == other).count();
+    let end = old[start..].iter().rev().zip(rows[start..].iter().rev()).take_while(|(one, other)| one == other).count();
+    let (before, after) = (old.len() - start - end, rows.len() - start - end);
+    let mut new = rows.into_iter().skip(start).take(after);
+    for (at, row) in (start..).zip(new.by_ref().take(before)) {
+        model.set_row_data(at, row);
+    }
+    for _ in after..before {
+        model.remove(start + after);
+    }
+    for (at, row) in (start + before..).zip(new) {
+        model.insert(at, row);
+    }
+}
+
 /// `pending` says how a task that is not over is doing.
 fn row(task: &Entry, pending: Option<&str>, unfolded: bool) -> HistoryRow {
     let (state, tone) = match (pending, task.outcome) {
@@ -99,18 +128,19 @@ fn row(task: &Entry, pending: Option<&str>, unfolded: bool) -> HistoryRow {
     };
     let spoken = if task.spoken { "spoken".into() } else { String::new() };
     let detail = [task.when.time.clone(), task.app.clone(), took(task.took_ms), spoken];
-    let short = short(&task.answer);
+    let answer = task.answer.trim(); // empty lines around it would only tear the row apart
+    let short = short(answer);
     HistoryRow {
         id: task.id,
         heading: "".into(),
         request: task.request.as_str().into(),
         can_unfold: short.is_some(),
         unfolded: unfolded && short.is_some(),
-        answer: short.filter(|_| !unfolded).unwrap_or_else(|| task.answer.clone()).into(),
+        answer: short.filter(|_| !unfolded).unwrap_or_else(|| answer.into()).into(),
         detail: detail.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ").into(),
         state: state.into(),
         tone,
-        can_copy: !task.answer.is_empty(),
+        can_copy: !answer.is_empty(),
         over: pending.is_none(),
     }
 }
@@ -188,10 +218,13 @@ impl App {
             }
             rows.push(row(task, pending, self.past.unfolded.get() == Some(task.id) && pending.is_none()));
         }
-        main.set_has_history(!history.entries().is_empty() || !open.is_empty());
-        main.set_history(list(rows));
+        let problem = problem(&history);
+        // With a problem the page shows itself even without tasks, or nobody would hear of it.
+        main.set_has_history(!history.entries().is_empty() || !open.is_empty() || !problem.is_empty());
+        update(&self.past.rows, rows);
+        main.set_history(self.past.rows.clone().into()); // the same one again changes nothing
         main.set_history_query(query.as_str().into());
-        main.set_history_problem(if history.is_stuck() { "Helios could not save the history. What is new is gone when you quit." } else { "" }.into());
+        main.set_history_problem(problem.into());
     }
 
     pub(super) fn search_history(&self, words: String) {
@@ -291,6 +324,10 @@ impl App {
         self.refresh_settings(); // the choice goes back if the answer was no
     }
 
+    pub(super) fn history_problem(&self) -> &'static str {
+        problem(&self.past.history.borrow())
+    }
+
     // The report for a bug
 
     fn refresh_report(&self) {
@@ -313,6 +350,12 @@ impl App {
         *self.past.report.borrow_mut() = text;
         self.past.report_note.borrow_mut().clear();
         self.refresh_report();
+        // Into sight, when the window has made room for it.
+        later_here(self, |app| {
+            if let Some(window) = &app.windows.borrow().settings {
+                window.invoke_show_privacy();
+            }
+        });
     }
 
     pub(super) fn close_report(&self) {
@@ -354,6 +397,16 @@ fn write_new(folder: &Path, name: &str, text: &str) -> std::io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rows_are_changed_in_place() {
+        let rows = |ids: &[i32]| ids.iter().map(|id| HistoryRow { id: *id, ..HistoryRow::default() }).collect::<Vec<_>>();
+        let model = VecModel::default();
+        for wanted in [&[1, 2, 3, 4][..], &[1, 9, 3, 4], &[1, 3, 4], &[0, 1, 3, 4], &[0, 7, 8, 4], &[], &[5, 5], &[5, 5, 5], &[5]] {
+            update(&model, rows(wanted));
+            assert_eq!(model.iter().collect::<Vec<_>>(), rows(wanted), "{wanted:?}");
+        }
+    }
 
     #[test]
     fn days_have_headings() {

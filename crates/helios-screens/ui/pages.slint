@@ -619,6 +619,7 @@ export component SettingsView inherits Rectangle {
     in property <int> keep-history;
     in property <string> report;
     in property <string> report-note;
+    in property <string> history-problem;
     callback set-keep-history(int);
     callback show-report;
     callback save-report;
@@ -813,6 +814,7 @@ export component SettingsView inherits Rectangle {
                 keep: root.keep-history;
                 report: root.report;
                 report-note: root.report-note;
+                problem: root.history-problem;
                 set-keep(i) => { root.set-keep-history(i); }
                 show-report => { root.show-report(); }
                 save-report => { root.save-report(); }

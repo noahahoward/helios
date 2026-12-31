@@ -71,9 +71,10 @@ export component HistoryView inherits Rectangle {
             if root.problem != "": Quiet { text: root.problem; color: Theme.bad; }
         }
         if root.rows.length == 0: VerticalLayout {
+            vertical-stretch: 1;
             alignment: start;
             padding: 32px;
-            Quiet { text: "Nothing found."; horizontal-alignment: center; }
+            Quiet { text: root.query == "" ? "No tasks." : "Nothing found."; horizontal-alignment: center; }
         }
         if root.rows.length > 0: ListView {
             vertical-stretch: 1;
@@ -106,6 +107,7 @@ export component PrivacyView inherits VerticalLayout {
     // The text of the report, while it is shown.
     in property <string> report;
     in property <string> report-note;
+    in property <string> problem;
     callback set-keep(int);
     callback show-report;
     callback save-report;
@@ -124,6 +126,7 @@ export component PrivacyView inherits VerticalLayout {
                     Label { text: "Keep history for"; }
                     Quiet { text: root.keep == 0 ? "Nothing about your tasks is saved. The list is gone when you quit Helios." : "What you ask and what Helios answers stays on this computer. Passwords you type into a request are not recognised."; }
                 }
+                if root.problem != "": Quiet { text: root.problem; color: Theme.bad; }
                 HorizontalLayout { alignment: start; Segments { name: "Keep history for"; choices: ["Do not keep", "7 days", "30 days", "90 days", "Forever"]; chosen: root.keep; choose(i) => { root.set-keep(i); } } }
             }
             Rule { }

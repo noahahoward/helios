@@ -171,3 +171,54 @@ fn the_report_is_shown_before_it_is_saved() {
     b.app.close_report();
     assert_eq!(window.get_report(), "");
 }
+
+/// File names are never kept, and a file that cannot be read or changed is said, also with an empty list.
+#[test]
+fn file_names_stay_out_and_problems_are_said() {
+    let b = Bench::keeping("files");
+    std::fs::write(b.folder.join("xylophone.pdf"), "xylophone").unwrap();
+    b.app.open_bar();
+    b.app.bar.borrow_mut().attach([b.folder.join("xylophone.pdf")]);
+    b.app.bar_window.set_words("what is this?".into());
+    b.app.submit(false);
+    b.end.send(Phase::Done("A letter.".into())).unwrap();
+    b.until("it is over", |b| !b.app.model.borrow().is_running());
+    assert!(b.file().contains("A letter.") && !b.file().contains("xylophone"), "{}", b.file());
+    b.app.show_settings();
+    b.app.show_report();
+    let window = b.app.windows.borrow().settings.as_ref().unwrap().clone_strong();
+    assert!(!window.get_report().contains("xylophone"));
+
+    std::fs::remove_file(b.folder.join("history.jsonl")).unwrap();
+    std::fs::create_dir_all(b.folder.join("history.jsonl/in the way")).unwrap();
+    b.start_history();
+    b.app.show_main(None);
+    b.app.refresh_settings();
+    assert!(b.rows().is_empty() && b.main().get_has_history());
+    assert!(b.main().get_history_problem().contains("could not"));
+    assert!(window.get_history_problem().contains("could not"));
+}
+
+/// Opening the page and taking in one more, with five thousand tasks in the file.
+#[test]
+fn five_thousand_do_not_slow_the_page() {
+    let b = Bench::known("many");
+    let line = |id: u32| {
+        format!(
+            "{{\"v\":1,\"id\":{id},\"at\":{},\"day\":\"2026-03-01\",\"time\":\"09:05\",\"spoken\":false,\"request\":\"a request of a usual length\",\"answer\":\"an answer of a usual length, about like this one\",\"outcome\":\"done\",\"code\":\"\",\"app\":\"Safari\",\"tookMs\":1500}}\n",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
+        )
+    };
+    std::fs::write(b.folder.join("history.jsonl"), (1..=5000).map(line).collect::<String>()).unwrap();
+    let began = Instant::now();
+    b.start_history();
+    b.app.show_main(None);
+    let opened = began.elapsed();
+    assert_eq!(b.rows().len(), 5001);
+    let began = Instant::now();
+    b.done("one more", "Done.");
+    let added = began.elapsed();
+    assert_eq!(b.rows().len(), 5002);
+    eprintln!("5000 tasks: read and shown in {opened:?}, one more in {added:?}");
+    assert!(opened.as_secs() < 3 && added.as_secs() < 2, "{opened:?} {added:?}");
+}

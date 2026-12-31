@@ -101,7 +101,7 @@ pub fn about() -> Vec<String> {
     let system = value("/System/Library/CoreServices/SystemVersion.plist", "ProductVersion");
     let model = value("/Library/Preferences/SystemConfiguration/preferences.plist", "Model");
     let unknown = || "unknown".to_string();
-    vec![format!("macOS {}", system.unwrap_or_else(unknown)), format!("Mac {}", model.unwrap_or_else(unknown))]
+    vec![format!("macOS {}", system.unwrap_or_else(unknown)), format!("Model {}", model.unwrap_or_else(unknown))]
 }
 
 pub fn shelf(settings: &Settings) -> Shelf {
@@ -210,7 +210,7 @@ mod tests {
     #[test]
     fn the_system_tells_about_itself() {
         let about = about();
-        assert!(about[0].starts_with("macOS 2") && about[1].starts_with("Mac "), "{about:?}");
+        assert!(about[0].starts_with("macOS 2") && about[1].starts_with("Model Mac"), "{about:?}");
     }
 
     /// The hand that has just pressed "Allow" still moves. That is no reason to stop what was allowed.

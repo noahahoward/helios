@@ -1431,6 +1431,7 @@ impl App {
         self.refresh_voice_settings(window);
         window.set_problem(self.settings_problem.borrow().as_str().into());
         window.set_keep_history(self.kept_for());
+        window.set_history_problem(self.history_problem().into());
         let row = |which: Shortcut| {
             let name = match which {
                 Shortcut::Summon => "Open Helios",

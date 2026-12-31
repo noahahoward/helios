@@ -353,7 +353,9 @@ fn history(dark: bool, scheme: slint::language::ColorScheme) {
     draw("tasks-nothing-found", dark, 600, 900, &main);
     let main = open();
     main.set_history(list(some_tasks()));
-    main.set_history_problem("Helios could not save the history. What is new is gone when you quit.".into());
+    main.set_history_problem(
+        "Helios could not change the file of the history. What you deleted may come back, and new tasks may be gone when you quit.".into(),
+    );
     draw("tasks-small-window", dark, 560, 820, &main);
 
     // Five thousand. Only what is seen is made, so it takes about as long as a few.
@@ -374,7 +376,34 @@ fn history(dark: bool, scheme: slint::language::ColorScheme) {
     eprintln!("5000 tasks drawn in {took:?}");
     assert!(took < std::time::Duration::from_secs(1), "{took:?}");
 
-    let report = "Helios 0.17.0\nmacOS 27.3.1\nMac Mac16,1\nMemory 64 GB\n\nSettings\ngeneral.menuBar = true\nhistory.keep = \"30\"\n\nHow the last 20 tasks ended\n\
+    // Scrolled down, a row further down changes: what is at the top stays where it is.
+    let rows = Rc::new(VecModel::from(
+        (0..5000).map(|n| task(&format!("Request number {n}"), "A line of an answer.\n".repeat(1 + n % 4).trim_end(), "Done", 1, "14:05")).collect::<Vec<_>>(),
+    ));
+    let main = open();
+    main.set_history(rows.clone().into());
+    draw("tasks-scrolled", dark, 600, 900, &main);
+    for _ in 0..8 {
+        let position = slint::LogicalPosition::new(500.0, 400.0);
+        main.window().dispatch_event(slint::platform::WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: -1000.0 });
+        draw("tasks-scrolled", dark, 600, 900, &main);
+    }
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw("tasks-scrolled", dark, 600, 900, &main);
+    let picture = |name: &str| {
+        fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../target/pictures/{name}-{}.ppm", if dark { "dark" } else { "light" }))).unwrap()
+    };
+    let before = picture("tasks-scrolled");
+    for at in [4000, 100] {
+        let mut row = slint::Model::row_data(&*rows, at).unwrap();
+        row.answer = "Another answer.\n".repeat(9).into();
+        slint::Model::set_row_data(&*rows, at, row);
+    }
+    rows.remove(4500);
+    draw("tasks-scrolled", dark, 600, 900, &main);
+    assert!(picture("tasks-scrolled") == before, "the list moved");
+
+    let report = "Helios 0.17.0\nmacOS 27.3.1\nModel Mac16,1\nMemory 64 GB\n\nSettings\ngeneral.menuBar = true\nhistory.keep = \"30\"\n\nHow the last 20 tasks ended\n\
                   2026-12-31 14:05  done  3.0 s\n2026-12-31 11:40  failed  48.0 s  stuck\n\nLog\n2026-12-31T11:40:00.000Z stop reason=hotkey took=12.3ms parts=8 idle=true\n";
     for (name, keep, report, note) in [("settings-privacy", 2, "", ""), ("settings-report", 0, report, "Saved as “Helios report 2026-12-31.txt”.")] {
         let settings = SettingsWindow::new().unwrap();
