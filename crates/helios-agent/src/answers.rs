@@ -276,34 +276,37 @@ impl Answers {
         }
         // Whether it sees stays the same for the whole talk, so the engine has to read these rules only once.
         let sees = engine.sees() && apps.is_some_and(|screen| screen.eyes.is_some());
-        let habits = self.habits.as_ref().filter(|_| apps.is_some() && task.attachments.is_empty() && self.settings.get(&SAVE_ACTIONS));
+        // A task handed over by a model is not in the user's words.
+        let is_users = task.origin != TaskOrigin::Handoff && task.attachments.is_empty();
+        let habits = self.habits.as_ref().filter(|_| apps.is_some() && is_users && self.settings.get(&SAVE_ACTIONS));
         // What has worked before needs no model either. Only the user's own words ask for it.
         let mut carried: Option<(Seat, Option<String>)> = None;
-        if let (Some(screen), Some(habits)) = (apps, habits.filter(|_| task.origin != TaskOrigin::Handoff)) {
+        if let (Some(screen), Some(habits)) = (apps, habits) {
             let by_user = lock(&self.talk).by_user.clone() + &task.request + "\n";
             let find = |name: &str| self.hands.find_app(name);
             let seen = |window: &str| {
                 self.has_seen(window);
                 self.private()
             };
-            if let Some(ran) = habits.replay(screen, task, &by_user, Around { find: &find, report, seen: &seen, stop })? {
-                for (action, verdict, line) in &ran.done {
-                    record.deeds.acted(action, verdict.as_ref());
-                    note(&mut record.happened, line);
-                    self.journal.note("helios", || format!("(saved action, without the model) {line}"));
-                }
+            let mut tried = vec![];
+            let ran = habits.replay(screen, task, &by_user, Around { find: &find, report, seen: &seen, stop }, &mut tried);
+            for (action, verdict, line) in &tried {
+                record.deeds.acted(action, verdict.as_ref());
+                note(&mut record.happened, line);
+                self.journal.note("helios", || format!("(saved action, without the model) {line}"));
+            }
+            if let Some(ran) = ran? {
+                let lines: Vec<_> = tried.iter().map(|(.., line)| line.as_str()).collect();
                 let end = match ran.end {
                     End::Done => Some((Phase::Done("Done.".into()), Claim::Done)),
                     End::Already => Some((Phase::Done("It is so already.".into()), Claim::Nothing)),
                     // What the user said instead is for the model.
                     End::Declined if ran.seat.work.by_user == by_user => Some((Phase::NotDone("You said no, so it was not done.".into()), Claim::NotDone)),
                     End::Declined => {
-                        let lines: Vec<_> = ran.done.iter().map(|(.., line)| line.as_str()).collect();
                         carried = Some((ran.seat, Some(lines.join("\n"))));
                         None
                     }
                     End::GaveUp(why) => {
-                        let lines: Vec<_> = ran.done.iter().map(|(.., line)| line.as_str()).collect();
                         if !lines.is_empty() {
                             let told = format!(
                                 "A saved action has done this already:\n{}\nThen it stopped: {why}. Do not repeat what is done. Look at the screen and finish, or say what is missing.",

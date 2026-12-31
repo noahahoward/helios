@@ -112,13 +112,20 @@ fn after_giving_up_the_model_knows_what_was_done_and_does_not_press_again() {
     let click = does(r#""do":"click","on":"e1""#);
     let b = taught("habit-late", &[&click, &says_done()]);
     b.screen.world().on_press.clear();
-    let slider = control(Role::Slider, "Seek", 2);
-    b.screen.world().tree.elements.push(slider);
+    b.screen.world().tree.elements.push(control(Role::Slider, "Seek", 2));
     b.screen.on_press("Pause (k)", |world| world.find("Seek").unwrap().value = Some("0:02".into()));
     let asked = b.asked().len();
-    b.ask("pause the video");
+    let task = NewTask { starting_app: Some(b.screen.world().tree.app.clone()), ..NewTask::new("pause the video") };
+    b.answers.run(task, b.signal.token(), &|phase| {
+        // The first thing after giving up, before the model looks.
+        if phase == Phase::Thinking {
+            b.screen.world().tree.elements[0] = player("Play (k)");
+        }
+    });
     let after = b.asked();
     assert!(after[asked].contains("saved action") && after[asked].contains("clicked"), "{}", after[asked]);
+    assert!(after[asked + 1].contains("you have just pressed this"), "{}", after[asked + 1]);
+    assert_eq!(b.screen.log(), ["press pause (k)"]);
 }
 
 #[test]
@@ -178,8 +185,17 @@ fn a_new_tab_is_opened_from_any_app_that_the_wish_names_and_on_any_page() {
     assert_eq!(b.last("open a new brave tab"), done("Done."));
     let asked = b.asked().len();
     b.input.log();
+    // Said from another app, which has to be left first.
+    let mail = App { pid: 9, id: AppId("com.apple.mail".into()), name: "Mail".into() };
+    let brave = (AppId("com.apple.TextEdit".into()), "Brave Browser".into(), PathBuf::from("/Applications/Brave Browser.app"));
+    b.screen.world().installed = vec![brave];
+    b.screen.world().front = mail.clone();
     tab(&b, 8, "Another New Tab");
-    assert_eq!(b.last("Open new Brave tab!"), done("Done."));
+    let task = NewTask { starting_app: Some(mail), ..NewTask::new("Open new Brave tab!") };
+    let end = Mutex::new(None);
+    b.answers.run(task, b.signal.token(), &|phase| *lock(&end) = Some(phase));
+    assert_eq!(end.into_inner().unwrap(), Some(done("Done.")));
+    assert_eq!(b.screen.log(), ["open com.apple.TextEdit"]);
     assert_eq!((b.input.log().len(), b.asked().len()), (4, asked), "{}", saved(&b));
     assert!(saved(&b).contains(r#""host":"""#));
 }
@@ -243,4 +259,104 @@ fn on_another_site_it_is_the_model_s_turn_and_nothing_counts_against_it() {
         assert_eq!(b.last("pause the video"), done("I cannot."));
     }
     assert!(b.screen.log().is_empty() && saved(&b).contains(r#""failed":0"#), "{}", saved(&b));
+}
+
+/// What is typed is what the user wrote, sign for sign, or the model is asked.
+#[test]
+fn a_slot_takes_the_words_as_they_were_written_or_none_at_all() {
+    use crate::habits::filled;
+    let fill = |request: &str| filled("search for {}", request);
+    for (request, typed) in
+        [("search for Blue Whales", "Blue Whales"), ("Search for the Beatles, please.", "the Beatles"), ("can you search for rock'n'roll?", "rock'n'roll")]
+    {
+        assert_eq!(fill(request).as_deref(), Some(typed), "{request}");
+    }
+    for unsure in [
+        "search for C++ jobs",
+        r#"search for "red panda""#,
+        "search for cats & dogs",
+        "search for gifts for me",
+        "search for what to do now",
+        "search for this song",
+        "search for cats and close the tab",
+        "search for .net",
+    ] {
+        assert_eq!(fill(unsure), None, "{unsure}");
+    }
+}
+
+#[test]
+fn a_task_handed_over_saves_and_does_nothing() {
+    let click = does(r#""do":"click","on":"e1""#);
+    let b = Bench::new("habit-handoff", vec![], &[&click, &says_done()]);
+    film(&b);
+    let app = b.screen.world().tree.app.clone();
+    let task = NewTask { starting_app: Some(app), origin: crate::TaskOrigin::Handoff, ..NewTask::new("pause the video") };
+    b.answers.run(task, b.signal.token(), &|_| {});
+    assert_eq!((b.screen.log().len(), saved(&b).as_str()), (1, ""));
+}
+
+/// A button on a film may only come up under the pointer.
+#[test]
+fn a_look_around_on_the_way_is_not_a_step() {
+    let hover = does(r#""do":"hover","on":"e1""#);
+    let click = does(r#""do":"click","on":"e1""#);
+    let b = Bench::new("habit-hover", vec![], &[&hover, &click, &says_done()]);
+    film(&b);
+    assert_eq!(b.last("pause the video"), done("Done."));
+    let text = saved(&b);
+    assert!(text.matches(r#""do":"#).count() == 1 && text.contains(r#""do":"click""#), "{text}");
+}
+
+/// Answers every card with this.
+fn answers_cards(b: &Bench, answer: crate::Answer) {
+    let approvals = b.approvals.clone();
+    b.approvals.on_change(move || {
+        if let Some(card) = approvals.card() {
+            let (approvals, answer) = (approvals.clone(), answer.clone());
+            thread::spawn(move || {
+                approvals.shown(card.number);
+                thread::sleep(helios_core::tunables::ALLOW_WAITS + Duration::from_millis(20));
+                approvals.answer(card.number, answer)
+            });
+        }
+    });
+}
+
+#[test]
+fn what_needed_a_yes_or_got_a_no_is_not_saved() {
+    let click = does(r#""do":"click","on":"e1""#);
+    for (name, answer) in [("habit-yes", crate::Answer::Once), ("habit-no", crate::Answer::No)] {
+        let is_yes = answer == crate::Answer::Once;
+        let b = Bench::new(name, vec![], &[&click, &says_done(), &says_done(), &says_done()]);
+        b.screen.world().tree.elements = vec![control(Role::Button, "Send", 0)];
+        b.screen.on_press("Send", |world| world.tree.window.as_mut().unwrap().title = "Sent".into());
+        answers_cards(&b, answer);
+        b.ask("click send");
+        assert_eq!((b.screen.log().len(), saved(&b).as_str()), (usize::from(is_yes), ""), "{name}");
+    }
+}
+
+#[test]
+fn nothing_is_saved_beside_a_password_field_or_after_the_user_took_over() {
+    let click = does(r#""do":"click","on":"e1""#);
+    let b = Bench::new("habit-password", vec![], &[&click, &says_done()]);
+    film(&b);
+    b.screen.world().tree.elements.push(control(Role::SecureField, "Password", 5));
+    assert_eq!(b.last("pause the video"), done("Done."));
+    assert_eq!(saved(&b), "");
+
+    let b = Bench::new("habit-taken", vec![], &[&click, &click, &says_done()]);
+    film(&b);
+    let arbiter = b.arbiter.clone();
+    b.screen.before_read(1, move |_| {
+        arbiter.hold(Hold::User);
+        let later = arbiter.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(400));
+            later.release(Hold::User);
+        });
+    });
+    assert_eq!(b.last("pause the video"), done("Done."));
+    assert_eq!((b.screen.log().len(), saved(&b).as_str()), (1, ""));
 }

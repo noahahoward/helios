@@ -149,6 +149,8 @@ struct Word {
     written: String,
     /// "the", "my" and the like.
     is_empty: bool,
+    /// Where it begins in the request.
+    at: usize,
 }
 
 /// The words of a wish without politeness. None if it cannot be saved or found again.
@@ -166,10 +168,11 @@ fn said(request: &str) -> Option<Vec<Word>> {
     }
     all.retain(|word| word.chars().any(char::is_alphanumeric));
     let word = |written: &&str| {
+        let at = written.as_ptr() as usize - request.as_ptr() as usize;
         let written = written.trim_matches(|sign: char| !sign.is_alphanumeric());
         let small = written.to_lowercase().replace('’', "'");
         let is_empty = matches!(small.as_str(), "the" | "a" | "an" | "my" | "this" | "please" | "just");
-        Word { small, written: written.into(), is_empty }
+        Word { small, written: written.into(), is_empty, at }
     };
     let mut all: Vec<Word> = all.iter().map(word).collect();
     const BEFORE: [&[&str]; 10] =
@@ -200,17 +203,30 @@ pub(crate) fn wish(request: &str) -> Option<String> {
 /// What stands for the words the user wants written.
 const SLOT: &str = "{}";
 
-/// What the user wants written, if it may be taken as it is. "cats and close the tab" is two wishes.
-fn slot(words: &[Word]) -> Option<String> {
+/// What the user wants written, as it stands in the request from the first of these words on. None if taking the words apart has
+/// changed anything about it: a sign, a "for me". "cats and close the tab" is two wishes.
+fn slot(words: &[Word], request: &str) -> Option<String> {
     let first = words.first()?;
-    let is_loose = |word: &Word| matches!(word.small.as_str(), "and" | "then" | "on" | "in");
+    let is_loose = |word: &Word| matches!(word.small.as_str(), "and" | "then" | "on" | "in" | "this");
     let is_bound = matches!(first.small.as_str(), "for" | "on" | "in" | "to" | "about" | "at" | "with" | "up");
     let is_usable = words.len() <= MOST_WORDS && !is_bound && !words.iter().any(|word| is_loose(word) || listed(&word.small, LEANS));
-    is_usable.then(|| words.iter().map(|word| word.written.as_str()).collect::<Vec<_>>().join(" "))
+    let mut tail = request.trim().get(first.at..)?;
+    tail = tail.strip_suffix(['.', '!', '?']).unwrap_or(tail);
+    if let Some(before) = tail.len().checked_sub(" please".len()).filter(|at| tail.get(*at..).is_some_and(|end| end.eq_ignore_ascii_case(" please"))) {
+        tail = tail[..before].trim_end_matches(',');
+    }
+    let is_as_written = tail.split_whitespace().eq(words.iter().map(|word| word.written.as_str()));
+    (is_usable && is_as_written).then(|| tail.to_string())
+}
+
+/// What goes into the slot of a saved wish for this request.
+#[cfg(test)]
+pub(crate) fn filled(saved: &str, request: &str) -> Option<String> {
+    fits(saved, &said(request)?, request)?
 }
 
 /// What goes into the slot of a saved wish, if the request fits it.
-fn fits(saved: &str, request: &[Word]) -> Option<Option<String>> {
+fn fits(saved: &str, request: &[Word], written: &str) -> Option<Option<String>> {
     let Some(head) = saved.strip_suffix(SLOT) else {
         return (key_of(request).as_deref() == Some(saved)).then_some(None);
     };
@@ -224,7 +240,7 @@ fn fits(saved: &str, request: &[Word]) -> Option<Option<String>> {
         }
         at += 1;
     }
-    slot(&request[at..]).map(Some)
+    slot(&request[at..], written).map(Some)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -432,7 +448,9 @@ fn kept(done: &Done, is_last: bool, typed: Option<&str>, after_typing: bool) -> 
 
 /// The saved form of what has been done for this wish, if it may be saved.
 fn learned(request: &str, start: Option<&App>, trail: &Trail) -> Option<Habit> {
-    let done: Vec<_> = trail.done.iter().filter(|done| !matches!(done.action, Action::Wait { .. })).collect();
+    // Looking around is no step. If it was needed after all, what comes next is not found, and the model takes over.
+    let is_step = |done: &&Done| !matches!(done.action, Action::Wait { .. } | Action::Hover(_) | Action::Scroll { .. } | Action::Look(_));
+    let done: Vec<_> = trail.done.iter().filter(is_step).collect();
     let first = done.first()?;
     let (app, name) = (first.app.id.0.clone(), first.app.name.clone());
     let anywhere = tools::is_named(&name, request);
@@ -447,10 +465,9 @@ fn learned(request: &str, start: Option<&App>, trail: &Trail) -> Option<Habit> {
     let (key, typed) = match typed {
         None => (key_of(&all)?, None),
         Some(typed) => {
-            let wanted: Vec<_> = typed.split_whitespace().map(str::to_lowercase).collect();
-            let from = all.len().checked_sub(wanted.len()).filter(|from| *from > 0 && !wanted.is_empty() && more.is_none())?;
-            let is_tail = all[from..].iter().zip(&wanted).all(|(word, wanted)| word.small == *wanted);
-            slot(&all[from..]).filter(|_| is_tail)?;
+            let count = typed.split_whitespace().count();
+            let from = all.len().checked_sub(count).filter(|from| *from > 0 && count > 0 && more.is_none())?;
+            slot(&all[from..], request).filter(|text| text.to_lowercase() == typed.to_lowercase())?;
             (format!("{} {SLOT}", key_of(&all[..from])?), Some(typed))
         }
     };
@@ -724,8 +741,6 @@ pub(crate) enum End {
 pub(crate) struct Ran<'a> {
     /// Where it has worked, for the model to go on from.
     pub seat: Seat<'a>,
-    /// Every action that was tried, with a line about it.
-    pub done: Vec<(Action, Option<Verdict>, String)>,
     pub end: End,
 }
 
@@ -803,29 +818,30 @@ pub(crate) struct Around<'a> {
     pub stop: StopToken,
 }
 
+/// Every action that was tried, with a line about it.
+pub(crate) type Tried = Vec<(Action, Option<Verdict>, String)>;
+
 impl Habits {
     /// Does what is saved for these words of the user. None if nothing is, or if nothing of it fits to what is on the screen.
-    pub(crate) fn replay<'a>(&self, screen: &'a Screen, task: &NewTask, by_user: &str, around: Around) -> Result<Option<Ran<'a>>> {
+    /// `done` is filled as it goes, so that it is known also after a stop.
+    pub(crate) fn replay<'a>(&self, screen: &'a Screen, task: &NewTask, by_user: &str, around: Around, done: &mut Tried) -> Result<Option<Ran<'a>>> {
         let (Some(request), Some(start)) = (said(&task.request), &task.starting_app) else { return Ok(None) };
         let fitting: Vec<_> = self
             .all()
             .iter()
             .filter(|habit| habit.app == start.id.0 || habit.anywhere && tools::is_named(&habit.name, &task.request))
-            .filter_map(|habit| fits(&habit.wish, &request).map(|slot| (habit.clone(), slot)))
+            .filter_map(|habit| fits(&habit.wish, &request, &task.request).map(|slot| (habit.clone(), slot)))
             .collect();
         // Words that are saved as they are come before words with a slot.
         let Some((first, _)) = fitting.iter().min_by_key(|(habit, slot)| (slot.is_some(), habit.app != start.id.0)) else { return Ok(None) };
         let (app, name) = (first.app.clone(), first.name.clone());
         let stop = around.stop;
-        let (seat, _, verdict) = match screen.sit(&name, around.find, task, by_user, false, stop) {
+        let (seat, ..) = match screen.sit(&name, around.find, task, by_user, false, stop) {
             Ok(sat) => sat,
             Err(problem) if problem.code == ErrorCode::Stopped => return Err(problem),
             Err(_) => return Ok(None),
         };
         let Some(mut seat) = seat.filter(|seat| seat.work.app.id.0 == app) else { return Ok(None) };
-        if verdict == Some(Verdict::Declined) {
-            return Ok(Some(Ran { seat, done: vec![], end: End::Declined }));
-        }
         let look = |seat: &mut Seat| -> Result<()> {
             let window = seat.look(around.report, stop)?;
             seat.work.private = (around.seen)(&window);
@@ -840,7 +856,6 @@ impl Habits {
         };
         let is_here = |habit: &&(Habit, Option<String>)| habit.0.app == app && shows(&seat, &habit.0.host);
         let Some((habit, text)) = fitting.iter().filter(is_here).min_by_key(|(_, slot)| slot.is_some()) else { return Ok(None) };
-        let mut done = vec![];
         let mut end = End::Done;
         for (number, step) in habit.steps.iter().enumerate() {
             if number > 0 {
@@ -926,6 +941,6 @@ impl Habits {
             _ => {}
         }
         seat.trail.is_spoiled = true; // what was saved is not learned a second time, and a half of it never
-        Ok(Some(Ran { seat, done, end }))
+        Ok(Some(Ran { seat, end }))
     }
 }

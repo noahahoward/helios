@@ -30,7 +30,7 @@ impl Hands for Log {
         if let Some(run) = lock(&self.1).take() {
             run();
         }
-        ["TextEdit", "Mail"].iter().find(|app| app.to_lowercase() == name.to_lowercase()).map(|app| app.to_string())
+        ["TextEdit", "Mail", "Brave Browser"].iter().find(|app| app.to_lowercase() == name.to_lowercase()).map(|app| app.to_string())
     }
     fn open_app(&self, name: &str) -> Result<String, Problem> {
         self.note(format!("app {name}"))
