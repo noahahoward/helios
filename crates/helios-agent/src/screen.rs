@@ -265,7 +265,8 @@ fn aim(scene: &Scene, action: &Action, meant: Option<&str>) -> Aim {
         return Aim::Right;
     }
     let called = |element: &Element| {
-        let all = std::iter::once(&element.label).chain(&element.names).chain(&element.value).chain(&element.identifier);
+        let value = element.value.iter().filter(|_| element.role != Role::Field);
+        let all = std::iter::once(&element.label).chain(&element.names).chain(value).chain(&element.identifier);
         let known: Vec<_> = all.flat_map(|name| telling(name)).collect();
         wanted.iter().filter(|word| known.iter().any(|known| known == *word || word.len() > 3 && known.contains(word.as_str()))).count()
     };

@@ -156,6 +156,8 @@ fn is_control(role: Role) -> bool {
         Cell | Image | Text | Heading | List | Table | Area | Group | SeenText | Other => false,
     }
 }
+/// So deep in a heading a link is looked for.
+const HEADING_LOOKS: u8 = 2;
 /// Controls whose inside is only their own face.
 fn is_closed(role: Role) -> bool {
     use Role::*;
@@ -255,6 +257,8 @@ impl<S: Source> Walk<'_, S> {
             self.source.inside(node, &thing, self.limits.children).map_or((None, 0), |(inside, hidden)| (Some(inside), hidden))
         };
         self.is_cut |= inside.as_ref().is_none_or(|inside| inside.len() >= self.limits.children as usize);
+        // The title of a video, a hit or an article: the link lies in the heading, and only the link can be pressed.
+        let holds_link = thing.role == Role::Heading && self.holds_control(inside.as_deref().unwrap_or_default(), HEADING_LOOKS);
         let label = self.label(&thing, inside.as_deref());
         let face = inside;
         thing.is_broken |= self.is_blurred;
@@ -264,7 +268,8 @@ impl<S: Source> Walk<'_, S> {
             && !thing.is_window
             && match thing.role {
                 Role::Text => is_new_text(&text),
-                Role::Heading | Role::Image => is_new_text(&label),
+                Role::Heading => !holds_link && is_new_text(&label),
+                Role::Image => is_new_text(&label),
                 Role::List | Role::Table => true,
                 Role::Area => !label.is_empty() || hidden_rows > 0,
                 Role::Cell | Role::Group | Role::Other | Role::SeenText => is_new_text(&label) && (!thing.actions.is_empty() || thing.role == Role::Group),
@@ -301,7 +306,7 @@ impl<S: Source> Walk<'_, S> {
             });
         }
         let inside = face.unwrap_or_default();
-        if is_closed(thing.role) {
+        if is_closed(thing.role) && !holds_link {
             // Their own face is known by now. But a popover hangs on the button that has opened it.
             place.within.enter(&thing, &label);
             place.depth += 1;
@@ -327,6 +332,14 @@ impl<S: Source> Walk<'_, S> {
         for node in &inside {
             self.visit(node, place.clone());
         }
+    }
+
+    fn holds_control(&self, inside: &[S::Node], deep: u8) -> bool {
+        inside.iter().take(4).any(|node| {
+            let Some(thing) = self.source.look(node) else { return false };
+            let more = || self.source.inside(node, &thing, 4).is_some_and(|(more, _)| self.holds_control(&more, deep - 1));
+            is_control(thing.role) || deep > 0 && more()
+        })
     }
 
     fn label(&mut self, thing: &Thing, inside: Option<&[S::Node]>) -> String {
@@ -551,6 +564,18 @@ mod tests {
         fn inside(&self, node: &&'a Fake, _: &Thing, most: u32) -> Option<(Vec<&'a Fake>, u32)> {
             (node.hidden != u32::MAX).then(|| (node.inside.iter().take(most as usize).collect(), node.hidden))
         }
+    }
+
+    /// The title of a video could be read and not be pressed.
+    #[test]
+    fn a_link_in_a_heading_can_be_pressed() {
+        let link = fake(Role::Link, "Otters at play", vec![fake(Role::Text, "Otters at play", vec![])]);
+        for inside in [link, fake(Role::Group, "", vec![fake(Role::Link, "Otters at play", vec![])])] {
+            let found = walk(&fake(Role::Heading, "Otters at play", vec![inside]), LIMITS, &Pretend::default()).0;
+            assert_eq!(found.iter().map(|one| (one.role, one.label.as_str())).collect::<Vec<_>>(), [(Role::Link, "Otters at play")]);
+        }
+        let plain = walk(&fake(Role::Heading, "Otters", vec![fake(Role::Text, "Otters", vec![])]), LIMITS, &Pretend::default()).0;
+        assert_eq!(plain.iter().map(|one| one.role).collect::<Vec<_>>(), [Role::Heading]);
     }
 
     #[test]

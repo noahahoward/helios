@@ -78,11 +78,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let known = engines.clone();
     let hands = parts::hands(&settings, search.clone(), helios_ui::App::remind);
     let screen = parts::input()?;
+    let arcade = parts::arcade(screen.clone());
     let habits = helios_agent::Habits::open(&paths::support().join("actions.json"));
     let learns = habits.clone();
     let answers = move |given: helios_ui::Given| {
         let screen = parts::screen(&kept, screen, &given.signal, given.approvals, given.arbiter, Some(given.cursor));
-        let mut answers = helios_agent::Answers::new(engines, hands, given.signal, kept).with_screen(screen).with_journal(paths::logs()).with_habits(learns);
+        let mut answers = helios_agent::Answers::new(engines, hands, given.signal, kept)
+            .with_screen(screen)
+            .with_journal(paths::logs())
+            .with_habits(learns)
+            .with_arcade(arcade);
         if let Some(thinker) = thinker {
             answers = answers.with_thinker(thinker);
         }

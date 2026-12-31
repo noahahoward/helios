@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 pub mod controller;
 pub mod fingers;
+pub mod games;
 pub mod gate;
 pub mod grid;
 pub mod own;
@@ -12,6 +13,7 @@ pub mod window;
 
 pub use controller::{Controller, Job, Outcome};
 pub use fingers::Fingers;
+pub use games::Arcade;
 pub use gate::{Gate, Grant, Verb};
 pub use own::{Browser, OwnWindow, Shown, find_browser};
 pub use parts::Part;

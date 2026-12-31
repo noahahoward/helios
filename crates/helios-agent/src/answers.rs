@@ -22,6 +22,7 @@ use helios_engine::{
     Engine, Engines, Keeper,
     chat::{Form, Message, Part, Speaker},
 };
+use helios_fast::{Arcade, games};
 use helios_platform::App;
 use std::{
     collections::VecDeque,
@@ -226,6 +227,7 @@ pub struct Answers {
     talk: Mutex<Talk>,
     journal: Journal,
     habits: Option<Habits>,
+    arcade: Option<Arcade>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -246,6 +248,7 @@ impl Answers {
             talk: Mutex::default(),
             journal,
             habits: None,
+            arcade: None,
         }
     }
 
@@ -258,6 +261,12 @@ impl Answers {
     /// With them what has worked once is done again without the model.
     pub fn with_habits(mut self, habits: Habits) -> Self {
         self.habits = Some(habits);
+        self
+    }
+
+    /// With it games it knows are played at full speed.
+    pub fn with_arcade(mut self, arcade: Arcade) -> Self {
+        self.arcade = Some(arcade);
         self
     }
 
@@ -313,6 +322,20 @@ impl Answers {
             note(&mut record.happened, &format!("{}: {}", call.words(), told.line));
             record.deeds.used(&call, told.is_done, false);
             let text = format!("{app} is open.");
+            self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), Claim::Done), None);
+            return Ok(Phase::Done(text));
+        }
+        // No model is quick enough for a game, and none is needed to know that one is meant.
+        if let (Some(screen), Some(arcade), Some(game)) = (apps, &self.arcade, games::meant(&task.request))
+            && task.origin != TaskOrigin::Handoff
+        {
+            report(Phase::Saying(format!("I am playing {}.", game.name)));
+            lock(&self.talk).by_user += &format!("{}\n", task.request);
+            let played = arcade.play(game, (&self.signal, stop), &screen.hand.arbiter)?;
+            self.journal.note("helios", || format!("played {} (without the model): {played:?}", game.name));
+            let again = if played.games > 1 { format!(" It took {} games.", played.games) } else { String::new() };
+            let text = format!("I reached {} in {:.1} seconds, with {} moves.{again}", played.highest, played.took.as_secs_f64(), played.moves);
+            note(&mut record.happened, &format!("played {}: {text}", game.name));
             self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), Claim::Done), None);
             return Ok(Phase::Done(text));
         }

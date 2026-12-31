@@ -838,17 +838,29 @@ fn looking_around_on_a_video_page_needs_no_yes() {
     }
 }
 
-static COOKIES: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| vec!["We use cookies to make this site work".into()]);
 /// A game stood behind a question about cookies, and closing that asked for a yes.
 #[test]
 fn a_question_about_cookies_needs_no_yes() {
-    let near = |facts: &mut Facts| (facts.in_web_page, facts.nearby) = (true, &COOKIES);
-    for name in ["Close Cookie Control", "Accept all cookies", "Reject cookies"] {
-        assert_eq!(check(SAFARI, click(), button(name), |facts| facts.in_web_page = true), LOW, "{name}");
+    let beside = |text: &[&str]| {
+        let nearby: &'static [String] = Vec::leak(text.iter().map(|text| text.to_string()).collect());
+        move |facts: &mut Facts| (facts.in_web_page, facts.nearby) = (true, nearby)
+    };
+    const TELLS: &str = "We use cookies to make this site work";
+    for name in ["Close Cookie Control", "Accept all cookies", "Reject cookies", "Allow only necessary cookies"] {
+        assert_eq!(check(SAFARI, click(), button(name), beside(&[])), LOW, "{name}");
     }
-    assert_eq!(check(SAFARI, click(), button("Accept"), near), LOW);
-    assert_ne!(check(SAFARI, click(), button("Accept"), |facts| facts.in_web_page = true), LOW, "nobody knows what");
-    for name in ["Accept and pay", "Buy cookies", "Delete", "Accept cookies and send the form to everybody"] {
-        assert_ne!(check(SAFARI, click(), button(name), near), LOW, "{name}");
+    for name in ["Accept", "Reject", "Close"] {
+        assert_eq!(check(SAFARI, click(), button(name), beside(&[TELLS])), LOW, "{name}");
     }
+    for name in ["Accept and pay", "Buy cookies", "Delete", "Accept cookies and pay", "Allow cookies and send", "Accept cookies order", "Cookies: accept offer"]
+    {
+        assert_ne!(check(SAFARI, click(), button(name), beside(&[TELLS])), LOW, "{name}");
+    }
+    // Whatever else is asked beside it, the cookies do not cover it.
+    for more in ["and agree to the terms", "Your subscription begins today", "€30.00", "Allow access to your account", "This deletes your files"] {
+        assert_ne!(check(SAFARI, click(), button("Accept"), beside(&[TELLS, more])), LOW, "{more}");
+    }
+    assert_ne!(check(SAFARI, click(), button("Accept"), beside(&["cookies"])), LOW, "one word is no question");
+    assert_ne!(check(SAFARI, click(), button("Accept"), beside(&[])), LOW, "nobody knows what");
+    assert_eq!(check(SAFARI, click(), button("PLAY NOW"), beside(&[])), LOW);
 }

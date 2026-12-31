@@ -23,5 +23,9 @@ objc2 = "0.6"
 name = "fast_2048"
 harness = false
 
+[[test]]
+name = "games"
+harness = false
+
 [lints]
 workspace = true

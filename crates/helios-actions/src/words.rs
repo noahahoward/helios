@@ -23,7 +23,10 @@ pub const YES: &str = "ok|yes|done|get|confirm|continue";
 pub const PAGE_HARMLESS: &str = "next|previous|back|forward|close|cancel|menu|more|show more|load more|see more|read more|show less|search|add to cart|add to basket|\
                                  add to bag|filter|filters|apply filters|sort|sort order|sort by|play|pause|expand|collapse|zoom in|zoom out|accept all|reject all|\
                                  accept cookies|continue shopping|continue reading|reset filters|clear filters|details|next page|previous page|dismiss|not now|skip|\
-                                 mute|unmute|more actions|more options|action menu|full screen|exit full screen|theater mode|default view|captions|subtitles|replay|play video|pause video|miniplayer";
+                                 mute|unmute|more actions|more options|action menu|full screen|exit full screen|theater mode|default view|captions|subtitles|replay|play video|pause video|miniplayer|play now|play game|play again|new game|restart game|resume game";
+/// Beside a button these mean that a yes agrees to more than cookies.
+pub const ASKS_MORE: &str = "terms|conditions|agreement|agree|contract|licence|license|payment|pay|subscription|subscribe|trial|access|permission|permissions|\
+                             account|transfer|order|purchase|location|notifications|camera|microphone|share|sell";
 /// "Pause (k)" and "Pause keyboard shortcut k" are called "Pause". Only a real key counts, and nothing else in brackets.
 pub fn without_key(name: &str) -> &str {
     let is_key = |hint: &str| {

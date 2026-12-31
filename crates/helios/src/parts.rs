@@ -105,6 +105,13 @@ pub fn hands(settings: &Settings, search: Search, ring: impl Fn(String) + Send +
     Arc::new(AppHands::new(Arc::new(MacApps), Arc::new(MacComputer), search, settings.clone(), ring))
 }
 
+/// Plays games it knows in a browser window of its own.
+pub fn arcade(input: Arc<MacInput>) -> helios_fast::Arcade {
+    let run = paths::run().join("play");
+    helios_fast::own::remove_leftovers(&run);
+    helios_fast::Arcade::new(Arc::new(MacCages::new(helper("helios-guard"))), Arc::new(MacApps), Arc::new(MacApps), input, run)
+}
+
 /// Mouse and keyboard. On the main thread, because only there macOS tells which key has which letter.
 pub fn input() -> Result<Arc<MacInput>, &'static str> {
     Ok(Arc::new(MacInput::new(objc2::MainThreadMarker::new().ok_or("Helios has to start on the main thread")?)))

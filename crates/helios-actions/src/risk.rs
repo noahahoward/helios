@@ -498,17 +498,20 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
         is_youtube(facts.page_address) && leads_on && matches!(role, Role::Button | Role::Link | Role::Image)
     });
     let is_channel = |other: &str| channel.is_some_and(|channel| other == channel || other == name.label);
-    // Every page asks about its cookies, and whoever looks something up has to get past that.
-    let speaks_of_cookies = |text: &str| says(text, "cookie|cookies");
-    let is_about_cookies = |name: &str| is(name, "accept|reject|decline|close|deny") && facts.nearby.iter().any(|text| speaks_of_cookies(text));
+    // Every page asks about its cookies, and whoever looks something up has to get past that. Only names made of these words alone
+    // count, and beside a single "Accept" a real sentence about cookies has to stand and nothing that asks for more.
+    let is_cookie_word = |word: &str| is(word, "accept|reject|decline|deny|close|dismiss|allow|all|the|cookie|cookies|control|banner|only|necessary|essential");
     let ends_cookies = |name: &str| {
-        speaks_of_cookies(name)
-            && words::plain(name)
-                .split_whitespace()
-                .next()
-                .is_some_and(|first| ["close", "accept", "reject", "decline", "deny", "dismiss", "allow"].contains(&first))
-            && words::count(name) <= 5
+        let name = words::plain(name);
+        let mut parts = name.split_whitespace();
+        name.contains("cookie")
+            && parts.clone().next().is_some_and(|first| is(first, "accept|reject|decline|deny|close|dismiss|allow"))
+            && parts.all(is_cookie_word)
     };
+    let around = || facts.nearby.iter().chain(facts.dialog);
+    let asks_more = || around().any(|text| says(text, words::ASKS_MORE) || words::is_price(text) || words::takes_away(text) || words::is_cut(text));
+    let tells_of_cookies = || facts.nearby.iter().any(|text| words::count(text) >= 4 && says(text, "cookie|cookies"));
+    let is_about_cookies = |name: &str| is(name, "accept|reject|decline|close|deny") && tells_of_cookies() && !asks_more();
     let is_harmless = in_page
         && all.iter().all(|name| is(words::without_key(name), words::PAGE_HARMLESS) || is_channel(name) || is_about_cookies(name) || ends_cookies(name));
     let is_calculator = facts.app.eq_ignore_ascii_case("com.apple.calculator");
