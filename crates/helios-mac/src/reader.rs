@@ -218,7 +218,10 @@ fn role(role: &str, subrole: &str) -> Role {
         ("AXCheckBox", _) => Role::Checkbox,
         ("AXRadioButton", _) => Role::Radio,
         ("AXPopUpButton" | "AXMenuButton", _) => Role::Popup,
+        // A symbol at the right of the menu bar only opens what belongs to it.
+        ("AXMenuBarItem", "AXMenuExtra") => Role::Popup,
         ("AXMenuItem" | "AXMenuBarItem", _) => Role::MenuItem,
+        ("AXDockItem", _) => Role::Button,
         ("AXRow", _) => Role::Row,
         ("AXCell", _) => Role::Cell,
         ("AXSlider", _) => Role::Slider,
@@ -730,6 +733,27 @@ impl ScreenReader for MacReader {
         let is_there = menu.is_some();
         *self.0.lock().unwrap_or_else(|broken| broken.into_inner()) = menu;
         is_there
+    }
+
+    fn raise(&self, app: &App, point: Point) -> bool {
+        let Some(root) = Ax::app(app.pid) else { return false };
+        let mut found = std::ptr::null();
+        // SAFETY: a valid element, and the one that comes back belongs to us.
+        let found = unsafe {
+            let status = AXUIElementCopyElementAtPosition(raw(&root.0), point.x as f32, point.y as f32, &raw mut found);
+            own(found).filter(|_| status == kAXErrorSuccess)
+        };
+        let mut node = ax(&found);
+        for _ in 0..MOST_PARENTS {
+            let Some(here) = node else { break };
+            let Ok([role, parent]) = here.ask(["AXRole", "AXParent"]) else { break };
+            if text(&role).as_deref() == Some("AXWindow") {
+                // SAFETY: valid objects.
+                return unsafe { AXUIElementPerformAction(raw(&here.0), (&raw const *name("AXRaise")).cast()) } == kAXErrorSuccess;
+            }
+            node = ax(&parent);
+        }
+        false
     }
 
     fn wake(&self, app: &App) -> bool {

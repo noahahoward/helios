@@ -1,0 +1,261 @@
+//! A click in a picture of the whole screen may land outside the window of the task. Helios finds out whose place it is, and
+//! the rules for that app and that control judge it. A window of another app, or another window, goes the usual way once it is
+//! the one that is read. The Dock, the menu bar and Control Center have their own way here, because nothing there is brought to
+//! the front.
+use super::{Answer, COMES_UP, Hand, LOOKS, Outcome, Verdict, Work, declined, is_the_same, never, point, refused};
+use crate::{
+    eyes::View,
+    scene::{Scene, Spot},
+};
+use helios_actions::{Action, Group, Level, Role, Step};
+use helios_core::{Epoch, ErrorCode, Point, Problem, Result, StopToken};
+use helios_platform::{Action as Native, App, Cursor, Element, Tree, WindowRef};
+use std::{
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
+
+/// Where an action happens.
+pub(super) enum Where {
+    /// In the window of the task, in the usual way.
+    Here(Box<Scene>),
+    /// Somewhere else, and it is over.
+    Done(Box<Outcome>),
+}
+
+/// A control, or a place, outside of any window that is read.
+struct There {
+    app: App,
+    at: Point,
+    hit: Option<Element>,
+    window: WindowRef,
+    /// The picture it was chosen in. None if it was chosen from a list.
+    view: Option<Arc<View>>,
+}
+
+impl Hand {
+    pub(super) fn elsewhere(&self, work: &mut Work, scene: Scene, step: &Step, epoch: Epoch, stop: StopToken) -> Result<Where> {
+        let here = |scene| Ok(Where::Here(Box::new(scene)));
+        let done = |outcome| Ok(Where::Done(Box::new(outcome)));
+        let Action::ClickAt { x, y } = step.action else { return here(scene) };
+        let Some(view) = scene.view.clone().filter(|view| view.is_screen && !view.is_old()) else { return here(scene) };
+        let at = view.place(x, y);
+        let owner = self.around.owner_at(at).and_then(|pid| self.apps.running().into_iter().find(|app| app.pid == pid));
+        // It may be a question of the system.
+        let Some(owner) = owner else { return done(refused(scene, "it cannot be found out what lies there.")) };
+        if self.is_closed(&owner) {
+            return done(refused(scene, "what lies there is not for Helios to see or touch. Ask the user to do it."));
+        }
+        let is_bar = Group::of(&owner.id.0) == Some(Group::System);
+        let window = if is_bar { None } else { self.reader.window_at(&owner, at) };
+        if owner.pid == work.app.pid {
+            let is_in_menu = scene.tree.menu_is_open && scene.tree.elements.iter().any(|element| element.visible.is_some_and(|part| part.contains(at)));
+            match &window {
+                _ if is_in_menu => return here(scene),
+                Some(there) if Some(there.mark) == scene.window => return here(scene),
+                Some(_) => return done(self.bring_forward(work, scene, owner, at, epoch, stop)?),
+                None => {}
+            }
+        } else if let Some(there) = &window {
+            self.wake(&owner, stop)?;
+            let mut theirs = self.read(&owner)?;
+            if theirs.window != Some(there.mark) {
+                theirs.view = Some(view);
+                return done(self.bring_forward(work, theirs, owner, at, epoch, stop)?);
+            }
+            let frame = theirs.tree.window.as_ref().map(|window| window.frame).unwrap_or_default();
+            theirs.view = Some(Arc::new(view.of_window(frame)));
+            let home = std::mem::replace(&mut work.app, owner);
+            let outcome = self.act(work, theirs, step, epoch, stop);
+            if !matches!(&outcome, Ok(outcome) if matches!(outcome.verdict, Verdict::Confirmed | Verdict::Unexpected | Verdict::NoEffect)) {
+                work.app = home;
+            }
+            return done(outcome?);
+        }
+        // No window: the Dock, the menu bar, a menu, the desktop.
+        let hit = self.reader.at(&owner, at).ok().flatten();
+        // Outside the system's own apps, only what stands in a menu is known without its window.
+        let hit = hit.filter(|hit| is_bar || matches!(hit.role, Role::MenuItem | Role::Popup));
+        if let Some(name) = hit.as_ref().filter(|hit| is_bar && hit.role == Role::Button).and_then(|hit| self.app_in_dock(&owner, hit)) {
+            return match name {
+                Ok(name) => done(self.act(work, scene, &Step { action: Action::OpenApp(name), expect: step.expect.clone() }, epoch, stop)?),
+                Err(why) => done(refused(scene, why)),
+            };
+        }
+        let window = self.window_of(&owner, at);
+        done(self.press_there(work, scene, There { app: owner, at, hit, window, view: Some(view) }, step, epoch, stop)?)
+    }
+
+    /// An icon in the Dock that stands for an app opens it, by the rules for opening it. None if it stands for something else.
+    fn app_in_dock(&self, owner: &App, hit: &Element) -> Option<std::result::Result<String, String>> {
+        let path = hit.file.as_ref().filter(|_| owner.id.0.eq_ignore_ascii_case("com.apple.dock"))?;
+        path.extension().is_some_and(|ending| ending == "app").then(|| {
+            let found = self.apps.installed().into_iter().find(|(_, _, installed)| installed == path);
+            found.map(|(_, name, _)| name).ok_or_else(|| format!("open \"{}\" with use_app.", helios_actions::text::clean(&hit.label)))
+        })
+    }
+
+    /// The window there, or one that stands for the display, for what lies on none.
+    fn window_of(&self, app: &App, at: Point) -> WindowRef {
+        let frame = self.around.display_at(at).unwrap_or_default();
+        self.reader.window_at(app, at).map_or(WindowRef { number: 0, title: String::new(), frame, is_dialog: false }, |there| there.window)
+    }
+
+    /// Only the window that was read is judged, so another one is brought to the front and looked at first.
+    fn bring_forward(&self, work: &mut Work, scene: Scene, app: App, at: Point, epoch: Epoch, stop: StopToken) -> Result<Outcome> {
+        if app.pid != work.app.pid {
+            // As if it were asked for by its name.
+            let action = Action::OpenApp(app.name.clone());
+            let assessment = self.judge(work, &scene, &action)?;
+            match assessment.level {
+                Level::Low => {}
+                Level::Never => return Ok(refused(scene, never(assessment.category))),
+                Level::Ask => {
+                    if !matches!(self.approvals.ask(self.request(work, &scene, &action, assessment), stop), Answer::Once | Answer::ForTask) {
+                        return Ok(declined(scene, "the user did not want this"));
+                    }
+                    self.signal.check(stop)?;
+                }
+            }
+        } else if self.arbiter.epoch() != epoch {
+            return Err(Problem::new(ErrorCode::Stopped));
+        }
+        if self.arbiter.current().is_some() {
+            return Err(Problem::new(ErrorCode::Stopped));
+        }
+        if !self.reader.raise(&app, at) {
+            return Ok(refused(scene, "that window cannot be brought forward. Use use_app."));
+        }
+        self.apps.activate(&app)?;
+        thread::sleep(COMES_UP.min(Duration::from_millis(150)));
+        work.app = app;
+        let scene = self.read(&work.app)?;
+        let line = format!("nothing was clicked yet. That window of {} is in front now. Look at it, and click there if you still want to", work.app.name);
+        Ok(Outcome { verdict: Verdict::Unexpected, line, scene })
+    }
+
+    /// What lies there, in the form in which the rules judge a window.
+    fn there(there: &There) -> Scene {
+        let elements = there.hit.iter().cloned().collect();
+        let tree = Tree {
+            app: there.app.clone(),
+            window: Some(there.window.clone()),
+            menu: vec![],
+            elements,
+            default_button: None,
+            menu_is_open: false,
+            truncated: false,
+            is_unsure: false,
+        };
+        let spot = there.view.as_ref().map(|_| Spot { at: there.at, hit: there.hit.clone(), is_known: false, is_ours: true });
+        Scene { view: there.view.clone(), spot, ..Scene::new(tree) }
+    }
+
+    /// Whether the same still lies there, and looks the same.
+    fn is_still_there(&self, there: &There, scene: &Scene, since: Instant) -> std::result::Result<(), &'static str> {
+        const CHANGED: &str = "the screen changed. Look at it again.";
+        let is_theirs = self.around.owner_at(there.at) == Some(there.app.pid);
+        let now = self.reader.at(&there.app, there.at).ok().flatten();
+        let is_same = match (&there.hit, &now) {
+            (Some(one), Some(other)) => is_the_same(one, other) && super::is_at(one, other) && super::stands_as_before(one, other),
+            (None, None) => true,
+            // What was not taken for a control is none still.
+            (None, Some(_)) => !matches!(Group::of(&there.app.id.0), Some(Group::System)),
+            (Some(_), None) => false,
+        };
+        if !is_theirs || !is_same || self.window_of(&there.app, there.at).title != there.window.title {
+            return Err(CHANGED);
+        }
+        point::looks_the_same(scene, since).map_err(|_| CHANGED)
+    }
+
+    fn press_there(&self, work: &mut Work, home: Scene, there: There, step: &Step, epoch: Epoch, stop: StopToken) -> Result<Outcome> {
+        let action = &step.action;
+        let scene = Self::there(&there);
+        if let Err(why) = point::looks_the_same(&scene, Instant::now()) {
+            return Ok(refused(home, why));
+        }
+        let assessment = self.judge(work, &scene, action)?;
+        let mut epoch = epoch;
+        match assessment.level {
+            Level::Low => {}
+            Level::Never => return Ok(refused(home, never(assessment.category))),
+            Level::Ask => {
+                match self.approvals.ask(self.request(work, &scene, action, assessment), stop) {
+                    Answer::Once | Answer::ForTask => {}
+                    Answer::No => return Ok(declined(home, "the user said no to this")),
+                    Answer::Instead(words) => {
+                        work.by_user += &format!("\n{words}");
+                        return Ok(declined(home, format!("the user said instead: \"{words}\"")));
+                    }
+                    Answer::Expired => {
+                        self.arbiter.hold(helios_core::Hold::Button);
+                        return Ok(declined(home, "the user did not answer"));
+                    }
+                }
+                self.signal.check(stop)?;
+                epoch = self.arbiter.epoch();
+            }
+        }
+        if let Some(cursor) = &self.cursor {
+            if let Some(spot) = &scene.spot {
+                cursor.lead(spot.at, spot.around());
+            }
+            cursor.show(Cursor::Clicking);
+        }
+        let front = self.apps.front().map(|front| front.pid);
+        if let Err(why) = self.is_still_there(&there, &scene, Instant::now()) {
+            return Ok(refused(home, why));
+        }
+        if self.arbiter.epoch() != epoch || self.arbiter.current().is_some() {
+            return Err(Problem::new(ErrorCode::Stopped));
+        }
+        self.signal.check(stop)?;
+        // Without the pointer where that is possible: the Dock grows under it.
+        let slider = there.hit.as_ref().is_some_and(|hit| hit.role == Role::Slider);
+        let native = there.hit.as_ref().and_then(|hit| [Native::Press, Native::Pick].into_iter().find(|wanted| hit.actions.contains(wanted)));
+        match (&there.hit, native.filter(|_| !slider)) {
+            (Some(hit), Some(native)) if matches!(action, Action::ClickAt { .. } | Action::Click(_)) => self.reader.perform(hit, native)?,
+            (Some(hit), _) if matches!(action, Action::RightClick(_)) => self.reader.perform(hit, Native::ShowMenu)?,
+            _ => self.fingers.click(there.at, false, 1, self.puts_back(), epoch)?,
+        }
+        work.used.insert(there.app.id.clone());
+        self.after_there(work, &there, front, epoch, stop)
+    }
+
+    /// The task stays where it is, unless what was pressed has brought another app to the front.
+    fn after_there(&self, work: &mut Work, there: &There, front: Option<u32>, epoch: Epoch, stop: StopToken) -> Result<Outcome> {
+        let start = Instant::now();
+        let states = |element: &Option<Element>| element.as_ref().map(|one| (one.value.clone(), format!("{:?}", one.states), one.label.clone()));
+        let mut news = None;
+        for time in LOOKS.iter().map(|time| Duration::from_millis(*time)) {
+            while start.elapsed() < time {
+                self.signal.check(stop)?;
+                thread::sleep(Duration::from_millis(10));
+            }
+            if self.arbiter.epoch() != epoch {
+                return Err(Problem::new(ErrorCode::Stopped));
+            }
+            if let Some(app) = self.apps.front().filter(|app| Some(app.pid) != front && !self.is_closed(app)) {
+                news = Some((Verdict::Confirmed, format!("confirmed: {} is in front", helios_actions::text::clean(&app.name))));
+                work.app = app;
+                break;
+            }
+            let now = there.hit.as_ref().and_then(|hit| self.reader.look_again(hit));
+            if now.is_some() && states(&now) != states(&there.hit) {
+                news = Some((Verdict::Confirmed, "confirmed: it has changed".into()));
+                break;
+            }
+            if there.view.as_ref().is_some_and(|view| view.has_changed(there.at)) {
+                news = Some((Verdict::Unexpected, "it was done, and the picture has changed. Look at it: is this what you wanted?".into()));
+                break;
+            }
+        }
+        if let Some(cursor) = &self.cursor {
+            cursor.show(Cursor::Thinking);
+        }
+        let (verdict, line) = news.unwrap_or((Verdict::NoEffect, "no change was seen".into()));
+        Ok(Outcome { verdict, line, scene: self.read(&work.app)? })
+    }
+}

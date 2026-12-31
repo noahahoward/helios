@@ -18,8 +18,8 @@ fn seeing(name: &str, elements: Vec<Element>, script: &[&str], has_vision: bool)
     let b = Bench::with(name, elements, script, has_vision.then(|| "/v".into()), |arbiter, signal| Some(Eyes::new(gives, allows, arbiter, signal)));
     Sees { b, feed, permissions }
 }
-/// On the button in place 0.
-const POINT: &str = r#"{"say":"","do":"click_at","x":88,"y":50,"expect":""}"#;
+/// On the button in place 0, in the picture of the pretended display of 1000 × 800 points.
+const POINT: &str = r#"{"say":"","do":"click_at","x":70,"y":38,"expect":""}"#;
 fn system(asked: &str) -> &str {
     asked.split("\"role\":\"").nth(1).unwrap()
 }
@@ -34,12 +34,14 @@ fn gets_the_newest_picture_with_every_turn_and_clicks_in_it() {
     );
     let phases = s.b.ask("make it bold");
     assert!(matches!(phases.last(), Some(Phase::Done(_) | Phase::Unconfirmed(_))), "{phases:?}");
-    assert!(!s.feed.is_on() && s.feed.log() == ["watch TextEdit 0 0 800 600", "stop"], "one feed, and it ends with the task");
+    assert!(!s.feed.is_on() && s.feed.log() == ["screen 0 0 1000 800", "stop"], "one feed, and it ends with the task");
     let asked = s.b.asked();
     assert!(!asked[0].contains("data:image"), "nothing is captured before the model wants to work in an app");
     assert!(asked[1..].iter().all(|asked| asked.matches(PICTURE).count() == 1), "only the newest one");
     assert!(
-        asked[1].contains("The picture shows this window as it is now") && asked[1].contains(r#"\\\"click_at\\\""#) && !asked[1].contains(r#"\\\"drag_at\\\""#)
+        asked[1].contains("The picture shows the whole screen as it is now")
+            && asked[1].contains(r#"\\\"click_at\\\""#)
+            && !asked[1].contains(r#"\\\"drag_at\\\""#)
     );
     let (before, after) = asked[1].split_once(PICTURE).unwrap();
     assert!(before.contains("begins: screen of TextEdit]") && after.contains("ends]"), "between the marks of what is only information");

@@ -165,8 +165,33 @@ fn places_are_places_on_the_screen() {
         picture: Picture { rgba: vec![0; 4], width: 1, height: 1, ..view.picture.clone() },
         jpeg: vec![],
         window: view.window,
+        is_screen: false,
         at: view.at,
         feed: b.feed.clone(),
     };
     assert_eq!(small.place(500, 500), view.place(500, 500), "however many pixels it has");
+}
+
+/// The whole display, with one feed for as long as the display stays, whatever the window does.
+#[test]
+fn the_screen_is_one_feed_for_each_display() {
+    let mut b = Bench::new();
+    let hides: helios_platform::feed::Hides = Arc::new(|_, id| id == "com.apple.Passwords");
+    let display = Rect::new(0.0, 0.0, 1600.0, 1000.0);
+    let eyes = Eyes::new(b.feed.clone(), Arc::new(b.permissions.clone()), &b.arbiter, &b.signal);
+    let mut sight = eyes.open();
+    let see = |b: &Bench, sight: &mut Sight, display| sight.see_screen(&b.scene, (display, hides.clone()), Instant::now(), &b.arbiter);
+    let (view, about) = see(&b, &mut sight, display);
+    assert_eq!((view.as_ref().map(|view| (view.is_screen, view.picture.captured)), about), (Some((true, display)), SHOWN_SCREEN));
+    b.move_window(Rect::new(100.0, 100.0, 300.0, 300.0));
+    assert!(see(&b, &mut sight, display).0.is_some());
+    assert_eq!(b.feed.log(), ["screen 0 0 1600 1000"]);
+    assert!(b.feed.hides(9, "com.apple.Passwords"));
+    // A closer look at the window, and back.
+    assert!(!sight.see(&b.scene, Instant::now(), &b.arbiter).0.unwrap().is_screen);
+    assert!(see(&b, &mut sight, display).0.is_some());
+    assert_eq!(b.feed.log(), ["watch Safari 100 100 300 300", "screen 0 0 1600 1000"]);
+    // Even without a window there is a screen to see.
+    b.scene.tree.window = None;
+    assert!(see(&b, &mut sight, Rect::new(1600.0, 0.0, 800.0, 600.0)).0.is_some_and(|view| view.is_screen));
 }

@@ -101,6 +101,7 @@ const APPS: &[(Group, &[&str])] = &[
         Group::Passwords,
         &[
             "com.apple.Passwords",
+            "com.apple.Passwords.MenuBarExtra",
             "com.apple.keychainaccess",
             "com.1password.1password",
             "com.agilebits.onepassword7",

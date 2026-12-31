@@ -5,7 +5,7 @@
 //! Every window, and every place of it, gets a stream of its own. So a frame always belongs to the part of the screen its stream
 //! was made for, whatever moves meanwhile.
 use crate::{
-    capture::{Content, Sight, jpeg, unsupported},
+    capture::{Content, Sight, has_new, jpeg, unsupported},
     ffi::*,
 };
 use block2::RcBlock;
@@ -13,7 +13,7 @@ use dispatch2::DispatchQueue;
 use helios_core::{ErrorCode, Problem, Rect, Result};
 use helios_platform::{
     App, Feed, Picture, Shot, WindowRef,
-    feed::{FRAME_PIXELS, FRAMES_A_SECOND, Newest},
+    feed::{FRAME_PIXELS, FRAMES_A_SECOND, Hides, Newest},
 };
 use objc2::{
     AnyThread, DefinedClass, define_class, msg_send,
@@ -195,11 +195,24 @@ impl Drop for Running {
     }
 }
 
+/// A display that is shown, and what is left out of it.
+#[derive(Clone)]
+struct Screen {
+    display: Rect,
+    left_out: Vec<i32>,
+    hides: Hides,
+}
+
+/// What a stream is made of.
+type Make<'a> = dyn Fn(&Content) -> Result<Sight> + 'a;
+
 /// See `Feed`. Starts nothing until somebody wants to watch.
 #[derive(Default)]
 pub struct MacFeed {
     newest: Newest<Frame>,
     running: Mutex<Option<Running>>,
+    /// Set while the whole of a display is shown.
+    screen: Mutex<Option<Screen>>,
     count: Arc<Count>,
 }
 
@@ -213,14 +226,28 @@ impl MacFeed {
         (self.count.frames.load(Relaxed), self.count.same.load(Relaxed))
     }
 
+    fn screen(&self) -> MutexGuard<'_, Option<Screen>> {
+        self.screen.lock().unwrap_or_else(|broken| broken.into_inner())
+    }
+
+    /// An app that may not be seen has come up since the pictures began. Then they end at once.
+    fn is_stale(&self) -> bool {
+        let screen = self.screen().clone();
+        let is_stale = screen.is_some_and(|screen| has_new(&screen.left_out, &screen.hides));
+        if is_stale {
+            self.stop();
+        }
+        is_stale
+    }
+
     /// Without the permission nothing of macOS is touched that takes pictures: it would ask the user.
-    fn watch_if(&self, is_allowed: bool, app: &App, window: &WindowRef) -> Result<()> {
+    fn watch_if(&self, is_allowed: bool, make: &Make) -> Result<()> {
         self.stop();
         if !is_allowed {
             return Err(Problem::new(ErrorCode::ScreenNotAllowed));
         }
         let run = self.newest.begin();
-        let started = autoreleasepool(|_| self.start(run, app, window));
+        let started = autoreleasepool(|_| self.start(run, make));
         // Taken together with the look whether it is still wanted, so that a stop finds it here or it never gets here.
         let mut running = self.running();
         match started {
@@ -243,10 +270,10 @@ impl MacFeed {
         }
     }
 
-    fn start(&self, run: u64, app: &App, window: &WindowRef) -> Result<Running> {
+    fn start(&self, run: u64, make: &Make) -> Result<Running> {
         // SAFETY: connects to the window server, see `capture`.
         unsafe { CGMainDisplayID() };
-        let Sight { filter, how, seen } = Sight::of(&Content::now()?, &Shot::Window(app.clone(), window.clone()), FRAME_PIXELS)?;
+        let Sight { filter, how, seen } = make(&Content::now()?)?;
         many(&how);
         let frames = Frames::new(Told { newest: self.newest.clone(), run, seen, count: self.count.clone() });
         let queue = DispatchQueue::new("helios.frames", None);
@@ -306,15 +333,42 @@ fn many(how: &SCStreamConfiguration) {
 impl Feed for MacFeed {
     fn watch(&self, app: &App, window: &WindowRef) -> Result<()> {
         // SAFETY: only looks, shows nothing.
-        self.watch_if(unsafe { CGPreflightScreenCaptureAccess() }, app, window)
+        let make = |content: &Content| Sight::of(content, &Shot::Window(app.clone(), window.clone()), FRAME_PIXELS);
+        self.watch_if(unsafe { CGPreflightScreenCaptureAccess() }, &make)
+    }
+    fn watch_screen(&self, display: Rect, hides: Hides) -> Result<()> {
+        let is_shown = self.screen().as_ref().is_some_and(|screen| screen.display == display);
+        // The system or the user may have ended it meanwhile.
+        let is_running = self.running().is_some() && self.newest.is_running();
+        if is_shown && is_running && !self.is_stale() {
+            return Ok(());
+        }
+        let left_out = Mutex::new(vec![]);
+        let make = |content: &Content| {
+            let (sight, out) = Sight::screen(content, display, &hides, FRAME_PIXELS)?;
+            *left_out.lock().unwrap_or_else(|broken| broken.into_inner()) = out;
+            Ok(sight)
+        };
+        // SAFETY: only looks, shows nothing.
+        self.watch_if(unsafe { CGPreflightScreenCaptureAccess() }, &make)?;
+        let left_out = left_out.into_inner().unwrap_or_else(|broken| broken.into_inner());
+        *self.screen() = Some(Screen { display, left_out, hides });
+        Ok(())
     }
     fn newest(&self, since: Instant) -> Result<Picture> {
-        self.newest.newest(since, FIRST_FRAME, Frame::picture)?
+        // Looked at before and after: a window may come up while the frame is waited for.
+        let stale = || Problem::new(ErrorCode::TargetGone).because("an app has come up that has to be left out");
+        if self.is_stale() {
+            return Err(stale());
+        }
+        let picture = self.newest.newest(since, FIRST_FRAME, Frame::picture)??;
+        if self.is_stale() { Err(stale()) } else { Ok(picture) }
     }
     fn jpeg(&self, picture: &Picture) -> Result<Vec<u8>> {
         autoreleasepool(|_| jpeg(picture))
     }
     fn stop(&self) {
+        self.screen().take();
         self.newest.stop();
         let old = self.running().take();
         drop(old);
@@ -471,7 +525,8 @@ mod tests {
         let feed = MacFeed::default();
         let app = App { pid: 1, id: AppId("a".into()), name: "A".into() };
         let window = WindowRef { number: 0, title: "A".into(), frame: SEEN, is_dialog: false };
-        assert_eq!(feed.watch_if(false, &app, &window).unwrap_err().code, ErrorCode::ScreenNotAllowed);
+        let make = |content: &Content| Sight::of(content, &Shot::Window(app.clone(), window.clone()), FRAME_PIXELS);
+        assert_eq!(feed.watch_if(false, &make).unwrap_err().code, ErrorCode::ScreenNotAllowed);
         assert!(feed.running().is_none() && feed.newest(Instant::now()).is_err());
     }
 

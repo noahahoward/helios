@@ -340,7 +340,9 @@ impl Scene {
         let third = |place: f64, start: f64, length: f64| (((place - start) / length * 3.0).max(0.0) as usize).min(2);
         let (down, across) = (third(spot.at.y, window.frame.y, window.frame.height), third(spot.at.x, window.frame.x, window.frame.width));
         let words = [["top left", "top", "top right"], ["left", "middle", "right"], ["bottom left", "bottom", "bottom right"]][down][across];
-        format!("{words} of the window")
+        // A place in the Dock or the menu bar lies on no window.
+        let is_screen = self.view.as_ref().is_some_and(|view| view.is_screen && view.picture.captured == window.frame);
+        format!("{words} of the {}", if is_screen { "screen" } else { "window" })
     }
 
     /// Where the pointer has to go for this control: the middle of the part that can be seen.

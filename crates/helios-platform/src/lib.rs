@@ -151,6 +151,10 @@ pub trait ScreenReader: Send + Sync {
     fn window_read(&self, app: &App) -> Option<WindowMark>;
     /// The window of this app that lies uppermost there, as it is now. A sheet belongs to its window. None if nobody knows.
     fn window_at(&self, app: &App, point: Point) -> Option<WindowThere>;
+    /// Brings the window of this app that lies uppermost there in front of its other windows. False if there is none.
+    fn raise(&self, _app: &App, _point: Point) -> bool {
+        false
+    }
     /// Browsers and apps made like them show what is in their pages only to whoever asks for it once. True if that was done just
     /// now: then it takes them a moment.
     fn wake(&self, app: &App) -> bool;

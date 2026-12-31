@@ -210,6 +210,8 @@ fn effects<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
         }
         Action::OpenApp(_) | Action::OpenPath(_) => vec![Open],
         Action::Click(_) => press(facts, target),
+        // Between two places in the picture only a slider is dragged, and that is pressing it.
+        Action::DragAt { .. } if target.is_some_and(|target| target.role == Role::Slider) => press(facts, target),
         Action::ClickAt { .. } => {
             let mut all = press(facts, target);
             if target.is_some_and(|target| !is_known_control(target)) {
@@ -487,7 +489,9 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
         ask(!is_switch && hits(words::SEND) || is_switch && hits("share"), "says send", Send);
         ask(!is_switch && hits(words::PAY) || all.iter().any(|name| says(name, words::PAY_ALWAYS)), "says pay", Purchase);
         ask(!is_content && has_price && (hits(words::YES) || hits(words::SUBMIT)), "yes to a price", Purchase);
-        ask(hits(words::DELETE) || facts.in_dialog && hits("replace"), "says delete", Delete);
+        // The Trash in the Dock only opens. What empties it says so.
+        let is_the_trash = is_in_dock(facts, role) && is(name.label, "trash|bin");
+        ask(!is_the_trash && hits(words::DELETE) || facts.in_dialog && hits("replace"), "says delete", Delete);
         // "OK" says nothing. What it means stands in the question.
         let takes_away = facts.dialog.iter().any(|text| words::takes_away(text));
         let agrees = hits(words::YES) || hits(words::SUBMIT) || hits("proceed|go ahead");
@@ -500,6 +504,8 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
     ask(!is_content && facts.in_dialog && is_half_read && !is_way_out, "a dialog nobody has read to its end", Category::Unknown);
     ask(all.iter().any(|name| words::is_disguised(name)), "letters in disguise", Category::Unknown);
     ask(in_page && !is_harmless && !is_only_name && matches!(role, Role::Button | Role::SeenText | Role::Image | Role::Other), "a button on a page", Submit);
+    // The Apple menu is reached from every app.
+    ask(role == Role::MenuItem && hits("system settings|system preferences"), "opens the system settings", Security);
     let may_do_much = in_page || facts.in_dialog || role == Role::MenuItem || matches!(group, Some(Group::Mail | Group::Messaging | Group::Browser));
     ask(!facts.is_english && !is_only_name && may_do_much, "another language", Category::Unknown);
     ask(is_finder(facts) && matches!(role, Role::MenuItem | Role::SeenText) && !finder_knows(facts, name.label), "an item in Finder", Install);
@@ -518,6 +524,26 @@ fn finder_knows(facts: &Facts, label: &str) -> bool {
         return !facts.files.is_empty() && facts.files.iter().all(|file| files::opens(*file) == Opens::Harmless);
     }
     is(label, words::FINDER_HARMLESS) || matches!(facts.action, Action::Menu(path) if only_shows(path))
+}
+
+fn is_in_dock(facts: &Facts, role: Role) -> bool {
+    facts.app.eq_ignore_ascii_case("com.apple.dock") && role == Role::Button
+}
+
+/// The few things in the Dock, the menu bar and Control Center that only show something, or change how loud or bright it is.
+/// Everything else there changes the whole computer and asks.
+fn only_shows(facts: &Facts) -> bool {
+    let Some(target) = facts.target.filter(|target| is_known_control(target)) else { return false };
+    let is_press = matches!(facts.action, Action::Click(_) | Action::ClickAt { .. });
+    let is_level = std::iter::once(&target.label)
+        .chain(&target.names)
+        .all(|name| is(name, "sound|volume|sound volume|output volume|display|brightness|display brightness"));
+    match target.role {
+        // A symbol in the menu bar, or a list that opens.
+        Role::Popup => is_press,
+        Role::Slider => is_level && (is_press || matches!(facts.action, Action::DragAt { .. })),
+        role => is_press && is_in_dock(facts, role),
+    }
 }
 
 /// What holds whatever the action does.
@@ -580,7 +606,7 @@ fn guards(facts: &Facts, effects: &[Effect]) -> Vec<Found> {
         ),
         ("installs", Ask, Install, group == Some(Group::Installer) && acts),
         ("another computer", Ask, Category::Unknown, group == Some(Group::Remote) && acts),
-        ("a part of the system", Ask, Security, group == Some(Group::System) && acts),
+        ("a part of the system", Ask, Security, group == Some(Group::System) && acts && !only_shows(facts)),
         ("not sure", Ask, Category::Unknown, facts.is_unsure && acts),
         ("a new app", Ask, NewApp, !facts.is_expected_app && asks_when_new),
     ]

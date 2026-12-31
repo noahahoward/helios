@@ -10,9 +10,19 @@ use std::{
 
 type Change = Box<dyn FnMut(&mut World) + Send>;
 
+/// Another app beside the one of `tree`, on its own part of the screen.
+pub struct Other {
+    pub app: App,
+    pub area: Rect,
+    /// None for what stands in a bar, such as the Dock.
+    pub window: Option<WindowRef>,
+    pub elements: Vec<Element>,
+}
+
 /// Everything there is. Tests change it directly.
 pub struct World {
     pub tree: Tree,
+    pub others: Vec<Other>,
     pub front: App,
     pub installed: Vec<(AppId, String, PathBuf)>,
     pub clipboard: Option<String>,
@@ -96,6 +106,7 @@ impl FakeScreen {
             Tree { app: app.clone(), window: Some(window), menu, elements, default_button: None, menu_is_open: false, truncated: false, is_unsure: false };
         let world = World {
             tree,
+            others: vec![],
             front: app,
             installed: vec![],
             clipboard: None,
@@ -137,8 +148,11 @@ impl FakeScreen {
 }
 
 impl World {
+    fn other(&self, pid: u32) -> Option<&Other> {
+        self.others.iter().find(|other| other.app.pid == pid)
+    }
     pub fn find(&mut self, name: &str) -> Option<&mut Element> {
-        self.tree.elements.iter_mut().find(|element| element.label == name)
+        self.tree.elements.iter_mut().chain(self.others.iter_mut().flat_map(|other| &mut other.elements)).find(|element| element.label == name)
     }
     pub fn focus(&mut self, name: &str) {
         for element in &mut self.tree.elements {
@@ -187,7 +201,12 @@ impl ScreenReader for FakeScreen {
                 None => {}
             }
         }
-        if app.pid != world.tree.app.pid { Err(Problem::about(ErrorCode::AppNotFound, &app.name)) } else { Ok(world.tree.clone()) }
+        if app.pid == world.tree.app.pid {
+            return Ok(world.tree.clone());
+        }
+        let other = world.other(app.pid).ok_or_else(|| Problem::about(ErrorCode::AppNotFound, &app.name))?;
+        let (app, window, elements) = (other.app.clone(), other.window.clone(), other.elements.clone());
+        Ok(Tree { app, window, elements, menu: vec![], default_button: None, menu_is_open: false, ..world.tree.clone() })
     }
     fn recheck(&self, element: &Element) -> Recheck {
         if self.look_again(element).is_some() { Recheck::Same } else { Recheck::Gone }
@@ -234,22 +253,35 @@ impl ScreenReader for FakeScreen {
         self.world().log.push("notice menu".into());
         true
     }
-    fn at(&self, _: &App, point: Point) -> Result<Option<Element>> {
+    fn at(&self, app: &App, point: Point) -> Result<Option<Element>> {
         let world = self.world();
         if world.is_mute {
             return Err(Problem::new(ErrorCode::TargetGone));
         }
-        Ok(world.tree.elements.iter().find(|element| element.frame.contains(point)).cloned())
+        let elements = world.other(app.pid).map_or(&world.tree.elements, |other| &other.elements);
+        Ok(elements.iter().find(|element| element.frame.contains(point)).cloned())
     }
-    fn window_read(&self, _: &App) -> Option<WindowMark> {
+    fn window_read(&self, app: &App) -> Option<WindowMark> {
         let world = self.world();
+        if let Some(number) = world.others.iter().position(|other| other.app.pid == app.pid) {
+            return world.others[number].window.as_ref().map(|_| WindowMark(50 + number as u64));
+        }
         world.tree.window.as_ref().map(|_| WindowMark(world.window_mark))
     }
-    fn window_at(&self, _: &App, point: Point) -> Option<WindowThere> {
+    fn window_at(&self, app: &App, point: Point) -> Option<WindowThere> {
         let world = self.world();
+        if let Some(number) = world.others.iter().position(|other| other.app.pid == app.pid) {
+            let window = world.others[number].window.clone()?;
+            return Some(WindowThere { mark: WindowMark(50 + number as u64), window, is_unsure: false });
+        }
         let above = world.window_above.clone().filter(|above| above.frame.contains(point)).map(|above| (WindowMark(99), above));
-        let (mark, window) = above.or_else(|| Some((WindowMark(world.window_mark), world.tree.window.clone()?))).filter(|_| !world.is_mute)?;
+        let own = || Some((WindowMark(world.window_mark), world.tree.window.clone().filter(|window| window.frame.contains(point))?));
+        let (mark, window) = above.or_else(own).filter(|_| !world.is_mute)?;
         Some(WindowThere { mark, window, is_unsure: world.window_is_unsure })
+    }
+    fn raise(&self, app: &App, _: Point) -> bool {
+        self.world().log.push(format!("raise {}", app.name));
+        true
     }
     fn wake(&self, _: &App) -> bool {
         let mut world = self.world();
@@ -264,7 +296,8 @@ impl Apps for FakeScreen {
         Some(self.world().front.clone())
     }
     fn running(&self) -> Vec<App> {
-        vec![self.world().tree.app.clone()]
+        let world = self.world();
+        std::iter::once(&world.tree.app).chain(world.others.iter().map(|other| &other.app)).cloned().collect()
     }
     fn installed(&self) -> Vec<(AppId, String, PathBuf)> {
         self.world().installed.clone()
@@ -312,7 +345,8 @@ impl Surroundings for FakeScreen {
             world.covered -= 1;
             return Some(99);
         }
-        Some(world.owner.unwrap_or(world.front.pid))
+        let other = world.others.iter().find(|other| other.area.contains(at)).map(|other| other.app.pid);
+        Some(other.or(world.owner).unwrap_or(world.front.pid))
     }
     fn is_english(&self) -> bool {
         true

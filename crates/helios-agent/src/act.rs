@@ -11,7 +11,7 @@ use crate::{
 use helios_actions::{Action, Assessment, Category, Combo, Group, Level, Role, Step, text::Pieces};
 use helios_core::{Arbiter, Epoch, ErrorCode, Point, Problem, Rect, Result, StopSignal, StopToken, id::TaskId};
 use helios_fast::Fingers;
-use helios_platform::{Action as Native, App, AppId, Apps, Cursor, Element, Limits, ScreenReader, State, Surroundings, Value};
+use helios_platform::{Action as Native, App, AppId, Apps, Cursor, Element, Limits, ScreenReader, State, Surroundings, Value, feed::Hides};
 use std::{
     cell::Cell,
     collections::HashSet,
@@ -21,6 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod elsewhere;
 pub(crate) mod point;
 
 const LIMITS: Limits = Limits { visited: 1500, listed: 220, depth: 30, children: 80, total: Duration::from_millis(600) };
@@ -132,7 +133,13 @@ fn declined(scene: Scene, why: impl Into<String>) -> Outcome {
 impl Hand {
     /// Not even looking is allowed there: a model would have the passwords in its text.
     fn is_closed(&self, app: &App) -> bool {
-        app.pid == self.own_pid || matches!(Group::of(&app.id.0), Some(Group::Passwords | Group::SystemPrompt))
+        (self.hides())(app.pid, &app.id.0)
+    }
+
+    /// The same for pictures of the whole screen, where these apps may not be in them.
+    pub(crate) fn hides(&self) -> Hides {
+        let own = self.own_pid;
+        Arc::new(move |pid, id| pid == own || matches!(Group::of(id), Some(Group::Passwords | Group::SystemPrompt)))
     }
 
     pub fn read(&self, app: &App) -> Result<Scene> {
@@ -225,6 +232,11 @@ impl Hand {
         {
             return Ok(refused(scene, Problem::about(ErrorCode::AppNotFound, name).message()));
         }
+        // What lies there in a picture of the whole screen may belong to another app. Then that one's rules count.
+        scene = match self.elsewhere(work, scene, step, epoch, stop)? {
+            elsewhere::Where::Done(outcome) => return Ok(*outcome),
+            elsewhere::Where::Here(scene) => *scene,
+        };
         if let Err(why) = self.aim(&mut scene, action) {
             return Ok(refused(scene, why));
         }

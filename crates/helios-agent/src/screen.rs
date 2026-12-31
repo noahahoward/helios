@@ -208,7 +208,13 @@ impl Seat<'_> {
         let since = Instant::now();
         let mut scene = self.screen.hand.read(&self.work.app)?;
         if let Some(sight) = &mut self.sight {
-            (scene.view, self.about_picture) = sight.see(&scene, since, &self.screen.hand.arbiter);
+            let hand = &self.screen.hand;
+            // The display the window is on, or else the one with the pointer.
+            let at = scene.tree.window.as_ref().map_or_else(|| hand.fingers.pointer(), |window| window.frame.center());
+            (scene.view, self.about_picture) = match hand.around.display_at(at) {
+                Some(display) => sight.see_screen(&scene, (display, hand.hides()), since, &hand.arbiter),
+                None => sight.see(&scene, since, &hand.arbiter),
+            };
         }
         let window = scene.tree.window.as_ref().map(|window| format!("window \"{}\"\n", clean(&window.title))).unwrap_or_default();
         let words = window + &scene.outline();
@@ -269,7 +275,12 @@ impl Seat<'_> {
         let pointed = if let Action::ClickAt { x, y } = step.action { scene.view.clone().map(|view| (view.place(x, y), view)) } else { None };
         let presses = match &step.action {
             Action::Click(on) => scene.element(on).cloned(),
-            _ => pointed.as_ref().and_then(|(at, _)| scene.pressable_at(*at)).cloned(),
+            // In the picture of the screen something of another app may lie over the window.
+            _ => pointed
+                .as_ref()
+                .filter(|(at, view)| !view.is_screen || self.screen.hand.around.owner_at(*at) == Some(scene.tree.app.pid))
+                .and_then(|(at, _)| scene.pressable_at(*at))
+                .cloned(),
         };
         // Unless the user has said something meanwhile: "and now pause it".
         let has_flipped = |now: &Element| {

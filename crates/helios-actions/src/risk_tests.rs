@@ -689,3 +689,44 @@ fn a_place_in_the_picture_is_harmless_only_on_a_known_control() {
     assert_eq!(check(TEXTEDIT, at(), on(Role::SeenText, "Delete all"), same), ask(Delete));
     assert_eq!(check(MAIL, at(), button("Send"), same), ask(Send));
 }
+
+const CONTROL_CENTER: &str = "com.apple.controlcenter";
+const DOCK: &str = "com.apple.dock";
+
+/// In the Dock, the menu bar and Control Center only what shows something or changes how loud or bright it is goes without a yes.
+#[test]
+fn the_parts_of_the_system() {
+    use {Category::*, Level::*};
+    let drag_at = Action::DragAt { from: (1, 1), to: (2, 2) };
+    for (app, action, target) in [
+        (CONTROL_CENTER, at(), on(Role::Popup, "Sound")),
+        (CONTROL_CENTER, at(), on(Role::Popup, "Wi‑Fi, connected, 3 bars")),
+        ("com.apple.systemuiserver", click(), on(Role::Popup, "Siri")),
+        (CONTROL_CENTER, at(), on(Role::Slider, "Sound")),
+        (CONTROL_CENTER, drag_at.clone(), on(Role::Slider, "Display")),
+        (DOCK, at(), button("Trash")),
+        (DOCK, click(), button("Downloads")),
+    ] {
+        let name = target.clone().map(|target| target.label).unwrap_or_default();
+        assert_eq!(check(app, action, target, |_| ()), (Low, Nothing), "{name}");
+    }
+    for (app, action, target) in [
+        (CONTROL_CENTER, at(), on(Role::Checkbox, "Wi-Fi")),
+        (CONTROL_CENTER, at(), button("Bluetooth")),
+        (CONTROL_CENTER, at(), on(Role::Popup, "")),
+        (CONTROL_CENTER, at(), on(Role::Slider, "Balance")),
+        (CONTROL_CENTER, at(), None),
+        (CONTROL_CENTER, at(), button("Sound Settings…")),
+        (DOCK, at(), on(Role::MenuItem, "Empty Trash")),
+        (DOCK, at(), on(Role::MenuItem, "Quit")),
+        ("com.apple.notificationcenterui", at(), button("Reply")),
+    ] {
+        let name = target.clone().map(|target| target.label).unwrap_or_default();
+        assert_eq!(check(app, action, target, |_| ()).0, Ask, "{app} {name}");
+    }
+    // The Apple menu belongs to whatever app is in front.
+    for item in ["Sleep", "Restart…", "Shut Down…", "Log Out Ann…", "Lock Screen", "Force Quit…", "Empty Trash…", "System Settings…"] {
+        assert_eq!(check(TEXTEDIT, at(), on(Role::MenuItem, item), |_| ()).0, Ask, "{item}");
+        assert_eq!(check(TEXTEDIT, menu(&["Apple", item]), None, |_| ()).0, Ask, "{item}");
+    }
+}
