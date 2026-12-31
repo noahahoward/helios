@@ -11,6 +11,7 @@ what has changed for the user goes into `CHANGELOG.md`.
 
 ## Smaller faults
 
+- [ ] What is said into an answer can begin with up to 0.8 s of Helios' own words.
 - [ ] "Stop" and a new sentence right after it: the sentence is lost.
 - [ ] A model that fails its very first check cannot be used until it is chosen again.
 - [ ] If a window disappears after an unclear step, the task is reported as done.
@@ -25,7 +26,8 @@ what has changed for the user goes into `CHANGELOG.md`.
 
 ## Later
 
-- [ ] The separate browser window and small controllers for fast jobs, connected to the app.
+- [ ] The separate browser window and small controllers for fast jobs, connected to the app. Before that: ask the browser itself
+      whether anything on the page was not read (closed parts of a page, text made by its style sheet).
 - [ ] A bigger helper model for big jobs.
 - [ ] Pictures: look at a window whose controls cannot be read, and click there.
 - [ ] Wait for a missing permission instead of ending the task.
