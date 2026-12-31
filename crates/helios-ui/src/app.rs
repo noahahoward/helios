@@ -86,6 +86,7 @@ pub struct App {
     shelf: Option<Shelf>,
     search: Option<Search>,
     talks: OnceCell<PathBuf>,
+    actions: actions::Actions,
     sources: OnceCell<outside::Sources>,
     model: RefCell<Model>,
     approvals: Approvals,
@@ -161,6 +162,7 @@ macro_rules! connect {
     )+};
 }
 
+mod actions;
 mod aside;
 mod card;
 mod outside;
@@ -231,6 +233,7 @@ impl App {
             search,
             sources: OnceCell::new(),
             talks: OnceCell::new(),
+            actions: actions::Actions::default(),
             approvals: model.approvals.clone(),
             model: RefCell::new(model),
             bar: RefCell::default(),
@@ -896,6 +899,7 @@ impl App {
         if let Phase::Reminder(_) = phase {
             self.desk.chime(); // and it stays until somebody has seen it
         } else if phase.is_over() {
+            self.refresh_actions(); // a task may just have saved one
             self.hide_status_later();
         }
     }
@@ -1061,6 +1065,9 @@ impl App {
                 on_set_keeps_talks => |app, on| app.set_keeps_talks(on);
                 on_show_talks => |app| app.show_talks();
                 on_delete_talks => |app| app.delete_talks();
+                on_set_saves_actions => |app, on| app.set_saves_actions(on);
+                on_forget_action => |app, row| app.forget_action(row);
+                on_forget_actions => |app| app.forget_actions();
                 on_set_notes => |app, text| { app.keep(&USER_NOTES, text.to_string()); app.refresh_account() };
                 on_set_instructions => |app, text| { app.keep(&USER_INSTRUCTIONS, text.to_string()); app.refresh_account() };
                 on_off => |app| if let Some(shelf) = &app.shelf { shelf.switch_off() };
@@ -1073,6 +1080,7 @@ impl App {
         self.refresh_models();
         self.refresh_outside();
         self.refresh_account();
+        self.refresh_actions();
         if let Some(main) = &self.windows.borrow().main {
             // Only when the window opens: whoever is writing must not have the text put back under their hands.
             main.set_name(self.settings.get(&USER_NAME).into());
@@ -1670,10 +1678,12 @@ fn later_here(app: &App, run: impl FnOnce(&App) + 'static) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use helios_agent::NewTask;
+    use helios_agent::{Habits, NewTask};
     use helios_core::StopToken;
+    use helios_core::settings::SAVE_ACTIONS;
     use helios_platform::Keys;
     use helios_test::*;
+    use slint::Model as _;
     use slint::platform::{Platform, WindowAdapter, software_renderer::SoftwareRenderer};
     use std::sync::mpsc;
 
@@ -1904,6 +1914,38 @@ mod tests {
         let again = Settings::open(&b.folder.join("settings.json"));
         assert_eq!((again.get(&USER_INSTRUCTIONS).as_str(), again.get(&USER_ANSWERS)), ("Use metric units.", AnswerLength::Detailed));
         assert_eq!(main.get_initial(), "Y", "without a name it says You");
+    }
+
+    #[test]
+    fn saved_actions_are_listed_and_can_be_forgotten() {
+        let b = Bench::known("actions");
+        std::fs::create_dir_all(&b.folder).unwrap();
+        let file = b.folder.join("actions.json");
+        let step = r#"{"do":"press","keys":"cmd+t","times":1,"proof":"window"}"#;
+        let one = |wish: &str, last: u32| {
+            format!(
+                r#"{{"wish":"{wish}","app":"com.brave.Browser","name":"Brave Browser","host":"","anywhere":true,"uses":2,"last":{last},"failed":0,"steps":[{step}]}}"#
+            )
+        };
+        std::fs::write(&file, format!(r#"{{"version":1,"actions":[{},{}]}}"#, one("open new tab", 2), one("new window", 1))).unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+        b.app.keep_actions(Habits::open(&file));
+        let main = b.app.windows.borrow().main.as_ref().unwrap().clone_strong();
+        let words = || main.get_actions().iter().map(|row| row.words.to_string()).collect::<Vec<_>>();
+        assert!(main.get_saves_actions());
+        assert_eq!(words(), ["open new tab", "new window"]);
+        assert!(main.get_actions().row_data(0).unwrap().detail.starts_with("In Brave Browser. Used 2 times, last "));
+        main.invoke_forget_action(0);
+        assert_eq!((words(), Habits::open(&file).list().len()), (vec!["new window".to_string()], 1));
+        b.desk.answers.borrow_mut().push(false);
+        main.invoke_forget_actions();
+        assert_eq!(words().len(), 1);
+        b.desk.answers.borrow_mut().push(true);
+        main.invoke_forget_actions();
+        assert!(words().is_empty() && Habits::open(&file).list().is_empty());
+        main.invoke_set_saves_actions(false);
+        assert!(!b.app.settings.get(&SAVE_ACTIONS) && !main.get_saves_actions());
     }
 
     #[test]
