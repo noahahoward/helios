@@ -1345,3 +1345,20 @@ fn a_wish_left_out_is_given_back_once() {
     assert!(b.asked()[2].contains("not all of it is done: the note"), "{}", b.asked()[2]);
     assert_eq!(b.did(), ["page https://example.com", "remember I like tea"]);
 }
+
+#[test]
+fn what_comes_of_a_step_is_written_down_while_the_task_runs() {
+    let click = r#"{"say":"","do":"click","on":"e1","expect":""}"#;
+    let say = r#"{"say":"Once more.","do":"click","on":"e2","expect":""}"#;
+    let mut b = Bench::new("progress", bold(), &[USE, click, say, &says("It is bold.")]);
+    let progress = crate::progress::Progress::default();
+    Arc::get_mut(&mut b.answers).unwrap().progress = progress.clone();
+    ticks(&b);
+    let seen = Mutex::new(vec![]);
+    let task = NewTask { starting_app: Some(b.screen.world().tree.app.clone()), ..NewTask::new("make it bold") };
+    // It speaks before the second step, and the first one is written down by then.
+    b.answers.run(task, b.signal.token(), &|_| lock(&seen).extend(progress.steps().1));
+    let seen = seen.into_inner().unwrap();
+    assert!(seen.iter().any(|step: &String| step.starts_with("You clicked \"Bold\"")), "{seen:?}");
+    assert_eq!(progress.steps(), (1, vec![]), "nothing of it is kept afterwards");
+}

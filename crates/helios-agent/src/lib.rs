@@ -20,6 +20,7 @@ pub mod habits;
 pub mod journal;
 #[cfg(unix)]
 mod looks;
+pub mod progress;
 pub mod scene;
 #[cfg(unix)]
 pub mod screen;

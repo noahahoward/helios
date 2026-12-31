@@ -9,6 +9,7 @@ use crate::{
     habits::{Around, End, Habits},
     journal::Journal,
     looks,
+    progress::Progress,
     screen::{self, Screen, Seat},
     sites, sums,
     thinker::{self, Brief, Thinker, Thoughts, Why},
@@ -151,6 +152,14 @@ struct Record {
     deeds: Deeds,
     /// What searches have found.
     found: String,
+    /// Where the answer beside the task reads what has happened.
+    progress: Progress,
+}
+impl Record {
+    fn note(&mut self, line: &str) {
+        note(&mut self.happened, line);
+        self.progress.step(line);
+    }
 }
 
 /// What a tool has to say, and whether it did what it is for.
@@ -229,6 +238,7 @@ pub struct Answers {
     journal: Journal,
     habits: Option<Habits>,
     arcade: Option<Arcade>,
+    progress: Progress,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -239,6 +249,7 @@ impl Answers {
     pub fn new(engines: impl Into<Engines>, hands: Arc<dyn Hands>, signal: StopSignal, settings: Settings) -> Self {
         let journal = Journal::new(settings.clone());
         Self {
+            progress: Progress::default(),
             engines: engines.into(),
             hands,
             signal,
@@ -260,6 +271,12 @@ impl Answers {
     }
 
     /// With them what has worked once is done again without the model.
+    /// The answer beside a running task reads there what has come of its steps.
+    pub fn with_progress(mut self, progress: Progress) -> Self {
+        self.progress = progress;
+        self
+    }
+
     pub fn with_habits(mut self, habits: Habits) -> Self {
         self.habits = Some(habits);
         self
@@ -320,7 +337,7 @@ impl Answers {
             let call = Call::OpenApp(app.clone());
             let told = self.carry_out(&call, &Known { by_user: &task.request, outside: false }, stop)?;
             self.journal.note("helios", || format!("{} (without the model): {}", call.words(), told.line));
-            note(&mut record.happened, &format!("{}: {}", call.words(), told.line));
+            record.note(&format!("{}: {}", call.words(), told.line));
             record.deeds.used(&call, told.is_done, false);
             let text = format!("{app} is open.");
             self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), Claim::Done), None);
@@ -359,7 +376,7 @@ impl Answers {
             let played = played.inspect_err(|problem| self.journal.note("helios", || format!("did not play {name}: {:?} {}", problem.code, problem.detail)))?;
             self.journal.note("helios", || format!("played {name} (without the model): {played:?}"));
             let text = played.words();
-            note(&mut record.happened, &format!("played {name}: {text}"));
+            record.note(&format!("played {name}: {text}"));
             self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), Claim::Done), None);
             return Ok(Phase::Done(text));
         }
@@ -393,7 +410,7 @@ impl Answers {
             let ran = habits.replay(screen, task, &by_user, Around { find: &find, report, seen: &seen, stop }, &mut tried);
             for (action, verdict, line) in &tried {
                 record.deeds.acted(action, verdict.as_ref());
-                note(&mut record.happened, line);
+                record.note(line);
                 self.journal.note("helios", || format!("(saved action, without the model) {line}"));
             }
             if let Some(ran) = ran? {
@@ -698,7 +715,7 @@ impl Answers {
                 let line = sits.act(&step, stop);
                 self.journal.note("helios", || format!("{what}: {}", line.as_ref().map_or_else(Problem::message, String::clone)));
                 record.deeds.acted(&step.action, sits.verdict().filter(|_| line.is_ok()));
-                note(&mut record.happened, &format!("You {what}: {}", line.as_deref().unwrap_or("it was broken off")));
+                record.note(&format!("You {what}: {}", line.as_deref().unwrap_or("it was broken off")));
                 let line = line?;
                 read.note(&line);
                 self.signal.check(stop)?;
@@ -889,7 +906,7 @@ impl Answers {
                 _ => self.carry_out(&call, &known, stop),
             };
             self.journal.note("helios", || format!("{}: {}", call.words(), done.as_ref().map_or_else(Problem::message, |told| told.line.clone())));
-            note(&mut record.happened, &format!("{}: {}", call.words(), done.as_ref().map_or_else(Problem::message, |told| told.line.clone())));
+            record.note(&format!("{}: {}", call.words(), done.as_ref().map_or_else(Problem::message, |told| told.line.clone())));
             if !is_again || is_app {
                 let is_done = done.as_ref().is_ok_and(|told| told.is_done);
                 record.deeds.used(&call, is_done, !say.trim().is_empty());
@@ -963,7 +980,7 @@ impl Answers {
         }
         let claims = if matches!(end, Phase::NotDone(_)) { Claim::NotDone } else { claims.unwrap_or(Claim::Nothing) };
         if let Phase::NotDone(text) = &end {
-            note(&mut record.happened, text.strip_prefix(&said).unwrap_or_default().trim());
+            record.note(text.strip_prefix(&said).unwrap_or_default().trim());
         }
         self.keep(question, record, (said, claims), seen);
         Ok(end)
@@ -1035,7 +1052,7 @@ impl Answers {
             return Err(problem.clone());
         }
         self.journal.note(&name, || advice.as_ref().map_or_else(Problem::message, String::clone));
-        note(&mut record.happened, "A plan was asked for from the thinking model.");
+        record.note("A plan was asked for from the thinking model.");
         if advice.is_ok() {
             // It was written from what stands on screens, in files and on pages, so it counts like those.
             let mut talk = lock(&self.talk);
@@ -1062,7 +1079,7 @@ impl Answers {
         let call = Call::OpenPage(address.into());
         let told = self.carry_out(&call, &Known { by_user: &task.request, outside: false }, stop)?;
         self.journal.note("helios", || format!("{} (without the model): {}", call.words(), told.line));
-        note(&mut record.happened, &format!("{}: {}", call.words(), told.line));
+        record.note(&format!("{}: {}", call.words(), told.line));
         record.deeds.used(&call, told.is_done, false);
         if told.is_done { Ok(()) } else { Err(Problem::new(ErrorCode::PathNotAllowed)) }
     }
@@ -1285,7 +1302,8 @@ impl Runner for Answers {
         *lock(&self.added) = Some(VecDeque::new());
         let mut next = Some(task);
         while let Some(task) = next.take() {
-            let mut record = Record::default();
+            let mut record = Record { progress: self.progress.clone(), ..Record::default() };
+            self.progress.begin();
             let app = task.starting_app.as_ref().map_or("no app", |app| app.name.as_str());
             self.journal.note("user", || {
                 format!(
@@ -1309,6 +1327,7 @@ impl Runner for Answers {
                 record.happened.push(why);
                 self.keep(Message::new(Speaker::User, task.request.clone()), &record, (answer, Claim::NotDone), None);
             }
+            self.progress.end();
             let was_stopped = result.as_ref().is_err_and(|problem| problem.code == ErrorCode::Stopped);
             {
                 // One look: either an addition is found here, or it comes back to whoever brings it.
