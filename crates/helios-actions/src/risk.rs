@@ -7,6 +7,7 @@
 use crate::{
     Action, Combo, Group, Role,
     files::{self, File, Opens},
+    foreign,
     text::{self, Secret},
     vaults,
     words::{self, is, says},
@@ -308,7 +309,8 @@ fn press<'a>(facts: &Facts<'a>, target: Option<&'a Target>) -> Vec<Effect<'a>> {
     }
     let mut all = vec![Press(name(target))];
     all.extend((target.role == Role::Symbol).then_some(Anything));
-    if let Some(save) = facts.save.filter(|_| !target.role.is_content() && !is(&target.label, "cancel|new folder")) {
+    let is_way_out = is(&target.label, "cancel|new folder") || !facts.is_english && is(&target.label, foreign::WAY_OUT);
+    if let Some(save) = facts.save.filter(|_| !target.role.is_content() && !is_way_out) {
         all.push(Save(save.name.into()));
     }
     all
@@ -508,6 +510,11 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
     let is_headline = role == Role::Link && is_story && leads_to_a_page(name.leads_to, facts.page_address);
     let is_only_name = is_content || !in_page && matches!(role, Role::Tab | Role::Popup | Role::Disclosure) || is_headline;
     let hits = |list: &str| all.iter().any(|name| if is_only_name { is(name, list) } else { says(name, list) });
+    let is_way_abroad = !facts.is_english && all.iter().all(|name| is(name, foreign::WAY_OUT));
+    // In a dialog any name may be the yes, so there only the ways out count.
+    let is_harmless_abroad = !facts.is_english
+        && in_page
+        && all.iter().all(|name| is(name, foreign::WAY_OUT) || !facts.in_dialog && is(words::without_key(name), foreign::PAGE_HARMLESS));
     let is_switch = matches!(role, Role::Checkbox | Role::Radio);
     let mut found = vec![];
     let mut ask = |applies: bool, rule, category| {
@@ -536,28 +543,33 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
     let asks_more = || around().any(|text| says(text, words::ASKS_MORE) || words::is_price(text) || words::takes_away(text) || words::is_cut(text));
     let tells_of_cookies = || facts.nearby.iter().any(|text| words::count(text) >= 4 && says(text, "cookie|cookies"));
     let is_about_cookies = |name: &str| is(name, "accept|reject|decline|close|deny") && tells_of_cookies() && !asks_more();
-    let is_harmless = in_page
-        && all.iter().all(|name| is(words::without_key(name), words::PAGE_HARMLESS) || is_channel(name) || is_about_cookies(name) || ends_cookies(name));
+    let is_harmless = is_harmless_abroad
+        || in_page
+            && all.iter().all(|name| is(words::without_key(name), words::PAGE_HARMLESS) || is_channel(name) || is_about_cookies(name) || ends_cookies(name));
     let is_calculator = facts.app.eq_ignore_ascii_case("com.apple.calculator");
     let is_half_read = facts.is_half_read || facts.dialog.iter().any(|text| words::is_cut(text));
     // In a dialog any name may be the yes. Only the ways out are known.
-    let is_way_out = all.iter().all(|name| is(name, words::WAY_OUT));
+    let is_way_out = is_way_abroad || all.iter().all(|name| is(name, words::WAY_OUT));
+    // It hands something in and is nothing else. What a dialog asks before it is not understood.
+    let mut is_submit_abroad = false;
     if !is_harmless && !is_calculator {
         // A box to tick sends and buys nothing by itself.
-        ask(!is_switch && hits(words::SEND) || is_switch && hits("share"), "says send", Send);
-        ask(!is_switch && hits(words::PAY) || all.iter().any(|name| says(name, words::PAY_ALWAYS)), "says pay", Purchase);
-        ask(!is_content && has_price && (hits(words::YES) || hits(words::SUBMIT)), "yes to a price", Purchase);
+        ask(!is_switch && (hits(words::SEND) || hits(foreign::SEND)) || is_switch && hits("share"), "says send", Send);
+        ask(!is_switch && (hits(words::PAY) || hits(foreign::PAY)) || all.iter().any(|name| says(name, words::PAY_ALWAYS)), "says pay", Purchase);
+        ask(!is_content && has_price && (hits(words::YES) || hits(words::SUBMIT) || hits(foreign::SUBMIT)), "yes to a price", Purchase);
         // The Trash in the Dock only opens. What empties it says so.
         let is_the_trash = is_in_dock(facts, role) && is(name.label, "trash|bin");
-        ask(!is_the_trash && hits(words::DELETE) || facts.in_dialog && hits("replace"), "says delete", Delete);
+        ask(!is_the_trash && (hits(words::DELETE) || hits(foreign::DELETE)) || facts.in_dialog && hits("replace"), "says delete", Delete);
         // "OK" says nothing. What it means stands in the question.
         let takes_away = facts.dialog.iter().any(|text| words::takes_away(text));
-        let agrees = hits(words::YES) || hits(words::SUBMIT) || hits("proceed|go ahead");
+        let agrees = hits(words::YES) || hits(words::SUBMIT) || hits("proceed|go ahead") || hits(foreign::SUBMIT);
         ask(!is_content && takes_away && agrees, "yes to a question that deletes", Delete);
         ask(!is_content && agrees && is_half_read, "yes to a question nobody has read to its end", Category::Unknown);
-        ask(hits(words::INSTALL), "says install", Install);
+        ask(hits(words::INSTALL) || hits(foreign::INSTALL), "says install", Install);
         ask(hits(words::ACCOUNT), "says turn off", Security);
-        ask(!is_switch && hits(words::SUBMIT) && (in_page || group == Some(Group::Browser) || facts.has_typed_here), "says submit", Submit);
+        let may_submit = !is_switch && (in_page || group == Some(Group::Browser) || facts.has_typed_here);
+        ask(may_submit && (hits(words::SUBMIT) || hits(foreign::SUBMIT)), "says submit", Submit);
+        is_submit_abroad = may_submit && !facts.in_dialog && all.iter().all(|name| is(name, foreign::SUBMIT));
     }
     ask(!is_content && facts.in_dialog && is_half_read && !is_way_out, "a dialog nobody has read to its end", Category::Unknown);
     ask(all.iter().any(|name| words::is_disguised(name)), "letters in disguise", Category::Unknown);
@@ -565,7 +577,8 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
     // The Apple menu is reached from every app.
     ask(role == Role::MenuItem && hits("system settings|system preferences"), "opens the system settings", Security);
     let may_do_much = in_page || facts.in_dialog || role == Role::MenuItem || matches!(group, Some(Group::Mail | Group::Messaging | Group::Browser));
-    ask(!facts.is_english && !is_only_name && may_do_much, "another language", Category::Unknown);
+    let is_known_abroad = is_way_abroad || is_harmless_abroad || is_submit_abroad;
+    ask(!facts.is_english && !is_only_name && may_do_much && !is_known_abroad, "another language", Category::Unknown);
     ask(is_finder(facts) && matches!(role, Role::MenuItem | Role::SeenText) && !finder_knows(facts, name.label), "an item in Finder", Install);
     ask(
         matches!(group, Some(Group::Browser | Group::Mail | Group::Messaging)) && !in_page && hits("open|upload|choose|attach"),

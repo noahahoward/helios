@@ -1,4 +1,5 @@
-//! Names of controls and what they mean. English only: in any other language the rules ask instead of guessing.
+//! Names of controls and what they mean, in English. A few buttons of other languages are known as well, see `foreign`. What
+//! else is in another language is not guessed: the rules ask.
 
 use crate::text::is_invisible;
 
