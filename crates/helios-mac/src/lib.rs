@@ -4,6 +4,7 @@
 
 mod apps;
 mod cages;
+mod capture;
 mod computer;
 mod desk;
 mod displays;
@@ -18,6 +19,7 @@ mod shortcuts;
 
 pub use apps::MacApps;
 pub use cages::MacCages;
+pub use capture::{MacCapture, jpeg};
 pub use computer::MacComputer;
 pub use desk::MacDesk;
 pub use displays::displays;

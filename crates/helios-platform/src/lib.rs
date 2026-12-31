@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 pub mod desk;
 pub mod displays;
+pub mod picture;
 pub mod tree;
 
 pub use desk::{Choice, Desk, DeskNews};
