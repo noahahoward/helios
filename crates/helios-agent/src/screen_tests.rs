@@ -5,7 +5,7 @@ use helios_actions::Role;
 use helios_core::{Arbiter, Hold, Point, StopReason};
 use helios_engine::{Keeper, Model};
 use helios_fast::Fingers;
-use helios_platform::{App, AppId, Element, State as Is};
+use helios_platform::{App, AppId, Element, Input as _, State as Is};
 use helios_test::{FakeInput, FakeScreen, ScriptedEngine, control};
 use std::{
     path::PathBuf,
@@ -30,7 +30,7 @@ impl Hands for Log {
         if let Some(run) = lock(&self.1).take() {
             run();
         }
-        ["TextEdit", "Mail"].iter().find(|app| **app == name).map(|app| app.to_string())
+        ["TextEdit", "Mail"].iter().find(|app| app.to_lowercase() == name.to_lowercase()).map(|app| app.to_string())
     }
     fn open_app(&self, name: &str) -> Result<String, Problem> {
         self.note(format!("app {name}"))
@@ -56,6 +56,7 @@ struct Bench {
     answers: Arc<Answers>,
     engine: ScriptedEngine,
     screen: Arc<FakeScreen>,
+    input: Arc<FakeInput>,
     hands: Arc<Log>,
     signal: StopSignal,
     arbiter: Arbiter,
@@ -71,12 +72,13 @@ impl Bench {
         keeper.choose(Some(Model { name: "Holo".into(), weights: "/w".into(), vision: None, repairs: vec![] }));
         let screen = FakeScreen::new("com.apple.TextEdit", "TextEdit", elements);
         let approvals = Approvals::new(signal.clone());
+        let input = Arc::new(FakeInput::at(Point { x: 5.0, y: 5.0 }));
         let hand = Hand {
             cursor: None,
             reader: screen.clone(),
             apps: screen.clone(),
             around: screen.clone(),
-            fingers: Arc::new(Fingers::new(Arc::new(FakeInput::at(Point { x: 5.0, y: 5.0 })), arbiter.clone())),
+            fingers: Arc::new(Fingers::new(input.clone(), arbiter.clone())),
             approvals: approvals.clone(),
             arbiter: arbiter.clone(),
             signal: signal.clone(),
@@ -85,7 +87,7 @@ impl Bench {
         };
         let settings = Settings::open(&folder.join("settings.json"));
         let answers = Arc::new(Answers::new(keeper, hands.clone(), signal.clone(), settings).with_screen(Screen { hand, takeover: None }));
-        Self { answers, engine, screen, hands, signal, arbiter, approvals, folder }
+        Self { answers, engine, screen, input, hands, signal, arbiter, approvals, folder }
     }
     fn ask(&self, words: &str) -> Vec<Phase> {
         let phases = Mutex::new(vec![]);
@@ -604,7 +606,7 @@ fn going_to_an_app_is_not_working_in_it() {
     // Here that was all.
     let b = Bench::new("goes-only", bold(), &[mail, &claims("Mail is open.", "done")]);
     b.screen.world().installed = installed();
-    assert_eq!((b.last("open Mail, please"), b.asked().len()), (done("Mail is open."), 2));
+    assert_eq!((b.last("Mail, bitte"), b.asked().len()), (done("Mail is open."), 2));
 }
 
 /// The card says what will really happen, and nobody is asked about what was done already.
@@ -651,7 +653,7 @@ fn an_app_that_is_not_in_front_is_brought_there() {
     let b = Bench::new("behind", bold(), &[USE, USE, &says("It is in front.")]);
     b.screen.world().installed.push((AppId("com.apple.TextEdit".into()), "TextEdit".into(), "/Applications/TextEdit.app".into()));
     b.screen.before_read(1, |world| world.front = App { pid: 99, id: AppId("other".into()), name: "Other".into() });
-    assert_eq!(b.last("bring TextEdit to the front"), done("It is in front."));
+    assert_eq!(b.last("I want to see TextEdit"), done("It is in front."));
     assert!(b.screen.log().contains(&"open com.apple.TextEdit".into()));
 }
 
@@ -717,7 +719,7 @@ fn to_have_an_app_in_front_can_be_all() {
 #[test]
 fn an_app_that_is_in_front_already_is_in_front() {
     let b = Bench::new("front", bold(), &[USE, &claims("It is in front.", "done")]);
-    assert_eq!((b.last("bring TextEdit to the front"), b.asked().len()), (done("It is in front."), 2));
+    assert_eq!((b.last("show me TextEdit"), b.asked().len()), (done("It is in front."), 2));
 }
 
 /// The model wrote sentences about what it expected, read "something else happened", and pressed the same link four times.
@@ -753,7 +755,7 @@ fn an_app_is_found_although_nobody_knows_where_the_user_was() {
     b.screen.world().installed.push((AppId("com.apple.TextEdit".into()), "TextEdit".into(), "/Applications/TextEdit.app".into()));
     b.screen.world().front = App { pid: 1, id: AppId("helios".into()), name: "Helios".into() };
     let phases = Mutex::new(vec![]);
-    b.answers.run(NewTask::new("go to TextEdit"), b.signal.token(), &|phase| lock(&phases).push(phase));
+    b.answers.run(NewTask::new("I want to work in TextEdit"), b.signal.token(), &|phase| lock(&phases).push(phase));
     assert!(b.screen.log().contains(&"open com.apple.TextEdit".into()), "{:?}", b.asked().last());
 }
 
@@ -766,4 +768,38 @@ fn a_browser_comes_with_its_shortcuts() {
     b.screen.world().tree.app.id = AppId("com.brave.Browser".into());
     b.last("can you open a new tab?");
     assert!(b.asked()[1].contains("cmd+t opens a new tab"));
+}
+
+/// "Open messages" was answered with "I cannot open apps directly", again and again.
+#[test]
+fn opens_an_app_without_asking_a_model() {
+    let b = Bench::new("opens", bold(), &[&says("The mail from Ben is about the book.")]);
+    for words in ["open mail", "Can you open Mail, please?", "Bring Mail to the front!", "öffne Mail"] {
+        assert_eq!(b.last(words), done("Mail is open."), "{words}");
+        assert_eq!(b.did(), ["app Mail"], "{words}");
+    }
+    assert!(b.asked().is_empty(), "no model was needed");
+    // More than the name of an app is a matter for the model.
+    b.last("open mail from Ben and read it to me");
+    assert_eq!((b.asked().len(), b.did().len()), (1, 0));
+}
+
+/// The model said that it had moved the pointer, and there was no way to do that.
+#[test]
+fn moves_the_pointer_where_the_user_wants_it() {
+    let b = Bench::new("pointer", bold(), &[r#"{"say":"","do":"move_pointer","to":"bottom"}"#, &says("It is at the bottom.")]);
+    assert_eq!(b.last("move my cursor to the bottom of the screen"), done("It is at the bottom."));
+    assert_eq!(b.input.pointer(), Point { x: 500.0, y: 760.0 });
+    assert!(b.asked()[1].contains("The pointer is at the bottom of the screen now."));
+}
+
+#[test]
+fn a_cannot_is_not_repeated_for_ever() {
+    let cannot = r#"{"say":"","do":"answer","text":"I cannot do that.","claims":"not done"}"#;
+    let b = Bench::new("cannot", bold(), &[cannot, &says("Hello!"), &says("Hello again!")]);
+    b.ask("do something");
+    b.ask("and now?");
+    assert!(b.asked()[1].contains("What did not work before may work now"));
+    b.ask("hello");
+    assert!(!b.asked()[2].contains("What did not work before"), "it is said once");
 }

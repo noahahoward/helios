@@ -6,7 +6,7 @@
 use crate::{
     Answer, Approvals, Fact, Request,
     scene::{Moment, Scene},
-    tools::Private,
+    tools::{Private, Spot},
 };
 use helios_actions::{Action, Assessment, Category, Combo, Group, Level, Role, Step, text::Pieces};
 use helios_core::{Arbiter, Epoch, ErrorCode, Point, Problem, Rect, Result, StopSignal, StopToken, id::TaskId};
@@ -141,6 +141,16 @@ impl Hand {
             // What macOS says about an app that has quit is of no use to anybody.
             if self.apps.running().iter().any(|running| running.pid == app.pid) { problem } else { Problem::about(ErrorCode::AppQuit, &app.name) }
         })
+    }
+
+    /// Leads the pointer of the user to a part of the display it is on.
+    pub fn point(&self, to: Spot) -> Result<()> {
+        let from = self.fingers.pointer();
+        let display = self.around.display_at(from).ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;
+        let at = to.on(display);
+        let way: f64 = (at.x - from.x).hypot(at.y - from.y);
+        let seconds = (0.15 + way / 3200.0).min(0.45);
+        self.fingers.glide(at, seconds, self.arbiter.epoch())
     }
 
     /// Before the first look at an app. A browser shows what is in its page only after it was asked for it.

@@ -296,4 +296,7 @@ impl Surroundings for FakeScreen {
     fn is_english(&self) -> bool {
         true
     }
+    fn display_at(&self, _: Point) -> Option<Rect> {
+        Some(Rect::new(0.0, 0.0, 1000.0, 800.0))
+    }
 }

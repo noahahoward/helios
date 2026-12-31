@@ -33,6 +33,7 @@ fn deed(call: &Call) -> Option<&'static str> {
         Call::OpenPage(_) => Some("opening the page"),
         Call::Timer { .. } => Some("the reminder"),
         Call::Remember(_) => Some("the note"),
+        Call::Pointer(_) => Some("moving the pointer"),
         Call::Answer(_) | Call::Calculate(_) | Call::Search(_) | Call::UseApp(_) | Call::Ask(_) => None,
     }
 }

@@ -20,8 +20,8 @@ what has changed for the user goes into `CHANGELOG.md`.
 - [ ] Other people talking near the microphone: better listening gets about one word in ten wrong then. A filter that knows the voice of
       the user would help.
 - [ ] Ask a browser for its page already when the bar opens over it. The first look at one takes about two seconds.
-- [ ] MiniCPM5 15B said once that it had written a text and had done nothing. An answer that claims something was done should be
-      compared with what was done.
+- [ ] An answer that claims more than was done (one of two things) is not noticed.
+- [ ] Measure how often small models are wrong about what their answer claims, and whether the list of English words is still needed.
 - [ ] Qwen3.5 2B looks into the app in front too often (19 of 26 everyday sentences right, the others 22 to 26).
 - [ ] What is said into an answer can begin with up to 0.8 s of Helios' own words.
 - [ ] Text scrolled out of sight in a dialog of the system is not noticed.
@@ -30,7 +30,9 @@ what has changed for the user goes into `CHANGELOG.md`.
 
 - [ ] The separate browser window and small controllers for fast jobs, connected to the app. Before that: ask the browser itself
       whether anything on the page was not read (closed parts of a page, text made by its style sheet).
-- [ ] A bigger helper model for big jobs.
+- [ ] A stronger model that thinks for the quick one: for big jobs, deep analysis and after repeated errors.
+- [ ] Talk with the user while a task goes on, and notice what was not meant for Helios.
+- [ ] Small programs the model writes for games and other fast things, with a list where they can be ended.
 - [ ] Pictures: look at a window whose controls cannot be read, and click there.
 - [ ] Wait for a missing permission instead of ending the task.
 - [ ] Rules for names of buttons in other languages than English.

@@ -72,6 +72,13 @@ unsafe extern "C" {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CGPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct CGRect {
     pub x: f64,
@@ -86,6 +93,7 @@ unsafe extern "C" {
     pub fn CGRequestScreenCaptureAccess() -> bool;
     pub fn CGDisplayBounds(display: u32) -> CGRect;
     pub fn CGMainDisplayID() -> u32;
+    pub fn CGGetDisplaysWithPoint(point: CGPoint, most: u32, displays: *mut u32, count: *mut u32) -> i32;
     pub fn CGSessionCopyCurrentDictionary() -> Ref;
 }
 
