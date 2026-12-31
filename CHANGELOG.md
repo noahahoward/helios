@@ -4,6 +4,17 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.8.0 — 2026-12-31
+Still in progress, and still no app to download.
+- Helios can understand you far better than with the dictation of the Mac, also with noise and other people talking. Get it once under
+  Settings, Voice, Better listening. It runs only on your computer and is loaded only while you talk.
+
+## 0.7.2 — 2026-12-31
+Still in progress, and still no app to download.
+- An app that Helios brings to the front stays there. Its own bar pushed the app from before over it again.
+- Helios sees what is in the pages of Brave, Chrome, Edge and apps made like them. Before, it often saw only the bars around the page.
+- Play and Pause: a button that has done what you wanted is not pressed a second time, which would undo it.
+
 ## 0.7.1 — 2026-12-31
 Still in progress, and still no app to download.
 - Very long rows of numbers no longer slow Helios down.

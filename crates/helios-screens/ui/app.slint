@@ -256,9 +256,13 @@ export component SettingsWindow inherits Framed {
     in property <bool> voice-corner <=> view.voice-corner;
     in property <string> voice-problem <=> view.voice-problem;
     in property <string> voice-fix <=> view.voice-fix;
+    in property <string> dictation <=> view.dictation;
+    in property <string> dictation-button <=> view.dictation-button;
+    in property <bool> dictation-failed <=> view.dictation-failed;
     callback set-replies <=> view.set-replies;
     callback set-voice-corner <=> view.set-voice-corner;
     callback change-voice <=> view.change-voice;
+    callback change-dictation <=> view.change-dictation;
     callback fix-voice <=> view.fix-voice;
     // Brings this part of the page into view.
     public function show-voice() { view.show-voice(); }

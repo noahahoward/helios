@@ -30,9 +30,12 @@ pub struct VoiceParts {
     pub sound: Arc<dyn Sound>,
     pub listener: Box<dyn Listener>,
     pub speaker: Box<dyn Speaker>,
+    /// The model that can listen instead of the system. `listener` knows by itself when it is there.
+    pub dictation: Option<Shelf>,
 }
 
 pub(super) struct Voice {
+    pub(super) dictation: Option<Shelf>,
     control: RefCell<VoiceControl>,
     news: mpsc::Receiver<News>,
     pub(super) orb: OrbWindow,
@@ -67,7 +70,20 @@ impl Voice {
                 });
             }
         };
+        if let Some(dictation) = &parts.dictation {
+            let waits = Arc::new(AtomicBool::new(false));
+            dictation.on_news(move || {
+                if !waits.swap(true, SeqCst) {
+                    let waits = waits.clone();
+                    later(move |app| {
+                        waits.store(false, SeqCst);
+                        app.refresh_settings();
+                    });
+                }
+            });
+        }
         Ok(Self {
+            dictation: parts.dictation,
             stops: Cell::new(arbiter.stops()),
             control: RefCell::new(VoiceControl::new(arbiter, parts.sound, parts.listener, parts.speaker, tell)),
             news,
@@ -308,6 +324,7 @@ impl App {
         // A window that appears takes the keyboard from the other windows of Helios. It has to go back at once.
         let has_card = self.card_shown.get().is_some() && self.desk.has_keyboard(&self.card_window.window().window_handle());
         let typing_in = self.window_with_keyboard().filter(|_| !is_elsewhere);
+        let front = self.apps.front().map(|app| app.pid);
         if voice.orb.show().is_err() {
             return false;
         }
@@ -327,7 +344,7 @@ impl App {
             if has_card {
                 app.raise_card();
             } else if let Some(name) = typing_in {
-                app.bring_back(name);
+                app.bring_back(name, front);
             }
         });
         true
@@ -444,9 +461,27 @@ impl App {
         connect!(self, window,
             on_set_replies => |app, index| app.keep(&SPOKEN_REPLIES, words::REPLIES[index.clamp(0, 3) as usize]);
             on_set_voice_corner => |app, on| { app.keep(&VOICE_CORNER, on); app.watch_corners() };
+            on_change_dictation => |app| app.change_dictation();
             on_change_voice => |app| app.desk.open_page(SystemPage::Voice);
             on_fix_voice => |app| if let Some(page) = app.voice_fix().and_then(|fix| fix.page) { app.desk.open_page(page) };
         );
+    }
+
+    /// The one button for it: get it, wait, go on, or give it back.
+    fn change_dictation(&self) {
+        let Some(shelf) = self.voice.as_ref().and_then(|voice| voice.dictation.as_ref()) else { return };
+        let Some(row) = shelf.rows().into_iter().next() else { return };
+        let name = &row.entry.name;
+        match row.standing {
+            Standing::Away | Standing::Paused(_) => shelf.download(name),
+            Standing::Coming(_) => shelf.pause(name),
+            Standing::Here => shelf.choose(name),
+            Standing::On => {
+                self.end_voice(); // it may be listening
+                shelf.remove(name);
+            }
+        }
+        self.refresh_settings();
     }
 
     fn voice_fix(&self) -> Option<words::Fix> {
@@ -457,6 +492,12 @@ impl App {
         let replies: SpokenReplies = self.settings.get(&SPOKEN_REPLIES);
         window.set_replies(words::REPLIES.iter().position(|one| *one == replies).unwrap_or_default() as i32);
         window.set_voice_corner(self.settings.get(&VOICE_CORNER));
+        if let Some(row) = self.voice.as_ref().and_then(|voice| voice.dictation.as_ref()).and_then(|shelf| shelf.rows().into_iter().next()) {
+            let (detail, button) = words::dictation(&row);
+            window.set_dictation(detail.into());
+            window.set_dictation_button(button.into());
+            window.set_dictation_failed(row.problem.is_some());
+        }
         let fix = self.voice_fix();
         window.set_voice_fix(fix.as_ref().map(|fix| fix.button).unwrap_or_default().into());
         window.set_voice_problem(fix.map(|fix| fix.words).unwrap_or_default().into());

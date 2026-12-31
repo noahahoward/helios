@@ -431,6 +431,16 @@ pub fn read() -> Result<(), Box<dyn Error>> {
             report += &format!("## {name}: does not run\n");
             continue;
         };
+        let count = || reader.read(&app, limits).map_or(0, |tree| tree.elements.len());
+        let (before, start) = (count(), Instant::now());
+        if reader.wake(&app) {
+            report += &format!("## {name}: asleep with {before} controls. Awake");
+            while start.elapsed() < Duration::from_secs(4) {
+                report += &format!(", {} ms: {}", start.elapsed().as_millis(), count());
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            report += "\n";
+        }
         let mut times = vec![];
         let tree = loop {
             let start = Instant::now();
@@ -568,6 +578,9 @@ fn numbers(shot: &dyn Fn() -> helios_platform::Shot, mut elements: Vec<helios_pl
 /// `helios --hear FILE`: the voice of the system speaks ten sentences into memory and the dictation of the system writes them down,
 /// through the same parts as in the app. Opens no microphone, plays nothing and never asks for a permission. The file gets
 /// numbers only. Start it with `open`, so that the permission of Helios counts and not that of the terminal.
+///
+/// With `RECORDINGS…` after it, WAV files (16 bits, one channel) with a text file of the same name beside each, those are
+/// heard, and the file also gets what was understood.
 pub fn hear() -> Result<(), Box<dyn Error>> {
     use helios_mac::{MacListener, MacSpeaker, run_main_loop};
     use helios_platform::{Clip, Listener, Permission, Permissions, Speaker};
@@ -599,21 +612,43 @@ pub fn hear() -> Result<(), Box<dyn Error>> {
     }
 
     let file = std::env::args().nth(2).ok_or("helios --hear FILE")?;
-    let (speaker, listener) = (MacSpeaker::default(), MacListener::new("en-US"));
+    let (speaker, system) = (MacSpeaker::default(), MacListener::new("en-US"));
+    let works_here = system.works_here();
+    let mut recordings: Vec<_> = std::env::args().skip(3).collect();
+    // `model` instead of the first recording: the model that is on this computer listens, and not the system.
+    let listener: Box<dyn Listener> = if recordings.first().is_some_and(|word| word == "model") {
+        recordings.remove(0);
+        let settings = Settings::open(&std::env::temp_dir().join(format!("helios-hear-{}.json", std::process::id())));
+        settings.set(&helios_ui::shelf::DICTATION, &helios_models::catalog::dictation(helios_platform::Computer::memory(&helios_mac::MacComputer)).name)?;
+        crate::parts::voice(&settings).listener
+    } else {
+        Box::new(system)
+    };
     let ready = listener.ready();
     let state = |code: Option<&'static str>| code.unwrap_or("yes");
     let mut report = format!(
         "microphone and dictation allowed: {:?}\nworks without the internet: {:?}\nready: {}\n",
         MacPermissions.state(Permission::Microphone),
-        listener.works_here(),
+        works_here,
         state(ready.as_ref().err().map(|problem| problem.code.word()))
     );
     let (mut wrong, mut total, mut times) = (0, 0, vec![]);
-    for (number, sentence) in (1u32..).zip(SENTENCES) {
-        let (tell, told) = channel();
+    let recorded = |file: &String| -> Result<(String, Clip), Box<dyn Error>> {
+        let bytes = fs::read(file)?;
+        let rate = u32::from_le_bytes(bytes.get(24..28).ok_or("no WAV file")?.try_into()?);
+        let samples = bytes[44..].as_chunks::<2>().0.iter().map(|two| f32::from(i16::from_le_bytes(*two)) / 32768.0).collect();
+        Ok((fs::read_to_string(std::path::Path::new(file).with_extension("txt"))?, Clip { rate, samples }))
+    };
+    let count = if recordings.is_empty() { SENTENCES.len() } else { recordings.len() };
+    for (number, at) in (1u32..).zip(0..count) {
         let start = Instant::now();
-        speaker.speak(sentence, Box::new(move |clip| _ = tell.send(clip)));
-        let clip = wait(&told).ok_or("the voice did not answer")??;
+        let (sentence, clip) = if let Some(file) = recordings.get(at) {
+            recorded(file)?
+        } else {
+            let (tell, told) = channel();
+            speaker.speak(SENTENCES[at], Box::new(move |clip| _ = tell.send(clip)));
+            (SENTENCES[at].to_string(), wait(&told).ok_or("the voice did not answer")??)
+        };
         report += &format!("{number}: {} ms of speech made in {} ms", clip.lasts().as_millis(), start.elapsed().as_millis());
         if ready.is_ok() {
             let (tell, told) = channel();
@@ -637,9 +672,12 @@ pub fn hear() -> Result<(), Box<dyn Error>> {
                 }
             };
             let time = end.elapsed().as_millis();
-            let (bad, all) = wrong_words(sentence, heard.as_deref().unwrap_or_default());
+            let (bad, all) = wrong_words(&sentence, heard.as_deref().unwrap_or_default());
             (wrong, total) = (wrong + bad, total + all);
             times.push(time);
+            if !recordings.is_empty() {
+                report += &format!(", heard: {}", heard.as_deref().unwrap_or_default());
+            }
             report += &format!(", {bad} of {all} words wrong, final after {time} ms, {}", state(heard.err()));
         }
         report += "\n";

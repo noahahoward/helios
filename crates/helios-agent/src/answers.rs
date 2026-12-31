@@ -5,6 +5,7 @@ use crate::{
     act::Verdict,
     approval,
     deeds::{self, Deeds},
+    journal::Journal,
     screen::{self, Screen, Seat},
     sums,
     tools::{self, Call, Claim, Private, Reply, Tool},
@@ -21,6 +22,7 @@ use helios_engine::{
 use std::{
     collections::VecDeque,
     fs,
+    path::PathBuf,
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
@@ -183,6 +185,7 @@ pub struct Answers {
     /// What the user has added to the running task. None if nothing runs that would look for it.
     added: Mutex<Option<VecDeque<NewTask>>>,
     talk: Mutex<Talk>,
+    journal: Journal,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -191,7 +194,14 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Answers {
     pub fn new(engines: impl Into<Engines>, hands: Arc<dyn Hands>, signal: StopSignal, settings: Settings) -> Self {
-        Self { engines: engines.into(), hands, signal, settings, screen: None, added: Mutex::default(), talk: Mutex::default() }
+        let journal = Journal::new(settings.clone());
+        Self { engines: engines.into(), hands, signal, settings, screen: None, added: Mutex::default(), talk: Mutex::default(), journal }
+    }
+
+    /// Where whole conversations go if the user has switched that on.
+    pub fn with_journal(mut self, folder: PathBuf) -> Self {
+        self.journal = self.journal.into_folder(folder);
+        self
     }
 
     /// With it the model here can work in apps. One outside never sees a window.
@@ -280,7 +290,7 @@ impl Answers {
                 sits.work.by_user = by_user.clone();
                 let may_go_on = sits.may_go_on(stop);
                 self.signal.check(stop)?;
-                match sits.look(report) {
+                match sits.look(report, stop) {
                     Ok(window) => {
                         // From here on everything counts as something from outside, before the model has read a word of it.
                         outside = true;
@@ -341,6 +351,10 @@ impl Answers {
                     report(Phase::Answering(bare(&text).into()));
                 }
             })?;
+            self.journal.note(&name, || {
+                let sees = seat.as_ref().and_then(Seat::app_and_size).map_or_else(String::new, |(app, size)| format!("(sees {size} controls of {app}) "));
+                sees + &reply.text
+            });
             let action = choices.as_ref().filter(|_| !reply.is_cut_off).and_then(|choices| {
                 let json = helios_core::Json::parse(reply.text.trim().as_bytes()).ok()?;
                 let say = bare(json.get("say").and_then(helios_core::Json::as_str).unwrap_or_default()).to_string();
@@ -359,6 +373,7 @@ impl Answers {
                 }
                 let what = sits.describe(&step.action);
                 let line = sits.act(&step, stop);
+                self.journal.note("helios", || format!("{what}: {}", line.as_ref().map_or_else(Problem::message, String::clone)));
                 record.deeds.acted(&step.action, sits.verdict().filter(|_| line.is_ok()));
                 note(&mut record.happened, &format!("You {what}: {}", line.as_deref().unwrap_or("it was broken off")));
                 let line = line?;
@@ -414,6 +429,7 @@ impl Answers {
                     messages.push(Message::new(Speaker::Model, reply.text));
                     let why = if record.deeds.has_gaps() { GAPS } else { GIVEN_BACK };
                     messages.push(Message::new(Speaker::User, why.to_string() + if may == May::Answer { TOO_LATE } else { DO_IT_NOW }));
+                    self.journal.note("helios", || format!("the answer was given back, claims {claims:?}, {:?}", record.deeds));
                     report(Phase::Thinking);
                     continue;
                 }
@@ -468,8 +484,10 @@ impl Answers {
                         }),
                     };
                     went.map(|(line, verdict)| {
+                        let is_all = is_only_about(name, &wish(&by_user, said_before));
                         match verdict {
-                            Some(Verdict::Confirmed) => record.deeds.went(is_only_about(name, &wish(&by_user, said_before))),
+                            Some(Verdict::Confirmed) => record.deeds.went(is_all),
+                            None if seat.is_some() && is_all => record.deeds.went(is_all), // it was in front already
                             Some(Verdict::Declined) => {
                                 record.deeds.is_declined = true;
                                 declined.extend(app.map(|app| (app, by_user.len())));
@@ -488,6 +506,7 @@ impl Answers {
                 }),
                 _ => self.carry_out(&call, &known, stop),
             };
+            self.journal.note("helios", || format!("{}: {}", call.words(), done.as_ref().map_or_else(Problem::message, |told| told.line.clone())));
             note(&mut record.happened, &format!("{}: {}", call.words(), done.as_ref().map_or_else(Problem::message, |told| told.line.clone())));
             if !is_again || is_app {
                 let is_done = done.as_ref().is_ok_and(|told| told.is_done);
@@ -679,9 +698,18 @@ fn note(happened: &mut Vec<String>, line: &str) {
     happened.push(line.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(LONGEST_HAPPENED).collect());
 }
 
-/// "Open Mail, please": the user wants the app and nothing else. Longer wishes want something in it.
+/// "Open Mail, please": the user wants the app in front and nothing else. Longer wishes want something in it. If this is wrong, the
+/// model is only asked once more.
 fn is_only_about(app: &str, wish: &str) -> bool {
-    tools::is_named(app, wish) && words(wish).count() <= words(app).count() + 2
+    let said: Vec<_> = words(wish).collect();
+    let has = |any: &[&str]| said.iter().any(|word| any.contains(&word.as_str()));
+    let most = match () {
+        () if has(&["and", "then", "write", "type"]) => 1,
+        () if has(&["front", "foreground", "focus", "switch", "launch"]) => 7,
+        () if has(&["open"]) => 4,
+        () => 2,
+    };
+    tools::is_named(app, wish) && said.len() <= words(app).count() + most
 }
 
 fn page_address(name: &str) -> String {
@@ -724,7 +752,20 @@ impl Runner for Answers {
         let mut next = Some(task);
         while let Some(task) = next.take() {
             let mut record = Record::default();
+            let app = task.starting_app.as_ref().map_or("no app", |app| app.name.as_str());
+            self.journal.note("user", || {
+                format!(
+                    "({:?}, from {app}, to {}) {}",
+                    task.origin,
+                    self.engines.choose().map_or_else(|_| "nobody".into(), |engine| engine.name()),
+                    task.request
+                )
+            });
             let result = self.answer(&task, stop, report, &mut record);
+            self.journal.note("end", || match &result {
+                Ok(phase) => format!("{phase:?}"),
+                Err(problem) => format!("{:?}: {}", problem.code, problem.message()),
+            });
             if let Err(problem) = &result {
                 // Otherwise the next question would be about something the model has never heard of.
                 let (why, answer) = match problem.code {

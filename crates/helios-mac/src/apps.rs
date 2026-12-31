@@ -40,6 +40,16 @@ impl MacApps {
     }
 }
 
+/// Whether the app is made of Chromium, like most browsers and everything made with Electron: they all bring the same helper.
+pub(crate) fn shows_pages_only_when_asked(app: &App) -> bool {
+    autoreleasepool(|_| {
+        let place = running(app).ok()?.bundleURL()?.path()?.to_string();
+        let mut parts = Path::new(&place).join("Contents/Frameworks").read_dir().ok()?.flatten();
+        Some(parts.any(|part| part.path().join("Helpers/chrome_crashpad_handler").exists()))
+    })
+    .unwrap_or(false)
+}
+
 impl Browsers for MacApps {
     fn usual(&self) -> Option<AppId> {
         autoreleasepool(|_| {

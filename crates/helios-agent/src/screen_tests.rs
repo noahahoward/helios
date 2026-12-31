@@ -5,7 +5,7 @@ use helios_actions::Role;
 use helios_core::{Arbiter, Hold, Point, StopReason};
 use helios_engine::{Keeper, Model};
 use helios_fast::Fingers;
-use helios_platform::{Element, State as Is};
+use helios_platform::{App, AppId, Element, State as Is};
 use helios_test::{FakeInput, FakeScreen, ScriptedEngine, control};
 use std::{
     path::PathBuf,
@@ -643,4 +643,79 @@ fn a_no_to_an_app_is_a_no() {
         *lock(&cards) = 0;
         assert_eq!((b.last("write to Ben"), *lock(&cards), b.did()), (done("I did not open it."), 1, vec![]), "{second}");
     }
+}
+
+/// The app was named, but another one lies over it. "You work there already" helps nobody.
+#[test]
+fn an_app_that_is_not_in_front_is_brought_there() {
+    let b = Bench::new("behind", bold(), &[USE, USE, &says("It is in front.")]);
+    b.screen.world().installed.push((AppId("com.apple.TextEdit".into()), "TextEdit".into(), "/Applications/TextEdit.app".into()));
+    b.screen.before_read(1, |world| world.front = App { pid: 99, id: AppId("other".into()), name: "Other".into() });
+    assert_eq!(b.last("bring TextEdit to the front"), done("It is in front."));
+    assert!(b.screen.log().contains(&"open com.apple.TextEdit".into()));
+}
+
+/// The owner's browser showed only its own bars, and the model said that there was no pause button.
+#[test]
+fn the_page_of_a_browser_is_there_at_the_first_look() {
+    let b = Bench::new("asleep", bold(), &[USE, &says("There is a pause button.")]);
+    let page = vec![Element { in_page: true, ..control(Role::Button, "Pause", 5) }];
+    b.screen.world().asleep = Some((3, page));
+    assert_eq!(b.last("pause the video"), done("There is a pause button."));
+    assert!(b.asked()[1].contains("Pause"), "{}", b.asked()[1]);
+    // One that has nothing to show does not hold up anybody for long.
+    let b = Bench::new("asleep-empty", bold(), &[USE, &says("Nothing there.")]);
+    b.screen.world().asleep = Some((usize::MAX, vec![]));
+    let start = std::time::Instant::now();
+    assert_eq!(b.last("pause the video"), done("Nothing there."));
+    assert!(start.elapsed() < Duration::from_secs(5));
+}
+
+/// Seen by the owner: a video was played and paused again and again.
+#[test]
+fn what_has_worked_is_not_undone_by_pressing_it_again() {
+    let b = Bench::new("flips", vec![control(Role::Button, "Play", 0)], &[USE, CLICK, CLICK, &says("It plays.")]);
+    b.screen.on_press("Play", |world| world.tree.elements[0] = control(Role::Button, "Pause", 0));
+    b.screen.on_press("Pause", |world| world.tree.elements[0] = control(Role::Button, "Play", 0));
+    assert_eq!(b.last("play the video"), done("It plays."));
+    assert_eq!(b.screen.world().tree.elements[0].label, "Pause", "it still plays");
+    assert!(b.asked()[3].contains("would undo it"), "{}", b.asked()[3]);
+    // A box that is on is the same.
+    let click = CLICK.replace("e1", "e2");
+    let mut elements = bold();
+    elements[1].actions = vec![helios_platform::Action::Press];
+    let b = Bench::new("flips-box", elements, &[USE, &click, &click, &says("It is on.")]);
+    b.screen.on_press("Wrap", |world| {
+        let states = &mut world.find("Wrap").unwrap().states;
+        if states.contains(&Is::On) { states.clear() } else { states.push(Is::On) }
+    });
+    assert_eq!(b.last("wrap the lines"), done("It is on."));
+    assert!(b.screen.world().tree.elements[1].states.contains(&Is::On));
+    // "Next" stays "Next", and may be pressed as often as it takes.
+    let b = Bench::new("next", vec![control(Role::Button, "Next", 0), control(Role::Text, "1", 1)], &[USE, CLICK, CLICK, CLICK, &says("Page 4.")]);
+    b.screen.on_press("Next", |world| {
+        let page = &mut world.tree.elements[1].label;
+        *page = (page.parse::<u32>().unwrap() + 1).to_string();
+    });
+    assert_eq!(b.last("go to page 4"), done("Page 4."));
+    assert_eq!(b.screen.world().tree.elements[1].label, "4");
+}
+
+#[test]
+fn to_have_an_app_in_front_can_be_all() {
+    for wish in
+        ["open Mail", "Mail, bitte", "can you open Mail please?", "bring Mail to the foreground", "Can you bring Mail to the front now?", "switch to Mail"]
+    {
+        assert!(is_only_about("Mail", wish), "{wish}");
+    }
+    for wish in ["open Mail and write hello", "write hello in Mail", "open Notes", "tell Ada in Mail that I am late", "switch to Mail, then write to Ada"] {
+        assert!(!is_only_about("Mail", wish), "{wish}");
+    }
+}
+
+/// The user has asked from this very app, so there was nothing to open.
+#[test]
+fn an_app_that_is_in_front_already_is_in_front() {
+    let b = Bench::new("front", bold(), &[USE, &claims("It is in front.", "done")]);
+    assert_eq!((b.last("bring TextEdit to the front"), b.asked().len()), (done("It is in front."), 2));
 }
