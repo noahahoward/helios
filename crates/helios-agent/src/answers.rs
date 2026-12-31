@@ -124,7 +124,12 @@ impl Answers {
         let name = engine.name();
         // What stands on the screen of the user goes to nobody else.
         let apps = self.screen.as_ref().filter(|_| engine.recipient().is_none());
-        let front = task.starting_app.as_ref().filter(|_| apps.is_some()).map(|app| format!(". {} is in front", app.name)).unwrap_or_default();
+        let front = task
+            .starting_app
+            .as_ref()
+            .filter(|_| apps.is_some())
+            .map(|app| format!(". The app in front is {}; if the user names no app, it is about that one", app.name))
+            .unwrap_or_default();
         let question = question(task, engine.sees(), &(self.hands.now() + &front))
             .map_err(|problem| if problem.code == ErrorCode::ModelCannotSee { engine.cannot_see() } else { problem })?;
         if !engine.is_ready() {
@@ -224,7 +229,7 @@ impl Answers {
             })?;
             let action = choices.as_ref().filter(|_| !reply.is_cut_off).and_then(|choices| {
                 let json = helios_core::Json::parse(reply.text.trim().as_bytes()).ok()?;
-                let say = json.get("say").and_then(helios_core::Json::as_str).unwrap_or_default().trim().to_string();
+                let say = bare(json.get("say").and_then(helios_core::Json::as_str).unwrap_or_default()).to_string();
                 Some((say, choices.read(&json)?.ok()?))
             });
             if let (Some((say, step)), Some(sits)) = (action, &mut seat) {
@@ -245,7 +250,7 @@ impl Answers {
             } else {
                 tools::parse(&reply.text, &offered)
             };
-            let Reply { say, call } = match call {
+            let Reply { say, call } = match call.map(|reply| Reply { say: bare(&reply.say).into(), ..reply }) {
                 Ok(reply) => reply,
                 Err(_) if failures < 2 => {
                     failures += 1;
@@ -259,8 +264,8 @@ impl Answers {
                     messages.push(Message::new(Speaker::User, LOOK_AGAIN));
                     continue;
                 }
-                let text = if text.trim().is_empty() { say } else { text };
-                break text.trim().to_string();
+                let text = if bare(&text).is_empty() { say } else { text };
+                break bare(&text).to_string();
             }
             steps += 1;
             if !say.trim().is_empty() {
@@ -413,6 +418,11 @@ impl Answers {
 fn result(text: &str) -> Message {
     let mark = helios_core::id::TaskId::new().0;
     Message::new(Speaker::User, format!("[{mark} begins: result]\n{text}\n[{mark} ends]"))
+}
+
+/// Some models put a colon in front, because they continue a form that was begun for them.
+fn bare(say: &str) -> &str {
+    say.trim_start_matches([':', ' ']).trim_end()
 }
 
 /// Puts something behind the last message, which is always one to the model.

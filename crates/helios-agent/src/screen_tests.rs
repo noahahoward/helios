@@ -138,7 +138,7 @@ fn works_in_an_app_and_answers() {
     assert!(phases.contains(&Phase::Reading("TextEdit".into())) && phases.contains(&Phase::Saying("Making it bold.".into())));
     assert_eq!(b.screen.log(), ["press bold"]);
     let asked = b.asked();
-    assert!(asked[0].contains("TextEdit is in front.") && !asked[0].contains("begins: screen"), "no window before the model wants one");
+    assert!(asked[0].contains("The app in front is TextEdit") && !asked[0].contains("begins: screen"), "no window before the model wants one");
     assert!(!asked[0].contains(r#"\\\"click\\\""#) && asked[1].contains(r#"\\\"click\\\""#), "actions only with a window: {}", asked[0]);
     assert!(asked[2].contains(r#"confirmed: \"Wrap\" is new or has changed"#));
     assert!(asked[1..].iter().all(|asked| asked.matches("begins: screen of TextEdit").count() == 1), "only the newest window");
@@ -310,6 +310,26 @@ fn asks_before_it_sends_and_takes_no_for_an_answer() {
     });
     assert_eq!(b.last("write to Ada"), done("I did not send it."), "the user knows what they decided");
     assert_eq!(b.screen.log(), Vec::<String>::new());
+}
+
+/// Seen with a real model: it said "it is done" again and again and called for the same app each time.
+#[test]
+fn comes_to_an_end_with_a_model_that_does_not_stop() {
+    let mut script = vec![USE, CLICK];
+    script.extend([USE; 6]);
+    let done_now = says(": It is bold.");
+    script.push(&done_now);
+    let b = Bench::new("endless", bold(), &script);
+    ticks(&b);
+    assert_eq!(b.last("make it bold"), done("It is bold."));
+    assert!(b.asked()[2].contains("answer now") && !b.asked()[8].contains(r#"\\\"use_app\\\""#), "only an answer is left");
+}
+
+#[test]
+fn takes_no_field_for_an_app() {
+    let b = Bench::new("field", bold(), &[r#"{"say":": Opening Wrap","do":"use_app","name":"Wrap"}"#, USE, &says("Yes.")]);
+    let phases = b.ask("is Wrap on?");
+    assert!(b.asked()[1].contains("call use_app with the name TextEdit") && phases.contains(&Phase::Saying("Opening Wrap".into())), "{phases:?}");
 }
 
 #[test]

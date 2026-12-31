@@ -19,6 +19,8 @@ use std::{
 const MANY_STEPS: usize = 40;
 /// So often in a row nothing may come of it.
 const MOST_FAILURES: usize = 6;
+/// Small models see that something has worked and still do not stop.
+const DONE_YET: &str = "\nIf that was all the user wanted, answer now. Otherwise do the next thing.";
 const AGAIN: &str = "not done: you have tried exactly this on exactly this screen. Do something else, or ask the user.";
 
 /// What it takes to work in apps.
@@ -86,7 +88,14 @@ impl Screen {
         if is_here {
             return Ok((Some(seat), format!("You work in {} now.", seat_name(&start))));
         }
-        let line = seat.go_to(name, find, stop)?;
+        let line = match seat.go_to(name, find, stop) {
+            // Often a field or a button is meant, and not an app.
+            Err(problem) if problem.code == ErrorCode::AppNotFound && start.is_some() => {
+                let here = seat_name(&start);
+                return Ok((None, format!("{} If \"{name}\" is something in {here}, the app in front, call use_app with the name {here}.", problem.message())));
+            }
+            line => line?,
+        };
         let has_come = seat.last == Some(Verdict::Confirmed);
         seat.last = None;
         Ok((has_come.then_some(seat), line))
@@ -101,8 +110,12 @@ impl Seat<'_> {
     /// To another app, by the same way and the same rules as every action.
     pub fn go_to(&mut self, name: &str, find: &dyn Fn(&str) -> Option<String>, stop: StopToken) -> Result<String> {
         if self.work.app.name.to_lowercase() == name.trim().to_lowercase() {
-            self.last = Some(Verdict::Confirmed);
-            return Ok(format!("You work in {} already.", self.work.app.name));
+            // It costs a step and counts as a failure, or a model could go on like this for ever.
+            (self.steps, self.failures) = (self.steps + 1, self.failures + 1);
+            return Ok(format!(
+                "You work in {} already, and see its window. Choose an action there. If the user has what they wanted, answer.",
+                self.work.app.name
+            ));
         }
         let real = find(name).ok_or_else(|| Problem::about(ErrorCode::AppNotFound, name))?;
         self.wait(&|_| ())?;
@@ -162,8 +175,9 @@ impl Seat<'_> {
                 self.failures = if has_worked { 0 } else { self.failures + 1 };
                 let tried = self.tried.entry(key).or_insert((0, has_worked));
                 *tried = (tried.0 + 1, has_worked);
+                let more = if outcome.verdict == Verdict::Confirmed { DONE_YET } else { "" };
                 self.last = Some(outcome.verdict);
-                Ok(outcome.line)
+                Ok(outcome.line + more)
             }
             // A pause also ends an action. Only a stop ends the task.
             Err(problem) if problem.code == ErrorCode::Stopped => {
@@ -200,7 +214,7 @@ impl Seat<'_> {
 
     /// The last thing it did has shown, or the user did not want it. If not, nobody may simply say that it is done.
     pub fn is_settled(&self) -> bool {
-        matches!(self.last, None | Some(Verdict::Confirmed | Verdict::Declined))
+        matches!(self.last, None | Some(Verdict::Confirmed | Verdict::Unexpected | Verdict::Declined))
     }
     /// True once: the model has to look again before its answer counts.
     pub fn challenge(&mut self) -> bool {

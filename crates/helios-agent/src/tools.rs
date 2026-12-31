@@ -68,7 +68,7 @@ impl Tool {
                 "open_page (address) opens a web page for the user, beginning with https://, only if the user wants to see it. You cannot read it"
             }
             Tool::UseApp => {
-                "use_app (name) shows you the window of an app and lets you work in it: read, click, type. For everything the user wants to know or have done in an app"
+                "use_app (name) shows you the window of an app and lets you work in it: read, click, type. For everything the user wants to know or have done in an app. name is the name of an app, never of a field, a button or a menu: for those use the app in front"
             }
             Tool::Ask => "ask (question) asks the user, if only they can decide it or have to do something themselves, such as typing a password",
             Tool::Timer => "timer (minutes, about) reminds the user later, only if the user asks for a reminder",
