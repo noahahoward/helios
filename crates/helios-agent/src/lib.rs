@@ -4,6 +4,8 @@
 pub mod act;
 pub mod answers;
 pub mod approval;
+#[cfg(unix)]
+mod deeds;
 pub mod scene;
 #[cfg(unix)]
 pub mod screen;

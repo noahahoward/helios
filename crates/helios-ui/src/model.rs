@@ -536,7 +536,8 @@ impl Model {
     fn show_reminder(&mut self) {
         let is_free = !self.is_running() && self.stopping.is_none() && !matches!(self.activity.phase, Phase::Reminder(_));
         if is_free && let Some(about) = self.reminders.pop_front() {
-            let earlier = Some(self.activity.phase.clone()).filter(|phase| matches!(phase, Phase::Done(_) | Phase::Unconfirmed(_) | Phase::Failed(_)));
+            let earlier = Some(self.activity.phase.clone())
+                .filter(|phase| matches!(phase, Phase::Done(_) | Phase::Unconfirmed(_) | Phase::NotDone(_) | Phase::Failed(_)));
             let aside = self.activity.aside.take();
             self.activity = Activity { earlier, aside, ..Activity::default() };
             let reminder = Phase::Reminder(about);

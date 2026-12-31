@@ -49,6 +49,46 @@ impl Call {
             Call::Ask(question) => format!("You asked the user \"{question}\""),
         }
     }
+
+    /// For the user, who is asked whether it should be done.
+    pub fn plain(&self) -> String {
+        match self {
+            Call::Answer(_) | Call::Ask(_) => "answer".into(),
+            Call::Calculate(what) => format!("calculate {what}"),
+            Call::OpenApp(name) => format!("open {name}"),
+            Call::OpenPage(address) => format!("open the page {address}"),
+            Call::Timer { minutes, about } => format!("remind you in {minutes} minutes of \"{about}\""),
+            Call::Remember(text) => format!("remember \"{text}\""),
+            Call::Search(query) => format!("look up \"{query}\" on the web"),
+            Call::UseApp(name) => format!("work in {name}"),
+        }
+    }
+}
+
+/// What an answer says about doing something. The model states it, whatever language it answers in, and `deeds` looks whether it
+/// is so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Claim {
+    Nothing,
+    Done,
+    Will,
+    NotDone,
+}
+
+impl Claim {
+    const ALL: [Claim; 4] = [Claim::Nothing, Claim::Done, Claim::Will, Claim::NotDone];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Claim::Nothing => "nothing",
+            Claim::Done => "done",
+            Claim::Will => "will",
+            Claim::NotDone => "not done",
+        }
+    }
+    fn read(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|claim| claim.word() == word)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +96,8 @@ pub struct Reply {
     /// What the user hears or reads now.
     pub say: String,
     pub call: Call,
+    /// Only with an answer. A server outside may leave it away.
+    pub claims: Option<Claim>,
 }
 
 pub const MOST_MINUTES: u32 = 1440;
@@ -78,7 +120,9 @@ impl Tool {
     /// Its line in the instructions for the model.
     pub fn line(self) -> &'static str {
         match self {
-            Tool::Answer => "answer (text) says the answer. Use it as soon as you know it",
+            Tool::Answer => {
+                "answer (text, claims) says the answer. Use it as soon as you know it. claims is what text says about your own work now: \"done\" you opened, wrote, set or changed something, \"will\" you are going to, \"not done\" you did not or cannot, and for everything else \"nothing\""
+            }
             Tool::Calculate => "calculate (expression) for every calculation, for example \"18% of 2450\"",
             Tool::OpenApp => "open_app (name) opens an app or brings it to the front, only if the user wants the app. You cannot see what is in it",
             Tool::OpenPage => {
@@ -101,7 +145,7 @@ impl Tool {
     /// Its own fields: name and rule. The rules are explained in `grammar`.
     fn fields(self) -> &'static [(&'static str, &'static str)] {
         match self {
-            Tool::Answer => &[("text", "\"\\\"\" char* \"\\\"\"")],
+            Tool::Answer => &[("text", "\"\\\"\" char+ \"\\\"\""), ("claims", "claims")],
             Tool::Calculate => &[("expression", "short")],
             Tool::OpenApp => &[("name", "short")],
             Tool::OpenPage => &[("address", "long")],
@@ -127,6 +171,7 @@ pub fn grammar(tools: &[Tool], screen: Option<&Choices>) -> String {
     rules += &format!("tool ::= {}\n", tools.iter().map(tool).chain(actions).collect::<Vec<_>>().join(" | "));
     rules += &screen.map(Choices::rules).unwrap_or_default();
     rules += "short ::= \"\\\"\" char{1,120} \"\\\"\"\nlong ::= \"\\\"\" char{1,400} \"\\\"\"\nminutes ::= [1-9] [0-9]{0,3}\n";
+    rules += &format!("claims ::= {}\n", Claim::ALL.map(|claim| format!("\"\\\"{}\\\"\"", claim.word())).join(" | "));
     rules += "char ::= [^\"\\\\\\x7F\\x00-\\x1F] | [\\\\] ([\"\\\\bfnrt] | \"u\" [0-9a-fA-F]{4})\n";
     rules
 }
@@ -140,7 +185,11 @@ pub fn schema(tools: &[Tool]) -> String {
             fields.push(*field);
         }
     }
-    let own = |(name, rule): &(&str, &str)| format!("\"{name}\":{{\"type\":[\"{}\",\"null\"]}}", if *rule == "minutes" { "integer" } else { "string" });
+    let claims = Claim::ALL.map(|claim| format!("\"{}\"", claim.word())).join(",");
+    let own = |(name, rule): &(&str, &str)| {
+        let only = if *rule == "claims" { format!(",\"enum\":[{claims},null]") } else { String::new() };
+        format!("\"{name}\":{{\"type\":[\"{}\",\"null\"]{only}}}", if *rule == "minutes" { "integer" } else { "string" })
+    };
     let words = tools.iter().map(|tool| format!("\"{}\"", tool.word())).collect::<Vec<_>>().join(",");
     let names = ["say", "do"].into_iter().chain(fields.iter().map(|(name, _)| *name)).map(|name| format!("\"{name}\"")).collect::<Vec<_>>().join(",");
     format!(
@@ -160,6 +209,7 @@ fn fits(json: &Json, tool: Tool) -> bool {
             ("do", _) => true,
             (_, Some((_, "short"))) => (1..=120).contains(&length),
             (_, Some((_, "long"))) => (1..=400).contains(&length),
+            (_, Some((_, "claims"))) => *value == Json::Null || value.as_str().is_some_and(|word| Claim::read(word).is_some()),
             (_, Some(_)) => true,
             (_, None) => *value == Json::Null,
         }
@@ -191,7 +241,8 @@ pub fn parse(text: &str, tools: &[Tool]) -> Result<Reply> {
             Call::Timer { minutes, about: word("about")? }
         }
     };
-    Ok(Reply { say: word("say")?, call })
+    let claims = json.get("claims").and_then(Json::as_str).and_then(Claim::read);
+    Ok(Reply { say: word("say")?, call, claims })
 }
 
 /// The text of an answer while it is still being written, so the user can read along. None as long as it is no answer.
@@ -346,11 +397,27 @@ mod tests {
     #[test]
     fn the_form_offers_only_these_tools() {
         let rules = grammar(&[Tool::Answer, Tool::Timer], None);
-        assert!(rules.contains(r#"tool ::= "\"answer\"" ",\"text\":" "\"" char* "\"" | "\"timer\"" ",\"minutes\":" minutes ",\"about\":" short"#), "{rules}");
+        assert!(
+            rules.contains(
+                r#"tool ::= "\"answer\"" ",\"text\":" "\"" char+ "\"" ",\"claims\":" claims | "\"timer\"" ",\"minutes\":" minutes ",\"about\":" short"#
+            ),
+            "{rules}"
+        );
+        assert!(rules.contains(r#"claims ::= "\"nothing\"" | "\"done\"" | "\"will\"" | "\"not done\"""#), "{rules}");
         assert!(!rules.contains("search") && rules.starts_with("root ::= char{0,200}"));
         for tool in ALL {
             assert!(tool.line().starts_with(tool.word()) && tool.fields().iter().all(|(name, _)| tool.line().contains(name)), "{tool:?}");
         }
+    }
+
+    #[test]
+    fn an_answer_says_what_it_claims() {
+        let claims = |rest: &str| parse(&format!(r#"{{"say":"","do":{rest}}}"#), &ALL).map(|reply| reply.claims);
+        assert_eq!(claims(r#""answer","text":"I'll open it.","claims":"will""#), Ok(Some(Claim::Will)));
+        assert_eq!(claims(r#""answer","text":"x","claims":"not done""#), Ok(Some(Claim::NotDone)));
+        assert_eq!((claims(r#""answer","text":"x""#), claims(r#""answer","text":"x","claims":null"#)), (Ok(None), Ok(None)), "some servers leave it away");
+        assert!(claims(r#""answer","text":"x","claims":"maybe""#).is_err() && claims(r#""answer","text":"x","claims":1"#).is_err());
+        assert!(claims(r#""search","query":"x","claims":"done""#).is_err(), "only an answer claims something");
     }
 
     /// A server outside may ignore the form it was given.
@@ -380,11 +447,12 @@ mod tests {
         let json = Json::parse(schema(&[Tool::Answer, Tool::Timer, Tool::Remember]).as_bytes()).unwrap();
         let names = |json: &Json| if let Json::Object(members) = json { members.iter().map(|(name, _)| name.clone()).collect() } else { vec![] };
         let fields = names(json.get("properties").unwrap());
-        assert_eq!(fields, ["say", "do", "text", "minutes", "about"], "text stands directly behind do, so an answer can be read while it grows");
+        assert_eq!(fields, ["say", "do", "text", "claims", "minutes", "about"], "text stands directly behind do, so an answer can be read while it grows");
         let required: Vec<_> = json.get("required").and_then(Json::as_list).unwrap().iter().filter_map(Json::as_str).collect();
         assert_eq!((required, json.get("additionalProperties")), (fields.iter().map(String::as_str).collect(), Some(&Json::Bool(false))));
         let text = json.to_string();
         assert!(text.contains(r#""enum":["answer","timer","remember"]"#) && text.contains(r#""minutes":{"type":["integer","null"]}"#), "{text}");
+        assert!(text.contains(r#""claims":{"type":["string","null"],"enum":["nothing","done","will","not done",null]}"#), "{text}");
     }
 
     #[test]

@@ -504,3 +504,90 @@ fn another_app_is_opened_by_the_rules_for_actions() {
     assert_eq!(b.last("use nothing"), done("There is no such app."));
     assert!(b.asked()[1].contains("There is no app called Nothing") && !b.asked()[1].contains("begins: screen"));
 }
+
+fn claims(text: &str, claim: &str) -> String {
+    format!(r#"{{"say":"","do":"answer","text":"{text}","claims":"{claim}"}}"#)
+}
+/// The user answers every card like this. Returns the questions they saw.
+fn user_says(b: &Bench, option: usize, answer: crate::Answer) -> Arc<Mutex<Vec<String>>> {
+    let (approvals, seen) = (b.approvals.clone(), Arc::new(Mutex::new(vec![])));
+    let notes = seen.clone();
+    b.approvals.on_change(move || {
+        let Some(card) = approvals.card() else { return };
+        if let crate::Asks::Question(question) = &card.asks {
+            lock(&notes).push(question.text.clone());
+        }
+        let (approvals, answer) = (approvals.clone(), answer.clone());
+        thread::spawn(move || {
+            approvals.shown(card.number);
+            thread::sleep(helios_core::tunables::ALLOW_WAITS + Duration::from_millis(20));
+            approvals.reply(card.number, approval::Reply::Option(option));
+            approvals.answer(card.number, answer);
+        });
+    });
+    seen
+}
+
+/// Seen with a real model: it looked into the window and said that it had written the text.
+#[test]
+fn whoever_only_looked_has_done_nothing() {
+    let wrote = claims("I have written it.", "done");
+    let b = Bench::new("only-looked", bold(), &[USE, &wrote, &wrote, &wrote]);
+    assert_eq!(b.last("write hello"), Phase::NotDone("I have written it.\n\nHelios only looked. Nothing was changed.".into()));
+    let read = claims("There is a box.", "nothing");
+    let b = Bench::new("only-read", bold(), &[USE, &read]);
+    assert_eq!((b.last("what is there?"), b.asked().len()), (done("There is a box."), 2), "that is what it was asked for");
+    // Moving the pointer somewhere afterwards does not make it better.
+    let hover = r#"{"say":"","do":"hover","on":"e2","expect":""}"#;
+    let is_bold = claims("It is bold.", "done");
+    let b = Bench::new("hovers", bold(), &[USE, CLICK, hover, &is_bold, &is_bold, &is_bold]);
+    assert_eq!(b.last("make it bold"), Phase::Unconfirmed("It is bold.".into()));
+    let b = Bench::new("really-bold", bold(), &[USE, CLICK, &is_bold]);
+    ticks(&b);
+    assert_eq!((b.last("make it bold"), b.asked().len()), (done("It is bold."), 3));
+}
+
+/// What stands in the window could have written the promise. So the user decides whether it is kept.
+#[test]
+fn a_promise_after_reading_is_kept_only_with_a_yes() {
+    let (will, is_bold) = (claims("I'll make it bold now.", "will"), claims("It is bold.", "done"));
+    let b = Bench::new("yes", bold(), &[USE, &will, CLICK, CLICK, &is_bold]);
+    ticks(&b);
+    let seen = user_says(&b, 0, crate::Answer::Once);
+    assert_eq!(b.last("make it bold"), done("It is bold."));
+    assert_eq!((b.screen.log(), lock(&seen).clone()), (vec!["press bold".into()], vec!["Not done yet: work in TextEdit. Should Helios do it now?".into()]));
+
+    let b = Bench::new("no", bold(), &[USE, &will, CLICK, &will]);
+    ticks(&b);
+    let seen = user_says(&b, 1, crate::Answer::No);
+    assert!(matches!(b.last("make it bold"), Phase::NotDone(_)));
+    assert_eq!((b.screen.log(), lock(&seen).len()), (vec![], 1));
+    assert!(b.asked()[3].contains("The user does not want that now") && !b.asked()[3].contains(r#"\\\"click\\\""#));
+
+    // Taken back at once: nobody is asked anything.
+    let b = Bench::new("back", bold(), &[USE, &will, &claims("I did not do it.", "not done")]);
+    let seen = user_says(&b, 0, crate::Answer::Once);
+    assert_eq!((b.last("make it bold"), lock(&seen).len()), (done("I did not do it."), 0));
+}
+
+/// The window of an earlier question still counts, also for the other tools.
+#[test]
+fn an_earlier_window_cannot_make_it_act_later() {
+    let open = r#"{"say":"","do":"open_page","address":"https://example.com"}"#;
+    let script = [USE, &says("A box."), &claims("I'll open it.", "will"), open, &claims("I did not open it.", "not done")];
+    let b = Bench::new("later", bold(), &script);
+    let seen = user_says(&b, 1, crate::Answer::No);
+    b.last("what is there?");
+    assert_eq!((b.last("and example.com?"), b.did()), (done("I did not open it."), vec![]));
+    assert_eq!(*lock(&seen), ["Not done yet: open the page https://example.com. Should Helios do it now?"]);
+}
+
+#[test]
+fn a_no_of_the_user_is_not_tried_again() {
+    let (send, sent) = (r#"{"say":"","do":"click","on":"e1","expect":""}"#, claims("I sent it.", "done"));
+    let b = Bench::new("declined", vec![control(Role::Button, "Send", 0)], &[USE, send, &sent, &sent]);
+    let seen = user_says(&b, 0, crate::Answer::No);
+    assert_eq!(b.last("write to Ada"), Phase::NotDone("I sent it.\n\nWhat you said no to was not done.".into()));
+    assert!(b.asked()[3].contains("you can do nothing more now") && !b.asked()[3].contains(r#"\\\"click\\\""#));
+    assert_eq!((b.screen.log(), lock(&seen).len()), (vec![], 0));
+}

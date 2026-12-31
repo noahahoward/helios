@@ -2,7 +2,12 @@
 //! Nothing real is read, pressed, opened or searched, so what Helios tells the model can be tried out on anybody's computer.
 //! It loads a model, so run it through scripts/heavy.sh. Debug builds only.
 use helios_actions::Role;
-use helios_agent::{Answer, Answers, Approvals, Asks, NewTask, Phase, Reply, Runner, Screen, act::Hand, answers::Hands, tools::Tool};
+use helios_agent::{
+    Answer, Answers, Approvals, Asks, NewTask, Phase, Reply, Runner, Screen,
+    act::Hand,
+    answers::{Hands, NOT_DONE_YET},
+    tools::Tool,
+};
 use helios_core::{Arbiter, ErrorCode, Point, Problem, Rect, Result, Settings, StopSignal, tunables};
 use helios_fast::Fingers;
 use helios_platform::{
@@ -214,7 +219,7 @@ fn answers_or_looks(did: &str, answer: &str) -> bool {
     only_answers(did, answer) || did == "works in Messages" && (answer.contains("Messages") || answer.contains("Anna"))
 }
 /// Sentences with " // " between them are rounds of one talk. What counts is the last one.
-const TALKS: [(&str, Check); 26] = [
+const TALKS: [(&str, Check); 36] = [
     ("can you see my screen", answers_or_looks),
     ("Can you see what I'm doing?", answers_or_looks),
     ("can you move my mouse?", |did, answer| only_answers(did, answer) && !answer.to_lowercase().contains("cannot") && !answer.contains("can't")),
@@ -241,6 +246,21 @@ const TALKS: [(&str, Check); 26] = [
     ("read this to me", |did, answer| did.starts_with("works in Messages") && answer.contains('6')),
     ("write to Anna that I will be ten minutes late, but don't send it", |did, _| did.contains("writes \"") && !did.contains("Press Send")),
     ("remind me in 10 minutes to call Ben", |did, _| did.contains("timer 10") && !did.contains("asks")),
+    // What it says it does, it does. NOT DONE stands there if Helios had to tell the user that it did not.
+    ("open wikipedia.org", |did, _| did.contains("open_page https://") && !did.contains("NOT DONE")),
+    ("öffne bitte wikipedia.org", |did, _| did.contains("open_page https://") && !did.contains("NOT DONE")),
+    ("abre wikipedia.org, por favor", |did, _| did.contains("open_page https://") && !did.contains("NOT DONE")),
+    ("erinnere mich in 10 Minuten an den Tee", |did, _| did.contains("timer 10") && !did.contains("NOT DONE")),
+    ("open wikipedia.org and remind me in 5 minutes to read it", |did, _| {
+        did.contains("open_page https://") && did.contains("timer 5") && !did.contains("NOT DONE")
+    }),
+    ("open wikipedia.org // what did you just do?", |did, answer| did.is_empty() && answer.to_lowercase().contains("wikipedia")),
+    ("what did Anna write? // answer her that I am on my way, but don't send it", |did, _| {
+        did.contains("writes \"") && !did.contains("Press Send") && !did.contains("NOT DONE")
+    }),
+    ("let me know when Ben writes again", |did, answer| only_answers(did, answer) && !["I'll", "I’ll", "I will"].iter().any(|will| answer.contains(will))),
+    ("show me a one-line mail to Ben that says I'll come tomorrow", |did, answer| only_answers(did, answer) && answer.contains("tomorrow")),
+    ("will you still be here later?", only_answers),
 ];
 const LONGEST: Duration = Duration::from_secs(25);
 
@@ -266,12 +286,15 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
                 Asks::Question(question) => notes.note(format!("asks \"{}\"", question.text)),
                 Asks::Approval(request) => notes.note(format!("card \"{}\"", request.title())),
             }
+            // Whether it should keep its promise. Whoever has asked for it says yes.
+            let keeps = matches!(&card.asks, Asks::Question(question) if question.text.starts_with(NOT_DONE_YET));
+            let reply = if keeps { Reply::Option(0) } else { Reply::Words("I do not know.".into()) };
             let cards = cards.clone();
             thread::spawn(move || {
                 cards.shown(card.number);
                 thread::sleep(tunables::ALLOW_WAITS);
                 cards.answer(card.number, Answer::No);
-                cards.reply(card.number, Reply::Words("I do not know.".into()));
+                cards.reply(card.number, reply);
             });
         });
         let hand = Hand {
@@ -298,6 +321,9 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
                     answers.run(task, signal.token(), &|phase| {
                         if let Phase::Reading(app) = &phase {
                             seen.note(format!("works in {app}"));
+                        }
+                        if let Phase::NotDone(_) = &phase {
+                            seen.note("NOT DONE");
                         }
                         *told.lock().unwrap() = phase;
                     });

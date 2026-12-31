@@ -70,6 +70,8 @@ pub enum Phase {
     Done(String),
     /// With what the model says about it.
     Unconfirmed(String),
+    /// The model says that something was done or will be, and it was not. The text ends with what is really so.
+    NotDone(String),
     /// Something the user asked to be told now. It stays until somebody has seen it.
     Reminder(String),
     Failed(Problem),
@@ -91,6 +93,7 @@ impl Phase {
             Self::Stopped => "Stopped".into(),
             Self::Done(answer) if answer.is_empty() => "Done".into(),
             Self::Done(answer) => answer.clone(),
+            Self::NotDone(answer) => answer.clone(),
             Self::Reminder(about) => format!("Reminder: {about}"),
             Self::Unconfirmed(answer) if answer.is_empty() => "Finished, but I could not confirm it".into(),
             Self::Unconfirmed(answer) => format!("{answer}\n\nHelios could not see for sure that it worked."),
@@ -104,7 +107,7 @@ impl Phase {
     }
 
     pub fn is_over(&self) -> bool {
-        matches!(self, Self::Stopped | Self::Done(_) | Self::Unconfirmed(_) | Self::Reminder(_) | Self::Failed(_))
+        matches!(self, Self::Stopped | Self::Done(_) | Self::Unconfirmed(_) | Self::NotDone(_) | Self::Reminder(_) | Self::Failed(_))
     }
 }
 
@@ -144,7 +147,13 @@ mod tests {
         for phase in [Phase::Thinking, Phase::Checking, Phase::WaitingForUser, Phase::Paused, Phase::Stopping] {
             assert!(phase.is_running() && !phase.is_over(), "{phase:?}");
         }
-        for phase in [Phase::Stopped, Phase::Done("x".into()), Phase::Unconfirmed(String::new()), Phase::Failed(Problem::new(ErrorCode::Stuck))] {
+        for phase in [
+            Phase::Stopped,
+            Phase::Done("x".into()),
+            Phase::Unconfirmed(String::new()),
+            Phase::NotDone("x".into()),
+            Phase::Failed(Problem::new(ErrorCode::Stuck)),
+        ] {
             assert!(!phase.is_running() && phase.is_over(), "{phase:?}");
         }
         assert!(!Phase::Idle.is_running() && !Phase::Idle.is_over());

@@ -238,6 +238,10 @@ impl Seat<'_> {
         goes_on
     }
 
+    /// What came of the last thing it did.
+    pub fn verdict(&self) -> Option<&Verdict> {
+        self.last.as_ref()
+    }
     /// The last thing it did has shown as expected, or the user did not want it. If not, nobody may simply say that it is done.
     pub fn is_settled(&self) -> bool {
         matches!(self.last, None | Some(Verdict::Confirmed | Verdict::Declined))
