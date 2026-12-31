@@ -1,8 +1,9 @@
 # Helios
 
-Helios runs AI models on your Mac and can use your apps for you. Press a shortcut, type or say what you want, and watch it work step by step. It asks before anything risky, and Escape stops it at once.
+Helios runs AI models on your Mac and can use your apps for you. Press a shortcut, type or say what you want, and watch it work step by step. It asks before it sends, buys, deletes or installs anything (you can tell it to ask only before it spends money), and Escape stops it at once.
 
-**Not released yet. The steps below apply to the first release.** This page describes what that release is being built to do.
+**Not released yet.** The download steps are for the first release. Until then there is no disk image: build Helios
+yourself, with the line further down.
 
 ## Install
 
@@ -23,31 +24,41 @@ To check your download first, compare this with the checksum on the release page
 
     shasum -a 256 ~/Downloads/Helios-X.Y.Z.dmg
 
-Prefer to build it yourself? macOS does not block that. You need Xcode, [Rust](https://rustup.rs) and three tools from Homebrew:
+Prefer to build it yourself? macOS does not block that. You need Xcode from the App Store (the command line tools alone
+are not enough), [Rust](https://rustup.rs) and two tools from [Homebrew](https://brew.sh). This line builds Helios into the
+Applications folder of your user; if something is missing, it says what. Run it again to bring Helios up to date.
 
-    brew install cmake ninja jq
+    brew install cmake ninja
     curl -fsSL https://raw.githubusercontent.com/noahahoward/helios/main/install.sh | bash
 
 ### Then
 
-Press **Download** on a model, press **Start**, and press ⌃Space anywhere to ask for something.
+Press **Download** on a model, then **Switch on**, and press ⌃Space anywhere to ask for something. macOS asks you to allow
+Helios to see and control your apps first.
 
 ## Updates
 
-Helios can keep itself up to date. It asks once whether it may, and you can change that under **Settings → Updates** or press
-**Check for updates** there. Once a day it then looks here on GitHub whether there is a new version, tells you in two sentences what
-it brings, builds it on your Mac from the source of the branch `main`, and restarts when you are not using it. That needs the same
+Helios can keep itself up to date. It asks once whether it may, and you can change that under **Settings** or press
+**Check for updates** there. It then looks here on GitHub, once a day, whether there is a new version, tells you in two
+sentences what it brings, builds it on your Mac from the source and restarts when you are not using it. That needs the same
 tools as building it yourself. If anything goes wrong, the Helios you have stays.
+
+A Helios that carries the owner's public key builds only versions signed with the matching private key. No key is in the
+project yet, so for now updates follow the branch `main` unchecked.
 
 ## Privacy
 
 - The models run on your Mac. The app itself contains no networking code. Small separate programs go online, each only for its own job:
-  - **Download** asks huggingface.co for the model you picked and sends nothing about you.
+  - **Download** fetches the model you picked from huggingface.co and sends nothing about you.
   - **Web search**, if you have installed it, sends the words of a search to search engines and reads the pages that fit.
-  - **Updates**, if you have switched them on or press the button, get the source of Helios from GitHub with `git`. Nothing about you is sent.
-  - Under **Advanced** you can choose a model or a search on another server. Then what you ask goes there. Both are off until you switch them on.
-- What Helios sees and hears stays in memory. Screenshots, camera pictures and sound are never saved.
-- The list of your tasks stays on this Mac for 30 days. You can shorten that or switch it off.
+  - **Updates**, if you have switched them on or press the button, get the source of Helios from GitHub with `git`, and what
+    the build still lacks. Nothing about you is sent.
+  - Under **Advanced** you can choose a model or a web search on another server. Then what you ask goes there, and a model
+    there also gets the pictures of your screen. Both are off until you switch them on.
+- What you ask Helios to do in your browser goes online through your browser, as if you had done it.
+- Helios does not save pictures of your screen or sound.
+- The list of your tasks is gone when you quit Helios. Whole conversations are written to a file on your Mac only if you
+  switch that on. What has worked once is saved there too, so it can be done again without the model.
 - No account, no analytics.
 
 ## Requirements

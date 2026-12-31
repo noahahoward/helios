@@ -3,7 +3,7 @@
 #
 #   ./build-mac.sh [debug|release]     debug if nothing is given
 #
-# HELIOS_OUT=<folder> puts the app there instead. With HELIOS_PROGRESS=1 it says how far it is (update.sh wants that). Needs Rust (rustup) and Xcode for the icon and the signature.
+# HELIOS_OUT=<folder> puts the app there instead. HELIOS_SIGN_IDENTITY and HELIOS_SIGN_KEYCHAIN sign with another certificate. With HELIOS_PROGRESS=1 it says how far it is (update.sh wants that). Needs Rust (rustup) and Xcode for the icon and the signature.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -44,6 +44,7 @@ cp Engines/out/llama-server "$staged/Contents/Helpers/llama-server"
 cp -R App/Resources/ThirdParty "$staged/Contents/Resources/ThirdParty"
 mkdir "$staged/Contents/Resources/Play"; cp Lab/web/2048.html "$staged/Contents/Resources/Play/"   # for playing without the internet
 cp Engines/out/engine-support.json update.sh "$staged/Contents/Resources/"   # what an update needs, see there
+[ ! -f App/update-signers ] || cp App/update-signers "$staged/Contents/Resources/"   # with it, updates have to be signed
 # Full paths: the tool goes on running and remembers the folder from which it was called first.
 said=$(xcrun actool "$PWD/App/AppIcon.icon" --compile "$PWD/$staged/Contents/Resources" --app-icon AppIcon --platform macosx \
   --minimum-deployment-target "$system" --output-partial-info-plist "$PWD/target/staged/icon.plist" 2>&1) || { echo "$said" >&2; exit 1; }
@@ -55,7 +56,9 @@ sed -e "s/\$(EXECUTABLE_NAME)/Helios/" -e "s/\$(PRODUCT_BUNDLE_IDENTIFIER)/$id/"
 
 support="$HOME/Library/Application Support/Helios"
 keychain="$HOME/Library/Keychains/helios-signing.keychain-db"
-if [ -f "$support/no-signing-identity" ]; then
+if [ -n "${HELIOS_SIGN_IDENTITY:-}" ]; then             # make-release.sh names its own
+  identity=(--keychain "${HELIOS_SIGN_KEYCHAIN:?}" --sign "$HELIOS_SIGN_IDENTITY")
+elif [ -f "$support/no-signing-identity" ]; then
   identity=(--sign -)
   echo "Signing without a certificate: macOS will forget Helios' permissions with every build."
 else

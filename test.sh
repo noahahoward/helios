@@ -57,7 +57,7 @@ part "rust tests" rust_tests
 part "rust rules" rust_rules
 part "package tests" package_tests
 part "nothing personal" scripts/check-private.sh
-for script in check-private heavy check-offline update; do part "$script test" bash "scripts/tests/$script-test.sh"; done
+for script in check-private heavy check-offline update install make-release; do part "$script test" bash "scripts/tests/$script-test.sh"; done
 finish
 if [ "$level" = --quick ]; then
   part "rust app, offline" rust_app

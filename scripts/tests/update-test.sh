@@ -50,5 +50,95 @@ out=$(HELIOS_REPO="$work/nowhere" update check "$app"); check "without a connect
 printf '#!/bin/bash\necho broken >&2; exit 3\n' > "$work/build"
 out=$(update build "$app"); check "a build that fails is a failure, and says so" "$? $(grep -c 'built' <<< "$out")" "3 0"
 check "no app, no update" "$(update install "$work/none" > /dev/null; echo $?)" 64
+
+# Signed versions. An app that carries the owner's public key takes only what that key has signed.
+export HELIOS_REPO="$work/signed/origin" HELIOS_SOURCE="$work/signed/source" HELIOS_BUILD="$work/signed/build"
+origin="$HELIOS_REPO"; app="$work/signed/Helios.app"; ready="$HELIOS_SOURCE/target/ready/Helios.app"
+mkdir -p "$origin/App" "$origin/Config" "$app/Contents/Resources"
+cp "$root/sign-release.sh" "$origin/"
+for key in owner stranger; do ssh-keygen -q -t ed25519 -N '' -C '' -f "$work/signed/$key"; done
+public() { echo "helios namespaces=\"helios-update\" $(cut -d' ' -f1,2 "$work/signed/$1.pub")"; }
+installed() {                                # installed <version>
+  rm -f "$app/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Add CFBundleShortVersionString string $1" "$app/Contents/Info.plist" > /dev/null
+}
+cat > "$HELIOS_BUILD" <<EOF2
+#!/bin/bash
+git rev-parse HEAD >> "$work/signed/built"
+mkdir -p "\$1/Contents"
+/usr/libexec/PlistBuddy -c "Add CFBundleShortVersionString string \$(awk -F' = ' '{ print \$2 }' Config/Version.xcconfig)" "\$1/Contents/Info.plist" > /dev/null
+/usr/libexec/PlistBuddy -c "Add HeliosSourceCommit string \$(git rev-parse --short HEAD)" "\$1/Contents/Info.plist" > /dev/null
+EOF2
+chmod +x "$HELIOS_BUILD"
+git init -q --initial-branch=main "$origin"
+save() { git -C "$origin" add -A; git -C "$origin" commit -qm "$1"; git -C "$origin" rev-parse HEAD; }
+version_commit() {                           # version_commit <version>: not signed
+  printf 'MARKETING_VERSION = %s\n' "$1" > "$origin/Config/Version.xcconfig"; echo "Note of $1." > "$origin/UPDATE-NOTE.md"; save "$1"
+}
+release() {                                  # release <version>: commit, sign with the owner's key, commit the signature
+  made=$(version_commit "$1")
+  "$origin/sign-release.sh" "$work/signed/owner" > /dev/null 2>&1 || echo "FAILED: sign-release.sh $1"
+  save "signature of $1" > /dev/null
+}
+statement() {                                # statement <version> <commit> <key> [namespace]: written by hand
+  mkdir -p "$origin/signed"; printf 'version %s\ncommit %s\n' "$1" "$2" > "$origin/signed/version"; rm -f "$origin/signed/version.sig"
+  ssh-keygen -q -Y sign -f "$work/signed/$3" -n "${4:-helios-update}" "$origin/signed/version" 2> /dev/null; save "statement" > /dev/null
+}
+built() { cat "$work/signed/built" 2>/dev/null | wc -l | tr -d ' '; }
+refused() {                                  # refused <what it is> <what it says>: neither offered nor built
+  local out code before=$(built)
+  out=$(update build "$app"); code=$?
+  check "$1 is not built" "$code $(built) $([ -e "$ready" ] && echo ready || echo none)" "1 $before none"
+  check "$1 says why" "$(grep -c "$2" <<< "$out")" 1
+}
+
+version_commit 1.0.0 > /dev/null
+out=$(update build "$app"); check "without a key it updates as before, and says so" "$? $(built) $(grep -c 'no key' <<< "$out")" "0 1 1"
+public owner > "$app/Contents/Resources/update-signers"
+public owner > "$origin/App/update-signers"
+installed 1.0.0
+version_commit 1.0.5 > /dev/null
+check "nothing signed yet, nothing offered" "$(update check "$app" | grep -E '^(version|note) ')" $'version \nnote '
+refused "what nobody has signed" "no signed version"
+
+check "sign-release.sh refuses another key" "$("$origin/sign-release.sh" "$work/signed/stranger" > /dev/null 2>&1; echo "$? $([ -e "$origin/signed" ] && echo left || echo none)")" "1 none"
+release 1.1.0; first=$made
+check "a signed version is offered" "$(update check "$app")" $'version 1.1.0\nnote Note of 1.1.0.'
+version_commit 1.2.0 > /dev/null
+check "what came after without a signature is not" "$(update check "$app")" $'version 1.1.0\nnote Note of 1.1.0.'
+out=$(update build "$app"); check "builds exactly the signed commit" "$? $(tail -1 "$work/signed/built")" "0 $first"
+out=$(update install "$app"); check "and installs it" "$? $(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" "0 1.1.0"
+mkdir -p "$app/Contents/Resources"; public owner > "$app/Contents/Resources/update-signers"; installed 1.1.0
+refused "the same version again" "not newer"
+installed 2.0.0
+check "an older one is named, so that it counts as current" "$(update check "$app" > /dev/null; echo $?) $(update check "$app" | head -1)" "0 version 1.1.0"
+refused "an older version" "not newer"
+installed 1.0.0
+
+update build "$app" > /dev/null; /usr/libexec/PlistBuddy -c 'Set HeliosSourceCommit 1234567' "$ready/Contents/Info.plist"
+out=$(update install "$app"); check "something else lying ready is not installed" "$? $(grep -c 'not the signed' <<< "$out")" "1 1"
+
+release 1.3.0; good=$(cat "$origin/signed/version")
+rm "$origin/signed/version.sig"; save unsigned > /dev/null
+refused "a version without its signature" "signature"
+out=$(update check "$app"); check "and looking says so" "$? $(grep -c '^✗.*signature' <<< "$out")" "1 1"
+statement 1.3.0 "$made" stranger;         refused "another key's signature" "signature"
+statement 1.3.0 "$made" owner git;        refused "a signature made for something else" "signature"
+statement 1.3.0 "$made" owner;            echo "version 9.0.0" > "$work/signed/changed"; tail -1 "$origin/signed/version" >> "$work/signed/changed"
+cp "$work/signed/changed" "$origin/signed/version"; save changed > /dev/null
+refused "a changed version number" "signature"
+statement 1.3.0 "$made" owner;            sed -i '' "s/^commit .*/commit $first/" "$origin/signed/version"; save changed > /dev/null
+refused "a changed commit" "signature"
+statement 9.0.0 "$made" owner;            refused "a version that is not the one of its commit" "not the version"
+statement 1.3.0 HEAD owner;               refused "a commit that is not named in full" "cannot be read"
+git -C "$origin" checkout -q -b side; side=$(version_commit 1.4.0); git -C "$origin" checkout -q main
+statement 1.4.0 "$side" owner;            refused "a commit that is not on main" "not on main"
+git -C "$origin" rm -q App/update-signers; keyless=$(version_commit 1.5.0); mkdir -p "$origin/App"; public owner > "$origin/App/update-signers"
+statement 1.5.0 "$keyless" owner;         refused "a version that would drop the key" "no key"
+statement 1.3.0 "$made" owner
+out=$(update build "$app"); check "the right signature again" "$? $(tail -1 "$work/signed/built")" "0 $made"
+release 1.10.0; installed 1.9.0
+out=$(update build "$app"); check "1.10 is newer than 1.9" "$? $(tail -1 "$work/signed/built")" "0 $made"
+echo "# nothing" > "$app/Contents/Resources/update-signers"; refused "anything, with an empty key file" "signature"
 echo "$passed passed, $failed failed"
 [ "$failed" -eq 0 ]
