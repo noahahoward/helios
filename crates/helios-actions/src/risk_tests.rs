@@ -14,6 +14,9 @@ const CALCULATOR: &str = "com.apple.calculator";
 fn on(role: Role, label: &str) -> Option<Target> {
     Some(Target { role, label: label.into(), ..Target::default() })
 }
+fn on_text(label: &str) -> Option<Target> {
+    on(Role::SeenText, label)
+}
 fn button(label: &str) -> Option<Target> {
     on(Role::Button, label)
 }
@@ -745,6 +748,16 @@ fn looking_around_on_a_video_page_needs_no_yes() {
         assert_eq!(check(SAFARI, click(), button(name), video), LOW, "{name}");
     }
     assert_eq!(check(SAFARI, click(), button("More actions"), on("https://example.com")), LOW);
+    // Every name counts, also one that is not on its face, and so does where it leads.
+    let channel = |names: &[&str], leads_to: &str| {
+        let names = names.iter().map(|name| name.to_string()).collect();
+        Some(Target { role: Role::Button, label: "Go to channel Fans".into(), names, leads_to: leads_to.into(), ..Target::default() })
+    };
+    assert_eq!(check(SAFARI, click(), channel(&["Fans"], "https://www.youtube.com/@fans"), video), LOW);
+    for target in [channel(&["Buy now"], ""), channel(&["Fans", "Subscribe"], ""), channel(&[], "https://evil.example/www.youtube.com/")] {
+        assert_ne!(check(SAFARI, click(), target, video), LOW);
+    }
+    assert_ne!(check(SAFARI, click(), on_text("Go to channel Fans"), video), LOW);
     for (name, page) in [("Go to channel Fans", on("https://example.com")), ("Join this channel", video), ("Go to checkout", video), ("Subscribe", video)] {
         assert_ne!(check(SAFARI, click(), button(name), page), LOW, "{name}");
     }

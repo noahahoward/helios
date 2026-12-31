@@ -489,8 +489,12 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
     };
     // Every single name has to be harmless. One that says something else means that the page hides something.
     // YouTube calls the picture of a channel a button. It leads to that channel, whatever name somebody has given it.
-    let is_channel = |name: &str| is_youtube(facts.page_address) && name.starts_with("Go to channel ");
-    let is_harmless = in_page && (all.iter().all(|name| is(words::without_key(name), words::PAGE_HARMLESS)) || is_channel(all[0]));
+    let channel = name.label.strip_prefix("Go to channel ").filter(|_| {
+        let leads_on = name.leads_to.is_empty() || is_youtube(Some(name.leads_to));
+        is_youtube(facts.page_address) && leads_on && matches!(role, Role::Button | Role::Link | Role::Image)
+    });
+    let is_channel = |other: &str| channel.is_some_and(|channel| other == channel || other == name.label);
+    let is_harmless = in_page && all.iter().all(|name| is(words::without_key(name), words::PAGE_HARMLESS) || is_channel(name));
     let is_calculator = facts.app.eq_ignore_ascii_case("com.apple.calculator");
     let is_half_read = facts.is_half_read || facts.dialog.iter().any(|text| words::is_cut(text));
     // In a dialog any name may be the yes. Only the ways out are known.

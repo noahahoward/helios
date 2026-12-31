@@ -4,6 +4,12 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.14.1 — 2026-12-31
+Still in progress, and still no app to download.
+- What Helios writes into the address of a browser or the search field of a page is opened at once. It makes sure that the field has the
+  keyboard, and then presses return itself.
+- The picture of a channel beside a video needs no yes only if every name it has and the place it leads to belong to that channel.
+
 ## 0.14.0 — 2026-12-31
 Still in progress, and still no app to download.
 - "Find a funny video of otters" and "search Wikipedia for tide pools" go straight to the results of that site. "Open YouTube" opens it at

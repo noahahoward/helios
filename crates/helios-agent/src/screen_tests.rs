@@ -980,17 +980,25 @@ fn what_is_only_written_into_the_address_field_is_not_there_yet() {
     let fields = || vec![control(Role::Field, "Address and search bar", 0), control(Role::Button, "New Tab", 1), control(Role::Text, "0", 2)];
     let tab = r#"{"say":"","do":"click","on":"e2","expect":""}"#;
     let write = r#"{"say":"","do":"type","on":"e1","text":"tetris","replace":true,"expect":""}"#;
+    // Told only to write it, Helios writes it.
     let b = browser("only-written", "Mail - Brave", fields(), &[tab, write, tab, &says("Here it is.")]);
     b.screen.on_press("New Tab", |world| {
         world.tree.window.as_mut().unwrap().title = "New Tab - Brave".into();
         world.tree.elements[2] = control(Role::Text, "1", 2);
     });
-    b.last("open new tab, play tetris");
+    b.last("open new tab and write tetris into its address");
+    assert!(!b.input.log().join(" ").contains("return"));
     let asked = b.asked();
     let last = asked.last().unwrap();
     assert!(last.contains("Nothing was opened or searched yet: press return now"), "{last}");
     assert!(last.contains("this is a new tab already"), "{last}");
     assert_eq!(b.screen.log().iter().filter(|did| did.contains("new tab")).count(), 1);
+    // Told to play it, Helios presses the key as well.
+    let b = browser("goes-there", "New Tab - Brave", fields(), &[write, &says("Here it is.")]);
+    b.last("open new tab, play tetris");
+    let (asked, keys) = (b.asked(), b.input.log().join(" "));
+    assert!(asked[1].contains("Helios has pressed return as well") && !asked[1].contains("press return now"), "{}", asked[1]);
+    assert!(keys.contains("36") || keys.contains("return"), "{keys}");
 }
 
 /// "More actions" was pressed four times to play the video beside it, even after the user had said not to.

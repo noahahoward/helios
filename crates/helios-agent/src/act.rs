@@ -364,9 +364,8 @@ impl Hand {
             if matches!(Group::of(&work.app.id.0), Some(Group::Messaging | Group::Mail)) {
                 outcome.line += ". It is only written and not sent yet";
             }
-            let is_address = Group::of(&work.app.id.0) == Some(Group::Browser) && !field.in_page && field.role == Role::Field;
-            if is_address || field.is_search {
-                outcome.line += ONLY_WRITTEN;
+            if leads_somewhere(&work.app, field) {
+                outcome.line += if text.ends_with('\n') { ". Helios has pressed return as well" } else { ONLY_WRITTEN };
             }
         }
         if self.arbiter.epoch() != epoch {
@@ -776,6 +775,11 @@ impl Hand {
             work.app = front;
         }
     }
+}
+
+/// The address of a browser, or the search field of a page. What is written there does nothing before the return key.
+pub(crate) fn leads_somewhere(app: &App, field: &Element) -> bool {
+    field.role == Role::Field && (field.in_page && field.is_search || !field.in_page && Group::of(&app.id.0) == Some(Group::Browser))
 }
 
 fn never(category: Category) -> &'static str {

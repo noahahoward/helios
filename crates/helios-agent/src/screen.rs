@@ -177,6 +177,12 @@ pub(crate) fn hint(app: &App) -> &'static str {
     }
 }
 
+/// Whether what is written into an address is to be opened. Not if writing it is all that was asked for.
+fn goes_there(by_user: &str) -> bool {
+    let last = by_user.trim().lines().last().unwrap_or_default().to_lowercase();
+    !last.split(|sign: char| !sign.is_alphanumeric()).any(|word| matches!(word, "type" | "write" | "enter" | "without" | "don" | "dont" | "not"))
+}
+
 /// Keys of a calculator, and "Next" on the way to page five: they are pressed again and again.
 pub(crate) fn goes_step_by_step(label: &str) -> bool {
     let first = label.split_whitespace().next().unwrap_or_default().to_lowercase();
@@ -300,6 +306,16 @@ impl Seat<'_> {
     pub fn act(&mut self, step: &Step, stop: StopToken) -> Result<String> {
         let (scene, words, epoch) = self.now.take().ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;
         self.steps += 1;
+        // Nobody writes into the address of a browser to leave it there, and small models forget the return key. With a line break at
+        // its end the text is judged, written and sent as one action.
+        let sent = match &step.action {
+            Action::Type { on, text, replace } if !text.contains('\n') && goes_there(&self.work.by_user) => scene
+                .element(on)
+                .filter(|field| crate::act::leads_somewhere(&self.work.app, field))
+                .map(|_| Step { action: Action::Type { on: on.clone(), text: format!("{text}\n"), replace: *replace }, expect: step.expect.clone() }),
+            _ => None,
+        };
+        let step = sent.as_ref().unwrap_or(step);
         // The numbers of the controls mean something only together with the screen they stand on.
         let mut hasher = DefaultHasher::new();
         (&words, format!("{:?}", step.action)).hash(&mut hasher);
@@ -376,7 +392,7 @@ impl Seat<'_> {
                     *tried = (tried.0 + 1, has_worked);
                 }
                 self.trail.after(done, &outcome.verdict, &outcome.line);
-                let more = if outcome.verdict == Verdict::Confirmed && !outcome.line.contains(crate::act::ONLY_WRITTEN) { DONE_YET } else { "" };
+                let more = if outcome.verdict == Verdict::Confirmed && !outcome.line.ends_with(crate::act::ONLY_WRITTEN) { DONE_YET } else { "" };
                 self.last = Some(outcome.verdict);
                 Ok(outcome.line + more)
             }
