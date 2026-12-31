@@ -7,6 +7,8 @@ pub mod approval;
 #[cfg(unix)]
 mod deeds;
 #[cfg(unix)]
+pub mod eyes;
+#[cfg(unix)]
 pub mod journal;
 pub mod scene;
 #[cfg(unix)]
@@ -18,6 +20,8 @@ pub mod tools;
 #[cfg(unix)]
 pub use answers::{Answers, Hands};
 pub use approval::{Answer, Approvals, Asks, Card, Fact, Question, Reply, Request, Sign, Typed};
+#[cfg(unix)]
+pub use eyes::Eyes;
 #[cfg(unix)]
 pub use screen::Screen;
 pub use task::{Attachment, AttachmentKind, Brain, NewTask, Phase, Runner, TaskOrigin};

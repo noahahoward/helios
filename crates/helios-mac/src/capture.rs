@@ -34,7 +34,7 @@ const MENU: isize = 101;
 #[derive(Clone, Copy, Default)]
 pub struct MacCapture;
 
-fn unsupported(why: impl std::fmt::Display) -> Problem {
+pub(crate) fn unsupported(why: impl std::fmt::Display) -> Problem {
     Problem::new(ErrorCode::Unsupported).because(why)
 }
 fn gone() -> Problem {
@@ -62,14 +62,14 @@ fn wait<T: Message + 'static>(start: impl FnOnce(&DynBlock<dyn Fn(*mut T, *mut N
 }
 
 /// What there is to see right now.
-struct Content {
+pub(crate) struct Content {
     windows: Vec<Retained<SCWindow>>,
     apps: Vec<Retained<SCRunningApplication>>,
     displays: Vec<Retained<SCDisplay>>,
 }
 
 impl Content {
-    fn now() -> Result<Self> {
+    pub(crate) fn now() -> Result<Self> {
         // SAFETY: the block lives until macOS has answered.
         let all = wait(|answer| unsafe {
             SCShareableContent::getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler(false, true, answer);
@@ -156,15 +156,17 @@ impl Capture for MacCapture {
     }
 }
 
-/// Without the permission nothing of macOS is touched that takes pictures: it would ask the user.
-fn take_if(is_allowed: bool, shot: Shot, max_pixels: u32) -> Result<Picture> {
-    if !is_allowed {
-        return Err(Problem::new(ErrorCode::ScreenNotAllowed));
-    }
-    autoreleasepool(|_| {
-        // SAFETY: connects to the window server, without which the rest ends a program that has no windows.
-        unsafe { CGMainDisplayID() };
-        let content = Content::now()?;
+/// What macOS needs to know for pictures of one part of the screen, one or many.
+pub(crate) struct Sight {
+    pub filter: Retained<SCContentFilter>,
+    pub how: Retained<SCStreamConfiguration>,
+    /// The part of the screen that is in the picture.
+    pub seen: Rect,
+}
+
+impl Sight {
+    /// Helios' own windows are in none of them, and in the picture of a window neither is anything of other apps.
+    pub(crate) fn of(content: &Content, shot: &Shot, max_pixels: u32) -> Result<Self> {
         let own = content.own();
         let may_see = |app: &App| {
             // SAFETY: only reads.
@@ -173,7 +175,7 @@ fn take_if(is_allowed: bool, shot: Shot, max_pixels: u32) -> Result<Picture> {
         };
         let (nothing, everybody) = (NSArray::new(), SCContentFilter::alloc());
         let (display, seen, filter);
-        match &shot {
+        match shot {
             Shot::Window(app, window) => {
                 let theirs = may_see(app)?;
                 // SAFETY: only reads.
@@ -204,7 +206,7 @@ fn take_if(is_allowed: bool, shot: Shot, max_pixels: u32) -> Result<Picture> {
             Shot::Region(_, None) | Shot::Display(_) => {
                 // SAFETY: only reads.
                 let bounds = |id| content.displays.iter().find(|one| unsafe { one.displayID() } == id).map(|one| rect(unsafe { one.frame() }));
-                let wanted = match &shot {
+                let wanted = match shot {
                     Shot::Region(wanted, _) => *wanted,
                     Shot::Display(id) => bounds(*id).ok_or_else(gone)?,
                     Shot::Window(..) => unreachable!("handled above"),
@@ -216,10 +218,26 @@ fn take_if(is_allowed: bool, shot: Shot, max_pixels: u32) -> Result<Picture> {
                 };
             }
         }
-        let picture = photograph(display, &filter, seen, max_pixels)?;
+        Ok(Self { how: how(display, &filter, seen, max_pixels), filter, seen })
+    }
+}
+
+/// Without the permission nothing of macOS is touched that takes pictures: it would ask the user.
+fn take_if(is_allowed: bool, shot: Shot, max_pixels: u32) -> Result<Picture> {
+    if !is_allowed {
+        return Err(Problem::new(ErrorCode::ScreenNotAllowed));
+    }
+    autoreleasepool(|_| {
+        // SAFETY: connects to the window server, without which the rest ends a program that has no windows.
+        unsafe { CGMainDisplayID() };
+        let content = Content::now()?;
+        let Sight { filter, how, seen } = Sight::of(&content, &shot, max_pixels)?;
+        // SAFETY: valid objects.
+        let taken = wait(|answer| unsafe { SCScreenshotManager::captureImageWithFilter_configuration_completionHandler(&filter, &how, Some(answer)) })?;
+        let picture = pixels(&taken, seen)?;
         // macOS lists only apps with a window. If Helios opened its first one just now, it could be in this picture.
         let shows_all = matches!(shot, Shot::Display(_) | Shot::Region(_, None));
-        if shows_all && own.is_empty() && !Content::now()?.own().is_empty() {
+        if shows_all && content.own().is_empty() && !Content::now()?.own().is_empty() {
             return take_if(true, shot, max_pixels);
         }
         Ok(picture)
@@ -233,9 +251,9 @@ fn on_screen(part: Rect, captured: &Rect) -> Rect {
 }
 
 /// Exactly the part `seen` of this display, which is given in places on the screen.
-fn photograph(display: &SCDisplay, filter: &SCContentFilter, seen: Rect, max_pixels: u32) -> Result<Picture> {
+fn how(display: &SCDisplay, filter: &SCContentFilter, seen: Rect, max_pixels: u32) -> Retained<SCStreamConfiguration> {
     // SAFETY: valid objects, and plain numbers as the header wants them.
-    let taken = unsafe {
+    unsafe {
         let corner = rect(display.frame());
         let (width, height) = picture::size(seen.width, seen.height, filter.pointPixelScale().into(), max_pixels);
         let how = SCStreamConfiguration::new();
@@ -248,9 +266,8 @@ fn photograph(display: &SCDisplay, filter: &SCContentFilter, seen: Rect, max_pix
         how.setShowsCursor(false);
         how.setIgnoreShadowsDisplay(true);
         how.setColorSpaceName(kCGColorSpaceSRGB);
-        wait(|answer| SCScreenshotManager::captureImageWithFilter_configuration_completionHandler(filter, &how, Some(answer)))?
-    };
-    pixels(&taken, seen)
+        how
+    }
 }
 
 fn colors() -> Option<CFRetained<CGColorSpace>> {

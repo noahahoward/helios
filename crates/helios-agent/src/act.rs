@@ -21,6 +21,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) mod point;
+
 const LIMITS: Limits = Limits { visited: 1500, listed: 220, depth: 30, children: 80, total: Duration::from_millis(600) };
 /// When Helios looks whether something has happened, in milliseconds after the action.
 const LOOKS: [u64; 7] = [40, 100, 200, 350, 600, 1000, 1500];
@@ -137,7 +139,8 @@ impl Hand {
         if self.is_closed(app) {
             return Err(Problem::new(ErrorCode::BlockedByRule));
         }
-        self.reader.read(app, LIMITS).map(Scene::new).map_err(|problem| {
+        let named = |tree| Scene { window: self.reader.window_read(app), ..Scene::new(tree) };
+        self.reader.read(app, LIMITS).map(named).map_err(|problem| {
             // What macOS says about an app that has quit is of no use to anybody.
             if self.apps.running().iter().any(|running| running.pid == app.pid) { problem } else { Problem::about(ErrorCode::AppQuit, &app.name) }
         })
@@ -211,7 +214,7 @@ impl Hand {
     }
 
     /// `scene` is what the model saw. `epoch` is from the moment it was read.
-    pub fn act(&self, work: &mut Work, scene: Scene, step: &Step, epoch: Epoch, stop: StopToken) -> Result<Outcome> {
+    pub fn act(&self, work: &mut Work, mut scene: Scene, step: &Step, epoch: Epoch, stop: StopToken) -> Result<Outcome> {
         self.signal.check(stop)?;
         let action = &step.action;
         if self.approvals.is_open() {
@@ -221,6 +224,9 @@ impl Hand {
             && self.installed(name).is_none()
         {
             return Ok(refused(scene, Problem::about(ErrorCode::AppNotFound, name).message()));
+        }
+        if let Err(why) = self.aim(&mut scene, action) {
+            return Ok(refused(scene, why));
         }
         let first = self.judge(work, &scene, action)?;
         let mut epoch = epoch;
@@ -242,17 +248,23 @@ impl Hand {
                 }
                 self.signal.check(stop)?;
                 epoch = self.arbiter.epoch(); // the user has just been here, and everything is read anew below
+                if let Err(why) = point::looks_the_same(&scene, Instant::now()) {
+                    return Ok(refused(scene, why));
+                }
             }
         }
         self.show_where(&scene, action, epoch, stop)?;
         // Now what is there in this very moment. A second time if the app had to be brought to the front for it.
         let mut has_come_up = false;
         let (now, action, front) = loop {
-            let now = if matches!(action, Action::OpenApp(_) | Action::OpenPath(_)) {
+            let mut now = if matches!(action, Action::OpenApp(_) | Action::OpenPath(_)) {
                 self.read(&work.app).unwrap_or_else(|_| Scene::new(scene.tree.clone()))
             } else {
                 self.again(work, &scene)?
             };
+            if let Err(why) = self.aim_again(&scene, &mut now) {
+                return Ok(refused(now, why));
+            }
             let Some(action) = moved(&scene, &now, action) else { return Ok(refused(now, "the screen changed. Look at it again.")) };
             let second = self.judge(work, &now, &action)?;
             // The user has said yes to what stood on the screen then, and not to what stands there now.
@@ -304,14 +316,16 @@ impl Hand {
         let Some(cursor) = &self.cursor else { return Ok(()) };
         // Keys and the menu bar have no place of their own.
         let element = if matches!(action, Action::Press { .. } | Action::Menu(_)) { None } else { scene.targets(action).ok().and_then(|(element, _)| element) };
-        if let Some(element) = element
-            && let Some(at) = Scene::middle(element)
-        {
+        let place = match &scene.spot {
+            Some(spot) => Some((spot.at, spot.around())),
+            None => element.and_then(|element| Some((Scene::middle(element)?, element.visible.unwrap_or(element.frame)))),
+        };
+        if let Some((at, around)) = place {
             // Behind another window it would point at something else.
             if self.around.owner_at(at) != Some(scene.tree.app.pid) {
                 return Ok(());
             }
-            let seconds = cursor.lead(at, element.visible.unwrap_or(element.frame));
+            let seconds = cursor.lead(at, around);
             if (self.goes_along)() {
                 // On its way through an open menu it would open others.
                 self.fingers.glide(at, if scene.tree.menu_is_open { 0.0 } else { seconds }, epoch)?;
@@ -347,9 +361,8 @@ impl Hand {
     /// The same window as before. A different one is a different screen.
     fn again(&self, work: &Work, before: &Scene) -> Result<Scene> {
         let now = self.read(&work.app)?;
-        let facts = |scene: &Scene| scene.tree.window.as_ref().map(|window| (window.title.clone(), window.is_dialog));
-        if facts(&now) != facts(before) || now.tree.default_button != before.tree.default_button || now.tree.menu_is_open != before.tree.menu_is_open {
-            return Ok(Scene::new(helios_platform::Tree { elements: vec![], ..now.tree })); // nothing in it is what was meant
+        if !point::is_same_screen(before, &now) {
+            return Ok(Scene { window: now.window, ..Scene::new(helios_platform::Tree { elements: vec![], ..now.tree }) }); // nothing in it is what was meant
         }
         Ok(now)
     }
@@ -362,6 +375,7 @@ impl Hand {
             Action::Press { keys, times } => add("Keys", if *times > 1 { format!("{keys}, {times} times") } else { keys.to_string() }),
             Action::Menu(path) => add("Menu", path.join(" > ")),
             Action::OpenPath(path) => add("Opens", path.clone()),
+            Action::ClickAt { .. } => add("Place", scene.spot_in_words()),
             _ => {}
         }
         if let Some(element) = element {
@@ -495,8 +509,9 @@ impl Hand {
                 Ok(())
             }
             Action::Wait { .. } | Action::Look(_) => Ok(()),
-            // Places in a picture come when there are pictures.
-            Action::ClickAt { .. } | Action::DragAt { .. } => Err(Problem::new(ErrorCode::Unsupported)),
+            Action::ClickAt { .. } => self.click_spot(work, scene, epoch),
+            // Never offered: nobody would know what is taken and where it lands.
+            Action::DragAt { .. } => Err(Problem::new(ErrorCode::Unsupported)),
         }
     }
 
@@ -518,7 +533,9 @@ impl Hand {
 
     /// Where the pointer has to go. Refused if another app would get the click: a question of the system may have come up.
     fn place(&self, work: &Work, element: &Element) -> Result<Point> {
-        let at = Scene::middle(element).ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;
+        self.free(work, Scene::middle(element).ok_or_else(|| Problem::new(ErrorCode::TargetGone))?)
+    }
+    fn free(&self, work: &Work, at: Point) -> Result<Point> {
         self.to_front(work, Some(at))?;
         if self.around.owner_at(at) == Some(work.app.pid) { Ok(at) } else { Err(Problem::new(ErrorCode::TargetChanged)) }
     }
@@ -678,7 +695,8 @@ impl Hand {
     /// If the action has brought another app to the front, the task goes on there. Never into Helios itself, and not into the app
     /// that was in front all the time: the user may be working in it.
     fn follow(&self, work: &mut Work, action: &Action, before: Option<u32>) {
-        let leads_on = matches!(action, Action::OpenPath(_) | Action::DoubleClick(_) | Action::Click(_) | Action::Menu(_) | Action::Press { .. });
+        let leads_on =
+            matches!(action, Action::OpenPath(_) | Action::DoubleClick(_) | Action::Click(_) | Action::ClickAt { .. } | Action::Menu(_) | Action::Press { .. });
         // If another app was in front already, it was not the action that has changed that, but the user.
         let was_in_front = before == Some(work.app.pid);
         if leads_on
@@ -758,6 +776,7 @@ fn moved(before: &Scene, now: &Scene, action: &Action) -> Option<Action> {
             };
             return is_same.then(|| action.clone());
         }
+        Action::ClickAt { .. } => return point::is_same_spot(before, now).then(|| action.clone()),
         _ => action.clone(),
     })
 }

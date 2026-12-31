@@ -654,3 +654,38 @@ fn return_is_judged_by_every_name_of_the_button() {
     assert_eq!(judged(&[]).0, Level::Low);
     assert_eq!(judged(Vec::leak(vec!["Buy now".into()])), (Level::Ask, Category::Purchase));
 }
+
+/// Something without a name, a mere picture or a mere word: nobody knows what a press on it does, wherever it is.
+#[test]
+fn a_place_in_the_picture_is_harmless_only_on_a_known_control() {
+    for app in [TEXTEDIT, CODE, FINDER, SAFARI] {
+        for role in [Role::Button, Role::SeenText, Role::Image, Role::Other, Role::Group, Role::Slider] {
+            assert_eq!(check(app, at(), on(role, ""), same), ask(Unknown), "{app} {role:?}");
+        }
+    }
+    for role in [Role::SeenText, Role::Text, Role::Heading, Role::Image, Role::Other, Role::Group, Role::Area] {
+        assert_eq!(check(TEXTEDIT, at(), on(role, "Bold"), same), ask(Unknown), "{role:?}");
+    }
+    assert_eq!(check(TEXTEDIT, at(), Some(Target { names: vec!["Bold".into()], ..button("").unwrap() }), same), LOW, "another name is a name");
+    // A bin without a name inside the row "Report" is hit as the row, and the name of the row says nothing about the bin.
+    for role in [Role::Row, Role::Cell, Role::List, Role::Table] {
+        for app in [TEXTEDIT, FINDER, CODE] {
+            assert_eq!(check(app, at(), on(role, "Report"), same), ask(Unknown), "{app} {role:?}");
+        }
+        assert_eq!(check(TEXTEDIT, click(), on(role, "Report"), same), LOW, "chosen from the list it is the row itself: {role:?}");
+    }
+    for role in [Role::Button, Role::Link, Role::Checkbox, Role::Radio, Role::Tab, Role::Slider, Role::Popup, Role::Field, Role::TextArea] {
+        assert_eq!(check(TEXTEDIT, at(), on(role, "Volume"), same), LOW, "{role:?}");
+    }
+    assert_eq!((check(SAFARI, at(), button("Pause"), page), check(SAFARI, at(), button("Watch"), page)), (LOW, ask(Submit)));
+    // As the player of a video calls its buttons.
+    for name in ["Pause (k)", "Play keyboard shortcut k", "Full screen (f)", "Next (SHIFT+n)", "Mute (m)"] {
+        assert_eq!(check(SAFARI, click(), button(name), page), LOW, "{name}");
+    }
+    for name in ["Pause (and pay)", "Play ($5)", "Play keyboard shortcut to buy", "Watch (k)"] {
+        assert_ne!(check(SAFARI, click(), button(name), page), LOW, "{name}");
+    }
+    // What it is called still says more than that nobody knows.
+    assert_eq!(check(TEXTEDIT, at(), on(Role::SeenText, "Delete all"), same), ask(Delete));
+    assert_eq!(check(MAIL, at(), button("Send"), same), ask(Send));
+}

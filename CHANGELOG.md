@@ -6,6 +6,11 @@ feature or a visible change in how something works, the first only for a rewrite
 
 ## 0.10.0 — 2026-12-31
 Still in progress, and still no app to download.
+- Helios sees the window it works in. A model that can see gets a live picture with every step and can click what is in no list of
+  controls, such as buttons on a video. The pictures stay in memory on this computer, and only while Helios works in an app. Escape, a
+  pause or a locked screen ends them at once.
+- If nobody knows what lies at a place, Helios asks. If the window has moved or looks different, it looks again before it clicks.
+- Play, pause, mute and full screen on video pages need no yes any more.
 - You decide whether Helios saves your conversations: what you say, what it answers and what it does, in a file on your computer. It
   asks on the first pages and is off until you switch it on. Under your name you can look at them and delete them.
 

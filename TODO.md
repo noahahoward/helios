@@ -20,6 +20,9 @@ what has changed for the user goes into `CHANGELOG.md`.
 - [ ] Other people talking near the microphone: better listening gets about one word in ten wrong then. A filter that knows the voice of
       the user would help.
 - [ ] Ask a browser for its page already when the bar opens over it. The first look at one takes about two seconds.
+- [ ] Live picture: try it with a second display, a locked screen and Escape.
+- [ ] Find out for each model whether it points well before it may click in the picture.
+- [ ] Drag between two places in the picture.
 - [ ] Two wishes in one sentence: Qwen3.5 4B often does only the first ("open the page and remind me").
 - [ ] An answer that claims more than was done (one of two things) is not noticed.
 - [ ] Measure how often small models are wrong about what their answer claims, and whether the list of English words is still needed.
@@ -34,7 +37,6 @@ what has changed for the user goes into `CHANGELOG.md`.
 - [ ] A stronger model that thinks for the quick one: for big jobs, deep analysis and after repeated errors.
 - [ ] Talk with the user while a task goes on, and notice what was not meant for Helios.
 - [ ] Small programs the model writes for games and other fast things, with a list where they can be ended.
-- [ ] Pictures: look at a window whose controls cannot be read, and click there.
 - [ ] Wait for a missing permission instead of ending the task.
 - [ ] Rules for names of buttons in other languages than English.
 - [ ] Push to talk.

@@ -173,7 +173,7 @@ pub fn permission(what: Permission, access: &Access, all_wanted: bool) -> Permis
     let (name, why, sign, allowed) = match what {
         Permission::Screen => (
             "See windows",
-            "Lets Helios look at a window when its controls cannot be read. Pictures stay in memory and are never saved.",
+            "Lets a model that can see look at the window it works in, only while it works there. Pictures stay on this computer and are never saved.",
             Sign::Window,
             access.screen,
         ),

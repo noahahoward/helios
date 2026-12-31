@@ -11,7 +11,8 @@ use helios_agent::{
 use helios_core::{Arbiter, ErrorCode, Point, Problem, Rect, Result, Settings, StopSignal, tunables};
 use helios_fast::Fingers;
 use helios_platform::{
-    Action, App, AppId, Apps, Element, Held, Input, Limits, NativeElement, Recheck, ScreenReader, State, Surroundings, Tree, UserEvents, Value, WindowRef,
+    Action, App, AppId, Apps, Element, Held, Input, Limits, NativeElement, Recheck, ScreenReader, State, Surroundings, Tree, UserEvents, Value, WindowMark,
+    WindowRef, WindowThere,
 };
 use std::{
     fs,
@@ -107,6 +108,12 @@ impl ScreenReader for Invented {
     }
     fn at(&self, _: &App, _: Point) -> Result<Option<Element>> {
         Ok(None)
+    }
+    fn window_at(&self, _: &App, _: Point) -> Option<WindowThere> {
+        None
+    }
+    fn window_read(&self, _: &App) -> Option<WindowMark> {
+        None
     }
     fn wake(&self, _: &App) -> bool {
         false
@@ -317,7 +324,7 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
             goes_along: Arc::new(|| true),
             own_pid: std::process::id(),
         };
-        let answers = Answers::new(keeper.clone(), seen.clone(), signal.clone(), settings.clone()).with_screen(Screen { hand, takeover: None });
+        let answers = Answers::new(keeper.clone(), seen.clone(), signal.clone(), settings.clone()).with_screen(Screen { hand, takeover: None, eyes: None });
         let (start, told) = (Instant::now(), Mutex::new(Phase::Idle));
         let mut earlier = String::new();
         for words in words.split(" // ") {

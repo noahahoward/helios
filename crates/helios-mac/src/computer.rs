@@ -62,6 +62,16 @@ impl Computer for MacComputer {
     }
 }
 
+/// How long this program has kept the processor busy so far. For `helios --feed`.
+#[cfg(debug_assertions)]
+pub fn busy() -> std::time::Duration {
+    let mut usage = RUsage::default();
+    // SAFETY: the structure is as long as the one in the header, and 0 means this program.
+    unsafe { getrusage(0, &raw mut usage) };
+    let time = |time: &TimeVal| std::time::Duration::from_micros(time.seconds as u64 * 1_000_000 + time.micros as u64);
+    time(&usage.user) + time(&usage.system)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
