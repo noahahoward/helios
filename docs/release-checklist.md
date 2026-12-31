@@ -49,6 +49,13 @@ the old one:
 Every push that is meant to reach users as an update needs steps 1, 3 and 6: what is pushed without a new signature is
 not offered to anybody.
 
+## Open before the first release
+
+The disk image is signed with "Helios Release", but an update is built and signed on the user's Mac with that Mac's own
+certificate. macOS will most likely take the first update of a disk image for another program and ask for the permissions
+again. Later updates keep the Mac's certificate. Decide before the first release whether that is acceptable, and say it
+in the release notes if it stays.
+
 ## What the signature does and does not do
 
 An installed Helios with a key builds only the commit that `signed/version` names, only if `signed/version.sig` is the
