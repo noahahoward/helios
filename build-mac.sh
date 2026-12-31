@@ -3,7 +3,7 @@
 #
 #   ./build-mac.sh [debug|release]     debug if nothing is given
 #
-# HELIOS_OUT=<folder> puts the app there instead. With HELIOS_PROGRESS=1 it says how far it is (update.sh wants that). Needs Rust (rustup) and Xcode for the icon and the signature.
+# HELIOS_OUT=<folder> puts the app there instead. HELIOS_SIGN_IDENTITY and HELIOS_SIGN_KEYCHAIN sign with another certificate. With HELIOS_PROGRESS=1 it says how far it is (update.sh wants that). Needs Rust (rustup) and Xcode for the icon and the signature.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -54,7 +54,9 @@ sed -e "s/\$(EXECUTABLE_NAME)/Helios/" -e "s/\$(PRODUCT_BUNDLE_IDENTIFIER)/$id/"
 
 support="$HOME/Library/Application Support/Helios"
 keychain="$HOME/Library/Keychains/helios-signing.keychain-db"
-if [ -f "$support/no-signing-identity" ]; then
+if [ -n "${HELIOS_SIGN_IDENTITY:-}" ]; then             # make-release.sh names its own
+  identity=(--keychain "${HELIOS_SIGN_KEYCHAIN:?}" --sign "$HELIOS_SIGN_IDENTITY")
+elif [ -f "$support/no-signing-identity" ]; then
   identity=(--sign -)
   echo "Signing without a certificate: macOS will forget Helios' permissions with every build."
 else
