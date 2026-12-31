@@ -237,7 +237,7 @@ impl Hand {
                 }
                 self.signal.check(stop)?;
                 epoch = self.arbiter.epoch(); // the user has just been here, and everything is read anew below
-                if let Err(why) = self.looks_the_same(&scene) {
+                if let Err(why) = point::looks_the_same(&scene) {
                     return Ok(refused(scene, why));
                 }
             }

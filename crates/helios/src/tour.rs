@@ -603,6 +603,12 @@ pub fn feed() -> Result<(), Box<dyn Error>> {
             report += &format!("## {name}: no window that can be read\n");
             continue;
         };
+        // A click on a place counts only if the uppermost window there is the one that was read.
+        let middles: Vec<_> = elements.iter().filter_map(|element| element.visible).map(|part| part.center()).take(40).collect();
+        let is_this = |at: &helios_core::Point| reader.window_at(&app, *at).is_some_and(|there| there.title == window.title && there.frame == window.frame);
+        let start = Instant::now();
+        let (all, ours) = (middles.len(), middles.iter().filter(|at| is_this(at)).count());
+        let asked = since(start);
         let feed = MacFeed::default();
         let start = Instant::now();
         if let Err(problem) = feed.watch(&app, &window) {
@@ -643,7 +649,7 @@ pub fn feed() -> Result<(), Box<dyn Error>> {
         report += &format!(
             "## {name}: {} x {} pixels of {} x {} points | begins after {begun} ms, first frame after {first} ms | in {} s {} frames, {} times \"the same\", \
              Helios itself worked {} ms | newest frame: median {} ms, longest {} ms, {} of 11 | JPEG {bytes} bytes, {packed} ms | {same} lines with the words of \
-             one control, {on_it} of these lie on it | stop: {stopped} ms, frame gone: {is_gone}, more frames half a second later: {}\n",
+             one control, {on_it} of these lie on it | stop: {stopped} ms, frame gone: {is_gone}, more frames half a second later: {} | window: {ours} of {all} places are in it, asked in {asked} ms\n",
             picture.width,
             picture.height,
             picture.captured.width,

@@ -17,6 +17,9 @@ struct State {
     refuses: Option<ErrorCode>,
     lost: Option<ErrorCode>,
     then: Option<Then>,
+    /// Painted before the look with this number, counted from the beginning.
+    later: Option<(usize, Rect, u8)>,
+    looks: usize,
     log: Vec<String>,
 }
 
@@ -35,6 +38,13 @@ impl FakeFeed {
     }
     pub fn paint(&self, part: Rect, brightness: u8) {
         self.state().painted.push((part, brightness));
+    }
+    /// The same, but only just before somebody looks for the `number`th time.
+    pub fn paint_before(&self, number: usize, part: Rect, brightness: u8) {
+        self.state().later = Some((number, part, brightness));
+    }
+    pub fn looks(&self) -> usize {
+        self.state().looks
     }
     /// It cannot begin, for this reason. None: it can again.
     pub fn refuses(&self, why: Option<ErrorCode>) {
@@ -75,6 +85,11 @@ impl Feed for FakeFeed {
     /// One pixel for every point.
     fn newest(&self, _: Instant) -> Result<Picture> {
         let mut state = self.state();
+        state.looks += 1;
+        let looks = state.looks;
+        if let Some((_, part, brightness)) = state.later.take_if(|(number, ..)| *number == looks) {
+            state.painted.push((part, brightness));
+        }
         if let Some(why) = state.lost.take() {
             state.shows = None;
             return Err(Problem::new(why));

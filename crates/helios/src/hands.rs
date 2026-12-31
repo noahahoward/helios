@@ -387,6 +387,9 @@ impl ScreenReader for Only {
     fn at(&self, app: &OtherApp, point: Point) -> helios_core::Result<Option<Element>> {
         self.allow(app).and_then(|()| self.reader.at(app, point))
     }
+    fn window_at(&self, app: &OtherApp, point: Point) -> Option<helios_platform::WindowRef> {
+        self.allow(app).ok().and_then(|()| self.reader.window_at(app, point))
+    }
     fn wake(&self, _: &OtherApp) -> bool {
         false
     }

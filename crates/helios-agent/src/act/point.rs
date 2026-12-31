@@ -3,11 +3,13 @@
 //! it did in the picture the model has seen.
 use super::{Hand, Outcome, Verdict, Work, is_at, is_the_same, stands_as_before};
 use crate::{
-    eyes::View,
-    scene::{Scene, Spot},
+    eyes::{View, is_same as is_same_frame},
+    scene::{Scene, Spot, as_target},
 };
-use helios_actions::Action;
+use helios_actions::{Action, Role, is_known_control};
+
 use helios_core::{Epoch, ErrorCode, Point, Problem, Result};
+use helios_platform::Element;
 
 const LOOK_AGAIN: &str = "Look at it again.";
 
@@ -45,8 +47,8 @@ impl Hand {
         if !is_inside {
             return Err("nothing of this window lies there.".into());
         }
-        scene.spot = Some(self.spot(scene, at));
-        self.looks_the_same(scene)
+        scene.spot = Some(self.spot(scene, at)?);
+        looks_the_same(scene)
     }
 
     /// The same place in the window as it is now.
@@ -58,31 +60,48 @@ impl Hand {
         if !is_same_screen(before, now) {
             return Err(format!("the screen changed. {LOOK_AGAIN}"));
         }
+        // What is in the list only now, the model has never seen there.
+        let found = self.spot(now, spot.at)?;
+        now.spot = Some(Spot { is_known: found.is_known && spot.is_known, ..found });
         now.view = Some(view.clone());
-        now.spot = Some(self.spot(now, spot.at));
-        Ok(())
+        looks_the_same(now)
     }
 
-    /// If it cannot be found out what lies there, nobody knows it. That is no harmless answer: see `Facts::target`.
-    fn spot(&self, scene: &Scene, at: Point) -> Spot {
-        Spot { at, hit: self.reader.at(&scene.tree.app, at).ok().flatten() }
-    }
-
-    /// A control that was in the list the model has seen, at the same place, is known. Everything else has to look as it did then:
-    /// the page may have been scrolled meanwhile, and the same place may be another button.
-    pub(super) fn looks_the_same(&self, scene: &Scene) -> std::result::Result<(), String> {
-        let (Some(spot), Some(view)) = (&scene.spot, &scene.view) else { return Ok(()) };
-        let is_listed = spot
-            .hit
-            .as_ref()
-            .is_some_and(|hit| scene.tree.elements.iter().any(|element| is_the_same(element, hit) && is_at(element, hit) && stands_as_before(element, hit)));
-        if is_listed || view.still_shows(spot.at) { Ok(()) } else { Err(format!("what is there looks different now. {LOOK_AGAIN}")) }
+    /// If it cannot be found out what lies there, nobody knows it. That is no harmless answer: see `Facts::target`. The rules judge
+    /// the window that was read, so nothing in another one may be hit.
+    fn spot(&self, scene: &Scene, at: Point) -> std::result::Result<Spot, String> {
+        let app = &scene.tree.app;
+        let hit = self.reader.at(app, at).ok().flatten();
+        let is_same = |element: &Element, hit: &Element| is_the_same(element, hit) && is_at(element, hit) && stands_as_before(element, hit);
+        let listed = hit.as_ref().is_some_and(|hit| scene.tree.elements.iter().any(|element| is_same(element, hit)));
+        // An open menu lies above all windows and belongs to none.
+        let is_in_menu = listed && scene.tree.menu_is_open && hit.as_ref().is_some_and(|hit| hit.role == Role::MenuItem);
+        let is_ours = match (self.reader.window_at(app, at), &scene.tree.window) {
+            _ if is_in_menu => true,
+            (Some(there), Some(read)) if there.title == read.title && is_same_frame(&there.frame, &read.frame) => true,
+            (Some(there), Some(read)) if there.title == read.title => return Err(format!("the window has moved. {LOOK_AGAIN}")),
+            (Some(_), _) => return Err(format!("another window lies there. {LOOK_AGAIN}")),
+            (None, _) => false,
+        };
+        let hit = hit.filter(|_| is_ours);
+        let is_known = listed && hit.as_ref().is_some_and(|hit| is_known_control(&as_target(hit)));
+        Ok(Spot { at, hit, is_known })
     }
 
     pub(super) fn click_spot(&self, work: &Work, scene: &Scene, epoch: Epoch) -> Result<()> {
         let at = scene.spot.as_ref().ok_or_else(|| Problem::new(ErrorCode::TargetGone))?.at;
-        self.fingers.click(self.free(work, at)?, false, 1, self.puts_back(), epoch)
+        let at = self.free(work, at)?;
+        looks_the_same(scene).map_err(|_| Problem::new(ErrorCode::TargetChanged))?;
+        self.fingers.click(at, false, 1, self.puts_back(), epoch)
     }
+}
+
+/// A known control is the same whatever is drawn behind it. Everything else has to look as it did in the picture the model has
+/// seen: the page may have been scrolled meanwhile, and the same place may be another button. Asked again on every step of the
+/// way, the last time right before the click.
+pub(super) fn looks_the_same(scene: &Scene) -> std::result::Result<(), String> {
+    let (Some(spot), Some(view)) = (&scene.spot, &scene.view) else { return Ok(()) };
+    if spot.is_known || view.still_shows(spot.at) { Ok(()) } else { Err(format!("what is there looks different now. {LOOK_AGAIN}")) }
 }
 
 /// The list may know nothing about what was clicked. If only the picture has changed, that is something, but no proof: a film

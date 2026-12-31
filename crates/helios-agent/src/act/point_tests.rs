@@ -225,3 +225,75 @@ fn a_changed_picture_is_no_proof() {
     assert_eq!(outcome.verdict, Verdict::Unexpected);
     assert!(outcome.line.contains("the picture has changed"));
 }
+
+/// The place is painted anew at any moment between the first look of the model and the click: while it thinks, while the card is
+/// open, while the pointer glides, right before the button goes down.
+#[test]
+fn an_unknown_place_is_compared_until_the_very_last_moment() {
+    let count = {
+        let mut s = Sees::new(vec![]);
+        s.answers(Answer::Once, |_| ());
+        Arc::get_mut(&mut s.b.hand).unwrap().cursor = Some(Arc::new(Glides(s.b.screen.clone(), false)));
+        s.click(MIDDLE);
+        assert!(s.has_clicked());
+        s.feed.looks()
+    };
+    assert_eq!(count, 5, "the model, its choice, the yes of the user, the way there, the click");
+    for number in 2..=5 {
+        let mut s = Sees::new(vec![]);
+        s.answers(Answer::Once, |_| ());
+        s.feed.paint_before(number, WINDOW, 255);
+        refused(&mut s, MIDDLE, |_| (), |view| view, "");
+    }
+}
+
+/// While the pointer is on its way, and while the app comes to the front.
+#[test]
+fn a_place_that_is_painted_anew_on_the_way_is_not_clicked() {
+    struct Repaints(Arc<FakeFeed>);
+    impl Leads for Repaints {
+        fn lead(&self, _: Point, _: Rect) -> f64 {
+            self.0.paint(WINDOW, 255);
+            0.02
+        }
+        fn show(&self, _: Cursor) {}
+    }
+    let mut s = Sees::new(vec![]);
+    s.answers(Answer::Once, |_| ());
+    Arc::get_mut(&mut s.b.hand).unwrap().cursor = Some(Arc::new(Repaints(s.feed.clone())));
+    refused(&mut s, MIDDLE, |_| (), |view| view, "looks different");
+    let mut s = Sees::new(vec![]);
+    s.answers(Answer::Once, |_| ());
+    s.b.screen.world().front = App { pid: 50, id: AppId("other".into()), name: "Other".into() };
+    let feed = s.feed.clone();
+    s.b.screen.on_press("front", move |_| feed.paint(WINDOW, 255));
+    refused(&mut s, MIDDLE, |_| (), |view| view, "looks different");
+}
+
+/// Only a real control with a name may look different, by the same measure as in the rules. A row is the same row whatever is
+/// drawn inside it.
+#[test]
+fn being_in_the_list_is_not_enough() {
+    for (role, label) in [(Role::Row, "Report"), (Role::Cell, "Report"), (Role::Other, "Report"), (Role::SeenText, "Report"), (Role::Button, "")] {
+        refused(&mut Sees::new(vec![there(role, label, 0)]), PLAY, |s| s.feed.paint(WINDOW, 255), |view| view, "looks different");
+    }
+}
+
+/// The rules have judged the window that was read. A click into another one of the same app would be judged by the wrong one.
+#[test]
+fn another_window_of_the_app_may_lie_above() {
+    let above = |x: f64, title: &str| {
+        let frame = Rect::new(x, WINDOW.y, 300.0, 200.0);
+        Some(helios_platform::WindowRef { number: 0, title: title.into(), frame, is_dialog: false })
+    };
+    let play = || vec![there(Role::Button, "Play", 0)];
+    refused(&mut Sees::new(play()), PLAY, |s| s.b.screen.world().window_above = above(WINDOW.x, "Other"), |view| view, "another window");
+    let late = |s: &Sees| s.b.screen.before_read(1, move |world| world.window_above = above(WINDOW.x, "Other"));
+    refused(&mut Sees::new(play()), PLAY, late, |view| view, "another window");
+    // Just as large and at the same place, but another one.
+    let same = |s: &Sees| s.b.screen.world().window_above = Some(helios_platform::WindowRef { frame: WINDOW, ..above(0.0, "Other").unwrap() });
+    refused(&mut Sees::new(play()), PLAY, same, |view| view, "another window");
+    let mut s = Sees::new(play());
+    s.point(PLAY, |s| s.b.screen.world().window_above = above(-500.0, "Other"), |view| view).unwrap();
+    assert!(s.has_clicked(), "it lies beside the place");
+}

@@ -137,6 +137,8 @@ pub trait ScreenReader: Send + Sync {
     fn notice_menu(&self, app: &App, near: Point) -> bool;
     /// The control of this app that lies there.
     fn at(&self, app: &App, point: Point) -> Result<Option<Element>>;
+    /// The window of this app that lies uppermost there. A sheet belongs to its window. None if nobody knows.
+    fn window_at(&self, app: &App, point: Point) -> Option<WindowRef>;
     /// Browsers and apps made like them show what is in their pages only to whoever asks for it once. True if that was done just
     /// now: then it takes them a moment.
     fn wake(&self, app: &App) -> bool;

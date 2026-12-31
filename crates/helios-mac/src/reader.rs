@@ -598,6 +598,27 @@ impl ScreenReader for MacReader {
         Err(gone())
     }
 
+    fn window_at(&self, app: &App, point: Point) -> Option<WindowRef> {
+        let root = Ax::app(app.pid)?;
+        let mut found = std::ptr::null();
+        // SAFETY: a valid element, and the one that comes back belongs to us.
+        let found = unsafe {
+            let status = AXUIElementCopyElementAtPosition(raw(&root.0), point.x as f32, point.y as f32, &raw mut found);
+            own(found).filter(|_| status == kAXErrorSuccess)
+        };
+        let mut node = ax(&found)?;
+        for _ in 0..MOST_PARENTS {
+            let [role, parent] = node.ask(["AXRole", "AXParent"]).ok()?;
+            if text(&role)? == "AXWindow" {
+                // In the same words as `read`.
+                let thing = Reading.look(&node)?;
+                return Some(WindowRef { number: 0, title: thing.names.first().cloned().unwrap_or_default(), frame: thing.frame?, is_dialog: false });
+            }
+            node = ax(&parent)?;
+        }
+        None
+    }
+
     fn menu_item(&self, app: &App, path: &[String]) -> Result<Option<Element>> {
         let Some(root) = Ax::app(app.pid) else { return Ok(None) };
         let [bar] = root.ask(["AXMenuBar"]).map_err(|status| problem(status, &app.name))?;

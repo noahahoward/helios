@@ -34,6 +34,8 @@ pub struct Scene {
 pub struct Spot {
     pub at: Point,
     pub hit: Option<Element>,
+    /// It is a real control with a name, and the model has seen it in the list, at this place.
+    pub is_known: bool,
 }
 impl Spot {
     /// What the cursor marks.
@@ -347,7 +349,7 @@ impl Found {
     }
 }
 
-fn as_target(element: &Element) -> Target {
+pub(crate) fn as_target(element: &Element) -> Target {
     Target {
         role: element.role,
         label: element.label.clone(),

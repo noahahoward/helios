@@ -96,7 +96,7 @@ impl View {
     }
 }
 
-fn is_same(one: &Rect, other: &Rect) -> bool {
+pub(crate) fn is_same(one: &Rect, other: &Rect) -> bool {
     [one.x - other.x, one.y - other.y, one.width - other.width, one.height - other.height].iter().all(|gap| gap.abs() <= SAME_PLACE)
 }
 
