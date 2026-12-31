@@ -99,18 +99,34 @@ pub(crate) fn said(message: &Message) -> Json {
     object(vec![("role", Json::text(role)), ("content", content)])
 }
 
-/// The request as the engine wants it.
-pub fn body(messages: &[Message], limit: u32, form: Option<(&Form, Way)>) -> String {
-    let mut said: Vec<_> = messages.iter().map(self::said).collect();
+/// Tokens a model may think for before it has to answer.
+const THOUGHT: u32 = 2048;
+
+/// What every request says. The engine is started without thinking, so a request that wants it says so.
+fn start(limit: u32, thinks: bool) -> Vec<(&'static str, Json)> {
     let mut members = vec![
         ("model", Json::text("main")),
         ("stream", Json::Bool(true)),
         ("cache_prompt", Json::Bool(true)),
         ("temperature", Json::Int(0)),
-        ("max_tokens", Json::Int(limit.into())),
-        ("reasoning_effort", Json::text("none")),
-        ("chat_template_kwargs", object(vec![("enable_thinking", Json::Bool(false))])),
+        ("max_tokens", Json::Int((limit + if thinks { THOUGHT } else { 0 }).into())),
+        ("chat_template_kwargs", object(vec![("enable_thinking", Json::Bool(thinks))])),
     ];
+    members.push(if thinks { ("reasoning_budget_tokens", Json::Int(THOUGHT.into())) } else { ("reasoning_effort", Json::text("none")) });
+    members
+}
+
+/// A request for a model that thinks first. `limit` is for what it says after that. There is no form.
+pub fn thinking(messages: &[Message], limit: u32) -> String {
+    let mut members = start(limit, true);
+    members.push(("messages", Json::List(messages.iter().map(said).collect())));
+    object(members).to_string()
+}
+
+/// The request as the engine wants it.
+pub fn body(messages: &[Message], limit: u32, form: Option<(&Form, Way)>) -> String {
+    let mut said: Vec<_> = messages.iter().map(self::said).collect();
+    let mut members = start(limit, false);
     if let Some((form, way)) = form {
         let rules = match way {
             Way::Direct => format!("root ::= {} rest\n{}", Json::text(&form.start), form.rules.replacen("root ::=", "rest ::=", 1)),
