@@ -70,6 +70,34 @@ fn a_button_that_nobody_has_looked_at_is_not_pressed() {
     assert_eq!((outcome.verdict, b.input.log()), (Verdict::Refused, vec![]), "{}", outcome.line);
 }
 
+/// Also a button with no name or a very short one is another one, and so is none at all or another one with the keyboard.
+#[test]
+fn whatever_the_key_would_press_has_to_be_the_same() {
+    let default = |name: Option<&'static str>| move |world: &mut helios_test::World| world.tree.default_button = name.map(Into::into);
+    for (has_keyboard, is) in [(false, Some("")), (false, Some("Go")), (false, None), (true, Some("")), (true, Some("Go")), (true, None)] {
+        for asks_always in [true, false] {
+            let checkbox = control(Role::Checkbox, "Remember", 9);
+            let mut b = Bench::new(vec![if has_keyboard { focused(checkbox) } else { checkbox }]);
+            b.hand.approvals.ask_always_if(move || asks_always);
+            b.screen.world().tree.default_button = Some("Bold".into());
+            b.answers(Answer::Once);
+            b.screen.before_read(2, default(is));
+            let outcome = b.act(press("return")).unwrap();
+            assert_eq!((outcome.verdict, b.input.log()), (Verdict::Refused, vec![]), "{is:?} {has_keyboard}: {}", outcome.line);
+        }
+    }
+    for keys in ["space", "return"] {
+        let mut b = Bench::new(vec![focused(control(Role::Checkbox, "Wrap", 0)), control(Role::Checkbox, "Share", 1)]);
+        b.answers(Answer::Once);
+        b.screen.before_read(2, |world| {
+            world.find("Wrap").unwrap().states.clear();
+            world.find("Share").unwrap().states.push(State::Focused);
+        });
+        let outcome = b.act(press(keys)).unwrap();
+        assert_eq!((outcome.verdict, b.input.log()), (Verdict::Refused, vec![]), "{keys}: {}", outcome.line);
+    }
+}
+
 /// A yes is for the button that stood there. Return would press another one by now.
 #[test]
 fn a_yes_is_not_for_the_button_that_came_after_it() {

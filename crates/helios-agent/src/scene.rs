@@ -2,7 +2,7 @@
 //! words of the model, except the action itself.
 use crate::eyes::View;
 use helios_actions::{
-    Action, Assessment, Choices, Facts, File, Role, Save, Target, assess,
+    Action, Assessment, Choices, Facts, File, Pressed, Role, Save, Target, assess,
     text::clean,
     words::{self, is_price},
 };
@@ -262,11 +262,16 @@ impl Scene {
         self.with_facts(action, hit, moment, assess)
     }
 
+    /// What this would press here, as the rules see it.
+    pub fn pressed(&self, action: &Action, hit: Option<&Element>, moment: &Moment) -> Result<Vec<Pressed>> {
+        self.with_facts(action, hit, moment, helios_actions::pressed)
+    }
+
     /// What a second look should be taken at before this is done: every name of what the rules say it would press, and what stands
     /// beside it. None if everybody knows of each name that it is harmless.
     pub fn worth_a_look(&self, action: &Action, hit: Option<&Element>, moment: &Moment) -> Result<Option<(Vec<String>, String)>> {
-        let names = self.with_facts(action, hit, moment, helios_actions::pressed)?;
-        let names: Vec<_> = names.iter().map(|name| clean(name)).filter(|name| !name.trim().is_empty()).collect();
+        let pressed = self.pressed(action, hit, moment)?;
+        let names: Vec<_> = pressed.iter().filter(|one| one.does_much).flat_map(|one| &one.names).map(|name| clean(name)).filter(|name| !name.trim().is_empty()).collect();
         let is_named = |element: &&Element| names.contains(&clean(&element.label));
         // The button that return presses may be far from where the keyboard is.
         let element = self.targets(action)?.0.or(hit).filter(is_named).or_else(|| self.tree.elements.iter().find(is_named));

@@ -8,7 +8,7 @@ use crate::{
     scene::{Moment, Scene, is_system_part},
     tools::{Private, Spot},
 };
-use helios_actions::{Action, Assessment, Category, Combo, Group, Level, Role, Step, text::Pieces};
+use helios_actions::{Action, Assessment, Category, Combo, Group, Level, Pressed, Role, Step, text::Pieces};
 use helios_core::{Arbiter, Epoch, ErrorCode, Point, Problem, Rect, Result, StopSignal, StopToken, id::TaskId};
 use helios_fast::Fingers;
 use helios_platform::{
@@ -531,7 +531,12 @@ impl Hand {
                 };
                 return Ok(refused(now, why));
             }
-            // The key would press another button by now, one that nobody has looked at or said yes to.
+            // A key presses whatever is marked for it or has the keyboard. By now that may be something else, also something without a
+            // name, that nobody has looked at or said yes to.
+            let names_none = matches!(action, Action::Press { .. } | Action::Type { .. } | Action::Menu(_));
+            if names_none && self.pressed(work, &now, &action)? != self.pressed(work, &scene, &step.action)? {
+                return Ok(refused(now, "the screen changed. Look at it again."));
+            }
             if self.worth_a_look(work, &now, &action)?.is_some_and(|(names, _)| names.iter().any(|name| !looked_at.contains(name))) {
                 return Ok(refused(now, "the screen changed. Look at it again."));
             }
@@ -663,6 +668,10 @@ impl Hand {
         }
         work.has_doubts = has_doubts(&scene.tree.app.name, &names.join(" / "), &around);
         Ok((self.judge(work, scene, action)?, names))
+    }
+
+    fn pressed(&self, work: &Work, scene: &Scene, action: &Action) -> Result<Vec<Pressed>> {
+        scene.pressed(action, self.hit(scene, action)?.as_ref(), &self.moment(work, scene, action))
     }
 
     fn worth_a_look(&self, work: &Work, scene: &Scene, action: &Action) -> Result<Option<(Vec<String>, String)>> {
