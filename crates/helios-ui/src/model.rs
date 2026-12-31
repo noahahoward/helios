@@ -2,7 +2,11 @@
 //!
 //! Lives on the main thread. Other threads leave news in the mailbox and wake the main thread, which then calls `pump`.
 use crate::ShortcutKeys;
-use helios_agent::{Approvals, Card, NewTask, Phase, Runner, TaskOrigin, act::Leads};
+use helios_agent::{
+    Approvals, Card, NewTask, Phase, Runner, TaskOrigin,
+    act::Leads,
+    history::{Entry, Outcome, When},
+};
 use helios_core::{Arbiter, EmergencyStop, ErrorCode, Hold, Point, Problem, Rect, StopPart, StopReason, StopSignal, tunables};
 use helios_platform::{Cursor, Shortcut};
 use helios_voice::Reply;
@@ -14,7 +18,7 @@ use std::{
         mpsc,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// What is shown. While something holds Helios, the phase is "paused", whatever the task itself reports.
@@ -154,7 +158,14 @@ pub struct Model {
     mailbox: Mailbox,
     news: mpsc::Receiver<News>,
     leads: Vec<Lead>,
-    waiting: VecDeque<NewTask>,
+    waiting: VecDeque<(NewTask, Entry)>,
+    /// What the history will say about the task that runs, and since when it runs.
+    current: Option<(Entry, Instant)>,
+    /// Tasks that are over, for the history.
+    finished: Vec<Entry>,
+    /// Goes up whenever the tasks that are not over yet change.
+    tasks_version: u64,
+    clock: Box<dyn Fn() -> When>,
     reminders: VecDeque<String>,
     /// The number of the task that runs. News from an earlier one do not count.
     running: Option<u64>,
@@ -223,6 +234,10 @@ impl Model {
             news,
             leads: vec![],
             waiting: VecDeque::new(),
+            current: None,
+            finished: vec![],
+            tasks_version: 0,
+            clock: Box::new(When::default),
             reminders: VecDeque::new(),
             running: None,
             started: 0,
@@ -345,6 +360,77 @@ impl Model {
         any
     }
 
+    // For the history
+
+    /// Says what time it is, for the history.
+    pub fn set_clock(&mut self, clock: impl Fn() -> When + 'static) {
+        self.clock = Box::new(clock);
+    }
+
+    /// What is over since the last time, the oldest first.
+    pub fn take_finished(&mut self) -> Vec<Entry> {
+        std::mem::take(&mut self.finished)
+    }
+
+    /// The tasks that are not over, the one that runs first.
+    pub fn open_tasks(&self) -> impl Iterator<Item = &Entry> {
+        self.current.iter().map(|(entry, _)| entry).chain(self.waiting.iter().map(|(_, entry)| entry))
+    }
+
+    pub fn tasks_version(&self) -> u64 {
+        self.tasks_version
+    }
+
+    /// Takes it out of what the arrow keys of the bar bring back.
+    pub fn forget_request(&mut self, is_it: impl Fn(&str) -> bool) {
+        self.requests.retain(|old| !is_it(old));
+    }
+
+    pub fn forget_requests(&mut self) {
+        self.requests.clear();
+    }
+
+    /// Helios quits. What is not over now never will be.
+    pub fn end_tasks(&mut self) {
+        if let Some((entry, began)) = self.current.take() {
+            self.close(entry, Some(began), &Phase::Stopped);
+        }
+        self.drop_waiting();
+    }
+
+    fn entry(&self, request: &NewTask) -> Entry {
+        Entry {
+            when: (self.clock)(),
+            spoken: request.origin == TaskOrigin::Spoken,
+            request: request.request.clone(),
+            app: request.starting_app.as_ref().map(|app| app.name.clone()).unwrap_or_default(),
+            ..Entry::default()
+        }
+    }
+
+    /// A task is over, and `phase` says how.
+    fn close(&mut self, mut entry: Entry, began: Option<Instant>, phase: &Phase) {
+        let (outcome, answer, code) = match phase {
+            Phase::Done(answer) => (Outcome::Done, answer.clone(), ""),
+            Phase::NotDone(answer) => (Outcome::NotDone, answer.clone(), ""),
+            Phase::Unconfirmed(answer) => (Outcome::NotSure, answer.clone(), ""),
+            Phase::Stopped => (Outcome::Stopped, String::new(), ""),
+            Phase::Failed(problem) => (Outcome::Failed, problem.message(), problem.code.word()),
+            _ => (Outcome::NotSure, String::new(), ""),
+        };
+        (entry.outcome, entry.answer, entry.code) = (outcome, answer, code.into());
+        entry.took_ms = began.map_or(0, |began| began.elapsed().as_millis().try_into().unwrap_or(u64::MAX));
+        self.finished.push(entry);
+        self.tasks_version += 1;
+    }
+
+    /// Those that waited for their turn will not get one.
+    fn drop_waiting(&mut self) {
+        for (_, entry) in std::mem::take(&mut self.waiting) {
+            self.close(entry, None, &Phase::Stopped);
+        }
+    }
+
     // Tasks
 
     /// A task of its own. It waits if there is one already.
@@ -354,12 +440,15 @@ impl Model {
         if self.was_stopped() {
             self.stopped(Phase::Stopped); // the news of it are still on the way
         }
+        let entry = self.entry(&request);
+        self.tasks_version += 1;
         if self.runner.is_none() {
             let problem = Phase::Failed(Problem::new(ErrorCode::NoModel));
             self.could_say(Reply::Result, &problem, request.origin == TaskOrigin::Spoken);
+            self.close(entry, None, &problem);
             self.show(problem);
         } else if self.is_running() || self.stopping.is_some() {
-            self.waiting.push_back(request);
+            self.waiting.push_back((request, entry));
             if self.stopping.is_some() {
                 self.arbiter.release(Hold::Locked); // ends the pauses from before, not one that comes later, and not the stop
             }
@@ -368,7 +457,7 @@ impl Model {
             }
         } else {
             self.arbiter.release(Hold::Locked); // whoever asks for something wants Helios to go on
-            self.start(request, None);
+            self.start(request, None, entry);
         }
     }
 
@@ -380,6 +469,10 @@ impl Model {
                 let words = addition.request.clone();
                 match runner.add(addition) {
                     None => {
+                        if let Some((entry, _)) = &mut self.current {
+                            entry.request = format!("{}\n{words}", entry.request);
+                            self.tasks_version += 1;
+                        }
                         self.was_spoken |= is_spoken;
                         self.wish = format!("{}\n{words}", self.wish);
                     }
@@ -390,11 +483,12 @@ impl Model {
         }
     }
 
-    fn start(&mut self, request: NewTask, earlier: Option<Phase>) {
+    fn start(&mut self, request: NewTask, earlier: Option<Phase>, entry: Entry) {
         let Some(runner) = self.runner.clone() else { return };
         // First the token, then the look: a stop either trips the token or is seen here.
         let token = self.signal.token();
         if self.was_stopped() {
+            self.close(entry, None, &Phase::Stopped);
             self.stopped(Phase::Stopped);
             return;
         }
@@ -405,8 +499,12 @@ impl Model {
         self.reported = Phase::Thinking;
         self.show(if self.is_held() { Phase::Paused } else { Phase::Thinking });
         if !self.activity.phase.is_running() {
+            let phase = self.activity.phase.clone();
+            self.close(entry, None, &phase);
             return; // there is no stop key
         }
+        self.current = Some((entry, Instant::now()));
+        self.tasks_version += 1;
         self.started += 1;
         let (task, mailbox) = (self.started, self.mailbox.clone());
         self.running = Some(task);
@@ -424,6 +522,15 @@ impl Model {
         self.running = None;
         self.approvals.close(); // nobody waits for the answer any more
         self.card = None;
+        let ending = match &self.stopping {
+            Some(stopping) => stopping.last.clone(),
+            None if self.was_stopped() => Phase::Stopped,
+            None if self.reported.is_over() => self.reported.clone(),
+            None => Phase::Unconfirmed(String::new()),
+        };
+        if let Some((entry, began)) = self.current.take() {
+            self.close(entry, Some(began), &ending);
+        }
         if self.stopping.is_some() {
             self.finish_stop();
         } else if self.was_stopped() {
@@ -432,8 +539,8 @@ impl Model {
             let last = if self.reported.is_over() { self.reported.clone() } else { Phase::Unconfirmed(String::new()) };
             self.could_say(Reply::Result, &last, self.was_spoken);
             self.show(last);
-            if let Some(next) = self.waiting.pop_front() {
-                self.start(next, Some(self.activity.phase.clone()));
+            if let Some((next, entry)) = self.waiting.pop_front() {
+                self.start(next, Some(self.activity.phase.clone()), entry);
             }
             self.show_reminder();
         }
@@ -505,7 +612,7 @@ impl Model {
     /// Everything has been told to stop. Waits until it really has, then shows `last`. A stop during a stop begins the
     /// waiting again.
     fn stopped(&mut self, last: Phase) {
-        self.waiting.clear();
+        self.drop_waiting();
         self.to_say.clear();
         self.seen_stops = self.arbiter.stops();
         let last = self.stopping.take().map_or(last, |stopping| stopping.last);
@@ -537,8 +644,8 @@ impl Model {
             return;
         }
         let Some(stopping) = self.stopping.take() else { return };
-        if let Some(next) = self.waiting.pop_front() {
-            self.start(next, None);
+        if let Some((next, entry)) = self.waiting.pop_front() {
+            self.start(next, None, entry);
         } else if self.activity.phase != Phase::Idle {
             self.show(stopping.last);
         }
@@ -718,6 +825,9 @@ impl Model {
         // After a stop only `stopped` says how it went on.
         if self.stopping.is_none() && self.arbiter.current() != Some(Hold::Stopped) {
             self.reported = phase.clone();
+            if let (Phase::Reading(app), Some((entry, _))) = (&phase, &mut self.current) {
+                entry.app.clone_from(app);
+            }
             // How it ended is shown when it really has. Until then it can be stopped.
             if !phase.is_over() {
                 if let Phase::Saying(_) = &phase {
@@ -745,7 +855,7 @@ impl Model {
                         self.emergency.trigger(StopReason::Button);
                         self.stopped(reason);
                     } else {
-                        self.waiting.clear();
+                        self.drop_waiting();
                         self.show(reason);
                     }
                     return;
@@ -894,6 +1004,54 @@ mod tests {
     }
     fn done(text: &str) -> Phase {
         Phase::Done(text.into())
+    }
+
+    fn told(model: &mut Model) -> Vec<(String, Outcome, String)> {
+        model.take_finished().into_iter().map(|one| (one.request, one.outcome, one.answer)).collect()
+    }
+
+    /// Every way a task can end leaves exactly one line for the history.
+    #[test]
+    fn every_task_is_told_to_the_history_once() {
+        let mut bench = Bench::working();
+        let entry = |request: &str, outcome, answer: &str| (request.to_string(), outcome, answer.to_string());
+        assert_eq!(bench.model.open_tasks().map(|one| one.request.as_str()).collect::<Vec<_>>(), ["first"]);
+        bench.model.send(NewTask::new("second"));
+        bench.script.finish(Some(Phase::Unconfirmed("maybe".into())));
+        bench.until(|b| b.script.requests().len() == 2);
+        assert_eq!(told(&mut bench.model), [entry("first", Outcome::NotSure, "maybe")]);
+        bench.model.add(NewTask { origin: TaskOrigin::Spoken, ..NewTask::new("and more") });
+        bench.script.say(Phase::Reading("TextEdit".into()));
+        bench.until_phase(Phase::Reading("TextEdit".into()));
+        bench.model.send(NewTask::new("third"));
+        bench.model.stop();
+        assert_eq!(told(&mut bench.model), [entry("third", Outcome::Stopped, "")], "it never began");
+        bench.script.finish(Some(done("too late")));
+        bench.until_phase(Phase::Stopped);
+        let finished = bench.model.take_finished();
+        assert_eq!(finished.len(), 1);
+        assert_eq!(
+            (finished[0].request.as_str(), finished[0].outcome, finished[0].answer.as_str(), finished[0].app.as_str(), finished[0].spoken),
+            ("second\nand more", Outcome::Stopped, "", "TextEdit", false)
+        );
+        bench.model.send(NewTask::new("fourth"));
+        bench.until(|b| b.script.requests().len() == 3);
+        bench.script.finish(Some(Phase::Failed(Problem::new(ErrorCode::Stuck))));
+        bench.until(|b| !b.model.is_running());
+        let failed = bench.model.take_finished().remove(0);
+        assert_eq!((failed.outcome, failed.code.as_str(), failed.answer.as_str()), (Outcome::Failed, "stuck", "Helios is stuck."));
+        // Quitting in the middle of one.
+        bench.model.send(NewTask::new("fifth"));
+        bench.model.send(NewTask::new("sixth"));
+        bench.model.end_tasks();
+        assert_eq!(told(&mut bench.model), [entry("fifth", Outcome::Stopped, ""), entry("sixth", Outcome::Stopped, "")]);
+        bench.script.finish(Some(done("after all")));
+        bench.until(|b| !b.model.is_running());
+        assert!(bench.model.take_finished().is_empty() && bench.model.open_tasks().next().is_none());
+
+        let mut alone = Model::new(None);
+        alone.send(NewTask::new("no model"));
+        assert_eq!(alone.take_finished()[0].code, "no_model");
     }
 
     #[test]

@@ -83,6 +83,15 @@ impl Bar {
         }
     }
 
+    /// Words from elsewhere, to be looked at before they are sent. What was typed is one step down with the arrow keys.
+    pub fn put(&mut self, words: &str) {
+        self.keep_edit();
+        let draft = self.place.take().map_or_else(|| std::mem::take(&mut self.text), |(_, draft)| draft);
+        self.history.insert(0, words.into());
+        self.place = Some((0, draft));
+        self.text = words.into();
+    }
+
     pub fn later(&mut self) {
         self.keep_edit();
         match self.place.take() {
@@ -205,6 +214,20 @@ mod tests {
             seen.push(bar.text.clone());
         }
         assert_eq!(seen, ["newest", "older", "older", "newest", "draft", "draft"]);
+    }
+
+    #[test]
+    fn words_from_elsewhere_do_not_lose_the_draft() {
+        let mut bar = bar("half a thought");
+        bar.put("asked before");
+        assert_eq!(bar.text, "asked before");
+        bar.later();
+        assert_eq!(bar.text, "half a thought");
+        bar.put("asked before");
+        bar.open(None, &[], None);
+        assert_eq!(bar.text, "half a thought", "closed without sending");
+        bar.put("again");
+        assert_eq!(bar.submit().unwrap().request, "again");
     }
 
     #[test]

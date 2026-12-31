@@ -11,6 +11,7 @@ pub mod keys;
 #[cfg(unix)]
 pub mod languages;
 pub mod model;
+mod report;
 #[cfg(unix)]
 pub mod shelf;
 pub mod update;

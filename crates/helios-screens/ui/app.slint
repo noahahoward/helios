@@ -9,7 +9,8 @@ import { Theme } from "theme.slint";
 import { UpdateView } from "update.slint";
 import { Advanced, Source, SourceState, Trial } from "advanced.slint";
 import { Glow } from "sun.slint";
-export { ActionRow, Palette, Theme, Advanced, Source, SourceState, Trial, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, LanguageRow, SearchState, Fact, TypedPart, KeySign, OrbFace }
+import { HistoryRow } from "history.slint";
+export { ActionRow, Palette, Theme, Advanced, Source, SourceState, Trial, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, LanguageRow, SearchState, Fact, TypedPart, KeySign, OrbFace, HistoryRow }
 
 export enum Command { ask, talk, open, settings, about, licences, updates, project, pause, resume, stop, quit }
 
@@ -190,7 +191,16 @@ export component MainWindow inherits Framed {
     min-width: 820px;
     min-height: 560px;
     in-out property <int> page <=> view.page;
-    in property <[string]> requests <=> view.requests;
+    in property <[HistoryRow]> history <=> view.history;
+    in property <bool> has-history <=> view.has-history;
+    in-out property <string> history-query <=> view.history-query;
+    in property <string> history-problem <=> view.history-problem;
+    callback search-history <=> view.search-history;
+    callback copy-answer <=> view.copy-answer;
+    callback ask-again <=> view.ask-again;
+    callback delete-task <=> view.delete-task;
+    callback delete-tasks <=> view.delete-tasks;
+    callback unfold-task <=> view.unfold-task;
     in property <string> shortcut <=> view.shortcut;
     in property <[PermissionRow]> rows <=> view.rows;
     in property <[AppRow]> apps <=> view.apps;
@@ -250,6 +260,13 @@ export component SettingsWindow inherits Framed {
     in property <string> menu-bar-name <=> view.menu-bar-name;
     in property <int> cursor <=> view.cursor;
     in property <[KeyRow]> keys <=> view.keys;
+    in property <int> keep-history <=> view.keep-history;
+    in property <string> report <=> view.report;
+    in property <string> report-note <=> view.report-note;
+    callback set-keep-history <=> view.set-keep-history;
+    callback show-report <=> view.show-report;
+    callback save-report <=> view.save-report;
+    callback close-report <=> view.close-report;
     in property <string> problem <=> view.problem;
     callback set-open-at-login <=> view.set-open-at-login;
     callback set-menu-bar <=> view.set-menu-bar;
@@ -291,6 +308,7 @@ export component SettingsWindow inherits Framed {
     // Brings this part of the page into view.
     public function show-voice() { view.show-voice(); }
     public function show-search() { view.show-search(); }
+    public function show-privacy() { view.show-privacy(); }
     public function show-updates() { view.show-updates(); }
     in property <SearchState> search <=> view.search;
     in property <float> search-part <=> view.search-part;
