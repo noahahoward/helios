@@ -39,7 +39,8 @@ pub struct Sample {
     pub is_whole: bool,
 }
 
-/// One frame, unpacked and made small: brightness for every pixel, colour for every 2 × 2 of them, both from 0 to 255.
+/// One frame, unpacked and made small: brightness for every pixel, colour for every 2 × 2 of them, both from 0 to 255. It
+/// lies as it is stored: in a film that its file turns, on its side. `Facts` and `picture_at` are upright.
 #[derive(Clone)]
 pub struct Small {
     pub at: f64,
@@ -74,6 +75,7 @@ pub trait Reel: Send + Sync {
     fn scan(&self, range: Range<f64>, most_threads: usize, stop: Stop, each: &mut dyn FnMut(usize, Small)) -> Result<Scanned>;
     /// The very frame shown at this time, at most `width` pixels wide.
     fn picture_at(&self, at: f64, width: u32, stop: Stop) -> Result<Picture>;
-    /// The sound in this range, one channel at `SOUND_RATE`, its first sample at `range.start`. None if there is none.
+    /// The sound in this range, one channel at `SOUND_RATE`, its first sample at `range.start`. None if there is none. One
+    /// call hands out ten minutes at most. `FileNotReadable` for a hole of more than 5 s, also one at the start of the range.
     fn sound(&self, range: Range<f64>, stop: Stop) -> Result<Option<Vec<f32>>>;
 }
