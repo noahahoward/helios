@@ -280,6 +280,20 @@ impl OwnWindow {
         Some((number(0)?, number(1)?, number(2)?, number(3)?)).filter(|(_, _, width, height)| *width > 0.0 && *height > 0.0)
     }
 
+    /// This frame has the keyboard from now on, whatever comes up on the page around it. A question about cookies takes it for itself,
+    /// and then every key for a game would go there.
+    pub(crate) fn keep_keyboard_in(&mut self, css: &str, leave: &Leave) -> Result<(), No> {
+        if self.world.is_none() {
+            self.make_world(leave)?;
+        }
+        let text = format!(
+            "(() => {{ const it = document.querySelector({}); if (!it || window.heliosKeeps) return; window.heliosKeeps = true; \
+             const keep = () => {{ if (document.activeElement !== it) it.focus() }}; keep(); setInterval(keep, 100) }})()",
+            Json::text(css)
+        );
+        self.evaluate(text, self.world, leave).map(|_| ())
+    }
+
     /// A click at a place in the page. Only for pages of Helios' own list: nothing asks what lies there.
     pub(crate) fn tap(&mut self, x: f64, y: f64, leave: &Leave) -> Result<(), No> {
         self.pointer = (x, y);

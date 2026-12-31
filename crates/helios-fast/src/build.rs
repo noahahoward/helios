@@ -306,7 +306,7 @@ impl Land {
             Building::House => ((-2.1, -3.1), (4.1, 3.1)),
             Building::Wall(long) => {
                 let half = f64::from(long.clamp(2, 7)) / 2.0;
-                ((0.5 - half, -0.5), (1.5 + half, 2.9))
+                ((-0.1 - half, -2.1), (2.1 + half, 3.1))
             }
         };
         let here = (0..4).map(|quarters| (self.count(room, quarters, 0), quarters)).filter(|((same, not), _)| not * 12 < *same && *same >= ENOUGH);

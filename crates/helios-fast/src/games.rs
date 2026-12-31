@@ -33,6 +33,8 @@ enum How {
         page: &'static str,
         /// The part of the page the game is in, and where in it lies what begins it.
         start: (&'static str, f64, f64),
+        /// What begins it once more after it was lost, in the same frame.
+        again: (f64, f64),
         rules: Rules,
     },
     /// A world that is seen through somebody's eyes. A model says what to do there, and the body does it.
@@ -70,6 +72,7 @@ const GAMES: [Game; 3] = [
         how: How::Blocks {
             page: "https://play.tetris.com/",
             start: ("#tetris-game-iframe", 0.5, 0.39),
+            again: (0.478, 0.677),
             rules: Rules { turn: "up", left: "left", right: "right", drop: "space", down: "down", next: Some((13.2, 2.4, 16.8, 4.9)) },
         },
     },
@@ -327,7 +330,7 @@ impl Arcade {
         let _ = self.apps.activate(&app);
         match &wish.game.how {
             How::Merge { pages, own } => self.merge(wish.game.name, window, pages, own, (signal, stop, arbiter)),
-            How::Blocks { page, start, rules } => self.stack(wish, window, &app, (page, *start, rules), (signal, stop, arbiter), talk),
+            How::Blocks { page, start, again, rules } => self.stack(wish, window, &app, (page, *start, *again, rules), (signal, stop, arbiter), talk),
             How::World { page, game, controls, .. } => {
                 let coach = coach.ok_or_else(|| Problem::about(ErrorCode::ControllerStuck, wish.game.name).because("nobody says what to do"))?;
                 self.explore((window, &app), (page, game, controls), coach, (signal, stop, arbiter), talk.tell)
@@ -495,7 +498,7 @@ impl Arcade {
         wish: Wish,
         window: &mut OwnWindow,
         app: &App,
-        (page, start, rules): (&'static str, (&str, f64, f64), &Rules),
+        (page, start, again, rules): (&'static str, (&str, f64, f64), (f64, f64), &Rules),
         (signal, stop, arbiter): (&StopSignal, StopToken, &Arbiter),
         talk: &Talk,
     ) -> Result<Played, Problem> {
@@ -514,11 +517,14 @@ impl Arcade {
         let mut pace = Pace { rows: wish.rows, rest: Duration::ZERO, is_enough: false };
         'games: for number in 1..=TRIES {
             let well = loop {
+                // A lost game has another button for the next one.
+                let start = if number > 1 { (start.0, again.0, again.1) } else { start };
                 match blocks::begin(&eyes, window, start, &leave, Duration::from_secs(40)) {
                     Err(No::End(End::Held(_))) => leave = after_break((signal, stop, arbiter))?,
                     begun => break begun.map_err(ended)?,
                 }
             };
+            window.keep_keyboard_in(start.0, &leave).map_err(ended)?;
             // One game, with as many breaks as the user wants.
             let tally = loop {
                 let mut latest = Tally::default();

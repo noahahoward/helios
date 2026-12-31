@@ -181,7 +181,9 @@ impl Reins {
         given.strokes.clear();
     }
     pub fn end(&self) {
-        self.given().is_over = true;
+        let mut given = self.given();
+        given.is_over = true;
+        given.strokes.clear();
     }
     pub fn is_over(&self) -> bool {
         self.given().is_over
@@ -259,6 +261,9 @@ fn follow(body: &mut dyn Body, reins: &Reins, controls: &Controls, pixels: f64, 
         leave.check()?;
         if !goes_on() {
             return Err(No::End(End::Held(helios_core::Hold::User)));
+        }
+        if reins.is_over() {
+            return Ok(());
         }
         let next = reins.given().strokes.front().copied();
         if let Some(stroke) = next {
@@ -685,6 +690,27 @@ mod tests {
         let rise = ["+space", "+RIGHT", "-RIGHT", "+LEFT", "-LEFT", "-space"];
         assert_eq!(puppet.log, [&place[..], &hit, &rise, &["+s", "-s"], &["+RIGHT", "-RIGHT"]].concat());
         assert!((puppet.right - 150.0).abs() < 1.0 && reins.strokes() == (4, 0), "{} {:?}", puppet.right, reins.strokes());
+    }
+
+    #[test]
+    fn the_end_comes_before_strokes_that_are_left() {
+        let (reins, stop, arbiter) = (Reins::default(), StopSignal::default(), Arbiter::default());
+        let leave = Leave::new(&stop, stop.token(), &arbiter, arbiter.epoch());
+        let mut puppet = Puppet::default();
+        reins.give_strokes(vec![Stroke::Walk(Facing::default(), Walk::Forward, Duration::from_secs(1)); 20]);
+        let start = Instant::now();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(100));
+                reins.end();
+                // If it goes on, this test must end all the same.
+                std::thread::sleep(Duration::from_secs(1));
+                stop.trip(StopReason::Hotkey);
+            });
+            assert!(drive(&mut puppet, &reins, &CONTROLS, 5.0, &leave, &|| true).is_ok());
+            assert!(start.elapsed() < Duration::from_millis(400), "{:?}", start.elapsed());
+        });
+        assert_eq!((puppet.log, reins.strokes().1), (vec!["+w".to_string(), "-w".into()], 0));
     }
 
     #[test]

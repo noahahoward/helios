@@ -23,6 +23,7 @@ Still in progress, and still no app to download.
   every second time.
 - If the model stops in the middle of an answer, Helios starts it again and asks once more. A second copy of Helios shows the first one and
   quits.
+- Fixed: a question about cookies no longer takes the keys away from Tetris, and after a lost game Helios begins the next one.
 - Fixed: a letter that mentions a game no longer starts it. Something else you ask for during a game or a film is done afterwards. Helios
   tells you when it can no longer see what it watches.
 

@@ -26,13 +26,16 @@ bought, deleted or typed into a password field.
 
 - "Beat 2048": won in every run through the app, in 2.0 to 2.4 s from the moment the page opens, and in 37 of 37 of the player alone (slowest
   2.9 s).
-- Tetris on play.tetris.com, by looking at it: never lost so far. 10 rows took 10 to 23 s, and one game went to 101 rows. It pauses, hears
+- Tetris on play.tetris.com, by looking at it: lost only when a question about cookies
+  took the keys (3 of 8 starts one morning); since that is mended 10 of 10 runs reached their rows, one of them in the second game. 10 rows took 10 to 23 s, and one game went to 101 rows. It pauses, hears
   "a bit slower, and stop after 12 rows", and stopped after 12 (one run).
 - Minecraft Classic, checked by what the game itself says about its blocks: towers of 8, 19 and 20 blocks and holes work in nearly every run.
   In the last four runs of "find a tree and break its trunk" the trunk was broken in two, and in one it said so wrongly.
 - "Build a house in minecraft", each time in a new world, checked block by block by what the game says: with the last change three of four
   houses were complete (four walls, a door, three windows, 25 of 25 blocks of roof). In the fourth world it found no even ground in nearly
-  four minutes and said so. A house takes about a minute once the place is found. Towers: 6 of 7 since it stands still before it begins.
+  four minutes and said so. A house takes about a minute once the place is found.
+  Walls: one of two was right, and the other one was crooked, on uneven ground, while Helios said that it was made. It wants more even
+  ground since. Towers: 6 of 7 since it stands still before it begins.
 - "What happens in this video?" and "Tell me when the big rabbit comes out of its cave" were right in every run since they work (four each).
   "What does he say in this video?": word for word in 2 of 2, with the model for better listening.
 
