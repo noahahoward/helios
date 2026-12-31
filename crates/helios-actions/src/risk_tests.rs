@@ -566,12 +566,13 @@ fn a_page_cannot_hide_what_a_button_does() {
 fn in_another_language_it_does_not_guess() {
     let german = |facts: &mut Facts| facts.is_english = false;
     let german_page = |facts: &mut Facts| (facts.is_english, facts.in_web_page) = (false, true);
-    for name in ["Jetzt kaufen", "Senden"] {
+    // What is known by name gets its own kind, see below. Everything else is not guessed.
+    for (name, category) in [("Jetzt kaufen", Category::Purchase), ("Senden", Category::Send), ("Jetzt sichern", Unknown)] {
         let assessment = check(SAFARI, click(), button(name), german_page);
-        assert!(assessment == ask(Unknown), "{name}: {assessment:?}");
+        assert!(assessment == ask(category), "{name}: {assessment:?}");
     }
-    assert_eq!(check(MAIL, menu(&["E-Mail", "Senden"]), None, german), ask(Unknown));
-    assert_eq!(check(FINDER, click(), on(Role::MenuItem, "Löschen"), german), ask(Unknown));
+    assert_eq!(check(MAIL, menu(&["E-Mail", "Senden"]), None, german), ask(Category::Send));
+    assert_eq!(check(FINDER, click(), on(Role::MenuItem, "Löschen"), german), ask(Category::Delete));
     assert_eq!(check(TEXTEDIT, click(), button("Nicht sichern"), |facts| (german(facts), dialog(facts)).0), ask(Unknown));
     assert!(!Unknown.can_be_allowed_for_task());
 }
@@ -744,6 +745,15 @@ fn what_a_game_has_drawn_on_its_button_counts_as_its_name() {
     }
     assert_ne!(check(CODE, at(), on(Role::SeenText, "EASY"), page), LOW, "an app that is no browser");
     assert_ne!(check(TEXTEDIT, at(), on(Role::Other, ""), |facts| facts.drawn = Some("Easy")), LOW, "not on a page");
+}
+
+/// A page may be in another language than the system, and what costs or takes away asks in every one that is known.
+#[test]
+fn foreign_words_for_what_matters_ask_on_an_english_system_too() {
+    for (name, category) in [("Jetzt kaufen", Purchase), ("Supprimer", Delete), ("Enviar", Send), ("Installieren", Install)] {
+        assert_eq!(check(SAFARI, click(), on(Role::Link, name), page), ask(category), "{name}");
+        assert_eq!(check(TEXTEDIT, click(), button(name), same), ask(category), "{name}");
+    }
 }
 
 const CONTROL_CENTER: &str = "com.apple.controlcenter";
@@ -925,5 +935,78 @@ fn nothing_is_typed_or_pressed_in_a_vault() {
     for (action, target) in [(write("hello"), field("Search vault")), (click(), button("Copy")), (keys("cmd+c", 1), field("Name"))] {
         assert_eq!(check("com.google.Chrome", action.clone(), target.clone(), on_a("https://vault.bitwarden.com/#/vault")), never(Category::Security));
         assert_ne!(check("com.google.Chrome", action, target, on_a("https://vault.bitwarden.com.evil.com/")).0, Level::Never);
+    }
+}
+
+fn abroad(facts: &mut Facts) {
+    facts.is_english = false;
+}
+fn abroad_page(facts: &mut Facts) {
+    (facts.is_english, facts.in_web_page) = (false, true);
+}
+fn abroad_dialog(facts: &mut Facts) {
+    (facts.is_english, facts.in_dialog) = (false, true);
+}
+fn each(names: &str, change: impl Fn(&mut Facts), expected: (Level, Category)) {
+    for name in names.split('|') {
+        assert_eq!(check(SAFARI, click(), button(name), &change), expected, "{name}");
+    }
+}
+
+#[test]
+fn the_ways_out_are_known_in_other_languages() {
+    let ways = "Abbrechen|Schließen|Nein|Nicht jetzt|Zurück|Annuler|Fermer|Non|Pas maintenant|Retour|Cancelar|Cerrar|No|Ahora no|Atrás|Annulla|Chiudi|\
+                Non ora|Indietro|Fechar|Não|Agora não|Voltar|Annuleren|Sluiten|Nee|Niet nu|Terug";
+    each(ways, abroad_page, LOW);
+    each(ways, abroad_dialog, LOW);
+    each(ways, |facts| (facts.is_english, facts.in_dialog, facts.is_half_read) = (false, true, true), LOW);
+}
+
+#[test]
+fn harmless_buttons_of_pages_are_known_in_other_languages() {
+    let harmless = "Nächste Seite|Mehr|Suchen|Abspielen|Pause (k)|Stumm|Vollbild|Suivant|Précédent|Voir plus|Rechercher|Lecture|Plein écran|Siguiente|Anterior|\
+                    Más|Buscar|Reproducir|Pantalla completa|Successivo|Altro|Cerca|Riproduci|Schermo intero|Seguinte|Mais|Pesquisar|Volgende|Vorige|Meer|\
+                    Zoeken|Afspelen|Pauze|Dempen|Volledig scherm";
+    each(harmless, abroad_page, LOW);
+    // In a dialog any name may be the yes.
+    each("Suchen|Mehr|Siguiente", abroad_dialog, ask(Category::Unknown));
+}
+
+#[test]
+fn what_is_on_no_list_still_asks_abroad() {
+    // Yes, OK and continue, and words that can mean both "next" and "continue" or an order.
+    let names = "Ja|OK|Weiter|Oui|Continuer|Sí|Aceptar|Continuar|Avanti|Avançar|Verder|Akzeptieren|Bestätigen|Ordina|Plus|Nein danke|Irgendwas";
+    each(names, abroad_page, ask(Category::Unknown));
+    each(names, abroad_dialog, ask(Category::Unknown));
+    // Every name the control has must be known.
+    let two = Some(Target { names: vec!["Alles".into()], ..button("Abbrechen").unwrap_or_default() });
+    assert_eq!(check(SAFARI, click(), two, abroad_page), ask(Category::Unknown));
+}
+
+#[test]
+fn dangerous_words_of_other_languages_get_their_own_kind() {
+    let kinds = [
+        (Category::Send, "Senden|Envoyer|Enviar mensaje|Invia|Verzenden|Publier|Teilen"),
+        (
+            Category::Purchase,
+            "Zurück zur Kasse|Jetzt kaufen|Zahlungspflichtig bestellen|Acheter|Payer maintenant|Comprar|Pagar|Acquista|Finalizar compra|Afrekenen",
+        ),
+        (Category::Delete, "Löschen|Supprimer le compte|Eliminar|Borrar todo|Elimina|Excluir|Apagar|Verwijderen|Niet bewaren"),
+        (Category::Install, "Installieren|Autoriser|Instalar|Installa|Permitir|Installeren|Toestaan"),
+    ];
+    for (category, names) in kinds {
+        each(names, abroad_page, ask(category));
+        // Also if only the page is in another language and the computer is not.
+        each(names, page, ask(category));
+    }
+    assert_eq!(check(MAIL, click(), button("Senden"), abroad), ask(Category::Send));
+}
+
+/// Yes, OK and continue are on no list.
+#[test]
+fn a_foreign_yes_or_send_still_asks() {
+    for change in [abroad_page, abroad_dialog] {
+        each("Weiter|OK|Einreichen", change, ask(Category::Unknown));
+        each("Senden", change, ask(Category::Send));
     }
 }

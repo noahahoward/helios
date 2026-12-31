@@ -14,6 +14,11 @@ Still in progress, and still no app to download.
 - In games that draw their buttons it presses "Easy" or "Play" without asking, as long as nothing around speaks of money or more.
 - Password vaults that are open in a browser are neither read nor seen, and a window that asks not to be captured is not read either.
 - A missing permission no longer ends a task: Helios says which one and goes on once you allow it.
+- Numbers, prices and dates in an answer are compared with what Helios has read, and it notices when only one of two wishes was done.
+- "How much is the green mug?" asked over a shop is answered from the page in front of you, not from a search.
+- While a task runs you can ask how far it is, and Helios remembers what you just asked.
+- It sees the menu bar symbols of other apps. In German, French, Spanish, Italian, Portuguese and Dutch, "Cancel", "Back" and "Next" no longer
+  ask, and words for buying, sending, deleting and installing always do.
 - Settings: the languages you speak. Better listening needs only the microphone, no other permission.
 - Hold the shortcut to talk, and let go to send. A short press opens the bar as before.
 - Started at login, Helios comes up quietly. It suggests a stronger model if your Mac has room for one.

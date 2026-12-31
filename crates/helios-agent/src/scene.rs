@@ -13,6 +13,12 @@ use std::{
     sync::Arc,
 };
 
+/// The apps of the system that draw the Dock, the menu bar and Control Center.
+pub(crate) const SYSTEM_PARTS: [&str; 4] = ["com.apple.dock", "com.apple.MenuBarAgent", "com.apple.controlcenter", "com.apple.systemuiserver"];
+pub(crate) fn is_system_part(app: &App) -> bool {
+    SYSTEM_PARTS.iter().any(|part| app.id.0.eq_ignore_ascii_case(part))
+}
+
 /// Letters of the outline a model gets.
 const OUTLINE: usize = 12_000;
 /// How far from a control a text still belongs to it, in points.
@@ -160,6 +166,11 @@ impl Scene {
     pub fn other(&self, id: &str) -> Option<&(App, Element)> {
         self.others.get(self.place_of(id)?.checked_sub(self.tree.elements.len())?)
     }
+    /// The app's name, if the id is that of a symbol another app has put into the menu bar.
+    pub(crate) fn symbol_of(&self, id: &str) -> Option<String> {
+        let (app, _) = self.other(id).filter(|(app, _)| !is_system_part(app))?;
+        Some(clean(&app.name).replace('"', "'").replace('(', "[").replace(')', "]").chars().take(40).collect())
+    }
     /// The smallest control in the list that can be pressed at this place.
     pub fn pressable_at(&self, at: Point) -> Option<&Element> {
         let area = |element: &&Element| element.frame.width * element.frame.height;
@@ -183,7 +194,9 @@ impl Scene {
                 .filter(|(_, other)| here(other))
                 // No quotation mark of its own, or a title could add entries that look like others.
                 .map(|(number, (_, element))| {
-                    format!("{} \"{}\"", self.id_at(first + number), clean(&element.label).replace('"', "'").chars().take(60).collect::<String>())
+                    let id = self.id_at(first + number);
+                    let whose = self.symbol_of(&id).map_or_else(String::new, |app| format!(" (symbol of {app})"));
+                    format!("{id} \"{}\"{whose}", clean(&element.label).replace('"', "'").chars().take(60).collect::<String>())
                 })
                 .collect();
             if !names.is_empty() {

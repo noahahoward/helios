@@ -147,6 +147,17 @@ pub(crate) fn is_for_a_browser(wish: &str, has_tabs: bool) -> bool {
 pub(crate) fn has_tabs(app: &str) -> bool {
     app.eq_ignore_ascii_case("com.apple.finder") || helios_actions::Group::of(app) == Some(helios_actions::Group::RunsCommands)
 }
+/// "How much is the green mug?" and "buy the green mug", asked from a browser: the one on the page. "A green mug" may be any.
+pub(crate) fn is_about_the_page(wish: &str) -> bool {
+    let wish = wish.to_lowercase();
+    let all: Vec<_> = words(&wish).collect();
+    let is_certain = all.iter().any(|word| matches!(*word, "the" | "these" | "those" | "this"));
+    let asks = ["how much", "how many", "what does the", "what colour", "what color", "which of", "is the", "are the", "does the"]
+        .iter()
+        .any(|start| wish.starts_with(start));
+    let shops = orders(&wish).iter().any(|order| matches!(order.as_str(), "buy" | "order" | "add" | "compare" | "rent" | "book"));
+    is_certain && all.len() <= 14 && (asks || shops) && !["in the world", "in the us", "on earth", "today", "right now"].iter().any(|end| wish.contains(end))
+}
 /// "This" and "here" are what stands in front of the user.
 pub(crate) fn means_here(wish: &str) -> bool {
     words(&wish.to_lowercase()).any(|word| matches!(word, "this" | "here" | "these"))
@@ -270,6 +281,29 @@ mod tests {
             ["Lisbon.", "Hello!", "I can read, click and type in Brave Browser and other apps.", "Be brave and try it.", "You will be reminded in 10 minutes."]
         {
             assert!(!speaks_of_the_screen(answer, &brave) || answer.contains("brave and"), "{answer}");
+        }
+    }
+
+    #[test]
+    fn knows_what_can_only_mean_the_page() {
+        for wish in [
+            "How much is the green mug?",
+            "buy the green mug",
+            "how many files are the user's here? the list",
+            "what colour is the car?",
+            "add the blue one to the cart",
+        ] {
+            assert!(is_about_the_page(wish), "{wish}");
+        }
+        for wish in [
+            "how much is a green mug?",
+            "buy milk",
+            "what is the capital of France",
+            "how many people live in the world",
+            "how much is the euro today",
+            "who won the cup",
+        ] {
+            assert!(!is_about_the_page(wish), "{wish}");
         }
     }
 }

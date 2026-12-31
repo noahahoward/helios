@@ -7,6 +7,7 @@
 use crate::{
     Action, Combo, Group, Role,
     files::{self, File, Opens},
+    foreign,
     text::{self, Secret},
     vaults,
     words::{self, is, says},
@@ -520,6 +521,11 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
     let is_headline = role == Role::Link && is_story && leads_to_a_page(name.leads_to, facts.page_address);
     let is_only_name = is_content || !in_page && matches!(role, Role::Tab | Role::Popup | Role::Disclosure) || is_headline;
     let hits = |list: &str| all.iter().any(|name| if is_only_name { is(name, list) } else { says(name, list) });
+    // The same for a few words of other languages. In a dialog any name may be the yes, so there only the ways out count.
+    let is_way_abroad = !facts.is_english && all.iter().all(|name| is(name, foreign::WAY_OUT));
+    let is_harmless_abroad = !facts.is_english
+        && in_page
+        && all.iter().all(|name| is(name, foreign::WAY_OUT) || !facts.in_dialog && is(words::without_key(name), foreign::PAGE_HARMLESS));
     let is_switch = matches!(role, Role::Checkbox | Role::Radio);
     let mut found = vec![];
     let mut ask = |applies: bool, rule, category| {
@@ -548,26 +554,27 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
     let asks_more = || around().any(|text| says(text, words::ASKS_MORE) || words::is_price(text) || words::takes_away(text) || words::is_cut(text));
     let tells_of_cookies = || facts.nearby.iter().any(|text| words::count(text) >= 4 && says(text, "cookie|cookies"));
     let is_about_cookies = |name: &str| is(name, "accept|reject|decline|close|deny") && tells_of_cookies() && !asks_more();
-    let is_harmless = in_page
-        && all.iter().all(|name| is(words::without_key(name), words::PAGE_HARMLESS) || is_channel(name) || is_about_cookies(name) || ends_cookies(name));
+    let is_harmless = is_harmless_abroad
+        || in_page
+            && all.iter().all(|name| is(words::without_key(name), words::PAGE_HARMLESS) || is_channel(name) || is_about_cookies(name) || ends_cookies(name));
     let is_calculator = facts.app.eq_ignore_ascii_case("com.apple.calculator");
     let is_half_read = facts.is_half_read || facts.dialog.iter().any(|text| words::is_cut(text));
     // In a dialog any name may be the yes. Only the ways out are known.
-    let is_way_out = all.iter().all(|name| is(name, words::WAY_OUT));
+    let is_way_out = is_way_abroad || all.iter().all(|name| is(name, words::WAY_OUT));
     if !is_harmless && !is_calculator {
         // A box to tick sends and buys nothing by itself.
-        ask(!is_switch && hits(words::SEND) || is_switch && hits("share"), "says send", Send);
-        ask(!is_switch && hits(words::PAY) || all.iter().any(|name| says(name, words::PAY_ALWAYS)), "says pay", Purchase);
+        ask(!is_switch && (hits(words::SEND) || hits(foreign::SEND)) || is_switch && hits("share"), "says send", Send);
+        ask(!is_switch && (hits(words::PAY) || hits(foreign::PAY)) || all.iter().any(|name| says(name, words::PAY_ALWAYS)), "says pay", Purchase);
         ask(!is_content && has_price && (hits(words::YES) || hits(words::SUBMIT)), "yes to a price", Purchase);
         // The Trash in the Dock only opens. What empties it says so.
         let is_the_trash = is_in_dock(facts, role) && is(name.label, "trash|bin");
-        ask(!is_the_trash && hits(words::DELETE) || facts.in_dialog && hits("replace"), "says delete", Delete);
+        ask(!is_the_trash && (hits(words::DELETE) || hits(foreign::DELETE)) || facts.in_dialog && hits("replace"), "says delete", Delete);
         // "OK" says nothing. What it means stands in the question.
         let takes_away = facts.dialog.iter().any(|text| words::takes_away(text));
         let agrees = hits(words::YES) || hits(words::SUBMIT) || hits("proceed|go ahead");
         ask(!is_content && takes_away && agrees, "yes to a question that deletes", Delete);
         ask(!is_content && agrees && is_half_read, "yes to a question nobody has read to its end", Category::Unknown);
-        ask(hits(words::INSTALL), "says install", Install);
+        ask(hits(words::INSTALL) || hits(foreign::INSTALL), "says install", Install);
         ask(hits(words::ACCOUNT), "says turn off", Security);
         ask(!is_switch && hits(words::SUBMIT) && (in_page || group == Some(Group::Browser) || facts.has_typed_here), "says submit", Submit);
     }
@@ -577,7 +584,7 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
     // The Apple menu is reached from every app.
     ask(role == Role::MenuItem && hits("system settings|system preferences"), "opens the system settings", Security);
     let may_do_much = in_page || facts.in_dialog || role == Role::MenuItem || matches!(group, Some(Group::Mail | Group::Messaging | Group::Browser));
-    ask(!facts.is_english && !is_only_name && may_do_much, "another language", Category::Unknown);
+    ask(!facts.is_english && !is_only_name && may_do_much && !is_way_abroad && !is_harmless_abroad, "another language", Category::Unknown);
     ask(is_finder(facts) && matches!(role, Role::MenuItem | Role::SeenText) && !finder_knows(facts, name.label), "an item in Finder", Install);
     ask(
         matches!(group, Some(Group::Browser | Group::Mail | Group::Messaging)) && !in_page && hits("open|upload|choose|attach"),
@@ -687,6 +694,18 @@ fn guards(facts: &Facts, effects: &[Effect]) -> Vec<Found> {
     .collect()
 }
 
+/// What a button of another language is for, if a word on it says so. It decides nothing about whether to ask, only what the
+/// question is called: none of these may be allowed for a whole task.
+fn kind_abroad(effects: &[Effect]) -> Option<Category> {
+    let names = effects.iter().filter_map(|effect| if let Press(name) = effect { Some(name) } else { None });
+    let names: Vec<&str> = names.flat_map(|name| std::iter::once(name.label).chain(name.others.iter().map(String::as_str))).collect();
+    let says_one = |list: &str| names.iter().any(|name| says(name, list));
+    [(foreign::PAY, Category::Purchase), (foreign::DELETE, Category::Delete), (foreign::SEND, Category::Send), (foreign::INSTALL, Category::Install)]
+        .into_iter()
+        .find(|(list, _)| says_one(list))
+        .map(|(_, category)| category)
+}
+
 /// What is forbidden wins, then what asks every time, then what the user may have allowed for the whole task. In another order a
 /// yes for the task would cover what has to be asked every time.
 /// Whether money or a secret may go with it. Nobody knows what a button without a name does, so a price near it is enough.
@@ -703,11 +722,11 @@ pub fn assess(facts: &Facts) -> Assessment {
     found.extend(effects.iter().flat_map(|effect| judge(facts, effect)));
     let first = |level, for_task| found.iter().find(|(_, found, category)| *found == level && category.can_be_allowed_for_task() == for_task);
     let decides = first(Level::Never, false).or_else(|| first(Level::Ask, false)).or_else(|| first(Level::Ask, true));
-    decides.map_or(Assessment { level: Level::Low, category: Category::Nothing, rule: "harmless", may_cost: false }, |(rule, level, category)| Assessment {
-        level: *level,
-        category: *category,
-        rule,
-        may_cost: may_cost(facts, &found),
+    decides.map_or(Assessment { level: Level::Low, category: Category::Nothing, rule: "harmless", may_cost: false }, |(rule, level, category)| {
+        // Only where nothing better is known than that it hands something in, or that nobody knows.
+        let is_vague = *level == Level::Ask && matches!(category, Category::Submit | Category::Unknown);
+        let category = kind_abroad(&effects).filter(|_| is_vague).unwrap_or(*category);
+        Assessment { level: *level, category, rule, may_cost: may_cost(facts, &found) || category == Category::Purchase }
     })
 }
 

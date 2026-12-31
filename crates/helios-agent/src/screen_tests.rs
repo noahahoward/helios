@@ -1314,3 +1314,64 @@ fn a_press_that_leads_to_a_vault_ends_it() {
     assert!(matches!(&end, Phase::Failed(problem) if problem.code == ErrorCode::VaultInFront), "{end:?}");
     assert_eq!(b.asked().len(), 2, "no model hears of what came after");
 }
+
+#[test]
+fn a_figure_that_stands_nowhere_is_given_back_once() {
+    let price = || vec![control(Role::Button, "Lamp, 24.50 euros", 0)];
+    let (wrong, right) = (claims("It costs 19.99 euros.", "nothing"), claims("It costs 24.50 euros.", "nothing"));
+    let b = Bench::new("invented", price(), &[USE, &wrong, &right]);
+    assert_eq!(b.last("what does the lamp cost?"), done("It costs 24.50 euros."));
+    let asked = b.asked();
+    assert!(asked.len() == 3 && asked[2].contains("19.99") && asked[2].contains("stands nowhere"), "{}", asked[2]);
+    // Only once: then it goes out as it is.
+    let b = Bench::new("insists", price(), &[USE, &wrong, &wrong]);
+    assert_eq!((b.last("what does the lamp cost?"), b.asked().len()), (done("It costs 19.99 euros."), 3));
+    // What the user said is no invention.
+    let total = claims("You have 500, and it costs 24.50 euros.", "nothing");
+    let b = Bench::new("said", price(), &[USE, &total]);
+    b.ask("I have 500, what does it cost?");
+    assert_eq!(b.asked().len(), 2, "{:?}", b.asked());
+}
+
+#[test]
+fn a_wish_left_out_is_given_back_once() {
+    let note = r#"{"say":"","do":"remember","text":"I like tea"}"#;
+    let open = r#"{"say":"","do":"open_page","address":"https://example.com"}"#;
+    let (said, both) = (claims("The page is open.", "done"), claims("Both are done.", "done"));
+    let b = Bench::new("two-things", bold(), &[open, &said, note, &both]);
+    let phases = Mutex::new(vec![]);
+    b.answers.run(NewTask::new("open https://example.com and remember that I like tea"), b.signal.token(), &|phase| lock(&phases).push(phase));
+    assert_eq!(phases.into_inner().unwrap().pop(), Some(done("Both are done.")));
+    assert!(b.asked()[2].contains("not all of it is done: the note"), "{}", b.asked()[2]);
+    assert_eq!(b.did(), ["page https://example.com", "remember I like tea"]);
+}
+
+#[test]
+fn what_comes_of_a_step_is_written_down_while_the_task_runs() {
+    let click = r#"{"say":"","do":"click","on":"e1","expect":""}"#;
+    let say = r#"{"say":"Once more.","do":"click","on":"e2","expect":""}"#;
+    let mut b = Bench::new("progress", bold(), &[USE, click, say, &says("It is bold.")]);
+    let progress = crate::progress::Progress::default();
+    Arc::get_mut(&mut b.answers).unwrap().progress = progress.clone();
+    ticks(&b);
+    let seen = Mutex::new(vec![]);
+    let task = NewTask { starting_app: Some(b.screen.world().tree.app.clone()), ..NewTask::new("make it bold") };
+    // It speaks before the second step, and the first one is written down by then.
+    b.answers.run(task, b.signal.token(), &|_| lock(&seen).extend(progress.steps().1));
+    let seen = seen.into_inner().unwrap();
+    assert!(seen.iter().any(|step: &String| step.starts_with("You clicked \"Bold\"")), "{seen:?}");
+    assert_eq!(progress.steps(), (1, vec![]), "nothing of it is kept afterwards");
+}
+
+/// What was invented and went out once is not "read" by that.
+#[test]
+fn an_invented_figure_stays_invented_in_the_next_question() {
+    let price = vec![control(Role::Button, "Lamp, 24.50 euros", 0)];
+    let wrong = claims("It costs 19.99 euros.", "nothing");
+    let b = Bench::new("laundered", price, &[USE, &wrong, &wrong, USE, &wrong, &wrong]);
+    b.ask("what does the lamp cost?");
+    b.ask("what does it cost again?");
+    let asked = b.asked();
+    assert_eq!(asked.len(), 6, "{}", asked[asked.len() - 1]);
+    assert!(asked[5].contains("stands nowhere"), "{}", asked[5]);
+}

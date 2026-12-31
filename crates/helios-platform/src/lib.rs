@@ -174,6 +174,11 @@ pub trait ScreenReader: Send + Sync {
     fn bars(&self, _pids: &[u32]) -> Vec<(u32, Element)> {
         vec![]
     }
+    /// The symbols that other apps have at the right of the menu bar, each with its process. An app is asked for them and for
+    /// nothing else, all apps together take no longer than `budget`, and no more than `most` come back.
+    fn symbols(&self, _pids: &[u32], _budget: Duration, _most: usize) -> Vec<(u32, Element)> {
+        vec![]
+    }
     /// Browsers and apps made like them show what is in their pages only to whoever asks for it once. True if that was done just
     /// now: then it takes them a moment.
     fn wake(&self, app: &App) -> bool;

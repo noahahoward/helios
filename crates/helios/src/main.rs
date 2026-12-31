@@ -81,11 +81,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let arcade = parts::arcade(screen.clone());
     let habits = helios_agent::Habits::open(&paths::support().join("actions.json"));
     let learns = habits.clone();
+    // What comes of the steps of a task, for the answer beside it.
+    let progress = helios_agent::progress::Progress::default();
+    let told = progress.clone();
     let answers = move |given: helios_ui::Given| {
         let screen = parts::screen(&kept, screen, &given.signal, given.approvals, given.arbiter, Some(given.cursor));
         let mut answers = helios_agent::Answers::new(engines, hands, given.signal, kept)
             .with_screen(screen)
             .with_journal(paths::logs())
+            .with_progress(told)
             .with_habits(learns)
             .with_arcade(arcade);
         if let Some(thinker) = thinker {
@@ -94,7 +98,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(std::sync::Arc::new(answers) as _)
     };
     let system = parts::system(&settings)?;
-    let beside = helios_agent::aside::Aside::new(shelf.keeper().clone(), settings.clone()).with_journal(paths::logs());
+    let beside = helios_agent::aside::Aside::new(shelf.keeper().clone(), settings.clone()).with_journal(paths::logs()).with_progress(progress);
     let app = helios_ui::App::new(system, settings, Some(shelf), Some(search), answers)?;
     app.set_aside(beside);
     app.keep_talks_in(paths::logs());

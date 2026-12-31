@@ -6,11 +6,12 @@ mod films;
 use crate::{
     Attachment, AttachmentKind, NewTask, Phase, Question, Runner, TaskOrigin,
     act::Verdict,
-    approval,
+    approval, checks,
     deeds::{self, Deeds},
     habits::{Around, End, Habits},
     journal::Journal,
     looks,
+    progress::Progress,
     screen::{self, Screen, Seat},
     sites, sums,
     thinker::{self, Brief, Thinker, Thoughts, Why},
@@ -153,6 +154,14 @@ struct Record {
     deeds: Deeds,
     /// What searches have found.
     found: String,
+    /// Where the answer beside the task reads what has happened.
+    progress: Progress,
+}
+impl Record {
+    fn note(&mut self, line: &str) {
+        note(&mut self.happened, line);
+        self.progress.step(line);
+    }
 }
 
 /// What a tool has to say, and whether it did what it is for.
@@ -231,6 +240,7 @@ pub struct Answers {
     journal: Journal,
     habits: Option<Habits>,
     arcade: Option<Arcade>,
+    progress: Progress,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -241,6 +251,7 @@ impl Answers {
     pub fn new(engines: impl Into<Engines>, hands: Arc<dyn Hands>, signal: StopSignal, settings: Settings) -> Self {
         let journal = Journal::new(settings.clone());
         Self {
+            progress: Progress::default(),
             engines: engines.into(),
             hands,
             signal,
@@ -258,6 +269,12 @@ impl Answers {
     /// Where whole conversations go if the user has switched that on.
     pub fn with_journal(mut self, folder: PathBuf) -> Self {
         self.journal = self.journal.into_folder(folder);
+        self
+    }
+
+    /// The answer beside a running task reads there what has come of its steps.
+    pub fn with_progress(mut self, progress: Progress) -> Self {
+        self.progress = progress;
         self
     }
 
@@ -322,7 +339,7 @@ impl Answers {
             let call = Call::OpenApp(app.clone());
             let told = self.carry_out(&call, &Known { by_user: &task.request, outside: false }, stop)?;
             self.journal.note("helios", || format!("{} (without the model): {}", call.words(), told.line));
-            note(&mut record.happened, &format!("{}: {}", call.words(), told.line));
+            record.note(&format!("{}: {}", call.words(), told.line));
             record.deeds.used(&call, told.is_done, false);
             let text = format!("{app} is open.");
             self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), Claim::Done), None);
@@ -361,7 +378,7 @@ impl Answers {
             let played = played.inspect_err(|problem| self.journal.note("helios", || format!("did not play {name}: {:?} {}", problem.code, problem.detail)))?;
             self.journal.note("helios", || format!("played {name} (without the model): {played:?}"));
             let text = played.words();
-            note(&mut record.happened, &format!("played {name}: {text}"));
+            record.note(&format!("played {name}: {text}"));
             self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), Claim::Done), None);
             return Ok(Phase::Done(text));
         }
@@ -405,7 +422,7 @@ impl Answers {
             let ran = habits.replay(screen, task, &by_user, Around { find: &find, report, seen: &seen, stop }, &mut tried);
             for (action, verdict, line) in &tried {
                 record.deeds.acted(action, verdict.as_ref());
-                note(&mut record.happened, line);
+                record.note(line);
                 self.journal.note("helios", || format!("(saved action, without the model) {line}"));
             }
             if let Some(ran) = ran? {
@@ -578,12 +595,14 @@ impl Answers {
         } else if let (Some(screen), Some(app)) = (apps, &task.starting_app)
             && seat.is_none()
             && !is_for_browser
-            && (looks::needs_look(&order, was_in_app) || !looks::apps_for(&order).is_empty())
+            && (looks::needs_look(&order, was_in_app) || !looks::apps_for(&order).is_empty() || is_browser(app) && looks::is_about_the_page(&order))
         {
             seat = self.sit_here(screen, app, task, &by_user, sees, stop)?;
             say_more(&mut messages, &here(app));
         }
         let mut seen = None;
+        // What was read, for the figures in the answer, and whether it was given back for those or for a wish left out.
+        let (mut read, mut is_questioned) = (checks::Read::default(), false);
         // A window that is gone cannot show any more whether the last step worked.
         let mut is_lost = false;
         let (text, claims) = loop {
@@ -599,6 +618,7 @@ impl Answers {
                         // From here on everything counts as something from outside, before the model has read a word of it.
                         outside = true;
                         self.has_seen(&window);
+                        read.page(&window);
                         seen = Some((sits.work.app.name.clone(), window.clone()));
                         let (picture, about) = sits.picture();
                         if picture.is_some() {
@@ -707,8 +727,9 @@ impl Answers {
                 let line = sits.act(&step, stop);
                 self.journal.note("helios", || format!("{what}: {}", line.as_ref().map_or_else(Problem::message, String::clone)));
                 record.deeds.acted(&step.action, sits.verdict().filter(|_| line.is_ok()));
-                note(&mut record.happened, &format!("You {what}: {}", line.as_deref().unwrap_or("it was broken off")));
+                record.note(&format!("You {what}: {}", line.as_deref().unwrap_or("it was broken off")));
                 let line = line?;
+                read.note(&line);
                 self.signal.check(stop)?;
                 by_user = sits.work.by_user.clone();
                 messages.push(Message::new(Speaker::Model, reply.text));
@@ -793,6 +814,18 @@ impl Answers {
                     report(Phase::Thinking);
                     continue;
                 }
+                if !is_questioned {
+                    self.note_earlier(&mut read, &question, &by_user);
+                    let honest = claims == Some(Claim::NotDone);
+                    if let Some(why) = checks::doubt(&read, bare(&text), &wish(&by_user, said_before), &record.deeds, &tools, honest) {
+                        is_questioned = true;
+                        messages.push(Message::new(Speaker::Model, reply.text));
+                        messages.push(Message::new(Speaker::User, why + if may == May::Answer { TOO_LATE } else { "" }));
+                        self.journal.note("helios", || "the answer was given back, for a figure or a wish left out".into());
+                        report(Phase::Thinking);
+                        continue;
+                    }
+                }
                 break (bare(&text).to_string(), claims);
             }
             // Thinking does nothing, so it needs no yes and counts as no deed.
@@ -829,6 +862,7 @@ impl Answers {
                 }
                 call => call,
             };
+            let is_sum = matches!(call, Call::Calculate(_));
             let (is_search, is_question, is_app) = (matches!(call, Call::Search(_)), matches!(call, Call::Ask(_)), matches!(call, Call::UseApp(_)));
             // Small models like to do the same thing again and again. Once is enough.
             let earlier = did.iter().find(|(earlier, _)| *earlier == call).map(|(_, was_done)| *was_done);
@@ -884,17 +918,23 @@ impl Answers {
                 _ => self.carry_out(&call, &known, stop),
             };
             self.journal.note("helios", || format!("{}: {}", call.words(), done.as_ref().map_or_else(Problem::message, |told| told.line.clone())));
-            note(&mut record.happened, &format!("{}: {}", call.words(), done.as_ref().map_or_else(Problem::message, |told| told.line.clone())));
+            record.note(&format!("{}: {}", call.words(), done.as_ref().map_or_else(Problem::message, |told| told.line.clone())));
             if !is_again || is_app {
                 let is_done = done.as_ref().is_ok_and(|told| told.is_done);
                 record.deeds.used(&call, is_done, !say.trim().is_empty());
                 did.push((call, is_done));
             }
             self.signal.check(stop)?;
+            let call_kind = (is_search, is_sum);
             questions += usize::from(is_question);
             circles = if is_again || is_declined || done.is_err() || is_app && seat.is_none() { circles + 1 } else { 0 };
             let result = match done {
                 Ok(Told { line: result, .. }) => {
+                    match call_kind {
+                        (true, _) => read.page(&result),
+                        (_, true) => read.sum(&result),
+                        _ => read.note(&result),
+                    }
                     if is_search && !is_again {
                         searches += 1;
                         outside = true;
@@ -943,7 +983,7 @@ impl Answers {
             () => Phase::NotDone(format!("{text}\n\n{}", deeds.notice(claims, before.has_changed))),
         };
         // Saved only if it went straight: every step confirmed, the answer borne out, and nothing added or used besides.
-        let is_straight = returns == 0 && !was_replayed && results.is_none() && by_user.len() == said_before + task.request.len() + 1;
+        let is_straight = returns == 0 && !is_questioned && !was_replayed && results.is_none() && by_user.len() == said_before + task.request.len() + 1;
         if let (Some(habits), Some(trail), Phase::Done(_), Some(Claim::Done)) = (habits, trail, &end, claims)
             && is_straight
             && did.iter().all(|(call, _)| matches!(call, Call::UseApp(_)))
@@ -952,10 +992,23 @@ impl Answers {
         }
         let claims = if matches!(end, Phase::NotDone(_)) { Claim::NotDone } else { claims.unwrap_or(Claim::Nothing) };
         if let Phase::NotDone(text) = &end {
-            note(&mut record.happened, text.strip_prefix(&said).unwrap_or_default().trim());
+            record.note(text.strip_prefix(&said).unwrap_or_default().trim());
         }
         self.keep(question, record, (said, claims), seen);
         Ok(end)
+    }
+
+    /// What was read before this task, or came with it: earlier turns, the question with its time and files, and the user.
+    fn note_earlier(&self, read: &mut checks::Read, question: &Message, by_user: &str) {
+        let talk = lock(&self.talk);
+        let earlier = talk.turns.iter().flat_map(|turn| turn.window.iter().chain([&turn.question]));
+        for part in earlier.chain([question]).flat_map(|message| &message.parts) {
+            if let Part::Text(text) = part {
+                read.note(text);
+            }
+        }
+        read.note(by_user);
+        read.note(&self.settings.get(&USER_NOTES));
     }
 
     /// Asks the model that thinks. What the other one is told then, and whether that is a plan. Only a stop is a problem.
@@ -1010,7 +1063,7 @@ impl Answers {
             return Err(problem.clone());
         }
         self.journal.note(&name, || advice.as_ref().map_or_else(Problem::message, String::clone));
-        note(&mut record.happened, "A plan was asked for from the thinking model.");
+        record.note("A plan was asked for from the thinking model.");
         if advice.is_ok() {
             // It was written from what stands on screens, in files and on pages, so it counts like those.
             let mut talk = lock(&self.talk);
@@ -1037,7 +1090,7 @@ impl Answers {
         let call = Call::OpenPage(address.into());
         let told = self.carry_out(&call, &Known { by_user: &task.request, outside: false }, stop)?;
         self.journal.note("helios", || format!("{} (without the model): {}", call.words(), told.line));
-        note(&mut record.happened, &format!("{}: {}", call.words(), told.line));
+        record.note(&format!("{}: {}", call.words(), told.line));
         record.deeds.used(&call, told.is_done, false);
         if told.is_done { Ok(()) } else { Err(Problem::new(ErrorCode::PathNotAllowed)) }
     }
@@ -1264,7 +1317,8 @@ impl Runner for Answers {
         *lock(&self.added) = Some(VecDeque::new());
         let mut next = Some(task);
         while let Some(task) = next.take() {
-            let mut record = Record::default();
+            let mut record = Record { progress: self.progress.clone(), ..Record::default() };
+            self.progress.begin();
             let app = task.starting_app.as_ref().map_or("no app", |app| app.name.as_str());
             self.journal.note("user", || {
                 format!(
@@ -1288,6 +1342,7 @@ impl Runner for Answers {
                 record.happened.push(why);
                 self.keep(Message::new(Speaker::User, task.request.clone()), &record, (answer, Claim::NotDone), None);
             }
+            self.progress.end();
             let was_stopped = result.as_ref().is_err_and(|problem| problem.code == ErrorCode::Stopped);
             {
                 // One look: either an addition is found here, or it comes back to whoever brings it.
@@ -1622,7 +1677,7 @@ mod tests {
         let rest = claims("Mail is open. I set the timer next.", "will");
         let b = Bench::new("half", &[OPEN, &rest, timer, &claims("Both done.", "done")]);
         assert_eq!((b.last("open mail and remind me of tea in 5 minutes"), b.did().len()), (Phase::Done("Both done.".into()), 2));
-        let b = Bench::new("half-never", &[OPEN, &rest, &rest, &rest]);
+        let b = Bench::new("half-never", &[OPEN, &rest, &rest, &rest, &rest]);
         assert!(matches!(b.last("open mail and remind me"), Phase::NotDone(text) if text.ends_with("Nothing more was done.")));
     }
 
@@ -1814,7 +1869,7 @@ mod tests {
     #[test]
     fn files_and_notes_stay_out_of_a_search() {
         let secret = r#"{"say":"","do":"search","query":"Kowalski salary 5200"}"#;
-        let b = Bench::new("private", &[secret, r#"{"say":"","do":"search","query":"average salary Lisbon"}"#, &says("About 1500.")]);
+        let b = Bench::new("private", &[secret, r#"{"say":"","do":"search","query":"average salary Lisbon"}"#, &says("About 1500."), &says("About 1500.")]);
         let file = Place::new("private-file");
         let task = NewTask {
             attachments: vec![file.file("a.txt", AttachmentKind::File, b"Kowalski earns 5200")],
