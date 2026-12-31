@@ -38,7 +38,13 @@ pub fn button(phase: &Phase, misses_search: bool) -> Option<(String, ErrorAction
     let button = problem.button()?;
     let works = matches!(
         button.action,
-        ErrorAction::Quit | ErrorAction::OpenModels | ErrorAction::AllowApp | ErrorAction::AllowScreen | ErrorAction::OpenSettings | ErrorAction::InstallSearch
+        ErrorAction::Quit
+            | ErrorAction::OpenModels
+            | ErrorAction::OpenOwnSettings
+            | ErrorAction::AllowApp
+            | ErrorAction::AllowScreen
+            | ErrorAction::OpenSettings
+            | ErrorAction::InstallSearch
     );
     works.then_some((button.title, button.action))
 }
@@ -121,6 +127,7 @@ mod tests {
         let title = |code| button(&Phase::Failed(Problem::new(code)), false).map(|(title, _)| title);
         assert_eq!(title(ErrorCode::StopIncomplete).as_deref(), Some("Quit Helios"));
         assert_eq!(title(ErrorCode::NoModel).as_deref(), Some("Open Models"));
+        assert_eq!(title(ErrorCode::OutsideKey).as_deref(), Some("Open Settings"));
         assert_eq!(title(ErrorCode::EngineCrashed), None, "there is no page for logs yet");
         assert!(button(&Phase::Thinking, true).is_none());
     }

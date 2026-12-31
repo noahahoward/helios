@@ -1764,6 +1764,11 @@ name = "helios-connect"
 version = "0.0.1"
 dependencies = [
  "helios-core",
+ "helios-engine",
+ "helios-mac",
+ "helios-models",
+ "helios-platform",
+ "helios-test",
  "ureq",
 ]
 

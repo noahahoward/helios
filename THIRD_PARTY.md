@@ -15,7 +15,7 @@ Rust crates of the new version, each with the crates it needs (exact versions in
 | Crate | Licence | Why |
 |---|---|---|
 | getrandom | MIT or Apache-2.0 | Random identifiers |
-| ureq, native-tls | MIT or Apache-2.0 | Downloads, only in `helios-download`; encryption comes from the system |
+| ureq, native-tls | MIT or Apache-2.0 | Downloads in `helios-download`, servers outside that the user connects in `helios-connect`, nowhere else; encryption comes from the system |
 | sha2 | MIT or Apache-2.0 | Checksums of downloaded models |
 | raw-window-handle | MIT, Apache-2.0 or Zlib | Reaches the system window behind a Slint window |
 | slint, slint-build | GPL-3.0 (also offered under other licences) | The windows, the same on macOS and Windows |

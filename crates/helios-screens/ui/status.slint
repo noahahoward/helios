@@ -1,6 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme, IconPush, Push, Label, Quiet, Rule } from "theme.slint";
 import { Sun, Glow } from "sun.slint";
+import { Advanced } from "advanced.slint";
 
 export struct Line { words: string, glow: Glow }
 
@@ -45,7 +46,14 @@ export component StatusView inherits Rectangle {
         HorizontalLayout {
             spacing: 13px;
             VerticalLayout { alignment: center; Sun { glow: root.now.glow; } }
-            Label { text: root.long ? "Done" : root.now.words; font-weight: root.long ? 600 : 400; horizontal-stretch: 1; vertical-alignment: center; accessible-role: text; accessible-label: root.now.words; accessible-live-region: polite; }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 1px;
+                Label { text: root.long ? "Done" : root.now.words; font-weight: root.long ? 600 : 400; vertical-alignment: center; accessible-role: text; accessible-label: root.now.words; accessible-live-region: polite; }
+                // As long as the words come from another computer, it stands here.
+                if Advanced.answering != "": Quiet { text: "Outside: " + Advanced.answering; color: Theme.ember; font-size: 12px; font-weight: 500; wrap: no-wrap; overflow: elide; }
+            }
             HorizontalLayout {
                 spacing: 4px;
                 horizontal-stretch: 0;

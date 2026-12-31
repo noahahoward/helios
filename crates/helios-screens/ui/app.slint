@@ -4,8 +4,9 @@ import { StatusView, Line } from "status.slint";
 import { CardView, Fact, TypedPart, KeySign } from "card.slint";
 import { MainView, SettingsView, WelcomeView, AppRow, PermissionRow, KeyRow, Sign, ModelRow, Standing, SearchState } from "pages.slint";
 import { Theme } from "theme.slint";
+import { Advanced, Source, SourceState, Trial } from "advanced.slint";
 import { Glow } from "sun.slint";
-export { Palette, Theme, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, SearchState, Fact, TypedPart, KeySign }
+export { Palette, Theme, Advanced, Source, SourceState, Trial, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, SearchState, Fact, TypedPart, KeySign }
 
 export enum Command { ask, open, settings, about, licences, updates, project, pause, resume, stop, quit }
 
@@ -176,6 +177,8 @@ export component SettingsWindow inherits Framed {
     chosen(command) => { root.command(command); }
     title: "Settings";
     width: 560px;
+    min-height: 420px;
+    preferred-height: min(view.whole, 800px);
     in property <bool> open-at-login <=> view.open-at-login;
     in property <bool> menu-bar <=> view.menu-bar;
     in property <string> menu-bar-name <=> view.menu-bar-name;

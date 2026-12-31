@@ -27,7 +27,7 @@ commit=$(git rev-parse --short HEAD)
 [ -z "$(git status --porcelain)" ] || commit="$commit-changed"
 # Rust writes the place of every source file into the program. Without this the builder's name would be in every download.
 export RUSTFLAGS="--remap-path-prefix=$HOME/.cargo/registry/src=crates --remap-path-prefix=$PWD=helios --remap-path-prefix=$HOME=home"
-MACOSX_DEPLOYMENT_TARGET=$system cargo build --quiet --locked --jobs "${HELIOS_JOBS:-6}" -p helios -p helios-guard -p helios-download ${flags[@]+"${flags[@]}"}
+MACOSX_DEPLOYMENT_TARGET=$system cargo build --quiet --locked --jobs "${HELIOS_JOBS:-6}" -p helios -p helios-guard -p helios-download -p helios-connect ${flags[@]+"${flags[@]}"}
 Engines/build.sh check main > /dev/null
 scripts/third-party.sh > /dev/null
 
@@ -36,7 +36,7 @@ staged=target/staged/Helios.app
 rm -rf target/staged; mkdir -p "$staged/Contents/MacOS" "$staged/Contents/Resources"
 cp "target/$kind/helios" "$staged/Contents/MacOS/Helios"
 mkdir "$staged/Contents/Helpers"
-for helper in helios-guard helios-download; do cp "target/$kind/$helper" "$staged/Contents/Helpers/$helper"; done
+for helper in helios-guard helios-download helios-connect; do cp "target/$kind/$helper" "$staged/Contents/Helpers/$helper"; done
 strip -S "$staged/Contents/MacOS/Helios" "$staged/Contents/Helpers/"*          # the table for debuggers names every build file
 cp Engines/out/llama-server "$staged/Contents/Helpers/llama-server"
 cp -R App/Resources/ThirdParty "$staged/Contents/Resources/ThirdParty"

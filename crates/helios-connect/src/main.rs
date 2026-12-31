@@ -83,7 +83,10 @@ impl Wish {
                 let length = bytes.as_int().and_then(|bytes| u64::try_from(bytes).ok()).filter(|length| *length <= LARGEST_REQUEST).ok_or("failed")?;
                 let mut body = vec![];
                 let read = from.take(length).read_to_end(&mut body).map_err(|_| "failed")?;
-                Some(body).filter(|_| read as u64 == length).ok_or("failed").map(Some)?
+                if read as u64 != length {
+                    return Err("failed"); // cut off
+                }
+                Some(body)
             }
         };
         Ok(Self { address, key, token: head.get("token").and_then(Json::as_bool) == Some(true), body })
