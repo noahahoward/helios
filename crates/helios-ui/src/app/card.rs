@@ -181,7 +181,7 @@ impl App {
             && !self.bar_is_open.get()
             && let Some(app) = front
         {
-            self.desk.step_back(&app);
+            self.back_to(&app);
         }
     }
 

@@ -639,7 +639,7 @@ impl App {
             }
             self.card_front.take();
             if let Some(app) = &*self.front.borrow() {
-                self.desk.step_back(app);
+                self.back_to(app);
             }
         }
     }
@@ -673,6 +673,18 @@ impl App {
 
     fn give_back(&self) {
         if let Some(app) = self.last.borrow().as_ref().filter(|_| self.is_here_by_a_click()) {
+            self.back_to(app);
+        }
+    }
+
+    /// Whether an app is in front that is neither Helios nor this one: Helios has just opened it, or the user went there.
+    fn is_elsewhere(&self, than: Option<u32>) -> bool {
+        self.apps.front().is_some_and(|front| front.pid != std::process::id() && Some(front.pid) != than)
+    }
+
+    /// Gives the keyboard back to the app that had it, but never pushes it over the one that is wanted now.
+    fn back_to(&self, app: &OtherApp) {
+        if !self.is_elsewhere(Some(app.pid)) {
             self.desk.step_back(app);
         }
     }
@@ -714,7 +726,7 @@ impl App {
         self.put_bar_away();
         if let Some(app) = &*self.front.borrow() {
             *self.card_front.borrow_mut() = Some(app.clone());
-            self.desk.step_back(app);
+            self.back_to(app);
         }
     }
 
@@ -854,13 +866,14 @@ impl App {
         self.status.global::<Theme>().set_still(self.desk.reduces_motion());
         let appears = before.is_none_or(|before| *before == Phase::Idle);
         let typing_in = if appears { self.window_with_keyboard() } else { None };
+        let front = self.apps.front().map(|app| app.pid);
         let _ = self.status.show();
         self.when_ready(&self.status, move |app, status| {
             app.desk.float(&status.window().window_handle());
             app.place_status();
             // Showing a window gives it the keyboard if Helios is in front. Nobody types into this one.
             if let Some(name) = typing_in {
-                app.bring_back(name);
+                app.bring_back(name, front);
             }
         });
         if let Phase::Reminder(_) = phase {
@@ -1071,7 +1084,11 @@ impl App {
         }
     }
 
-    fn bring_back(&self, name: &str) {
+    /// `front` was the app in front when the window had the keyboard.
+    fn bring_back(&self, name: &str, front: Option<u32>) {
+        if self.is_elsewhere(front) {
+            return;
+        }
         let windows = self.windows.borrow();
         let window = match name {
             "bar" => self.bar_is_open.get().then(|| self.bar_window.window().window_handle()),
@@ -1917,6 +1934,42 @@ mod tests {
         b.desk.take_log();
         b.app.close_bar(false);
         assert!(!b.desk.take_log().iter().any(|line| line.starts_with("back")), "it came from Helios itself");
+    }
+
+    /// The owner asked for the browser. It came, and the app from before was pushed over it again.
+    #[test]
+    fn what_helios_has_brought_to_the_front_stays_there() {
+        for (name, phase) in [("stays-works", Phase::Reading("Brave Browser".into())), ("stays-opened", Phase::Done("It is open.".into()))] {
+            let b = Bench::known(name);
+            b.send("open the browser");
+            b.until("it runs", |b| b.seen().len() == 1);
+            *b.front.0.lock().unwrap() = other("Brave Browser", 12);
+            b.desk.take_log();
+            let works = matches!(phase, Phase::Reading(_));
+            b.end.send(phase.clone()).unwrap();
+            b.until("the phase", |b| b.app.model.borrow().activity().phase == phase);
+            if works {
+                b.until("it steps aside", |b| !b.app.bar_is_open.get());
+            } else {
+                b.app.close_bar(false);
+            }
+            assert!(!b.desk.take_log().iter().any(|line| line.starts_with("back")), "{name}");
+        }
+    }
+
+    /// The status display appears a moment after the app that Helios has opened.
+    #[test]
+    fn the_bar_does_not_come_over_an_app_that_was_just_opened() {
+        let b = Bench::known("no-return");
+        b.app.open_bar();
+        b.until("the bar is there", |b| b.desk.take_log().contains(&"come forward".into()));
+        b.app.bar_window.window().dispatch_event(slint::platform::WindowEvent::WindowActiveChanged(true));
+        b.app.bar_window.set_words("open the browser".into());
+        b.app.submit(false);
+        *b.front.0.lock().unwrap() = other("Brave Browser", 12);
+        b.desk.take_log();
+        b.app.bring_back("bar", Some(7));
+        assert!(!b.desk.take_log().contains(&"come forward".into()));
     }
 
     /// Without this the bar would stand there and the typing would go somewhere else.

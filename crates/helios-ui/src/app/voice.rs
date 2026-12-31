@@ -308,6 +308,7 @@ impl App {
         // A window that appears takes the keyboard from the other windows of Helios. It has to go back at once.
         let has_card = self.card_shown.get().is_some() && self.desk.has_keyboard(&self.card_window.window().window_handle());
         let typing_in = self.window_with_keyboard().filter(|_| !is_elsewhere);
+        let front = self.apps.front().map(|app| app.pid);
         if voice.orb.show().is_err() {
             return false;
         }
@@ -327,7 +328,7 @@ impl App {
             if has_card {
                 app.raise_card();
             } else if let Some(name) = typing_in {
-                app.bring_back(name);
+                app.bring_back(name, front);
             }
         });
         true

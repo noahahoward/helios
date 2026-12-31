@@ -106,3 +106,13 @@ fn a_stop_ends_the_pictures() {
     assert_eq!(s.b.last("make it bold"), Phase::Stopped);
     assert!(!s.feed.is_on());
 }
+
+/// "Play" has become "Pause". Pointing at it once more would start the film again, whichever way the first press went.
+#[test]
+fn does_not_undo_what_it_has_just_pressed() {
+    let s = seeing("undoes", vec![control(Role::Button, "Pause", 0)], &[USE, CLICK, POINT, &says("It is paused.")], true);
+    s.b.screen.on_press("Pause", |world| world.find("Pause").unwrap().label = "Play".into());
+    assert_eq!(s.b.last("pause the film"), done("It is paused."));
+    assert_eq!(s.b.screen.log(), ["press pause"]);
+    assert!(s.b.asked()[3].contains("Pressing it once more would undo it"));
+}

@@ -107,6 +107,12 @@ impl Scene {
         let number: usize = id.strip_prefix('e')?.parse().ok()?;
         self.tree.elements.get(number.checked_sub(1)?)
     }
+    /// The smallest control in the list that can be pressed at this place.
+    pub fn pressable_at(&self, at: Point) -> Option<&Element> {
+        let area = |element: &&Element| element.frame.width * element.frame.height;
+        let is_there = |element: &&Element| !element.role.is_content() && element.role != Role::Group && element.visible.is_some_and(|part| part.contains(at));
+        self.tree.elements.iter().filter(is_there).min_by(|one, other| area(one).total_cmp(&area(other)))
+    }
     pub fn focused(&self) -> Option<&Element> {
         self.tree.elements.iter().rfind(|element| element.states.contains(&State::Focused))
     }

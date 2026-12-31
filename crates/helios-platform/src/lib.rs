@@ -137,8 +137,9 @@ pub trait ScreenReader: Send + Sync {
     fn notice_menu(&self, app: &App, near: Point) -> bool;
     /// The control of this app that lies there.
     fn at(&self, app: &App, point: Point) -> Result<Option<Element>>;
-    /// Electron and Chromium build their tree only when asked. Takes about 2 seconds, so call it as soon as a task names the app.
-    fn wake(&self, app: &App);
+    /// Browsers and apps made like them show what is in their pages only to whoever asks for it once. True if that was done just
+    /// now: then it takes them a moment.
+    fn wake(&self, app: &App) -> bool;
 }
 /// What else the safety rules have to know, asked anew before every action.
 pub trait Surroundings: Send + Sync {

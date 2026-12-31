@@ -644,9 +644,13 @@ impl ScreenReader for MacReader {
         is_there
     }
 
-    fn wake(&self, app: &App) {
-        if let Some(root) = Ax::app(app.pid) {
-            let _ = root.set("AXManualAccessibility", CFBoolean::new(true));
-        }
+    fn wake(&self, app: &App) -> bool {
+        let Some(root) = Ax::app(app.pid).filter(|_| crate::apps::shows_pages_only_when_asked(app)) else { return false };
+        // The first is for apps made with Electron, the second for browsers. Neither knows the name of the other.
+        ["AXManualAccessibility", "AXEnhancedUserInterface"].iter().any(|name| {
+            let is_awake = || root.ask([name]).is_ok_and(|[on]| flag(&on) == Some(true));
+            // Browsers answer that they cannot do it, and do it.
+            !is_awake() && (root.set(name, CFBoolean::new(true)).is_ok() || is_awake())
+        })
     }
 }

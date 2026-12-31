@@ -14,6 +14,9 @@ what has changed for the user goes into `CHANGELOG.md`.
 
 ## Smaller faults
 
+- [ ] A browser that Helios has asked for its pages keeps them readable until it is closed, which costs it some memory. Undo that
+      when Helios has not used it for a while.
+- [ ] Ask a browser for its page already when the bar opens over it. The first look at one takes about two seconds.
 - [ ] MiniCPM5 15B said once that it had written a text and had done nothing. An answer that claims something was done should be
       compared with what was done.
 - [ ] Qwen3.5 2B looks into the app in front too often (19 of 26 everyday sentences right, the others 22 to 26).

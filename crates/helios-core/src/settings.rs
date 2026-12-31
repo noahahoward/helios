@@ -94,6 +94,8 @@ pub const USER_NOTES: Key<String> = Key { name: "user.notes", fallback: String::
 pub const USER_INSTRUCTIONS: Key<String> = Key { name: "user.instructions", fallback: String::new };
 pub const KNOWS_HELIOS: Key<bool> = Key { name: "general.knowsHelios", fallback: || false };
 pub const CURSOR_MOVEMENT: Key<CursorMovement> = Key { name: "agent.cursor", fallback: || CursorMovement::Natural };
+/// Whole conversations are written into a file, to find out what went wrong. There is no switch for it in the app.
+pub const KEEP_TALKS: Key<bool> = Key { name: "debug.keepTalks", fallback: || false };
 /// Helios looks once a day for a new version and puts it in place by itself. Off until the user says yes.
 pub const AUTO_UPDATE: Key<bool> = Key { name: "update.automatic", fallback: || false };
 /// The question about it was asked, whatever the answer was.

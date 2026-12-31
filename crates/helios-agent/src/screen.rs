@@ -10,7 +10,7 @@ use crate::{
 use helios_actions::{Action, Choices, Step, text::clean};
 use helios_core::{Epoch, ErrorCode, Hold, Problem, Result, StopToken, id::TaskId};
 use helios_fast::Takeover;
-use helios_platform::{App, Tree};
+use helios_platform::{App, Element, State, Tree};
 use std::{
     collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
@@ -25,6 +25,9 @@ const MOST_FAILURES: usize = 6;
 const SAME_AGAIN: usize = 3;
 /// Small models see that something has worked and still do not stop.
 const DONE_YET: &str = "\nIf that was all the user wanted, answer now. Otherwise do the next thing.";
+/// "Play" that has become "Pause", or a box that is on now.
+const UNDOES: &str = "not done: you have just pressed this and it has worked. Pressing it once more would undo it. If the user has what \
+they wanted, answer now.";
 const AGAIN: &str = "not done: you have tried exactly this on exactly this screen. Do something else, or ask the user.";
 
 /// What it takes to work in apps.
@@ -52,6 +55,10 @@ pub(crate) struct Seat<'a> {
     sight: Option<Sight<'a>>,
     /// What the model is told about the picture, or about why there is none. Empty if it cannot see.
     about_picture: &'static str,
+    /// The control it has just pressed with success, as it was before, and how much the user had said by then.
+    pressed: Option<(Element, usize)>,
+    /// The app it has looked at last.
+    looked_at: Option<u32>,
 }
 impl Drop for Seat<'_> {
     fn drop(&mut self) {
@@ -103,6 +110,8 @@ impl Screen {
             is_challenged: false,
             sight: self.eyes.as_ref().filter(|_| sees).map(Eyes::open),
             about_picture: "",
+            pressed: None,
+            looked_at: None,
         };
         if let Some(takeover) = &self.takeover {
             takeover.start();
@@ -131,7 +140,9 @@ fn seat_name(app: &Option<App>) -> String {
 impl Seat<'_> {
     /// To another app, by the same way and the same rules as every action.
     pub fn go_to(&mut self, name: &str, find: &dyn Fn(&str) -> Option<String>, stop: StopToken) -> Result<String> {
-        if self.work.app.name.to_lowercase() == name.trim().to_lowercase() {
+        let is_front = self.screen.hand.apps.front().is_some_and(|front| front.pid == self.work.app.pid);
+        // If something else lies over it, it has to be opened once more to be seen.
+        if is_front && self.work.app.name.to_lowercase() == name.trim().to_lowercase() {
             // It costs a step and counts as a failure, or a model could go on like this for ever.
             (self.steps, self.failures) = (self.steps + 1, self.failures + SAME_AGAIN);
             return Ok(format!(
@@ -157,7 +168,7 @@ impl Seat<'_> {
     }
 
     /// The window as it is now, in words for the model. All of it comes from the screen.
-    pub fn look(&mut self, report: &dyn Fn(Phase)) -> Result<String> {
+    pub fn look(&mut self, report: &dyn Fn(Phase), stop: StopToken) -> Result<String> {
         self.now = None;
         self.wait(report)?;
         // Before reading: whatever happens from here on makes the picture old.
@@ -167,6 +178,9 @@ impl Seat<'_> {
         }
         if let Some(cursor) = &self.screen.hand.cursor {
             cursor.show(helios_platform::Cursor::Observing);
+        }
+        if self.looked_at.replace(self.work.app.pid) != Some(self.work.app.pid) {
+            self.screen.hand.wake(&self.work.app, stop)?;
         }
         let since = Instant::now();
         let mut scene = self.screen.hand.read(&self.work.app)?;
@@ -186,6 +200,11 @@ impl Seat<'_> {
 
     pub fn choices(&self) -> Option<Choices> {
         self.now.as_ref().map(|(scene, ..)| scene.choices())
+    }
+
+    /// Which app it looks at, and how many controls it sees there.
+    pub fn app_and_size(&self) -> Option<(String, usize)> {
+        self.now.as_ref().map(|(scene, ..)| (scene.tree.app.name.clone(), scene.tree.elements.len()))
     }
 
     /// The action in words that still mean something when the window is gone.
@@ -224,8 +243,25 @@ impl Seat<'_> {
             self.last = Some(Verdict::Refused);
             return Ok(AGAIN.into());
         }
-        let hand = &self.screen.hand;
         let pointed = if let Action::ClickAt { x, y } = step.action { scene.view.clone().map(|view| (view.place(x, y), view)) } else { None };
+        let presses = match &step.action {
+            Action::Click(on) => scene.element(on).cloned(),
+            _ => pointed.as_ref().and_then(|(at, _)| scene.pressable_at(*at)).cloned(),
+        };
+        // Unless the user has said something meanwhile: "and now pause it".
+        let has_flipped = |now: &Element| {
+            self.pressed.as_ref().is_some_and(|(then, said)| {
+                let is_on = |element: &Element| element.states.contains(&State::On);
+                let is_same_place = then.role == now.role && then.frame == now.frame;
+                is_same_place && *said == self.work.by_user.len() && (then.label != now.label || is_on(then) != is_on(now))
+            })
+        };
+        if presses.as_ref().is_some_and(has_flipped) {
+            self.failures += SAME_AGAIN;
+            return Ok(UNDOES.into()); // whether the first press has worked is known already
+        }
+        self.pressed = None;
+        let hand = &self.screen.hand;
         match hand.act(&mut self.work, scene, step, epoch, stop) {
             Ok(mut outcome) => {
                 if let Some((at, view)) = pointed {
@@ -233,6 +269,7 @@ impl Seat<'_> {
                 }
                 let has_worked = matches!(outcome.verdict, Verdict::Confirmed | Verdict::Unexpected);
                 self.failures = if has_worked { 0 } else { self.failures + 1 };
+                self.pressed = presses.filter(|_| has_worked).map(|element| (element, self.work.by_user.len()));
                 let tried = self.tried.entry(key).or_insert((0, has_worked));
                 *tried = (tried.0 + 1, has_worked);
                 let more = if outcome.verdict == Verdict::Confirmed { DONE_YET } else { "" };

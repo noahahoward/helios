@@ -6,6 +6,8 @@ pub mod answers;
 pub mod approval;
 #[cfg(unix)]
 pub mod eyes;
+#[cfg(unix)]
+mod journal;
 pub mod scene;
 #[cfg(unix)]
 pub mod screen;

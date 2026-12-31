@@ -431,6 +431,16 @@ pub fn read() -> Result<(), Box<dyn Error>> {
             report += &format!("## {name}: does not run\n");
             continue;
         };
+        let count = || reader.read(&app, limits).map_or(0, |tree| tree.elements.len());
+        let (before, start) = (count(), Instant::now());
+        if reader.wake(&app) {
+            report += &format!("## {name}: asleep with {before} controls. Awake");
+            while start.elapsed() < Duration::from_secs(4) {
+                report += &format!(", {} ms: {}", start.elapsed().as_millis(), count());
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            report += "\n";
+        }
         let mut times = vec![];
         let tree = loop {
             let start = Instant::now();
