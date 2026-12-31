@@ -365,12 +365,22 @@ impl Hand {
         if self.around.owner_at(at) == Some(work.app.pid) { Ok(at) } else { Err(Problem::new(ErrorCode::TargetChanged)) }
     }
 
-    /// Whether what would be dropped at `at` lands in this control. What the app does not tell is not held against it: the window
-    /// was read just before.
+    /// Whether what is dropped at `at` lands in this control: it still stands there, and what lies at that place is the control
+    /// itself or a mere part of it, like the words in a row.
     fn lands_in(&self, work: &Work, end: &Element, at: Point) -> bool {
-        let is_inside =
-            |found: &Element| is_the_same(end, found) || end.frame.contains(Scene::middle(found).unwrap_or(at)) && found.frame.height <= end.frame.height;
-        self.around.owner_at(at) == Some(work.app.pid) && self.reader.at(&work.app, at).ok().flatten().is_none_or(|found| is_inside(&found))
+        let is_part = |found: &Element| {
+            let (inner, outer) = (found.frame, end.frame);
+            let is_inside =
+                inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height;
+            is_inside
+                && matches!(found.role, Role::Cell | Role::Text | Role::Image | Role::Heading | Role::SeenText)
+                && found.leads_to.is_empty()
+                && found.file.is_none()
+        };
+        // Some apps say nothing about a place. Then the control itself has to do.
+        let is_free = self.reader.at(&work.app, at).is_ok_and(|found| found.is_none_or(|found| is_the_same(end, &found) || is_part(&found)));
+        let stands = self.fresh(end).is_some_and(|now| is_the_same(end, &now) && is_at(end, &now));
+        self.around.owner_at(at) == Some(work.app.pid) && is_free && stands
     }
 
     fn click(&self, work: &Work, element: &Element, right: bool, times: u8, epoch: Epoch) -> Result<()> {
@@ -386,12 +396,18 @@ impl Hand {
             Some(words) if !is_area => (words, true),
             _ => (text, false),
         };
+        if sends {
+            self.to_front(work, None)?; // before anything is written, because everything begins anew after it
+        }
         let old = element.value.clone().unwrap_or_default();
         let whole = if replace { words.to_string() } else { format!("{old}{words}") };
         let stands_there = || self.fresh(element).is_some_and(|now| now.value.is_some_and(|value| same_text(&value, &whole)));
         // Only a short value is known as a whole, and only then can something be put after it.
         let is_known = replace || old.chars().count() < helios_platform::tree::LONGEST_TEXT.min(150);
-        let is_set = is_known && !words.contains('\n') | is_area && self.reader.set(element, Value::Text(whole.clone())).is_ok() && stands_there();
+        let is_put_in = is_known && !words.contains('\n') | is_area && self.reader.set(element, Value::Text(whole.clone())).is_ok();
+        // Some apps make something else of a text. Put after another one, it must not come a second time.
+        let has_changed = || !replace && self.fresh(element).is_some_and(|now| !same_text(&now.value.unwrap_or_default(), &old));
+        let is_set = is_put_in && (stands_there() || has_changed());
         if !is_set {
             self.to_front(work, None)?;
             self.reader.set(element, Value::Flag(true)).or_else(|_| self.click(work, element, false, 1, epoch))?;
@@ -405,7 +421,6 @@ impl Hand {
             }
         }
         if sends {
-            self.to_front(work, None)?;
             self.reader.set(element, Value::Flag(true))?;
             self.still_there(work, element)?;
             self.fingers.press(&Combo::parse("return").ok_or_else(|| Problem::new(ErrorCode::Unsupported))?, 1, epoch)?;
@@ -550,7 +565,7 @@ fn moved(before: &Scene, now: &Scene, action: &Action) -> Option<Action> {
         Action::Press { .. } => {
             let (old, new) = (before.targets(action).ok()?.0, now.targets(action).ok()?.0);
             let is_same = match (old, new) {
-                (Some(old), Some(new)) => is_the_same(old, new),
+                (Some(old), Some(new)) => is_the_same(old, new) && stands_as_before(old, new),
                 (None, None) => true,
                 _ => false,
             };

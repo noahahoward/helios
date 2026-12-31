@@ -19,6 +19,10 @@ pub struct World {
     pub owner: Option<u32>,
     /// So many times another app still lies over everything, as right after an app was brought to the front.
     pub covered: usize,
+    /// The app changes what is put into a field, as some do with quotes and spaces.
+    pub tidies: bool,
+    /// What lies at a point cannot be read.
+    pub is_mute: bool,
     /// Another app lies over this part.
     pub covers: Option<Rect>,
     /// Apps that do not take a text as a whole.
@@ -80,6 +84,8 @@ impl FakeScreen {
             secret: false,
             owner: None,
             covered: 0,
+            tidies: false,
+            is_mute: false,
             covers: None,
             only_keys: false,
             log: vec![],
@@ -159,6 +165,7 @@ impl ScreenReader for FakeScreen {
             Value::Text(_) if world.only_keys => return Err(Problem::new(ErrorCode::Unsupported)),
             Value::Text(text) => {
                 world.log.push(format!("set {} {text}", name(element)));
+                let text = if world.tidies { text.to_uppercase() } else { text };
                 world.find(name(element)).ok_or(Problem::new(ErrorCode::TargetGone))?.value = Some(text);
             }
             _ => {
@@ -177,7 +184,11 @@ impl ScreenReader for FakeScreen {
         true
     }
     fn at(&self, _: &App, point: Point) -> Result<Option<Element>> {
-        Ok(self.world().tree.elements.iter().find(|element| element.frame.contains(point)).cloned())
+        let world = self.world();
+        if world.is_mute {
+            return Err(Problem::new(ErrorCode::TargetGone));
+        }
+        Ok(world.tree.elements.iter().find(|element| element.frame.contains(point)).cloned())
     }
     fn wake(&self, _: &App) {}
 }

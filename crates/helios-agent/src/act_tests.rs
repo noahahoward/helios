@@ -279,6 +279,47 @@ fn drops_only_where_it_was_meant_to() {
 }
 
 #[test]
+fn nothing_is_written_twice() {
+    let other = App { pid: 50, id: AppId("other".into()), name: "Other".into() };
+    // The app has to come to the front for the return key, after the text.
+    let mut b = Bench::new(vec![Element { value: Some("ab".into()), ..control(Role::Field, "Search", 0) }]);
+    b.screen.world().front = other.clone();
+    b.act(write("e1", "cd\n", false)).unwrap();
+    assert_eq!(b.screen.world().find("Search").unwrap().value.as_deref(), Some("abcd"));
+    assert_eq!(b.input.log(), ["return down", "return up"]);
+    // The app has made something else of it. It is there all the same.
+    let mut b = Bench::new(vec![Element { value: Some("ab".into()), ..control(Role::Field, "Search", 0) }]);
+    b.screen.world().tidies = true;
+    b.act(write("e1", "cd", false)).unwrap();
+    assert_eq!((b.screen.world().find("Search").unwrap().value.as_deref(), b.input.log()), (Some("ABCD"), vec![]));
+}
+
+#[test]
+fn a_drop_needs_to_know_where_it_lands() {
+    let rows = || vec![control(Role::Row, "One", 0), control(Role::Row, "Two", 1), control(Role::Row, "Three", 2)];
+    let drag = || Action::Drag { from: "e1".into(), to: "e3".into() };
+    let mut b = Bench::new(rows());
+    b.screen.world().is_mute = true;
+    assert_eq!((b.act(drag()).unwrap().verdict, b.input.log()), (Verdict::Refused, vec![]), "it cannot be read");
+    // A folder inside of the row is not the row.
+    let mut b = Bench::new(rows());
+    let mut folder = control(Role::Row, "Bin", 2);
+    (folder.frame.x, folder.frame.width) = (60.0, 30.0);
+    folder.visible = Some(folder.frame);
+    b.screen.world().tree.elements.insert(0, folder);
+    let outcome = b.act(Action::Drag { from: "e2".into(), to: "e4".into() }).unwrap();
+    assert_eq!((outcome.verdict, b.input.log()), (Verdict::Refused, vec![]));
+}
+
+#[test]
+fn a_key_does_not_turn_back_what_has_changed() {
+    let mut b = Bench::new(vec![Element { states: vec![State::Focused], ..control(Role::Checkbox, "Wrap", 0) }]);
+    b.screen.before_read(2, |world| world.find("Wrap").unwrap().states.push(State::On));
+    let outcome = b.act(press("tab")).unwrap();
+    assert_eq!((outcome.verdict, b.input.log()), (Verdict::Refused, vec![]));
+}
+
+#[test]
 fn drops_only_where_the_app_really_is() {
     let mut b = Bench::new(vec![control(Role::Row, "One", 0), control(Role::Row, "Two", 1), control(Role::Row, "Three", 2)]);
     b.screen.world().covers = Some(helios_core::Rect::new(0.0, 95.0, 400.0, 100.0)); // the edge where it lands, not the middle
