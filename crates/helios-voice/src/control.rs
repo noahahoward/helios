@@ -250,6 +250,7 @@ impl VoiceControl {
         self.scene = scene;
         if scene == Scene::Approval {
             self.utterances.iter_mut().for_each(|one| one.saw_approval = true);
+            self.has_seen_approval();
         }
     }
 

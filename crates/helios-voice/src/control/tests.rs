@@ -868,3 +868,40 @@ fn helios_says_the_rest_after_something_that_was_not_for_it() {
     assert!(rig.log().iter().any(|line| line.starts_with("make ")), "it goes on");
     assert_eq!(rig.control.state(), State::Speaking);
 }
+
+#[test]
+fn a_pause_forgets_what_waits_too() {
+    for waits in [false, true] {
+        let mut rig = judging();
+        rig.says(1, "delete the");
+        if waits {
+            rig.judged(1, Judged::Wait);
+        }
+        assert_eq!(rig.says(2, "pause"), [Order::Command(Command::Pause)]);
+        assert_eq!((rig.control.judging(), rig.judged(1, Judged::Go)), (None, vec![]));
+        assert_eq!(rig.silence(UNFINISHED_WAIT * 2), [], "{waits}");
+    }
+}
+
+/// An approval is given on the screen. Words that were still under way when its card appeared start nothing.
+#[test]
+fn a_card_that_appears_meanwhile_is_not_answered_by_voice() {
+    for how in ["judged", "late", "waits", "joined"] {
+        let mut rig = judging();
+        rig.says(1, "yes do it");
+        if how == "waits" || how == "joined" {
+            rig.judged(1, Judged::Wait);
+        }
+        rig.control.set_scene(Scene::Approval);
+        rig.control.set_scene(Scene::Working);
+        let orders = match how {
+            "judged" => rig.judged(1, Judged::Go),
+            "late" => rig.silence(JUDGE_LIMIT + Duration::from_millis(100)),
+            "waits" => rig.silence(UNFINISHED_WAIT + Duration::from_millis(100)),
+            // More words are not joined to them as if nothing had happened.
+            _ => rig.says(2, "right now"),
+        };
+        assert_eq!(orders, [Order::ConfirmOnScreen], "{how}");
+        assert_eq!(rig.silence(UNFINISHED_WAIT * 2), [], "{how}");
+    }
+}

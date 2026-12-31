@@ -20,6 +20,8 @@ pub(super) struct Pending {
     since: Instant,
     /// What Helios was saying when somebody spoke. It goes on with it if the words were not for it.
     cut_off: Vec<String>,
+    /// A card asked for a yes while these words were under way, so they are not acted on.
+    saw_approval: bool,
 }
 
 impl VoiceControl {
@@ -45,7 +47,7 @@ impl VoiceControl {
         }
         let mut pending = self.pending.take()?;
         match judged {
-            Judged::Go => return Some(self.go(pending.words)),
+            Judged::Go => return Some(self.go(&pending)),
             Judged::Wait => {
                 (pending.judge, pending.since) = (None, now);
                 self.pending = Some(pending);
@@ -62,9 +64,16 @@ impl VoiceControl {
         None
     }
 
-    /// Only a command makes Helios do less, so what was said before it must not begin afterwards.
+    /// A card asks for a yes now. No words that are still under way may be taken for one, or for anything else.
+    pub(super) fn has_seen_approval(&mut self) {
+        if let Some(pending) = &mut self.pending {
+            pending.saw_approval = true;
+        }
+    }
+
+    /// Who stops or pauses Helios does not want what was said just before to begin afterwards.
     pub(super) fn obey(&mut self, command: Command) {
-        if command == Command::Stop {
+        if matches!(command, Command::Stop | Command::Pause) {
             self.forget();
         }
     }
@@ -78,27 +87,38 @@ impl VoiceControl {
 
     /// Words that are no command, joined to those that wait.
     pub(super) fn sort(&mut self, text: &str, cut_off: Vec<String>, now: Instant) -> Order {
-        let (words, cut_off) = match self.pending.take() {
-            Some(before) => (format!("{} {text}", before.words), if cut_off.is_empty() { before.cut_off } else { cut_off }),
-            None => (text.into(), cut_off),
-        };
-        // An answer is never dropped.
-        if self.scene == Scene::Question {
-            return Order::Answer(words);
+        let mut pending = Pending { words: text.into(), judge: None, since: now, cut_off, saw_approval: self.scene == Scene::Approval };
+        if let Some(before) = self.pending.take() {
+            pending.words = format!("{} {text}", before.words);
+            pending.saw_approval |= before.saw_approval;
+            if pending.cut_off.is_empty() {
+                pending.cut_off = before.cut_off;
+            }
         }
-        if !self.can_judge {
-            return self.go(words);
+        // An answer is never dropped.
+        if self.scene == Scene::Question && !pending.saw_approval {
+            return Order::Answer(pending.words);
+        }
+        if !self.can_judge || pending.saw_approval {
+            return self.go(&pending);
         }
         self.judgements += 1;
-        self.pending = Some(Pending { words: words.clone(), judge: Some(self.judgements), since: now, cut_off });
+        pending.judge = Some(self.judgements);
+        let words = pending.words.clone();
+        self.pending = Some(pending);
         Order::Judge { number: self.judgements, words }
     }
 
     /// The order carries what Helios does now, so nothing may begin before it is carried out.
-    fn go(&mut self, words: String) -> Order {
+    fn go(&mut self, pending: &Pending) -> Order {
         self.arbiter.hold(Hold::Voice);
         self.holds = true;
-        if self.scene == Scene::Idle { Order::NewTask(words) } else { Order::AddToTask(words) }
+        let words = pending.words.clone();
+        match self.scene {
+            _ if pending.saw_approval => Order::ConfirmOnScreen,
+            Scene::Idle => Order::NewTask(words),
+            _ => Order::AddToTask(words),
+        }
     }
 
     /// The judgement is late, or nothing more came after an unfinished sentence. Then the words count.
@@ -108,8 +128,8 @@ impl VoiceControl {
         match pending.judge {
             Some(number) if waited >= JUDGE_LIMIT => self.judged(number, Judged::Go, now),
             None if waited >= UNFINISHED_WAIT && self.utterances.is_empty() => {
-                let words = self.pending.take()?.words;
-                Some(self.go(words))
+                let pending = self.pending.take()?;
+                Some(self.go(&pending))
             }
             _ => None,
         }
