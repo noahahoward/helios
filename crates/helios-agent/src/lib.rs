@@ -16,6 +16,7 @@ mod deeds;
 pub mod eyes;
 #[cfg(unix)]
 pub mod habits;
+pub mod history;
 #[cfg(unix)]
 pub mod journal;
 #[cfg(unix)]
