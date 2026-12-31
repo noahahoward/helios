@@ -309,6 +309,8 @@ impl Answers {
         let (mut steps, mut failures, mut searches, mut circles, mut questions) = (0, 0, 0, 0, 0);
         let mut did: Vec<(Call, bool)> = vec![];
         let (mut returns, mut may) = (0, May::Act);
+        // It has announced the same thing twice and done nothing. Now it can only choose a tool.
+        let mut has_to_act = false;
         // Apps the user did not want to be opened, and how much they had said by then.
         let mut declined: Vec<(String, usize)> = vec![];
         let mut seat: Option<Seat> = None;
@@ -359,7 +361,7 @@ impl Answers {
                 }
             }
             let is_offered = |tool: &Tool| match tool {
-                Tool::Answer => true,
+                Tool::Answer => !has_to_act,
                 _ if may == May::Answer => false,
                 Tool::OpenApp if seat.is_some() => false, // use_app does the same there, by the rules for work in apps
                 Tool::Search if searches >= MOST_SEARCHES => false,
@@ -369,7 +371,7 @@ impl Answers {
                 _ => steps < MOST_STEPS && (seat.is_none() || choices.is_some()),
             };
             let offered: Vec<_> = tools.iter().copied().filter(is_offered).collect();
-            let can_act = offered.len() > 1 || choices.is_some();
+            let can_act = offered.iter().any(|tool| *tool != Tool::Answer) || choices.is_some();
             if !can_act && seat.is_none() && steps > 0 && may != May::Answer {
                 say_more(&mut now, NO_MORE);
             }
@@ -446,7 +448,8 @@ impl Answers {
                     continue;
                 }
                 let text = if bare(&text).is_empty() { say } else { text };
-                let is_promise = returns == 0
+                let wants_a_deed = deeds::wants_a_deed(&wish(&by_user, said_before));
+                let is_promise = (returns == 0 || returns < MOST_RETURNS && wants_a_deed)
                     && matches!(claims, None | Some(Claim::Nothing))
                     && record.deeds.nothing_was_tried()
                     && deeds::sounds_like_a_promise(&text, &wish(&by_user, said_before));
@@ -457,6 +460,7 @@ impl Answers {
                     returns += 1;
                     // It could also speak of something it did earlier in this talk, which must not be done a second time.
                     let is_doubtful = outside || if claims == Some(Claim::Done) { before.has_changed } else { before.has_timer };
+                    has_to_act = is_promise && returns == MOST_RETURNS && can_act && !is_doubtful && wants_a_deed;
                     may = match () {
                         () if !can_act || record.deeds.is_declined => May::Answer,
                         () if is_doubtful && self.screen.is_none() => May::Answer,
@@ -472,6 +476,7 @@ impl Answers {
                 }
                 break (bare(&text).to_string(), claims);
             }
+            has_to_act = false;
             // "Open shop.example.app": an address, and not the name of an app. The rules for pages decide about it.
             let call = match call {
                 Call::UseApp(name) | Call::OpenApp(name) if self.is_page(&name) => Call::OpenPage(page_address(&name)),

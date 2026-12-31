@@ -816,3 +816,18 @@ fn a_cannot_is_not_repeated_for_ever() {
     b.ask("hello");
     assert!(!b.asked()[2].contains("What did not work before"), "it is said once");
 }
+
+/// "Opening the page and setting a reminder", twice in the same words, and nothing was done.
+#[test]
+fn who_only_announces_has_to_act() {
+    let page = r#"{"say":"","do":"open_page","address":"https://wikipedia.org"}"#;
+    let b = Bench::new("announces", bold(), &[&says("Opening the page."), &says("Opening the page."), page, &claims("It is open.", "done")]);
+    assert_eq!(b.last("open wikipedia.org"), done("It is open."));
+    assert_eq!(b.did(), ["page https://wikipedia.org"]);
+    let can_answer = |asked: &str| asked.contains(r#"answer\\\""#);
+    let asked = b.asked();
+    assert_eq!(asked.iter().map(|asked| can_answer(asked.split("messages").next().unwrap())).collect::<Vec<_>>(), [true, true, false, true]);
+    // Without a wish for a deed it stays what it is: words.
+    let b = Bench::new("announces-not", bold(), &[&says("Opening the lid."), &says("Opening the lid.")]);
+    assert_eq!((b.last("how does the story begin?"), b.did().len()), (done("Opening the lid."), 0));
+}

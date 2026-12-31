@@ -166,6 +166,15 @@ const VERBS: [&str; 32] = [
     "write",
 ];
 
+/// Whether the user has told Helios to do something of that kind: "please open it", but not "a line for my play".
+pub(crate) fn wants_a_deed(wish: &str) -> bool {
+    let wish = wish.to_lowercase();
+    let polite = |word: &&str| {
+        matches!(*word, "" | "can" | "could" | "would" | "will" | "you" | "please" | "hey" | "helios" | "now" | "then" | "ok" | "okay" | "and" | "just")
+    };
+    wish.split(|sign: char| !sign.is_alphabetic()).find(|word| !polite(word)).is_some_and(|word| VERBS.contains(&word))
+}
+
 /// Whether an English answer begins or ends with a promise, for models that do not notice that they give one. It is never enough
 /// to tell the user anything: the model is only asked once more. Words the user has used themselves are their text and no promise.
 pub(crate) fn sounds_like_a_promise(text: &str, by_user: &str) -> bool {
