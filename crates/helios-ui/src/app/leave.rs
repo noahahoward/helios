@@ -4,7 +4,7 @@ use super::*;
 use helios_screens::Leaving;
 use std::{
     path::{Path, PathBuf},
-    process::{Command as Program, Stdio},
+    process::{Command, Stdio},
 };
 
 /// Nobody is there any more to say what went wrong. So the script writes it down, and what could not be removed is shown as a text.
@@ -27,7 +27,7 @@ fn weighs(folder: &Path) -> u64 {
 impl Leaver {
     fn go(&self, words: &[&str]) -> std::io::Result<()> {
         let folder = self.app.parent().unwrap_or(&self.app);
-        let mut program = Program::new("/bin/bash");
+        let mut program = Command::new("/bin/bash");
         program.arg("-c").arg(AND_TELL).arg(&self.script).args(words).env("HELIOS_OUT", folder);
         program.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         // It ends Helios, and must not end with it.

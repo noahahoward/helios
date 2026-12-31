@@ -197,6 +197,19 @@ mod tests {
         }
     }
 
+    /// They are published, so nothing may be in them but the sound: no names, no programs, no dates. `scripts/check-private.sh` counts on it.
+    #[test]
+    fn the_clips_hold_nothing_but_sound() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("voices");
+        let files: Vec<_> = std::fs::read_dir(folder).unwrap().map(|file| file.unwrap().path()).collect();
+        assert_eq!(files.len(), VOICES.len() + 1, "each file is a clip or the sample");
+        for file in files {
+            let wav = std::fs::read(&file).unwrap();
+            let length = u32::from_le_bytes(wav[40..44].try_into().unwrap()) as usize;
+            assert!(&wav[8..20] == b"WAVEfmt \x10\0\0\0" && &wav[36..40] == b"data" && wav.len() == 44 + length, "{}", file.display());
+        }
+    }
+
     #[test]
     fn the_voices_are_complete() {
         let voices = voices();

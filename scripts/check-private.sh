@@ -26,6 +26,8 @@ address='[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}'
 # Addresses that are meant to be public, and image names such as icon@2x.png.
 allowed='@(users\.noreply\.github\.com|anthropic\.com|([A-Za-z0-9-]+\.)*example\.com|evil\.com|[23]x\.[a-z]+)$'
 pictures='\.(png|jpe?g|gif|icns|heic|webp)"?$'
+# The clips of the voices to choose from. They are made by programs, and a test of helios-models sees that they hold nothing but sound.
+clips='^crates/helios-models/voices/[a-z]+\.wav$'
 # Licence texts of other people keep their authors' addresses.
 scope=(-- . ':(exclude)App/Resources/ThirdParty')
 nothing=$(git hash-object -t tree /dev/null)
@@ -45,7 +47,7 @@ look_at_files() {                            # look_at_files <--cached or a comm
   # git counts the lines of a text and prints "-" for everything else.
   [ "$1" != --cached ] || against=(--cached "$nothing")
   out=$(git -c core.quotePath=false diff --no-ext-diff --no-textconv --numstat "${against[@]}" "${scope[@]}") || fail "git diff failed"
-  note "$(sed -n $'s/^-\t-\t//p' <<< "$out" | grep -viE "$pictures" | label "not a text, so it could not be checked")"
+  note "$(sed -n $'s/^-\t-\t//p' <<< "$out" | grep -viE "$pictures" | grep -vE "$clips" | label "not a text, so it could not be checked")"
 }
 
 look_at_text() {                             # look_at_text <where> <text>

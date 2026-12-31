@@ -58,6 +58,8 @@ project yet, so for now updates follow the branch `main` unchecked.
 
 ## Uninstall
 
+At the very bottom of the settings, or in a terminal:
+
     ~/Applications/Helios.app/Contents/Resources/uninstall.sh
 
 (`/Applications/…` if you dragged it there.) It shows everything it would delete, with sizes, and asks first. Your settings,

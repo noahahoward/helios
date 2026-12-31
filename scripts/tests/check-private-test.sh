@@ -101,6 +101,11 @@ expect "a path inside a program is caught" 1 "tool" bash "$script"
 repo; printf 'see %s' "$home_path" | iconv -f UTF-8 -t UTF-16 > notes.txt; git add notes.txt
 expect "a file nobody can read is reported" 1 "notes.txt" bash "$script"
 
+repo; mkdir -p crates/helios-models/voices; printf 'RIFF\000\000sound' > crates/helios-models/voices/emma.wav; git add .
+expect "the clips of the voices are fine" 0 "" bash "$script"
+repo; printf 'RIFF\000\000sound' > other.wav; git add .
+expect "any other sound is reported" 1 "other.wav" bash "$script"
+
 repo; printf '\211PNG\r\n\032\n\000\000picture' > a.png; git add a.png
 expect "a picture is fine" 0 "" bash "$script"
 

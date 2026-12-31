@@ -256,9 +256,10 @@ fn sources(name: &str, folder: &Path) -> Vec<String> {
                 problems.push(format!("{} uses {word}", file.display()));
             }
         }
-        // `update.sh` out of the app itself, after the user has said yes. It ends this Helios, so nothing here can hold it.
+        // `update.sh` and `uninstall.sh` out of the app itself, after the user has said yes. They end this Helios, so nothing here can
+        // hold them.
         let is_updater = name == "helios-ui"
-            && file.ends_with("src/update.rs")
+            && (file.ends_with("src/update.rs") || file.ends_with("src/app/leave.rs"))
             && text.matches("Command::new(").count() == 1
             && text.contains("Command::new(\"/bin/bash\")");
         // The trial starts a browser of its own. It is in no finished build, and that is looked at here.
