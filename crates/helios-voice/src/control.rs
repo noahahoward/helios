@@ -362,7 +362,12 @@ impl VoiceControl {
             return None;
         }
         let is_near = self.echo.is_near(one.began);
-        let stop = if is_near { self.echo.stop(text, one.began, one.last) } else { stop_of(&plain(text)) };
+        let stop = match (is_near, one.is_somebody) {
+            // It is known that a person speaks, so there is nothing to compare with.
+            (true, true) => Echo::default().stop(text, one.began, one.last),
+            (true, false) => self.echo.stop(text, one.began, one.last),
+            (false, _) => stop_of(&plain(text)),
+        };
         if is_near && stop.is_none() && !one.is_somebody && self.echo.is_echo(text, one.began) {
             return None;
         }

@@ -408,6 +408,20 @@ fn whoever_interrupted_gets_an_answer() {
     assert_eq!(rig.orders, [Order::SayAgain]);
 }
 
+/// A person was noticed, so their stop counts, even if Helios says the very same words.
+#[test]
+fn a_stop_of_somebody_is_never_compared() {
+    for (said, understood) in [("Hold on.", "hold on"), ("Hold on for a moment.", "hold on for a moment"), ("Please hold on.", "please hold on")] {
+        let mut rig = Rig::new(true);
+        rig.say(said);
+        rig.sound(VOICE, 200);
+        assert_eq!(rig.control.state(), State::Hearing(String::new()));
+        rig.sound(QUIET, 720);
+        rig.words(2, understood, true);
+        assert_eq!(rig.orders, [Order::Command(Command::Pause)], "{said}");
+    }
+}
+
 #[test]
 fn its_own_stop_stops_nothing() {
     let mut rig = Rig::new(false);
