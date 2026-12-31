@@ -30,6 +30,9 @@ const KEYS: [&str; 18] = [
     "hf_",
 ];
 
+/// Digits. Every group has at least one, so no card has more groups than this either.
+const LONGEST_CARD: usize = 19;
+
 /// Where in the text secrets stand, in bytes.
 fn places(text: &str) -> Vec<(Secret, usize, usize)> {
     let mut found = vec![];
@@ -55,12 +58,12 @@ fn places(text: &str) -> Vec<(Secret, usize, usize)> {
     }
     for groups in rows(text) {
         let length = |part: &[(usize, usize)]| part.iter().map(|(start, end)| end - start).sum::<usize>();
-        let windows = (0..groups.len()).flat_map(|first| (first..groups.len()).map(move |last| (first, last)));
+        let windows = (0..groups.len()).flat_map(|first| (first..groups.len().min(first + LONGEST_CARD)).map(move |last| (first, last)));
         // Something else may stand right beside the number: a date, the three digits from the back of the card.
         for (first, last) in windows {
             let part = &groups[first..=last];
             let digits = || part.iter().flat_map(|(start, end)| text[*start..*end].bytes()).map(|sign| u32::from(sign - b'0')).collect::<Vec<_>>();
-            let secret = if (13..=19).contains(&length(part)) && may_be_a_card(part, first == 0, &digits()) && is_card(&digits()) {
+            let secret = if (13..=LONGEST_CARD).contains(&length(part)) && may_be_a_card(part, first == 0, &digits()) && is_card(&digits()) {
                 Secret::CardNumber
             } else if part.iter().map(|(start, end)| end - start).eq([3, 2, 4]) {
                 Secret::SocialSecurity
@@ -256,6 +259,14 @@ mod tests {
         for text in written {
             assert_eq!(secrets(text), [Secret::CardNumber], "{text}");
         }
+    }
+
+    /// Somebody could put such a row on a page to keep Helios busy.
+    #[test]
+    fn a_very_long_row_takes_no_time() {
+        let start = std::time::Instant::now();
+        assert!(secrets(&"7 ".repeat(1_500)).is_empty());
+        assert!(start.elapsed() < std::time::Duration::from_secs(1), "{:?}", start.elapsed());
     }
 
     #[test]
