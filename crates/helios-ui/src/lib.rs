@@ -11,6 +11,7 @@ pub mod keys;
 pub mod model;
 #[cfg(unix)]
 pub mod shelf;
+pub mod update;
 pub mod words;
 
 pub use access::{Access, KnownApp};

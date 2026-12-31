@@ -5,6 +5,7 @@ import { CardView, Fact, TypedPart, KeySign } from "card.slint";
 import { MainView, SettingsView, WelcomeView, AppRow, PermissionRow, KeyRow, Sign, ModelRow, Standing, SearchState } from "pages.slint";
 import { OrbView, OrbFace } from "orb.slint";
 import { Theme } from "theme.slint";
+import { UpdateView } from "update.slint";
 import { Advanced, Source, SourceState, Trial } from "advanced.slint";
 import { Glow } from "sun.slint";
 export { Palette, Theme, Advanced, Source, SourceState, Trial, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, SearchState, Fact, TypedPart, KeySign, OrbFace }
@@ -26,7 +27,7 @@ component Framed inherits Window {
         Menu {
             title: "Help";
             MenuItem { title: "Helios on GitHub"; activated => { root.chosen(Command.project); } }
-            MenuItem { title: "Look for updates in the browser"; activated => { root.chosen(Command.updates); } }
+            MenuItem { title: "Check for updates…"; activated => { root.chosen(Command.updates); } }
             MenuItem { title: "Licences"; activated => { root.chosen(Command.licences); } }
         }
     }
@@ -111,6 +112,23 @@ export component StatusWindow inherits Window {
     callback dismiss <=> view.dismiss;
     callback resized <=> view.resized;
     view := StatusView { }
+}
+
+export component UpdateWindow inherits Window {
+    title: "Helios update";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    width: 400px;
+    in property <string> headline <=> view.headline;
+    in property <string> note <=> view.note;
+    in property <float> part <=> view.part;
+    in property <string> detail <=> view.detail;
+    in property <bool> failed <=> view.failed;
+    callback show-log <=> view.show-log;
+    callback dismiss <=> view.dismiss;
+    callback resized <=> view.resized;
+    view := UpdateView { }
 }
 
 // Its size stands in `app/voice.rs` as well. Beside the bottom right corner for as long as the microphone is open or Helios speaks.
@@ -222,6 +240,13 @@ export component SettingsWindow inherits Framed {
     callback set-cursor <=> view.set-cursor;
     in property <bool> goes-along <=> view.goes-along;
     callback set-goes-along <=> view.set-goes-along;
+    in property <bool> can-update <=> view.can-update;
+    in property <string> version <=> view.version;
+    in property <string> update-detail <=> view.update-detail;
+    in property <string> update-button <=> view.update-button;
+    in property <bool> auto-update <=> view.auto-update;
+    callback press-update <=> view.press-update;
+    callback set-auto-update <=> view.set-auto-update;
     in property <bool> corner <=> view.corner;
     callback set-corner <=> view.set-corner;
     in property <int> opens <=> view.opens;
@@ -238,6 +263,7 @@ export component SettingsWindow inherits Framed {
     // Brings this part of the page into view.
     public function show-voice() { view.show-voice(); }
     public function show-search() { view.show-search(); }
+    public function show-updates() { view.show-updates(); }
     in property <SearchState> search <=> view.search;
     in property <float> search-part <=> view.search-part;
     in property <string> search-progress <=> view.search-progress;

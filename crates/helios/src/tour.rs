@@ -175,6 +175,7 @@ fn with(folder: &Path, steps: fn(&Rc<Tour>) -> Vec<Step>) -> Result<(), Box<dyn 
         shortcuts: Box::new(MacShortcuts::new(main)),
         files: Some((AppId("com.apple.finder".into()), "Finder".into())),
         voice: None, // nobody has asked for the microphone here
+        updater: None,
     };
     let shelf = crate::parts::shelf(&settings);
     let app = App::new(system, settings, Some(shelf), None, |_| Some(Arc::new(Actor)))?;

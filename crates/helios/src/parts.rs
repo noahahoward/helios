@@ -27,6 +27,13 @@ fn helper(name: &str) -> PathBuf {
     if beside.exists() { beside } else { folder.join("../../Engines/out").join(name) }
 }
 
+/// Only an app can renew itself, and only one with the script for it inside.
+fn updater() -> Option<helios_ui::update::Updater> {
+    let own = std::env::current_exe().and_then(|path| path.canonicalize()).ok()?;
+    let app = own.ancestors().find(|folder| folder.extension().is_some_and(|kind| kind == "app"))?;
+    helios_ui::update::Updater::new(app.into(), paths::logs().join("update.log"), env!("CARGO_PKG_VERSION"))
+}
+
 pub fn system() -> Result<System, &'static str> {
     let main = objc2::MainThreadMarker::new().ok_or("Helios has to start on the main thread")?;
     Ok(System {
@@ -39,6 +46,7 @@ pub fn system() -> Result<System, &'static str> {
         files: Some((AppId("com.apple.finder".into()), "Finder".into())),
         // Making them opens nothing and asks for nothing.
         voice: Some(VoiceParts { sound: Arc::new(MacSound::default()), listener: Box::new(MacListener::default()), speaker: Box::new(MacSpeaker::default()) }),
+        updater: updater(),
     })
 }
 

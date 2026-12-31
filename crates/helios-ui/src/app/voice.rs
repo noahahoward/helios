@@ -96,6 +96,10 @@ impl Voice {
             ORB_ALONE
         }
     }
+    /// Somebody talks to Helios, or it says something.
+    pub(super) fn is_in_use(&self) -> bool {
+        self.state() != State::Off
+    }
     fn is_open(&self) -> bool {
         self.control.borrow().is_open()
     }

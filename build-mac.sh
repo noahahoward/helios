@@ -3,7 +3,7 @@
 #
 #   ./build-mac.sh [debug|release]     debug if nothing is given
 #
-# HELIOS_OUT=<folder> puts the app there instead. Needs Rust (rustup) and Xcode for the icon and the signature.
+# HELIOS_OUT=<folder> puts the app there instead. With HELIOS_PROGRESS=1 it says how far it is (update.sh wants that). Needs Rust (rustup) and Xcode for the icon and the signature.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -27,7 +27,9 @@ commit=$(git rev-parse --short HEAD)
 [ -z "$(git status --porcelain)" ] || commit="$commit-changed"
 # Rust writes the place of every source file into the program. Without this the builder's name would be in every download.
 export RUSTFLAGS="--remap-path-prefix=$HOME/.cargo/registry/src=crates --remap-path-prefix=$PWD=helios --remap-path-prefix=$HOME=home"
-MACOSX_DEPLOYMENT_TARGET=$system cargo build --quiet --locked --jobs "${HELIOS_JOBS:-6}" -p helios -p helios-guard -p helios-download -p helios-connect ${flags[@]+"${flags[@]}"}
+quiet=(--quiet)
+[ -z "${HELIOS_PROGRESS:-}" ] || { quiet=(); export CARGO_TERM_PROGRESS_WHEN=always CARGO_TERM_PROGRESS_WIDTH=80 CARGO_TERM_COLOR=never; }
+MACOSX_DEPLOYMENT_TARGET=$system cargo build ${quiet[@]+"${quiet[@]}"} --locked --jobs "${HELIOS_JOBS:-6}" -p helios -p helios-guard -p helios-download -p helios-connect ${flags[@]+"${flags[@]}"}
 Engines/build.sh check main > /dev/null
 scripts/third-party.sh > /dev/null
 
@@ -40,6 +42,7 @@ for helper in helios-guard helios-download helios-connect; do cp "target/$kind/$
 strip -S "$staged/Contents/MacOS/Helios" "$staged/Contents/Helpers/"*          # the table for debuggers names every build file
 cp Engines/out/llama-server "$staged/Contents/Helpers/llama-server"
 cp -R App/Resources/ThirdParty "$staged/Contents/Resources/ThirdParty"
+cp Engines/out/engine-support.json update.sh "$staged/Contents/Resources/"   # what an update needs, see there
 said=$(xcrun actool App/AppIcon.icon --compile "$staged/Contents/Resources" --app-icon AppIcon --platform macosx \
   --minimum-deployment-target "$system" --output-partial-info-plist target/staged/icon.plist 2>&1) || { echo "$said" >&2; exit 1; }
 sed -e "s/\$(EXECUTABLE_NAME)/Helios/" -e "s/\$(PRODUCT_BUNDLE_IDENTIFIER)/$id/" -e "s/\$(MARKETING_VERSION)/$version/" \

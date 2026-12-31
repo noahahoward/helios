@@ -1,0 +1,36 @@
+import { Label, Push, Quiet, Theme } from "theme.slint";
+import { Meter } from "pages.slint";
+
+// Stands on the screen while Helios is replaced by a newer one, and says what is arriving.
+export component UpdateView inherits Rectangle {
+    in property <string> headline;
+    // What the update brings, in two sentences. Empty if nobody has written any.
+    in property <string> note;
+    in property <float> part;
+    in property <string> detail;
+    in property <bool> failed;
+    callback show-log;
+    callback dismiss;
+    callback resized;
+    changed height => { root.resized(); }
+    border-radius: Theme.round-window;
+    background: Theme.floating;
+    border-width: 1px;
+    border-color: Theme.edge;
+    accessible-role: groupbox;
+    accessible-label: root.headline;
+    VerticalLayout {
+        padding: 20px;
+        spacing: 10px;
+        Label { text: root.headline; font-weight: 600; font-size: 15px; wrap: word-wrap; }
+        if root.note != "" && !root.failed: Label { text: root.note; wrap: word-wrap; }
+        if !root.failed: VerticalLayout { padding-top: 4px; padding-bottom: 2px; Meter { part: root.part; } }
+        Quiet { text: root.detail; accessible-live-region: polite; }
+        if root.failed: HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            Push { text: "Show log"; clicked => { root.show-log(); } }
+            Push { text: "Close"; main: true; clicked => { root.dismiss(); } }
+        }
+    }
+}

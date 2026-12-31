@@ -25,7 +25,7 @@ use helios_platform::{
 };
 use helios_screens::{
     Advanced, AppRow, BarWindow, CardWindow, Command, FileChip, KeyRow, MainWindow, ModelRow, SearchState, SettingsWindow, StatusWindow, Theme, Tray,
-    WelcomeWindow,
+    UpdateWindow, WelcomeWindow,
 };
 use slint::{CloseRequestResponse, ComponentHandle, LogicalPosition, ModelRc, Timer, TimerMode, VecModel};
 use std::{
@@ -64,6 +64,8 @@ pub struct System {
     pub files: Option<(AppId, String)>,
     /// None where nobody can talk to Helios.
     pub voice: Option<VoiceParts>,
+    /// None if this copy cannot renew itself.
+    pub updater: Option<crate::update::Updater>,
 }
 
 #[derive(Default)]
@@ -105,6 +107,7 @@ pub struct App {
     card_front: RefCell<Option<OtherApp>>,
     /// None where nobody can talk to Helios.
     voice: Option<Voice>,
+    update: Update,
     tray: RefCell<Option<Tray>>,
     windows: RefCell<Windows>,
     bar_is_open: Cell<bool>,
@@ -157,8 +160,10 @@ macro_rules! connect {
 
 mod card;
 mod outside;
+mod update;
 mod voice;
 
+use update::Update;
 use voice::Voice;
 pub use voice::VoiceParts;
 
@@ -207,6 +212,7 @@ impl App {
             },
         );
         let (bar_window, status, card_window) = (BarWindow::new()?, StatusWindow::new()?, CardWindow::new()?);
+        let update = Update::new(system.updater)?;
         let app = Rc::new_cyclic(|me| Self {
             me: me.clone(),
             desk: system.desk,
@@ -232,6 +238,7 @@ impl App {
             card_shown: Cell::new(None),
             card_front: RefCell::default(),
             voice,
+            update,
             tray: RefCell::default(),
             windows: RefCell::default(),
             bar_is_open: Cell::new(false),
@@ -294,6 +301,7 @@ impl App {
         };
         self.watch_corners();
         self.connect_orb();
+        self.connect_update();
         self.guide.borrow_mut().movement = self.settings.get(&CURSOR_MOVEMENT);
         self.show_tray();
         if self.settings.get(&KNOWS_HELIOS) {
@@ -426,6 +434,13 @@ impl App {
             Command::Settings => self.show_settings(),
             Command::About => self.desk.show_about(),
             Command::Licences => self.desk.show_licences(),
+            Command::Updates if self.updates_itself() => {
+                self.show_settings();
+                if let Some(settings) = &self.windows.borrow().settings {
+                    settings.invoke_show_updates();
+                }
+                self.look_for_updates();
+            }
             Command::Updates => self.desk.browse(&format!("{PROJECT}/releases")),
             Command::Project => self.desk.browse(PROJECT),
             Command::Pause => self.model.borrow_mut().pause(),
@@ -1092,6 +1107,8 @@ impl App {
                 on_set_opens => |app, index| app.keep(&SHORTCUT_OPENS, if index == 1 { Opens::Voice } else { Opens::Typing });
                 on_set_cursor => |app, index| app.set_cursor(index);
                 on_set_goes_along => |app, on| app.keep(&POINTER_GOES_ALONG, on);
+                on_press_update => |app| app.press_update();
+                on_set_auto_update => |app, on| app.set_auto_update(on);
                 on_record => |app, row| app.start_recording(row);
                 on_install_search => |app| if let Some(search) = &app.search { search.install() };
                 on_cancel_search => |app| if let Some(search) = &app.search { search.cancel() };
@@ -1251,6 +1268,7 @@ impl App {
     }
 
     fn refresh_settings(&self) {
+        self.refresh_update();
         let windows = self.windows.borrow();
         let Some(window) = &windows.settings else { return };
         window.set_open_at_login(self.desk.opens_at_login());
@@ -1590,7 +1608,10 @@ mod tests {
 
     mod card;
     mod outside;
+    mod update;
     mod voice;
+
+    thread_local!(static UPDATER: RefCell<Option<crate::update::Updater>> = const { RefCell::new(None) });
 
     struct Paper;
     impl Platform for Paper {
@@ -1713,6 +1734,7 @@ mod tests {
                 shortcuts: Box::new(shortcuts.clone()),
                 files: None,
                 voice: Some(VoiceParts { sound: Arc::new(voice.clone()), listener: Box::new(voice.clone()), speaker: Box::new(voice.clone()) }),
+                updater: UPDATER.take(),
             };
             let (shelf, runner) = make(&folder, &settings);
             let app = App::new(system, settings, shelf, Some(crate::no_search(&folder)), |given: Given| match runner {

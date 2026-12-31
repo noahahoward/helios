@@ -36,7 +36,7 @@ component PermissionLine inherits HorizontalLayout {
     }
 }
 
-component Meter inherits Rectangle {
+export component Meter inherits Rectangle {
     in property <float> part;
     height: 5px;
     border-radius: 2.5px;
@@ -482,6 +482,14 @@ export component SettingsView inherits Rectangle {
     in property <string> menu-bar-name;
     in property <int> cursor;
     in property <bool> goes-along;
+    // Only an app that was built from its source can renew itself.
+    in property <bool> can-update;
+    in property <string> version;
+    in property <string> update-detail;
+    in property <string> update-button;
+    in property <bool> auto-update;
+    callback press-update;
+    callback set-auto-update(bool);
     in property <bool> corner;
     in property <[KeyRow]> keys;
     in property <string> problem;
@@ -516,6 +524,7 @@ export component SettingsView inherits Rectangle {
     out property <length> whole: all.preferred-height;
     public function show-voice() { scroll.show(voice.y); }
     public function show-search() { scroll.show(web.y); }
+    public function show-updates() { scroll.show(updates.y); }
     scroll := ScrollView {
         function show(y: length) { self.content-y = -max(0px, min(y - 22px, self.content-height - self.visible-height)); }
         all := VerticalLayout {
@@ -608,6 +617,18 @@ export component SettingsView inherits Rectangle {
             Rectangle { height: 8px; }
             if Advanced.search.on: Quiet { text: "Not used now: every search goes to " + Advanced.search.place + ". You can change that under Advanced."; color: Theme.ember; }
             if !Advanced.search.on: Quiet { text: "Helios uses SearXNG, a free program (AGPL-3.0) that comes straight from its makers. The words of a search go to Yahoo, Brave, DuckDuckGo, Bing and S1search, without an account. Then Helios reads the pages that fit."; }
+            if root.can-update: Rectangle { height: 26px; }
+            updates := VerticalLayout {
+                if root.can-update: Heading { text: "Updates"; }
+                if root.can-update: Rectangle { height: 10px; }
+                if root.can-update: Group {
+                    VerticalLayout {
+                        Setting { name: root.version; detail: root.update-detail; if root.update-button != "": Push { text: root.update-button; main: root.update-button != "Check for updates"; clicked => { root.press-update(); } } }
+                        Rule { }
+                        Setting { name: "Keep Helios up to date"; detail: "Looks once a day on Helios' page on GitHub, and restarts with the new version when you are not using it."; Toggle { name: "Keep Helios up to date"; on: root.auto-update; toggled(on) => { root.set-auto-update(on); } } }
+                    }
+                }
+            }
             Rectangle { height: 26px; }
             advanced := AdvancedView { unfolded => { scroll.show(advanced.y); } }
         }

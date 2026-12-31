@@ -177,6 +177,22 @@ fn outside(dark: bool, scheme: slint::language::ColorScheme) {
     }
 }
 
+/// While Helios is replaced by a newer one, and if that did not work.
+fn updates(dark: bool, scheme: slint::language::ColorScheme) {
+    for (name, height, failed, detail) in [
+        ("update", 190, false, "Building… Helios will reopen on version 0.7.0."),
+        ("update-failed", 150, true, "cmake is not installed. The README says what a build needs. Helios is still version 0.6.0."),
+    ] {
+        let window = UpdateWindow::new().unwrap();
+        window.global::<Palette>().set_color_scheme(scheme);
+        window.global::<Theme>().set_still(true);
+        window.set_headline(if failed { "Helios could not update itself" } else { "Updating to Helios 0.7.0…" }.into());
+        window.set_note("Helios keeps itself up to date and tells you what each new version brings. Every model in the list gives better answers.".into());
+        (window.set_part(0.55), window.set_failed(failed), window.set_detail(detail.into()));
+        draw(name, dark, height, 400, &window);
+    }
+}
+
 /// The cards with which Helios asks for a yes, and one with a question.
 fn cards(dark: bool, scheme: slint::language::ColorScheme) {
     let card = |name: &str, height, set: &dyn Fn(&CardWindow)| {
@@ -306,6 +322,7 @@ fn every_screen() {
 
         cards(dark, scheme);
         orbs(dark, scheme);
+        updates(dark, scheme);
 
         let line = |words: &str, glow| Line { words: words.into(), glow };
         for (name, height, set) in [
