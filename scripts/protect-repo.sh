@@ -18,7 +18,7 @@ main_rules='{"name": "main belongs to the owner", "target": "branch", "enforceme
     {"type": "pull_request", "parameters": {"required_approving_review_count": 1, "require_code_owner_review": true,
       "dismiss_stale_reviews_on_push": true, "require_last_push_approval": false, "required_review_thread_resolution": false}}]}'
 tag_rules='{"name": "releases belong to the owner", "target": "tag", "enforcement": "active", "bypass_actors": '$owner',
-  "conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": []}},
+  "conditions": {"ref_name": {"include": ["~ALL"], "exclude": []}},
   "rules": [{"type": "creation"}, {"type": "update"}, {"type": "deletion"}]}'
 
 if [ "${1:-}" = "--show" ]; then
@@ -39,5 +39,7 @@ done
 gh api -X PUT "repos/$repo/actions/permissions/fork-pr-contributor-approval" -f approval_policy=all_external_contributors > /dev/null
 echo "set: checks of strangers' pull requests wait for the owner"
 
-echo "People who can write to $repo:"
-gh api "repos/$repo/collaborators" --jq '.[] | select(.permissions.push) | "  \(.login) (\(.role_name))"'
+# Whoever can write can also change the text and the files of a release. No rule stops that, so nobody else should have it.
+others=$(gh api --paginate "repos/$repo/collaborators" --jq ".[] | select(.permissions.push and .login != \"${repo%%/*}\") | .login")
+[ -z "$others" ] || { echo "WARNING: these people can write to $repo and could change releases:" >&2; echo "$others" >&2; exit 1; }
+echo "Nobody but the owner can write to $repo."
