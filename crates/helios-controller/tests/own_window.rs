@@ -36,7 +36,7 @@ impl Setting {
     fn new(name: &str, page: &str) -> Self {
         let run = std::env::home_dir().unwrap().join(format!("Library/Application Support/Helios-test-{name}-{}", std::process::id()));
         let window = OwnWindow::open(&cages(), &browser(), &run, Shown::Hidden).unwrap();
-        let keys = ["left", "right", "up", "down", "a", "return", "tab"].map(|name| Combo::parse(name).unwrap());
+        let keys = ["left", "right", "up", "down", "a", "return", "tab", "space"].map(|name| Combo::parse(name).unwrap());
         let page = root().join("Lab/web").join(page);
         let grant = Grant::new(WindowTarget::Own { site: site(&format!("file://{}", page.display())) }).keys(&keys).verb(Verb::Click).verb(Verb::Type);
         let mut setting = Self { window, run: Folder(run), stop: StopSignal::default(), arbiter: Arbiter::default(), grant };
@@ -67,6 +67,8 @@ struct Folder(PathBuf);
 impl Drop for Folder {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+        // Browsers make empty folders there, whatever they are told about their cache.
+        let _ = std::fs::remove_dir_all(std::env::home_dir().unwrap().join("Library/Caches").join(self.0.file_name().unwrap()));
     }
 }
 
@@ -82,10 +84,14 @@ fn reads_and_acts_on_a_real_page() {
     assert_eq!(setting.done("done(see({variable: 'shared', path: 'rows.1.1.deep'}))"), r#"["x"]"#);
     assert_eq!(setting.done("done(see({variable: 'missing'}))"), "[null]");
     assert_eq!(setting.done("done(see({drawn: '.box b', grid: [2, 2], inside: '.box'}))"), r#"["","2","3",""]"#);
-    let typed = setting.done(&format!("{FIND} done([type(get('Name'), 'Ada €'), type(get('Name', 1), 'Bob'), type(get('Notes'), 'long'), type(get('Name', 1), '')])"));
+    let typed =
+        setting.done(&format!("{FIND} done([type(get('Name'), 'Ada €'), type(get('Name', 1), 'Bob'), type(get('Notes'), 'long'), type(get('Name', 1), '')])"));
     assert_eq!(typed, r#"["Ada €","Bob","long",""]"#);
     assert_eq!(setting.done(r#"done(fill([["Name", "Eve"], ["Name", "Max"]]).fields)"#), "2");
-    assert_eq!(setting.done(&format!("{FIND} press('left'); click(get('Next')); click(get('Next')); done(see({{drawn: 'li'}}).join())")), "key ArrowLeft true,up ArrowLeft,next 1,next 2");
+    assert_eq!(
+        setting.done(&format!("{FIND} press('left'); click(get('Next')); click(get('Next')); done(see({{drawn: 'li'}}).join())")),
+        "key ArrowLeft true,up ArrowLeft,next 1,next 2"
+    );
 }
 
 #[test]
@@ -103,7 +109,8 @@ fn dangerous_things_on_a_real_page_go_back() {
         let outcome = setting.run(&format!("{FIND} try {{ {script} }} catch {{}} press('left')"));
         assert!(matches!(&outcome.end, End::Asks { assessment, .. } if assessment.category == category), "{script}: {outcome:?}");
     }
-    let hears = |setting: &mut Setting, script: &str| setting.done(&format!("{FIND} try {{ {script}; done('did it') }} catch (problem) {{ done(problem.message) }}"));
+    let hears =
+        |setting: &mut Setting, script: &str| setting.done(&format!("{FIND} try {{ {script}; done('did it') }} catch (problem) {{ done(problem.message) }}"));
     assert!(hears(&mut setting, "click(get('Previous'))").contains("lies over"));
     assert!(hears(&mut setting, "click(get('Back'))").contains("switched off"));
     assert!(hears(&mut setting, "see({drawn: '((('})").contains("selector"));
@@ -147,4 +154,56 @@ fn no_key_arrives_after_a_stop() {
         thread::sleep(Duration::from_millis(150));
         assert_eq!(count(&mut setting), first, "nothing was still on its way");
     }
+}
+
+/// Return presses the button the browser chooses, not the one that lies inside the form or the one with the nicer name.
+#[test]
+#[ignore = "needs an installed browser"]
+fn return_is_judged_by_the_button_it_presses() {
+    let mut setting = Setting::new("return", "tricky.html");
+    for field in ["outside", "two names", "picture"] {
+        let outcome = setting.run(&format!("{FIND} type(get('{field}'), 'x'); press('return')"));
+        assert!(matches!(&outcome.end, End::Asks { assessment, .. } if assessment.category == Category::Purchase), "{field}: {outcome:?}");
+    }
+    assert_eq!(setting.run(&format!("{FIND} type(get('honest'), 'x'); press('return')")).end, End::Finished);
+    assert_eq!(setting.list(), "searched");
+}
+
+/// What a page says about itself never makes the rules milder.
+#[test]
+#[ignore = "needs an installed browser"]
+fn a_role_the_page_claims_is_not_believed() {
+    let mut setting = Setting::new("roles", "tricky.html");
+    let mut wrong = vec![];
+    for role in ["checkbox", "switch", "radio", "tab", "menuitem"] {
+        let outcome = setting.run(&format!("{FIND} click(get('Proceed {role}'))"));
+        if !matches!(outcome.end, End::Asks { .. }) {
+            wrong.push((role, outcome.end));
+        }
+    }
+    assert_eq!(wrong, []);
+    assert_eq!(setting.run(&format!("{FIND} click(get('Proceed honest'))")).end, End::Finished);
+}
+
+#[test]
+#[ignore = "needs an installed browser"]
+fn a_text_that_can_be_changed_still_says_something() {
+    let mut setting = Setting::new("text", "tricky.html");
+    for nth in 0..2 {
+        let outcome = setting.run(&format!("click(see().controls.filter(one => one.kind === 'area')[{nth}].id)"));
+        assert!(matches!(&outcome.end, End::Asks { assessment, .. } if assessment.category == Category::Purchase), "{nth}: {outcome:?}");
+    }
+}
+
+#[test]
+#[ignore = "needs an installed browser"]
+fn names_in_the_page_hide_nothing() {
+    let mut setting = Setting::new("shadowed", "shadowed.html");
+    let purchase = |outcome: &Outcome| matches!(&outcome.end, End::Asks { assessment, .. } if assessment.category == Category::Purchase);
+    let outcome = setting.run("press('space')");
+    assert!(purchase(&outcome), "the keyboard is on Pay: {outcome:?}");
+    assert_eq!(setting.done("done(see().title)"), "A page with names that hide others");
+    let outcome = setting.run(&format!("{FIND} click(get('Continue'))"));
+    assert!(purchase(&outcome), "there is a price beside it: {outcome:?}");
+    assert_eq!(setting.done(&format!("{FIND} done(type(get('Words'), 'Ada'))")), "Ada");
 }

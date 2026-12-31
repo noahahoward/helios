@@ -4,12 +4,13 @@
 //!   cargo test --release -p helios-controller --test fast_2048 -- --ignored --nocapture
 //!
 //! HELIOS_SHOWN=1 shows the window, HELIOS_RUNS=3 plays fewer games, HELIOS_JOB=script lets a script name the building block,
-//! HELIOS_JOB=drawn reads the tiles as they are drawn.
+//! HELIOS_JOB=drawn reads the tiles as they are drawn, HELIOS_BROWSER=com.google.Chrome takes that one.
 #![cfg(target_os = "macos")]
 use helios_actions::Combo;
 use helios_core::{Arbiter, Json, StopSignal};
-use helios_fast::{Controller, End, Grant, Job, Leave, OwnWindow, Part, Reading, Shown, Window, WindowTarget, find_browser, site};
+use helios_fast::{Browser, Controller, End, Grant, Job, Leave, OwnWindow, Part, Reading, Shown, Window, WindowTarget, find_browser, site};
 use helios_mac::{MacApps, MacCages, MacInput};
+use helios_platform::{Apps, Browsers};
 use std::{
     path::Path,
     sync::Arc,
@@ -21,7 +22,8 @@ const PART: &str = r#"{"merge_grid":{"read":{"stored":"practice-2048","path":"co
 /// For a page that stores nothing: by where the tiles are drawn. Never faster than the display, so it misses the 3 seconds.
 const DRAWN: &str = r##"{"merge_grid":{"read":{"drawn":".tile","grid":[4,4],"inside":"#board"},"keys":["left","right","up","down"],"goal":2048}}"##;
 /// The same as a script.
-const SCRIPT: &str = r#"done(merge_grid({read: {stored: "practice-2048", path: "columns.*.*.value"}, keys: ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"], goal: 2048}))"#;
+const SCRIPT: &str =
+    r#"done(merge_grid({read: {stored: "practice-2048", path: "columns.*.*.value"}, keys: ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"], goal: 2048}))"#;
 
 /// Without the harness, because macOS says only on the main thread what the user's hands do.
 fn main() {
@@ -41,7 +43,11 @@ fn main() {
     let (page, guard) = (root.join("Lab/web/2048.html"), root.join("target/debug/helios-guard"));
     assert!(guard.exists(), "run: cargo build -p helios-guard");
     let cages = MacCages::new(guard);
-    let browser = find_browser(&MacApps, &MacApps).unwrap();
+    let mut browser = find_browser(&MacApps, &MacApps).unwrap();
+    if let Some(id) = set("HELIOS_BROWSER") {
+        let (id, _, app) = MacApps.installed().into_iter().find(|(app, ..)| app.0 == id).expect("an installed browser");
+        browser = Browser { program: MacApps.program(&app).unwrap(), id };
+    }
     let run = std::env::temp_dir().join(format!("helios-2048-{}", std::process::id()));
     let keys = ["left", "right", "up", "down"].map(|name| Combo::parse(name).unwrap());
     let grant = Grant::new(WindowTarget::Own { site: site(&format!("file://{}", page.display())) }).keys(&keys);

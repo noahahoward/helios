@@ -98,6 +98,8 @@ pub struct Facts<'a> {
     pub clipboard: Option<&'a str>,
     /// The button that return presses in this window. Empty if there is one without a name.
     pub default_button: Option<&'a str>,
+    /// Everything else that button is called, like `names` of a target.
+    pub default_names: &'a [String],
     pub menu_is_open: bool,
     /// Texts close to the target.
     pub nearby: &'a [String],
@@ -272,7 +274,7 @@ fn on_return<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
         Some(target) => all.extend(press(facts, Some(target))),
     }
     if let Some(label) = default {
-        all.push(Press(Name { label, others: &[], role: Role::Button, leads_to: "" }));
+        all.push(Press(Name { label, others: facts.default_names, role: Role::Button, leads_to: "" }));
         if let Some(save) = facts.save {
             all.push(Save(save.name.into()));
             // The name that is being typed in this very moment.

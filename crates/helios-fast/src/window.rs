@@ -36,7 +36,10 @@ pub enum End {
     /// The user took over, paused, speaks, or the screen is locked.
     Held(Hold),
     /// The rules would ask the user, or forbid it. Nothing was done; the model gets it back.
-    Asks { what: String, assessment: Assessment },
+    Asks {
+        what: String,
+        assessment: Assessment,
+    },
     /// It wanted more than it was granted.
     NotGranted(String),
     /// The window shows another site now.
@@ -113,7 +116,9 @@ pub struct Here {
     pub target: Option<Target>,
     pub nearby: Vec<String>,
     pub in_dialog: bool,
+    /// The button return presses there, and everything else it is called.
     pub default_button: Option<String>,
+    pub default_names: Vec<String>,
     pub is_english: bool,
     pub is_unsure: bool,
 }

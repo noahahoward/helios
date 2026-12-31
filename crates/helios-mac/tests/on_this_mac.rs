@@ -21,7 +21,10 @@ fn knows_the_apps() {
 fn knows_the_usual_browser() {
     let usual = MacApps.usual().expect("a Mac always has a browser");
     assert!(usual.0.contains('.'), "{}", usual.0);
-    assert_eq!(MacApps.program("/System/Applications/TextEdit.app".as_ref()).unwrap(), std::path::Path::new("/System/Applications/TextEdit.app/Contents/MacOS/TextEdit"));
+    assert_eq!(
+        MacApps.program("/System/Applications/TextEdit.app".as_ref()).unwrap(),
+        std::path::Path::new("/System/Applications/TextEdit.app/Contents/MacOS/TextEdit")
+    );
     assert_eq!(MacApps.program("/no/such.app".as_ref()), None);
 }
 

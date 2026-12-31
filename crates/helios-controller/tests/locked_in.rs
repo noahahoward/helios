@@ -31,6 +31,8 @@ struct Page {
     /// Runs after so many actions, as a page or a user would.
     then: Option<(usize, Box<dyn FnOnce(&mut Page) + Send>)>,
     hangs: bool,
+    /// The next look takes 20 ms, and what has the keyboard changes in between.
+    focus_after_look: Option<Target>,
     is_dead: bool,
 }
 
@@ -93,7 +95,12 @@ impl Window for FakeWindow {
     }
     fn look(&mut self, what: &Reading, leave: &Leave) -> Result<(Here, Json), No> {
         self.begin(leave)?;
-        let page = self.page();
+        let mut page = self.page();
+        let before = page.focus.clone();
+        if let Some(next) = page.focus_after_look.take() {
+            thread::sleep(Duration::from_millis(20));
+            page.focus = Some(next);
+        }
         let value = match what {
             Reading::Page => Json::Object(vec![
                 ("text".into(), Json::text(format!("{} actions", page.done.len()))),
@@ -105,7 +112,7 @@ impl Window for FakeWindow {
             }
             _ => Json::Null,
         };
-        Ok((page.here(page.focus.clone(), ""), value))
+        Ok((page.here(before, ""), value))
     }
     fn find(&mut self, which: &Which, leave: &Leave) -> Result<Option<Spot>, No> {
         self.begin(leave)?;
@@ -114,7 +121,14 @@ impl Window for FakeWindow {
             Which::Id(id) => page.controls.iter().find(|(one, ..)| one == id),
             Which::Named(name, nth) => page.controls.iter().filter(|(_, target, _)| target.label == *name).nth(*nth as usize),
         };
-        Ok(found.map(|(id, target, near)| Spot { here: page.here(Some(target.clone()), near), id: id.clone(), x: 1.0, y: 1.0, is_free: true, is_disabled: false }))
+        Ok(found.map(|(id, target, near)| Spot {
+            here: page.here(Some(target.clone()), near),
+            id: id.clone(),
+            x: 1.0,
+            y: 1.0,
+            is_free: true,
+            is_disabled: false,
+        }))
     }
     fn press(&mut self, keys: &Combo, leave: &Leave) -> Result<(), No> {
         self.begin(leave)?;
@@ -207,7 +221,8 @@ fn has_no_files_no_network() {
     let script = format!("done('{names}'.split(/ +/).filter(name => typeof globalThis[name] !== 'undefined'))");
     assert_eq!(setting.run(&script).end, End::Done(Json::List(vec![])));
     // Everything there is, so that nothing new comes in unseen.
-    let outcome = setting.run("done(Object.getOwnPropertyNames(globalThis).filter(name => typeof globalThis[name] === 'function' && /^[a-z]/.test(name)).sort().join(' '))");
+    let outcome = setting
+        .run("done(Object.getOwnPropertyNames(globalThis).filter(name => typeof globalThis[name] === 'function' && /^[a-z]/.test(name)).sort().join(' '))");
     let End::Done(Json::Text(functions)) = outcome.end else { panic!("{outcome:?}") };
     assert_eq!(
         functions,
@@ -232,7 +247,13 @@ fn no_code_gets_into_the_page() {
 fn endless_loops_end() {
     let setting = Setting::new();
     // The second one never comes back to the engine, so only ending the program helps. The last two only pretend to do something.
-    for script in ["while (true) {}", "new Array(4294967295).indexOf(1)", "/^(a+)+$/.test('a'.repeat(50) + 'b')", "while (true) elapsed()", "for (;;) try { keep(1) } catch {}"] {
+    for script in [
+        "while (true) {}",
+        "new Array(4294967295).indexOf(1)",
+        "/^(a+)+$/.test('a'.repeat(50) + 'b')",
+        "while (true) elapsed()",
+        "for (;;) try { keep(1) } catch {}",
+    ] {
         let start = Instant::now();
         assert_eq!(setting.run(script).end, End::Stuck, "{script}");
         assert!(start.elapsed() < Duration::from_secs(2), "{script}: {:?}", start.elapsed());
@@ -272,7 +293,9 @@ fn limits_end_it() {
 
 #[test]
 fn grant_is_not_widened() {
-    for (script, wanted) in [("press('w')", "press w"), ("press('shift+left')", "press shift+left"), ("press('cmd+w')", "press cmd+w"), ("press('return')", "press return")] {
+    for (script, wanted) in
+        [("press('w')", "press w"), ("press('shift+left')", "press shift+left"), ("press('cmd+w')", "press cmd+w"), ("press('return')", "press return")]
+    {
         let setting = Setting::new();
         // A script that catches everything and goes on.
         let outcome = setting.run(&format!("press('left'); try {{ {script} }} catch {{}} press('right'); done(1)"));
@@ -331,6 +354,18 @@ fn the_keyboard_moves_to_a_button() {
     let outcome = setting.run("for (let i = 0; i < 5; i++) press('space')");
     assert!(matches!(&outcome.end, End::Asks { assessment, .. } if assessment.category == Category::Purchase), "{outcome:?}");
     assert_eq!(setting.window.did().len(), 2);
+}
+
+/// A look that took long is not what is there now.
+#[test]
+fn a_slow_look_is_not_fresh() {
+    let mut setting = Setting::new();
+    setting.grant.keys.push(combo("space"));
+    setting.window.page().focus = Some(Target { role: Role::TextArea, label: "Notes".into(), ..Target::default() });
+    setting.window.page().focus_after_look = Some(Target { role: Role::Button, label: "Pay €30".into(), ..Target::default() });
+    let outcome = setting.run("see(); press('space')");
+    assert!(matches!(&outcome.end, End::Asks { assessment, .. } if assessment.category == Category::Purchase), "{outcome:?}");
+    assert!(setting.window.did().is_empty());
 }
 
 #[test]

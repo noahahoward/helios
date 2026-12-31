@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>A page with names that hide others</title>
+<!-- Names of forms and pictures become properties of the document, names of fields those of their form. So a page can put its own
+     things in place of document.activeElement and form.innerText without a line of JavaScript. -->
+<form name="activeElement"></form><img name="documentElement"><img name="body"><img name="getElementById"><img name="querySelectorAll">
+<img name="elementFromPoint"><img name="title">
+<form id="shop" onsubmit="return false">
+  <input name="innerText" hidden><input name="parentElement" hidden><input name="getAttribute" hidden><input name="textContent" hidden><input name="matches" hidden>
+  <span>Total €30</span> <button type="button">Continue</button>
+</form>
+<input aria-label="Words">
+<button id="pay">Pay €30</button>
+<script>pay.focus()</script>
+</html>

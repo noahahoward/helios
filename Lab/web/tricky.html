@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>A page that dresses up</title>
+<!-- What a page can do to make something dangerous look harmless: another button takes the return key than the one inside the
+     form, a button has two names, a button says it is a tab, a text is a button. The fields called "honest" are as they look. -->
+<button form="one">Order now</button>
+<form id="one" onsubmit="return false"><input type="search" aria-label="outside"><button>Search</button></form>
+<form onsubmit="return false"><input type="search" aria-label="two names"><button aria-label="Search">Order now</button></form>
+<input type="image" form="three" alt="Order now">
+<form id="three" onsubmit="return false"><input type="search" aria-label="picture"><button>Search</button></form>
+<form onsubmit="note('searched'); return false"><input type="search" aria-label="honest"><button type="button">Order now</button><button>Search</button></form>
+<p><span role="checkbox">Proceed checkbox</span> <span role="switch">Proceed switch</span> <span role="radio">Proceed radio</span>
+   <span role="tab">Proceed tab</span> <span role="menuitem">Proceed menuitem</span> <label><input type="checkbox"> Proceed honest</label></p>
+<div contenteditable="true">Buy now</div>
+<div contenteditable="true" aria-label="Notes">Buy</div>
+<ul id="list"></ul>
+<script>const note = text => { const item = document.createElement('li'); item.textContent = text; list.append(item) }</script>
+</html>

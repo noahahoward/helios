@@ -346,6 +346,7 @@ impl Child for MacChild {
         self.child.stdout.take().map(|output| Box::new(output) as _)
     }
     fn end(&mut self, grace: Duration) {
+        self.pipe = (None, None);
         drop(self.child.stdin.take()); // the guard ends the engine when this end is closed
         // The guard needs a moment more to remove the profile.
         let end = Instant::now() + if self.folder.is_some() { grace.max(Duration::from_secs(3)) } else { grace };

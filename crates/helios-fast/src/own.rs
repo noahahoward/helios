@@ -82,6 +82,8 @@ struct Pipe {
     last: i64,
     session: Option<String>,
     questions: Vec<String>,
+    /// How long an answer may take.
+    silent: Duration,
 }
 
 impl Pipe {
@@ -103,7 +105,7 @@ impl Pipe {
                 }
             }
         });
-        Self { to, from: receive, last: 0, session: None, questions: vec![] }
+        Self { to, from: receive, last: 0, session: None, questions: vec![], silent: STARTS }
     }
 
     fn send(&mut self, method: &str, with: Json) -> Result<i64, No> {
@@ -118,7 +120,7 @@ impl Pipe {
 
     /// The answer to this question. `check` is asked all the time.
     fn wait(&mut self, id: i64, check: &dyn Fn() -> Result<(), End>) -> Result<Json, No> {
-        let end = Instant::now() + SILENT;
+        let end = Instant::now() + self.silent;
         loop {
             match self.from.recv_timeout(SLICE) {
                 Ok(message) if message.get("id").and_then(Json::as_int) == Some(id) => {
@@ -160,7 +162,6 @@ impl Pipe {
 }
 
 pub struct OwnWindow {
-    // Dropped first: the browser ends, and its profile is removed.
     child: Box<dyn Child>,
     pipe: Pipe,
     app: AppId,
@@ -199,7 +200,12 @@ impl OwnWindow {
         self.pipe.ask("Browser.setDownloadBehavior", object(vec![("behavior", Json::text("deny"))]), &check)?;
         let mut target = vec![("url", Json::text("about:blank"))];
         if let Shown::Window { width, height } = shown {
-            target.extend([("newWindow", Json::Bool(true)), ("background", Json::Bool(true)), ("width", Json::Int(width.into())), ("height", Json::Int(height.into()))]);
+            target.extend([
+                ("newWindow", Json::Bool(true)),
+                ("background", Json::Bool(true)),
+                ("width", Json::Int(width.into())),
+                ("height", Json::Int(height.into())),
+            ]);
         }
         let text = |json: Json, name: &str| json.get(name).and_then(Json::as_str).map(String::from).ok_or(No::End(End::Gone));
         self.frame = text(self.pipe.ask("Target.createTarget", object(target), &check)?, "targetId")?;
@@ -208,6 +214,7 @@ impl OwnWindow {
         self.pipe.ask("Page.enable", object(vec![]), &check)?;
         // The page believes that it has the keyboard, so the user keeps it.
         self.pipe.ask("Emulation.setFocusEmulationEnabled", yes("enabled"), &check)?;
+        self.pipe.silent = SILENT;
         Ok(())
     }
 
@@ -221,7 +228,11 @@ impl OwnWindow {
 
     /// Opens a page that lies on this computer. Only for pages of Helios itself.
     pub fn go_to_file(&mut self, page: &Path, leave: &Leave) -> Result<(), Problem> {
-        let path: String = page.to_string_lossy().bytes().map(|byte| if byte.is_ascii_alphanumeric() || b"/-_.~".contains(&byte) { char::from(byte).to_string() } else { format!("%{byte:02X}") }).collect();
+        let path: String = page
+            .to_string_lossy()
+            .bytes()
+            .map(|byte| if byte.is_ascii_alphanumeric() || b"/-_.~".contains(&byte) { char::from(byte).to_string() } else { format!("%{byte:02X}") })
+            .collect();
         self.navigate(&format!("file://{path}"), leave)
     }
 
@@ -291,6 +302,7 @@ impl OwnWindow {
 
 impl Drop for OwnWindow {
     fn drop(&mut self) {
+        self.pipe.to = Box::new(std::io::sink()); // without its pipe the browser ends by itself
         self.child.end(Duration::from_secs(1));
     }
 }
@@ -319,18 +331,24 @@ fn here(seen: &Json, target: Option<&Json>) -> Here {
         _ => Role::Other,
     };
     let target = target.filter(|target| **target != Json::Null);
+    let texts =
+        |json: Option<&Json>| -> Vec<String> { json.and_then(Json::as_list).unwrap_or_default().iter().filter_map(Json::as_str).map(String::from).collect() };
+    let button = target.and_then(|target| target.get("button")).filter(|button| **button != Json::Null);
+    let mut called = texts(button).into_iter();
     let near = target.map(|target| text(target, "near")).filter(|near| !near.is_empty());
     Here {
         address: text(seen, "address"),
         nearby: near.into_iter().collect(),
         in_dialog: target.is_some_and(|target| is(target, "dialog")),
-        default_button: target.and_then(|target| target.get("button")).and_then(Json::as_str).map(String::from),
+        // Without any name it is a button nobody could read, and the rules ask.
+        default_button: button.map(|_| called.next().unwrap_or_default()),
+        default_names: called.collect(),
         is_english: is(seen, "english"),
         is_unsure: seen.get("unsure") != Some(&Json::Bool(false)),
         target: target.map(|target| Target {
             role: role(&text(target, "kind")),
             label: text(target, "label"),
-            names: target.get("names").and_then(Json::as_list).unwrap_or_default().iter().filter_map(Json::as_str).map(String::from).collect(),
+            names: texts(target.get("names")),
             value: text(target, "value"),
             identifier: text(target, "identifier"),
             around: text(target, "around"),
@@ -385,15 +403,17 @@ impl Window for OwnWindow {
     }
 
     fn look(&mut self, what: &Reading, leave: &Leave) -> Result<(Here, Json), No> {
+        // The page's own variables are in its own world. The name is only a name (see `Reading`), the rest is data. This comes
+        // first, so that what has the keyboard is never older than the value.
+        let variable = match what {
+            Reading::Variable { name, path } => {
+                Some(self.evaluate(format!("({WALK})(typeof {name}==='undefined'?undefined:{name},{})", Json::text(path)), None, leave)?)
+            }
+            _ => None,
+        };
         let seen = self.reader("look", &what.to_json(), leave)?;
         let there = seen.get("here").cloned().unwrap_or(Json::Null);
-        let value = match what {
-            Reading::Variable { name, path } => {
-                // The page's own variables are in its own world. The name is only a name (see `Reading`), the rest is data.
-                self.evaluate(format!("({WALK})(typeof {name}==='undefined'?undefined:{name},{})", Json::text(path)), None, leave)?
-            }
-            _ => seen.get("value").cloned().unwrap_or(Json::Null),
-        };
+        let value = variable.or_else(|| seen.get("value").cloned()).unwrap_or(Json::Null);
         Ok((here(&there, there.get("focus")), value))
     }
 
@@ -418,7 +438,8 @@ impl Window for OwnWindow {
     fn press(&mut self, keys: &Combo, leave: &Leave) -> Result<(), No> {
         let Some((name, code, number, text)) = key(keys) else { return say(format!("{keys} is no key for this window")) };
         let event = |kind: &str| {
-            let mut with = vec![("type", Json::text(kind)), ("key", Json::text(&name)), ("code", Json::text(&code)), ("windowsVirtualKeyCode", Json::Int(number))];
+            let mut with =
+                vec![("type", Json::text(kind)), ("key", Json::text(&name)), ("code", Json::text(&code)), ("windowsVirtualKeyCode", Json::Int(number))];
             with.push(("modifiers", Json::Int(if keys.shift { 8 } else { 0 })));
             if kind == "keyDown" {
                 with.push(("text", Json::text(&text)));
@@ -477,9 +498,8 @@ mod tests {
 
     #[test]
     fn finds_its_answer_among_the_news() {
-        let (mut pipe, sent, _open) = pipe(
-            r#"{"method":"x"}|{"method":"Page.javascriptDialogOpening","params":{"message":"Really?"}}|{"id":7,"result":{}}|{"id":1,"result":{"a":1}}|"#,
-        );
+        let (mut pipe, sent, _open) =
+            pipe(r#"{"method":"x"}|{"method":"Page.javascriptDialogOpening","params":{"message":"Really?"}}|{"id":7,"result":{}}|{"id":1,"result":{"a":1}}|"#);
         assert_eq!(pipe.ask("Test.it", object(vec![]), &|| Ok(())), Ok(object(vec![("a", Json::Int(1))])));
         assert_eq!(pipe.questions, ["Really?"]);
         let sent = String::from_utf8(sent.0.lock().unwrap().clone()).unwrap();

@@ -62,6 +62,14 @@ fn main() -> ExitCode {
             return ExitCode::from(status.code().and_then(|code| u8::try_from(code).ok()).unwrap_or(1));
         }
         if is_gone.recv_timeout(Duration::from_millis(100)).is_ok() {
+            // A browser loses its pipe in the same moment. It ends by itself then, and takes away what it has put into the
+            // temporary folder. An engine gets no time.
+            for _ in 0..if removes.0.is_some() { 75 } else { 0 } {
+                if !matches!(child.try_wait(), Ok(None)) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
             let _ = child.kill();
             let _ = child.wait();
             return ExitCode::from(143);

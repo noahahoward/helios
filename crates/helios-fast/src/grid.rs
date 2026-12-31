@@ -98,7 +98,8 @@ pub fn highest(board: u64) -> u32 {
 /// From numbers row by row. None if it is no such board.
 pub fn board(numbers: &[u64]) -> Option<u64> {
     let is_fine = numbers.len() == 16 && numbers.iter().all(|number| *number == 0 || number.is_power_of_two() && (2..=32768).contains(number));
-    is_fine.then(|| numbers.iter().enumerate().fold(0, |board, (at, number)| board | if *number > 0 { u64::from(number.trailing_zeros()) << (4 * at) } else { 0 }))
+    is_fine
+        .then(|| numbers.iter().enumerate().fold(0, |board, (at, number)| board | if *number > 0 { u64::from(number.trailing_zeros()) << (4 * at) } else { 0 }))
 }
 
 fn worth(board: u64) -> f32 {
@@ -133,9 +134,8 @@ fn chance(board: u64, depth: u32, likely: f32, seen: &mut Seen) -> f32 {
     let empty = (0..16).filter(|at| board >> (4 * at) & 15 == 0);
     let count = empty.clone().count() as f32;
     let likely = likely / count;
-    let sum: f32 = empty
-        .map(|at| 0.9 * best(board | 1 << (4 * at), depth, likely * 0.9, seen).1 + 0.1 * best(board | 2 << (4 * at), depth, likely * 0.1, seen).1)
-        .sum();
+    let sum: f32 =
+        empty.map(|at| 0.9 * best(board | 1 << (4 * at), depth, likely * 0.9, seen).1 + 0.1 * best(board | 2 << (4 * at), depth, likely * 0.1, seen).1).sum();
     seen.insert((board, depth), sum / count);
     sum / count
 }

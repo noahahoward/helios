@@ -115,10 +115,12 @@ impl<'a> Gate<'a> {
     pub fn look(&mut self, what: &Reading) -> Result<Json, No> {
         self.check()?;
         self.looks += 1;
+        // The page may change while the answer is on its way, so it is as old as the question.
+        let asked = Instant::now();
         let looked = self.window.look(what, &self.leave);
         let (here, value) = self.keep(looked)?;
         self.is_granted_window(&here)?;
-        self.here = Some((here, Instant::now()));
+        self.here = Some((here, asked));
         Ok(value)
     }
 
@@ -145,6 +147,7 @@ impl<'a> Gate<'a> {
             save: None,
             clipboard: None,
             default_button: here.default_button.as_deref(),
+            default_names: &here.default_names,
             menu_is_open: false,
             nearby: &here.nearby,
             in_dialog: here.in_dialog,

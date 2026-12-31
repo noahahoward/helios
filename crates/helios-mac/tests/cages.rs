@@ -185,7 +185,9 @@ fn a_controller_has_nothing() {
     assert_eq!(tries(Cage::Controller, "controller"), expected);
     // The same words outside a cage, or the lines above would prove nothing.
     expected.clear();
-    let output = Command::new("/bin/bash").args(["-c", "shopt -s execfail; try() { if eval \"$2\" 2>/dev/null; then echo \"$1 yes\"; fi; }; try read 'read -r x < /etc/hosts'"]).output();
+    let output = Command::new("/bin/bash")
+        .args(["-c", "shopt -s execfail; try() { if eval \"$2\" 2>/dev/null; then echo \"$1 yes\"; fi; }; try read 'read -r x < /etc/hosts'"])
+        .output();
     assert_eq!(output.unwrap().stdout, b"read yes\n");
 }
 
@@ -231,7 +233,9 @@ fn the_browser_gets_an_empty_profile_and_no_port() {
 #[test]
 fn nobody_can_ask_for_a_port_or_another_profile() {
     let place = Place::new("browser-words");
-    for word in ["--remote-debugging-port=9222", "--user-data-dir=/tmp/x", "--load-extension=/tmp/x", "--headless=new --remote-debugging-port=1", "https://example.com"] {
+    for word in
+        ["--remote-debugging-port=9222", "--user-data-dir=/tmp/x", "--load-extension=/tmp/x", "--headless=new --remote-debugging-port=1", "https://example.com"]
+    {
         assert!(browser(&place, &[word]).is_err_and(|problem| problem.code == helios_core::ErrorCode::BlockedByRule), "{word}");
     }
 }
@@ -251,4 +255,50 @@ fn a_dead_browser_leaves_no_profile() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(!own.exists());
+}
+
+/// The real browser, without a window: no port, none of the user's profiles, and nothing left behind.
+#[test]
+#[ignore = "needs an installed browser"]
+fn the_real_browser_keeps_to_itself() {
+    use helios_platform::{Apps, Browsers};
+    let home = std::env::home_dir().unwrap();
+    // In the same kind of place as in real life, because for some folders browsers put their cache elsewhere.
+    let place = Place(home.join(format!("Library/Application Support/Helios-cage-test-{}", std::process::id())));
+    let own = place.0.join("browser");
+    let installed = helios_mac::MacApps.installed();
+    let tried = ["com.brave.Browser", "com.google.Chrome"].into_iter().filter_map(|id| installed.iter().find(|(app, ..)| app.0 == id));
+    let programs: Vec<_> = tried.map(|(.., app)| helios_mac::MacApps.program(app).unwrap()).collect();
+    assert!(!programs.is_empty());
+    let temporary = || fs::read_dir(std::env::temp_dir()).unwrap().flatten().map(|entry| entry.file_name()).collect::<std::collections::BTreeSet<_>>();
+    for program in programs {
+        let before = temporary();
+        let mut child = cages().start(Cage::Browser, &program, &["--headless=new".into()], &[], &own).unwrap();
+        let pipe = (child.input(), child.output());
+        std::thread::sleep(Duration::from_secs(2));
+        // The browser and all its parts name the profile, and only this one has this name.
+        let found = Command::new("/usr/bin/pgrep").args(["-f", own.to_str().unwrap()]).output().unwrap();
+        let ids = String::from_utf8(found.stdout).unwrap().split_whitespace().collect::<Vec<_>>().join(",");
+        let look =
+            |arguments: &[&str]| String::from_utf8(Command::new("/usr/sbin/lsof").args(["-a", "-p", &ids]).args(arguments).output().unwrap().stdout).unwrap();
+        let files = look(&[]);
+        assert!(files.contains("Helios-cage-test"), "it is at work: {files}");
+        assert_eq!(look(&["-iTCP", "-sTCP:LISTEN"]), "", "a port");
+        for profiles in ["Application Support/BraveSoftware", "Application Support/Google/Chrome"] {
+            assert!(!files.contains(profiles), "a profile of the user");
+        }
+        drop(pipe);
+        drop(child);
+        assert!(!own.exists(), "the profile");
+        std::thread::sleep(Duration::from_millis(500));
+        let left = Command::new("/usr/bin/pgrep").args(["-f", own.to_str().unwrap()]).output().unwrap().stdout;
+        assert_eq!(String::from_utf8(left).unwrap(), "", "parts of the browser");
+        // Browsers make empty folders there, whatever they are told about their cache.
+        let caches = home.join("Library/Caches").join(place.0.file_name().unwrap());
+        let files = Command::new("/usr/bin/find").arg(&caches).args(["-type", "f"]).output().unwrap().stdout;
+        let _ = fs::remove_dir_all(&caches);
+        assert_eq!(String::from_utf8(files).unwrap(), "", "a cache");
+        let is_browser = |name: &&std::ffi::OsString| ["rowser", "hrom"].iter().any(|part| name.to_string_lossy().contains(part));
+        assert_eq!(temporary().difference(&before).filter(is_browser).collect::<Vec<_>>(), Vec::<&std::ffi::OsString>::new(), "in the temporary folder");
+    }
 }
