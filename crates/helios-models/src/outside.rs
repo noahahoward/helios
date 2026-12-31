@@ -307,11 +307,12 @@ impl Outside {
 
 fn search_path(path: &str, question: &str, has_key: bool) -> String {
     let (path, more) = path.split_once('?').map_or((path, String::new()), |(path, more)| (path, format!("{more}&")));
+    // Whoever enters no more than the server has a SearXNG in mind, and so has whoever has no key.
+    let is_searxng = path.is_empty() || path.ends_with('/') || !has_key;
     let path = if path.is_empty() || path.ends_with('/') { format!("{}/search", path.trim_end_matches('/')) } else { path.into() };
     let plain = |byte: u8| if byte.is_ascii_alphanumeric() { char::from(byte).to_string() } else { format!("%{byte:02X}") };
     let words: String = question.bytes().map(plain).collect();
-    // Only SearXNG has to be asked for this, and it needs no key.
-    let form = if has_key || more.contains("format=") { "" } else { "&format=json" };
+    let form = if !is_searxng || more.contains("format=") { "" } else { "&format=json" };
     format!("{path}?{more}q={words}{form}")
 }
 

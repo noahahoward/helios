@@ -100,9 +100,21 @@ impl App {
     /// Whatever was tried or asked before is about something else now.
     fn change(&self, source: Source, change: impl FnOnce(&Outside) -> bool) {
         let Some(sources) = self.sources.get() else { return };
-        let is_kept = change(sources.outside(source));
+        let outside = sources.outside(source);
+        let was_on = outside.on().is_some();
+        let is_kept = change(outside);
         sources.asks[source as usize].set(false);
-        sources.say(source, if is_kept { Trial::None } else { Trial::Bad }, if is_kept { "" } else { UNSAVED });
+        // It stays off, also if everything is as before again: only the switch switches it on.
+        let is_off_now = was_on && outside.on().is_none();
+        if is_off_now {
+            outside.switch_off();
+        }
+        let words = match (is_kept, is_off_now) {
+            (false, _) => UNSAVED,
+            (true, true) => "Switched off, because something else would be sent now. Switch it on again to read what.",
+            (true, false) => "",
+        };
+        sources.say(source, if is_kept { Trial::None } else { Trial::Bad }, words);
         self.refresh_outside();
     }
 

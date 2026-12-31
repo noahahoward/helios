@@ -1368,6 +1368,8 @@ mod tests {
         }
     }
 
+    type MakeRunner = Box<dyn FnOnce(StopSignal) -> Arc<dyn Runner>>;
+
     struct Bench {
         app: Rc<App>,
         desk: Rc<FakeDesk>,
@@ -1394,9 +1396,10 @@ mod tests {
     impl Bench {
         /// Without the sun in the menu bar: tests must leave no trace on the screen.
         fn new(name: &str, known: bool, with_model: bool) -> Self {
-            Self::with_shelf(name, known, with_model, |_, _| None)
+            Self::with(name, known, with_model, |_, _| (None, None))
         }
-        fn with_shelf(name: &str, known: bool, with_model: bool, shelf: impl FnOnce(&std::path::Path, &Settings) -> Option<Shelf>) -> Self {
+        /// With models of its own, and with whoever answers instead of the worker.
+        fn with(name: &str, known: bool, with_model: bool, make: impl FnOnce(&std::path::Path, &Settings) -> (Option<Shelf>, Option<MakeRunner>)) -> Self {
             let _ = slint::platform::set_platform(Box::new(Paper));
             let folder = std::env::temp_dir().join(format!("helios-app-{name}-{}", std::process::id()));
             let settings = Settings::open(&folder.join("settings.json"));
@@ -1415,8 +1418,12 @@ mod tests {
                 shortcuts: Box::new(shortcuts.clone()),
                 files: None,
             };
-            let shelf = shelf(&folder, &settings);
-            let app = App::new(system, settings, shelf, Some(crate::no_search(&folder)), |_, _| with_model.then(|| worker.clone() as Arc<dyn Runner>)).unwrap();
+            let (shelf, runner) = make(&folder, &settings);
+            let app = App::new(system, settings, shelf, Some(crate::no_search(&folder)), |signal, _| match runner {
+                Some(runner) => Some(runner(signal)),
+                None => with_model.then(|| worker.clone() as Arc<dyn Runner>),
+            })
+            .unwrap();
             app.start();
             Self { app, desk, front, shortcuts, permissions, worker, end, folder }
         }

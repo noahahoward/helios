@@ -24,11 +24,15 @@ impl Drop for Place {
 impl Place {
     /// With a model that is here and switched on.
     fn new(name: &str) -> Self {
+        Self::with(name, false)
+    }
+    /// `really` with the one who answers in the app, instead of a worker who does what the test says.
+    fn with(name: &str, really: bool) -> Self {
         let (server, secrets) = (ScriptedServer::default(), FakeSecrets::default());
         // A socket needs a short path.
         let run = std::env::temp_dir().join(format!("hu-{name}-{}", std::process::id()));
         let mut made = None;
-        let bench = Bench::with_shelf(name, true, true, |folder, settings| {
+        let bench = Bench::with(name, true, true, |folder, settings| {
             let cages = Arc::new(server.clone());
             let keeper = Keeper::new(cages.clone(), "/engine".into(), run.clone(), |_| Ok(1));
             let outside = |job| Outside::new(job, cages.clone(), "/helios-connect".into(), settings.clone(), Arc::new(secrets.clone()));
@@ -36,8 +40,13 @@ impl Place {
             let library = Library { own: folder.join("own"), shared: None };
             let shelf = Shelf::new(library, keeper.clone(), Arc::new(FakeComputer), fetch, settings.clone());
             keeper.choose(Some(helios_engine::Model { name: "Holo".into(), weights: "/w".into(), vision: None, repairs: vec![] }));
-            made = Some((Engines::new(keeper, outside(Job::Model)), outside(Job::Search)));
-            Some(shelf)
+            let engines = Engines::new(keeper, outside(Job::Model));
+            made = Some((engines.clone(), outside(Job::Search)));
+            let apps = Arc::new(FakeApps(Mutex::new(other("Safari", 7))));
+            let hands = Arc::new(crate::AppHands::new(apps, Arc::new(FakeComputer), crate::no_search(folder), settings.clone(), |_| ()));
+            let settings = settings.clone();
+            let answers: MakeRunner = Box::new(move |signal| Arc::new(helios_agent::Answers::new(engines, hands, signal, settings)));
+            (Some(shelf), really.then_some(answers))
         });
         let (engines, search) = made.unwrap();
         bench.app.connect_outside(engines.clone(), search.clone());
@@ -92,7 +101,15 @@ fn nothing_is_used_before_the_user_has_said_use_it() {
     advanced().invoke_agree(Source::Model, p.model().notice);
     assert!(p.model().on && p.main().global::<Advanced>().get_model().on, "the models page knows it too");
     advanced().invoke_set_address(Source::Model, "https://api.example.org/v1".into());
-    assert!(!p.model().on, "another place, another question");
+    assert!(!p.model().on && p.model().line.starts_with("Switched off"), "another place, another question");
+    advanced().invoke_set_address(Source::Model, "https://api.example.com/v1".into());
+    assert!(!p.model().on && p.engines.outside.as_ref().unwrap().on().is_none(), "nobody has pressed the switch");
+    advanced().invoke_turn(Source::Model, true);
+    assert!(p.model().on, "this sentence has been read");
+    advanced().invoke_set_sees(false);
+    assert!(!p.model().on && p.model().line.starts_with("Switched off"));
+    advanced().invoke_set_sees(true);
+    assert!(!p.model().on);
     assert_eq!(p.server.count(), 0);
 }
 
@@ -149,6 +166,27 @@ fn says_all_the_time_that_an_outside_model_answers() {
     p.engines.choose().unwrap();
     p.bench.app.refresh();
     assert_eq!(label(), "");
+}
+
+/// With everything as in the app. The server has the question and says nothing yet.
+#[test]
+fn it_says_so_while_the_question_is_on_its_way() {
+    let p = Place::with("on-its-way", true);
+    p.enter();
+    p.agree();
+    let label = || p.bench.app.status.global::<Advanced>().get_answering().to_string();
+    assert_eq!(label(), "");
+    p.bench.ask("what is the sun?", false);
+    let end = Instant::now() + Duration::from_secs(5);
+    while p.server.count() == 0 || label().is_empty() {
+        assert!(Instant::now() < end, "never said, with {} on its way", p.server.count());
+        p.bench.app.pump(); // only what the news themselves bring
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!((label().as_str(), p.bench.status().as_str(), p.starts_here()), ("some-model", "Thinking…", 0));
+    p.bench.app.command(Command::Stop);
+    p.bench.until("it has ended", |b| b.status() == "Stopped");
+    p.bench.until("the connection too", |_| p.server.open.load(SeqCst) == 0);
 }
 
 /// Many GB for a model that is not going to be asked.

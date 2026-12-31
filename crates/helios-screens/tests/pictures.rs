@@ -103,6 +103,8 @@ fn outside(dark: bool, scheme: slint::language::ColorScheme) {
     }]));
     main.global::<Advanced>().set_model(on(&model));
     draw("models-outside", dark, 480, 900, &main);
+    main.set_page(3);
+    draw("account-outside", dark, 600, 900, &main);
 
     for (name, height, words, long) in [
         ("status-outside", 76, "Thinking…".to_string(), false),

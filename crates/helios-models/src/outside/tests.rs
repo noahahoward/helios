@@ -111,6 +111,7 @@ fn finds_what_the_server_finds() {
     let search = b.search();
     let hit = |title: &str, address: &str, snippet: &str| Hit { title: title.into(), address: address.into(), snippet: snippet.into(), text: String::new() };
     assert_eq!(search.search("Müller & sun?", &|| false).unwrap(), [hit("Helios", "https://a.example/h", "god of the sun")]);
+    search.set_address("https://search.example.com/v1/web").unwrap();
     search.set_key("made-up-key").unwrap();
     assert_eq!(search.search("sun", &|| false).unwrap(), [hit("A", "https://a.example", "B")]);
     let heard = b.server.heard.lock().unwrap();
@@ -124,6 +125,7 @@ fn asks_at_the_right_place() {
         ("", false, "/search?q=a%20b&format=json"),
         ("/", false, "/search?q=a%20b&format=json"),
         ("/searxng/", false, "/searxng/search?q=a%20b&format=json"),
+        ("", true, "/search?q=a%20b&format=json"),
         ("/res/v1/web/search", true, "/res/v1/web/search?q=a%20b"),
         ("/search?format=json&language=de", true, "/search?format=json&language=de&q=a%20b"),
     ] {

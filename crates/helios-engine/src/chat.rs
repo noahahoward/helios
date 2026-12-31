@@ -11,6 +11,7 @@ pub enum Speaker {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Part {
     Text(String),
+    /// JPEG or PNG.
     Jpeg(Vec<u8>),
 }
 
@@ -76,7 +77,9 @@ pub(crate) fn said(message: &Message) -> Json {
     let part = |part: &Part| match part {
         Part::Text(text) => object(vec![("type", Json::text("text")), ("text", Json::text(text))]),
         Part::Jpeg(bytes) => {
-            let address = Json::text(format!("data:image/jpeg;base64,{}", base64(bytes)));
+            // Strict servers look whether it is what it says.
+            let kind = if bytes.starts_with(b"\x89PNG") { "png" } else { "jpeg" };
+            let address = Json::text(format!("data:image/{kind};base64,{}", base64(bytes)));
             object(vec![("type", Json::text("image_url")), ("image_url", object(vec![("url", address)]))])
         }
     };
@@ -148,6 +151,8 @@ mod tests {
         assert_eq!(json.get("max_tokens").and_then(Json::as_int), Some(50));
         assert!(body.contains(r#"{"role":"system","content":"Be brief."}"#), "{body}");
         assert!(body.contains(r#"what \"is\" this?"#) && body.contains("data:image/jpeg;base64,Zm9v"));
+        let png = said(&Message { speaker: Speaker::User, parts: vec![Part::Jpeg(b"\x89PNG".to_vec())] }).to_string();
+        assert!(png.contains("data:image/png;base64,"), "{png}");
     }
 
     #[test]

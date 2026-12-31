@@ -303,7 +303,7 @@ export component AccountView inherits Rectangle {
             alignment: start;
             Title { text: "Local account"; }
             Rectangle { height: 6px; }
-            Label { text: "It exists only on this computer. There is no sign-in, and nobody else sees it."; color: Theme.quiet; }
+            Label { text: Advanced.model.on ? "It is kept on this computer, without a sign-in. As long as the outside model is on, all of it also goes to " + Advanced.model.place + " with every question." : "It exists only on this computer. There is no sign-in, and nobody else sees it."; color: Advanced.model.on ? Theme.ember : Theme.quiet; }
             Rectangle { height: 26px; }
             AboutYou { name: root.name; answers: root.answers; set-name(text) => { root.set-name(text); } set-answers(i) => { root.set-answers(i); } }
             Rectangle { height: 22px; }
