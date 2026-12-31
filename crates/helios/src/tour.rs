@@ -167,6 +167,7 @@ fn with(folder: &Path, steps: fn(&Rc<Tour>) -> Vec<Step>) -> Result<(), Box<dyn 
     let before = MacApps.front();
     let desk = Rc::new(MacDesk::new(main));
     let system = System {
+        camera: None, // the tour writes pictures of the windows to files, so it has none
         desk: desk.clone(),
         permissions: Arc::new(MacPermissions),
         apps: Arc::new(MacApps),

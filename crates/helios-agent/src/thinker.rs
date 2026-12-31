@@ -160,6 +160,7 @@ impl Brief<'_> {
             text += &format!("\nThe assistant asks: {asks}");
         }
         let mut question = self.question.clone();
+        crate::answers::forget_camera(&mut question);
         let all = question.parts.len();
         question.parts.retain(|part| self.sees || !matches!(part, Part::Jpeg(_)));
         if question.parts.len() < all {

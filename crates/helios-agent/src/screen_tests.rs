@@ -349,6 +349,35 @@ fn hears_the_user_while_it_works() {
     assert!(lock(&b.answers.talk).by_user.contains("Kowalski blue\nthe dark one"), "both are words of the user");
 }
 
+/// The camera is on and the user adds something: the frame of that moment goes along, and the talk keeps none.
+#[test]
+fn what_is_added_brings_its_own_frame() {
+    let b = Bench::with("adds-camera", bold(), &[USE, CLICK, &says("It is bold."), &says("Yes.")], Some("/v".into()), |_, _| None);
+    ticks(&b);
+    let answers = b.answers.clone();
+    let added = NewTask { camera: Some(crate::CameraPicture(vec![0xFF, 0xD8, 12])), ..NewTask::new("and make it like this") };
+    b.screen.before_read(2, move |_| assert!(answers.add(added.clone()).is_none()));
+    assert_eq!(b.last("make it bold"), done("It is bold."));
+    b.last("thanks");
+    let asked = b.asked();
+    assert!(asked[2].contains("The user adds: and make it like this") && asked[2].contains("/9gM") && asked[2].contains("from the camera"), "{}", asked[2]);
+    assert!(!asked.last().unwrap().contains("/9gM"));
+}
+
+/// What was done with the camera on is not saved for next time, and nothing of the picture is.
+#[test]
+fn saved_actions_hold_no_camera_picture() {
+    let b = Bench::with("camera-habits", bold(), &[USE, CLICK, &says("It is bold.")], Some("/v".into()), |_, _| None);
+    ticks(&b);
+    let camera = Some(crate::CameraPicture(vec![0xFF, 0xD8, 10]));
+    let task = NewTask { camera, starting_app: Some(b.screen.world().tree.app.clone()), ..NewTask::new("make it bold") };
+    let phases = Mutex::new(vec![]);
+    b.answers.run(task, b.signal.token(), &|phase| lock(&phases).push(phase));
+    assert_eq!(phases.into_inner().unwrap().pop(), Some(done("It is bold.")));
+    assert!(crate::habits::Habits::open(&b.folder.join("actions.json")).list().is_empty());
+    assert!(!fs::read(b.folder.join("actions.json")).is_ok_and(|saved| saved.windows(2).any(|two| two == [0xFF, 0xD8])));
+}
+
 #[test]
 fn remembers_what_it_did_in_an_app() {
     let b = Bench::new("did", bold(), &[USE, CLICK, &says("It is bold."), &says("I made it bold."), &says("Gladly.")]);

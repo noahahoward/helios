@@ -139,6 +139,10 @@ impl Distant {
     }
 
     fn ask(&self, messages: &[Message], limit: u32, schema: &str, is_stopped: &dyn Fn() -> bool, tell: &mut dyn FnMut(&str)) -> Result<Answer> {
+        // The last wall: whatever built these messages, a frame of the camera is never sent to a server.
+        if messages.iter().flat_map(|message| &message.parts).any(|part| matches!(part, Part::Camera(_))) {
+            return Err(Problem::new(ErrorCode::CameraStaysHere));
+        }
         let has_picture = messages.iter().any(|message| message.parts.iter().any(|part| matches!(part, Part::Jpeg(_))));
         if has_picture && !self.sees {
             return Err(Problem::about(ErrorCode::OutsideNoPictures, &self.name));
@@ -347,6 +351,17 @@ mod tests {
         assert!(b.outside().agree(&b.outside().notice().unwrap()));
         b.ask(picture(), &mut |_| ()).unwrap();
         assert!(b.server.heard.lock().unwrap()[0].1.contains("data:image/jpeg;base64,Zm9v"));
+    }
+
+    /// "Never upload frames": also a server that takes pictures, and also next to words that may go.
+    #[test]
+    fn a_camera_picture_never_leaves() {
+        let b = Bench::switched_on("camera", &[&ScriptedServer::says("{}")]);
+        b.outside().set_sees(true).unwrap();
+        assert!(b.outside().agree(&b.outside().notice().unwrap()));
+        let frame = vec![Part::Text("what is this?".into()), Part::Camera(b"foo".to_vec())];
+        assert_eq!(b.ask(frame, &mut |_| ()).unwrap_err().code, ErrorCode::CameraStaysHere);
+        assert_eq!(b.server.count(), 0, "not even the words went out");
     }
 
     #[test]

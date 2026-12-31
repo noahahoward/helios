@@ -22,7 +22,8 @@ use helios_core::{
 };
 use helios_models::{Fit, Progress, Search, search};
 use helios_platform::{
-    Allowed, App as OtherApp, AppId, Apps, Choice, Cursor, Desk, DeskNews, Overlay, Permission, Permissions, ScreenReader, SessionNews, Shortcut, Shortcuts,
+    Allowed, App as OtherApp, AppId, Apps, Camera, Choice, Cursor, Desk, DeskNews, Overlay, Permission, Permissions, ScreenReader, SessionNews, Shortcut,
+    Shortcuts,
 };
 use helios_screens::{
     Advanced, AppRow, BarWindow, CardWindow, Command, FileChip, KeyRow, MainWindow, ModelRow, SearchState, SettingsWindow, StatusWindow, Theme, Tray,
@@ -68,6 +69,8 @@ pub struct System {
     pub reader: Option<Arc<dyn ScreenReader>>,
     /// None where nobody can talk to Helios.
     pub voice: Option<VoiceParts>,
+    /// None where there is no camera to offer.
+    pub camera: Option<Arc<dyn Camera>>,
     /// None if this copy cannot renew itself.
     pub updater: Option<crate::update::Updater>,
 }
@@ -117,6 +120,7 @@ pub struct App {
     card_front: RefCell<Option<OtherApp>>,
     /// None where nobody can talk to Helios.
     voice: Option<Voice>,
+    camera: Option<Cameras>,
     beside: OnceCell<Beside>,
     update: Update,
     tray: RefCell<Option<Tray>>,
@@ -173,6 +177,7 @@ macro_rules! connect {
 
 mod actions;
 mod aside;
+mod camera;
 mod card;
 mod history;
 mod outside;
@@ -180,6 +185,7 @@ mod update;
 mod voice;
 
 use aside::Beside;
+use camera::Cameras;
 use update::Update;
 use voice::Voice;
 pub use voice::VoiceParts;
@@ -226,6 +232,7 @@ impl App {
         let freezer = guide.freezer();
         emergency.register(StopPart::Cursor, move || freezer.freeze());
         let voice = system.voice.map(|parts| Voice::new(parts, model.arbiter.clone(), &emergency)).transpose()?;
+        let camera = system.camera.map(|camera| Cameras::new(camera, &emergency));
         let watchdog = Watchdog::new(
             tunables::WATCHDOG_LIMIT,
             |answer| _ = slint::invoke_from_event_loop(answer),
@@ -266,6 +273,7 @@ impl App {
             card_shown: Cell::new(None),
             card_front: RefCell::default(),
             voice,
+            camera,
             beside: OnceCell::new(),
             update,
             tray: RefCell::default(),
@@ -316,6 +324,7 @@ impl App {
             on_resized => |app| app.place_status();
         );
         self.connect_card();
+        self.connect_camera();
     }
 
     /// Call it once, when the windows can be made.
@@ -417,9 +426,10 @@ impl App {
             DeskNews::Key(pressed) => self.record(pressed),
             DeskNews::KeyboardMoved => {
                 self.card_keyboard_moved();
-                if self.bar_is_open.get() && !self.asks.get() {
+                // The system's question for the camera takes the keyboard, and the bar waits for the answer.
+                if self.bar_is_open.get() && !self.asks.get() && !self.camera_asks() {
                     later_here(self, |app| {
-                        if app.bar_is_open.get() && !app.asks.get() && !app.desk.has_keyboard(&app.bar_window.window().window_handle()) {
+                        if app.bar_is_open.get() && !app.asks.get() && !app.camera_asks() && !app.desk.has_keyboard(&app.bar_window.window().window_handle()) {
                             app.close_bar_only();
                         }
                     });
@@ -528,6 +538,7 @@ impl App {
                 }
             }
             Some(ErrorAction::SetUpVoice) => self.show_voice_settings(),
+            Some(ErrorAction::ChooseDevice) if self.misses_camera() => self.show_settings(),
             Some(_) => self.show_main(Some(2)),
             None => {}
         }
@@ -562,9 +573,10 @@ impl App {
         true
     }
 
-    /// Before the program ends. The microphone first.
+    /// Before the program ends. The microphone and the camera first.
     fn let_go_of_everything(&self) {
         self.end_voice();
+        self.camera_off();
         if let Some(reader) = &self.reader {
             reader.rest(Duration::ZERO);
         }
@@ -758,6 +770,7 @@ impl App {
     }
 
     fn put_bar_away(&self) {
+        self.camera_off(); // it is on only for the talk in the open bar
         self.bar_stays.set(false);
         self.bar.borrow_mut().text = self.bar_window.get_words().into();
         self.bar_is_open.set(false);
@@ -793,12 +806,15 @@ impl App {
 
     /// `next` is true if the request should wait for its turn instead of joining the running task.
     pub fn submit(&self, next: bool) {
+        // With the camera on, the words wait until there is a picture to go with them.
+        let Ok(camera) = self.camera_picture() else { return };
         let task = {
             let mut bar = self.bar.borrow_mut();
             bar.text = self.bar_window.get_words().into();
             bar.submit()
         };
-        let Some(task) = task else { return };
+        let Some(mut task) = task else { return };
+        task.camera = camera;
         self.bar_window.set_words("".into());
         {
             let mut model = self.model.borrow_mut();
@@ -893,6 +909,7 @@ impl App {
     fn refresh(&self) {
         self.record_history();
         self.refresh_voice(); // first, because voice has to know of a card before anybody sees it
+        self.check_camera();
         let model = self.model.borrow();
         let (activity, running) = (model.activity(), model.activity().phase.is_running());
         let phase = &activity.phase;
@@ -1257,6 +1274,7 @@ impl App {
                 on_remove_search => |app| if let Some(search) = &app.search { search.remove() };
             );
             self.connect_voice_settings(&window);
+            self.connect_camera_settings(&window);
             self.connect_advanced(window.global::<Advanced>());
             self.windows.borrow_mut().settings = Some(window);
         }
@@ -1265,6 +1283,7 @@ impl App {
         self.refresh_settings();
         self.refresh_search();
         self.refresh_outside();
+        self.list_cameras();
         let window = self.windows.borrow().settings.as_ref().map(ComponentHandle::clone_strong);
         if let Some(window) = window {
             self.bring_up("settings", &window);
@@ -1316,6 +1335,7 @@ impl App {
             connect!(self, tray, on_command => |app, command| app.command(command););
             let _ = tray.show();
             *self.tray.borrow_mut() = Some(tray);
+            self.show_camera();
         }
         self.refresh_keys();
         self.refresh();
@@ -1629,7 +1649,7 @@ impl App {
             main.set_note(if cfg!(windows) { "" } else { "macOS shows a small indicator while Helios uses another app. That is normal." }.into());
         }
         if let Some(welcome) = &windows.welcome {
-            let [control, screen, _] = rows;
+            let [control, screen, ..] = rows;
             welcome.set_full_access(all);
             welcome.set_control(control);
             welcome.set_screen(screen);
@@ -1662,7 +1682,7 @@ impl App {
 
     fn help_permission(&self, row: i32) {
         let Some(what) = self.permission_of_row(row) else { return };
-        let steps = if what == Permission::Hearing {
+        let steps = if matches!(what, Permission::Hearing | Permission::Camera) {
             "1. Open the settings with the button below and switch Helios on.\n2. Quit Helios and open it again."
         } else if what == Permission::Microphone {
             "1. Open the settings with the button below and switch Helios on.\n2. Do the same under Speech Recognition, on the page beside it.\n\
@@ -1816,19 +1836,21 @@ mod tests {
     use super::*;
     use helios_agent::{Habits, NewTask};
     use helios_core::StopToken;
-    use helios_core::settings::SAVE_ACTIONS;
+    use helios_core::settings::{CAMERA, SAVE_ACTIONS};
     use helios_platform::Keys;
     use helios_test::*;
     use slint::Model as _;
     use slint::platform::{Platform, WindowAdapter, software_renderer::SoftwareRenderer};
     use std::sync::mpsc;
 
+    mod camera;
     mod card;
     mod history;
     mod outside;
     mod update;
     mod voice;
 
+    thread_local!(static CAMERA_THERE: RefCell<Option<Arc<FakeCamera>>> = const { RefCell::new(None) });
     thread_local!(static UPDATER: RefCell<Option<crate::update::Updater>> = const { RefCell::new(None) });
     thread_local!(static EARS: RefCell<Option<Shelf>> = const { RefCell::new(None) });
     thread_local!(static PAGES: RefCell<Option<Arc<dyn ScreenReader>>> = const { RefCell::new(None) });
@@ -1960,6 +1982,7 @@ mod tests {
                     dictation: EARS.take(),
                     languages: vec!["en-US".into(), "de-DE".into()],
                 }),
+                camera: CAMERA_THERE.take().map(|camera| camera as Arc<dyn Camera>),
                 reader: PAGES.take(),
                 updater: UPDATER.take(),
             };
@@ -1991,6 +2014,7 @@ mod tests {
             self.app.pump();
             self.app.refresh_search();
             self.app.hear_news(Instant::now());
+            self.app.camera_news();
             slint::platform::update_timers_and_animations();
         }
         /// Sends something from the bar and leaves it open.

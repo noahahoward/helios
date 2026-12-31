@@ -300,6 +300,8 @@ pub struct AudioFormat {
 }
 #[link(name = "CoreVideo", kind = "framework")]
 unsafe extern "C" {
+    /// A CFString.
+    pub static kCVPixelBufferPixelFormatTypeKey: Ref;
     pub fn CVPixelBufferLockBaseAddress(buffer: Ref, flags: u64) -> i32;
     pub fn CVPixelBufferUnlockBaseAddress(buffer: Ref, flags: u64) -> i32;
     pub fn CVPixelBufferGetBaseAddress(buffer: Ref) -> *mut u8;

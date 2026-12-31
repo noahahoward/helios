@@ -56,6 +56,21 @@ fn without_a_chosen_model_nothing_is_different() {
     assert!(t.plans().is_empty());
 }
 
+/// The model that thinks gets the words and the brief, and not the camera, also one that could see.
+#[test]
+fn the_brief_holds_no_camera_picture() {
+    let t = two("t-camera", &[THINK, &says("Planned.")], &[PLAN]);
+    let quick = Model { vision: Some("/v".into()), ..model("Holo", "/w") };
+    t.b.answers.engines.keeper.choose(Some(quick));
+    t.keeper.choose(Some(Model { vision: Some("/v".into()), ..model("Sage", "/sage") }));
+    let task = NewTask { camera: Some(crate::CameraPicture(vec![0xFF, 0xD8, 10])), ..NewTask::new("plan it") };
+    t.b.answers.run(task, t.b.signal.token(), &|_| ());
+    assert!(t.b.asked()[0].contains("/9gK"), "the model that talks has it");
+    let plans = t.plans();
+    assert!(plans.len() == 1 && !plans[0].contains("/9gK") && !plans[0].contains("image_url"), "{plans:?}");
+    assert!(plans[0].contains("plan it") && plans[0].contains("You do not have it"), "{}", plans[0]);
+}
+
 #[test]
 fn the_user_asks_for_thought() {
     let t = two("t-user", &[&says("Quick."), &says("Careful."), &says("Yes.")], &[PLAN]);

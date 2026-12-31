@@ -47,8 +47,8 @@ impl Permissions for MacPermissions {
             Permission::Screen if unsafe { CGPreflightScreenCaptureAccess() } => Allowed::All,
             Permission::Microphone => crate::listen::allowed(),
             Permission::Hearing if crate::listen::hears() => Allowed::All,
-            // The camera comes later.
-            _ => Allowed::No,
+            Permission::Camera if crate::camera::may_see() => Allowed::All,
+            Permission::Control | Permission::Screen | Permission::Hearing | Permission::Camera => Allowed::No,
         }
     }
 
@@ -65,7 +65,7 @@ impl Permissions for MacPermissions {
             (Permission::Screen, _) => _ = unsafe { CGRequestScreenCaptureAccess() },
             (Permission::Microphone, _) => crate::listen::ask(),
             (Permission::Hearing, _) => crate::listen::ask_microphone(),
-            _ => {}
+            (Permission::Camera, _) => crate::camera::ask(Box::new(|_| {})),
         }
     }
 

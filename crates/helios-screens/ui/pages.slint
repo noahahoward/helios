@@ -2,10 +2,11 @@ import { ScrollView } from "std-widgets.slint";
 import { Theme, Icon, Label, Quiet, Push, IconPush, Toggle, Segments, Keycap, Rule, Group, FocusRing, Field } from "theme.slint";
 import { Sun, Glow } from "sun.slint";
 import { Advanced, AdvancedView, Source } from "advanced.slint";
+import { CameraState } from "camera.slint";
 import { ActionsView, ActionRow } from "actions.slint";
 import { HistoryView, HistoryRow, PrivacyView } from "history.slint";
 
-export enum Sign { cursor, window, mic }
+export enum Sign { cursor, window, mic, camera }
 export enum Standing { away, coming, paused, here, on }
 export struct ModelRow { name: string, line: string, facts: string, standing: Standing, part: float, progress: string, problem: string, best: bool, tight: bool, ours: bool, thinks: bool, group: int }
 export struct AppRow { name: string, allowed: bool, waiting: bool }
@@ -22,7 +23,7 @@ component PermissionLine inherits HorizontalLayout {
     callback help;
     padding: 16px;
     spacing: 14px;
-    VerticalLayout { alignment: start; Icon { source: root.entry.sign == Sign.cursor ? @image-url("icons/cursor.svg") : root.entry.sign == Sign.mic ? @image-url("icons/mic.svg") : @image-url("icons/window.svg"); size: 20px; colorize: Theme.quiet; } }
+    VerticalLayout { alignment: start; Icon { source: root.entry.sign == Sign.cursor ? @image-url("icons/cursor.svg") : root.entry.sign == Sign.mic ? @image-url("icons/mic.svg") : root.entry.sign == Sign.camera ? @image-url("icons/camera.svg") : @image-url("icons/window.svg"); size: 20px; colorize: Theme.quiet; } }
     VerticalLayout {
         horizontal-stretch: 1;
         alignment: start;
@@ -594,6 +595,34 @@ component Choice inherits Rectangle {
     FocusRing { on: focus.has-focus; }
 }
 
+// One camera of the list. The chosen one has a tick.
+component CameraChoice inherits Rectangle {
+    in property <string> name;
+    in property <bool> chosen;
+    callback clicked;
+    height: 42px;
+    accessible-role: radio-button;
+    accessible-label: name;
+    accessible-checked: chosen;
+    accessible-action-default => { root.clicked(); }
+    focus := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return { root.clicked(); return accept; }
+            reject
+        }
+    }
+    TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 16px;
+        Label { text: root.name; horizontal-stretch: 1; vertical-alignment: center; wrap: no-wrap; overflow: elide; accessible-role: none; }
+        if root.chosen: VerticalLayout { alignment: center; Icon { source: @image-url("icons/tick.svg"); size: 16px; colorize: Theme.ember; } }
+    }
+    FocusRing { on: focus.has-focus; }
+}
+
 component Setting inherits HorizontalLayout {
     in property <string> name;
     in property <string> detail;
@@ -770,6 +799,19 @@ export component SettingsView inherits Rectangle {
             }
             Rectangle { height: 8px; }
             Quiet { text: "Helios listens only while the orb is on the screen. What you say is turned into text on this computer and never saved as sound. An approval is always given on the screen."; }
+            if CameraState.devices.length > 0: VerticalLayout {
+                padding-top: 26px;
+                spacing: 10px;
+                Heading { text: "Camera"; }
+                Group {
+                    VerticalLayout {
+                        for device[i] in CameraState.devices: VerticalLayout {
+                            if i > 0: Rule { }
+                            CameraChoice { name: device; chosen: CameraState.chosen == i; clicked => { CameraState.choose(i); } }
+                        }
+                    }
+                }
+            }
             Rectangle { height: 26px; }
             web := Heading { text: "Web search"; }
             Rectangle { height: 10px; }

@@ -13,6 +13,8 @@ pub enum Part {
     Text(String),
     /// JPEG or PNG.
     Jpeg(Vec<u8>),
+    /// A JPEG from the camera. It goes to a model on this computer only: whatever asks another server refuses the message.
+    Camera(Vec<u8>),
     /// Sound, for a model that hears.
     Wav(Vec<u8>),
 }
@@ -78,7 +80,7 @@ pub enum Way {
 pub(crate) fn said(message: &Message) -> Json {
     let part = |part: &Part| match part {
         Part::Text(text) => object(vec![("type", Json::text("text")), ("text", Json::text(text))]),
-        Part::Jpeg(bytes) => {
+        Part::Jpeg(bytes) | Part::Camera(bytes) => {
             // Strict servers look whether it is what it says.
             let kind = if bytes.starts_with(b"\x89PNG") { "png" } else { "jpeg" };
             let address = Json::text(format!("data:image/{kind};base64,{}", base64(bytes)));

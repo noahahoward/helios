@@ -199,6 +199,80 @@ fn outside(dark: bool, scheme: slint::language::ColorScheme) {
     }
 }
 
+/// A made-up frame: a wall, a window and somebody in front of them.
+fn frame() -> slint::Image {
+    let (width, height) = (256u32, 144u32);
+    let mut pixels = SharedPixelBuffer::<Rgb8Pixel>::new(width, height);
+    for ((at, pixel), y) in (0u32..).zip(pixels.make_mut_slice()).zip((0..height).flat_map(|y| std::iter::repeat_n(y, width as usize))) {
+        let x = at % width;
+        let head = (x.abs_diff(128).pow(2) + y.abs_diff(62).pow(2)) < 26 * 26;
+        let body = y > 92 && x.abs_diff(128) < 34 + (y - 92) / 2;
+        let window = (24..84).contains(&x) && (18..80).contains(&y);
+        *pixel = if head || body {
+            Rgb8Pixel::new(92, 74, 66)
+        } else if window {
+            Rgb8Pixel::new(186, 214, 236)
+        } else {
+            Rgb8Pixel::new(206, 196, 178)
+        };
+    }
+    slint::Image::from_rgb8(pixels)
+}
+
+/// Everything that says whether the camera is on.
+fn camera(dark: bool, scheme: slint::language::ColorScheme) {
+    for (name, height, on, has_picture, words) in [
+        ("bar-camera-off", 112, false, false, ""),
+        ("bar-camera-starting", 198, true, false, ""),
+        ("bar-camera-on", 198, true, true, "What is this plant and does it need water?"),
+    ] {
+        let bar = BarWindow::new().unwrap();
+        bar.global::<Palette>().set_color_scheme(scheme);
+        bar.global::<Theme>().set_still(true);
+        let state = bar.global::<CameraState>();
+        state.set_offered(true);
+        state.set_on(on);
+        state.set_has_picture(has_picture);
+        if has_picture {
+            state.set_picture(frame());
+        }
+        bar.set_words(words.into());
+        draw(name, dark, height, 640, &bar);
+    }
+    let status = StatusWindow::new().unwrap();
+    status.global::<Palette>().set_color_scheme(scheme);
+    status.global::<Theme>().set_still(true);
+    status.global::<CameraState>().set_on(true);
+    status.set_now(Line { words: "Thinking…".into(), glow: Glow::Working });
+    status.set_running(true);
+    draw("status-camera", dark, 76, 460, &status);
+
+    let settings = SettingsWindow::new().unwrap();
+    settings.global::<Palette>().set_color_scheme(scheme);
+    settings.global::<Theme>().set_still(true);
+    settings.set_menu_bar_name("Keep Helios in the menu bar".into());
+    let state = settings.global::<CameraState>();
+    state.set_devices(list(vec!["System's default".into(), "Built-in camera".into(), "A desk camera with a very long name, the one by the window".into()]));
+    state.set_chosen(1);
+    draw("settings-camera", dark, 1500, 560, &settings);
+
+    let row = |name: &str, state: &str, good, button: &str, sign| PermissionRow {
+        name: name.into(),
+        why: "Lets Helios look through the camera, only while you switch it on in the bar. Pictures stay on this computer and are never saved.".into(),
+        state: state.into(),
+        good,
+        button: button.into(),
+        help: false,
+        sign,
+    };
+    let main = MainWindow::new().unwrap();
+    main.global::<Palette>().set_color_scheme(scheme);
+    main.global::<Theme>().set_still(true);
+    main.set_page(2);
+    main.set_rows(list(vec![row("Camera", "Not allowed. Only needed if you want to show Helios something with the camera.", false, "Allow…", Sign::Camera)]));
+    draw("permissions-camera", dark, 400, 900, &main);
+}
+
 /// While Helios is replaced by a newer one, and if that did not work.
 fn updates(dark: bool, scheme: slint::language::ColorScheme) {
     for (name, height, failed, detail) in [
@@ -724,6 +798,7 @@ fn every_screen() {
         draw("settings-voice", dark, 760, 560, &settings);
 
         outside(dark, scheme);
+        camera(dark, scheme);
 
         for page in 0..4 {
             let welcome = WelcomeWindow::new().unwrap();

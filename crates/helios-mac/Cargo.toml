@@ -12,6 +12,7 @@ helios-core = { path = "../helios-core" }
 helios-platform = { path = "../helios-platform" }
 objc2 = { version = "0.6", features = ["exception"] }
 objc2-app-kit = "0.3"
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "dispatch2", "AVCaptureDevice", "AVCaptureInput", "AVCaptureOutputBase", "AVCaptureSession", "AVCaptureSessionPreset", "AVCaptureVideoDataOutput", "AVMediaFormat"] }
 objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "AVAudioApplication", "AVAudioBuffer", "AVAudioEngine", "AVAudioFormat", "AVAudioIONode", "AVAudioMixerNode", "AVAudioNode", "AVAudioPlayerNode", "AVAudioTime", "AVAudioTypes", "AVSpeechSynthesis"] }
 objc2-core-foundation = "0.3"
 objc2-core-graphics = "0.3"
