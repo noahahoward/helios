@@ -19,6 +19,8 @@ pub struct World {
     pub owner: Option<u32>,
     /// So many times another app still lies over everything, as right after an app was brought to the front.
     pub covered: usize,
+    /// Another app lies over this part.
+    pub covers: Option<Rect>,
     /// Apps that do not take a text as a whole.
     pub only_keys: bool,
     pub log: Vec<String>,
@@ -78,6 +80,7 @@ impl FakeScreen {
             secret: false,
             owner: None,
             covered: 0,
+            covers: None,
             only_keys: false,
             log: vec![],
             on_press: vec![],
@@ -223,8 +226,11 @@ impl Surroundings for FakeScreen {
     fn is_secret_typed(&self) -> bool {
         self.world().secret
     }
-    fn owner_at(&self, _: Point) -> Option<u32> {
+    fn owner_at(&self, at: Point) -> Option<u32> {
         let mut world = self.world();
+        if world.covers.is_some_and(|part| part.contains(at)) {
+            return Some(99);
+        }
         if world.covered > 0 {
             world.covered -= 1;
             return Some(99);

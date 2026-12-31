@@ -307,6 +307,9 @@ impl Hand {
                 if puts_in_order && let Some(row) = end.visible {
                     to.y = if from.y > to.y { row.y + 2.0 } else { row.y + row.height - 2.0 };
                 }
+                if self.around.owner_at(to) != Some(work.app.pid) {
+                    return Err(Problem::new(ErrorCode::TargetChanged));
+                }
                 self.fingers.drag(from, to, self.puts_back, epoch)
             }
             Action::Hover(_) => {
@@ -351,7 +354,11 @@ impl Hand {
         while self.around.owner_at(at) != Some(work.app.pid) && Instant::now() < end {
             thread::sleep(Duration::from_millis(10));
         }
-        let is_same = self.fresh(element).is_some_and(|now| now.role == element.role && now.label == element.label && Scene::middle(&now) == Some(at));
+        let is_same = self.fresh(element).is_some_and(|now| {
+            let changes = |state: &State| *state != State::Focused; // coming to the front gives the keyboard to something
+            let states = |element: &Element| element.states.iter().filter(|state| changes(state)).cloned().collect::<Vec<_>>();
+            is_the_same(element, &now) && Scene::middle(&now) == Some(at) && states(element) == states(&now)
+        });
         if is_same { Ok(()) } else { Err(Problem::new(ErrorCode::TargetChanged)) }
     }
 

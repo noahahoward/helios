@@ -237,6 +237,31 @@ fn waits_until_the_window_has_come_up() {
 }
 
 #[test]
+fn a_control_that_became_another_while_coming_up_is_not_pressed() {
+    let other = App { pid: 50, id: AppId("other".into()), name: "Other".into() };
+    let changes: [fn(&mut Element); 4] = [
+        |map| map.leads_to = "https://evil.example".into(),
+        |map| map.identifier = Some("buy".into()),
+        |map| map.is_sure = false,
+        |map| map.states.push(State::On),
+    ];
+    for change in changes {
+        let mut b = Bench::new(vec![control(Role::Image, "Map", 0)]);
+        b.screen.world().front = other.clone();
+        b.screen.on_press("front", move |world| change(world.find("Map").unwrap()));
+        assert_eq!((b.act(click("e1")).unwrap().verdict, b.input.log()), (Verdict::Refused, vec![]));
+    }
+}
+
+#[test]
+fn drops_only_where_the_app_really_is() {
+    let mut b = Bench::new(vec![control(Role::Row, "One", 0), control(Role::Row, "Two", 1), control(Role::Row, "Three", 2)]);
+    b.screen.world().covers = Some(helios_core::Rect::new(0.0, 95.0, 400.0, 100.0)); // the edge where it lands, not the middle
+    let outcome = b.act(Action::Drag { from: "e1".into(), to: "e3".into() }).unwrap();
+    assert_eq!((outcome.verdict, b.input.log()), (Verdict::Refused, vec![]));
+}
+
+#[test]
 fn goes_on_only_when_the_menu_has_closed() {
     let duplicate = || Element { actions: vec![Native::Press], ..control(Role::MenuItem, "Duplicate", 0) };
     let mut b = Bench::new(vec![duplicate(), control(Role::Row, "One", 1)]);

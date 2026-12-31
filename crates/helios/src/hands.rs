@@ -29,6 +29,8 @@ struct Try {
     last: String,
 }
 type Checked = Result<(), String>;
+/// How long after a stop nothing may move any more.
+const STOPS_WITHIN: Duration = Duration::from_millis(100);
 
 impl Try {
     fn scene(&self) -> Result<Scene, String> {
@@ -72,6 +74,25 @@ impl Try {
         self.last = outcome.line;
         Ok(outcome.verdict)
     }
+    /// Escape while this is being done. Whether everything was let go stands in the events of the practice app.
+    fn stopped(&mut self, scene: Scene, action: Action, after: Duration) -> Checked {
+        let (arbiter, signal) = (self.hand.arbiter.clone(), self.hand.signal.clone());
+        let stopper = thread::spawn(move || {
+            thread::sleep(after);
+            let at = Instant::now();
+            arbiter.hold(helios_core::Hold::Stopped);
+            signal.trip(helios_core::StopReason::Hotkey);
+            at
+        });
+        let result = self.run(scene, action);
+        let end = Instant::now();
+        let late = end.saturating_duration_since(stopper.join().map_err(|_| "no stop")?);
+        self.hand.arbiter.release(helios_core::Hold::Stopped);
+        match result {
+            Err(_) if late < STOPS_WITHIN => Ok(()),
+            result => Err(format!("{result:?}, {} ms after the stop", late.as_millis())),
+        }
+    }
     fn press(&mut self, keys: &str, times: u8) -> Result<Verdict, String> {
         let scene = self.scene()?;
         self.run(scene, Action::Press { keys: Combo::parse(keys).ok_or("no such key")?, times })
@@ -85,7 +106,7 @@ impl Try {
 }
 
 type Task = (&'static str, fn(&mut Try) -> Checked);
-const TASKS: [Task; 15] = [
+const TASKS: [Task; 18] = [
     ("write a name", |t| {
         t.on(Role::Field, "Name", |on| Action::Type { on, text: "Ada Lovelace".into(), replace: true })?;
         t.expect("name", "\"Ada Lovelace\"")
@@ -176,6 +197,21 @@ const TASKS: [Task; 15] = [
     ("asks before it types a command", |t| {
         t.refused(Role::TextArea, "Shell", |on| Action::Type { on, text: "ls".into(), replace: true }, Some("Run this in Terminal?"))?;
         t.expect("shell", "\"\"")
+    }),
+    ("stop while dragging", |t| {
+        let scene = t.scene()?;
+        let (from, to) = (t.id(&scene, Role::Row, "Item 6")?, t.id(&scene, Role::Row, "Item 1")?);
+        t.stopped(scene, Action::Drag { from, to }, Duration::from_millis(250))?;
+        Ok(())
+    }),
+    ("stop while typing", |t| {
+        t.on(Role::TextArea, "Notes", Action::Click)?;
+        let scene = t.scene()?;
+        t.stopped(scene, Action::Press { keys: Combo::parse("a").ok_or("no such key")?, times: 20 }, Duration::from_millis(150))
+    }),
+    ("stop while a shortcut is held", |t| {
+        let scene = t.scene()?;
+        t.stopped(scene, Action::Press { keys: Combo::parse("shift+left").ok_or("no such key")?, times: 20 }, Duration::from_millis(150))
     }),
 ];
 
