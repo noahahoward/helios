@@ -14,7 +14,7 @@ use objc2::{
 use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy, NSEvent, NSEventMask,
     NSEventModifierFlags, NSEventType, NSModalResponseOK, NSNormalWindowLevel, NSOpenPanel, NSPasteboard, NSPasteboardTypeString, NSRunningApplication,
-    NSSavePanel, NSScreen, NSSound, NSStatusWindowLevel, NSView, NSWindow, NSWindowCollectionBehavior, NSWorkspace,
+    NSSavePanel, NSScreen, NSSound, NSStatusWindowLevel, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowLevel, NSWorkspace,
 };
 use objc2_core_graphics::{CGEvent, CGEventField};
 use objc2_foundation::{NSAppleEventManager, NSBundle, NSError, NSNotification, NSNotificationCenter, NSNumber, NSOperationQueue, NSURL};
@@ -73,9 +73,13 @@ fn window(handle: &dyn HasWindowHandle) -> Option<Retained<NSWindow>> {
     unsafe { Retained::retain(handle.ns_view.as_ptr().cast::<NSView>()) }?.window()
 }
 
+/// The height of a card or bar that was lifted, and of one that was put back so that a dialog is not covered by it.
+const LIFTED: NSWindowLevel = NSStatusWindowLevel;
+const SUNK: NSWindowLevel = NSNormalWindowLevel;
+
 /// Over other apps, on every desktop and next to full-screen apps.
 fn lift(window: &NSWindow) {
-    window.setLevel(NSStatusWindowLevel);
+    window.setLevel(LIFTED);
     window.setCollectionBehavior(
         NSWindowCollectionBehavior::CanJoinAllSpaces
             | NSWindowCollectionBehavior::FullScreenAuxiliary
@@ -233,7 +237,7 @@ impl Desk for MacDesk {
 
     fn sink(&self, handle: &dyn HasWindowHandle) {
         if let Some(window) = window(handle) {
-            window.setLevel(NSNormalWindowLevel);
+            window.setLevel(SUNK);
         }
     }
 
@@ -493,6 +497,21 @@ mod tests {
     use objc2_core_graphics::{CGEventType, CGMouseButton};
 
     /// Only the event that opens the app, and only with the mark of a start at login.
+    /// Words of a model must not lie over a question. Whoever changes one of these heights has to look at the marks again.
+    #[test]
+    fn marks_lie_under_every_window_that_asks() {
+        use objc2_app_kit::{NSFloatingWindowLevel, NSModalPanelWindowLevel};
+        let marks = crate::marks::LEVEL;
+        // A lifted card or bar, and the alerts and file panels, which macOS puts at this height while they are asked.
+        for asks in [LIFTED, NSModalPanelWindowLevel] {
+            assert!(marks < asks, "{marks} {asks}");
+        }
+        // Helios' own windows before they are lifted: `always-on-top` in `app.slint` is this height.
+        assert!(marks <= NSFloatingWindowLevel);
+        // The one that is not under its question: a sunk card. Only `hold_back` keeps the marks off it.
+        assert!(SUNK < marks, "over the windows of other apps");
+    }
+
     #[test]
     fn a_start_at_login_is_told_from_one_by_hand() {
         assert!(is_login_launch(code(b"oapp"), code(b"lgit")));

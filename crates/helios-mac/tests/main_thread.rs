@@ -169,7 +169,7 @@ fn overlay(main: objc2::MainThreadMarker, displays: &helios_platform::Displays) 
 fn marks(main: objc2::MainThreadMarker, displays: &helios_platform::Displays) {
     use helios_core::Rect;
     use helios_mac::{MacMarks, marks_width};
-    use helios_platform::marks::{Mark, Marks, Shape, Target};
+    use helios_platform::marks::{Mark, Marks, Shape, Slate, Target};
     use std::sync::Arc;
 
     assert!(marks_width("Save", 15.0) > 20.0 && marks_width("Save all of it", 15.0) > marks_width("Save", 15.0));
@@ -180,8 +180,22 @@ fn marks(main: objc2::MainThreadMarker, displays: &helios_platform::Displays) {
     marks.tick(1.0, &mut windows);
     let frames = windows.frames();
     assert!(frames.len() == 1 && frames[0].1.overlap(&button).is_some() && frames[0].1.width < bounds.width / 2.0, "{frames:?}");
-    assert!(windows.lets_everything_through());
+    assert!(windows.lets_everything_through() && windows.stays_in_place());
+    // While a question is open nothing is up, also what was added meanwhile, and afterwards it is all there again.
+    windows.hold_back(true);
+    assert!(windows.frames().is_empty(), "at once");
+    marks.add(Mark::new(Shape::Ring, Target::Area(button)), 1.0).expect("something to show");
+    marks.tick(2.0, &mut windows);
+    assert!(windows.frames().is_empty());
+    windows.hold_back(false);
+    assert!(windows.frames().len() == 1 && windows.stays_in_place());
+    windows.hold_back(true);
     marks.tick(60.0, &mut windows);
+    windows.hold_back(false);
+    assert!(windows.frames().is_empty(), "their time ran on");
+    marks.add(Mark::new(Shape::Ring, Target::Area(button)), 60.0).expect("something to show");
+    marks.tick(61.0, &mut windows);
+    marks.tick(90.0, &mut windows);
     assert!(windows.frames().is_empty());
 }
 

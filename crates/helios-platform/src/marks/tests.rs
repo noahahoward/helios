@@ -119,13 +119,38 @@ fn a_target_as_large_as_the_display_is_no_problem() {
 
 #[test]
 fn words_are_short_and_on_one_line() {
-    assert_eq!(tidy("  a\nb\tc\u{7}d  "), "a b c d");
-    let long = tidy(&"é".repeat(200));
-    assert_eq!((long.chars().count(), long.ends_with('…')), (MOST_WORDS, true));
+    assert_eq!(tidy("  a  b\tc\u{7}d  "), "a b c d");
+    assert!(may_say(&"é".repeat(MOST_WORDS)) && !may_say(&"é".repeat(MOST_WORDS + 1)), "never cut");
     assert!(place::lines(&"m".repeat(60), &*measure()).iter().all(|line| measure()(line, place::TEXT) <= 260.0));
     let mut marks = board();
     assert_eq!(marks.add(Mark::new(Shape::Label, Target::At(Point::new(1.0, 1.0))), 0.0), None, "nothing to say");
     assert_eq!(marks.add(Mark::new(Shape::Ring, Target::At(Point::new(f64::NAN, 1.0))), 0.0), None);
+}
+
+#[test]
+fn nothing_that_sounds_like_a_question_of_the_system_is_said() {
+    let mut marks = board();
+    let refused = [
+        "Click Allow",
+        "ALLOWED",
+        "Type your password",
+        "Use Touch  ID",
+        "OK",
+        "Press (ok).",
+        "Cancel",
+        "Install now",
+        "two\nlines",
+        "two\u{2028}lines",
+        "Al\u{200b}low",
+    ];
+    for words in refused {
+        assert!(!may_say(words), "{words:?}");
+        assert_eq!(marks.add(Mark::new(Shape::Ring, Target::At(Point::new(9.0, 9.0))).saying(words), 0.0), None, "{words:?}");
+    }
+    assert!(marks.is_empty());
+    for words in ["", "Look at this book", "Open the File menu", "Then press Save"] {
+        assert!(may_say(words), "{words:?}");
+    }
 }
 
 #[test]
@@ -181,6 +206,7 @@ impl Slate for Paper {
     fn draw(&mut self, sheets: &[Sheet]) {
         self.0.push(sheets.len());
     }
+    fn hold_back(&mut self, _: bool) {}
 }
 
 #[test]

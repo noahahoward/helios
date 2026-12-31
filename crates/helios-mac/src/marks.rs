@@ -6,8 +6,8 @@ use helios_core::{Point, Rect};
 use helios_platform::marks::{Item, Rgba, Sheet, Slate};
 use objc2::{AnyThread, MainThreadMarker, rc::Retained, runtime::AnyObject};
 use objc2_app_kit::{
-    NSAttributedStringNSStringDrawing, NSColor, NSFont, NSFontAttributeName, NSFontWeightSemibold, NSForegroundColorAttributeName, NSPanel,
-    NSStatusWindowLevel, NSStringDrawing,
+    NSAttributedStringNSStringDrawing, NSColor, NSFloatingWindowLevel, NSFont, NSFontAttributeName, NSFontWeightSemibold, NSForegroundColorAttributeName,
+    NSPanel, NSStringDrawing, NSWindowCollectionBehavior, NSWindowLevel,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{CGColor, CGMutablePath};
@@ -28,21 +28,36 @@ pub struct MacMarks {
     main: MainThreadMarker,
     visible: bool,
     windows: Vec<Window>,
+    /// What was to be shown last, for when it is no longer held back.
+    sheets: Vec<Sheet>,
+    is_held_back: bool,
 }
+
+/// Over the windows of other apps, and under every question: under Helios' own windows once they are lifted, and under the
+/// alerts and file panels of macOS. Over full-screen apps it gets by the way `panel` lets it join them, not by this height.
+/// Open menus, the menu bar and the Dock lie over it. A card that was sunk to the height of other windows lies under it, which
+/// is what `hold_back` is for.
+pub(crate) const LEVEL: NSWindowLevel = NSFloatingWindowLevel;
 
 impl MacMarks {
     pub fn new(main: MainThreadMarker) -> Self {
-        Self { main, visible: true, windows: vec![] }
+        Self { main, visible: true, windows: vec![], sheets: vec![], is_held_back: false }
     }
 
     /// Does everything as usual and shows nothing. For tests.
     pub fn hidden(main: MainThreadMarker) -> Self {
-        Self { main, visible: false, windows: vec![] }
+        Self { main, visible: false, windows: vec![], sheets: vec![], is_held_back: false }
     }
 
     /// Where the windows are, in points from the top left of the main display. For tests.
     pub fn frames(&self) -> Vec<(u32, Rect)> {
         self.windows.iter().map(|window| (window.display, window.frame)).collect()
+    }
+
+    /// Whether every window is at the height of marks and may join full-screen apps on every Space. For tests.
+    pub fn stays_in_place(&self) -> bool {
+        let joins = NSWindowCollectionBehavior::CanJoinAllSpaces | NSWindowCollectionBehavior::FullScreenAuxiliary;
+        self.windows.iter().all(|w| w.panel.level() == LEVEL && w.panel.collectionBehavior().contains(joins))
     }
 
     pub fn lets_everything_through(&self) -> bool {
@@ -52,6 +67,24 @@ impl MacMarks {
 
 impl Slate for MacMarks {
     fn draw(&mut self, sheets: &[Sheet]) {
+        self.sheets = sheets.to_vec();
+        if !self.is_held_back {
+            self.put_up(sheets);
+        }
+    }
+
+    fn hold_back(&mut self, on: bool) {
+        if std::mem::replace(&mut self.is_held_back, on) == on {
+            return;
+        }
+        let sheets = if on { vec![] } else { self.sheets.clone() };
+        self.put_up(&sheets);
+    }
+}
+
+impl MacMarks {
+    /// Makes the windows show exactly this.
+    fn put_up(&mut self, sheets: &[Sheet]) {
         self.windows.retain(|window| {
             let stays = sheets.iter().any(|sheet| sheet.display == window.display);
             if !stays {
@@ -62,8 +95,7 @@ impl Slate for MacMarks {
         for sheet in sheets {
             let at = self.windows.iter().position(|window| window.display == sheet.display).unwrap_or_else(|| {
                 let panel = panel(self.main, 1.0, 1.0, Some(&CALayer::new()));
-                // Under Helios' own windows: no words of a model may lie over a question it asks the user.
-                panel.setLevel(NSStatusWindowLevel - 1);
+                panel.setLevel(LEVEL);
                 self.windows.push(Window { display: sheet.display, panel, frame: sheet.frame });
                 self.windows.len() - 1
             });

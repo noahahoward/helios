@@ -126,6 +126,9 @@ pub struct Sheet {
 pub trait Slate {
     /// Shows these sheets and nothing else. With none, no window is left on the screen.
     fn draw(&mut self, sheets: &[Sheet]);
+    /// To be on for as long as any question of Helios is open, so that no words of a model lie over it or beside it: hides
+    /// every mark at once, without waiting for a `draw`, and shows none until it is lifted. Their time runs on.
+    fn hold_back(&mut self, on: bool);
 }
 
 /// The width of a line of words in the system's font at this size.
@@ -164,16 +167,28 @@ pub struct Marks {
     drawn: Vec<Sheet>,
 }
 
-/// One line, no control signs, at most `MOST_WORDS` signs.
+/// Words that the system's own questions and buttons are made of. A mark that says one of them could pass for a part of such a
+/// question or change what it seems to ask. This is a short list and no more: it does not know other languages or letters that
+/// only look alike. What keeps marks off Helios' own questions is `Slate::hold_back`.
+const NEVER_SAID: [&str; 5] = ["allow", "password", "touch id", "cancel", "install"];
+/// Only as a word of its own, because it is inside "look" and "book".
+const NEVER_ALONE: &str = "ok";
+
+/// Whether a mark may say this. Not: one of the words above, more than one line, signs that are not seen, or more than
+/// `MOST_WORDS` signs, because words that are cut can say something else than was meant.
+pub fn may_say(words: &str) -> bool {
+    let is_break = |c: char| matches!(c, '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}');
+    let is_unseen = |c: char| matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
+    let said = tidy(words).to_lowercase();
+    !words.chars().any(|c| is_break(c) || is_unseen(c))
+        && said.chars().count() <= MOST_WORDS
+        && !NEVER_SAID.iter().any(|never| said.contains(never))
+        && !said.split(|c: char| !c.is_alphanumeric()).any(|word| word == NEVER_ALONE)
+}
+
+/// Single spaces, no control signs.
 fn tidy(words: &str) -> String {
-    let words = words.split(|c: char| c.is_whitespace() || c.is_control()).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
-    if words.chars().count() <= MOST_WORDS {
-        return words;
-    }
-    let mut short: String = words.chars().take(MOST_WORDS - 1).collect();
-    short.truncate(short.trim_end().len());
-    short.push('…');
-    short
+    words.split(|c: char| c.is_whitespace() || c.is_control()).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
 fn is_usable(r: &Rect) -> bool {
@@ -204,9 +219,12 @@ impl Marks {
         self.entries.is_empty()
     }
 
-    /// Gives the number by which it can be taken away again. None if there is nothing to show: a `Label` without words, or
-    /// numbers that are no place.
+    /// Gives the number by which it can be taken away again. None if nothing is shown: words that `may_say` refuses, a `Label`
+    /// without words, or numbers that are no place.
     pub fn add(&mut self, mut mark: Mark, now: f64) -> Option<u32> {
+        if !may_say(&mark.words) {
+            return None;
+        }
         mark.words = tidy(&mark.words);
         mark.life = if mark.life.is_finite() { mark.life.clamp(SHORTEST, LONGEST) } else { LIFE };
         let entry = Entry { id: self.last_id + 1, born: now, ends: now + mark.life, is_hidden: false, is_gone: false, spot: None, mark };
