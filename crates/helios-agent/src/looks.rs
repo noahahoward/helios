@@ -3,9 +3,10 @@
 use helios_platform::App;
 
 /// What nobody can do by saying something.
-const HANDS: [&str; 33] = [
-    "click", "press", "hit", "tap", "open", "close", "play", "pause", "stop", "resume", "scroll", "type", "select", "move", "mute", "unmute", "launch",
-    "switch", "turn", "lower", "raise", "drag", "refresh", "reload", "skip", "send", "delete", "undo", "copy", "paste", "save", "zoom", "submit",
+const HANDS: [&str; 36] = [
+    "dismiss", "accept", "reject", "click", "press", "hit", "tap", "open", "close", "play", "pause", "stop", "resume", "scroll", "type", "select", "move",
+    "mute", "unmute", "launch", "switch", "turn", "lower", "raise", "drag", "refresh", "reload", "skip", "send", "delete", "undo", "copy", "paste", "save",
+    "zoom", "submit",
 ];
 /// What may be about the window, or may be answered in words.
 const EYES: [&str; 26] = [
@@ -36,7 +37,11 @@ const EYES: [&str; 26] = [
     "enter",
     "sort",
 ];
-const ABOUT_THE_SCREEN: [&str; 22] = [
+const ABOUT_THE_SCREEN: [&str; 26] = [
+    "get rid of",
+    "the headline",
+    "the cookie",
+    "the article",
     "my screen",
     "the screen",
     "on screen",
