@@ -3,6 +3,7 @@
 pub mod desk;
 pub mod displays;
 pub mod tree;
+pub mod voice;
 
 pub use desk::{Choice, Desk, DeskNews};
 pub use displays::{Display, Displays, edge_strips, from_bottom_left};
@@ -12,6 +13,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+pub use voice::{Clip, Listener, Mic, Sound, Speaker, Words};
 /// Bundle identifier on the Mac, program path or package name on Windows.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AppId(pub String);

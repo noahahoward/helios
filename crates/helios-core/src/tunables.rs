@@ -40,3 +40,24 @@ pub const QUIT_LIMIT: Duration = Duration::from_secs(2);
 /// How long a model stays after an answer, and after the bar was closed without a request.
 pub const MODEL_IDLE: Duration = Duration::from_secs(120);
 pub const MODEL_UNUSED: Duration = Duration::from_secs(20);
+/// Voice. How long somebody has to be quiet until the utterance is over, and how long one may be.
+pub const UTTERANCE_PAUSE: Duration = Duration::from_millis(700);
+pub const UTTERANCE_LONGEST: Duration = Duration::from_secs(60);
+/// Shorter sounds are a click or a cough. What was heard just before counts as part of the utterance.
+pub const UTTERANCE_START: Duration = Duration::from_millis(100);
+pub const UTTERANCE_BEFORE: Duration = Duration::from_millis(600);
+/// How long Helios waits for the final words before it takes those it has.
+pub const FINAL_WORDS: Duration = Duration::from_secs(2);
+/// Speaking for this long interrupts Helios.
+pub const INTERRUPT: Duration = Duration::from_millis(200);
+/// Listening ends after this long without anybody saying anything.
+pub const LISTEN_IDLE: Duration = Duration::from_secs(60);
+/// The microphone is given up if it stays silent like a dead one for this long.
+pub const SOUND_LOST: Duration = Duration::from_secs(5);
+/// Helios hears itself if this share of the words comes in the same order in what it said within this time, and the words were
+/// said while it spoke or shortly after.
+pub const ECHO_SHARE: f64 = 0.7;
+pub const ECHO_MEMORY: Duration = Duration::from_secs(10);
+pub const ECHO_AFTER: Duration = Duration::from_millis(1500);
+/// An echo does not begin later than this after the end.
+pub const ECHO_BEGINS: Duration = Duration::from_millis(300);

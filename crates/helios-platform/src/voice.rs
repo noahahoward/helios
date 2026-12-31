@@ -1,0 +1,76 @@
+//! Talking to Helios. Sound, listening and speaking know nothing of each other: only clips and words pass between them, so each
+//! can be another program or model. Clips are never written down, so nothing here can be printed.
+use crate::{Problem, Result};
+use std::{sync::Arc, time::Duration};
+
+/// A piece of sound, one channel, from -1 to 1.
+#[derive(Clone, Default, PartialEq)]
+pub struct Clip {
+    /// Samples per second.
+    pub rate: u32,
+    pub samples: Vec<f32>,
+}
+impl Clip {
+    pub fn lasts(&self) -> Duration {
+        Duration::from_secs_f64(self.samples.len() as f64 / f64::from(self.rate.max(1)))
+    }
+}
+
+pub enum Mic {
+    /// From now on it hears. If the system takes Helios' own voice out of the sound, `echo_is_removed`.
+    Open {
+        echo_is_removed: bool,
+    },
+    Clip(Clip),
+    /// It is closed.
+    Failed(Problem),
+}
+/// Microphone and loudspeaker, together, because only then can the system take Helios' own voice out of what it hears.
+/// Everything returns at once. What is told comes on any thread, and may still come shortly after the end.
+pub trait Sound: Send + Sync {
+    /// A problem at once if it is not allowed. It never asks for the permission.
+    fn open(&self, tell: Arc<dyn Fn(Mic) + Send + Sync>) -> Result<()>;
+    fn close(&self);
+    /// After what is still playing. `done` when it was heard or broken off.
+    fn play(&self, clip: Clip, done: Box<dyn FnOnce(Result<()>) + Send>);
+    /// Quiet within 150 ms. Nothing waits any more.
+    fn silence(&self);
+}
+
+/// What was understood of one utterance, which has the number given to `begin`.
+#[derive(Clone, PartialEq)]
+pub struct Words {
+    pub number: u32,
+    /// Everything of this utterance so far.
+    pub text: String,
+    pub is_final: bool,
+}
+/// Turns clips into words, on this computer only. Works only between `begin` and the final words.
+pub trait Listener {
+    /// Whether it is allowed and can work without the internet. It never asks for the permission.
+    fn ready(&self) -> Result<()>;
+    /// Clips from now on belong to this utterance.
+    fn begin(&self, number: u32, tell: Arc<dyn Fn(u32, Result<Words>) + Send + Sync>) -> Result<()>;
+    fn hear(&self, clip: &Clip);
+    /// No more clips. The final words follow, also if there are none, or a problem.
+    fn finish(&self);
+    /// Forgets everything.
+    fn cancel(&self);
+}
+
+/// Turns words into clips. Plays nothing.
+pub trait Speaker {
+    /// Returns at once. The answer comes on any thread.
+    fn speak(&self, words: &str, tell: Box<dyn FnOnce(Result<Clip>) + Send>);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clip_knows_how_long_it_is() {
+        assert_eq!(Clip { rate: 48_000, samples: vec![0.0; 4_800] }.lasts(), Duration::from_millis(100));
+        assert_eq!(Clip::default().lasts(), Duration::ZERO, "also without a rate");
+    }
+}
