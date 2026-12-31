@@ -40,3 +40,7 @@ pub const QUIT_LIMIT: Duration = Duration::from_secs(2);
 /// How long a model stays after an answer, and after the bar was closed without a request.
 pub const MODEL_IDLE: Duration = Duration::from_secs(120);
 pub const MODEL_UNUSED: Duration = Duration::from_secs(20);
+/// A question to the user that nobody answered ends after this time. That is never a yes.
+pub const CARD_EXPIRES: Duration = Duration::from_secs(300);
+/// Allow does nothing this long after its card appeared, so that nobody presses it with a click meant for something else.
+pub const ALLOW_WAITS: Duration = Duration::from_millis(500);

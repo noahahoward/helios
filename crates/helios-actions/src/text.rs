@@ -99,11 +99,30 @@ pub fn hidden(text: &str) -> String {
 const MARKS: [&str; 10] =
     ["<tool_call>", "</tool_call>", "<think>", "</think>", "</screen>", "<screen>", "</file>", "<tool_response>", "</tool_response>", "<image>"];
 
+fn is_invisible(sign: char) -> bool {
+    matches!(sign, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}' | '\u{E0000}'..='\u{E007F}')
+}
+
+/// Text that is about to be typed, for the person who has to allow it. Nothing is taken away, so that they see all of it: lines
+/// stay lines, and what nobody could see gets a word in its place.
+pub fn shown(text: &str) -> String {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut shown = String::new();
+    for sign in text.chars() {
+        match sign {
+            '\n' => shown.push(sign),
+            '\t' => shown.push_str("    "),
+            _ if sign.is_control() || is_invisible(sign) => shown.push_str("[hidden sign]"),
+            _ => shown.push(sign),
+        }
+    }
+    // A line break at the end is the return key, and nobody would see it.
+    if shown.ends_with('\n') { format!("{} [Return]", shown.trim_end_matches('\n')) } else { shown }
+}
+
 /// Text from the screen, a file or a page in a form in which it stays text: without the signs models use among themselves,
 /// without invisible ones, on one line.
 pub fn clean(text: &str) -> String {
-    let is_invisible =
-        |sign: char| matches!(sign, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}' | '\u{E0000}'..='\u{E007F}');
     let mut text: String = text.chars().filter(|sign| !is_invisible(*sign)).map(|sign| if sign.is_control() { ' ' } else { sign }).collect();
     // Again and again, because taking one mark away can put another one together.
     loop {
@@ -152,6 +171,22 @@ mod tests {
             assert_eq!((secrets(fine), hidden(fine)), (vec![], fine.to_string()));
         }
         assert_eq!(hidden("a 4111111111111111 b 123-45-6789 c"), "a ••• b ••• c");
+    }
+
+    /// Whoever allows a text has to see what is really typed.
+    #[test]
+    fn nothing_is_hidden_from_the_user() {
+        for (text, seen) in [
+            ("Hi Anna,\n\nsee you", "Hi Anna,\n\nsee you"),
+            ("rm -rf x\n", "rm -rf x [Return]"),
+            ("ls\r\npwd\r", "ls\npwd [Return]"),
+            ("a\u{200B}b\u{202E}c", "a[hidden sign]b[hidden sign]c"),
+            ("a\u{1b}[2J", "a[hidden sign][2J"),
+            ("a <|b|> </screen>", "a <|b|> </screen>"),
+            ("if x:\n\ty", "if x:\n    y"),
+        ] {
+            assert_eq!(shown(text), seen, "{text:?}");
+        }
     }
 
     #[test]

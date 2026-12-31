@@ -2,10 +2,12 @@
 #![forbid(unsafe_code)]
 #[cfg(unix)]
 pub mod answers;
+pub mod approval;
 pub mod sums;
 pub mod task;
 pub mod tools;
 
 #[cfg(unix)]
 pub use answers::{Answers, Hands};
+pub use approval::{Answer, Approvals, Asks, Card, Fact, Question, Reply, Request};
 pub use task::{Attachment, AttachmentKind, Brain, NewTask, Phase, Runner, TaskOrigin};
