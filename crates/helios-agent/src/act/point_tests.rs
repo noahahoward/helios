@@ -32,13 +32,16 @@ impl Sees {
     }
     /// What the model gets. `meanwhile` happens while it thinks.
     fn point(&mut self, action: Action, meanwhile: impl FnOnce(&Self), change: impl FnOnce(View) -> View) -> Result<Outcome> {
+        self.point_unless(action, meanwhile, change, &|_, _, _| false)
+    }
+    fn point_unless(&mut self, action: Action, meanwhile: impl FnOnce(&Self), change: impl FnOnce(View) -> View, doubts: &HasDoubts) -> Result<Outcome> {
         let mut scene = self.b.hand.read(&self.b.work.app)?;
         let mut sight = self.eyes.open();
         let view = sight.see(&scene, Instant::now(), &self.b.hand.arbiter).0.expect("a picture");
         scene.view = Some(Arc::new(change(Arc::try_unwrap(view).ok().expect("only one"))));
         meanwhile(self);
         let (epoch, stop) = (self.b.hand.arbiter.epoch(), self.b.hand.signal.token());
-        self.b.hand.act(&mut self.b.work, scene, &Step { action, expect: String::new() }, epoch, stop)
+        self.b.hand.act_unless(&mut self.b.work, scene, &Step { action, expect: String::new() }, (epoch, stop), doubts)
     }
     fn click(&mut self, action: Action) -> Outcome {
         self.point(action, |_| (), |view| view).unwrap()
@@ -384,4 +387,19 @@ fn presses_what_a_game_has_drawn_and_asks_about_everything_else() {
         s.click(MIDDLE);
         assert_eq!((s.has_clicked(), *asked.lock().unwrap()), (is_free, usize::from(!is_free)), "{words} {beside} {is_page}");
     }
+}
+
+/// The place is resolved only when it is acted on, and the model hears what really lies there.
+#[test]
+fn a_place_in_the_picture_gets_a_second_look() {
+    let mut s = Sees::new(vec![there(Role::Button, "Go live", 0)]);
+    s.b.answers(Answer::No);
+    let shown = std::sync::Mutex::new(vec![]);
+    let doubts = |_: &str, names: &str, _: &str| {
+        shown.lock().unwrap().push(names.to_string());
+        true
+    };
+    let outcome = s.point_unless(PLAY, |_| (), |view| view, &doubts).unwrap();
+    assert_eq!((outcome.verdict, s.has_clicked()), (Verdict::Declined, false), "{}", outcome.line);
+    assert_eq!(*shown.lock().unwrap(), ["Go live"]);
 }

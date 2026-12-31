@@ -259,6 +259,29 @@ impl Scene {
 
     /// Whether the user has to be asked. `hit` is what lies under a place in the picture, for actions that name a place.
     pub fn assess(&self, action: &Action, hit: Option<&Element>, moment: &Moment) -> Result<Assessment> {
+        self.with_facts(action, hit, moment, assess)
+    }
+
+    /// What a second look should be taken at before this is done: every name of what the rules say it would press, and what stands
+    /// beside it. None if everybody knows of each name that it is harmless.
+    pub fn worth_a_look(&self, action: &Action, hit: Option<&Element>, moment: &Moment) -> Result<Option<(Vec<String>, String)>> {
+        let names = self.with_facts(action, hit, moment, helios_actions::pressed)?;
+        let names: Vec<_> = names.iter().map(|name| clean(name)).filter(|name| !name.trim().is_empty()).collect();
+        let is_named = |element: &&Element| names.contains(&clean(&element.label));
+        // The button that return presses may be far from where the keyboard is.
+        let element = self.targets(action)?.0.or(hit).filter(is_named).or_else(|| self.tree.elements.iter().find(is_named));
+        let mut around = self.question(element);
+        // "OK" says nothing. The question above it does.
+        let is_plain = |name: &String| name.trim().chars().count() < 3 && around.is_empty() || helios_actions::is_known_harmless(name);
+        if names.iter().all(is_plain) {
+            return Ok(None);
+        }
+        around.extend(element.map(|element| self.nearby(element)).unwrap_or_default());
+        Ok(Some((names, around.join(", "))))
+    }
+
+    /// The one place that says what an action is about, for everything that judges it.
+    fn with_facts<T>(&self, action: &Action, hit: Option<&Element>, moment: &Moment, judge: impl FnOnce(&Facts) -> T) -> Result<T> {
         let (element, end_element) = self.targets(action)?;
         let element = element.or(hit);
         let (target, end) = (element.map(as_target), end_element.map(as_target));
@@ -308,7 +331,7 @@ impl Scene {
             is_expected_app: moment.is_expected_app,
             is_english: moment.is_english,
         };
-        Ok(assess(&facts))
+        Ok(judge(&facts))
     }
 
     /// All that is selected, not only the one that is acted on. Empty means: nobody knows.

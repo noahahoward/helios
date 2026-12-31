@@ -82,6 +82,9 @@ pub(crate) const DOUBTS: &str = "the model has doubts";
 const NO_SUCH_PATH: &str = "There is no file or folder at that path. Never make up a path.";
 pub(crate) const ONLY_WRITTEN: &str = ". It is only written there. Nothing was opened or searched yet: press return now";
 
+/// Of an app, the names of what would be pressed and what stands beside it: whether the user should rather be asked.
+pub type HasDoubts<'a> = dyn Fn(&str, &str, &str) -> bool + 'a;
+
 /// One task at work.
 pub struct Work {
     pub task: TaskId,
@@ -105,7 +108,7 @@ pub struct Work {
     /// The user was asked about something in this task.
     pub has_asked: bool,
     /// The model thinks that the action it is about to do may be hard to take back. It can add a question by that, and never lift one.
-    pub has_doubts: bool,
+    has_doubts: bool,
 }
 
 impl Work {
@@ -424,7 +427,20 @@ impl Hand {
     }
 
     /// `scene` is what the model saw. `epoch` is from the moment it was read.
-    pub fn act(&self, work: &mut Work, mut scene: Scene, step: &Step, epoch: Epoch, stop: StopToken) -> Result<Outcome> {
+    pub fn act(&self, work: &mut Work, scene: Scene, step: &Step, epoch: Epoch, stop: StopToken) -> Result<Outcome> {
+        self.act_unless(work, scene, step, (epoch, stop), &|_, _, _| false)
+    }
+
+    /// `has_doubts` says of an app, the names of what would be pressed there and what stands beside it whether the user should rather be
+    /// asked. It hears only of what the rules know nothing bad of.
+    pub fn act_unless(&self, work: &mut Work, scene: Scene, step: &Step, now: (Epoch, StopToken), has_doubts: &HasDoubts) -> Result<Outcome> {
+        work.has_doubts = false;
+        let outcome = self.act_once(work, scene, step, now, has_doubts);
+        work.has_doubts = false;
+        outcome
+    }
+
+    fn act_once(&self, work: &mut Work, mut scene: Scene, step: &Step, (epoch, stop): (Epoch, StopToken), has_doubts: &HasDoubts) -> Result<Outcome> {
         self.signal.check(stop)?;
         let action = &step.action;
         if self.approvals.is_open() {
@@ -442,14 +458,15 @@ impl Hand {
             return Ok(refused(scene, NO_SUCH_PATH));
         }
         // What lies there in a picture of the whole screen may belong to another app. Then that one's rules count.
-        scene = match self.elsewhere(work, scene, step, epoch, stop)? {
+        scene = match self.elsewhere(work, scene, step, (epoch, stop), has_doubts)? {
             elsewhere::Where::Done(outcome) => return Ok(*outcome),
             elsewhere::Where::Here(scene) => *scene,
         };
         if let Err(why) = self.aim(&mut scene, action) {
             return Ok(refused(scene, why));
         }
-        let first = self.judge(work, &scene, action)?;
+        let (first, looked_at) = self.weigh(work, &scene, action, has_doubts)?;
+        self.signal.check(stop)?;
         let mut epoch = epoch;
         // A yes for the whole task was not about what stands there in one moment.
         let mut is_for_task = false;
@@ -513,6 +530,12 @@ impl Hand {
                     "what the user agreed to looks different now. Look at it again."
                 };
                 return Ok(refused(now, why));
+            }
+            // The key would press another button by now, one that nobody has looked at.
+            if let Some(looked_at) = &looked_at
+                && self.worth_a_look(work, &now, &action)?.is_some_and(|(names, _)| names.iter().any(|name| !looked_at.contains(name)))
+            {
+                return Ok(refused(now, "the screen changed. Look at it again."));
             }
             // Every tab has the same address field.
             if let Action::Type { on, .. } = &action
@@ -628,11 +651,28 @@ impl Hand {
         !(self.goes_along)()
     }
 
+    fn hit(&self, scene: &Scene, action: &Action) -> Result<Option<Element>> {
+        if let Action::Menu(path) = action { self.reader.menu_item(&scene.tree.app, path) } else { Ok(None) }
+    }
+
+    /// The rules first, and then, for what they know nothing bad of, the second look. With the names it was taken at. No names if there
+    /// was no reason for one: the user is asked anyway, or about nothing at all.
+    fn weigh(&self, work: &mut Work, scene: &Scene, action: &Action, has_doubts: &HasDoubts) -> Result<(Assessment, Option<Vec<String>>)> {
+        let first = self.judge(work, scene, action)?;
+        if first.level != Level::Low || self.approvals.is_free() {
+            return Ok((first, None));
+        }
+        let Some((names, around)) = self.worth_a_look(work, scene, action)? else { return Ok((first, Some(vec![]))) };
+        work.has_doubts = has_doubts(&scene.tree.app.name, &names.join(" / "), &around);
+        Ok((self.judge(work, scene, action)?, Some(names)))
+    }
+
+    fn worth_a_look(&self, work: &Work, scene: &Scene, action: &Action) -> Result<Option<(Vec<String>, String)>> {
+        scene.worth_a_look(action, self.hit(scene, action)?.as_ref(), &self.moment(work, scene, action))
+    }
+
     pub(crate) fn judge(&self, work: &Work, scene: &Scene, action: &Action) -> Result<Assessment> {
-        let hit = match action {
-            Action::Menu(path) => self.reader.menu_item(&scene.tree.app, path)?,
-            _ => None,
-        };
+        let hit = self.hit(scene, action)?;
         let assessment = scene.assess(action, hit.as_ref(), &self.moment(work, scene, action))?;
         // Only looking around is never asked about.
         let acts = !matches!(action, Action::Look(_) | Action::Wait { .. } | Action::Hover(_) | Action::Scroll { .. });

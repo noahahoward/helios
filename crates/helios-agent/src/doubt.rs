@@ -16,6 +16,8 @@ Examples:
 "Show details" -> {"risk":"low"}
 "Mute" -> {"risk":"low"}"#;
 const LONGEST: usize = 120;
+/// All names of one control, so that a long one hides no other.
+const NAMES: usize = 400;
 
 /// A control as somebody sees it.
 pub struct Control<'a> {
@@ -26,8 +28,8 @@ pub struct Control<'a> {
 
 /// Whether the model would rather have the user asked. Without an answer it has no doubts: the rules have decided already.
 pub fn has_doubts(keeper: &Keeper, control: &Control, stop: (&StopSignal, StopToken)) -> bool {
-    let short = |text: &str| Json::text(text.chars().take(LONGEST).collect::<String>());
-    let said = format!("App: {}\nControl: {}\nBeside it: {}", short(control.app), short(control.label), short(control.around));
+    let short = |text: &str, most| Json::text(text.chars().take(most).collect::<String>());
+    let said = format!("App: {}\nControl: {}\nBeside it: {}", short(control.app, LONGEST), short(control.label, NAMES), short(control.around, LONGEST));
     let form = Form {
         start: "{\"risk\":\"".into(),
         rules: "root ::= (\"low\" | \"high\") \"\\\"}\"\n".into(),

@@ -3,6 +3,8 @@ use crate::approval::Asks;
 use helios_core::Hold;
 use helios_test::{FakeInput, FakeScreen, control};
 
+#[path = "act/doubt_tests.rs"]
+mod doubt;
 #[path = "act/point_tests.rs"]
 mod point;
 

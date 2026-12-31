@@ -688,40 +688,9 @@ impl Seat<'_> {
         }
     }
 
-    /// What a second look should be taken at before this is done: every name of what would be pressed, and what stands beside it. None if
-    /// the rules ask anyway, or if everybody knows of each name that it is harmless.
-    fn worth_a_look(&self, scene: &Scene, action: &Action, pressed: Option<&Element>) -> Option<(String, String)> {
-        let default = |keys: &helios_actions::Combo| keys.is("return") || keys.is("space");
-        let focused = || scene.tree.elements.iter().find(|element| element.states.contains(&State::Focused));
-        let may_do_much = |element: &&Element| {
-            matches!(element.role, Role::Button | Role::MenuItem | Role::SeenText | Role::Image | Role::Other | Role::Row | Role::Cell)
-                && !element.label.trim().is_empty()
-        };
-        let element = match action {
-            Action::Click(_) | Action::ClickAt { .. } => pressed,
-            Action::DoubleClick(on) => scene.element(on),
-            Action::Press { keys, .. } if default(keys) => focused(),
-            _ => None,
-        };
-        let element = element.filter(may_do_much);
-        let names: Vec<String> = match (action, element) {
-            (Action::Menu(path), _) => path.last().cloned().into_iter().collect(),
-            (_, Some(element)) => std::iter::once(&element.label).chain(&element.names).map(|name| clean(name)).collect(),
-            // The key presses the button that is marked for it, wherever the keyboard is.
-            (Action::Press { keys, .. }, None) if keys.is("return") => scene.tree.default_button.clone().into_iter().collect(),
-            (Action::ClickAt { .. }, None) => vec![scene.spot_in_words()],
-            _ => vec![],
-        };
-        let names: Vec<_> = names.into_iter().filter(|name| !name.trim().is_empty()).collect();
-        let is_plain = names.iter().all(|name| name.trim().chars().count() < 3 || helios_actions::is_known_harmless(name));
-        let is_low = || self.screen.hand.judge(&self.work, scene, action).is_ok_and(|assessment| assessment.level == helios_actions::Level::Low);
-        let around = element.map(|element| scene.nearby(element).join(", ")).unwrap_or_default();
-        (!is_plain && is_low()).then(|| (names.join(" / "), around))
-    }
-
     /// One action on the window the model has just seen. The line is for the model.
     /// `has_doubts` says of the app, the names on a control and what stands beside it whether the user should rather be asked.
-    pub fn act(&mut self, step: &Step, stop: StopToken, has_doubts: &dyn Fn(&str, &str, &str) -> bool) -> Result<String> {
+    pub fn act(&mut self, step: &Step, stop: StopToken, has_doubts: &crate::act::HasDoubts) -> Result<String> {
         let (scene, words, epoch) = self.now.take().ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;
         self.steps += 1;
         // Nobody writes into the address of a browser to leave it there, and small models forget the return key. With a line break at
@@ -858,13 +827,8 @@ impl Seat<'_> {
             Action::Click(on) => scene.other(on).is_some(),
             _ => pointed.is_some() && presses.is_none(),
         };
-        // Here it is certain what will be pressed: the number may have been another one, or a place in the picture.
-        let approvals = &self.screen.hand.approvals;
-        let worth = (!approvals.is_free() && !approvals.asks_always()).then(|| self.worth_a_look(&scene, &step.action, presses.as_ref())).flatten();
-        self.work.has_doubts = worth.is_some_and(|(names, around)| has_doubts(&scene.tree.app.name, &names, &around));
         let hand = &self.screen.hand;
-        let done_by_hand = hand.act(&mut self.work, scene, step, epoch, stop);
-        self.work.has_doubts = false;
+        let done_by_hand = hand.act_unless(&mut self.work, scene, step, (epoch, stop), has_doubts);
         match done_by_hand {
             Ok(mut outcome) => {
                 if let Some((at, view)) = pointed {

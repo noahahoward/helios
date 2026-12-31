@@ -722,6 +722,22 @@ pub fn is_known_harmless(name: &str) -> bool {
     is(words::without_key(name), words::PAGE_HARMLESS)
 }
 
+/// The names of everything that this would press, whichever way: a click, a key, a menu or a line break in a text. It is the same list
+/// the rules judge. What only leads to another page, moves a switch or takes text is not on it, and neither is what is dragged.
+pub fn pressed(facts: &Facts) -> Vec<String> {
+    if matches!(facts.action, Action::Drag { .. } | Action::DragAt { .. }) {
+        return vec![];
+    }
+    let does_much = |name: &Name| match name.role {
+        Role::Link => !leads_to_a_page(name.leads_to, facts.page_address),
+        Role::Field | Role::TextArea | Role::SecureField | Role::Checkbox | Role::Radio | Role::Popup | Role::Tab | Role::Slider | Role::Stepper => false,
+        _ => true,
+    };
+    let names = effects(facts).into_iter().filter_map(|effect| if let Press(name) = effect { Some(name) } else { None }).filter(does_much);
+    let all = names.flat_map(|name| std::iter::once(name.label).chain(name.others.iter().map(String::as_str)));
+    all.filter(|name| !name.trim().is_empty()).map(Into::into).collect()
+}
+
 pub fn assess(facts: &Facts) -> Assessment {
     let effects = effects(facts);
     let mut found = guards(facts, &effects);

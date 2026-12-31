@@ -51,6 +51,9 @@ fn beside(id: &str, name: &str, elements: Vec<Element>) -> Other {
 impl Sees {
     /// Looks at the whole screen, and acts on it.
     fn look_and(&mut self, action: Action, meanwhile: impl FnOnce(&Self)) -> Outcome {
+        self.look_and_unless(action, meanwhile, &|_, _, _| false)
+    }
+    fn look_and_unless(&mut self, action: Action, meanwhile: impl FnOnce(&Self), doubts: &HasDoubts) -> Outcome {
         let mut scene = self.b.hand.read(&self.b.work.app).unwrap();
         let mut sight = self.eyes.open();
         let screen = (DISPLAY, self.b.hand.hides());
@@ -58,7 +61,7 @@ impl Sees {
         assert!(scene.view.as_ref().is_some_and(|view| view.is_screen));
         meanwhile(self);
         let (epoch, stop) = (self.b.hand.arbiter.epoch(), self.b.hand.signal.token());
-        self.b.hand.act(&mut self.b.work, scene, &Step { action, expect: String::new() }, epoch, stop).unwrap()
+        self.b.hand.act_unless(&mut self.b.work, scene, &Step { action, expect: String::new() }, (epoch, stop), doubts).unwrap()
     }
     fn asked(&self, answer: Answer) -> Arc<std::sync::Mutex<Vec<(String, String)>>> {
         let asked = Arc::new(std::sync::Mutex::new(vec![]));
@@ -311,5 +314,30 @@ fn only_a_slider_of_the_system_is_dragged_and_only_along_itself() {
         let mut s = sees(vec![panel(vec![slider(), wifi.clone()])]);
         let outcome = s.look_and(action, |_| ());
         assert_eq!((outcome.verdict, s.has_clicked()), (Verdict::Refused, false), "{}", outcome.line);
+    }
+}
+
+/// In the window of another app and in a menu of the menu bar just as in the app of the task. Not for an icon, which only shows something.
+#[test]
+fn what_lies_elsewhere_gets_a_second_look_too() {
+    let live = item(Role::Button, "Go live", -100.0, 200.0);
+    let leave = item(Role::MenuItem, "Leave the network", 200.0, 2.0);
+    let trash = item(Role::Button, "Trash", -400.0, 950.0);
+    for (other, element, looks) in [
+        (beside("com.apple.Notes", "Notes", vec![live.clone()]), live, 1),
+        (Other { app: app(23, "com.example.tunnel", "Tunnel"), area: BAR, window: None, elements: vec![leave.clone()] }, leave, 1),
+        (dock(vec![trash.clone()]), trash, 0),
+    ] {
+        let mut s = sees(vec![other]);
+        let asked = s.asked(Answer::No);
+        let shown = std::sync::atomic::AtomicUsize::new(0);
+        let doubts = |_: &str, names: &str, _: &str| {
+            assert_eq!(names, element.label);
+            shown.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            true
+        };
+        let outcome = s.look_and_unless(at(&element), |_| (), &doubts);
+        assert_eq!((shown.into_inner(), asked.lock().unwrap().len()), (looks, looks), "{}: {}", element.label, outcome.line);
+        assert_eq!(outcome.verdict == Verdict::Declined, looks == 1, "{}", element.label);
     }
 }

@@ -2,7 +2,7 @@
 //! the rules for that app and that control judge it. A window of another app, or another window, goes the usual way once it is
 //! the one that is read. The Dock, the menu bar and Control Center have their own way here, because nothing there is brought to
 //! the front.
-use super::{Answer, COMES_UP, Hand, LOOKS, Outcome, Verdict, Work, declined, is_the_same, never, point, refused};
+use super::{Answer, COMES_UP, Hand, HasDoubts, LOOKS, Outcome, Verdict, Work, declined, is_the_same, never, point, refused};
 use crate::{
     eyes::View,
     scene::{Scene, Spot},
@@ -46,14 +46,14 @@ struct There {
 }
 
 impl Hand {
-    pub(super) fn elsewhere(&self, work: &mut Work, scene: Scene, step: &Step, epoch: Epoch, stop: StopToken) -> Result<Where> {
+    pub(super) fn elsewhere(&self, work: &mut Work, scene: Scene, step: &Step, (epoch, stop): (Epoch, StopToken), has_doubts: &HasDoubts) -> Result<Where> {
         let here = |scene| Ok(Where::Here(Box::new(scene)));
         let done = |outcome| Ok(Where::Done(Box::new(outcome)));
         if let Some((id, app, hit)) = named(&step.action).iter().find_map(|id| scene.other(id).map(|(app, hit)| (*id, app.clone(), hit.clone()))) {
             if !matches!(&step.action, Action::Click(on) | Action::RightClick(on) if on == id) {
                 return done(refused(scene, "what is in the Dock and the menu bar can only be clicked."));
             }
-            return done(self.press_listed(work, scene, app, hit, step, epoch, stop)?);
+            return done(self.press_listed(work, scene, app, hit, step, (epoch, stop), has_doubts)?);
         }
         let screen = || scene.view.clone().filter(|view| view.is_screen);
         if let Action::DragAt { from, to } = step.action {
@@ -92,7 +92,7 @@ impl Hand {
             let frame = theirs.tree.window.as_ref().map(|window| window.frame).unwrap_or_default();
             theirs.view = Some(Arc::new(view.of_window(frame)));
             let home = std::mem::replace(&mut work.app, owner);
-            let outcome = self.act(work, theirs, step, epoch, stop);
+            let outcome = self.act_once(work, theirs, step, (epoch, stop), has_doubts);
             if !matches!(&outcome, Ok(outcome) if matches!(outcome.verdict, Verdict::Confirmed | Verdict::Unexpected | Verdict::NoEffect)) {
                 work.app = home;
             }
@@ -104,20 +104,29 @@ impl Hand {
         let hit = hit.filter(|hit| is_bar || matches!(hit.role, Role::MenuItem | Role::Popup | Role::Symbol));
         if let Some(opens) = hit.as_ref().and_then(|hit| self.opens_from_dock(&owner, hit)) {
             return match opens {
-                Ok(action) => done(self.act(work, scene, &Step { action, expect: step.expect.clone() }, epoch, stop)?),
+                Ok(action) => done(self.act_once(work, scene, &Step { action, expect: step.expect.clone() }, (epoch, stop), has_doubts)?),
                 Err(why) => done(refused(scene, why)),
             };
         }
         let window = self.window_of(&owner, at);
-        done(self.press_there(work, scene, There { app: owner, at, hit, window, view: Some(view) }, step, epoch, stop)?)
+        done(self.press_there(work, scene, There { app: owner, at, hit, window, view: Some(view) }, step, (epoch, stop), has_doubts)?)
     }
 
     /// A control the model has chosen from the list of the Dock and the menu bar.
     #[allow(clippy::too_many_arguments)]
-    fn press_listed(&self, work: &mut Work, scene: Scene, app: App, hit: Element, step: &Step, epoch: Epoch, stop: StopToken) -> Result<Outcome> {
+    fn press_listed(
+        &self,
+        work: &mut Work,
+        scene: Scene,
+        app: App,
+        hit: Element,
+        step: &Step,
+        (epoch, stop): (Epoch, StopToken),
+        has_doubts: &HasDoubts,
+    ) -> Result<Outcome> {
         if let Some(opens) = self.opens_from_dock(&app, &hit) {
             return match opens {
-                Ok(action) => self.act(work, scene, &Step { action, expect: step.expect.clone() }, epoch, stop),
+                Ok(action) => self.act_once(work, scene, &Step { action, expect: step.expect.clone() }, (epoch, stop), has_doubts),
                 Err(why) => Ok(refused(scene, why)),
             };
         }
@@ -134,7 +143,7 @@ impl Hand {
         let at = hit.frame.center();
         let window = self.window_of(&app, at);
         let there = There { app, at, hit: Some(hit), window, view: None };
-        self.press_there(work, scene, there, &Step { action, expect: step.expect.clone() }, epoch, stop)
+        self.press_there(work, scene, there, &Step { action, expect: step.expect.clone() }, (epoch, stop), has_doubts)
     }
 
     /// Only a slider of the system's own panels is dragged, and only along itself.
@@ -328,13 +337,24 @@ impl Hand {
         point::looks_the_same(scene, since).map_err(|_| CHANGED)
     }
 
-    fn press_there(&self, work: &mut Work, home: Scene, there: There, step: &Step, epoch: Epoch, stop: StopToken) -> Result<Outcome> {
+    fn press_there(
+        &self,
+        work: &mut Work,
+        home: Scene,
+        there: There,
+        step: &Step,
+        (epoch, stop): (Epoch, StopToken),
+        has_doubts: &HasDoubts,
+    ) -> Result<Outcome> {
         let action = &step.action;
         let scene = Self::there(&there);
         if let Err(why) = point::looks_the_same(&scene, Instant::now()) {
             return Ok(refused(home, why));
         }
-        let assessment = self.judge(work, &scene, action)?;
+        // An icon in the Dock only opens or shows something. What stands in its menus does more.
+        let is_icon = there.app.id.0.eq_ignore_ascii_case("com.apple.dock") && there.hit.as_ref().is_some_and(|hit| hit.role != Role::MenuItem);
+        let (assessment, _) = self.weigh(work, &scene, action, if is_icon { &|_, _, _| false } else { has_doubts })?;
+        self.signal.check(stop)?;
         let mut epoch = epoch;
         if assessment.level != Level::Low {
             if let Some(outcome) = self.not_agreed(work, &scene, action, assessment, stop)? {
