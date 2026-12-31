@@ -12,9 +12,10 @@ repo=$(cd "$(dirname "$0")/.." && git remote get-url origin | sed -E 's#^(https:
 # 5 is GitHub's number for administrators of the repository. On a personal repository that is only the owner.
 owner='[{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]'
 
+# "update" is what keeps merging to the owner, also when somebody else may write and has approved.
 main_rules='{"name": "main belongs to the owner", "target": "branch", "enforcement": "active", "bypass_actors": '$owner',
   "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
-  "rules": [{"type": "deletion"}, {"type": "non_fast_forward"},
+  "rules": [{"type": "deletion"}, {"type": "non_fast_forward"}, {"type": "update"},
     {"type": "pull_request", "parameters": {"required_approving_review_count": 1, "require_code_owner_review": true,
       "dismiss_stale_reviews_on_push": true, "require_last_push_approval": false, "required_review_thread_resolution": false}}]}'
 tag_rules='{"name": "releases belong to the owner", "target": "tag", "enforcement": "active", "bypass_actors": '$owner',
