@@ -77,7 +77,7 @@ impl Hand {
         // No window: the Dock, the menu bar, a menu, the desktop.
         let hit = self.reader.at(&owner, at).ok().flatten();
         // Outside the system's own apps, only what stands in a menu is known without its window.
-        let hit = hit.filter(|hit| is_bar || matches!(hit.role, Role::MenuItem | Role::Popup));
+        let hit = hit.filter(|hit| is_bar || matches!(hit.role, Role::MenuItem | Role::Popup | Role::Symbol));
         if let Some(opens) = hit.as_ref().and_then(|hit| self.opens_from_dock(&owner, hit)) {
             return match opens {
                 Ok(action) => done(self.act(work, scene, &Step { action, expect: step.expect.clone() }, epoch, stop)?),

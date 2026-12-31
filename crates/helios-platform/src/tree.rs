@@ -413,6 +413,7 @@ fn word(role: Role) -> &'static str {
         Checkbox => "checkbox",
         Radio => "radio",
         Popup => "popup",
+        Symbol => "menu bar symbol",
         MenuItem => "menu item",
         Tab => "tab",
         Row => "row",

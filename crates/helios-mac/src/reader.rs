@@ -218,8 +218,8 @@ fn role(role: &str, subrole: &str) -> Role {
         ("AXCheckBox", _) => Role::Checkbox,
         ("AXRadioButton", _) => Role::Radio,
         ("AXPopUpButton" | "AXMenuButton", _) => Role::Popup,
-        // A symbol at the right of the menu bar only opens what belongs to it.
-        ("AXMenuBarItem", "AXMenuExtra") => Role::Popup,
+        // Until `extra_role` has seen more of it.
+        ("AXMenuBarItem", "AXMenuExtra") => Role::Symbol,
         ("AXMenuItem" | "AXMenuBarItem", _) => Role::MenuItem,
         ("AXDockItem", _) => Role::Button,
         ("AXRow", _) => Role::Row,
@@ -238,6 +238,26 @@ fn role(role: &str, subrole: &str) -> Role {
     }
 }
 
+/// Apple's own symbols in the menu bar that open a panel and do nothing else.
+const PANELS: [&str; 5] =
+    ["com.apple.menuextra.controlcenter", "com.apple.menuextra.clock", "com.apple.menuextra.battery", "com.apple.menuextra.sound", "com.apple.menuextra.wifi"];
+
+/// A symbol at the right of the menu bar counts as a list that opens only if that is sure: it has a menu, or it is one of
+/// Apple's few. `owner` is the app it belongs to.
+fn extra_role(owner: Option<&str>, identifier: &str, has_menu: bool) -> Role {
+    let is_system = matches!(owner, Some("com.apple.controlcenter" | "com.apple.systemuiserver"));
+    if has_menu || is_system && PANELS.contains(&identifier) { Role::Popup } else { Role::Symbol }
+}
+
+/// The identifier of the app this control belongs to.
+fn owner(node: &Ax) -> Option<String> {
+    let mut pid = 0;
+    // SAFETY: a valid element, and `pid` receives one number.
+    let status = unsafe { AXUIElementGetPid(raw(&node.0), &raw mut pid) };
+    let app = (status == kAXErrorSuccess).then(|| objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(pid))??;
+    app.bundleIdentifier().map(|id| id.to_string())
+}
+
 struct Reading;
 
 impl Source for Reading {
@@ -248,6 +268,10 @@ impl Source for Reading {
         let get = |wanted: &str| ASKED.iter().position(|name| *name == wanted).map_or(&None, |place| &answers[place]);
         let (kind, subrole) = (text(get("AXRole"))?, text(get("AXSubrole")).unwrap_or_default());
         let role = match role(&kind, &subrole) {
+            Role::Symbol => {
+                let has_menu = node.all("AXChildren", 4).iter().any(|child| self::kind(child).as_deref() == Some("AXMenu"));
+                extra_role(owner(node).as_deref(), &text(get("AXIdentifier")).unwrap_or_default(), has_menu)
+            }
             // Perhaps a password. Then its value is not even looked at.
             Role::Field if is_broken(get("AXSubrole")) => Role::SecureField,
             role => role,
@@ -770,6 +794,16 @@ impl ScreenReader for MacReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_symbol_that_surely_just_opens_counts_as_a_list() {
+        let apple = Some("com.apple.controlcenter");
+        assert_eq!(extra_role(apple, "com.apple.menuextra.wifi", false), Role::Popup);
+        assert_eq!(extra_role(Some("com.example.awake"), "", true), Role::Popup, "it has a menu");
+        assert_eq!(extra_role(Some("com.example.awake"), "com.apple.menuextra.wifi", false), Role::Symbol, "anybody can call itself so");
+        assert_eq!(extra_role(apple, "com.apple.menuextra.airdrop", false), Role::Symbol);
+        assert_eq!(extra_role(None, "", false), Role::Symbol);
+    }
 
     /// Strings stand for windows here: macOS compares both by what they mean and not by where they are kept.
     #[test]

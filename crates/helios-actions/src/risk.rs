@@ -204,6 +204,7 @@ fn is_address(facts: &Facts, target: &Target) -> bool {
 fn effects<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
     let target = facts.target;
     match facts.action {
+        Action::RightClick(_) if target.is_some_and(|target| target.role == Role::Symbol) => vec![Anything],
         Action::RightClick(_) | Action::Hover(_) | Action::Scroll { .. } | Action::Look(_) | Action::Wait { .. } => vec![Look],
         Action::OpenApp(_) if facts.is_expected_app || !facts.files.is_empty() && facts.files.iter().all(|file| files::is_installed(*file)) => {
             vec![Look]
@@ -291,6 +292,7 @@ fn press<'a>(facts: &Facts<'a>, target: Option<&'a Target>) -> Vec<Effect<'a>> {
         return vec![if is_finder(facts) { Land } else { Paste }];
     }
     let mut all = vec![Press(name(target))];
+    all.extend((target.role == Role::Symbol).then_some(Anything));
     if let Some(save) = facts.save.filter(|_| !target.role.is_content() && !is(&target.label, "cancel|new folder")) {
         all.push(Save(save.name.into()));
     }

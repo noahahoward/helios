@@ -730,3 +730,35 @@ fn the_parts_of_the_system() {
         assert_eq!(check(TEXTEDIT, menu(&["Apple", item]), None, |_| ()).0, Ask, "{item}");
     }
 }
+
+/// A symbol in the menu bar that has no menu and is not one of Apple's few may switch something at once.
+#[test]
+fn a_symbol_that_may_act_at_once() {
+    use {Category::*, Level::*};
+    let symbol = || on(Role::Symbol, "Caffeine");
+    for app in ["com.example.awake", CONTROL_CENTER] {
+        for action in [at(), click(), Action::RightClick("e1".into())] {
+            assert_eq!(check(app, action.clone(), symbol(), |_| ()).0, Ask, "{app} {action:?}");
+        }
+    }
+    assert_eq!(check("com.example.awake", click(), symbol(), |_| ()), (Ask, Unknown));
+    assert_eq!(check("com.example.awake", click(), on(Role::Popup, "Caffeine"), |_| ()), (Low, Nothing), "it has a menu");
+}
+
+#[test]
+fn password_managers_and_their_helpers() {
+    for app in [
+        "com.apple.Passwords.MenuBarExtra",
+        "com.1password.1password.helper",
+        "com.1password.1password-launcher",
+        "com.bitwarden.desktop.helper",
+        "com.nordsec.nordpass",
+        "me.proton.pass.electron",
+        "com.keepersecurity.passwordmanager",
+        "in.sinew.Enpass-Desktop",
+        "com.yubico.yubioath",
+        "io.ente.auth.mac",
+    ] {
+        assert_eq!(crate::Group::of(app), Some(crate::Group::Passwords), "{app}");
+    }
+}
