@@ -43,6 +43,7 @@ strip -S "$staged/Contents/MacOS/Helios" "$staged/Contents/Helpers/"*          #
 cp Engines/out/llama-server "$staged/Contents/Helpers/llama-server"
 cp -R App/Resources/ThirdParty "$staged/Contents/Resources/ThirdParty"
 cp Engines/out/engine-support.json update.sh "$staged/Contents/Resources/"   # what an update needs, see there
+[ ! -f App/update-signers ] || cp App/update-signers "$staged/Contents/Resources/"   # with it, updates have to be signed
 # Full paths: the tool goes on running and remembers the folder from which it was called first.
 said=$(xcrun actool "$PWD/App/AppIcon.icon" --compile "$PWD/$staged/Contents/Resources" --app-icon AppIcon --platform macosx \
   --minimum-deployment-target "$system" --output-partial-info-plist "$PWD/target/staged/icon.plist" 2>&1) || { echo "$said" >&2; exit 1; }
