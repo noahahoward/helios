@@ -631,7 +631,16 @@ fn whole_screen(file: &str) -> Result<(), Box<dyn Error>> {
     feed.stop();
     let reader = helios_mac::MacReader::default();
     let installed: Vec<_> = MacApps.installed().into_iter().filter_map(|(_, _, path)| path.canonicalize().ok()).collect();
-    for part in ["com.apple.dock", "com.apple.controlcenter", "com.apple.systemuiserver"] {
+    const PARTS: [&str; 3] = ["com.apple.dock", "com.apple.controlcenter", "com.apple.systemuiserver"];
+    // All at once, as for a model.
+    let running = MacApps.running();
+    let apps: Vec<_> = PARTS.iter().filter_map(|part| running.iter().find(|app| app.id.0.eq_ignore_ascii_case(part))).collect();
+    let pids: Vec<_> = apps.iter().map(|app| app.pid).collect();
+    let start = Instant::now();
+    let all = reader.bars(&pids);
+    let counts: Vec<_> = apps.iter().map(|app| format!("{} {}", all.iter().filter(|(pid, _)| *pid == app.pid).count(), app.id.0)).collect();
+    report += &format!("all together in {} ms: {}\n", since(start), counts.join(", "));
+    for part in PARTS {
         let Some(app) = MacApps.running().into_iter().find(|app| app.id.0.eq_ignore_ascii_case(part)) else { continue };
         let start = Instant::now();
         let elements: Vec<_> = reader.bars(&[app.pid]).into_iter().map(|(_, element)| element).collect();

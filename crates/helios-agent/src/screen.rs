@@ -236,7 +236,10 @@ impl Seat<'_> {
             };
         }
         let window = scene.tree.window.as_ref().map(|window| format!("window \"{}\"\n", clean(&window.title))).unwrap_or_default();
-        let words = window + &scene.outline();
+        let mut words = window + &scene.outline();
+        if closer.as_deref() == Some("screen") && scene.others.is_empty() {
+            words += "The Dock and the menu bar could not be read.\n";
+        }
         self.now = Some((scene, words.clone(), epoch));
         Ok(words)
     }
@@ -285,9 +288,7 @@ impl Seat<'_> {
         let mut hasher = DefaultHasher::new();
         (&words, format!("{:?}", step.action)).hash(&mut hasher);
         let key = hasher.finish();
-        if let Action::Look(at) = &step.action
-            && matches!(at.as_str(), "screen" | "window")
-        {
+        if let Action::Look(at) = &step.action {
             // Changes nothing. What came of the last action stays open, and looking for ever counts as failing.
             if self.has_looked {
                 self.failures += SAME_AGAIN;

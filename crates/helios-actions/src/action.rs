@@ -152,7 +152,7 @@ impl Choices {
             }
         }
         if self.can_look {
-            rules += &format!("look-id ::= {}\n", ids(&mut ["window", "screen"].into_iter().chain(self.any.iter().map(String::as_str))));
+            rules += &format!("look-id ::= {}\n", ids(&mut ["window", "screen"].into_iter()));
         }
         for (name, rule) in RULES {
             rules += &format!("{name} ::= {rule}\n");
@@ -202,7 +202,7 @@ impl Choices {
                 )
             }
             "open_path" => Action::OpenPath(text("path", 400).filter(|path| path.starts_with('/') || path.starts_with("~/"))?),
-            "look" => Action::Look(text("at", 8).filter(|at| at == "window" || at == "screen" || self.any.contains(at))?),
+            "look" => Action::Look(text("at", 8).filter(|at| at == "window" || at == "screen")?),
             "wait" => Action::Wait { seconds: small("seconds", 30)?, text: text("for", 60)? },
             "click_at" => {
                 let (x, y) = place("x", "y")?;
@@ -290,6 +290,7 @@ mod tests {
             r#""do":"menu","path":["File",3]"#,
             r#""do":"open_path","path":"../../etc""#,
             r#""do":"look","at":"e77""#,
+            r#""do":"look","at":"e1""#, // every control is in the list already
             r#""do":"wait","seconds":31,"for":"""#,
             r#""do":"click_at","x":1001,"y":5"#,
             r#""do":"click_at","x":-1,"y":5"#,

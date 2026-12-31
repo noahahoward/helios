@@ -55,7 +55,7 @@ impl Hand {
             }
             return done(self.press_listed(work, scene, app, hit, step, epoch, stop)?);
         }
-        let screen = || scene.view.clone().filter(|view| view.is_screen && !view.is_old());
+        let screen = || scene.view.clone().filter(|view| view.is_screen);
         if let Action::DragAt { from, to } = step.action {
             return match screen() {
                 Some(view) => done(self.drag_there(work, scene, view, from, to, step, epoch, stop)?),
@@ -63,7 +63,8 @@ impl Hand {
             };
         }
         let Action::ClickAt { x, y } = step.action else { return here(scene) };
-        let Some(view) = screen() else { return here(scene) };
+        // An old one is refused further on.
+        let Some(view) = screen().filter(|view| !view.is_old()) else { return here(scene) };
         let at = view.place(x, y);
         let owner = self.around.owner_at(at).and_then(|pid| self.apps.running().into_iter().find(|app| app.pid == pid));
         // It may be a question of the system.
@@ -120,6 +121,11 @@ impl Hand {
                 Err(why) => Ok(refused(scene, why)),
             };
         }
+        // Before the user is asked: a yes must not be for something that cannot be done.
+        let wanted: &[Native] = if matches!(step.action, Action::RightClick(_)) { &[Native::ShowMenu] } else { &[Native::Press, Native::Pick] };
+        if hit.role == Role::Slider || !wanted.iter().any(|native| hit.actions.contains(native)) {
+            return Ok(refused(scene, "it cannot be pressed from the list. Click it in the picture."));
+        }
         // Where it stands in the list of its own.
         let action = match step.action {
             Action::RightClick(_) => Action::RightClick("e1".into()),
@@ -145,6 +151,9 @@ impl Hand {
         stop: StopToken,
     ) -> Result<Outcome> {
         const ONLY: &str = "only a slider of the system's own panels can be dragged, from one place on it to another.";
+        if view.is_old() {
+            return Ok(refused(home, "the picture is too old. Look at the screen again."));
+        }
         let (at, end) = (view.place(from.0, from.1), view.place(to.0, to.1));
         let owner = self.around.owner_at(at).and_then(|pid| self.apps.running().into_iter().find(|app| app.pid == pid));
         let Some(owner) = owner.filter(|app| Group::of(&app.id.0) == Some(Group::System) && !self.is_closed(app)) else {

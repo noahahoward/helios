@@ -143,7 +143,10 @@ impl Scene {
                 .iter()
                 .enumerate()
                 .filter(|(_, other)| here(other))
-                .map(|(number, (_, element))| format!("e{} \"{}\"", first + number, clean(&element.label).chars().take(60).collect::<String>()))
+                // No quotation mark of its own, or a title could add entries that look like others.
+                .map(|(number, (_, element))| {
+                    format!("e{} \"{}\"", first + number, clean(&element.label).replace('"', "'").chars().take(60).collect::<String>())
+                })
                 .collect();
             if !names.is_empty() {
                 outline += &format!("{title}: {}\n", names.join(", "));
