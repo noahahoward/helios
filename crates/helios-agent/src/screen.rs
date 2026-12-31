@@ -6,7 +6,7 @@ use crate::{
     act::{Hand, Verdict, Work},
     scene::Scene,
 };
-use helios_actions::{Action, Choices, Step, text::clean};
+use helios_actions::{Action, Choices, Group, Step, text::clean};
 use helios_core::{Epoch, ErrorCode, Hold, Problem, Result, StopToken, id::TaskId};
 use helios_fast::Takeover;
 use helios_platform::{App, Element, State, Tree};
@@ -24,7 +24,7 @@ const SAME_AGAIN: usize = 3;
 /// Small models see that something has worked and still do not stop.
 const DONE_YET: &str = "\nIf that was all the user wanted, answer now. Otherwise do the next thing.";
 /// "Play" that has become "Pause", or a box that is on now.
-const UNDOES: &str = "not done: you have just pressed this and it has worked. Pressing it once more would undo it. If the user has what \
+const UNDOES: &str = "not done: you have just pressed this and it has worked. Pressing it once more would undo it or change nothing. If the user has what \
 they wanted, answer now.";
 const AGAIN: &str = "not done: you have tried exactly this on exactly this screen. Do something else, or ask the user.";
 
@@ -83,7 +83,9 @@ impl Screen {
         let start = task.starting_app.clone().or_else(front);
         let is_meant = |app: &App| app.name.to_lowercase() == name.trim().to_lowercase();
         let is_here = start.as_ref().is_some_and(is_meant);
-        let app = start.clone().ok_or_else(|| Problem::about(ErrorCode::AppNotFound, name))?;
+        // Right after a stop nobody may know. Then it begins anywhere and goes to the app that is meant.
+        let anywhere = || self.hand.apps.running().into_iter().find(|app| app.pid != self.hand.own_pid);
+        let app = start.clone().or_else(anywhere).ok_or_else(|| Problem::about(ErrorCode::AppNotFound, name))?;
         let mut work = Work::new(TaskId::new(), by_user, app);
         // From the first look on, everything is something from outside.
         work.has_read_outside = true;
@@ -124,6 +126,17 @@ impl Screen {
         let has_come = verdict == Some(Verdict::Confirmed);
         seat.last = None;
         Ok((has_come.then_some(seat), line, verdict))
+    }
+}
+
+/// What a small model does not think of by itself, for the kind of app it works in.
+pub(crate) fn hint(app: &App) -> &'static str {
+    match Group::of(&app.id.0) {
+        Some(Group::Browser) => {
+            "In a browser press these keys: cmd+t opens a new tab, cmd+w closes the tab, ctrl+tab goes to the next one, cmd+left goes back, and \
+             cmd+l goes to the address, where you write a page or words to search for and press return.\n"
+        }
+        _ => "",
     }
 }
 
@@ -236,7 +249,8 @@ impl Seat<'_> {
             self.pressed.as_ref().is_some_and(|(then, said)| {
                 let is_on = |element: &Element| element.states.contains(&State::On);
                 let is_same_place = then.role == now.role && then.frame == now.frame;
-                is_same_place && *said == self.work.by_user.len() && (then.label != now.label || is_on(then) != is_on(now))
+                let leads_there_again = !now.leads_to.is_empty() && now.leads_to == then.leads_to;
+                is_same_place && *said == self.work.by_user.len() && (then.label != now.label || is_on(then) != is_on(now) || leads_there_again)
             })
         };
         if presses.as_ref().is_some_and(has_flipped) {

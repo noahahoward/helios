@@ -303,8 +303,9 @@ impl Answers {
                         say_more(
                             &mut now,
                             &format!(
-                                "[{mark} begins: screen of {}]\n{window}\n[{mark} ends]\n{more}The user wants: {}",
+                                "[{mark} begins: screen of {}]\n{window}\n[{mark} ends]\n{}{more}The user wants: {}",
                                 sits.work.app.name,
+                                screen::hint(&sits.work.app),
                                 wish(&by_user, said_before)
                             ),
                         );

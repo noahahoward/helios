@@ -719,3 +719,51 @@ fn an_app_that_is_in_front_already_is_in_front() {
     let b = Bench::new("front", bold(), &[USE, &claims("It is in front.", "done")]);
     assert_eq!((b.last("bring TextEdit to the front"), b.asked().len()), (done("It is in front."), 2));
 }
+
+/// The model wrote sentences about what it expected, read "something else happened", and pressed the same link four times.
+#[test]
+fn a_sentence_about_what_was_expected_is_understood() {
+    let click = |expect: &str| format!(r#"{{"say":"","do":"click","on":"e1","expect":"{expect}"}}"#);
+    for (expect, is_so) in [("A new tab should open in TextEdit.", true), ("The new tab is loaded", true), ("The letter was sent to Ben", false)] {
+        let b = Bench::new("sentence", vec![control(Role::Button, "Plus", 0)], &[USE, &click(expect), &says("There it is.")]);
+        b.screen.on_press("Plus", |world| world.tree.window.as_mut().unwrap().title = "New Tab - TextEdit".into());
+        let end = b.last("open a new tab");
+        assert_eq!(matches!(end, Phase::Done(_)), is_so, "{expect}: {end:?}");
+    }
+}
+
+#[test]
+fn a_link_that_leads_to_the_same_place_is_followed_once() {
+    let home = || {
+        vec![
+            Element { leads_to: "https://example.com/".into(), actions: vec![helios_platform::Action::Press], ..control(Role::Link, "Home", 0) },
+            control(Role::Text, "1", 1),
+        ]
+    };
+    let b = Bench::new("same-link", home(), &[USE, CLICK, CLICK, &says("This is the start page.")]);
+    b.screen.on_press("Home", |world| world.tree.elements[1] = control(Role::Text, "other videos", 1));
+    b.last("go to the start page");
+    assert!(b.asked()[3].contains("you have just pressed this"), "{}", b.asked()[3]);
+}
+
+/// After a stop nobody knew any more from where the user had asked, and "there is no app called Brave Browser".
+#[test]
+fn an_app_is_found_although_nobody_knows_where_the_user_was() {
+    let b = Bench::new("no-start", bold(), &[USE, &says("Here it is.")]);
+    b.screen.world().installed.push((AppId("com.apple.TextEdit".into()), "TextEdit".into(), "/Applications/TextEdit.app".into()));
+    b.screen.world().front = App { pid: 1, id: AppId("helios".into()), name: "Helios".into() };
+    let phases = Mutex::new(vec![]);
+    b.answers.run(NewTask::new("go to TextEdit"), b.signal.token(), &|phase| lock(&phases).push(phase));
+    assert!(b.screen.log().contains(&"open com.apple.TextEdit".into()), "{:?}", b.asked().last());
+}
+
+#[test]
+fn a_browser_comes_with_its_shortcuts() {
+    let b = Bench::new("hint", bold(), &[USE, &says("Yes.")]);
+    b.last("can you open a new tab?");
+    assert!(!b.asked()[1].contains("cmd+t"));
+    let b = Bench::new("hint-browser", bold(), &[USE, &says("Yes.")]);
+    b.screen.world().tree.app.id = AppId("com.brave.Browser".into());
+    b.last("can you open a new tab?");
+    assert!(b.asked()[1].contains("cmd+t opens a new tab"));
+}

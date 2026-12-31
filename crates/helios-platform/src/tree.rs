@@ -39,7 +39,7 @@ pub struct Thing {
 }
 
 pub trait Source {
-    type Node;
+    type Node: Clone;
     /// None if it is gone.
     fn look(&self, node: &Self::Node) -> Option<Thing>;
     /// What is in it, at most so many, and how many rows there are that are not on the screen. None if that could not be read,
@@ -103,6 +103,8 @@ struct Walk<'a, S: Source> {
     /// Something that belongs to the name put together last could not be read.
     is_blurred: bool,
     found: Vec<Element>,
+    /// Web pages are read last. A long one would leave no room for the tabs and buttons of the browser around it.
+    pages: Vec<(S::Node, Place)>,
 }
 
 /// Where the walk is.
@@ -115,6 +117,8 @@ struct Place {
     within: Context,
     /// The name of the control or row around it. The same words need not be listed again.
     said: Option<String>,
+    /// It stands in a page that was put off and is read now.
+    is_put_off: bool,
 }
 
 /// Larger than all displays together.
@@ -149,7 +153,7 @@ fn is_closed(role: Role) -> bool {
 pub fn again<S: Source>(source: &S, node: &S::Node) -> Option<(Thing, String)> {
     let total = std::time::Duration::from_millis(500);
     let limits = Limits { visited: 1, listed: 1, depth: 1, children: ROW_LOOKS, total };
-    let mut walk = Walk { source, limits, end: Instant::now() + total, visited: 0, is_cut: false, is_blurred: false, found: vec![] };
+    let mut walk = Walk { source, limits, end: Instant::now() + total, visited: 0, is_cut: false, is_blurred: false, found: vec![], pages: vec![] };
     let mut thing = source.look(node)?;
     let inside = source.inside(node, &thing, limits.children).map(|(inside, _)| inside);
     let label = walk.label(&thing, inside.as_deref());
@@ -186,10 +190,13 @@ pub fn unseen(thing: Thing, label: String) -> Element {
 
 /// Reads from the first root to the last. The second value is true if not everything could be read.
 pub fn read<S: Source>(source: &S, roots: Vec<S::Node>, seen: Rect, within: Context, limits: Limits) -> (Vec<Element>, bool) {
-    let mut walk = Walk { source, limits, end: Instant::now() + limits.total, visited: 0, is_cut: false, is_blurred: false, found: vec![] };
-    let place = Place { depth: 0, indent: 0, seen, within, said: None };
+    let mut walk = Walk { source, limits, end: Instant::now() + limits.total, visited: 0, is_cut: false, is_blurred: false, found: vec![], pages: vec![] };
+    let place = Place { depth: 0, indent: 0, seen, within, said: None, is_put_off: false };
     for root in roots {
         walk.visit(&root, place.clone());
+    }
+    for (page, place) in std::mem::take(&mut walk.pages) {
+        walk.visit(&page, Place { is_put_off: true, ..place });
     }
     (walk.found, walk.is_cut)
 }
@@ -213,6 +220,9 @@ impl<S: Source> Walk<'_, S> {
         };
         if thing.is_ornament {
             return;
+        }
+        if thing.is_page && !place.is_put_off {
+            return self.pages.push((node.clone(), place));
         }
         if thing.is_overlay {
             place.seen = EVERYWHERE;
@@ -592,6 +602,18 @@ mod tests {
             "menu bar: Finder, File\ne1 button \"Back\" (disabled)\ne2 field \"Search\" = \"\"\ne3 list \"Files\"\n e4 row \"report.pdf · 2.1 MB · Today\" (selected)\n \
              e5 row \"notes.txt · 4 KB · Today\"\n … 212 more rows, scroll to see them\ne6 button \"Share\"\ne7 checkbox \"Show extensions\" (on)\ne8 text \"Two items\"\n"
         );
+    }
+
+    /// Seen by the owner: a full page left no room for the tabs of the browser, and the model pressed something else for "New Tab".
+    #[test]
+    fn a_long_page_does_not_push_out_what_is_around_it() {
+        let links = (0..50).map(|i| fake(Role::Link, &format!("Link {i}"), vec![])).collect();
+        let page = with(fake(Role::Area, "", links), |area| area.is_page = true);
+        let window = fake(Role::Group, "", vec![page, fake(Role::Button, "New Tab", vec![])]);
+        let (found, is_cut) = walk(&window, Limits { listed: 20, ..LIMITS }, &Pretend::default());
+        assert!(is_cut && found.len() == 20);
+        assert_eq!((found[0].label.as_str(), found[0].in_page), ("New Tab", false));
+        assert!(found[1..].iter().all(|element| element.in_page));
     }
 
     #[test]
