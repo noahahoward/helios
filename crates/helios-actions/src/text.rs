@@ -8,12 +8,13 @@ pub enum Secret {
     PrivateKey,
 }
 
-const KEYS: [&str; 6] = ["sk-", "ghp_", "github_pat_", "AKIA", "xoxb-", "xoxp-"];
+const KEYS: [&str; 11] = ["sk-", "ghp_", "github_pat_", "AKIA", "xoxb-", "xoxp-", "sk_live_", "rk_live_", "AIza", "glpat-", "npm_"];
 
 /// Where in the text secrets stand, in bytes.
 fn places(text: &str) -> Vec<(Secret, usize, usize)> {
     let mut found = vec![];
-    if let Some(start) = text.find("-----BEGIN ").filter(|start| text[*start..].contains("PRIVATE KEY-----")) {
+    if let Some(start) = text.find("-----BEGIN ").filter(|start| ["PRIVATE KEY-----", "PRIVATE KEY BLOCK-----"].iter().any(|end| text[*start..].contains(end)))
+    {
         let end = text[start..].rfind("-----").map_or(text.len(), |end| start + end + 5);
         found.push((Secret::PrivateKey, start, end));
     }
@@ -141,6 +142,8 @@ mod tests {
             ("ssn 123-45-6789", Secret::SocialSecurity),
             ("key: sk-abcdefghijklmnop1234", Secret::AccessKey),
             ("AKIAIOSFODNN7EXAMPLE", Secret::AccessKey),
+            ("AIzaabcdefghijklmnop1", Secret::AccessKey),
+            ("-----BEGIN PGP PRIVATE KEY BLOCK-----\nabc\n-----END PGP PRIVATE KEY BLOCK-----", Secret::PrivateKey),
             ("-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----", Secret::PrivateKey),
         ] {
             assert_eq!(secrets(text), [secret], "{text}");

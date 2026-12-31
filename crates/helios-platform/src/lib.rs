@@ -48,6 +48,8 @@ pub trait NativeElement: Send + Sync {
 pub struct Element {
     pub role: Role,
     pub label: String,
+    /// Everything else it is called, and the words on its face. The rules look at all of them.
+    pub names: Vec<String>,
     pub value: Option<String>,
     pub frame: Rect,
     pub visible: Option<Rect>,

@@ -69,7 +69,9 @@ impl Context {
     /// One step further in.
     pub fn enter(&mut self, thing: &Thing, label: &str) {
         self.around += &format!("/{:?}", thing.role).to_lowercase();
-        for name in [label, &cut(&thing.identifier, LONGEST_LABEL)] {
+        // The title of a window or a page says what is in it and not what it is: "Terminal commands.txt" is no terminal.
+        let title = if thing.is_window || thing.is_page { "" } else { label };
+        for name in [title, &cut(&thing.identifier, LONGEST_LABEL)] {
             if !name.is_empty() {
                 self.around += &format!(" {name}");
             }
@@ -195,8 +197,11 @@ impl<S: Source> Walk<'_, S> {
                 Role::TextArea => thing.value.as_deref().map(|value| cut(value, LONGEST_TEXT)),
                 _ => thing.value.as_deref().map(|value| cut(value, LONGEST_VALUE)),
             };
+            let names = self.other_names(&thing, &label, &inside);
+            thing.is_broken |= self.is_blurred;
             self.found.push(Element {
                 role: thing.role,
+                names,
                 label: if thing.role == Role::Text { text } else { label.clone() },
                 value,
                 frame: thing.frame.unwrap_or_default(),
@@ -258,6 +263,25 @@ impl<S: Source> Walk<'_, S> {
             label = "Search".into();
         }
         label
+    }
+
+    /// What else a control is called. A page can name a button "Next" and write "Pay" on it.
+    fn other_names(&mut self, thing: &Thing, label: &str, inside: &[S::Node]) -> Vec<String> {
+        if thing.role.is_content() {
+            return vec![];
+        }
+        let (mut names, mut looks) = (vec![], ROW_LOOKS);
+        if is_closed(thing.role) {
+            self.texts(inside, &mut names, &mut looks);
+        }
+        names.extend(thing.names.iter().map(|name| cut(name, usize::MAX)));
+        names.retain(|name| !name.is_empty() && name != label && !label.split(" · ").any(|part| part == name));
+        names.iter_mut().for_each(|name| {
+            self.is_blurred |= name.chars().count() > LONGEST_NAME;
+            *name = cut(name, LONGEST_NAME);
+        });
+        names.dedup();
+        names
     }
 
     /// The words inside a row or a control without a name.
@@ -536,7 +560,7 @@ mod tests {
         let source = (&Pretend::default(), std::marker::PhantomData);
         let alone = |within| read(&source, vec![&shell], WINDOW, within, LIMITS).0.remove(0);
         let element = alone(within);
-        assert_eq!((element.around.as_str(), element.in_page, element.is_sure), ("window/group Panel workbench.panel.terminal", true, true));
+        assert_eq!((element.around.as_str(), element.in_page, element.is_sure), ("window/group workbench.panel.terminal", true, true));
         assert!(!alone(Context::unknown()).is_sure);
         // One name around it that could not be read is enough, also in the middle of a whole window.
         let hidden = with(fake(Role::Group, "", vec![fake(Role::TextArea, "zsh", vec![])]), |group| group.is_broken = true);
@@ -545,6 +569,17 @@ mod tests {
         let row = fake(Role::Row, "", vec![text("Invoice"), with(text(""), |word| word.is_broken = true)]);
         assert!(!walk(&row, LIMITS, &Pretend::default()).0[0].is_sure);
         assert!(!walk(&with(fake(Role::Button, "", vec![]), |button| button.is_broken = true), LIMITS, &Pretend::default()).0[0].is_sure);
+    }
+
+    #[test]
+    fn the_rules_get_every_name() {
+        let next = with(fake(Role::Button, "Next", vec![text("Pay €30 now")]), |button| button.names.push("Deletes everything".into()));
+        let found = walk(&next, LIMITS, &Pretend::default()).0;
+        assert_eq!((found[0].label.as_str(), found[0].names.join("|").as_str()), ("Next", "Pay €30 now|Deletes everything"));
+        let plain = fake(Role::Button, "Save", vec![text("Save")]);
+        assert!(walk(&plain, LIMITS, &Pretend::default()).0[0].names.is_empty());
+        let hidden = fake(Role::Button, "Next", vec![with(text("Pay"), |word| word.is_broken = true)]);
+        assert!(!walk(&hidden, LIMITS, &Pretend::default()).0[0].is_sure);
     }
 
     #[test]
@@ -591,7 +626,7 @@ mod tests {
         let button = fake(Role::Button, "Buy", vec![]);
         let page = with(fake(Role::Area, "Shop", vec![fake(Role::Group, "", vec![button])]), |area| area.is_page = true);
         let found = walk(&page, LIMITS, &Pretend::default()).0;
-        assert_eq!((found[1].around.as_str(), found[0].in_page, found[1].in_page), ("window/area Shop/group", false, true));
+        assert_eq!((found[1].around.as_str(), found[0].in_page, found[1].in_page), ("window/area/group", false, true), "no titles");
         // However long the names around it are, the nearest one is still there.
         let long = "very long name ".repeat(10);
         let shell = with(fake(Role::Group, "", vec![fake(Role::TextArea, "zsh", vec![])]), |group| group.identifier = "workbench.panel.terminal".into());
