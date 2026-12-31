@@ -168,6 +168,15 @@ fn write_down(keeper: &Keeper, rules: Option<&str>, number: u32, clips: &Receive
     }
 }
 
+/// Writes down once what was said in a piece of sound that is not the user's own, such as that of a film. So it may be in any
+/// language the model knows, and empty means that nobody spoke.
+pub fn written_down(keeper: &Keeper, clip: &Clip, stop: (&StopSignal, StopToken)) -> Result<String> {
+    let any: Vec<_> = LANGUAGES.iter().map(|(code, _)| (*code).to_string()).collect();
+    let sound = Message { speaker: Speaker::User, parts: vec![Part::Wav(wav(clip.rate, &clip.samples))] };
+    let rules = rules(&any).expect("there are languages");
+    keeper.ask_by_rules(&[sound], LONGEST, &rules, stop).map(|answer| only_words(&answer.text).to_string())
+}
+
 impl Listener for Dictation {
     /// Somebody is about to speak, so the model begins to load.
     fn ready(&self) -> Result<()> {
@@ -346,6 +355,16 @@ mod tests {
         b.dictation.begin(1, b.tell.clone()).unwrap();
         b.voice.understands("hello", true);
         assert_eq!(b.next().text, "hello");
+    }
+
+    #[test]
+    fn writes_down_a_film_in_whatever_language_it_is() {
+        let b = Bench::new("film", &["language German<asr_text>Guten Tag. ", "language None<asr_text>"], true);
+        let (signal, keeper) = (StopSignal::default(), &b.dictation.keeper);
+        let said = || written_down(keeper, &speech(100), (&signal, signal.token())).unwrap();
+        assert_eq!((said(), said()), ("Guten Tag.".to_string(), String::new()));
+        let asked = b.engine.asked.lock().unwrap();
+        assert!(asked[0].contains("input_audio") && asked[0].contains("English") && asked[0].contains("German") && asked[0].contains("None<asr_text>"));
     }
 
     #[test]

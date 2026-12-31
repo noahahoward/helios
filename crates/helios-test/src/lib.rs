@@ -3,6 +3,7 @@
 #[cfg(unix)]
 mod engine;
 mod feed;
+mod hear;
 mod input;
 #[cfg(unix)]
 mod outside;
@@ -12,6 +13,7 @@ mod voice;
 #[cfg(unix)]
 pub use engine::ScriptedEngine;
 pub use feed::FakeFeed;
+pub use hear::FakeHears;
 use helios_core::{ErrorCode, Problem, Result, settings::Keys};
 use helios_platform::{
     Allowed, App, AppId, Apps, Away, Choice, Cursor, Desk, DeskNews, Display, Displays, Overlay, Permission, Permissions, Point, Rect, SessionNews, Shortcut,

@@ -13,7 +13,7 @@ pub mod outside;
 
 pub use chat::{Answer, Form, Message, Part, Speaker, Way};
 #[cfg(unix)]
-pub use dictation::Dictation;
+pub use dictation::{Dictation, written_down};
 #[cfg(unix)]
 pub use keeper::{Keeper, Model, Room, State};
 #[cfg(unix)]
