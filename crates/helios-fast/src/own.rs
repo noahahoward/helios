@@ -357,7 +357,8 @@ fn is_blind(node: &Json) -> bool {
     let name = text(node, "nodeName");
     let list = |name: &str| node.get(name).and_then(Json::as_list).unwrap_or_default();
     let is_deeper = list("children").is_empty() && matches!(node.get("childNodeCount"), Some(Json::Int(1..)));
-    ["IFRAME", "FRAME", "OBJECT", "EMBED", "CANVAS"].contains(&name.as_str())
+    ["IFRAME", "FRAME", "OBJECT", "EMBED", "CANVAS"].iter().any(|frame| name.eq_ignore_ascii_case(frame))
+        || node.get("frameId").is_some()
         || node.get("contentDocument").is_some()
         || list("shadowRoots").iter().any(|root| text(root, "shadowRootType") != "user-agent")
         || is_deeper

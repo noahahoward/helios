@@ -5,7 +5,7 @@ use crate::{
     Reading,
     window::{End, Here, Leave, No, Spot, Which, Window, WindowTarget, say},
 };
-use helios_actions::{Action, Combo, Facts, Level, assess};
+use helios_actions::{Action, Combo, Facts, Level, assess, text::Pieces};
 use helios_core::{Hold, Json};
 use helios_platform::{Input, UserEvents};
 use std::{
@@ -51,9 +51,6 @@ impl Grant {
         self.private = Some(words.into_iter().collect());
         self
     }
-    fn carries_private(&self, text: &str) -> bool {
-        self.private.as_ref().is_none_or(|private| text.split(|sign: char| !sign.is_alphanumeric()).any(|word| private.contains(&word.to_lowercase())))
-    }
     pub fn verb(mut self, verb: Verb) -> Self {
         self.verbs.push(verb);
         self
@@ -69,7 +66,7 @@ pub struct Gate<'a> {
     /// What has the keyboard and when that was seen, if nothing was done since.
     here: Option<(Here, Instant)>,
     has_typed: bool,
-    typed: String,
+    typed: Pieces,
     over: Option<End>,
     pub start: Instant,
     pub actions: u32,
@@ -86,7 +83,7 @@ impl<'a> Gate<'a> {
             (input, now)
         });
         let app = window.app().to_string();
-        Self { window, grant, leave, user, app, here: None, has_typed: false, typed: String::new(), over: None, start, actions: 0, looks: 0 }
+        Self { window, grant, leave, user, app, here: None, has_typed: false, typed: Pieces::default(), over: None, start, actions: 0, looks: 0 }
     }
 
     /// Whether anything may go on. Looks at the user's hands itself, because at this speed 33 ms are many actions. Small
@@ -166,8 +163,7 @@ impl<'a> Gate<'a> {
                 // A letter alone says nothing about the word it belongs to.
                 Action::Type { text, .. } if text.trim().chars().count() == 1 => self.has_private(),
                 Action::Press { keys, .. } if keys.key.chars().count() == 1 && !keys.cmd && !keys.ctrl => self.has_private(),
-                // Together with what was typed before, wherever that was: a word in two halves is still the word.
-                Action::Type { text, .. } => [text.clone(), format!("{}{text}", self.typed)].iter().any(|text| self.grant.carries_private(text)),
+                Action::Type { text, .. } => self.grant.private.as_ref().is_none_or(|private| self.typed.complete(text, private)),
                 _ => false,
             },
             default_button: here.default_button.as_deref(),
@@ -258,7 +254,7 @@ impl<'a> Gate<'a> {
         self.check()?;
         self.actions += 1;
         self.has_typed = true;
-        self.typed += text;
+        self.typed.add(text);
         let done = self.window.write(&spot, text, &self.leave);
         self.keep(done)
     }

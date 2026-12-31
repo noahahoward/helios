@@ -164,11 +164,30 @@ fn a_private_word_has_no_way_around() {
 }
 
 #[test]
-fn halves_in_two_fields_are_still_the_word() {
+fn a_word_in_pieces_is_still_the_word() {
+    let field = |name: &str, place| Element { in_page: true, page: "https://a.example/".into(), ..control(Role::Field, name, place) };
+    for pieces in [["my Kowal", "ski"], ["ski", "Kowal"], ["hello", "ski, or Kowal"]] {
+        let mut b = Bench::new(vec![field("One", 0), field("Two", 1)]);
+        b.work.private.note("Kowalski");
+        b.act(write("e1", pieces[0], true)).unwrap();
+        let titles = b.answers(Answer::No);
+        assert_eq!(b.act(write("e2", pieces[1], true)).unwrap().verdict, Verdict::Declined, "{pieces:?}");
+        assert_eq!(titles.lock().unwrap().len(), 1);
+    }
+}
+
+/// The writing breaks off in the middle. What is there is there.
+#[test]
+fn what_was_half_written_counts() {
     let field = |name: &str, place| Element { in_page: true, page: "https://a.example/".into(), ..control(Role::Field, name, place) };
     let mut b = Bench::new(vec![field("One", 0), field("Two", 1)]);
     b.work.private.note("Kowalski");
-    b.act(write("e1", "my Kowal", true)).unwrap();
+    b.screen.world().only_keys = true;
+    b.screen.world().secret = false;
+    let screen = b.screen.clone();
+    b.input.then_after(6, move || screen.world().secret = true);
+    assert_eq!(b.act(write("e1", "Kowal and much more after it", true)).unwrap().verdict, Verdict::Refused);
+    b.screen.world().secret = false;
     let titles = b.answers(Answer::No);
     assert_eq!(b.act(write("e2", "ski", true)).unwrap().verdict, Verdict::Declined);
     assert_eq!(titles.lock().unwrap().len(), 1);

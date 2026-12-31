@@ -1,6 +1,6 @@
 //! What a model that talks can do besides answering. The tools belong to Helios and not to a model: every reply has the same
 //! strict form, which the engine enforces, so any model can use them.
-use helios_actions::Choices;
+use helios_actions::{Choices, text::Pieces};
 use helios_core::{ErrorCode, Json, Problem, Result};
 use std::collections::HashSet;
 
@@ -258,6 +258,16 @@ impl Private {
     }
     pub fn is_empty(&self) -> bool {
         self.words.is_empty() && !self.is_full
+    }
+
+    /// Whether `text`, together with everything typed before, is enough to put a private word together.
+    pub fn is_completed(&self, text: &str, typed: &Pieces, known: &str) -> bool {
+        let known: HashSet<_> = words(known).collect();
+        if self.is_full {
+            // It could be a part of anything.
+            return words(text).any(|word| !known.contains(&word));
+        }
+        typed.complete(text, self.words.iter().filter(|word| !known.contains(*word)))
     }
 
     pub fn note(&mut self, text: &str) {

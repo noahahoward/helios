@@ -1,4 +1,5 @@
 //! Text that must not go everywhere: secrets that somebody types, and signs on the screen that pretend to be more than text.
+use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Secret {
@@ -128,6 +129,44 @@ pub fn clean(text: &str) -> String {
     }
 }
 
+/// The words of a text, in small letters.
+pub fn words(text: &str) -> impl Iterator<Item = String> {
+    text.split(|sign: char| !sign.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_lowercase)
+}
+
+/// All pieces of text that were typed so far. A word that is typed in pieces, in whatever order and wherever, is still the word.
+#[derive(Debug, Clone, Default)]
+pub struct Pieces(HashSet<String>);
+
+impl Pieces {
+    pub fn add(&mut self, text: &str) {
+        self.0.extend(words(text));
+    }
+
+    /// Whether `text` together with what was typed before is enough to put one of these words together.
+    pub fn complete<'a>(&self, text: &str, among: impl IntoIterator<Item = &'a String>) -> bool {
+        let new: Vec<_> = words(text).collect();
+        let is_part = |piece: &str| self.0.contains(piece) || new.iter().any(|new| new == piece);
+        among.into_iter().filter(|word| new.iter().any(|new| word.contains(new.as_str()))).any(|word| {
+            // Which beginnings of the word can be put together, without and with one of the new pieces.
+            let ends: Vec<_> = word.char_indices().map(|(at, _)| at).chain([word.len()]).collect();
+            let mut reached = vec![(false, false); ends.len()];
+            reached[0].0 = true;
+            for to in 1..ends.len() {
+                for from in 0..to {
+                    let piece = &word[ends[from]..ends[to]];
+                    if (reached[from].0 || reached[from].1) && is_part(piece) {
+                        let is_new = new.iter().any(|new| new == piece);
+                        reached[to].0 |= reached[from].0 && (!is_new || self.0.contains(piece));
+                        reached[to].1 |= reached[from].1 || is_new;
+                    }
+                }
+            }
+            reached[ends.len() - 1].1
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,5 +216,18 @@ mod tests {
         ] {
             assert_eq!(clean(text), left, "{text}");
         }
+    }
+
+    #[test]
+    fn puts_words_together_from_pieces() {
+        let word = ["kowalski".to_string(), "überweisung".to_string()];
+        let after = |typed: &[&str], text: &str| {
+            let mut pieces = Pieces::default();
+            typed.iter().for_each(|text| pieces.add(text));
+            pieces.complete(text, &word)
+        };
+        assert!(after(&[], "Mr. Kowalski") && after(&["my Kowal"], "ski") && after(&["ski"], "KOWAL") && after(&["k", "hello", "ow", "ski"], "al"));
+        assert!(after(&["Überwei"], "sung"), "letters of more than one byte");
+        assert!(!after(&["hello"], "Kowal") && !after(&[], "ski") && !after(&["kowal", "ski"], "hello"), "nothing new comes together");
     }
 }

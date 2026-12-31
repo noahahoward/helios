@@ -227,6 +227,16 @@ fn what_a_button_hides_is_not_pressed() {
     assert!(heard.iter().all(|heard| heard.contains("lies over")), "a frame, an open, a closed, an ordinary element, one at the side: {heard:?}");
 }
 
+/// In a page of this kind the browser gives the names of elements in small letters.
+#[test]
+#[ignore = "needs an installed browser"]
+fn what_a_button_hides_in_an_xhtml_page() {
+    let mut setting = Setting::new("hidden-xhtml", "hidden.xhtml");
+    let mut hears = |name: &str| setting.done(&format!("{FIND} try {{ click(get('{name}')); done('pressed') }} catch (problem) {{ done(problem.message) }}"));
+    assert_eq!(hears("Next"), "pressed");
+    assert!(["Details", "Back"].map(&mut hears).iter().all(|heard| heard.contains("lies over")));
+}
+
 /// The same with the keyboard: on the button itself, and in a field whose form has such a button.
 #[test]
 #[ignore = "needs an installed browser"]

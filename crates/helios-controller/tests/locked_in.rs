@@ -224,6 +224,9 @@ fn letters_do_not_carry_private_words() {
     assert_eq!(kinds(setting.run("type('e3', 'Kowalski')")), Some(Category::Share));
     let halves = Setting { grant: setting.grant.clone(), ..Setting::new() };
     assert_eq!(kinds(halves.run("type('e3', 'my Kowal'); type('e5', 'ski')")), Some(Category::Share), "in two fields");
+    assert_eq!(kinds(halves.run("type('e3', 'hello'); type('e3', 'Kowal'); type('e5', 'ski')")), Some(Category::Share), "after something else");
+    assert_eq!(kinds(halves.run("type('e3', 'ski'); type('e5', 'Kowal')")), Some(Category::Share), "the other way round");
+    assert_eq!(kinds(halves.run("type('e3', 'hello'); type('e5', 'Kowal')")), None, "a part alone is not the word");
     assert_eq!(kinds(halves.run("type('e3', 'k')")), Some(Category::Share), "a letter, not pressed but typed");
     let mut letters = Setting::new();
     letters.window.page().focus = Some(Target { role: Role::Field, label: "Name".into(), ..Target::default() });
