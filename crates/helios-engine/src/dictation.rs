@@ -50,7 +50,7 @@ impl Dictation {
 }
 
 /// A WAV file in memory, 16 bits, one channel. The engine brings it to the rate the model wants.
-fn wav(rate: u32, samples: &[f32]) -> Vec<u8> {
+pub fn wav(rate: u32, samples: &[f32]) -> Vec<u8> {
     let length = u32::try_from(samples.len() * 2).unwrap_or(u32::MAX - 36);
     let mut bytes = Vec::with_capacity(44 + samples.len() * 2);
     bytes.extend(b"RIFF");

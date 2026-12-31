@@ -1,0 +1,142 @@
+[
+ {
+  "name": "Phonon",
+  "line": "Clear and quick. The smallest.",
+  "maker": "Gradium",
+  "sees": false,
+  "hears": false,
+  "licence": "Apache-2.0",
+  "first": false,
+  "architecture": "pockettts",
+  "files": [
+   {
+    "role": "weights",
+    "repo": "ggml-org/phonon-31m-en-GGUF",
+    "revision": "8e2aca74d1f70b94c857595ef798f9d22b599cdb",
+    "path": "phonon-31m-en-F32.gguf",
+    "bytes": 83838944,
+    "sha256": "14e42d66d95f2b3f8065f5767919346db0c81f6b62caf4148ca451c72ef91ae8"
+   },
+   {
+    "role": "vision",
+    "repo": "ggml-org/phonon-31m-en-GGUF",
+    "revision": "8e2aca74d1f70b94c857595ef798f9d22b599cdb",
+    "path": "mmproj-phonon-31m-en-F32.gguf",
+    "bytes": 71564416,
+    "sha256": "3327c52c8e20b3f245159ef19bdc09e65c78fd00f9fa4bd74bc4664e488bcdc2"
+   }
+  ]
+ },
+ {
+  "name": "Kokoro",
+  "line": "Several voices, warm and natural.",
+  "maker": "hexgrad",
+  "sees": false,
+  "hears": false,
+  "licence": "Apache-2.0",
+  "first": true,
+  "architecture": "kokoro",
+  "files": [
+   {
+    "role": "weights",
+    "repo": "ggml-org/Kokoro-82M-GGUF",
+    "revision": "ed4a98eab16351c7d803ff011e88267a5b036666",
+    "path": "Kokoro-82M-F32.gguf",
+    "bytes": 61774240,
+    "sha256": "be19298184f1a2577eb20e4689f1e2b315cbf474c39e113f192991fef3c85c6e"
+   },
+   {
+    "role": "vision",
+    "repo": "ggml-org/Kokoro-82M-GGUF",
+    "revision": "ed4a98eab16351c7d803ff011e88267a5b036666",
+    "path": "mmproj-Kokoro-82M-F16.gguf",
+    "bytes": 208456512,
+    "sha256": "071d20f53b7c5d64b08a24bff5dfb77c2ea0df843a7c6c2356998a735ec6929d"
+   }
+  ]
+ },
+ {
+  "name": "ZONOS3 Mini",
+  "line": "The liveliest. Needs the most memory of the three.",
+  "maker": "Zyphra",
+  "sees": false,
+  "hears": false,
+  "licence": "Apache-2.0",
+  "first": false,
+  "architecture": "zonos3",
+  "files": [
+   {
+    "role": "weights",
+    "repo": "ggml-org/ZONOS3-Mini-GGUF",
+    "revision": "932e429e3c75b5eda8325bf9c21f6c3d2b3059e2",
+    "path": "ZONOS3-Mini-Q8_0.gguf",
+    "bytes": 854726208,
+    "sha256": "60568efc88e2f9231f4f5c061e246421f575986642d72ab9ae68f77d6cf76be4"
+   },
+   {
+    "role": "vision",
+    "repo": "ggml-org/ZONOS3-Mini-GGUF",
+    "revision": "932e429e3c75b5eda8325bf9c21f6c3d2b3059e2",
+    "path": "mmproj-ZONOS3-Mini-F32.gguf",
+    "bytes": 1142502880,
+    "sha256": "aeeb92325b4b6927bef656390b78e1246148065f947d8b59c2663557a809414d"
+   }
+  ]
+ },
+ {
+  "name": "Chatterbox Turbo",
+  "line": "Lively. Takes a second before each sentence.",
+  "maker": "Resemble AI",
+  "sees": false,
+  "hears": false,
+  "licence": "MIT",
+  "first": false,
+  "architecture": "chatterbox",
+  "files": [
+   {
+    "role": "weights",
+    "repo": "ggml-org/chatterbox-turbo-GGUF",
+    "revision": "66f0393558d0ac1e0337e23a4d15f26e8eca0e12",
+    "path": "chatterbox-turbo-Q8_0.gguf",
+    "bytes": 481791712,
+    "sha256": "c3b93d3c65327ef5affbdf6c7975475782bb29bc70357c7e863e2d564cadf70f"
+   },
+   {
+    "role": "vision",
+    "repo": "ggml-org/chatterbox-turbo-GGUF",
+    "revision": "66f0393558d0ac1e0337e23a4d15f26e8eca0e12",
+    "path": "mmproj-chatterbox-turbo-F16.gguf",
+    "bytes": 555371392,
+    "sha256": "de86b2ead959ba7ffc487ac2ba278e99aed0ef3b5bd04f083352b36c9b86738f"
+   }
+  ]
+ },
+ {
+  "name": "Qwen3-TTS",
+  "line": "The largest. Takes over a second before each sentence.",
+  "maker": "Qwen",
+  "sees": false,
+  "hears": false,
+  "licence": "Apache-2.0",
+  "first": false,
+  "architecture": "qwen3tts",
+  "files": [
+   {
+    "role": "weights",
+    "repo": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
+    "revision": "ca27d74bc954b73dadab5b71ca265d87fc861a7c",
+    "path": "Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf",
+    "bytes": 1847874400,
+    "sha256": "ac7931aeb2e7aad1a6ed6602d353a5679c9d096b18ce8204ac730a8408d572e1"
+   },
+   {
+    "role": "vision",
+    "repo": "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
+    "revision": "ca27d74bc954b73dadab5b71ca265d87fc861a7c",
+    "path": "mmproj-Qwen3-TTS-12Hz-1.7B-Base-bf16.gguf",
+    "bytes": 669081472,
+    "sha256": "b9503e95e44705739cf82c15ce909b040b96a31ad79d02cf4dc5e1484399265d"
+   }
+  ]
+ }
+]

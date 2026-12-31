@@ -4,6 +4,15 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.23.0 — 2026-12-31
+Still in progress, and still no app to download.
+- Helios has better voices. Under **Settings → Voice → Voice of Helios** you find seven of them. Press **Listen** to hear one, and choose it: it is
+  downloaded if it is not here yet, and Helios speaks with it from then on. They run on your Mac only. What is not in English is still said by the
+  voice of your Mac.
+- The second look at buttons that may be hard to take back now covers every way of pressing them: with the return key, in a picture, in a menu
+  and in the window of another app.
+- What you allow on a card is only done if the same button is still there.
+
 ## 0.22.0 — 2026-12-31
 Still in progress, and still no app to download.
 - Autonomy has three levels in the settings. **Low** asks before every step Helios chooses. **Medium**, as before, asks before what is risky. **High**

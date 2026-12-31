@@ -787,6 +787,32 @@ fn every_screen() {
         settings.invoke_show_voice();
         draw("settings-languages", dark, 860, 560, &settings);
         settings.set_choosing_languages(false);
+        settings.set_voice_line("Helios speaks as Heart, made on this computer.".into());
+        let voice = |name: &str, detail: &str, button: &str, place: i32| VoiceRow {
+            name: name.into(),
+            detail: detail.into(),
+            button: button.into(),
+            chosen: place == 0,
+            plays: place == 1,
+            warns: place == 5,
+            has_clip: place != 7,
+        };
+        settings.set_voices(list(vec![
+            voice("Heart", "A warm voice, American. On this computer, 270 MB.", "", 0),
+            voice("Michael", "A calm, low voice, American.", "", 1),
+            voice("Emma", "A clear voice, British.", "", 2),
+            voice("Phonon", "The smallest and the quickest. On this computer, 155 MB.", "Remove", 3),
+            voice("Zonos", "Downloading: 412 MB of 2.0 GB. Helios speaks with it as soon as it is here.", "Pause", 4),
+            voice("Chatterbox", "The download stopped. What is already here is kept.", "Try again", 5),
+            voice("Qwen", "The largest. Pauses longest before each sentence. 2.5 GB to download, by Qwen, Apache-2.0.", "", 6),
+            voice("The voice of this computer", "The one you chose in the settings of the system.", "Change…", 7),
+        ]));
+        settings.set_choosing_voice(true);
+        settings.show().unwrap();
+        settings.window().set_size(slint::LogicalSize::new(560.0, 1040.0));
+        settings.invoke_show_voice();
+        draw("settings-voices", dark, 1040, 560, &settings);
+        settings.set_choosing_voice(false);
         settings.set_replies(2);
         settings.set_voice_problem(
             "macOS cannot turn speech into text on this Mac yet. Switch Dictation on, add your language and wait until macOS has loaded it.".into(),

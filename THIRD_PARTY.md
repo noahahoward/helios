@@ -47,4 +47,6 @@ None yet. A file that is adapted is named here in the same commit, with its sour
 
 create-dmg (MIT), CMake (BSD-3-Clause), Ninja (Apache-2.0).
 
-Models are not part of Helios. Each has its own licence, which is shown before you download it.
+Models are not part of Helios. Each has its own licence, which is shown before you download it. The short clips in
+`crates/helios-models/voices` were made with the voices they let you hear: Kokoro, Phonon, ZONOS3 Mini and Qwen3-TTS (Apache-2.0) and
+Chatterbox Turbo (MIT).

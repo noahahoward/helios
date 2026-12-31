@@ -3,7 +3,7 @@ import { BarView, FileChip } from "bar.slint";
 import { StatusView, Line } from "status.slint";
 import { CardView, Fact, TypedPart, KeySign } from "card.slint";
 import { ActionRow } from "actions.slint";
-import { MainView, SettingsView, WelcomeView, AppRow, PermissionRow, KeyRow, LanguageRow, Sign, ModelRow, Standing, SearchState } from "pages.slint";
+import { MainView, SettingsView, WelcomeView, AppRow, PermissionRow, KeyRow, LanguageRow, VoiceRow, Sign, ModelRow, Standing, SearchState } from "pages.slint";
 import { OrbView, OrbFace } from "orb.slint";
 import { Theme } from "theme.slint";
 import { UpdateView } from "update.slint";
@@ -11,7 +11,7 @@ import { Advanced, Source, SourceState, Trial } from "advanced.slint";
 import { Glow } from "sun.slint";
 import { HistoryRow } from "history.slint";
 import { CameraState } from "camera.slint";
-export { ActionRow, Palette, Theme, Advanced, Source, SourceState, Trial, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, LanguageRow, SearchState, Fact, TypedPart, KeySign, OrbFace, HistoryRow, CameraState }
+export { ActionRow, Palette, Theme, Advanced, Source, SourceState, Trial, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, LanguageRow, VoiceRow, SearchState, Fact, TypedPart, KeySign, OrbFace, HistoryRow, CameraState }
 
 export enum Command { ask, talk, open, settings, about, licences, updates, project, pause, resume, stop, quit }
 
@@ -309,6 +309,12 @@ export component SettingsWindow inherits Framed {
     callback set-replies <=> view.set-replies;
     callback set-voice-corner <=> view.set-voice-corner;
     callback change-voice <=> view.change-voice;
+    in property <[VoiceRow]> voices <=> view.voices;
+    in property <string> voice-line <=> view.voice-line;
+    in-out property <bool> choosing-voice <=> view.choosing-voice;
+    callback choose-voice <=> view.choose-voice;
+    callback listen-voice <=> view.listen-voice;
+    callback act-voice <=> view.act-voice;
     callback change-dictation <=> view.change-dictation;
     callback fix-voice <=> view.fix-voice;
     // Brings this part of the page into view.

@@ -73,6 +73,54 @@ pub fn dictation(machine: Memory) -> Entry {
     all.into_iter().find(|entry| entry.first == is_large).expect("there is one of each")
 }
 
+/// Models that speak. None is needed: without one the voice of the system speaks.
+pub fn voices() -> Vec<Entry> {
+    read(include_bytes!("../voices.json")).expect("the catalogue is part of the program and tested")
+}
+
+/// A voice Helios can speak with. Several can belong to one model.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Voice {
+    pub name: &'static str,
+    /// What it sounds like, and what is special about it.
+    pub line: &'static str,
+    /// The model that has it, by its name in the catalogue.
+    pub model: &'static str,
+    /// What the engine calls it. Empty if the model has only this one.
+    pub code: &'static str,
+    /// It speaks like whoever is heard in `SAMPLE`.
+    pub copies: bool,
+    /// One sentence of it as a WAV file, to be heard before anything is downloaded.
+    pub clip: &'static [u8],
+}
+
+macro_rules! clip {
+    ($name:literal) => {
+        include_bytes!(concat!("../voices/", $name, ".wav"))
+    };
+}
+
+/// All that can be chosen, the ones that answer fastest first.
+pub static VOICES: &[Voice] = &[
+    Voice { name: "Heart", line: "A warm voice, American.", model: "Kokoro", code: "af_heart", copies: false, clip: clip!("heart") },
+    Voice { name: "Michael", line: "A calm, low voice, American.", model: "Kokoro", code: "am_michael", copies: false, clip: clip!("michael") },
+    Voice { name: "Emma", line: "A clear voice, British.", model: "Kokoro", code: "bf_emma", copies: false, clip: clip!("emma") },
+    Voice { name: "Phonon", line: "The smallest and the quickest.", model: "Phonon", code: "", copies: false, clip: clip!("phonon") },
+    Voice { name: "Zonos", line: "Lively.", model: "ZONOS3 Mini", code: "", copies: false, clip: clip!("zonos") },
+    Voice {
+        name: "Chatterbox",
+        line: "Expressive. Pauses a second before each sentence.",
+        model: "Chatterbox Turbo",
+        code: "",
+        copies: true,
+        clip: clip!("chatterbox"),
+    },
+    Voice { name: "Qwen", line: "The largest. Pauses longest before each sentence.", model: "Qwen3-TTS", code: "", copies: true, clip: clip!("qwen") },
+];
+
+/// Somebody who speaks, made with Kokoro, and the words. Models that can sound like anybody get it, so that they sound the same each time.
+pub static SAMPLE: (&[u8], &str) = (clip!("sample"), "It is 14 degrees and sunny in Lisbon today, with a light wind from the west.");
+
 fn read(bytes: &[u8]) -> Option<Vec<Entry>> {
     let Ok(Json::List(items)) = Json::parse(bytes) else { return None };
     items.iter().map(entry).collect()
@@ -146,6 +194,23 @@ mod tests {
             assert!(entry.hears && entry.file(Role::Weights).is_some() && entry.file(Role::Vision).is_some(), "the second file holds its ear");
             assert!(entry.files.iter().all(|file| file.sha256.len() == 64 && file.revision.len() == 40 && file.path.ends_with(".gguf")));
             assert!(all().iter().all(|other| other.name != entry.name), "it answers no questions");
+        }
+    }
+
+    #[test]
+    fn the_voices_are_complete() {
+        let voices = voices();
+        assert_eq!(voices.iter().filter(|entry| entry.first).count(), 1);
+        for entry in &voices {
+            assert!(entry.file(Role::Weights).is_some() && entry.file(Role::Vision).is_some(), "the second file makes the sound");
+            assert!(entry.files.iter().all(|file| file.sha256.len() == 64 && file.revision.len() == 40 && file.path.ends_with(".gguf")));
+            assert!(["Apache-2.0", "MIT"].contains(&entry.licence.as_str()) && all().iter().all(|other| other.name != entry.name), "it answers no questions");
+            assert!(VOICES.iter().any(|voice| voice.model == entry.name), "somebody can choose it");
+        }
+        for (place, voice) in VOICES.iter().enumerate() {
+            assert!(voices.iter().any(|entry| entry.name == voice.model) && VOICES[..place].iter().all(|other| other.name != voice.name));
+            assert!(voice.clip.starts_with(b"RIFF") && voice.clip.len() < 150_000, "{}", voice.name);
+            assert_eq!(voice.code.is_empty(), VOICES.iter().filter(|other| other.model == voice.model).count() == 1, "{}", voice.name);
         }
     }
 

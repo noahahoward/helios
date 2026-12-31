@@ -33,6 +33,11 @@ pub const THINKING_CONTEXT: u64 = 16_384;
 
 /// The model that writes down speech, if one is switched on.
 pub const DICTATION: Key<String> = Key { name: "models.dictation", fallback: String::new };
+/// The model Helios speaks with, if the user has chosen one of its voices, and the name of that voice.
+pub const SPEAKS_WITH: Key<String> = Key { name: "models.voice", fallback: String::new };
+pub const SPEAKS_AS: Key<String> = Key { name: "voice.name", fallback: String::new };
+/// Room for the longest sentence.
+pub const SPEAKING_CONTEXT: u64 = 4096;
 /// The longest thing somebody says at once has about 1100 tokens, with its text.
 pub const DICTATION_CONTEXT: u64 = 4096;
 
@@ -80,6 +85,8 @@ struct Shared {
     fetch: Arc<dyn Fetch>,
     settings: Settings,
     coming: Mutex<HashMap<String, Coming>>,
+    /// What the user has chosen last, although it may not be here yet. Empty for none of them.
+    wanted: Mutex<Option<String>>,
     wake: Mutex<Box<dyn Fn() + Send>>,
     pause: Duration,
 }
@@ -96,6 +103,11 @@ impl Shelf {
     pub fn dictation(library: Library, keeper: Keeper, computer: Arc<dyn Computer>, fetch: Arc<dyn Fetch>, settings: Settings) -> Self {
         let entry = catalog::dictation(computer.memory());
         Self::with((vec![entry], &DICTATION), library, keeper, computer, fetch, settings, Duration::from_secs(1))
+    }
+
+    /// The models that speak. Without one the voice of the system does.
+    pub fn voices(library: Library, keeper: Keeper, computer: Arc<dyn Computer>, fetch: Arc<dyn Fetch>, settings: Settings) -> Self {
+        Self::with((catalog::voices(), &SPEAKS_WITH), library, keeper, computer, fetch, settings, Duration::from_secs(1))
     }
 
     fn with(
@@ -117,6 +129,7 @@ impl Shelf {
             fetch,
             settings,
             coming: Mutex::default(),
+            wanted: Mutex::default(),
             wake: Mutex::new(Box::new(|| {})),
             pause,
         }));
@@ -241,7 +254,8 @@ impl Shelf {
             let free = shared.computer.free_disk(&shared.library.own);
             let job = Job { library: &shared.library, fetch: &*shared.fetch, free, stop: &stop, tell: &tell, pause: shared.pause };
             let result = job.get(&entry);
-            if result.is_ok() && shelf.on().is_none() {
+            let is_wanted = shelf.wanted().as_ref().map_or_else(|| shelf.on().is_none(), |wanted| *wanted == entry.name);
+            if result.is_ok() && is_wanted {
                 shelf.choose(&entry.name);
             }
             if let Some(job) = shelf.coming().get_mut(&entry.name) {
@@ -279,6 +293,20 @@ impl Shelf {
     pub fn pause(&self, name: &str) {
         if let Some(job) = self.coming().get(name) {
             job.stop.store(true, SeqCst);
+        }
+    }
+
+    fn wanted(&self) -> MutexGuard<'_, Option<String>> {
+        self.0.wanted.lock().unwrap_or_else(|broken| broken.into_inner())
+    }
+
+    /// Switches to this one as soon as it is here, and gets it if it is not. Until then the other one stays on. Empty for none.
+    pub fn want(&self, name: &str) {
+        *self.wanted() = Some(name.into());
+        if name.is_empty() || self.entry(name).is_some_and(|entry| self.0.library.installed(entry).is_some()) {
+            self.choose(name);
+        } else {
+            self.download(name);
         }
     }
 
@@ -503,6 +531,28 @@ mod tests {
             self.shelf.end();
             let _ = fs::remove_dir_all(&self.folder);
         }
+    }
+
+    /// What was chosen last counts, not what arrives last. Until it is here, the one before stays on.
+    #[test]
+    fn what_is_wanted_is_switched_on_when_it_arrives() {
+        let b = Bench::new("wanted");
+        b.shelf.want("small");
+        b.until("small", |standing| *standing == Standing::On);
+        b.net.gate.store(false, SeqCst);
+        b.shelf.want("light");
+        assert_eq!(b.standing("small"), Standing::On);
+        b.net.gate.store(true, SeqCst);
+        b.until("light", |standing| *standing == Standing::On);
+        assert_eq!(b.standing("small"), Standing::Here);
+        // Changed their mind while it was on its way.
+        b.net.gate.store(false, SeqCst);
+        b.shelf.want("large");
+        b.shelf.want("");
+        assert_eq!(b.shelf.on(), None);
+        b.net.gate.store(true, SeqCst);
+        b.until("large", |standing| matches!(standing, Standing::Here | Standing::On));
+        assert_eq!((b.standing("large"), b.shelf.on()), (Standing::Here, None));
     }
 
     /// Only where a light model is on, the stronger one fits well and nobody has waved it away.

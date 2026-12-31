@@ -247,12 +247,53 @@ pub fn dictation(row: &Row) -> (String, &'static str) {
     }
 }
 
+/// A size as people say it.
+fn amount(bytes: u64) -> String {
+    if bytes < 995_000_000 { format!("{} MB", (bytes + 500_000) / 1_000_000) } else { shelf::size(bytes) }
+}
+
+/// What stands below the name of a voice, its button, and whether something went wrong. Only the row that `tells` speaks of the download.
+pub fn speaking(voice: &helios_models::catalog::Voice, row: &Row, tells: bool) -> (String, &'static str, bool) {
+    let (line, size) = (voice.line, amount(row.entry.bytes()));
+    let is_here = matches!(row.standing, Standing::Here | Standing::On);
+    match (&row.standing, &row.problem) {
+        (Standing::Coming(progress), _) if tells => {
+            (format!("Downloading: {} of {size}. Helios speaks with it as soon as it is here.", amount(progress.done)), "Pause", false)
+        }
+        (Standing::Here, Some(problem)) if tells => (problem.message(), "Remove", true),
+        (Standing::Here, None) if tells => (format!("{line} On this computer, {size}."), "Remove", false),
+        (_, Some(problem)) if tells && !is_here => (problem.message(), "Try again", true),
+        (Standing::Paused(progress), _) if tells => (format!("{line} {} of {size} are here.", amount(progress.done)), "Go on", false),
+        _ if is_here => (line.into(), "", false),
+        _ if matches!(row.fit, helios_models::Fit::TooBig { .. }) => (format!("{line} It needs more memory than this computer has."), "", false),
+        _ => (format!("{line} {size} to download, by {}, {}.", row.entry.maker, row.entry.licence), "", false),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use helios_platform::AppId;
     use helios_test::FakePermissions;
     use std::sync::Arc;
+
+    /// Its size and its licence are shown before somebody downloads it, and only one voice of a model tells how that goes.
+    #[test]
+    fn beside_a_voice() {
+        use helios_models::{Fit, Progress, catalog};
+        let voice = &catalog::VOICES[0];
+        let entry = catalog::voices().into_iter().find(|entry| entry.name == voice.model).unwrap();
+        let row = |standing, problem| Row { entry: entry.clone(), standing, fit: Fit::Fits, thinks: false, is_recommended: false, is_ours: true, problem };
+        let says = |standing, tells| speaking(voice, &row(standing, None), tells);
+        assert_eq!(says(Standing::Away, true).0, "A warm voice, American. 270 MB to download, by hexgrad, Apache-2.0.");
+        let coming = Standing::Coming(Progress { done: 60_000_000, total: 270_000_000 });
+        assert!(says(coming.clone(), true).0.starts_with("Downloading: 60 MB of 270 MB.") && says(coming.clone(), true).1 == "Pause");
+        assert_eq!(says(coming, false).1, "");
+        assert_eq!((says(Standing::Here, true).1, says(Standing::Here, false).1, says(Standing::On, true).1), ("Remove", "", ""));
+        let failed = speaking(voice, &row(Standing::Away, Some(Problem::new(ErrorCode::NoInternet))), true);
+        assert!(failed.2 && failed.1 == "Try again");
+        assert!(speaking(voice, &Row { fit: Fit::TooBig { short: 1 }, ..row(Standing::Away, None) }, true).0.contains("more memory"));
+    }
 
     #[test]
     fn long_answers_get_room() {

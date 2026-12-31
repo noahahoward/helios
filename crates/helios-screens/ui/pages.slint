@@ -12,6 +12,8 @@ export struct ModelRow { name: string, line: string, facts: string, standing: St
 export struct AppRow { name: string, allowed: bool, waiting: bool }
 export struct PermissionRow { name: string, why: string, state: string, good: bool, button: string, help: bool, sign: Sign }
 export struct LanguageRow { name: string, on: bool }
+// A voice Helios can speak with. The button is empty if there is nothing to do with it but to choose it.
+export struct VoiceRow { name: string, detail: string, chosen: bool, warns: bool, button: string, has-clip: bool, plays: bool }
 export struct KeyRow { name: string, keys: string, problem: string, listening: bool }
 
 component Title inherits Label { font-size: 26px; font-weight: 700; letter-spacing: -0.3px; }
@@ -625,6 +627,58 @@ component CameraChoice inherits Rectangle {
     FocusRing { on: focus.has-focus; }
 }
 
+// One of the voices. Pressing it anywhere chooses it, except on its buttons.
+component VoiceChoice inherits Rectangle {
+    in property <VoiceRow> voice;
+    callback choose;
+    callback listen;
+    callback act;
+    background: touch.has-hover && !voice.chosen ? Theme.pressed.transparentize(60%) : transparent;
+    animate background { duration: Theme.quick; }
+    accessible-role: radio-button;
+    accessible-label: voice.name + ". " + voice.detail;
+    accessible-checkable: true;
+    accessible-checked: voice.chosen;
+    accessible-action-default => { root.choose(); }
+    focus := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return { root.choose(); return accept; }
+            reject
+        }
+    }
+    touch := TouchArea { clicked => { root.choose(); } }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 9px;
+        padding-bottom: 9px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: 9px;
+                background: root.voice.chosen ? Theme.sun : Theme.raised;
+                border-width: root.voice.chosen ? 0px : 1.5px;
+                border-color: Theme.edge;
+                Rectangle { visible: root.voice.chosen; width: 8px; height: 8px; border-radius: 4px; background: Theme.on-sun; }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Label { text: root.voice.name; accessible-role: none; }
+            Quiet { text: root.voice.detail; color: root.voice.warns ? Theme.bad : Theme.quiet; accessible-role: none; }
+        }
+        if root.voice.button != "": VerticalLayout { alignment: center; Push { text: root.voice.button; accessible-label: root.voice.button + ", " + root.voice.name; clicked => { root.act(); } } }
+        if root.voice.has-clip: VerticalLayout { alignment: center; Push { text: root.voice.plays ? "Stop" : "Listen"; accessible-label: (root.voice.plays ? "Stop, " : "Listen to ") + root.voice.name; clicked => { root.listen(); } } }
+    }
+    FocusRing { on: focus.has-focus; }
+}
+
 component Setting inherits HorizontalLayout {
     in property <string> name;
     in property <string> detail;
@@ -709,6 +763,13 @@ export component SettingsView inherits Rectangle {
     callback set-replies(int);
     callback set-voice-corner(bool);
     callback change-voice;
+    // The last one is that of the computer.
+    in property <[VoiceRow]> voices;
+    in property <string> voice-line: "Helios speaks with the voice you chose for this computer.";
+    in-out property <bool> choosing-voice;
+    callback choose-voice(int);
+    callback listen-voice(int);
+    callback act-voice(int);
     callback change-dictation;
     callback fix-voice;
     // How high it is without scrolling.
@@ -800,7 +861,11 @@ export component SettingsView inherits Rectangle {
                         HorizontalLayout { alignment: start; Segments { name: "Spoken replies"; choices: ["Off", "Automatic", "Results and questions", "Everything"]; chosen: root.replies; choose(i) => { root.set-replies(i); } } }
                     }
                     Rule { }
-                    Setting { name: "Voice of Helios"; detail: "Helios speaks with the voice you chose for this computer."; Push { text: "Change…"; accessible-label: "Change the voice of Helios"; clicked => { root.change-voice(); } } }
+                    Setting { name: "Voice of Helios"; detail: root.voice-line; Push { text: root.choosing-voice ? "Done" : "Change…"; accessible-label: root.choosing-voice ? "Done choosing a voice" : "Change the voice of Helios"; clicked => { if root.voices.length == 0 { root.change-voice(); } else { root.choosing-voice = !root.choosing-voice; } } } }
+                    if root.choosing-voice: VerticalLayout {
+                        for one[i] in root.voices: VoiceChoice { voice: one; choose => { root.choose-voice(i); } listen => { root.listen-voice(i); } act => { if one.has-clip { root.act-voice(i); } else { root.change-voice(); } } }
+                        HorizontalLayout { padding: 16px; padding-top: 7px; Quiet { text: "They run on this computer only and speak English. What is in another language is said by the voice of this computer."; } }
+                    }
                     Rule { }
                     Setting { name: "Bottom right corner"; detail: Platform.os == OperatingSystemType.macos ? "Throw the mouse into it to talk to Helios, and again to end. macOS uses this corner for Quick Note, unless you change that under Desktop & Dock." : "Throw the mouse into it to talk to Helios, and again to end."; Toggle { name: "Bottom right corner starts voice"; on: root.voice-corner; toggled(on) => { root.set-voice-corner(on); } } }
                 }

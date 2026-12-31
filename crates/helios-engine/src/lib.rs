@@ -10,6 +10,7 @@ pub mod keeper;
 pub mod launch;
 #[cfg(unix)]
 pub mod outside;
+pub mod speech;
 
 pub use chat::{Answer, Form, Message, Part, Speaker, Way};
 #[cfg(unix)]
@@ -18,3 +19,4 @@ pub use dictation::{Dictation, written_down};
 pub use keeper::{Keeper, Model, Room, State};
 #[cfg(unix)]
 pub use outside::{Engine, Engines};
+pub use speech::{Speech, Tone};

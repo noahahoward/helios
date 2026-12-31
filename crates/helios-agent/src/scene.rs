@@ -271,7 +271,8 @@ impl Scene {
     /// beside it. None if everybody knows of each name that it is harmless.
     pub fn worth_a_look(&self, action: &Action, hit: Option<&Element>, moment: &Moment) -> Result<Option<(Vec<String>, String)>> {
         let pressed = self.pressed(action, hit, moment)?;
-        let names: Vec<_> = pressed.iter().filter(|one| one.does_much).flat_map(|one| &one.names).map(|name| clean(name)).filter(|name| !name.trim().is_empty()).collect();
+        let names: Vec<_> =
+            pressed.iter().filter(|one| one.does_much).flat_map(|one| &one.names).map(|name| clean(name)).filter(|name| !name.trim().is_empty()).collect();
         let is_named = |element: &&Element| names.contains(&clean(&element.label));
         // The button that return presses may be far from where the keyboard is.
         let element = self.targets(action)?.0.or(hit).filter(is_named).or_else(|| self.tree.elements.iter().find(is_named));

@@ -5,7 +5,7 @@ use helios_agent::{
     history::History,
 };
 use helios_core::{Arbiter, Settings, StopSignal, paths};
-use helios_engine::{Dictation, Engines, Keeper};
+use helios_engine::{Dictation, Engines, Keeper, Speech};
 use helios_fast::{Fingers, Takeover};
 use helios_mac::{
     Keychain, MacApps, MacCages, MacCamera, MacComputer, MacDesk, MacFeed, MacInput, MacListener, MacOverlay, MacPermissions, MacReader, MacSession,
@@ -49,8 +49,13 @@ pub fn voice(settings: &Settings) -> VoiceParts {
     let kept = settings.clone();
     let fits = move |model: &helios_engine::Model| shelf::fits(&MacComputer, &kept, model).map(|_| shelf::DICTATION_CONTEXT);
     let keeper = Keeper::new(cages.clone(), helper("llama-server"), paths::run().join("ear"), fits);
-    let fetch = Arc::new(CagedFetch { cages, program: helper("helios-download") });
-    let dictation = Shelf::dictation(Library::usual(), keeper.clone(), Arc::new(MacComputer), fetch, settings.clone());
+    let fetch = Arc::new(CagedFetch { cages: cages.clone(), program: helper("helios-download") });
+    let dictation = Shelf::dictation(Library::usual(), keeper.clone(), Arc::new(MacComputer), fetch.clone(), settings.clone());
+    let kept = settings.clone();
+    let fits = move |model: &helios_engine::Model| shelf::fits(&MacComputer, &kept, model).map(|_| shelf::SPEAKING_CONTEXT);
+    let speaks = Keeper::new(cages, helper("llama-server"), paths::run().join("say"), fits);
+    let mouth = Shelf::voices(Library::usual(), speaks.clone(), Arc::new(MacComputer), fetch, settings.clone());
+    let toned = settings.clone();
     // The first one goes to the dictation of macOS, which listens for one language only.
     let chosen = settings.clone();
     let system = MacListener::choosing(move || languages::chosen(&chosen).into_iter().next());
@@ -59,8 +64,9 @@ pub fn voice(settings: &Settings) -> VoiceParts {
         sound: Arc::new(MacSound::default()),
         listener: Box::new(Dictation::new(keeper, Box::new(system), move || languages::spoken(&kept, &helios_mac::languages()))),
         languages: helios_mac::languages(),
-        speaker: Box::new(MacSpeaker::default()),
+        speaker: Box::new(Speech::new(speaks, Box::new(MacSpeaker::default()), move |model| helios_ui::tone(&toned, model))),
         dictation: Some(dictation),
+        mouth: Some(mouth),
     }
 }
 

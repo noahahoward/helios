@@ -180,9 +180,12 @@ mod aside;
 mod camera;
 mod card;
 mod history;
+mod mouth;
 mod outside;
 mod update;
 mod voice;
+
+pub use mouth::tone;
 
 use aside::Beside;
 use camera::Cameras;
@@ -585,6 +588,9 @@ impl App {
         }
         if let Some(dictation) = self.voice.as_ref().and_then(|voice| voice.dictation.as_ref()) {
             dictation.end();
+        }
+        if let Some(mouth) = self.voice.as_ref().and_then(|voice| voice.mouth.as_ref()) {
+            mouth.end();
         }
         if let Some(search) = &self.search {
             search.end();
@@ -1854,6 +1860,7 @@ mod tests {
     mod camera;
     mod card;
     mod history;
+    mod mouth;
     mod outside;
     mod update;
     mod voice;
@@ -1861,6 +1868,7 @@ mod tests {
     thread_local!(static CAMERA_THERE: RefCell<Option<Arc<FakeCamera>>> = const { RefCell::new(None) });
     thread_local!(static UPDATER: RefCell<Option<crate::update::Updater>> = const { RefCell::new(None) });
     thread_local!(static EARS: RefCell<Option<Shelf>> = const { RefCell::new(None) });
+    thread_local!(static MOUTH: RefCell<Option<Shelf>> = const { RefCell::new(None) });
     thread_local!(static PAGES: RefCell<Option<Arc<dyn ScreenReader>>> = const { RefCell::new(None) });
 
     struct Paper;
@@ -1988,6 +1996,7 @@ mod tests {
                     listener: Box::new(voice.clone()),
                     speaker: Box::new(voice.clone()),
                     dictation: EARS.take(),
+                    mouth: MOUTH.take(),
                     languages: vec!["en-US".into(), "de-DE".into()],
                 }),
                 camera: CAMERA_THERE.take().map(|camera| camera as Arc<dyn Camera>),

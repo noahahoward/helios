@@ -9,7 +9,7 @@ what has changed for the user goes into `CHANGELOG.md`.
       from then on.
 - [ ] Knowing the voice of the user, set up by reading a few sentences, as Siri does. Then what others say needs no guessing. The same sentences, kept
       only if the user wants that, show which dictation model hears this user best (Granite Speech, Cohere Transcribe, Nemotron against ours).
-- [ ] A better voice for answers than that of macOS. The engine knows the kind of Qwen3-TTS already; compare a few and let the ear decide.
+- [x] A better voice for answers than that of macOS: seven to choose from in the settings, downloaded when chosen.
 - [ ] The net, second step: kinds of things and not only single words. All video players pause with the space bar, first person games move with
       the same keys. And which player and which site a game needs.
 - [ ] A button in the settings for uninstalling, as Anode has one. So far it is a command.

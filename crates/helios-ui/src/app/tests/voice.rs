@@ -19,7 +19,7 @@ fn orb_is_shown() -> bool {
 }
 
 impl Bench {
-    fn allowed(self) -> Self {
+    pub(super) fn allowed(self) -> Self {
         self.permissions.set(|granted| (granted.microphone, granted.dictation) = (true, true));
         self.voice.watch(|| assert!(orb_is_shown(), "something listens or speaks without the orb"));
         self.desk.take_log();

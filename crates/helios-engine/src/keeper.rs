@@ -308,6 +308,18 @@ impl Keeper {
         answer
     }
 
+    /// Something else than words, such as speech: the whole reply to one request, at most so many bytes.
+    pub(crate) fn fetch(&self, path: &str, body: &str, most: u64, stop: (&StopSignal, StopToken)) -> Result<Vec<u8>> {
+        self.open();
+        let reply = self.ready(stop).and_then(|()| {
+            let key = fs::read_to_string(self.key_file()).map_err(|problem| Problem::new(ErrorCode::EngineMissing).because(problem.kind()))?;
+            let reply = http::send(http::connect(&self.socket(), SILENCE)?, &key, path, Some(body))?;
+            if reply.status == 200 { crate::speech::read_all(reply, most) } else { Err(Problem::new(ErrorCode::EngineRefused).because(reply.status)) }
+        });
+        self.close(helios_core::tunables::MODEL_IDLE);
+        reply
+    }
+
     /// Asks the model to think before it answers, in its own words and in no form.
     pub fn think(&self, messages: &[Message], limit: u32, stop: (&StopSignal, StopToken)) -> Result<Answer> {
         self.open();
