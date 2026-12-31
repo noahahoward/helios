@@ -2,6 +2,7 @@ import { ScrollView } from "std-widgets.slint";
 import { Theme, Icon, Label, Quiet, Push, IconPush, Toggle, Segments, Keycap, Rule, Group, FocusRing, Field } from "theme.slint";
 import { Sun, Glow } from "sun.slint";
 import { Advanced, AdvancedView, Source } from "advanced.slint";
+import { ActionsView, ActionRow } from "actions.slint";
 
 export enum Sign { cursor, window, mic }
 export enum Standing { away, coming, paused, here, on }
@@ -459,6 +460,12 @@ export component MainView inherits Rectangle {
     callback show-talks;
     callback delete-talks;
     callback set-instructions(string);
+    in property <[ActionRow]> actions;
+    in property <bool> saves-actions;
+    in property <string> actions-problem;
+    callback set-saves-actions(bool);
+    callback forget-action(int);
+    callback forget-actions;
     in property <[ModelRow]> models;
     in property <[int]> counts;
     callback download(int);
@@ -482,6 +489,7 @@ export component MainView inherits Rectangle {
             spacing: 3px;
             Place { name: "Tasks"; icon: @image-url("icons/list.svg"); chosen: root.page == 0; clicked => { root.page = 0; } }
             Place { name: "Models"; icon: @image-url("icons/box.svg"); chosen: root.page == 1; clicked => { root.page = 1; } }
+            Place { name: "Saved actions"; icon: @image-url("icons/return.svg"); chosen: root.page == 4; clicked => { root.page = 4; } }
             Place { name: "Permissions"; icon: @image-url("icons/key.svg"); chosen: root.page == 2; clicked => { root.page = 2; } }
             Rectangle { }
             Person { name: root.name; initial: root.initial; chosen: root.page == 3; clicked => { root.page = 3; } }
@@ -493,6 +501,7 @@ export component MainView inherits Rectangle {
             if root.page == 0: TasksView { requests: root.requests; shortcut: root.shortcut; has-model: root.has-model; show-models => { root.page = 1; } new-task => { root.new-task(); } }
             if root.page == 1: ModelsView { models: root.models; counts: root.counts; download(i) => { root.download(i); } pause(i) => { root.pause(i); } use(i) => { root.use(i); } off => { root.off(); } remove(i) => { root.remove(i); } think(i) => { root.think(i); } }
             if root.page == 3: AccountView { name: root.name; answers: root.answers; keeps-talks: root.keeps-talks; has-talks: root.has-talks; set-keeps-talks(on) => { root.set-keeps-talks(on); } show-talks => { root.show-talks(); } delete-talks => { root.delete-talks(); } instructions: root.instructions; notes: root.notes; problem: root.account-problem; set-notes(text) => { root.set-notes(text); } set-name(text) => { root.set-name(text); } set-answers(i) => { root.set-answers(i); } set-instructions(text) => { root.set-instructions(text); } }
+            if root.page == 4: ActionsView { actions: root.actions; saves: root.saves-actions; problem: root.actions-problem; set-saves(on) => { root.set-saves-actions(on); } forget(i) => { root.forget-action(i); } forget-all => { root.forget-actions(); } }
             if root.page == 2: PermissionsView { rows: root.rows; apps: root.apps; has-app-list: root.has-app-list; note: root.note; act(i) => { root.act(i); } help(i) => { root.help(i); } allow(i) => { root.allow(i); } add-app => { root.add-app(); } }
         }
     }

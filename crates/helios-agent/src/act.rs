@@ -76,6 +76,8 @@ pub struct Work {
     came_up: Cell<bool>,
     /// What the user has said no to in this app, and how much they had said by then.
     refused: Vec<(AppId, Category, usize)>,
+    /// The user was asked about something in this task.
+    pub has_asked: bool,
 }
 
 impl Work {
@@ -91,6 +93,7 @@ impl Work {
             written: Pieces::default(),
             came_up: Cell::new(false),
             refused: vec![],
+            has_asked: false,
         }
     }
     /// The user has asked from this app, so nobody is surprised if something happens in it.
@@ -244,6 +247,7 @@ impl Hand {
                 return Ok(declined(scene, "the user has said no to this already. Do not try it again, and answer"));
             }
             Level::Ask => {
+                work.has_asked = true;
                 match self.approvals.ask(self.request(work, &scene, action, first), stop) {
                     Answer::Once => {}
                     Answer::ForTask => is_for_task = true,

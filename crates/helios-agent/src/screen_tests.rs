@@ -30,7 +30,7 @@ impl Hands for Log {
         if let Some(run) = lock(&self.1).take() {
             run();
         }
-        ["TextEdit", "Mail"].iter().find(|app| app.to_lowercase() == name.to_lowercase()).map(|app| app.to_string())
+        ["TextEdit", "Mail", "Brave Browser"].iter().find(|app| app.to_lowercase() == name.to_lowercase()).map(|app| app.to_string())
     }
     fn open_app(&self, name: &str) -> Result<String, Problem> {
         self.note(format!("app {name}"))
@@ -96,7 +96,9 @@ impl Bench {
         };
         let eyes = eyes(&arbiter, &signal);
         let settings = Settings::open(&folder.join("settings.json"));
-        let answers = Arc::new(Answers::new(keeper, hands.clone(), signal.clone(), settings).with_screen(Screen { hand, takeover: None, eyes }));
+        let habits = crate::habits::Habits::open(&folder.join("actions.json"));
+        let answers = Answers::new(keeper, hands.clone(), signal.clone(), settings).with_screen(Screen { hand, takeover: None, eyes }).with_habits(habits);
+        let answers = Arc::new(answers);
         Self { answers, engine, screen, input, hands, signal, arbiter, approvals, folder }
     }
     fn ask(&self, words: &str) -> Vec<Phase> {
@@ -123,6 +125,8 @@ impl Drop for Bench {
     }
 }
 
+#[path = "habits_tests.rs"]
+mod habits;
 #[path = "picture_tests.rs"]
 mod pictures;
 

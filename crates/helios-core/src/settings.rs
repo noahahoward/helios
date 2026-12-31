@@ -94,6 +94,8 @@ pub const USER_NOTES: Key<String> = Key { name: "user.notes", fallback: String::
 pub const USER_INSTRUCTIONS: Key<String> = Key { name: "user.instructions", fallback: String::new };
 pub const KNOWS_HELIOS: Key<bool> = Key { name: "general.knowsHelios", fallback: || false };
 pub const CURSOR_MOVEMENT: Key<CursorMovement> = Key { name: "agent.cursor", fallback: || CursorMovement::Natural };
+/// What has worked once is saved and done the next time without a model.
+pub const SAVE_ACTIONS: Key<bool> = Key { name: "agent.saveActions", fallback: || true };
 /// Whole conversations are written into a file on this computer. Off until the user says yes.
 pub const KEEP_TALKS: Key<bool> = Key { name: "user.keepTalks", fallback: || false };
 /// Helios looks once a day for a new version and puts it in place by itself. Off until the user says yes.

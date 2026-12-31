@@ -2,13 +2,14 @@ import { Palette } from "std-widgets.slint";
 import { BarView, FileChip } from "bar.slint";
 import { StatusView, Line } from "status.slint";
 import { CardView, Fact, TypedPart, KeySign } from "card.slint";
+import { ActionRow } from "actions.slint";
 import { MainView, SettingsView, WelcomeView, AppRow, PermissionRow, KeyRow, Sign, ModelRow, Standing, SearchState } from "pages.slint";
 import { OrbView, OrbFace } from "orb.slint";
 import { Theme } from "theme.slint";
 import { UpdateView } from "update.slint";
 import { Advanced, Source, SourceState, Trial } from "advanced.slint";
 import { Glow } from "sun.slint";
-export { Palette, Theme, Advanced, Source, SourceState, Trial, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, SearchState, Fact, TypedPart, KeySign, OrbFace }
+export { ActionRow, Palette, Theme, Advanced, Source, SourceState, Trial, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, SearchState, Fact, TypedPart, KeySign, OrbFace }
 
 export enum Command { ask, talk, open, settings, about, licences, updates, project, pause, resume, stop, quit }
 
@@ -209,6 +210,12 @@ export component MainWindow inherits Framed {
     callback show-talks <=> view.show-talks;
     callback delete-talks <=> view.delete-talks;
     callback set-instructions <=> view.set-instructions;
+    in property <[ActionRow]> actions <=> view.actions;
+    in property <bool> saves-actions <=> view.saves-actions;
+    in property <string> actions-problem <=> view.actions-problem;
+    callback set-saves-actions <=> view.set-saves-actions;
+    callback forget-action <=> view.forget-action;
+    callback forget-actions <=> view.forget-actions;
     in property <string> notes <=> view.notes;
     callback set-notes <=> view.set-notes;
     in property <[ModelRow]> models <=> view.models;

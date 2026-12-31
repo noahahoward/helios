@@ -72,9 +72,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let known = engines.clone();
     let hands = parts::hands(&settings, search.clone(), helios_ui::App::remind);
     let screen = parts::input()?;
+    let habits = helios_agent::Habits::open(&paths::support().join("actions.json"));
+    let learns = habits.clone();
     let answers = move |given: helios_ui::Given| {
         let screen = parts::screen(&kept, screen, &given.signal, given.approvals, given.arbiter, Some(given.cursor));
-        let mut answers = helios_agent::Answers::new(engines, hands, given.signal, kept).with_screen(screen).with_journal(paths::logs());
+        let mut answers = helios_agent::Answers::new(engines, hands, given.signal, kept).with_screen(screen).with_journal(paths::logs()).with_habits(learns);
         if let Some(thinker) = thinker {
             answers = answers.with_thinker(thinker);
         }
@@ -85,6 +87,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = helios_ui::App::new(system, settings, Some(shelf), Some(search), answers)?;
     app.set_aside(beside);
     app.keep_talks_in(paths::logs());
+    app.keep_actions(habits);
     app.connect_outside(known, outside_search);
     app.start(std::env::args().any(|word| word == "--quiet"));
     slint::run_event_loop_until_quit()?;

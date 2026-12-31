@@ -1,10 +1,11 @@
 //! Answers questions with the model that is switched on, and lets it use its tools on the way. Work in apps is one of them: see
 //! `screen`.
 use crate::{
-    Attachment, AttachmentKind, NewTask, Phase, Question, Runner,
+    Attachment, AttachmentKind, NewTask, Phase, Question, Runner, TaskOrigin,
     act::Verdict,
     approval,
     deeds::{self, Deeds},
+    habits::{Around, End, Habits},
     journal::Journal,
     looks,
     screen::{self, Screen, Seat},
@@ -15,7 +16,7 @@ use crate::{
 use helios_actions::{Group, text::words};
 use helios_core::{
     ErrorCode, Problem, Settings, StopSignal, StopToken,
-    settings::{AnswerLength, USER_ANSWERS, USER_INSTRUCTIONS, USER_NAME, USER_NOTES},
+    settings::{AnswerLength, SAVE_ACTIONS, USER_ANSWERS, USER_INSTRUCTIONS, USER_NAME, USER_NOTES},
 };
 use helios_engine::{
     Engine, Engines, Keeper,
@@ -220,6 +221,7 @@ pub struct Answers {
     added: Mutex<Option<VecDeque<NewTask>>>,
     talk: Mutex<Talk>,
     journal: Journal,
+    habits: Option<Habits>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -229,12 +231,29 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Answers {
     pub fn new(engines: impl Into<Engines>, hands: Arc<dyn Hands>, signal: StopSignal, settings: Settings) -> Self {
         let journal = Journal::new(settings.clone());
-        Self { engines: engines.into(), hands, signal, settings, screen: None, thinker: None, added: Mutex::default(), talk: Mutex::default(), journal }
+        Self {
+            engines: engines.into(),
+            hands,
+            signal,
+            settings,
+            screen: None,
+            thinker: None,
+            added: Mutex::default(),
+            talk: Mutex::default(),
+            journal,
+            habits: None,
+        }
     }
 
     /// Where whole conversations go if the user has switched that on.
     pub fn with_journal(mut self, folder: PathBuf) -> Self {
         self.journal = self.journal.into_folder(folder);
+        self
+    }
+
+    /// With them what has worked once is done again without the model.
+    pub fn with_habits(mut self, habits: Habits) -> Self {
+        self.habits = Some(habits);
         self
     }
 
@@ -293,6 +312,56 @@ impl Answers {
             self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), Claim::Done), None);
             return Ok(Phase::Done(text));
         }
+        // Whether it sees stays the same for the whole talk, so the engine has to read these rules only once.
+        let sees = engine.sees() && apps.is_some_and(|screen| screen.eyes.is_some());
+        // A task handed over by a model is not in the user's words.
+        let is_users = task.origin != TaskOrigin::Handoff && task.attachments.is_empty();
+        let habits = self.habits.as_ref().filter(|_| apps.is_some() && is_users && self.settings.get(&SAVE_ACTIONS));
+        // What has worked before needs no model either. Only the user's own words ask for it.
+        let mut carried: Option<(Seat, Option<String>)> = None;
+        if let (Some(screen), Some(habits)) = (apps, habits) {
+            let by_user = lock(&self.talk).by_user.clone() + &task.request + "\n";
+            let find = |name: &str| self.hands.find_app(name);
+            let seen = |window: &str| {
+                self.has_seen(window);
+                self.private()
+            };
+            let mut tried = vec![];
+            let ran = habits.replay(screen, task, &by_user, Around { find: &find, report, seen: &seen, stop }, &mut tried);
+            for (action, verdict, line) in &tried {
+                record.deeds.acted(action, verdict.as_ref());
+                note(&mut record.happened, line);
+                self.journal.note("helios", || format!("(saved action, without the model) {line}"));
+            }
+            if let Some(ran) = ran? {
+                let lines: Vec<_> = tried.iter().map(|(.., line)| line.as_str()).collect();
+                let end = match ran.end {
+                    End::Done => Some((Phase::Done("Done.".into()), Claim::Done)),
+                    End::Already => Some((Phase::Done("It is so already.".into()), Claim::Nothing)),
+                    // What the user said instead is for the model.
+                    End::Declined if ran.seat.work.by_user == by_user => Some((Phase::NotDone("You said no, so it was not done.".into()), Claim::NotDone)),
+                    End::Declined => {
+                        carried = Some((ran.seat, Some(lines.join("\n"))));
+                        None
+                    }
+                    End::GaveUp(why) => {
+                        if !lines.is_empty() {
+                            let told = format!(
+                                "A saved action has done this already:\n{}\nThen it stopped: {why}. Do not repeat what is done. Look at the screen and finish, or say what is missing.",
+                                lines.join("\n")
+                            );
+                            carried = Some((ran.seat, Some(told)));
+                        }
+                        None
+                    }
+                };
+                if let Some((end, claims)) = end {
+                    lock(&self.talk).by_user = by_user;
+                    self.keep(Message::new(Speaker::User, task.request.clone()), record, (end.text(), claims), None);
+                    return Ok(end);
+                }
+            }
+        }
         if !engine.is_ready() {
             report(Phase::Starting(name.clone()));
             engine.get_ready((&self.signal, stop))?;
@@ -310,8 +379,6 @@ impl Answers {
         };
         tools.extend(strong.map(|_| Tool::Think));
         let (mut thoughts, mut turns) = (Thoughts::default(), 0);
-        // Whether it sees stays the same for the whole talk, so the engine has to read these rules only once.
-        let sees = engine.sees() && apps.is_some_and(|screen| screen.eyes.is_some());
         let mut messages = vec![Message::new(Speaker::System, rules(&self.settings, &tools, sees))];
         let was_in_app;
         let (mut by_user, mut outside, before) = {
@@ -353,6 +420,20 @@ impl Answers {
         // Apps the user did not want to be opened, and how much they had said by then.
         let mut declined: Vec<(String, usize)> = vec![];
         let mut seat: Option<Seat> = None;
+        let was_replayed = carried.is_some();
+        if let Some((mut sits, told)) = carried {
+            // What the user said at a card belongs to what they have said.
+            if let Some(more) = sits.work.by_user.get(by_user.len()..).map(str::trim).filter(|more| !more.is_empty()) {
+                self.user_said(&mut by_user, more);
+            }
+            sits.see_from_now(sees);
+            sits.sat_by_itself = true;
+            if let Some(told) = told {
+                let mark = helios_core::id::TaskId::new().0;
+                say_more(&mut messages, &format!("[{mark} begins: result]\n{told}\n[{mark} ends]"));
+            }
+            seat = Some(sits);
+        }
         // Who is told to press something looks first. A small model would rather say that it is done already.
         let order = wish(&by_user, said_before);
         let find = |name: &str| self.hands.find_app(name);
@@ -365,6 +446,7 @@ impl Answers {
             named.or_else(|| looks::apps_for(&order).iter().find_map(|name| find(name)))
         };
         if let (Some(screen), Some(app)) = (apps, is_for())
+            && seat.is_none()
             && task.starting_app.as_ref().is_none_or(|here| here.name != app)
             && (looks::needs_look(&order, false) || !looks::apps_for(&order).is_empty())
         {
@@ -380,6 +462,7 @@ impl Answers {
             }
             seat = sits;
         } else if let (Some(screen), Some(app)) = (apps, &task.starting_app)
+            && seat.is_none()
             && (looks::needs_look(&order, was_in_app) || !looks::apps_for(&order).is_empty())
         {
             seat = self.sit_here(screen, app, task, &by_user, sees, stop)?;
@@ -719,6 +802,7 @@ impl Answers {
             return Err(bad());
         }
         let is_settled = !is_lost && seat.as_ref().is_none_or(Seat::is_settled);
+        let trail = seat.as_mut().filter(|seat| !seat.work.has_asked).map(|seat| std::mem::take(&mut seat.trail));
         drop(seat);
         // Where the user was then does not matter any more.
         if let Some(Part::Text(text)) = question.parts.last_mut() {
@@ -730,6 +814,14 @@ impl Answers {
             () if deeds.bear_out(claims) || deeds.may_bear_out(claims) => Phase::Unconfirmed(text),
             () => Phase::NotDone(format!("{text}\n\n{}", deeds.notice(claims, before.has_changed))),
         };
+        // Saved only if it went straight: every step confirmed, the answer borne out, and nothing added or used besides.
+        let is_straight = returns == 0 && !was_replayed && by_user.len() == said_before + task.request.len() + 1;
+        if let (Some(habits), Some(trail), Phase::Done(_), Some(Claim::Done)) = (habits, trail, &end, claims)
+            && is_straight
+            && did.iter().all(|(call, _)| matches!(call, Call::UseApp(_)))
+        {
+            habits.learn(&task.request, task.starting_app.as_ref(), &trail);
+        }
         let claims = if matches!(end, Phase::NotDone(_)) { Claim::NotDone } else { claims.unwrap_or(Claim::Nothing) };
         if let Phase::Done(text) | Phase::Unconfirmed(text) | Phase::NotDone(text) = &end {
             self.keep(question, record, (text.clone(), claims), seen);

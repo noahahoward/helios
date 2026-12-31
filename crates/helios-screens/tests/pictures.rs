@@ -427,6 +427,7 @@ fn every_screen() {
             ("models", 1, vec![]),
             ("permissions", 2, vec![]),
             ("account", 3, vec![]),
+            ("actions", 4, vec![]),
         ] {
             let main = MainWindow::new().unwrap();
             main.global::<Palette>().set_color_scheme(scheme);
@@ -463,6 +464,13 @@ fn every_screen() {
             ]));
             main.set_name("Ada Lovelace".into());
             main.set_initial("A".into());
+            let saved = |words: &str, detail: &str| ActionRow { words: words.into(), detail: detail.into() };
+            main.set_saves_actions(true);
+            main.set_actions(list(vec![
+                saved("pause video", "In Brave Browser on youtube.com. Used 3 times, last today."),
+                saved("open new tab", "In Brave Browser. Used once, last yesterday."),
+                saved("search for …", "In Brave Browser on duckduckgo.com. Used 5 times, last 4 days ago."),
+            ]));
             main.set_instructions(if dark { "I am a teacher. Use metric units.\nExplain things without technical words." } else { "" }.into());
             main.set_counts(list(vec![4, 1, 1]));
             main.set_requests(list(requests));
