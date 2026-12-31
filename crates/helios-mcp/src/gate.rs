@@ -1,15 +1,19 @@
-//! Who may use Helios from outside, and who has the screen. Only states and the rules between them: nothing here waits, asks or
-//! writes, so every rule can be tried in a test.
-use helios_platform::caller::Program;
-use std::collections::{BTreeMap, BTreeSet};
+//! Who may use Helios from outside, and who has the screen. Only states and the rules between them: nothing here waits, asks,
+//! reads the clock or writes, so every rule can be tried in a test.
+use std::{
+    collections::{BTreeSet, VecDeque},
+    time::{Duration, Instant},
+};
 
-/// What the user answers to "may this program use Helios?".
+/// At most this many questions in `QUESTION_TIME`, so that nobody can wear the user down.
+const MOST_QUESTIONS: usize = 3;
+const QUESTION_TIME: Duration = Duration::from_secs(600);
+
+/// What the user answers to "may this program use Helios?". A yes is for this one connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Allow {
     No,
-    UntilQuit,
-    /// Only for a program that `can_be_always`, for others it is `UntilQuit`. The app keeps `Gate::always` in the settings.
-    Always,
+    Yes,
 }
 
 /// Who has the screen.
@@ -26,9 +30,11 @@ pub enum Refusal {
     Off,
     /// The stop key.
     Stopped,
+    /// There have been too many questions.
+    TooMany,
     /// The user said no, or ended it.
     Refused,
-    /// A question about this program is open already.
+    /// A question has been open for too long.
     Asking,
     Busy,
 }
@@ -39,8 +45,9 @@ impl Refusal {
         match self {
             Refusal::Off => "The user has turned off the use of Helios by other agents; ask them to turn it on in the settings of Helios.",
             Refusal::Stopped => "The user pressed stop; ask them to allow other agents again in Helios.",
-            Refusal::Refused => "The user does not allow this program to use Helios; ask them to allow it in Helios.",
-            Refusal::Asking => "Helios is still asking the user whether this program may use it; try again after they have answered.",
+            Refusal::TooMany => "There were too many requests to use Helios; ask the user to allow other agents again in Helios.",
+            Refusal::Refused => "The user does not allow this program to use Helios; ask them to allow other agents again in Helios.",
+            Refusal::Asking => "Helios is still waiting for the user to answer another question; try again after they have.",
             Refusal::Busy => "Helios or another agent is using the screen right now; try again when that is done.",
         }
     }
@@ -52,120 +59,139 @@ pub enum Admit {
     Run,
     /// Ask the user and bring the answer to `answer` with this number.
     Ask(u64),
+    /// Another question is open. Try again in a moment.
+    Wait,
     Refuse(Refusal),
 }
 
-/// Off until switched on. Choices are kept by the `key` of a program.
-#[derive(Debug, Default)]
+struct Question {
+    number: u64,
+    connection: u64,
+    key: String,
+    /// A stop or the switch came while it was open: its answer counts for nothing.
+    is_void: bool,
+}
+
+/// Off until switched on.
+#[derive(Default)]
 pub struct Gate {
     on: bool,
     stopped: bool,
-    until_quit: BTreeSet<String>,
-    always: BTreeMap<String, Program>,
+    has_too_many: bool,
+    /// Connections the user has said yes to.
+    allowed: BTreeSet<u64>,
+    /// `Program::key` of those the user has said no to.
     refused: BTreeSet<String>,
-    /// Open questions by their number.
-    asking: BTreeMap<u64, Program>,
+    /// Open until its answer is here, so that there is never a second card.
+    question: Option<Question>,
     asked: u64,
+    lately: VecDeque<Instant>,
     screen: Option<Holder>,
 }
 
 impl Gate {
-    /// `always`: the programs the user has allowed for good.
-    pub fn new(always: impl IntoIterator<Item = Program>) -> Self {
-        let always = always.into_iter().filter(|program| program.can_be_always && !program.key.is_empty());
-        Self { always: always.map(|program| (program.key.clone(), program)).collect(), ..Self::default() }
-    }
-
     pub fn is_on(&self) -> bool {
         self.on
     }
 
-    /// Turning it off forgets what was only allowed for this time. A stop stays, and whoever has the screen keeps it until it gives
-    /// it back.
+    /// Turning it off forgets every yes and no. A stop stays, and whoever has the screen keeps it until it gives it back.
     pub fn switch(&mut self, on: bool) {
         if !on {
-            self.until_quit.clear();
-            self.refused.clear();
-            self.asking.clear();
+            self.allowed.clear();
+            self.forgive();
         }
         self.on = on;
     }
 
-    /// May this program do something now? With `wants_screen` the screen is taken in the same step, so that nothing gets in between.
-    pub fn admit(&mut self, program: &Program, wants_screen: Option<Holder>) -> Admit {
-        let key = &program.key;
-        let is_allowed = self.until_quit.contains(key) || program.can_be_always && self.always.contains_key(key);
+    /// May this connection do something now? With `wants_screen` the screen is taken in the same step, so that nothing gets in
+    /// between.
+    pub fn admit(&mut self, connection: u64, key: &str, wants_screen: Option<Holder>, now: Instant) -> Admit {
         let refusal = match () {
             () if !self.on => Refusal::Off,
             () if self.stopped => Refusal::Stopped,
-            () if self.refused.contains(key) => Refusal::Refused,
-            () if is_allowed => match wants_screen {
+            () if self.has_too_many => Refusal::TooMany,
+            () if self.allowed.contains(&connection) => match wants_screen {
                 Some(holder) if !self.take_screen(holder) => Refusal::Busy,
                 _ => return Admit::Run,
             },
-            () if self.asking.values().any(|asked| asked.key == *key) => Refusal::Asking,
+            () if self.refused.contains(key) => Refusal::Refused,
+            () if self.question.is_some() => return Admit::Wait,
             () => {
-                self.asked += 1;
-                self.asking.insert(self.asked, program.clone());
-                return Admit::Ask(self.asked);
+                self.lately.retain(|asked| now.saturating_duration_since(*asked) < QUESTION_TIME);
+                if self.lately.len() < MOST_QUESTIONS {
+                    self.lately.push_back(now);
+                    self.asked += 1;
+                    self.question = Some(Question { number: self.asked, connection, key: key.into(), is_void: false });
+                    return Admit::Ask(self.asked);
+                }
+                self.has_too_many = true;
+                Refusal::TooMany
             }
         };
         Admit::Refuse(refusal)
     }
 
-    /// The answer to an open question. A question that a stop, the switch or `withdraw` has closed takes no answer any more.
-    pub fn answer(&mut self, question: u64, allow: Allow) {
-        let Some(program) = self.asking.remove(&question) else { return };
-        match allow {
-            Allow::No => {
-                self.refused.insert(program.key);
+    /// The answer to the open question, or None if there will be none. Either way the question is closed.
+    pub fn answer(&mut self, number: u64, allow: Option<Allow>) {
+        let Some(question) = self.question.take_if(|question| question.number == number) else { return };
+        match allow.filter(|_| !question.is_void) {
+            Some(Allow::Yes) => {
+                self.allowed.insert(question.connection);
             }
-            Allow::Always if program.can_be_always => {
-                self.always.insert(program.key.clone(), program);
+            Some(Allow::No) => {
+                self.refused.insert(question.key);
             }
-            Allow::Always | Allow::UntilQuit => {
-                self.until_quit.insert(program.key);
-            }
+            None => {}
         }
     }
 
-    /// The question is gone before the user answered it.
-    pub fn withdraw(&mut self, question: u64) {
-        self.asking.remove(&question);
+    /// The connection is gone, and its yes with it.
+    pub fn close(&mut self, connection: u64) {
+        self.allowed.remove(&connection);
+        if let Some(question) = self.question.as_mut().filter(|question| question.connection == connection) {
+            question.is_void = true;
+        }
     }
 
-    /// The user allows a program without being asked, also one they refused or ended before. A stop stays.
-    pub fn allow(&mut self, program: &Program, allow: Allow) {
-        self.refused.remove(&program.key);
-        self.asked += 1;
-        self.asking.insert(self.asked, program.clone());
-        self.answer(self.asked, allow);
-    }
-
-    /// The user ends the use by the program with this key, also one allowed for good.
-    pub fn end(&mut self, key: &str) {
-        self.until_quit.remove(key);
-        self.always.remove(key);
-        self.asking.retain(|_, asked| asked.key != key);
+    /// The user ends the use by this connection. It counts as a no.
+    pub fn end(&mut self, connection: u64, key: &str) {
+        self.close(connection);
         self.refused.insert(key.into());
     }
 
-    /// The stop key: nothing runs until `allow_again`, whatever was allowed.
+    /// The stop key: every yes is gone, and nothing runs until `allow_again`.
     pub fn stop(&mut self) {
         self.stopped = true;
-        self.asking.clear();
+        self.allowed.clear();
+        self.void();
     }
 
+    /// The user has acted in Helios: lifts a stop, every no and the limit of questions. It allows nobody.
     pub fn allow_again(&mut self) {
         self.stopped = false;
+        self.forgive();
+    }
+
+    fn forgive(&mut self) {
+        self.has_too_many = false;
+        self.refused.clear();
+        self.lately.clear();
+        self.void();
+    }
+
+    fn void(&mut self) {
+        if let Some(question) = &mut self.question {
+            question.is_void = true;
+        }
+    }
+
+    /// Whether there is something that `allow_again` would lift.
+    pub fn is_blocked(&self) -> bool {
+        self.stopped || self.has_too_many || !self.refused.is_empty()
     }
 
     pub fn is_stopped(&self) -> bool {
         self.stopped
-    }
-
-    pub fn always(&self) -> Vec<Program> {
-        self.always.values().cloned().collect()
     }
 
     /// False if somebody else has the screen.
@@ -192,104 +218,109 @@ impl Gate {
 mod tests {
     use super::*;
 
-    fn signed(name: &str) -> Program {
-        Program { name: name.into(), path: format!("/x/{name}").into(), key: name.into(), can_be_always: true }
-    }
-
-    fn unsigned(name: &str) -> Program {
-        Program { can_be_always: false, ..signed(name) }
-    }
+    const UNSIGNED: &str = "";
 
     fn on() -> Gate {
-        let mut gate = Gate::new([]);
+        let mut gate = Gate::default();
         gate.switch(true);
         gate
     }
 
-    fn question(gate: &mut Gate, program: &Program) -> u64 {
-        match gate.admit(program, None) {
-            Admit::Ask(question) => question,
+    fn ask(gate: &mut Gate, connection: u64, key: &str) -> u64 {
+        match gate.admit(connection, key, None, Instant::now()) {
+            Admit::Ask(number) => number,
             other => panic!("{other:?}"),
         }
     }
 
-    #[test]
-    fn off_until_switched_on() {
-        let claude = signed("claude");
-        let mut gate = Gate::new([claude.clone()]);
-        assert_eq!(gate.admit(&claude, None), Admit::Refuse(Refusal::Off));
-        gate.switch(true);
-        assert_eq!(gate.admit(&claude, None), Admit::Run, "allowed for good");
+    fn now(gate: &mut Gate, connection: u64, key: &str) -> Admit {
+        gate.admit(connection, key, None, Instant::now())
     }
 
     #[test]
-    fn a_new_program_is_asked_about_once() {
-        let (claude, codex, mut gate) = (signed("claude"), signed("codex"), on());
-        let open = question(&mut gate, &claude);
-        assert_eq!(gate.admit(&claude, None), Admit::Refuse(Refusal::Asking));
-        gate.answer(open, Allow::UntilQuit);
-        assert_eq!(gate.admit(&claude, None), Admit::Run);
-        assert!(gate.always().is_empty());
-        let other = question(&mut gate, &codex);
-        gate.answer(other, Allow::No);
-        assert_eq!(gate.admit(&codex, None), Admit::Refuse(Refusal::Refused));
-        gate.switch(false);
-        gate.switch(true);
-        assert!(matches!(gate.admit(&claude, None), Admit::Ask(_)) && matches!(gate.admit(&codex, None), Admit::Ask(_)));
+    fn a_yes_is_for_one_connection_until_it_closes_or_all_is_ended() {
+        let mut gate = Gate::default();
+        assert_eq!(now(&mut gate, 1, "a"), Admit::Refuse(Refusal::Off));
+        for ends in [|gate: &mut Gate| gate.close(1), |gate: &mut Gate| gate.switch(false), Gate::stop] {
+            let mut gate = on();
+            let question = ask(&mut gate, 1, "a");
+            gate.answer(question, Some(Allow::Yes));
+            assert_eq!(now(&mut gate, 1, "a"), Admit::Run);
+            assert!(matches!(now(&mut gate, 2, "a"), Admit::Ask(_)), "the next one is asked about again");
+            ends(&mut gate);
+            gate.switch(true);
+            gate.allow_again();
+            assert_ne!(now(&mut gate, 1, "a"), Admit::Run);
+        }
     }
 
     #[test]
-    fn always_is_only_for_a_program_that_can_have_it() {
-        let (claude, node, mut gate) = (signed("claude"), unsigned("node"), on());
-        let open = question(&mut gate, &claude);
-        gate.answer(open, Allow::Always);
-        let open = question(&mut gate, &node);
-        gate.answer(open, Allow::Always);
-        assert_eq!(gate.always(), [claude]);
-        assert_eq!(gate.admit(&node, None), Admit::Run, "until Helios quits");
-        assert!(Gate::new([node]).always().is_empty());
-        // The same key from a program that cannot have it does not count.
-        assert!(matches!(gate.admit(&unsigned("claude"), None), Admit::Ask(_)));
+    fn a_no_covers_a_signature_or_all_without_one_until_the_user_lifts_it() {
+        for lifts in [Gate::allow_again, |gate: &mut Gate| [false, true].into_iter().for_each(|on| gate.switch(on))] {
+            let mut gate = on();
+            for (connection, key) in [(1, UNSIGNED), (2, "a")] {
+                let question = ask(&mut gate, connection, key);
+                gate.answer(question, Some(Allow::No));
+            }
+            assert_eq!(now(&mut gate, 3, UNSIGNED), Admit::Refuse(Refusal::Refused));
+            assert_eq!(now(&mut gate, 4, "a"), Admit::Refuse(Refusal::Refused));
+            assert!(gate.is_blocked());
+            lifts(&mut gate);
+            assert!(!gate.is_blocked() && matches!(now(&mut gate, 5, UNSIGNED), Admit::Ask(_)));
+        }
     }
 
     #[test]
-    fn the_user_can_end_it_and_allow_it_again() {
-        let (claude, mut gate) = (signed("claude"), on());
-        gate.allow(&claude, Allow::Always);
-        gate.end("claude");
-        assert_eq!(gate.admit(&claude, None), Admit::Refuse(Refusal::Refused));
-        assert!(gate.always().is_empty());
-        gate.allow(&claude, Allow::UntilQuit);
-        assert_eq!(gate.admit(&claude, None), Admit::Run);
+    fn ending_a_connection_counts_as_a_no() {
+        let mut gate = on();
+        let question = ask(&mut gate, 1, "a");
+        gate.answer(question, Some(Allow::Yes));
+        gate.end(1, "a");
+        assert_eq!(now(&mut gate, 1, "a"), Admit::Refuse(Refusal::Refused));
     }
 
     #[test]
-    fn only_the_user_lifts_a_stop_and_open_questions_are_void() {
-        let (claude, codex, mut gate) = (signed("claude"), signed("codex"), on());
-        gate.allow(&claude, Allow::Always);
-        let open = question(&mut gate, &codex);
+    fn one_question_at_a_time_also_while_a_void_one_is_still_open() {
+        let mut gate = on();
+        let question = ask(&mut gate, 1, "a");
+        assert_eq!(now(&mut gate, 2, "b"), Admit::Wait);
         gate.stop();
-        assert_eq!(gate.admit(&claude, None), Admit::Refuse(Refusal::Stopped));
-        gate.answer(open, Allow::Always);
-        gate.switch(false);
-        gate.switch(true);
-        gate.allow(&claude, Allow::UntilQuit);
-        assert_eq!(gate.admit(&claude, None), Admit::Refuse(Refusal::Stopped), "neither the switch nor a choice lifts it");
         gate.allow_again();
-        assert_eq!(gate.admit(&claude, None), Admit::Run);
-        assert!(matches!(gate.admit(&codex, None), Admit::Ask(_)), "the late yes did nothing");
+        assert_eq!(now(&mut gate, 2, "b"), Admit::Wait, "the card is still there");
+        gate.answer(question, Some(Allow::Yes));
+        assert!(matches!(now(&mut gate, 1, "a"), Admit::Ask(_)), "the late yes did nothing");
+    }
+
+    #[test]
+    fn three_questions_in_ten_minutes_then_nothing_until_the_user_acts() {
+        let (mut gate, start) = (on(), Instant::now());
+        let later = |seconds| start + Duration::from_secs(seconds);
+        for connection in 1..=3 {
+            let Admit::Ask(question) = gate.admit(connection, "a", None, later(connection)) else { panic!() };
+            gate.answer(question, Some(Allow::Yes));
+        }
+        assert_eq!(gate.admit(4, "a", None, later(10)), Admit::Refuse(Refusal::TooMany));
+        assert_eq!(gate.admit(1, "a", None, later(10)), Admit::Refuse(Refusal::TooMany), "everything");
+        assert_eq!(gate.admit(4, "a", None, later(5000)), Admit::Refuse(Refusal::TooMany), "time does not lift it");
+        gate.allow_again();
+        assert!(matches!(gate.admit(4, "a", None, later(5001)), Admit::Ask(_)));
+        let mut gate = on();
+        for connection in 1..=10 {
+            let Admit::Ask(question) = gate.admit(connection, "a", None, later(connection * 300)) else { panic!("{connection}") };
+            gate.answer(question, None);
+        }
     }
 
     #[test]
     fn one_at_a_time_on_the_screen() {
         let mut gate = on();
-        let claude = signed("claude");
-        gate.allow(&claude, Allow::UntilQuit);
+        let question = ask(&mut gate, 1, "a");
+        gate.answer(question, Some(Allow::Yes));
         assert!(gate.take_screen(Holder::Helios));
-        assert_eq!(gate.admit(&claude, Some(Holder::Outside(1))), Admit::Refuse(Refusal::Busy));
-        assert_eq!(gate.admit(&claude, None), Admit::Run, "what needs no screen still runs");
+        assert_eq!(gate.admit(1, "a", Some(Holder::Outside(1)), Instant::now()), Admit::Refuse(Refusal::Busy));
+        assert_eq!(now(&mut gate, 1, "a"), Admit::Run, "what needs no screen still runs");
         gate.give_screen(Holder::Helios);
-        assert_eq!(gate.admit(&claude, Some(Holder::Outside(1))), Admit::Run);
+        assert_eq!(gate.admit(1, "a", Some(Holder::Outside(1)), Instant::now()), Admit::Run);
         assert!(!gate.take_screen(Holder::Helios) && !gate.take_screen(Holder::Outside(2)));
         gate.give_screen(Holder::Helios);
         assert_eq!(gate.screen(), Some(Holder::Outside(1)), "only the holder gives it back");

@@ -27,6 +27,8 @@ struct Pretended {
     stopped: AtomicU32,
     /// Lets `play_game` end, which takes its time about a stop.
     is_released: AtomicBool,
+    /// The question stays open while this is set.
+    is_held: AtomicBool,
     seen: Mutex<Vec<Who>>,
 }
 
@@ -37,6 +39,7 @@ impl Serves for Pretended {
 
     fn ask(&self, _who: &Who, _stop: &Stop) -> Allow {
         self.asked.fetch_add(1, SeqCst);
+        until(|| !self.is_held.load(SeqCst) || _stop.stopped());
         *self.answer.lock().unwrap()
     }
 
@@ -92,20 +95,21 @@ impl Drop for Folder {
 
 fn helios(folder: &Folder, limits: Limits) -> (Arc<Pretended>, Server) {
     let pretended = Arc::new(Pretended {
-        answer: Mutex::new(Allow::UntilQuit),
+        answer: Mutex::new(Allow::Yes),
         asked: AtomicU32::new(0),
         waits: AtomicU32::new(0),
         stopped: AtomicU32::new(0),
         is_released: AtomicBool::new(false),
+        is_held: AtomicBool::new(false),
         seen: Mutex::default(),
     });
-    let server = Server::new(pretended.clone(), Box::new(|_| Some(claude())), folder.socket(), vec![], limits);
+    let server = Server::new(pretended.clone(), Box::new(|_| Some(claude())), folder.socket(), limits);
     server.switch(true).unwrap();
     (pretended, server)
 }
 
 fn claude() -> Program {
-    Program { name: "claude".into(), path: "/x/claude".into(), key: "team:X:claude".into(), can_be_always: true }
+    Program { name: "claude".into(), path: "/x/claude".into(), signature: Some("X:claude".into()) }
 }
 
 /// The program that started `helios --mcp`.
@@ -259,7 +263,7 @@ fn calls_of_one_connection_run_one_after_the_other() {
     until(|| pretended.waits.load(SeqCst) == 1);
     thread::sleep(Duration::from_millis(50));
     assert_eq!(pretended.seen.lock().unwrap().len(), 1);
-    server.end(&claude().key);
+    server.end(server.connected()[0].connection);
     for (id, sentence) in [(waiting, "The user ended this call."), (next, Refusal::Refused.sentence())] {
         let reply = client.reply();
         assert_eq!((reply.get("id"), said(&reply)), (Some(&Json::Int(id)), (true, sentence.into())));
@@ -284,17 +288,6 @@ fn two_clients_share_the_screen_and_the_stop_key_ends_both() {
 }
 
 #[test]
-fn a_no_is_a_no() {
-    let folder = Folder::new();
-    let (pretended, _server) = helios(&folder, Limits::default());
-    *pretended.answer.lock().unwrap() = Allow::No;
-    let mut client = Client::new(&folder);
-    assert_eq!(client.call("look"), (true, Refusal::Refused.sentence().into()));
-    assert_eq!(client.call("look"), (true, Refusal::Refused.sentence().into()));
-    assert_eq!((pretended.asked.load(SeqCst), pretended.seen.lock().unwrap().len()), (1, 0));
-}
-
-#[test]
 fn switched_off_in_the_middle_and_on_again() {
     let folder = Folder::new();
     let (pretended, server) = helios(&folder, Limits::default());
@@ -309,7 +302,7 @@ fn switched_off_in_the_middle_and_on_again() {
     server.switch(true).unwrap();
     assert!(!client.call("look").0, "it connects again by itself");
     assert_eq!(pretended.seen.lock().unwrap().last().unwrap().claims.as_deref(), Some("tester"), "the handshake is heard again");
-    assert_eq!(pretended.asked.load(SeqCst), 2, "what was allowed for this time is forgotten");
+    assert_eq!(pretended.asked.load(SeqCst), 2, "the yes is forgotten");
 }
 
 #[test]
@@ -327,7 +320,6 @@ fn a_client_that_goes_away_ends_its_call() {
 fn a_stop_with_nobody_connected_holds_until_the_user_allows_again() {
     let folder = Folder::new();
     let (pretended, server) = helios(&folder, Limits::default());
-    server.allow(&claude(), Allow::Always);
     server.stop();
     let mut client = Client::new(&folder);
     assert_eq!(client.call("look"), (true, Refusal::Stopped.sentence().into()));
@@ -336,9 +328,82 @@ fn a_stop_with_nobody_connected_holds_until_the_user_allows_again() {
     server.switch(true).unwrap();
     let mut client = Client::new(&folder);
     assert_eq!(client.call("look"), (true, Refusal::Stopped.sentence().into()), "neither connecting anew nor the switch lifts it");
-    assert!(pretended.seen.lock().unwrap().is_empty());
+    assert_eq!((pretended.asked.load(SeqCst), pretended.seen.lock().unwrap().len()), (0, 0));
+    assert!(server.is_blocked());
     server.allow_again();
     assert!(!client.call("look").0);
+}
+
+#[test]
+fn every_connection_is_asked_about_once_and_the_fourth_question_in_a_row_is_not_asked() {
+    let folder = Folder::new();
+    let (pretended, server) = helios(&folder, Limits::default());
+    for asked in 1..=3 {
+        let mut client = Client::new(&folder);
+        assert!(!client.call("look").0 && !client.call("look").0);
+        assert_eq!(pretended.asked.load(SeqCst), asked);
+        drop(client);
+        until(|| server.connected().is_empty());
+    }
+    let mut client = Client::new(&folder);
+    assert_eq!(client.call("look"), (true, Refusal::TooMany.sentence().into()));
+    assert_eq!(pretended.asked.load(SeqCst), 3);
+    server.allow_again();
+    assert!(!client.call("look").0);
+}
+
+#[test]
+fn a_no_is_not_asked_again_by_connecting_anew() {
+    let folder = Folder::new();
+    let (pretended, server) = helios(&folder, Limits::default());
+    drop(server);
+    static NUMBER: AtomicU32 = AtomicU32::new(0);
+    // Two that cannot be identified, under other names.
+    let callers = |_: &UnixStream| {
+        let name = format!("tool{}", NUMBER.fetch_add(1, SeqCst));
+        Some(Program { name, ..Program::unknown() })
+    };
+    let server = Server::new(pretended.clone(), Box::new(callers), folder.socket(), Limits::default());
+    server.switch(true).unwrap();
+    *pretended.answer.lock().unwrap() = Allow::No;
+    for _ in 0..3 {
+        let mut client = Client::new(&folder);
+        assert_eq!(client.call("look"), (true, Refusal::Refused.sentence().into()));
+    }
+    assert_eq!((pretended.asked.load(SeqCst), pretended.seen.lock().unwrap().len()), (1, 0));
+    server.allow_again();
+    *pretended.answer.lock().unwrap() = Allow::Yes;
+    assert!(!Client::new(&folder).call("look").0);
+}
+
+#[test]
+fn another_connection_waits_for_the_open_question() {
+    let folder = Folder::new();
+    let (pretended, _server) = helios(&folder, Limits::default());
+    pretended.is_held.store(true, SeqCst);
+    let (mut first, mut second) = (Client::new(&folder), Client::new(&folder));
+    first.send("tools/call", r#"{"name":"find_files","arguments":{}}"#);
+    until(|| pretended.asked.load(SeqCst) == 1);
+    second.send("tools/call", r#"{"name":"find_files","arguments":{}}"#);
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(pretended.asked.load(SeqCst), 1, "no second question beside the first");
+    pretended.is_held.store(false, SeqCst);
+    assert!(!said(&first.reply()).0 && !said(&second.reply()).0);
+    assert_eq!(pretended.asked.load(SeqCst), 2);
+}
+
+#[test]
+fn a_question_that_stays_open_too_long_refuses_the_others() {
+    let folder = Folder::new();
+    let limits = Limits { question: Duration::from_millis(100), ..Limits::default() };
+    let (pretended, _server) = helios(&folder, limits);
+    pretended.is_held.store(true, SeqCst);
+    let (mut first, mut second) = (Client::new(&folder), Client::new(&folder));
+    first.send("tools/call", r#"{"name":"find_files","arguments":{}}"#);
+    until(|| pretended.asked.load(SeqCst) == 1);
+    assert_eq!(second.call("find_files"), (true, Refusal::Asking.sentence().into()));
+    pretended.is_held.store(false, SeqCst);
+    assert!(!said(&first.reply()).0);
 }
 
 #[test]
@@ -362,22 +427,6 @@ fn a_stop_reaches_a_call_whose_client_has_left() {
 }
 
 #[test]
-fn a_program_that_cannot_be_told_is_asked_about_on_each_connection() {
-    let folder = Folder::new();
-    let (pretended, server) = helios(&folder, Limits::default());
-    drop(server);
-    let server = Server::new(pretended.clone(), Box::new(|_| Some(Program::unknown())), folder.socket(), vec![], Limits::default());
-    server.switch(true).unwrap();
-    *pretended.answer.lock().unwrap() = Allow::Always;
-    for asked in 1..=2 {
-        let mut client = Client::new(&folder);
-        assert!(!client.call("look").0 && !client.call("look").0);
-        assert_eq!(pretended.asked.load(SeqCst), asked);
-    }
-    assert!(server.always().is_empty());
-}
-
-#[test]
 fn without_helios_it_still_answers_and_says_what_to_do() {
     let folder = Folder::new();
     let mut client = Client::new(&folder);
@@ -397,7 +446,7 @@ fn a_socket_left_over_by_a_crash_is_replaced() {
     assert!(!client.call("look").0);
     let mode = |path: &PathBuf| fs::metadata(path).unwrap().permissions().mode() & 0o777;
     assert_eq!((mode(&folder.0), mode(&folder.socket())), (0o700, 0o600));
-    let second = Server::new(pretended, Box::new(|_| None), folder.socket(), vec![], Limits::default());
+    let second = Server::new(pretended, Box::new(|_| None), folder.socket(), Limits::default());
     assert!(second.switch(true).is_err(), "a socket in use is not taken away");
     assert!(!client.call("look").0);
 }
@@ -467,7 +516,7 @@ fn another_user_is_not_let_in() {
     let (pretended, _server) = helios(&folder, Limits::default());
     let _server = {
         drop(_server);
-        let server = Server::new(pretended.clone(), Box::new(|_| None), folder.socket(), vec![], Limits::default());
+        let server = Server::new(pretended.clone(), Box::new(|_| None), folder.socket(), Limits::default());
         server.switch(true).unwrap();
         server
     };

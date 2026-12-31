@@ -1,6 +1,6 @@
 //! The side of the running Helios: listens while the switch is on, and puts every call through the gate.
 use crate::{
-    Admit, Allow, Gate, Holder, Program, Refusal, Serves, Stop, Tool, Who,
+    Admit, Gate, Holder, Program, Refusal, Serves, Stop, Tool, Who,
     message::{self, Line, Lines, Message},
 };
 use helios_core::{Json, paths};
@@ -39,11 +39,13 @@ pub struct Limits {
     pub idle: Duration,
     /// How long the other end may take to accept a reply.
     pub write: Duration,
+    /// How long a call waits for the question of another connection to be answered.
+    pub question: Duration,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { hello: Duration::from_secs(10), idle: Duration::from_secs(600), write: Duration::from_secs(10) }
+        Self { hello: Duration::from_secs(10), idle: Duration::from_secs(600), write: Duration::from_secs(10), question: Duration::from_secs(60) }
     }
 }
 
@@ -77,7 +79,7 @@ struct State {
     listening: Option<u64>,
     links: BTreeMap<u64, Link>,
     /// The calls that run, by connection. They stay here until they return, also when their connection is long gone.
-    calls: BTreeMap<u64, (String, Stop)>,
+    calls: BTreeMap<u64, Stop>,
     last: u64,
 }
 
@@ -109,9 +111,9 @@ pub struct Server {
 }
 
 impl Server {
-    /// `always`: the programs the user has allowed for good. `socket`: `helios_mcp::socket(&paths::run())`.
-    pub fn new(serves: Arc<dyn Serves>, callers: Callers, socket: PathBuf, always: Vec<Program>, limits: Limits) -> Self {
-        let state = State { gate: Gate::new(always), ..State::default() };
+    /// `socket`: `helios_mcp::socket(&paths::run())`.
+    pub fn new(serves: Arc<dyn Serves>, callers: Callers, socket: PathBuf, limits: Limits) -> Self {
+        let state = State::default();
         Self { shared: Arc::new(Shared { state: Mutex::new(state), serves, callers, limits }), socket }
     }
 
@@ -134,7 +136,7 @@ impl Server {
         if state.listening.take().is_none() {
             return Ok(());
         }
-        let ended = state.running(|_| true);
+        let ended = state.running();
         for link in std::mem::take(&mut state.links).into_values() {
             let _ = link.stream.shutdown(Shutdown::Both);
         }
@@ -146,47 +148,42 @@ impl Server {
         Ok(())
     }
 
-    /// The stop key. Ends the running calls and, while the switch is on, blocks all further ones, whoever is connected then, until
-    /// the user allows them again (`allow_again`). Neither connecting anew nor the switch lifts that.
+    /// The stop key. Ends the running calls and, while the switch is on, every yes. Nothing runs, whoever is connected then, until
+    /// the user allows it again (`allow_again`). Neither connecting anew nor the switch lifts that.
     pub fn stop(&self) {
         let ended = {
             let mut state = self.shared.state();
             if state.gate.is_on() {
                 state.gate.stop();
             }
-            state.running(|_| true)
+            state.running()
         };
         ended.iter().for_each(Stop::trip);
     }
 
-    /// Only the user does this, in Helios.
+    /// Only the user does this, in Helios: lifts a stop, every no and the limit of questions. Who wants in is asked about again.
     pub fn allow_again(&self) {
         self.shared.state().gate.allow_again();
     }
 
-    /// Whether the user has to allow it again after a stop.
+    /// Whether to show the user that `allow_again` would change something.
+    pub fn is_blocked(&self) -> bool {
+        self.shared.state().gate.is_blocked()
+    }
+
     pub fn is_stopped(&self) -> bool {
         self.shared.state().gate.is_stopped()
     }
 
-    /// The user ends the use by the program with this key.
-    pub fn end(&self, key: &str) {
+    /// The user ends the use by one of those `connected`. It counts as a no.
+    pub fn end(&self, connection: u64) {
         let ended = {
             let mut state = self.shared.state();
-            state.gate.end(key);
-            state.running(|running| running == key)
+            let Some(key) = state.links.get(&connection).map(|link| link.who.program.key().to_string()) else { return };
+            state.gate.end(connection, &key);
+            state.calls.get(&connection).cloned()
         };
         ended.iter().for_each(Stop::trip);
-    }
-
-    /// The user allows a program from the settings, also one that was ended.
-    pub fn allow(&self, program: &Program, allow: Allow) {
-        self.shared.state().gate.allow(program, allow);
-    }
-
-    /// For the settings file.
-    pub fn always(&self) -> Vec<Program> {
-        self.shared.state().gate.always()
     }
 
     pub fn connected(&self) -> Vec<Who> {
@@ -226,8 +223,8 @@ fn listen(socket: &std::path::Path) -> io::Result<UnixListener> {
 }
 
 impl State {
-    fn running(&self, of: impl Fn(&str) -> bool) -> Vec<Stop> {
-        self.calls.values().filter(|(key, _)| of(key)).map(|(_, stop)| stop.clone()).collect()
+    fn running(&self) -> Vec<Stop> {
+        self.calls.values().cloned().collect()
     }
 }
 
@@ -256,7 +253,7 @@ impl Shared {
         }
     }
 
-    fn welcome(self: Arc<Self>, stream: UnixStream, mut program: Program, number: u64) {
+    fn welcome(self: Arc<Self>, stream: UnixStream, program: Program, number: u64) {
         let _ = stream.set_write_timeout(Some(self.limits.write));
         let _ = stream.set_read_timeout(Some(self.limits.hello));
         let (Ok(writes), Ok(reads)) = (stream.try_clone(), stream.try_clone()) else { return };
@@ -272,10 +269,6 @@ impl Shared {
         }
         state.last += 1;
         let connection = state.last;
-        // What cannot be told apart is allowed for one connection only.
-        if program.key.is_empty() {
-            program = Program { key: format!("unknown:{connection}"), can_be_always: false, ..program };
-        }
         let who = Who { program, claims: None, connection };
         let link = Link { who, stream, out: out.clone(), waiting: VecDeque::new(), running: None, is_busy: false, done_at: Instant::now() };
         state.links.insert(connection, link);
@@ -327,7 +320,11 @@ impl Shared {
         // The sending half by itself: macOS refuses to close both once the other end has closed one, and a running call still holds it.
         let _ = stream.shutdown(Shutdown::Write);
         let _ = stream.shutdown(Shutdown::Both);
-        let gone = self.state().links.remove(&connection);
+        let gone = {
+            let mut state = self.state();
+            state.gate.close(connection);
+            state.links.remove(&connection)
+        };
         if let Some(running) = gone.and_then(|link| link.running) {
             running.stop.trip();
         }
@@ -391,7 +388,7 @@ impl Shared {
                 };
                 link.running = Some(Running { id: waiting.id.clone(), stop: stop.clone(), is_cancelled: false });
                 let (who, out) = (link.who.clone(), link.out.clone());
-                state.calls.insert(connection, (who.program.key.clone(), stop.clone()));
+                state.calls.insert(connection, stop.clone());
                 (waiting, who, out)
             };
             let done = self.perform(&who, &waiting, &stop);
@@ -410,6 +407,7 @@ impl Shared {
     fn perform(&self, who: &Who, waiting: &Waiting, stop: &Stop) -> Result<Vec<crate::Content>, String> {
         let ended = "The user ended this call.";
         let screen = waiting.tool.uses_screen.then_some(Holder::Outside(who.connection));
+        let patience = Instant::now() + self.limits.question;
         loop {
             let question = {
                 let mut state = self.state();
@@ -417,22 +415,24 @@ impl Shared {
                     let why = if state.gate.is_stopped() { Refusal::Stopped.sentence() } else { ended };
                     return Err(why.into());
                 }
-                match state.gate.admit(&who.program, screen) {
+                match state.gate.admit(who.connection, who.program.key(), screen, Instant::now()) {
                     Admit::Run => break,
                     Admit::Refuse(why) => return Err(why.sentence().into()),
-                    Admit::Ask(question) => question,
+                    Admit::Ask(question) => Some(question),
+                    Admit::Wait => None,
                 }
             };
-            let allow = catch_unwind(AssertUnwindSafe(|| self.serves.ask(who, stop)));
-            let mut state = self.state();
-            let Ok(allow) = allow else {
-                state.gate.withdraw(question);
-                return Err("Helios could not ask the user.".into());
+            let Some(question) = question else {
+                if Instant::now() >= patience {
+                    return Err(Refusal::Asking.sentence().into());
+                }
+                thread::sleep(Duration::from_millis(20));
+                continue;
             };
-            if stop.stopped() {
-                state.gate.withdraw(question);
-            } else {
-                state.gate.answer(question, allow);
+            let allow = catch_unwind(AssertUnwindSafe(|| self.serves.ask(who, stop))).ok();
+            self.state().gate.answer(question, allow.filter(|_| !stop.stopped()));
+            if allow.is_none() {
+                return Err("Helios could not ask the user.".into());
             }
         }
         let done = catch_unwind(AssertUnwindSafe(|| self.serves.call(waiting.tool.name, &waiting.arguments, who, stop)));

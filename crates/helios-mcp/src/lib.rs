@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 pub use catalog::tools;
 pub use gate::{Admit, Allow, Gate, Holder, Refusal};
-pub use helios_platform::caller::{Program, UNKNOWN};
+pub use helios_platform::caller::Program;
 pub use message::{MOST_BYTES, VERSIONS};
 pub use paste::{claude_code, codex};
 #[cfg(unix)]
@@ -57,8 +57,8 @@ pub enum Content {
 /// Who asks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Who {
-    /// What has started `helios --mcp`. The question to the user shows its name and its full path, and offers "always" only if
-    /// `can_be_always`. It says which program, not which script that program runs.
+    /// What has started `helios --mcp`, as far as it can be told. The question to the user shows `Program::shown`, which begins with
+    /// "says it is": nothing about it is proved, and no yes rests on it.
     pub program: Program,
     /// What the other side calls itself. A claim and nothing more.
     pub claims: Option<String>,
@@ -111,7 +111,7 @@ pub trait Serves: Send + Sync {
     /// Usually `tools(games)`. A name that is not in here is never passed to `call`.
     fn tools(&self) -> Vec<Tool>;
 
-    /// Asks the user whether this program may use Helios. Blocks until there is an answer. Once `stop` has stopped, the card goes
+    /// Asks the user whether this connection may use Helios. There is never a second question while one is open. Blocks until there is an answer. Once `stop` has stopped, the card goes
     /// away and the answer no longer counts.
     fn ask(&self, who: &Who, stop: &Stop) -> Allow;
 

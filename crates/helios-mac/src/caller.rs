@@ -1,8 +1,7 @@
 //! Who is at the other end of a Unix socket: for `helios-mcp`, to know which program wants to use Helios.
 //!
-//! The other end has to be this same program, running as `helios --mcp`. What asks is whatever started it, and that is told by its
-//! code signature, because a file can be given any name. A signature says which program it is, not which script it runs or who
-//! holds its pipes.
+//! The other end has to be this same program, running as `helios --mcp`. What asks is whatever started it. What is told of that one
+//! is for showing only: it may have put another program in its own place before anybody looked.
 use crate::ffi::Ref;
 use helios_platform::caller::Program;
 use objc2::{rc::autoreleasepool, runtime::AnyObject};
@@ -37,7 +36,6 @@ unsafe extern "C" {
     static kSecCodeInfoIdentifier: Ref;
     static kSecCodeInfoTeamIdentifier: Ref;
     static kSecCodeInfoUnique: Ref;
-    static kSecCodeInfoFlags: Ref;
     fn SecCodeCopySelf(flags: u32, code: *mut Ref) -> i32;
     fn SecCodeCopyGuestWithAttributes(host: Ref, attributes: Ref, flags: u32, guest: *mut Ref) -> i32;
     fn SecCodeCheckValidity(code: Ref, flags: u32, requirement: Ref) -> i32;
@@ -48,54 +46,11 @@ unsafe extern "C" {
 const SOL_LOCAL: i32 = 0;
 const LOCAL_PEERTOKEN: i32 = 6;
 const SIGNING_INFORMATION: u32 = 2;
-/// The flag of a signature that keeps others from putting their code into the program.
-const HARDENED: u32 = 0x1_0000;
 const PROC_PIDTBSDINFO: i32 = 3;
-/// `struct proc_bsdinfo` has 136 bytes. Counted in numbers of four: the parent is the fifth, the start is in the last four.
+/// `struct proc_bsdinfo` has 136 bytes. Counted in numbers of four, the parent is the fifth.
 const INFO_NUMBERS: usize = 34;
 const PARENT: usize = 4;
-const STARTED: usize = 30;
 const PATH_BYTES: usize = 4096;
-/// Programs that do what a script or their words tell them. Without the version behind the name.
-const INTERPRETERS: [&str; 36] = [
-    "sh",
-    "zsh",
-    "bash",
-    "dash",
-    "ksh",
-    "csh",
-    "tcsh",
-    "fish",
-    "pwsh",
-    "env",
-    "xargs",
-    "nohup",
-    "sudo",
-    "script",
-    "time",
-    "arch",
-    "make",
-    "launchd",
-    "node",
-    "nodejs",
-    "deno",
-    "bun",
-    "npm",
-    "npx",
-    "python",
-    "uv",
-    "uvx",
-    "ruby",
-    "perl",
-    "php",
-    "lua",
-    "osascript",
-    "java",
-    "swift",
-    "awk",
-    "tclsh",
-];
-
 /// What macOS has handed over and wants back.
 struct Owned(Ref);
 
@@ -127,7 +82,6 @@ struct Signed {
     hash: Vec<u8>,
     identifier: Option<String>,
     team: Option<String>,
-    is_hardened: bool,
 }
 
 /// None unless the code that runs is still what its signature says.
@@ -146,13 +100,7 @@ fn signed(code: &Owned) -> Option<Signed> {
     // SAFETY: constants of the Security framework.
     unsafe {
         let hash = entry(kSecCodeInfoUnique)?.downcast_ref::<NSData>()?.to_vec();
-        let flags = entry(kSecCodeInfoFlags).and_then(|value| value.downcast_ref::<NSNumber>().map(NSNumber::as_u32));
-        Some(Signed {
-            hash,
-            identifier: text(kSecCodeInfoIdentifier),
-            team: text(kSecCodeInfoTeamIdentifier),
-            is_hardened: flags.is_some_and(|flags| flags & HARDENED != 0),
-        })
+        Some(Signed { hash, identifier: text(kSecCodeInfoIdentifier), team: text(kSecCodeInfoTeamIdentifier) })
     }
 }
 
@@ -187,11 +135,8 @@ pub fn other_end(socket: &UnixStream) -> Option<Program> {
         if signed(&peer)?.hash != signed(&own)?.hash {
             return None;
         }
-        let started_by = |pid| info(pid).map(|info| info[PARENT]).and_then(|parent| i32::try_from(parent).ok()).filter(|parent| *parent > 1);
-        let parent = started_by(pid);
-        let program = parent.and_then(identify);
-        // Had it ended meanwhile, another one could have got its number.
-        Some(program.filter(|_| started_by(pid) == parent).unwrap_or_else(Program::unknown))
+        let parent = info(pid).and_then(|info| i32::try_from(info[PARENT]).ok()).filter(|parent| *parent > 1);
+        Some(parent.and_then(identify).unwrap_or_else(Program::unknown))
     })
 }
 
@@ -222,37 +167,16 @@ fn path_of(pid: i32) -> Option<PathBuf> {
 
 /// The program that runs as `pid`.
 fn identify(pid: i32) -> Option<Program> {
-    let started = info(pid)?[STARTED..].to_vec();
     let path = path_of(pid)?;
     let name = name_of(&path)?;
     // SAFETY: the constant for a process, and its number.
     let code = unsafe { guest(kSecGuestAttributePid, &NSNumber::new_i32(pid)) };
-    let signed = code.as_ref().and_then(signed);
-    if let (Some(code), Some(Signed { team: Some(team), identifier: Some(identifier), is_hardened: true, .. })) = (&code, &signed)
-        && !is_interpreter(&name)
-        && !is_in_electron(&path)
-        && !is_interpreter(identifier.rsplit('.').next().unwrap_or_default())
-        && is_really_of(code, team, identifier)
-    {
-        return Some(Program { name, path, key: format!("team:{team}:{identifier}"), can_be_always: true });
-    }
-    // Only this run of it: the number of a process and when it began are never both the same again.
-    let hash: String = signed.map(|signed| signed.hash.iter().map(|byte| format!("{byte:02x}")).collect()).unwrap_or_default();
-    let started: Vec<_> = started.iter().map(u32::to_string).collect();
-    let key = format!("run:{pid}:{}:{hash}:{}", started.join("."), path.display());
-    Some(Program { name, path, key, can_be_always: false })
-}
-
-fn is_interpreter(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    INTERPRETERS.contains(&name.trim_end_matches(|sign: char| sign.is_ascii_digit() || sign == '.' || sign == '-'))
-}
-
-/// An app built on Electron is a JavaScript interpreter under a name of its own, with all its helpers: VS Code runs every
-/// extension that way.
-fn is_in_electron(program: &Path) -> bool {
-    const FRAMEWORK: &str = "Electron Framework.framework";
-    program.ancestors().skip(1).any(|folder| folder.join(FRAMEWORK).exists() || folder.join("Contents/Frameworks").join(FRAMEWORK).exists())
+    let signature = code.and_then(|code| {
+        let Signed { team, identifier, .. } = signed(&code)?;
+        let (team, identifier) = (team?, identifier?);
+        is_really_of(&code, &team, &identifier).then(|| format!("{team}:{identifier}"))
+    });
+    Some(Program { name, path, signature })
 }
 
 /// The file name of the program. Some are installed under their version, as in `claude/versions/2.1.3`: then the folder above
@@ -268,7 +192,7 @@ mod tests {
     use super::*;
     use std::{
         os::unix::net::UnixListener,
-        process::{Child, Command, Stdio},
+        process::{Command, Stdio},
     };
 
     #[test]
@@ -283,35 +207,12 @@ mod tests {
         }
     }
 
-    #[test]
-    fn shells_and_interpreters_are_known_by_name() {
-        for name in ["sh", "zsh", "bash", "node", "python3.12", "Python", "ruby", "perl5.34", "osascript", "env"] {
-            assert!(is_interpreter(name), "{name}");
-        }
-        for name in ["claude", "claude-code", "codex", "Terminal"] {
-            assert!(!is_interpreter(name), "{name}");
-        }
-    }
-
-    #[test]
-    fn whatever_lies_in_an_electron_app_runs_scripts() {
-        let folder = std::env::temp_dir().join(format!("hcall-electron-{}", std::process::id()));
-        let helper = folder.join("A.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper");
-        let main = folder.join("A.app/Contents/MacOS/A");
-        fs::create_dir_all(folder.join("A.app/Contents/Frameworks")).unwrap();
-        assert!(!is_in_electron(&main) && !is_in_electron(&helper));
-        fs::create_dir(folder.join("A.app/Contents/Frameworks/Electron Framework.framework")).unwrap();
-        assert!(is_in_electron(&main) && is_in_electron(&helper));
-        assert!(!is_in_electron(&folder.join("claude")));
-        fs::remove_dir_all(folder).unwrap();
-    }
-
     /// Both ends are this test, so the one that started it is cargo.
     #[test]
     fn what_started_the_other_end_is_told() {
         let (one, _other) = UnixStream::pair().unwrap();
         let program = other_end(&one).expect("the same program of the same user");
-        assert!(program.path.is_absolute() && !program.name.is_empty() && program.key.starts_with("run:"), "{program:?}");
+        assert!(program.path.is_absolute() && !program.name.is_empty() && program.signature.is_none(), "{program:?}");
     }
 
     #[test]
@@ -326,21 +227,14 @@ mod tests {
         assert_eq!(told, None);
     }
 
-    /// A program of macOS has a signature but no team, so only this run of it can be allowed.
+    /// A program of macOS has a signature but no team, so it counts as one of those without.
     #[test]
-    fn without_a_team_a_choice_is_only_for_one_run() {
-        let run = || Command::new("/bin/sleep").arg("20").spawn().unwrap();
-        let end = |mut child: Child| {
-            let _ = (child.kill(), child.wait());
-        };
-        let first = run();
-        let one = identify(first.id() as i32);
-        end(first);
-        let second = run();
-        let two = identify(second.id() as i32);
-        end(second);
-        let (one, two) = (one.unwrap(), two.unwrap());
-        assert_eq!((one.path.as_path(), one.can_be_always), (Path::new("/bin/sleep"), false));
-        assert!(one.key != two.key && one.key.ends_with("/bin/sleep"), "{} {}", one.key, two.key);
+    fn only_a_team_makes_a_signature() {
+        let mut other = Command::new("/bin/sleep").arg("20").spawn().unwrap();
+        let program = identify(other.id() as i32);
+        let _ = (other.kill(), other.wait());
+        let program = program.unwrap();
+        assert_eq!((program.path.as_path(), program.signature.as_deref()), (Path::new("/bin/sleep"), None));
+        assert_eq!(program.shown(), "says it is sleep (/bin/sleep, not signed by a known developer)");
     }
 }
