@@ -10,6 +10,7 @@ mod desk;
 mod displays;
 mod feed;
 mod ffi;
+mod hear;
 mod input;
 mod listen;
 mod overlay;
@@ -32,6 +33,7 @@ pub use computer::busy;
 pub use desk::MacDesk;
 pub use displays::displays;
 pub use feed::MacFeed;
+pub use hear::MacHears;
 pub use input::MacInput;
 #[cfg(debug_assertions)]
 pub use input::press_like_the_user;

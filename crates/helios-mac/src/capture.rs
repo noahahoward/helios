@@ -97,6 +97,23 @@ impl Content {
         self.apps.iter().find(|one| unsafe { one.processID() } == app.pid as i32).map(|one| &**one).ok_or_else(gone)
     }
 
+    /// What to listen to for the sound of this app alone. Sound cannot be had window by window, so an app with any window that
+    /// asks not to be captured is not listened to at all.
+    pub(crate) fn sound_of(&self, app: &App) -> Result<Retained<SCContentFilter>> {
+        // SAFETY: only reads.
+        if self.own().iter().any(|own| unsafe { own.processID() } == app.pid as i32) {
+            return Err(Problem::about(ErrorCode::BlockedByRule, "it does not listen to itself"));
+        }
+        let apps = NSArray::from_slice(&[self.app(app)?]);
+        let pid = i32::try_from(app.pid).map_err(|_| gone())?;
+        if !private_windows(Some(pid)).ok_or_else(|| unsupported("nobody can say which windows there are"))?.is_empty() {
+            return Err(Problem::about(ErrorCode::BlockedByRule, "a window that asks not to be captured"));
+        }
+        let display = self.displays.first().ok_or_else(gone)?;
+        // SAFETY: valid objects of the kinds the header names.
+        Ok(unsafe { SCContentFilter::initWithDisplay_includingApplications_exceptingWindows(SCContentFilter::alloc(), display, &apps, &NSArray::new()) })
+    }
+
     /// Helios itself. Also another Helios that runs at the same time.
     fn own(&self) -> Vec<&SCRunningApplication> {
         let name = NSBundle::mainBundle().bundleIdentifier();
