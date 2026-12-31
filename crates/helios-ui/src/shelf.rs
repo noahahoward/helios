@@ -10,7 +10,7 @@ use helios_platform::Computer;
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex, MutexGuard,
+        Arc, Mutex, MutexGuard, OnceLock,
         atomic::{AtomicBool, Ordering::SeqCst},
     },
     thread,
@@ -21,6 +21,12 @@ use std::{
 pub const MAIN: Key<String> = Key { name: "models.main", fallback: String::new };
 /// Models the user wants although they are too big for this computer, one on each line.
 pub const ANYWAY: Key<String> = Key { name: "models.anyway", fallback: String::new };
+
+/// The model that is asked about hard jobs, if the user has chosen one. It may be the one that is switched on.
+pub const THINKING: Key<String> = Key { name: "models.thinking", fallback: String::new };
+
+/// A brief, the thought about it and the plan fit into this many tokens.
+pub const THINKING_CONTEXT: u64 = 16_384;
 
 /// The model that writes down speech, if one is switched on.
 pub const DICTATION: Key<String> = Key { name: "models.dictation", fallback: String::new };
@@ -43,6 +49,8 @@ pub struct Row {
     pub entry: Entry,
     pub standing: Standing,
     pub fit: Fit,
+    /// It is asked about hard jobs.
+    pub thinks: bool,
     pub is_recommended: bool,
     /// Helios downloaded it, so it may delete it.
     pub is_ours: bool,
@@ -63,6 +71,8 @@ struct Shared {
     chosen: &'static Key<String>,
     library: Library,
     keeper: Keeper,
+    /// Holds the model that thinks, where there can be one.
+    thinker: OnceLock<Keeper>,
     computer: Arc<dyn Computer>,
     fetch: Arc<dyn Fetch>,
     settings: Settings,
@@ -99,6 +109,7 @@ impl Shelf {
             chosen,
             library,
             keeper,
+            thinker: OnceLock::new(),
             computer,
             fetch,
             settings,
@@ -108,6 +119,28 @@ impl Shelf {
         }));
         shelf.put_on();
         shelf
+    }
+
+    /// With a second keeper the user can choose a model that thinks about hard jobs.
+    pub fn with_thinking(self, keeper: Keeper) -> Self {
+        let _ = self.0.thinker.set(keeper);
+        self.put_on();
+        self
+    }
+
+    pub fn thinker(&self) -> Option<Keeper> {
+        self.0.thinker.get().cloned()
+    }
+
+    /// Chooses this model to think, or takes the choice back if it is the one already.
+    pub fn think(&self, name: &str) {
+        let is_chosen = self.0.settings.get(&THINKING) == name;
+        if !is_chosen && self.entry(name).and_then(|entry| self.0.library.installed(entry)).is_none() {
+            return;
+        }
+        let _ = self.0.settings.set(&THINKING, &if is_chosen { String::new() } else { name.to_string() });
+        self.put_on();
+        self.wake();
     }
 
     /// `wake` runs on any thread whenever the page has to be drawn again.
@@ -128,6 +161,7 @@ impl Shelf {
         let machine = self.0.computer.memory();
         let recommended = catalog::recommended(&self.0.entries, machine).map(|entry| entry.name.clone());
         let on = self.0.settings.get(self.0.chosen);
+        let thinking = self.0.thinker.get().map(|_| self.0.settings.get(&THINKING));
         let coming = self.coming();
         let row = |entry: &Entry| {
             let (installed, job) = (self.0.library.installed(entry), coming.get(&entry.name));
@@ -142,6 +176,7 @@ impl Shelf {
             Row {
                 standing,
                 fit: entry.suits(machine),
+                thinks: installed.is_some() && thinking.as_ref() == Some(&entry.name),
                 is_recommended: Some(&entry.name) == recommended.as_ref(),
                 is_ours: installed.is_some_and(|installed| installed.is_ours),
                 problem: job.and_then(|job| job.problem.clone()),
@@ -234,17 +269,22 @@ impl Shelf {
     }
 
     fn put_on(&self) {
-        let name = self.0.settings.get(self.0.chosen);
-        let model = self.entry(&name).and_then(|entry| {
-            let installed = self.0.library.installed(entry)?;
-            let header = Header::read(&installed.weights).unwrap_or_default();
-            let mut repairs = launch::repairs(&header, &entry.name);
-            if entry.hears && !entry.sees {
-                repairs.extend(["--cache-ram".into(), "0".into()]); // nothing that was said comes twice
-            }
-            Some(Model { name, repairs, weights: installed.weights, vision: installed.vision })
-        });
-        self.0.keeper.choose(model);
+        self.0.keeper.choose(self.model(self.0.settings.get(self.0.chosen)));
+        if let Some(thinker) = self.0.thinker.get() {
+            thinker.choose(self.model(self.0.settings.get(&THINKING)));
+        }
+    }
+
+    /// The model with this name, if it is here.
+    fn model(&self, name: String) -> Option<Model> {
+        let entry = self.entry(&name)?;
+        let installed = self.0.library.installed(entry)?;
+        let header = Header::read(&installed.weights).unwrap_or_default();
+        let mut repairs = launch::repairs(&header, &entry.name);
+        if entry.hears && !entry.sees {
+            repairs.extend(["--cache-ram".into(), "0".into()]); // nothing that was said comes twice
+        }
+        Some(Model { name, repairs, weights: installed.weights, vision: installed.vision })
     }
 
     /// Deletes what Helios downloaded for it, also a half-finished download. Files of other programs stay.
@@ -257,6 +297,10 @@ impl Shelf {
             self.switch_off();
         }
         let problem = self.0.library.remove(entry, &self.0.entries).err().map(|problem| Problem::new(ErrorCode::DownloadFailed).because(problem.kind()));
+        if self.0.thinker.get().is_some() && self.0.settings.get(&THINKING) == name {
+            let _ = self.0.settings.set(&THINKING, &String::new());
+            self.put_on();
+        }
         self.coming().insert(name.into(), Coming { problem, ..Coming::default() });
         self.wake();
     }
@@ -267,6 +311,9 @@ impl Shelf {
             job.stop.store(true, SeqCst);
         }
         self.0.keeper.end();
+        if let Some(thinker) = self.0.thinker.get() {
+            thinker.end();
+        }
     }
 
     pub fn keeper(&self) -> &Keeper {
@@ -277,6 +324,16 @@ impl Shelf {
 /// Whether a model fits into memory right now, and how much of a conversation it can keep then.
 /// Those the user wants anyway are started with the shortest memory for conversations.
 pub fn fits(computer: &dyn Computer, settings: &Settings, model: &Model) -> Result<u64> {
+    let is_wanted_anyway = settings.get(&ANYWAY).lines().any(|line| line == model.name);
+    plan(computer, model, is_wanted_anyway)
+}
+
+/// For a second model: it is only loaded if it really fits.
+pub fn fits_beside(computer: &dyn Computer, model: &Model) -> Result<u64> {
+    plan(computer, model, false)
+}
+
+fn plan(computer: &dyn Computer, model: &Model, anyway: bool) -> Result<u64> {
     let length = |path: &std::path::Path| path.metadata().map(|facts| facts.len());
     let moved = |_| Problem::about(ErrorCode::ModelMoved, &model.name);
     let weights = length(&model.weights).map_err(moved)?;
@@ -284,7 +341,7 @@ pub fn fits(computer: &dyn Computer, settings: &Settings, model: &Model) -> Resu
     let plan = memory::plan(weights, vision, &Header::read(&model.weights)?, computer.memory());
     match plan.fit {
         Fit::Fits | Fit::Tight => Ok(plan.context),
-        Fit::TooBig { .. } if settings.get(&ANYWAY).lines().any(|line| line == model.name) => Ok(plan.context),
+        Fit::TooBig { .. } if anyway => Ok(plan.context),
         Fit::TooBig { short } => Err(Problem::about(ErrorCode::NotEnoughMemory, &model.name).because(format!("{} GB short", short.div_ceil(GB)))),
     }
 }
@@ -462,6 +519,37 @@ mod tests {
         assert_eq!(b.shelf.rows()[1].problem.as_ref().map(|problem| problem.code), Some(ErrorCode::NoInternet));
     }
 
+    /// Nothing thinks until the user says which. The choice is theirs alone and goes with the model.
+    #[test]
+    fn the_user_chooses_who_thinks() {
+        let folder = std::env::temp_dir().join(format!("helios-shelf-thinks-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let net = Arc::new(Net::default());
+        net.gate.store(true, SeqCst);
+        let thinker = Keeper::new(Arc::new(NoCages), "/engine".into(), folder.join("think"), |_| Ok(1));
+        let b = Bench { shelf: Bench::shelf(&folder, net.clone()).with_thinking(thinker.clone()), net: net.clone(), folder: folder.clone() };
+        let thinks = |shelf: &Shelf| shelf.rows().into_iter().filter(|row| row.thinks).map(|row| row.entry.name).collect::<Vec<_>>();
+        b.shelf.think("light");
+        assert_eq!((thinks(&b.shelf), thinker.model()), (vec![], None), "it is not here");
+        b.shelf.think("light");
+        b.shelf.download("light");
+        b.until("light", |standing| *standing == Standing::On);
+        b.shelf.download("small");
+        b.until("small", |standing| *standing == Standing::Here);
+        assert_eq!((thinks(&b.shelf), thinker.model()), (vec![], None), "none by itself");
+        b.shelf.think("small");
+        assert_eq!((thinks(&b.shelf), thinker.model().map(|model| model.name)), (vec!["small".to_string()], Some("small".into())));
+        let again = Keeper::new(Arc::new(NoCages), "/engine".into(), folder.join("again"), |_| Ok(1));
+        let _ = Bench::shelf(&folder, net).with_thinking(again.clone());
+        assert_eq!(again.model().map(|model| model.name), Some("small".into()), "also after a restart");
+        b.shelf.think("small");
+        assert_eq!((thinks(&b.shelf), thinker.model()), (vec![], None), "once more takes it back");
+        b.shelf.think("light"); // the one that is switched on may think too
+        assert_eq!(thinker.model(), b.shelf.keeper().model());
+        b.shelf.remove("light");
+        assert_eq!((thinks(&b.shelf), thinker.model()), (vec![], None));
+    }
+
     #[test]
     fn a_removed_model_is_switched_off() {
         let b = Bench::new("remove");
@@ -524,6 +612,8 @@ mod tests {
         assert_eq!(fits(&Full, &settings, &model).unwrap_err().code, ErrorCode::NotEnoughMemory);
         settings.set(&ANYWAY, &"x\n".to_string()).unwrap();
         assert_eq!(fits(&Full, &settings, &model), Ok(16_384));
+        // A second model is never loaded on top of what does not fit, whatever the user wants of the first.
+        assert_eq!(fits_beside(&Full, &model).unwrap_err().code, ErrorCode::NotEnoughMemory);
         let _ = fs::remove_dir_all(&folder);
     }
 
