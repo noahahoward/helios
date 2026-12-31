@@ -4,7 +4,9 @@ use crate::{
     Controller, Gate, Grant, Job, Leave, OwnWindow, Part, Shown,
     blocks::{self, Eyes, Rules, Tally},
     find_browser,
+    steer::Controls,
     window::{End, No, WindowTarget, site},
+    world::{self, Coach, Stage},
 };
 use helios_core::{Arbiter, ErrorCode, Json, Problem, StopSignal, StopToken};
 use helios_platform::{App, Apps, Browsers, Cages, Feed, Input, Limits, Picture, ScreenReader};
@@ -33,6 +35,8 @@ enum How {
         start: (&'static str, f64, f64),
         rules: Rules,
     },
+    /// A world that is seen through somebody's eyes. A model says what to do there, and the body does it.
+    World { page: &'static str, game: &'static str, controls: Controls },
 }
 
 /// A game may be lost by bad luck. Then another one begins.
@@ -42,9 +46,10 @@ const LONGEST: Duration = Duration::from_secs(120);
 const LONGEST_BLOCKS: Duration = Duration::from_secs(60 * 60);
 const MERGE_SIZE: Shown = Shown::Window { width: 760, height: 900 };
 const BLOCKS_SIZE: Shown = Shown::Window { width: 1240, height: 960 };
+const WORLD_SIZE: Shown = Shown::Window { width: 1100, height: 760 };
 const FRAMES: u32 = 60;
 
-const GAMES: [Game; 2] = [
+const GAMES: [Game; 3] = [
     // This page runs the code of the one who made the game: it keeps the board in the storage of the browser with every move, and
     // forgets it when the game is lost.
     Game {
@@ -68,6 +73,24 @@ const GAMES: [Game; 2] = [
             rules: Rules { turn: "up", left: "left", right: "right", drop: "space", down: "down", next: Some((13.2, 2.4, 16.8, 4.9)) },
         },
     },
+    // The first Minecraft, free and without an account, from the people who make it.
+    Game {
+        name: "Minecraft",
+        how: How::World {
+            page: "https://classic.minecraft.net/",
+            game: "#noa-canvas",
+            controls: Controls {
+                forward: "w",
+                back: "s",
+                left: "a",
+                right: "d",
+                jump: "space",
+                things: &["1", "2", "3", "4", "5", "6", "7", "8", "9"],
+                around: 7854.0,
+                hits_once: true,
+            },
+        },
+    },
 ];
 
 /// A game somebody wants to be played.
@@ -77,6 +100,12 @@ pub struct Wish {
     /// Rows to clear, if that was said. Otherwise falling blocks go on until they are stopped.
     pub rows: Option<u32>,
 }
+impl Wish {
+    /// Whether somebody has to say what to do in it.
+    pub fn needs_coach(&self) -> bool {
+        matches!(self.game.how, How::World { .. })
+    }
+}
 
 /// "Beat 2048", "can you win 2048 for me?". A question about it is none of that.
 pub fn meant(request: &str) -> Option<Wish> {
@@ -84,8 +113,13 @@ pub fn meant(request: &str) -> Option<Wish> {
     let words: Vec<_> = request.split(|sign: char| !sign.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
     let game = GAMES.iter().find(|game| words.contains(&game.name.to_lowercase().as_str()))?;
     let plays = words.iter().any(|word| matches!(*word, "beat" | "play" | "win" | "solve" | "finish" | "complete" | "master"));
+    // In a world one also builds and digs. But "build a Minecraft server" is no game.
+    let builds = matches!(game.how, How::World { .. })
+        && request.contains("in minecraft")
+        && words.iter().any(|word| matches!(*word, "build" | "dig" | "mine" | "walk" | "explore" | "go"));
+    let plays = plays || builds;
     let asks = words.first().is_some_and(|word| matches!(*word, "what" | "how" | "why" | "who" | "when" | "where" | "is" | "did" | "does" | "should"));
-    let is_long = words.len() > 14;
+    let is_long = words.len() > if matches!(game.how, How::World { .. }) { 40 } else { 14 };
     let is_not = words.iter().any(|word| matches!(*word, "not" | "don" | "dont" | "stop" | "pause"));
     let rows = words.windows(2).find(|pair| matches!(pair[1], "rows" | "row" | "lines" | "line")).and_then(|pair| pair[0].parse().ok());
     (plays && !asks && !is_long && !is_not).then_some(Wish { game, rows })
@@ -105,6 +139,8 @@ pub enum Played {
         tally: Tally,
         took: Duration,
     },
+    /// What the one who gave the orders says about it.
+    Explored(String),
 }
 impl Played {
     /// For the user.
@@ -114,6 +150,7 @@ impl Played {
                 let again = if *games > 1 { format!(" It took {games} games.") } else { String::new() };
                 format!("I reached {highest} in {:.1} seconds, with {moves} moves.{again}", took.as_secs_f64())
             }
+            Played::Explored(words) => words.clone(),
             Played::Stacked { tally, took } => {
                 let end = if tally.is_lost { " Then the game was over." } else { "" };
                 format!("I cleared {} rows with {} pieces in {:.0} seconds.{end}", tally.rows, tally.pieces, took.as_secs_f64())
@@ -166,6 +203,12 @@ impl Arcade {
         self
     }
 
+    /// What the game shows, the way models take it.
+    pub fn jpeg(&self, picture: &Picture) -> Result<Vec<u8>, Problem> {
+        let (_, feed) = self.eyes.as_ref().ok_or_else(|| Problem::new(ErrorCode::ControllerStuck).because("no eyes"))?;
+        feed.jpeg(picture)
+    }
+
     /// Plays only on Helios' own pages.
     pub fn offline(mut self) -> Self {
         self.is_offline = true;
@@ -180,11 +223,23 @@ impl Arcade {
         self.window().take();
     }
 
-    /// Plays until it is won, or for as long as was wished. `tell` hears now and then how it goes.
-    pub fn play(&self, wish: Wish, (signal, stop): (&StopSignal, StopToken), arbiter: &Arbiter, tell: &dyn Fn(String)) -> Result<Played, Problem> {
+    /// Plays until it is won, or for as long as was wished. `tell` hears now and then how it goes. The coach is for games that
+    /// need one.
+    pub fn play(
+        &self,
+        wish: Wish,
+        (signal, stop): (&StopSignal, StopToken),
+        arbiter: &Arbiter,
+        tell: &dyn Fn(String),
+        coach: Option<&mut dyn Coach>,
+    ) -> Result<Played, Problem> {
         let mut kept = self.window();
         kept.take(); // two of them would use the same folder
-        let size = if let How::Merge { .. } = wish.game.how { MERGE_SIZE } else { BLOCKS_SIZE };
+        let size = match wish.game.how {
+            How::Merge { .. } => MERGE_SIZE,
+            How::Blocks { .. } => BLOCKS_SIZE,
+            How::World { .. } => WORLD_SIZE,
+        };
         let browser = find_browser(&*self.apps, &*self.browsers)?;
         if let How::Merge { pages, .. } = wish.game.how {
             // Everything that can be ready before the page opens.
@@ -198,6 +253,10 @@ impl Arcade {
         match &wish.game.how {
             How::Merge { pages, own } => self.merge(wish.game.name, window, pages, own, &leave),
             How::Blocks { page, start, rules } => self.stack(wish, window, &app, (page, *start, rules), &leave, tell),
+            How::World { page, game, controls } => {
+                let coach = coach.ok_or_else(|| Problem::about(ErrorCode::ControllerStuck, wish.game.name).because("nobody says what to do"))?;
+                self.explore((window, &app), (page, game, controls), coach, (signal, stop, arbiter), tell)
+            }
         }
     }
 
@@ -237,18 +296,9 @@ impl Arcade {
         Err(last)
     }
 
-    fn stack(
-        &self,
-        wish: Wish,
-        window: &mut OwnWindow,
-        app: &App,
-        (page, start, rules): (&'static str, (&str, f64, f64), &Rules),
-        leave: &Leave,
-        tell: &dyn Fn(String),
-    ) -> Result<Played, Problem> {
-        let stuck = |why: String| Problem::about(ErrorCode::ControllerStuck, wish.game.name).because(why);
-        let (reader, feed) = self.eyes.as_ref().ok_or_else(|| stuck("no eyes".into()))?;
-        window.go(page, leave)?;
+    /// Begins to look at its window. Ends with what is returned.
+    fn watch(&self, app: &App, leave: &Leave) -> Result<Watching<'_>, Problem> {
+        let (reader, feed) = self.eyes.as_ref().ok_or_else(|| Problem::new(ErrorCode::ControllerStuck).because("no eyes"))?;
         // Only the frame of the window is asked for.
         let limits = Limits { visited: 30, listed: 5, depth: 3, children: 20, total: Duration::from_millis(500) };
         let appears = Instant::now();
@@ -261,12 +311,105 @@ impl Arcade {
                 Err(problem) => Err(problem),
             };
             match watched {
-                Ok(()) => break,
+                Ok(()) => return Ok(Watching(&**feed)),
                 Err(problem) if problem.code != ErrorCode::TargetGone || appears.elapsed() > Duration::from_secs(8) => return Err(problem),
                 Err(_) => std::thread::sleep(Duration::from_millis(100)),
             }
         }
-        let eyes = Watching(&**feed);
+    }
+
+    /// Every hold only interrupts it: the world waits, and so does Helios. Only a stop ends it.
+    fn explore(
+        &self,
+        (window, app): (&mut OwnWindow, &App),
+        (page, game, controls): (&'static str, &str, &Controls),
+        coach: &mut dyn Coach,
+        (signal, stop, arbiter): (&StopSignal, StopToken, &Arbiter),
+        tell: &dyn Fn(String),
+    ) -> Result<Played, Problem> {
+        let stuck = |why: String| Problem::about(ErrorCode::ControllerStuck, "Minecraft").because(why);
+        let home = WindowTarget::Own { site: site(page) };
+        let mut leave = Leave::new(signal, stop, arbiter, arbiter.epoch());
+        window.lend_pointer(&leave).map_err(|no| stuck(format!("{no:?}")))?;
+        window.go(page, &leave)?;
+        let mut pixels = None;
+        loop {
+            let hands = self.input.user_events();
+            let goes_on = || {
+                let now = self.input.user_events();
+                (now.keys, now.buttons, now.wheel) == (hands.keys, hands.buttons, hands.wheel)
+            };
+            let played = (|| {
+                let eyes = self.watch(app, &leave).map_err(|problem| match problem.code {
+                    ErrorCode::Stopped => No::End(End::Stopped),
+                    _ => No::Say(format!("{:?} {}", problem.code, problem.detail)),
+                })?;
+                let size = self.enter(window, &eyes, (game, controls.around), &mut pixels, &leave)?;
+                #[cfg(debug_assertions)]
+                window.truth(COUNTS, &leave);
+                let stage = Stage { eyes: &eyes, controls, size, home: &home, pixels: pixels.unwrap_or(controls.around / 360.0) };
+                world::explore(window, &stage, coach, &leave, &goes_on)
+            })();
+            #[cfg(debug_assertions)]
+            eprintln!("WORLD {:?}", window.truth(COUNTED, &leave));
+            // The game has the pointer as long as this is not pressed.
+            let _ = window.let_pointer_go(&leave);
+            match played {
+                Ok(words) => return Ok(Played::Explored(words)),
+                Err(No::End(End::Stopped)) => return Err(Problem::new(ErrorCode::Stopped)),
+                Err(No::End(End::Held(hold))) => {
+                    signal.check(stop)?;
+                    if arbiter.current().is_none() {
+                        arbiter.hold(hold);
+                    }
+                    tell("I have stopped moving. Press Continue, and I go on.".into());
+                    arbiter.wait_until_clear()?;
+                    signal.check(stop)?;
+                    leave = Leave::new(signal, stop, arbiter, arbiter.epoch());
+                }
+                Err(No::End(End::Gone)) => return Err(Problem::new(ErrorCode::TargetGone)),
+                Err(no) => return Err(stuck(format!("{no:?}"))),
+            }
+        }
+    }
+
+    /// Goes into the world: presses on the game until the view follows the mouse. Returns the size of the game.
+    fn enter(&self, window: &mut OwnWindow, eyes: &dyn Eyes, (game, around): (&str, f64), pixels: &mut Option<f64>, leave: &Leave) -> Result<(f64, f64), No> {
+        let start = Instant::now();
+        loop {
+            leave.check()?;
+            if start.elapsed() > Duration::from_secs(60) {
+                return Err(No::Say("the game does not begin".into()));
+            }
+            let Some((left, top, width, height)) = window.place_of(game, leave) else {
+                std::thread::sleep(Duration::from_millis(200));
+                continue;
+            };
+            window.tap(left + width / 2.0, top + height / 2.0, leave)?;
+            std::thread::sleep(Duration::from_millis(700));
+            #[cfg(debug_assertions)]
+            keep_picture(eyes, start.elapsed().as_millis() as usize);
+            if pixels.is_none() {
+                *pixels = world::pixels_for_a_degree(window, eyes, around, leave)?;
+            }
+            if pixels.is_some() {
+                return Ok((width, height));
+            }
+        }
+    }
+
+    fn stack(
+        &self,
+        wish: Wish,
+        window: &mut OwnWindow,
+        app: &App,
+        (page, start, rules): (&'static str, (&str, f64, f64), &Rules),
+        leave: &Leave,
+        tell: &dyn Fn(String),
+    ) -> Result<Played, Problem> {
+        let stuck = |why: String| Problem::about(ErrorCode::ControllerStuck, wish.game.name).because(why);
+        window.go(page, leave)?;
+        let eyes = self.watch(app, leave)?;
         let ended = |no: No| match no {
             No::End(End::Stopped | End::Held(_)) => Problem::new(ErrorCode::Stopped),
             No::End(End::Gone) => Problem::new(ErrorCode::TargetGone),
@@ -302,6 +445,15 @@ impl Arcade {
         Ok(Played::Stacked { tally, took: begins.elapsed() })
     }
 }
+
+/// Counts the blocks that are broken and placed, for tests.
+#[cfg(debug_assertions)]
+const COUNTS: &str = "(() => { if (window.__was) return; const at = () => [...noa.entities.getPosition(noa.playerEntity)].map(Math.floor); const from = at(); \
+const was = window.__was = { broken: [], placed: [], from, at }; const set = noa.setBlock.bind(noa); \
+noa.setBlock = (id, x, y, z) => { const spot = y === undefined ? [...x] : [x, y, z]; (id ? was.placed : was.broken).push([id || noa.getBlock(...spot), ...spot]); return set(id, x, y, z) } })()";
+#[cfg(debug_assertions)]
+const COUNTED: &str =
+    "JSON.stringify([window.__was.from, window.__was.at(), 'broken', window.__was.broken.slice(-40), 'placed', window.__was.placed.slice(-60)])";
 
 /// What was on the screen when a game was lost, for tests.
 #[cfg(debug_assertions)]
@@ -363,6 +515,7 @@ mod tests {
             match &game.how {
                 How::Merge { pages, own } => assert!(pages.iter().chain([own]).all(|(_, part)| part_of(part).is_some())),
                 How::Blocks { page, rules, .. } => assert!(page.starts_with("https://") && rules.keys().len() == 5),
+                How::World { page, controls, .. } => assert!(page.starts_with("https://") && controls.things.len() == 9),
             }
         }
     }

@@ -50,7 +50,7 @@ struct Case {
 }
 const BLANK: &[&str] = &["chrome://newtab/"];
 /// The sentences of real people, with the name of this browser.
-const CASES: [Case; 12] = [
+const CASES: [Case; 14] = [
     Case { name: "beat-2048", pages: BLANK, from: "com.microsoft.VSCode", says: &["beat 2048"], is_done: |_, answer| answer.contains("I reached 2048") },
     Case { name: "tab-2048", pages: BLANK, from: CHROME_ID, says: &["open a new tab and beat 2048"], is_done: |_, answer| answer.contains("I reached 2048") },
     Case {
@@ -80,6 +80,20 @@ const CASES: [Case; 12] = [
         from: "com.microsoft.VSCode",
         says: &["Open a new tab in Chrome browser, not in VS Code.", "Play Solitaire in that new Chrome app."],
         is_done: |seen, _| is_game(seen),
+    },
+    Case {
+        name: "long-minecraft",
+        pages: BLANK,
+        from: CHROME_ID,
+        says: &["play Minecraft: find a tree and break its trunk"],
+        is_done: |_, answer| !answer.is_empty(),
+    },
+    Case {
+        name: "long-tower",
+        pages: BLANK,
+        from: CHROME_ID,
+        says: &["play Minecraft and build a tower as high as you can, out of wood"],
+        is_done: |_, answer| !answer.is_empty(),
     },
     Case {
         name: "look-up",
@@ -127,7 +141,8 @@ const CASES: [Case; 12] = [
 /// A page where Solitaire can be played, and not a list of results.
 fn is_game(seen: &Seen) -> bool {
     let address = seen.address.to_lowercase();
-    let is_list = ["google.", "bing.", "duckduckgo.", "search"].iter().any(|part| address.contains(part));
+    // Google has one of its own, over the results. It can be closed as long as it is played.
+    let is_list = ["google.", "bing.", "duckduckgo.", "search"].iter().any(|part| address.contains(part)) && !seen.has("close game");
     seen.has("solitaire") && !is_list && !address.is_empty()
 }
 
@@ -356,7 +371,8 @@ fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Se
     let (over, late) = (is_over.clone(), signal.clone());
     let is_long = case.name.starts_with("long");
     let clock = thread::spawn(move || {
-        let end = Instant::now() + if is_long { LONGEST * 4 } else { LONGEST };
+        let seconds = std::env::var("HELIOS_TRIAL_SECONDS").ok().and_then(|seconds| seconds.parse().ok()).map(Duration::from_secs);
+        let end = Instant::now() + seconds.unwrap_or(if is_long { LONGEST * 4 } else { LONGEST });
         while Instant::now() < end && !over.load(SeqCst) {
             thread::sleep(Duration::from_millis(50));
         }

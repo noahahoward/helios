@@ -9,10 +9,12 @@ pub mod grid;
 pub mod own;
 pub mod parts;
 pub mod reading;
+pub mod steer;
 pub mod takeover;
 pub mod tetris;
 pub mod well;
 pub mod window;
+pub mod world;
 
 pub use controller::{Controller, Job, Outcome};
 pub use fingers::Fingers;

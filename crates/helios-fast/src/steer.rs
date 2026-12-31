@@ -1,0 +1,335 @@
+//! The body in a game that is seen through somebody's eyes: it walks, looks around, hits and places, sixty times a second, for as
+//! long as its last order lasts. Whoever gives the orders may think meanwhile. When there is no new one in time, it stands still.
+use crate::window::{End, Leave, No};
+use std::{
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
+};
+
+/// What a game is played with.
+#[derive(Debug, Clone, Copy)]
+pub struct Controls {
+    pub forward: &'static str,
+    pub back: &'static str,
+    pub left: &'static str,
+    pub right: &'static str,
+    pub jump: &'static str,
+    /// The keys of the things in the hand, the first one first.
+    pub things: &'static [&'static str],
+    /// About how many pixels of the mouse turn the view once around. It is measured again in every game.
+    pub around: f64,
+    /// Every press hits once. Otherwise the button is held.
+    pub hits_once: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Walk {
+    #[default]
+    Stay,
+    Forward,
+    Back,
+    Left,
+    Right,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Hands {
+    #[default]
+    Rest,
+    /// The left button is held, and in most games it takes a while.
+    Hit,
+    /// The right button, again and again.
+    Place,
+}
+
+/// What to do from now on.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Order {
+    pub walk: Walk,
+    pub jumps: bool,
+    /// Degrees, to the right and downwards.
+    pub turn: f64,
+    pub tilt: f64,
+    pub hands: Hands,
+    /// Which thing to take into the hand, counted from 1.
+    pub thing: Option<usize>,
+    pub lasts: Duration,
+}
+
+/// Keys and mouse of the window the game is in.
+pub trait Body {
+    fn key(&mut self, name: &str, is_down: bool, leave: &Leave) -> Result<(), No>;
+    /// Moves the view by so many pixels of the mouse.
+    fn look(&mut self, right: f64, down: f64, leave: &Leave) -> Result<(), No>;
+    fn button(&mut self, is_right: bool, is_down: bool, leave: &Leave) -> Result<(), No>;
+}
+
+const TICK: Duration = Duration::from_millis(16);
+/// The view turns so many degrees in a second at most, so that whoever watches can follow, and so can the pictures.
+const TURNS: f64 = 240.0;
+/// Between two presses of a button.
+const PRESSES: Duration = Duration::from_millis(260);
+const JUMPS: Duration = Duration::from_millis(420);
+const RISES: Duration = Duration::from_millis(330);
+const HOLDS: Duration = Duration::from_millis(35);
+/// Longer than this nothing goes on without a new order.
+pub const LONGEST: Duration = Duration::from_secs(4);
+
+/// Where the head points, in degrees to the right and downwards from where it was in the beginning.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Facing {
+    pub right: f64,
+    pub down: f64,
+}
+
+struct Given {
+    order: Order,
+    /// Where the head has to go. The order was thought out in front of a picture, and the head has turned since.
+    towards: Facing,
+    facing: Facing,
+    /// Rises with every order.
+    number: u64,
+    is_over: bool,
+}
+
+/// Between the one who thinks and the body.
+pub struct Reins(Mutex<Given>);
+impl Default for Reins {
+    fn default() -> Self {
+        Self(Mutex::new(Given { order: Order::default(), towards: Facing::default(), facing: Facing::default(), number: 0, is_over: false }))
+    }
+}
+impl Reins {
+    fn given(&self) -> MutexGuard<'_, Given> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    /// From now on this, whatever was before. Its turns count from `seen`, which is where the head was in the picture.
+    pub fn give(&self, order: Order, seen: Facing) {
+        let mut given = self.given();
+        given.towards = Facing { right: seen.right + order.turn, down: seen.down + order.tilt };
+        (given.order, given.number) = (order, given.number + 1);
+    }
+    pub fn facing(&self) -> Facing {
+        self.given().facing
+    }
+    pub fn end(&self) {
+        self.given().is_over = true;
+    }
+    pub fn is_over(&self) -> bool {
+        self.given().is_over
+    }
+}
+
+/// Everything that is held down now.
+#[derive(Default)]
+struct Held {
+    keys: Vec<&'static str>,
+    left: bool,
+}
+impl Held {
+    fn want(&mut self, body: &mut dyn Body, keys: &[&'static str], hits: bool, leave: &Leave) -> Result<(), No> {
+        for key in self.keys.extract_if(.., |key| !keys.contains(key)).collect::<Vec<_>>() {
+            body.key(key, false, leave)?;
+        }
+        for key in keys {
+            if !self.keys.contains(key) {
+                body.key(key, true, leave)?;
+                self.keys.push(key);
+            }
+        }
+        if self.left != hits {
+            body.button(false, hits, leave)?;
+            self.left = hits;
+        }
+        Ok(())
+    }
+}
+
+/// Does what it is told until it is over. `pixels` is how far the mouse goes for one degree. Whatever happens, nothing stays held.
+pub fn drive(body: &mut dyn Body, reins: &Reins, controls: &Controls, pixels: f64, leave: &Leave, goes_on: &dyn Fn() -> bool) -> Result<(), No> {
+    let mut held = Held::default();
+    let result = follow(body, reins, controls, pixels, leave, goes_on, &mut held);
+    // Also after a stop, and then `leave` says no to everything. So this does not ask it.
+    let last = leave.for_letting_go();
+    let _ = held.want(body, &[], false, &last);
+    reins.end();
+    result
+}
+
+fn follow(body: &mut dyn Body, reins: &Reins, controls: &Controls, pixels: f64, leave: &Leave, goes_on: &dyn Fn() -> bool, held: &mut Held) -> Result<(), No> {
+    let (mut number, mut order, mut since) = (0, Order::default(), Instant::now());
+    let jumping = Instant::now();
+    let (mut turn, mut tilt, mut pressed) = (0.0f64, 0.0f64, None::<Instant>);
+    loop {
+        leave.check()?;
+        if !goes_on() {
+            return Err(No::End(End::Held(helios_core::Hold::User)));
+        }
+        let begins = Instant::now();
+        {
+            let given = reins.given();
+            if given.is_over {
+                return Ok(());
+            }
+            if given.number != number {
+                (number, order, since) = (given.number, given.order, begins);
+                (turn, tilt) = (given.towards.right - given.facing.right, given.towards.down - given.facing.down);
+            }
+        }
+        if let Some(key) = order.thing.take().and_then(|thing| controls.things.get(thing.checked_sub(1)?)) {
+            body.key(key, true, leave)?;
+            body.key(key, false, leave)?;
+        }
+        let is_on = since.elapsed() < order.lasts.min(LONGEST);
+        let walk = match order.walk {
+            _ if !is_on => None,
+            Walk::Stay => None,
+            Walk::Forward => Some(controls.forward),
+            Walk::Back => Some(controls.back),
+            Walk::Left => Some(controls.left),
+            Walk::Right => Some(controls.right),
+        };
+        // One press is one jump, and in water a longer one rises. So it is pressed again and again.
+        let jump = (is_on && order.jumps && jumping.elapsed().as_millis() % JUMPS.as_millis() < RISES.as_millis()).then_some(controls.jump);
+        // Turning comes first: hitting while the view still moves hits something else.
+        let is_turning = turn.abs() > 0.2 || tilt.abs() > 0.2;
+        let keys: Vec<_> = walk.into_iter().chain(jump).collect();
+        held.want(body, &keys, is_on && !is_turning && order.hands == Hands::Hit && !controls.hits_once, leave)?;
+        if is_turning {
+            let step = |left: f64| left.clamp(-TURNS * TICK.as_secs_f64(), TURNS * TICK.as_secs_f64());
+            let (right, down) = (step(turn), step(tilt));
+            body.look(right * pixels, down * pixels, leave)?;
+            (turn, tilt) = (turn - right, tilt - down);
+            let facing = &mut reins.given().facing;
+            (facing.right, facing.down) = (facing.right + right, facing.down + down);
+        } else if is_on
+            && (order.hands == Hands::Place || order.hands == Hands::Hit && controls.hits_once)
+            && pressed.is_none_or(|pressed| pressed.elapsed() > PRESSES)
+        {
+            let is_right = order.hands == Hands::Place;
+            body.button(is_right, true, leave)?;
+            // The game looks at the button once in every picture it draws.
+            std::thread::sleep(HOLDS);
+            body.button(is_right, false, leave)?;
+            pressed = Some(Instant::now());
+        }
+        std::thread::sleep(TICK.saturating_sub(begins.elapsed()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use helios_core::{Arbiter, StopReason, StopSignal};
+
+    #[derive(Default)]
+    struct Puppet {
+        log: Vec<String>,
+        right: f64,
+    }
+    impl Body for Puppet {
+        fn key(&mut self, name: &str, is_down: bool, _: &Leave) -> Result<(), No> {
+            self.log.push(format!("{}{name}", if is_down { '+' } else { '-' }));
+            Ok(())
+        }
+        fn look(&mut self, right: f64, _: f64, _: &Leave) -> Result<(), No> {
+            self.right += right;
+            Ok(())
+        }
+        fn button(&mut self, is_right: bool, is_down: bool, _: &Leave) -> Result<(), No> {
+            self.log.push(format!("{}{}", if is_down { '+' } else { '-' }, if is_right { "RIGHT" } else { "LEFT" }));
+            Ok(())
+        }
+    }
+    const CONTROLS: Controls =
+        Controls { forward: "w", back: "s", left: "a", right: "d", jump: "space", things: &["1", "2"], around: 1800.0, hits_once: false };
+
+    fn run(orders: &[(u64, Order)], ends: u64, stops: bool) -> (Puppet, Result<(), No>) {
+        let (reins, stop, arbiter) = (Reins::default(), StopSignal::default(), Arbiter::default());
+        let leave = Leave::new(&stop, stop.token(), &arbiter, arbiter.epoch());
+        let mut puppet = Puppet::default();
+        let result = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let start = Instant::now();
+                let wait = |until: u64| std::thread::sleep(Duration::from_millis(until).saturating_sub(start.elapsed()));
+                for (at, order) in orders {
+                    wait(*at);
+                    reins.give(*order, reins.facing());
+                }
+                wait(ends);
+                if stops { stop.trip(StopReason::Hotkey) } else { reins.end() }
+            });
+            drive(&mut puppet, &reins, &CONTROLS, 5.0, &leave, &|| true)
+        });
+        (puppet, result)
+    }
+    fn walks(walk: Walk, lasts: u64) -> Order {
+        Order { walk, lasts: Duration::from_millis(lasts), ..Order::default() }
+    }
+
+    #[test]
+    fn goes_on_until_the_next_order_and_lets_go() {
+        let (puppet, result) = run(&[(0, walks(Walk::Forward, 2000)), (100, walks(Walk::Left, 2000))], 200, false);
+        assert!(result.is_ok());
+        assert_eq!(puppet.log, ["+w", "-w", "+a", "-a"]);
+        let (puppet, _) = run(&[(0, walks(Walk::Forward, 60))], 200, false);
+        assert_eq!(puppet.log, ["+w", "-w"], "nobody has said anything for a while");
+    }
+
+    #[test]
+    fn a_stop_lets_everything_go() {
+        let order = Order { hands: Hands::Hit, jumps: true, ..walks(Walk::Forward, 3000) };
+        let (puppet, result) = run(&[(0, order)], 100, true);
+        assert!(matches!(result, Err(No::End(End::Stopped))));
+        let down = puppet.log.iter().filter(|one| one.starts_with('+')).count();
+        assert_eq!((down, puppet.log.len()), (3, 6), "{:?}", puppet.log);
+    }
+
+    #[test]
+    fn hits_again_and_again_where_one_press_is_one_hit() {
+        let (reins, stop, arbiter) = (Reins::default(), StopSignal::default(), Arbiter::default());
+        let leave = Leave::new(&stop, stop.token(), &arbiter, arbiter.epoch());
+        let mut puppet = Puppet::default();
+        reins.give(Order { hands: Hands::Hit, ..walks(Walk::Forward, 450) }, Facing::default());
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(600));
+                reins.end();
+            });
+            drive(&mut puppet, &reins, &Controls { hits_once: true, ..CONTROLS }, 1.0, &leave, &|| true).unwrap();
+        });
+        assert_eq!(puppet.log, ["+w", "+LEFT", "-LEFT", "+LEFT", "-LEFT", "-w"]);
+    }
+
+    #[test]
+    fn jumps_again_and_again() {
+        let (puppet, _) = run(&[(0, Order { jumps: true, ..walks(Walk::Forward, 2000) })], 700, false);
+        assert_eq!(puppet.log, ["+w", "+space", "-space", "+space", "-w", "-space"]);
+    }
+
+    #[test]
+    fn does_not_turn_too_far_because_of_an_old_picture() {
+        let (reins, stop, arbiter) = (Reins::default(), StopSignal::default(), Arbiter::default());
+        let leave = Leave::new(&stop, stop.token(), &arbiter, arbiter.epoch());
+        let mut puppet = Puppet::default();
+        // Both orders were thought out in front of the first picture, which showed the same thing at 40 degrees.
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for _ in 0..2 {
+                    reins.give(Order { turn: 40.0, ..walks(Walk::Stay, 1000) }, Facing::default());
+                    std::thread::sleep(Duration::from_millis(300));
+                }
+                reins.end();
+            });
+            drive(&mut puppet, &reins, &CONTROLS, 1.0, &leave, &|| true).unwrap();
+        });
+        assert!((puppet.right - 40.0).abs() < 0.5, "{}", puppet.right);
+    }
+
+    #[test]
+    fn turns_as_far_as_told_and_hits_only_then() {
+        let order = Order { turn: 30.0, hands: Hands::Hit, thing: Some(2), ..walks(Walk::Stay, 1000) };
+        let (puppet, _) = run(&[(0, order)], 400, false);
+        assert!((puppet.right - 150.0).abs() < 2.0, "{}", puppet.right);
+        assert_eq!(puppet.log, ["+2", "-2", "+LEFT", "-LEFT"]);
+    }
+}

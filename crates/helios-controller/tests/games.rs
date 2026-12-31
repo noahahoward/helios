@@ -27,7 +27,7 @@ fn main() {
         let mut won = 0;
         for number in 1..=runs {
             let (stop, arbiter) = (StopSignal::default(), Arbiter::default());
-            match arcade.play(wish, (&stop, stop.token()), &arbiter, &|how| println!("   {how}")) {
+            match arcade.play(wish, (&stop, stop.token()), &arbiter, &|how| println!("   {how}"), None) {
                 Ok(played) => {
                     won += 1;
                     println!("run {number}: {} {played:?}", played.words());

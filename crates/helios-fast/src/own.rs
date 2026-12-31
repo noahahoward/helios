@@ -3,6 +3,7 @@
 //! are used like a person uses them (`fingers`), never like this.
 use crate::{
     Reading,
+    steer::Body,
     window::{End, Here, Leave, No, Spot, Which, Window, WindowTarget, say, site},
 };
 use helios_actions::{Combo, Role, Target};
@@ -169,6 +170,8 @@ pub struct OwnWindow {
     /// The world of Helios' reader in the present document. None if it has to be made.
     world: Option<i64>,
     documents: u32,
+    /// Where its own pointer is. The user's is somewhere else and stays there.
+    pointer: (f64, f64),
 }
 
 /// How the window looks.
@@ -187,7 +190,8 @@ impl OwnWindow {
         let words = if shown == Shown::Hidden { vec!["--headless=new".to_string()] } else { vec![] };
         let mut child = cages.start(Cage::Browser, &browser.program, &words, &[], &folder(run))?;
         let (Some(to), Some(from)) = (child.input(), child.output()) else { return Err(failed(End::Gone.into())) };
-        let mut window = Self { child, pipe: Pipe::new(to, from), app: browser.id.clone(), frame: String::new(), world: None, documents: 0 };
+        let mut window =
+            Self { child, pipe: Pipe::new(to, from), app: browser.id.clone(), frame: String::new(), world: None, documents: 0, pointer: (0.0, 0.0) };
         window.begin(shown).map_err(failed)?;
         Ok(window)
     }
@@ -278,8 +282,26 @@ impl OwnWindow {
 
     /// A click at a place in the page. Only for pages of Helios' own list: nothing asks what lies there.
     pub(crate) fn tap(&mut self, x: f64, y: f64, leave: &Leave) -> Result<(), No> {
+        self.pointer = (x, y);
         let spot = Spot { here: Here::default(), id: String::new(), x, y, is_free: true, is_disabled: false };
         self.click(&spot, leave)
+    }
+
+    /// From the next page on, a game that wants the pointer for itself believes that it has it. The user's own stays free.
+    pub(crate) fn lend_pointer(&mut self, leave: &Leave) -> Result<(), No> {
+        self.pipe.ask("Page.addScriptToEvaluateOnNewDocument", object(vec![("source", Json::text(LENDS))]), &|| leave.check()).map(|_| ())
+    }
+
+    /// A game that has the pointer gives it back.
+    pub(crate) fn let_pointer_go(&mut self, leave: &Leave) -> Result<(), No> {
+        let leave = leave.for_letting_go();
+        self.evaluate("document.exitPointerLock()".into(), None, &leave).map(|_| ())
+    }
+
+    /// What really happened in a game, for tests: nothing Helios does depends on it.
+    #[cfg(debug_assertions)]
+    pub(crate) fn truth(&mut self, script: &str, leave: &Leave) -> Json {
+        self.evaluate(script.into(), None, &leave.for_letting_go()).unwrap_or(Json::Null)
     }
 
     pub fn process(&self) -> u32 {
@@ -365,6 +387,48 @@ impl OwnWindow {
     fn mouse(&mut self, kind: &str, spot: &Spot) -> Result<i64, No> {
         let with = vec![("type", Json::text(kind)), ("x", number(spot.x)), ("y", number(spot.y)), ("button", Json::text("left")), ("clickCount", Json::Int(1))];
         self.pipe.send("Input.dispatchMouseEvent", object(with))
+    }
+}
+
+/// See `lend_pointer`.
+const LENDS: &str = "(() => { let held = null;
+    const change = to => { held = to; document.dispatchEvent(new Event('pointerlockchange')); };
+    Object.defineProperty(Document.prototype, 'pointerLockElement', { get: () => held, configurable: true });
+    Element.prototype.requestPointerLock = function () { setTimeout(change, 0, this); return Promise.resolve(); };
+    Document.prototype.exitPointerLock = () => { setTimeout(change, 0, null); }; })()";
+
+impl Body for OwnWindow {
+    fn key(&mut self, name: &str, is_down: bool, leave: &Leave) -> Result<(), No> {
+        let known = Combo::parse(name).and_then(|keys| key(&keys));
+        let Some((name, code, number, text)) = known else { return say(format!("{name} is no key for this window")) };
+        let kind = if is_down { "rawKeyDown" } else { "keyUp" };
+        let with = vec![
+            ("type", Json::text(kind)),
+            ("key", Json::text(&name)),
+            ("code", Json::text(&code)),
+            ("windowsVirtualKeyCode", Json::Int(number)),
+            ("text", Json::text(if is_down { &text } else { "" })),
+        ];
+        let id = self.pipe.send("Input.dispatchKeyEvent", object(with))?;
+        self.pipe.wait(id, &|| leave.check()).map(|_| ())
+    }
+
+    /// Only how far it went. So there is no edge where the view would stop, and the pointer stays in the middle of the game.
+    fn look(&mut self, right: f64, down: f64, leave: &Leave) -> Result<(), No> {
+        let moved = format!("{{movementX: {right:.2}, movementY: {down:.2}, clientX: {:.0}, clientY: {:.0}, bubbles: true}}", self.pointer.0, self.pointer.1);
+        self.evaluate(format!("void document.pointerLockElement?.dispatchEvent(new MouseEvent('mousemove', {moved}))"), None, leave).map(|_| ())
+    }
+
+    fn button(&mut self, is_right: bool, is_down: bool, leave: &Leave) -> Result<(), No> {
+        let with = vec![
+            ("type", Json::text(if is_down { "mousePressed" } else { "mouseReleased" })),
+            ("x", number(self.pointer.0)),
+            ("y", number(self.pointer.1)),
+            ("button", Json::text(if is_right { "right" } else { "left" })),
+            ("clickCount", Json::Int(1)),
+        ];
+        let id = self.pipe.send("Input.dispatchMouseEvent", object(with))?;
+        self.pipe.wait(id, &|| leave.check()).map(|_| ())
     }
 }
 

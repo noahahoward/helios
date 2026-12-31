@@ -70,6 +70,8 @@ pub(crate) fn say<T>(text: impl Into<String>) -> Result<T, No> {
     Err(No::Say(text.into()))
 }
 
+const LETS_GO: std::time::Duration = std::time::Duration::from_millis(400);
+
 /// Whether Helios may still go on. Taken when the user's request is granted; every later stop or hold ends it for good.
 #[derive(Clone)]
 pub struct Leave {
@@ -88,6 +90,13 @@ impl Leave {
 
     pub(crate) fn until(&self, end: Instant) -> Self {
         Self { until: Some(end), ..self.clone() }
+    }
+
+    /// For letting go of what is held after everything has ended. Nothing else may be done with it, and only for a moment.
+    pub(crate) fn for_letting_go(&self) -> Self {
+        let (stop, arbiter) = (StopSignal::default(), Arbiter::default());
+        let (token, epoch) = (stop.token(), arbiter.epoch());
+        Self { stop, token, arbiter, epoch, until: Some(Instant::now() + LETS_GO) }
     }
 
     pub fn check(&self) -> Result<(), End> {

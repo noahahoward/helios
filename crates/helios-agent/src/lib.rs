@@ -7,6 +7,7 @@ pub mod approval;
 #[cfg(unix)]
 pub mod aside;
 #[cfg(unix)]
+mod coach;
 mod deeds;
 #[cfg(unix)]
 pub mod eyes;

@@ -1,5 +1,6 @@
 //! Answers questions with the model that is switched on, and lets it use its tools on the way. Work in apps is one of them: see
 //! `screen`.
+use crate::coach;
 use crate::{
     Attachment, AttachmentKind, NewTask, Phase, Question, Runner, TaskOrigin,
     act::Verdict,
@@ -332,7 +333,22 @@ impl Answers {
             let name = wish.game.name;
             report(Phase::Saying(format!("I am playing {name}.")));
             lock(&self.talk).by_user += &format!("{}\n", task.request);
-            let played = arcade.play(wish, (&self.signal, stop), &screen.hand.arbiter, &|how| report(Phase::Saying(how)));
+            let (jpeg, tell) = (|picture: &_| arcade.jpeg(picture), |how: &str| report(Phase::Saying(how.into())));
+            let more = || self.said_meanwhile();
+            let write = |line: &str| self.journal.note(&engine.name(), || line.into());
+            let mut thinks = coach::Thinks::new(&engine, (&self.signal, stop), &jpeg, (&more, &tell, &write), &task.request);
+            if wish.needs_coach() {
+                if !engine.sees() {
+                    return Err(engine.cannot_see());
+                }
+                if !engine.is_ready() {
+                    report(Phase::Starting(engine.name()));
+                    engine.get_ready((&self.signal, stop))?;
+                    report(Phase::Saying(format!("I am playing {name}.")));
+                }
+            }
+            let coach = wish.needs_coach().then_some(&mut thinks as &mut dyn helios_fast::world::Coach);
+            let played = arcade.play(wish, (&self.signal, stop), &screen.hand.arbiter, &|how| report(Phase::Saying(how)), coach);
             let played = played.inspect_err(|problem| self.journal.note("helios", || format!("did not play {name}: {:?} {}", problem.code, problem.detail)))?;
             self.journal.note("helios", || format!("played {name} (without the model): {played:?}"));
             let text = played.words();
@@ -1039,6 +1055,17 @@ impl Answers {
             say_more(messages, &format!("The user adds: {}", addition.request));
             self.user_said(by_user, &addition.request);
         }
+    }
+
+    /// The same for a game that somebody plays with their eyes.
+    fn said_meanwhile(&self) -> Vec<String> {
+        let mut said = vec![];
+        let mut added = lock(&self.added);
+        while let Some(addition) = added.as_mut().and_then(|added| added.pop_front_if(|addition| addition.attachments.is_empty())) {
+            lock(&self.talk).by_user += &format!("{}\n", addition.request);
+            said.push(addition.request);
+        }
+        said
     }
 
     fn user_said(&self, by_user: &mut String, words: &str) {
