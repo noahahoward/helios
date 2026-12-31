@@ -9,6 +9,7 @@ export enum Standing { away, coming, paused, here, on }
 export struct ModelRow { name: string, line: string, facts: string, standing: Standing, part: float, progress: string, problem: string, best: bool, tight: bool, ours: bool, thinks: bool, group: int }
 export struct AppRow { name: string, allowed: bool, waiting: bool }
 export struct PermissionRow { name: string, why: string, state: string, good: bool, button: string, help: bool, sign: Sign }
+export struct LanguageRow { name: string, on: bool }
 export struct KeyRow { name: string, keys: string, problem: string, listening: bool }
 
 component Title inherits Label { font-size: 26px; font-weight: 700; letter-spacing: -0.3px; }
@@ -509,6 +510,42 @@ export component MainView inherits Rectangle {
 
 export enum SearchState { away, coming, preparing, here }
 
+// One of many that can be ticked.
+component Choice inherits Rectangle {
+    in property <string> name;
+    in property <bool> on;
+    callback clicked;
+    height: 28px;
+    border-radius: Theme.round-control;
+    background: touch.has-hover ? Theme.pressed.transparentize(45%) : transparent;
+    accessible-role: checkbox;
+    accessible-label: name;
+    accessible-checkable: true;
+    accessible-checked: on;
+    accessible-action-default => { root.clicked(); }
+    focus := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return { root.clicked(); return accept; }
+            reject
+        }
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+    Rectangle {
+        x: 6px;
+        y: 6px;
+        width: 16px;
+        height: 16px;
+        border-radius: 5px;
+        background: root.on ? Theme.sun : transparent;
+        border-width: root.on ? 0px : 1px;
+        border-color: Theme.quiet.transparentize(40%);
+        if root.on: Text { text: "✓"; color: Theme.on-sun; font-size: 11px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; accessible-role: none; }
+    }
+    Label { x: 30px; width: parent.width - 34px; height: parent.height; vertical-alignment: center; text: root.name; font-size: 13px; wrap: no-wrap; overflow: elide; accessible-role: none; }
+    FocusRing { on: focus.has-focus; }
+}
+
 component Setting inherits HorizontalLayout {
     in property <string> name;
     in property <string> detail;
@@ -574,6 +611,10 @@ export component SettingsView inherits Rectangle {
     in property <string> dictation;
     in property <string> dictation-button;
     in property <bool> dictation-failed;
+    in property <string> languages-line;
+    in property <[LanguageRow]> languages;
+    in-out property <bool> choosing-languages;
+    callback toggle-language(int);
     callback set-replies(int);
     callback set-voice-corner(bool);
     callback change-voice;
@@ -633,6 +674,21 @@ export component SettingsView inherits Rectangle {
                     if root.voice-problem != "": Rule { }
                     if root.dictation != "": Setting { name: "Better listening"; detail: root.dictation; warns: root.dictation-failed; Push { text: root.dictation-button; accessible-label: root.dictation-button + ", better listening"; clicked => { root.change-dictation(); } } }
                     if root.dictation != "": Rule { }
+                    Setting { name: "Languages you speak"; detail: root.languages-line; Push { text: root.choosing-languages ? "Done" : "Change…"; accessible-label: root.choosing-languages ? "Done choosing languages" : "Change the languages you speak"; clicked => { root.choosing-languages = !root.choosing-languages; } } }
+                    if root.choosing-languages: HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        padding-bottom: 12px;
+                        spacing: 6px;
+                        for column in 3: VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: start;
+                            for language[i] in root.languages: VerticalLayout {
+                                if Math.mod(i, 3) == column: Choice { name: language.name; on: language.on; clicked => { root.toggle-language(i); } }
+                            }
+                        }
+                    }
+                    Rule { }
                     VerticalLayout {
                         padding: 16px;
                         padding-top: 11px;

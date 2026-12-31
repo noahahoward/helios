@@ -1852,6 +1852,7 @@ mod tests {
                     listener: Box::new(voice.clone()),
                     speaker: Box::new(voice.clone()),
                     dictation: EARS.take(),
+                    languages: vec!["en-US".into(), "de-DE".into()],
                 }),
                 updater: UPDATER.take(),
             };

@@ -14,7 +14,7 @@ use objc2_avf_audio::{AVAudioApplication, AVAudioApplicationRecordPermission};
 use objc2_foundation::{NSArray, NSError, NSLocale, NSOperationQueue};
 use objc2_speech::*;
 use std::{
-    cell::RefCell,
+    cell::{Ref, RefCell},
     sync::{Arc, Mutex, MutexGuard},
 };
 
@@ -102,6 +102,8 @@ struct Heard {
 }
 
 struct Running {
+    /// It may have been replaced by one for another language, and its task still needs it.
+    _recognizer: Retained<SFSpeechRecognizer>,
     request: Retained<SFSpeechAudioBufferRecognitionRequest>,
     task: Retained<SFSpeechRecognitionTask>,
     heard: Arc<Mutex<Heard>>,
@@ -111,9 +113,71 @@ fn locked(heard: &Mutex<Heard>) -> MutexGuard<'_, Heard> {
     heard.lock().unwrap_or_else(|broken| broken.into_inner())
 }
 
-pub struct MacListener {
+/// The one of macOS for one language.
+struct Speaking {
+    /// What was asked for. None for the language of this Mac.
+    wanted: Option<String>,
     recognizer: Option<Retained<SFSpeechRecognizer>>,
+    /// The name of the language, as this Mac says it.
     language: String,
+}
+
+/// `wanted` may be a bare code like "de". macOS wants a place with it, preferably the one this Mac has set.
+fn locale_for(wanted: &str, mine: &[String], supported: &[String]) -> String {
+    if wanted.contains(['-', '_']) {
+        return wanted.to_string();
+    }
+    let language = |one: &str| one.split(['-', '_']).next().unwrap_or_default().to_string();
+    let place = |one: &str| one.rsplit(['-', '_']).next().filter(|last| last.len() == 2 && last.chars().all(|c| c.is_ascii_uppercase())).map(String::from);
+    let known = |one: String| supported.iter().find(|known| known.replace('_', "-") == one).cloned();
+    let (same, others): (Vec<_>, Vec<_>) = mine.iter().partition(|one| language(one) == wanted);
+    // Its own places first, then those the user has set for other languages, then where the language is at home.
+    let places = same.iter().chain(&others).filter_map(|one| place(one));
+    let home = match wanted {
+        "en" => "US".into(),
+        "pt" => "BR".into(),
+        "zh" | "yue" => "CN".into(),
+        _ => wanted.to_uppercase(),
+    };
+    let found = places.chain([home]).find_map(|place| known(format!("{wanted}-{place}")));
+    let any = || supported.iter().filter(|known| language(known) == wanted).min().cloned();
+    found.or_else(any).unwrap_or_else(|| wanted.to_string())
+}
+
+impl Speaking {
+    fn new(wanted: Option<String>) -> Self {
+        let locale = match &wanted {
+            None => NSLocale::currentLocale(),
+            Some(wanted) => {
+                // SAFETY: only asks.
+                let supported = unsafe { SFSpeechRecognizer::supportedLocales() };
+                let supported: Vec<_> = supported.iter().map(|locale| locale.localeIdentifier().to_string()).collect();
+                let identifier = locale_for(wanted, &crate::languages(), &supported);
+                NSLocale::initWithLocaleIdentifier(NSLocale::alloc(), &text(&identifier))
+            }
+        };
+        let language = locale.localizedStringForLocaleIdentifier(&locale.localeIdentifier()).to_string();
+        // SAFETY: needs no permission. The answers come on a queue of their own and not on the main thread, which may be busy.
+        let recognizer = unsafe { SFSpeechRecognizer::initWithLocale(SFSpeechRecognizer::alloc(), &locale) };
+        if let Some(recognizer) = &recognizer {
+            let queue = NSOperationQueue::new();
+            queue.setMaxConcurrentOperationCount(1);
+            // SAFETY: a queue of its own, before the first request.
+            unsafe { recognizer.setQueue(&queue) };
+        }
+        Self { wanted, recognizer, language }
+    }
+
+    fn works_here(&self) -> Option<bool> {
+        // SAFETY: only asks.
+        self.recognizer.as_ref().map(|recognizer| unsafe { recognizer.supportsOnDeviceRecognition() })
+    }
+}
+
+pub struct MacListener {
+    /// The language the user wants now, if they chose one.
+    choose: Box<dyn Fn() -> Option<String>>,
+    speaking: RefCell<Speaking>,
     running: RefCell<Option<Running>>,
     /// They got no more sound and still owe their final words.
     ending: RefCell<Vec<Running>>,
@@ -122,33 +186,34 @@ pub struct MacListener {
 impl Default for MacListener {
     /// In the language of this Mac.
     fn default() -> Self {
-        Self::speaking(&NSLocale::currentLocale())
+        Self::choosing(|| None)
     }
 }
 
 impl MacListener {
     /// In this language, like "en-US".
     pub fn new(language: &str) -> Self {
-        Self::speaking(&NSLocale::initWithLocaleIdentifier(NSLocale::alloc(), &text(language)))
+        let language = language.to_string();
+        Self::choosing(move || Some(language.clone()))
     }
 
-    fn speaking(locale: &NSLocale) -> Self {
-        let language = locale.localizedStringForLocaleIdentifier(&locale.localeIdentifier()).to_string();
-        // SAFETY: needs no permission. The answers come on a queue of their own and not on the main thread, which may be busy.
-        let recognizer = unsafe { SFSpeechRecognizer::initWithLocale(SFSpeechRecognizer::alloc(), locale) };
-        if let Some(recognizer) = &recognizer {
-            let queue = NSOperationQueue::new();
-            queue.setMaxConcurrentOperationCount(1);
-            // SAFETY: a queue of its own, before the first request.
-            unsafe { recognizer.setQueue(&queue) };
+    /// In the language `choose` names, asked before every sentence.
+    pub fn choosing(choose: impl Fn() -> Option<String> + 'static) -> Self {
+        let speaking = RefCell::new(Speaking::new(choose()));
+        Self { choose: Box::new(choose), speaking, running: RefCell::default(), ending: RefCell::default() }
+    }
+
+    fn speaking(&self) -> Ref<'_, Speaking> {
+        let wanted = (self.choose)();
+        if self.speaking.borrow().wanted != wanted {
+            *self.speaking.borrow_mut() = Speaking::new(wanted);
         }
-        Self { recognizer, language, running: RefCell::default(), ending: RefCell::default() }
+        self.speaking.borrow()
     }
 
     /// Whether macOS can do it without the internet. None if it does not know the language.
     pub fn works_here(&self) -> Option<bool> {
-        // SAFETY: only asks.
-        self.recognizer.as_ref().map(|recognizer| unsafe { recognizer.supportsOnDeviceRecognition() })
+        self.speaking().works_here()
     }
 }
 
@@ -173,13 +238,14 @@ fn is_silence(domain: &str, code: isize) -> bool {
 
 impl Listener for MacListener {
     fn ready(&self) -> Result<()> {
-        check(may_recognise(), self.works_here(), &self.language)
+        let speaking = self.speaking();
+        check(may_recognise(), speaking.works_here(), &speaking.language)
     }
 
     fn begin(&self, number: u32, tell: Tell) -> Result<()> {
         // Looked at every time: Apple's rule "only on this Mac" holds only if this Mac can do it.
         self.ready()?;
-        let Some(recognizer) = &self.recognizer else { return Err(Problem::new(ErrorCode::ListeningFailed)) };
+        let Some(recognizer) = self.speaking.borrow().recognizer.clone() else { return Err(Problem::new(ErrorCode::ListeningFailed)) };
         self.finish();
         let heard = Arc::new(Mutex::new(Heard::default()));
         let news = heard.clone();
@@ -210,7 +276,7 @@ impl Listener for MacListener {
             let request = request()?;
             // SAFETY: allowed and possible here, as `ready` found out just now.
             let task = unsafe { recognizer.recognitionTaskWithRequest_resultHandler(&request, &block) };
-            Ok(Running { request, task, heard })
+            Ok(Running { _recognizer: recognizer.clone(), request, task, heard })
         });
         *self.running.borrow_mut() = Some(running.map_err(|_| Problem::new(ErrorCode::ListeningFailed))?);
         Ok(())
@@ -270,6 +336,25 @@ mod tests {
         }
         assert_eq!(check(true, Some(true), ""), Ok(()));
         assert_eq!(check(true, None, "Klingon").unwrap_err().message(), "Voice is not available in Klingon.");
+    }
+
+    #[test]
+    fn a_language_is_asked_for_at_the_place_the_mac_has_set() {
+        let list = |all: &[&str]| all.iter().map(|one| one.to_string()).collect::<Vec<_>>();
+        let supported = list(&["de-AT", "de-DE", "en-AU", "en-GB", "en-US", "es-ES", "es-US", "fr-BE", "zh-CN", "zh-TW", "vi-VN"]);
+        for (wanted, mine, locale) in [
+            ("de", &["de-AT", "en-US"][..], "de-AT"),
+            ("de", &["en-US"], "de-DE"),
+            ("es", &["en-US"], "es-US"),
+            ("zh", &["zh-Hant-TW"], "zh-TW"),
+            ("vi", &[], "vi-VN"),
+            ("fr", &[], "fr-BE"),
+            ("tlh", &["en-US"], "tlh"),
+            ("en-GB", &["en-US"], "en-GB"),
+        ] {
+            assert_eq!(locale_for(wanted, &list(mine), &supported), locale, "{wanted}");
+        }
+        assert_eq!(MacListener::new("de").speaking().language.split(' ').next(), MacListener::new("de-DE").speaking().language.split(' ').next());
     }
 
     #[test]

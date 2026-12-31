@@ -211,6 +211,15 @@ pub fn permission(what: Permission, access: &Access, all_wanted: bool) -> Permis
     }
 }
 
+/// What is listened for. The dictation of the system hears only the first one.
+pub fn languages(names: &[&str], writes_itself: bool) -> String {
+    match names {
+        [] => String::new(),
+        [first, _, ..] if !writes_itself => format!("{}. Without better listening, only {first} is heard.", names.join(", ")),
+        _ => names.join(", "),
+    }
+}
+
 /// What is said about the model that listens, and what its button does.
 pub fn dictation(row: &Row) -> (String, &'static str) {
     let size = shelf::size(row.entry.bytes());

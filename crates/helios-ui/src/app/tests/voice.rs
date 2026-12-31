@@ -3,6 +3,7 @@ use super::*;
 use helios_actions::Category;
 use helios_agent::{Answer, Reply, TaskOrigin};
 use helios_core::StopSignal;
+use helios_core::settings::VOICE_LANGUAGES;
 use helios_engine::{Keeper, Model};
 use helios_platform::{Computer, Mic};
 use helios_screens::{OrbFace, VoiceSign};
@@ -645,6 +646,23 @@ fn the_bar_and_dialogs_end_voice() {
         assert!(!b.shortcuts.has(ESCAPE) && !b.app.speaks_now(), "Escape belongs to the dialog");
     });
     b.check();
+}
+
+/// The languages of the computer are ticked until the user ticks others.
+#[test]
+fn the_languages_are_chosen_in_the_settings() {
+    let b = Bench::known("voice-languages");
+    b.app.show_settings();
+    let settings = b.app.windows.borrow().settings.as_ref().unwrap().clone_strong();
+    let ticked = || settings.get_languages().iter().filter(|one| one.on).map(|one| one.name.to_string()).collect::<Vec<_>>();
+    assert_eq!(ticked(), ["English", "German"]);
+    assert_eq!(settings.get_languages_line(), "English, German. Without better listening, only English is heard.");
+    let french = settings.get_languages().iter().position(|one| one.name == "French").unwrap();
+    settings.invoke_toggle_language(french as i32);
+    assert_eq!(ticked(), ["English", "French", "German"]);
+    assert_eq!(b.app.settings.get(&VOICE_LANGUAGES), "en\nde\nfr");
+    settings.invoke_toggle_language(french as i32);
+    assert_eq!(ticked(), ["English", "German"]);
 }
 
 /// The model of better listening, as if it were downloaded: the files have their size and take no room.

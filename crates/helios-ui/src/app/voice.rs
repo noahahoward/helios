@@ -4,10 +4,11 @@
 //! comes first and goes last, and whether it is there follows only from what voice really does.
 use super::aside::Back;
 use super::*;
+use crate::languages;
 use helios_agent::{Asks, NewTask, Reply, TaskOrigin};
 use helios_core::{Arbiter, settings::VOICE_CORNER};
 use helios_platform::{Listener, Sound, Speaker, SystemPage};
-use helios_screens::{OrbWindow, VoiceSign};
+use helios_screens::{LanguageRow, OrbWindow, VoiceSign};
 use helios_voice::{Command as Said, News, Order, SPOKEN_REPLIES, Scene, SpokenReplies, State, VoiceControl, speaks};
 use std::sync::mpsc;
 
@@ -33,10 +34,13 @@ pub struct VoiceParts {
     pub speaker: Box<dyn Speaker>,
     /// The model that can listen instead of the system. `listener` knows by itself when it is there.
     pub dictation: Option<Shelf>,
+    /// Those of this computer, like "en-US". They count until the user chooses others.
+    pub languages: Vec<String>,
 }
 
 pub(super) struct Voice {
     pub(super) dictation: Option<Shelf>,
+    computer_speaks: Vec<String>,
     control: RefCell<VoiceControl>,
     news: mpsc::Receiver<News>,
     pub(super) orb: OrbWindow,
@@ -86,6 +90,7 @@ impl Voice {
         }
         Ok(Self {
             dictation: parts.dictation,
+            computer_speaks: parts.languages,
             stops: Cell::new(arbiter.stops()),
             control: RefCell::new(VoiceControl::new(arbiter, parts.sound, parts.listener, parts.speaker, tell)),
             news,
@@ -545,6 +550,7 @@ impl App {
             on_set_replies => |app, index| app.keep(&SPOKEN_REPLIES, words::REPLIES[index.clamp(0, 3) as usize]);
             on_set_voice_corner => |app, on| { app.keep(&VOICE_CORNER, on); app.watch_corners() };
             on_change_dictation => |app| app.change_dictation();
+            on_toggle_language => |app, index| app.toggle_language(index);
             on_change_voice => |app| app.desk.open_page(SystemPage::Voice);
             on_fix_voice => |app| if let Some(page) = app.voice_fix().and_then(|fix| fix.page) { app.desk.open_page(page) };
         );
@@ -568,11 +574,31 @@ impl App {
         self.refresh_settings();
     }
 
+    fn toggle_language(&self, index: i32) {
+        let Some(voice) = &self.voice else { return };
+        let listed = languages::listed(&languages::spoken(&self.settings, &voice.computer_speaks));
+        if let Some((code, ..)) = listed.get(index as usize) {
+            let failed = languages::toggle(&self.settings, &voice.computer_speaks, code).is_err();
+            *self.settings_problem.borrow_mut() = if failed { UNSAVED } else { "" }.into();
+            self.refresh_settings();
+        }
+    }
+
+    fn refresh_languages(&self, window: &SettingsWindow) {
+        let Some(voice) = &self.voice else { return };
+        let spoken = languages::spoken(&self.settings, &voice.computer_speaks);
+        let names = languages::names(&spoken);
+        let writes_itself = voice.dictation.as_ref().is_some_and(|shelf| shelf.on().is_some());
+        window.set_languages_line(words::languages(&names, writes_itself).into());
+        window.set_languages(list(languages::listed(&spoken).into_iter().map(|(_, name, on)| LanguageRow { name: name.into(), on })));
+    }
+
     fn voice_fix(&self) -> Option<words::Fix> {
         self.voice.as_ref()?.problem.borrow().as_ref().and_then(words::voice_fix)
     }
 
     pub(super) fn refresh_voice_settings(&self, window: &SettingsWindow) {
+        self.refresh_languages(window);
         let replies: SpokenReplies = self.settings.get(&SPOKEN_REPLIES);
         window.set_replies(words::REPLIES.iter().position(|one| *one == replies).unwrap_or_default() as i32);
         window.set_voice_corner(self.settings.get(&VOICE_CORNER));

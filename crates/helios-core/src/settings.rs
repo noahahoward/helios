@@ -84,6 +84,8 @@ pub const SHORTCUT_OPENS: Key<Opens> = Key { name: "general.shortcutOpens", fall
 pub const HOT_CORNERS: Key<bool> = Key { name: "general.hotCorners", fallback: || true };
 /// The one at the bottom right, for talking. macOS may use it as well.
 pub const VOICE_CORNER: Key<bool> = Key { name: "voice.corner", fallback: || true };
+/// The languages the user speaks, a code on each line, like "de". The first one first. Empty for those of this computer.
+pub const VOICE_LANGUAGES: Key<String> = Key { name: "voice.languages", fallback: String::new };
 /// What the user said on the first page about apps: all of them, or only those they choose.
 pub const FULL_ACCESS: Key<bool> = Key { name: "agent.fullAccess", fallback: || true };
 /// The local account: what the user says about themselves. It stays in this file on this computer.

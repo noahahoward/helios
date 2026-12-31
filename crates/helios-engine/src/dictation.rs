@@ -30,8 +30,8 @@ struct Utterance {
 pub struct Dictation {
     keeper: Keeper,
     system: Box<dyn Listener>,
-    /// What a reply of the model may be. None if it knows none of the user's languages, and then it guesses.
-    rules: Option<String>,
+    /// The user may change them at any time.
+    languages: Box<dyn Fn() -> Vec<String>>,
     running: RefCell<Option<Utterance>>,
     /// They got no more sound and still owe their final words.
     ending: RefCell<Vec<StopSignal>>,
@@ -39,9 +39,9 @@ pub struct Dictation {
 
 impl Dictation {
     /// `keeper` has the model as soon as it was downloaded. Without one, `system` listens.
-    /// `languages` are those of the user, like "en-US". The model writes in no other.
-    pub fn new(keeper: Keeper, system: Box<dyn Listener>, languages: &[String]) -> Self {
-        Self { keeper, system, rules: rules(languages), running: RefCell::default(), ending: RefCell::default() }
+    /// `languages` are those of the user, like "en-US", asked before every sentence. The model writes in no other.
+    pub fn new(keeper: Keeper, system: Box<dyn Listener>, languages: impl Fn() -> Vec<String> + 'static) -> Self {
+        Self { keeper, system, languages: Box::new(languages), running: RefCell::default(), ending: RefCell::default() }
     }
 
     fn has_model(&self) -> bool {
@@ -70,9 +70,8 @@ fn only_words(text: &str) -> &str {
     text.rsplit("<asr_text>").next().unwrap_or_default().trim()
 }
 
-/// Everything that was said so far is written down anew each time: what comes later often makes clear what came before.
 /// The languages the model knows, by their codes and as it calls them.
-const LANGUAGES: [(&str, &str); 31] = [
+pub const LANGUAGES: [(&str, &str); 31] = [
     ("ar", "Arabic"),
     ("cs", "Czech"),
     ("da", "Danish"),
@@ -121,6 +120,7 @@ fn rules(languages: &[String]) -> Option<String> {
     (!names.is_empty()).then(|| format!("root ::= \"language \" (({}) \"<asr_text>\" .* | \"None<asr_text>\")\n", names.join(" | ")))
 }
 
+/// Everything that was said so far is written down anew each time: what comes later often makes clear what came before.
 fn write_down(keeper: &Keeper, rules: Option<&str>, number: u32, clips: &Receiver<Clip>, (stop, token): (&StopSignal, StopToken), tell: &Tell) {
     let (mut rate, mut samples, mut looked_at) = (0, vec![], 0);
     let ask = |rate: u32, samples: &[f32]| {
@@ -185,7 +185,7 @@ impl Listener for Dictation {
             return self.system.begin(number, tell);
         }
         let (clips, heard) = channel();
-        let (keeper, rules, stop) = (self.keeper.clone(), self.rules.clone(), StopSignal::default());
+        let (keeper, rules, stop) = (self.keeper.clone(), rules(&(self.languages)()), StopSignal::default());
         let token = stop.token(); // not in the thread: a cancel may come before that runs
         *self.running.borrow_mut() = Some(Utterance { clips, stop: stop.clone() });
         thread::spawn(move || {
@@ -231,7 +231,7 @@ mod tests {
     use crate::Model;
     use helios_core::ErrorCode;
     use helios_test::{FakeVoice, ScriptedEngine};
-    use std::sync::mpsc;
+    use std::sync::{Mutex, mpsc};
 
     struct Bench {
         dictation: Dictation,
@@ -240,6 +240,7 @@ mod tests {
         folder: std::path::PathBuf,
         tell: Tell,
         told: mpsc::Receiver<(u32, Result<Words>)>,
+        speaks: Arc<Mutex<Vec<String>>>,
     }
     impl Bench {
         fn new(name: &str, script: &[&str], with_model: bool) -> Self {
@@ -251,7 +252,10 @@ mod tests {
             }
             let (send, told) = mpsc::channel();
             let tell: Tell = Arc::new(move |number, words| _ = send.send((number, words)));
-            Self { dictation: Dictation::new(keeper, Box::new(voice.clone()), &["en-US".into()]), engine, voice, folder, tell, told }
+            let speaks = Arc::new(Mutex::new(vec!["en-US".to_string()]));
+            let chosen = speaks.clone();
+            let dictation = Dictation::new(keeper, Box::new(voice.clone()), move || chosen.lock().unwrap().clone());
+            Self { dictation, engine, voice, folder, tell, told, speaks }
         }
         fn next(&self) -> Words {
             self.told.recv_timeout(Duration::from_secs(5)).unwrap().1.unwrap_or_else(|problem| panic!("{:?}", problem.code))
@@ -303,6 +307,21 @@ mod tests {
         assert!(rules(&["zh-Hans-US"]).unwrap().contains("Chinese"));
         assert!(rules(&["xx-US"]).is_none() && rules(&[]).is_none(), "then it guesses, as before");
         assert_eq!(only_words("language None<asr_text>"), "");
+    }
+
+    #[test]
+    fn a_change_of_languages_counts_from_the_next_sentence() {
+        let b = Bench::new("change", &["One.", "Zwei."], true);
+        for number in [1, 2] {
+            b.dictation.begin(number, b.tell.clone()).unwrap();
+            b.dictation.hear(&speech(100));
+            b.dictation.finish();
+            assert!(b.next().is_final);
+            *b.speaks.lock().unwrap() = vec!["de".into()];
+        }
+        let asked = b.engine.asked.lock().unwrap();
+        assert!(asked[0].contains("English") && !asked[0].contains("German"));
+        assert!(asked[1].contains("German") && !asked[1].contains("English"));
     }
 
     #[test]
