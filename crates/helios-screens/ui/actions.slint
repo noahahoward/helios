@@ -18,7 +18,7 @@ export component ActionsView inherits Rectangle {
             alignment: start;
             Label { text: "Saved actions"; font-size: 26px; font-weight: 700; letter-spacing: -0.3px; }
             Rectangle { height: 6px; }
-            Quiet { text: "What has worked once, Helios does at once when you say the same again, without the model. It looks for every control anew and asks wherever it would ask otherwise. Forget one and it is learned anew."; }
+            Label { color: Theme.quiet; text: "What has worked once, Helios does at once when you say the same again, without the model. It looks for every control anew and asks wherever it would ask otherwise. Forget one and it is learned anew."; }
             Rectangle { height: 22px; }
             HorizontalLayout {
                 spacing: 16px;
@@ -32,8 +32,8 @@ export component ActionsView inherits Rectangle {
                     for entry[i] in root.actions: VerticalLayout {
                         if i > 0: Rule { }
                         HorizontalLayout {
-                            padding: 14px;
-                            spacing: 14px;
+                            padding: 16px;
+                            spacing: 16px;
                             VerticalLayout {
                                 horizontal-stretch: 1;
                                 alignment: center;
@@ -51,7 +51,10 @@ export component ActionsView inherits Rectangle {
                 padding-top: 12px;
                 Push { text: "Delete all"; accessible-label: "Delete all saved actions"; clicked => { root.forget-all(); } }
             }
-            if root.problem != "": Quiet { text: root.problem; color: Theme.bad; }
+            if root.problem != "": VerticalLayout {
+                padding-top: 12px;
+                Quiet { text: root.problem; color: Theme.bad; }
+            }
         }
     }
 }

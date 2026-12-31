@@ -707,7 +707,7 @@ fn the_languages_are_chosen_in_the_settings() {
 }
 
 /// The model of better listening, as if it were downloaded: the files have their size and take no room.
-fn better_listening(name: &str) -> (Shelf, std::path::PathBuf) {
+fn better_listening(name: &str, on: bool) -> (Shelf, std::path::PathBuf) {
     let folder = std::env::temp_dir().join(format!("helios-ears-{name}-{}", std::process::id()));
     let library = helios_models::Library { own: folder.clone(), shared: None };
     let entry = helios_models::catalog::dictation(FakeComputer.memory());
@@ -717,7 +717,9 @@ fn better_listening(name: &str) -> (Shelf, std::path::PathBuf) {
         std::fs::File::create(place).unwrap().set_len(file.bytes).unwrap();
     }
     let settings = Settings::open(&folder.join("settings.json"));
-    settings.set(&shelf::DICTATION, &entry.name).unwrap();
+    if on {
+        settings.set(&shelf::DICTATION, &entry.name).unwrap();
+    }
     let cages = Arc::new(ScriptedServer::default());
     let keeper = Keeper::new(cages.clone(), "/engine".into(), folder.join("run"), |_| Ok(1));
     let fetch = Arc::new(helios_models::CagedFetch { cages, program: "/none".into() });
@@ -727,7 +729,7 @@ fn better_listening(name: &str) -> (Shelf, std::path::PathBuf) {
 /// With better listening on, this computer's own dictation has nothing to do, so nobody is asked to allow it.
 #[test]
 fn with_better_listening_only_the_microphone_is_asked_for() {
-    let (ears, folder) = better_listening("only-mic");
+    let (ears, folder) = better_listening("only-mic", true);
     EARS.set(Some(ears.clone()));
     let b = Bench::known("voice-own-ears");
     let row = |b: &Bench| slint::Model::row_data(&b.app.windows.borrow().main.as_ref().unwrap().get_rows(), 2).unwrap();
@@ -750,6 +752,22 @@ fn with_better_listening_only_the_microphone_is_asked_for() {
     assert!(!b.voice.is_open() && !row(&b).good);
     b.app.toggle_voice();
     assert!(!b.voice.is_open());
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn better_listening_takes_away_what_the_old_dictation_complained_about() {
+    let (ears, folder) = better_listening("old-complaint", false);
+    EARS.set(Some(ears));
+    let b = Bench::known("voice-old-complaint").allowed();
+    b.voice.refuse(Some(ErrorCode::VoiceFilesMissing));
+    b.app.toggle_voice();
+    b.check();
+    b.app.act();
+    let settings = b.app.windows.borrow().settings.as_ref().unwrap().clone_strong();
+    assert!(settings.get_voice_problem().contains("Dictation"));
+    settings.invoke_change_dictation();
+    assert!(settings.get_voice_problem().is_empty(), "{}", settings.get_voice_problem());
     let _ = std::fs::remove_dir_all(folder);
 }
 

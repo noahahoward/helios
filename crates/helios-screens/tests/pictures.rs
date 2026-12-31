@@ -25,6 +25,16 @@ fn draw<T: ComponentHandle>(name: &str, dark: bool, height: u32, width: u32, scr
     draw_over(name, dark, height, width, screen, |_, _| Rgb8Pixel::default());
 }
 
+/// A click into a window nobody sees. The pointer of this computer stays where it is.
+fn click<T: ComponentHandle>(screen: &T, x: f32, y: f32) {
+    use slint::platform::{PointerEventButton::Left, WindowEvent};
+    let position = slint::LogicalPosition::new(x, y);
+    screen.window().dispatch_event(WindowEvent::PointerMoved { position });
+    screen.window().dispatch_event(WindowEvent::PointerPressed { position, button: Left });
+    screen.window().dispatch_event(WindowEvent::PointerReleased { position, button: Left });
+    slint::platform::update_timers_and_animations();
+}
+
 /// `behind` is what a window without a background of its own stands in front of.
 fn draw_over<T: ComponentHandle>(name: &str, dark: bool, height: u32, width: u32, screen: &T, behind: impl Fn(u32, u32) -> Rgb8Pixel) {
     let window = LAST.with(|last| last.borrow().clone()).expect("a window");
@@ -490,6 +500,9 @@ fn every_screen() {
             draw(name, dark, if name == "models" { 960 } else { 600 }, 900, &main);
             if name == "models" {
                 draw("models-small-window", dark, 560, 720, &main);
+                // "Show" on the line about a stronger model, which is further down than a small window reaches.
+                click(&main, 614.0, 130.0);
+                draw("models-shown", dark, 560, 720, &main);
             }
             if name == "permissions" {
                 let ears = PermissionRow { name: "Microphone".into(), state: "Allowed".into(), good: true, button: "".into(), ..voice.clone() };

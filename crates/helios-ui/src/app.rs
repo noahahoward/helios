@@ -1629,6 +1629,9 @@ impl App {
         let writes_itself = self.voice.as_ref().and_then(|voice| voice.dictation.as_ref()).is_some_and(|shelf| shelf.on().is_some());
         if self.access.borrow_mut().set_writes_itself(writes_itself) {
             self.refresh_permissions();
+            if writes_itself {
+                self.forget_dictation_problem();
+            }
         }
     }
 

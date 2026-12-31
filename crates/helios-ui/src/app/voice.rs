@@ -609,6 +609,19 @@ impl App {
         window.set_languages(list(languages::listed(&spoken).into_iter().map(|(_, name, on)| LanguageRow { name: name.into(), on })));
     }
 
+    /// What the dictation of the system could not do no longer matters once it is not used.
+    pub(super) fn forget_dictation_problem(&self) {
+        let Some(voice) = &self.voice else { return };
+        let is_its = |problem: &Problem| {
+            matches!(problem.code, ErrorCode::VoiceFilesMissing | ErrorCode::ListeningFailed | ErrorCode::LanguageNotSupported | ErrorCode::SpeechNotAllowed)
+        };
+        if voice.problem.borrow().as_ref().is_some_and(is_its) {
+            voice.problem.take();
+            self.model.borrow_mut().forget_aside();
+            self.refresh();
+        }
+    }
+
     fn voice_fix(&self) -> Option<words::Fix> {
         self.voice.as_ref()?.problem.borrow().as_ref().and_then(words::voice_fix)
     }
