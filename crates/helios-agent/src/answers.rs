@@ -1271,7 +1271,14 @@ impl Answers {
                 let is_silent = matches!(claims, None | Some(Claim::Nothing)) && record.deeds.nothing_was_tried() && !before.has_changed;
                 let claims = if is_silent && (wants_a_deed || looks::only_opens(&order)) && deeds::sounds_done(&text) { Some(Claim::Done) } else { claims };
                 // Asked to show it, and it has only told. Once it is asked to draw.
-                if draws && !record.deeds.has_drawn && !was_told_to_show && may != May::Answer && choices.is_some() && claims != Some(Claim::NotDone) {
+                if draws
+                    && !record.deeds.has_drawn
+                    && !did.iter().any(|(call, _)| matches!(call, Call::Draw(_)))
+                    && !was_told_to_show
+                    && may != May::Answer
+                    && choices.is_some()
+                    && claims != Some(Claim::NotDone)
+                {
                     was_told_to_show = true;
                     messages.push(Message::new(Speaker::Model, reply.text));
                     messages.push(Message::new(Speaker::User, SHOW_IT));
@@ -1524,12 +1531,17 @@ impl Answers {
                         Ok(drawing) => {
                             // Nothing appears after a stop.
                             self.signal.check(stop)?;
-                            pointing.show(drawing.marks);
-                            record.deeds.shown(only_shows);
-                            shown_name = drawing.name;
-                            Ok(Told::done(drawing.line))
+                            // Nothing is called drawn that is not on the screen.
+                            Ok(match pointing.show(drawing.marks) {
+                                Ok(()) => {
+                                    record.deeds.shown(only_shows);
+                                    shown_name = drawing.name;
+                                    Told::done(drawing.line)
+                                }
+                                Err(why) => Told::not(format!("not done: {why}")),
+                            })
                         }
-                        Err(why) => Ok(Told::not(format!("Nothing was drawn: {why}"))),
+                        Err(why) => Ok(Told::not(format!("not done: {why}"))),
                     }
                 }
                 // The same question a second time gets the note below, and the user is not asked again.
@@ -1568,7 +1580,10 @@ impl Answers {
                     false if is_declined || was_told_no => trace::End::Declined,
                     false => trace::End::Failed,
                 };
-                record.used(&call, step_app.as_deref().or(shown_name.as_deref()), end);
+                // Of what was not shown the history says nothing.
+                if is_done || !matches!(call, Call::Draw(_)) {
+                    record.used(&call, step_app.as_deref().or(shown_name.as_deref()), end);
+                }
                 did.push((call, is_done));
             }
             self.signal.check(stop)?;

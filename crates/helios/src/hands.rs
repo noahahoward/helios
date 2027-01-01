@@ -285,7 +285,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         signal,
         goes_along: Arc::new(|| true),
         own_pid: std::process::id(),
-        allowance: helios_agent::Allowance::new(Arc::new(helios_mac::MacPermissions)),
+        allowance: helios_agent::Allowance::new(helios_mac::permissions()),
     };
     // macOS tells which app is in front only while the main thread listens.
     let work = thread::spawn(move || {

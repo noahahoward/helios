@@ -8,8 +8,8 @@ use helios_core::{Arbiter, Settings, StopSignal, paths};
 use helios_engine::{Dictation, Engines, Keeper, Speech};
 use helios_fast::{Fingers, Takeover};
 use helios_mac::{
-    Keychain, MacApps, MacCages, MacCamera, MacComputer, MacDesk, MacFeed, MacInput, MacListener, MacMarks, MacOverlay, MacPermissions, MacReader, MacSession,
-    MacShortcuts, MacSound, MacSpeaker, MacSurroundings,
+    Keychain, MacApps, MacCages, MacCamera, MacComputer, MacDesk, MacFeed, MacInput, MacListener, MacMarks, MacOverlay, MacReader, MacSession, MacShortcuts,
+    MacSound, MacSpeaker, MacSurroundings,
 };
 use helios_models::{CagedFetch, Library, Outside, Search, outside::Job};
 use helios_platform::AppId;
@@ -95,7 +95,7 @@ pub fn system(settings: &Settings) -> Result<System, &'static str> {
     let main = objc2::MainThreadMarker::new().ok_or("Helios has to start on the main thread")?;
     Ok(System {
         desk: Rc::new(MacDesk::new(main)),
-        permissions: Arc::new(MacPermissions),
+        permissions: helios_mac::permissions(),
         apps: Arc::new(MacApps),
         overlay: Box::new(MacOverlay::new(main)),
         session: Box::new(MacSession::default()),
@@ -107,7 +107,7 @@ pub fn system(settings: &Settings) -> Result<System, &'static str> {
         camera: Some(Arc::new(MacCamera::default())),
         updater: updater(),
         leaver: leaver(),
-        marks: Some((Box::new(MacMarks::new(main)), Arc::new(helios_mac::marks_width))),
+        marks: Some((Box::new(MacMarks::new(main)), Arc::new(helios_mac::marks_width), Arc::new(MacSurroundings))),
     })
 }
 
@@ -215,7 +215,7 @@ pub fn screen(
     });
     let takeover = Takeover::new(input, fingers.clone(), arbiter.clone(), watches(approvals.clone()));
     // Runs only while a model that sees works in an app, and asks for its permission only then.
-    let eyes = Eyes::new(Arc::new(MacFeed::default()), Arc::new(MacPermissions), &arbiter, signal);
+    let eyes = Eyes::new(Arc::new(MacFeed::default()), helios_mac::permissions(), &arbiter, signal);
     let kept = settings.clone();
     approvals.free_if(move || kept.get(&helios_core::settings::FULL_AUTONOMY));
     let kept = settings.clone();
@@ -232,7 +232,7 @@ pub fn screen(
         signal: signal.clone(),
         goes_along: Arc::new(move || settings.get(&helios_core::settings::POINTER_GOES_ALONG)),
         own_pid: std::process::id(),
-        allowance: helios_agent::Allowance::new(Arc::new(helios_mac::MacPermissions)),
+        allowance: helios_agent::Allowance::new(helios_mac::permissions()),
     };
     Screen { hand, takeover: Some(takeover), eyes: Some(eyes) }
 }

@@ -1,7 +1,7 @@
 //! What macOS allows. Since macOS 27.3 the user allows single apps or all of them, and can change that at any time. So every
 //! question goes to macOS and no answer is kept.
 use crate::{ffi::*, text};
-use helios_platform::{Allowed, AppId, Permission, Permissions};
+use helios_platform::{Allowed, Announced, AppId, Permission, Permissions, QUIET};
 use objc2::{
     Message,
     rc::{Retained, autoreleasepool},
@@ -9,9 +9,17 @@ use objc2::{
 };
 use objc2_app_kit::NSWorkspace;
 use objc2_foundation::{NSDictionary, NSNumber, NSString, NSURL};
+use std::sync::{Arc, OnceLock};
+
+/// The permissions of this Mac: one for everybody, and whoever makes macOS ask through it has said so first. There is no
+/// other way to them from outside.
+pub fn permissions() -> Arc<dyn Permissions> {
+    static ONE: OnceLock<Arc<Announced>> = OnceLock::new();
+    ONE.get_or_init(|| Arc::new(Announced::new(Arc::new(MacPermissions), QUIET))).clone()
+}
 
 #[derive(Clone, Copy, Default)]
-pub struct MacPermissions;
+struct MacPermissions;
 
 /// None asks about any app at all.
 enum Target<'a> {

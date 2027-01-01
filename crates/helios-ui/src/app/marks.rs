@@ -2,7 +2,7 @@
 //! something and taken down. Where a control is now is asked on a thread of its own, because an app can be slow to answer.
 //! Nothing runs while nothing is up.
 use super::*;
-use helios_platform::marks::{BETWEEN_LOOKS, Look, Mark, Marks, Place, Pointed, Target};
+use helios_platform::marks::{BETWEEN_LOOKS, DRAWS, Look, Mark, Marks, Place, Pointed, Target};
 use std::{
     sync::{Condvar, Mutex, MutexGuard},
     thread,
@@ -20,6 +20,8 @@ struct Seen {
     ended: u64,
     is_wanted: bool,
     is_over: bool,
+    /// The system has a question on the screen. Then these marks are done with.
+    is_asked: bool,
 }
 
 #[derive(Clone)]
@@ -31,8 +33,8 @@ impl Follower {
     }
 
     /// Looks again and again until it is dropped. A look that hangs keeps only this thread, which nobody waits for.
-    fn new(places: Vec<Option<Place>>, mut looks: Vec<Look>) -> Self {
-        let seen = Seen { places, begun: 0, ended: 0, is_wanted: false, is_over: false };
+    fn new(places: Vec<Option<Place>>, mut looks: Vec<Look>, around: Arc<dyn Surroundings>) -> Self {
+        let seen = Seen { places, begun: 0, ended: 0, is_wanted: false, is_over: false, is_asked: false };
         let follower = Self(Arc::new((Mutex::new(seen), Condvar::new())));
         let me = follower.clone();
         thread::spawn(move || {
@@ -40,6 +42,14 @@ impl Follower {
             while !seen.is_over {
                 seen.begun += 1;
                 seen.is_wanted = false;
+                // Before anything else of a round: nothing of Helios may lie beside a question of the system, whoever caused it.
+                drop(seen);
+                let is_asked = around.system_asks();
+                seen = me.seen();
+                if is_asked {
+                    seen.is_asked = true;
+                    break;
+                }
                 for (number, look) in looks.iter_mut().enumerate() {
                     if seen.is_over || seen.places[number].is_none() {
                         continue;
@@ -65,6 +75,10 @@ impl Follower {
         seen.is_wanted = true;
         self.0.1.notify_all();
         seen.begun + 1
+    }
+
+    fn is_asked(&self) -> bool {
+        self.seen().is_asked
     }
 
     fn has_ended(&self, round: u64) -> bool {
@@ -112,14 +126,15 @@ impl Up {
 pub(super) struct Pointers {
     slate: RefCell<Box<dyn Slate>>,
     measure: Measure,
+    around: Arc<dyn Surroundings>,
     up: RefCell<Option<Up>>,
     is_held_back: Cell<bool>,
     timer: Timer,
 }
 
 impl Pointers {
-    pub(super) fn new(slate: Box<dyn Slate>, measure: Measure) -> Self {
-        Self { slate: RefCell::new(slate), measure, up: RefCell::default(), is_held_back: Cell::new(false), timer: Timer::default() }
+    pub(super) fn new(slate: Box<dyn Slate>, measure: Measure, around: Arc<dyn Surroundings>) -> Self {
+        Self { slate: RefCell::new(slate), measure, around, up: RefCell::default(), is_held_back: Cell::new(false), timer: Timer::default() }
     }
 
     fn take_down(&self, now: f64) -> Option<u64> {
@@ -131,21 +146,6 @@ impl Pointers {
 }
 
 impl App {
-    /// Everything that can make macOS ask the user something goes through here, whether for a permission or for anything
-    /// else: Helios cannot cover or even see such a question, so no words of a model may lie beside it. The marks are taken
-    /// away for good, and `system_may_be_asking` keeps new ones away until it is over.
-    pub(super) fn ask_the_system(&self, request: impl FnOnce()) {
-        self.drop_marks();
-        request();
-        self.update_marks();
-    }
-
-    /// A request is still waited for, or the question for the camera has no answer yet.
-    fn system_may_be_asking(&self) -> bool {
-        let camera = self.camera.as_ref().is_some_and(|cameras| cameras.unanswered.get() > 0);
-        camera || self.access.try_borrow().map_or(true, |access| access.may_be_asking())
-    }
-
     /// A card, a dialog or the system's question for the camera: no words of a model may lie over or beside any of them.
     fn must_hide_marks(&self) -> bool {
         let has_card = self.model.try_borrow().is_ok_and(|model| model.card().is_some());
@@ -173,18 +173,23 @@ impl App {
         let Some(pointers) = &self.pointers else { return };
         let now = self.now();
         self.hold_marks();
-        let wanted = self.model.try_borrow_mut().ok().and_then(|mut model| model.take_marks());
-        if let Some((number, mut marks)) = wanted {
-            if self.system_may_be_asking() {
-                marks.clear();
-            }
-            self.put_up_marks(pointers, number, marks, now);
-        }
-        if self.system_may_be_asking()
+        let is_asked = pointers.up.borrow().as_ref().is_some_and(|up| up.follower.is_asked());
+        if (is_asked || self.permissions.has_just_asked())
             && let Some(number) = pointers.take_down(now)
             && let Ok(mut model) = self.model.try_borrow_mut()
         {
             model.marks_over(number);
+        }
+        let wanted = self.model.try_borrow_mut().ok().and_then(|mut model| model.take_marks());
+        let mut answer = None;
+        if let Some((number, marks, tell)) = wanted {
+            let shown = self.put_up_marks(pointers, marks, number, now);
+            if shown.is_err()
+                && let Ok(mut model) = self.model.try_borrow_mut()
+            {
+                model.marks_over(number);
+            }
+            answer = tell.map(|tell| (tell, shown));
         }
         let must_hide = self.must_hide_marks();
         let mut up = pointers.up.borrow_mut();
@@ -224,6 +229,10 @@ impl App {
             pointers.slate.borrow_mut().hold_back(false);
         }
         drop(up);
+        // Only now that they are on the screen.
+        if let Some((tell, shown)) = answer {
+            let _ = tell.send(shown);
+        }
         match next {
             Some(at) => {
                 let me = self.me.clone();
@@ -245,14 +254,24 @@ impl App {
         }
     }
 
-    /// In place of those that are up.
-    fn put_up_marks(&self, pointers: &Pointers, number: u64, wanted: Vec<Pointed>, now: f64) {
+    /// In place of those that are up. The other side is why they are not on the screen; then they are not kept either.
+    fn put_up_marks(&self, pointers: &Pointers, wanted: Vec<Pointed>, number: u64, now: f64) -> Result<(), &'static str> {
         pointers.take_down(now);
         if wanted.is_empty() {
             if let Ok(mut model) = self.model.try_borrow_mut() {
                 model.marks_over(number);
             }
-            return;
+            return Ok(());
+        }
+        if self.must_hide_marks() {
+            return Err("Helios is asking the user something, and nothing is drawn beside that.");
+        }
+        if self.permissions.has_just_asked() {
+            return Err("macOS is asking the user something. Nothing can be drawn until that is answered.");
+        }
+        // Nothing of an earlier set is left that a question could have made old.
+        if pointers.is_held_back.replace(false) {
+            pointers.slate.borrow_mut().hold_back(false);
         }
         let mut marks = Marks::new(self.desk.displays(), pointers.measure.clone());
         marks.set_reduce_motion(self.desk.reduces_motion());
@@ -265,8 +284,13 @@ impl App {
         }
         // What is covered already is not shown for a moment first.
         marks.follow(now, |key| places.get(key as usize).copied().flatten());
-        let follower = Follower::new(places, looks);
+        // As it will be once the strokes are drawn.
+        if marks.sheets(now + DRAWS).is_empty() {
+            return Err("what would be marked is covered or not in front.");
+        }
+        let follower = Follower::new(places, looks, pointers.around.clone());
         *pointers.up.borrow_mut() = Some(Up { number, marks, follower, followed: now, awaits: None });
+        Ok(())
     }
 
     pub(super) fn move_marks_to(&self, displays: helios_platform::Displays) {
@@ -278,7 +302,7 @@ impl App {
         }
     }
 
-    /// Takes all of them away, and what is still on its way.
+    /// Helios quits.
     pub(super) fn drop_marks(&self) {
         let Some(pointers) = &self.pointers else { return };
         if let Ok(mut model) = self.model.try_borrow_mut() {
@@ -296,12 +320,5 @@ impl App {
 impl App {
     pub(super) fn marks_are_timed(&self) -> bool {
         self.pointers.as_ref().is_some_and(|pointers| pointers.timer.running())
-    }
-}
-
-#[cfg(test)]
-impl App {
-    pub(super) fn camera_unanswered(&self) -> bool {
-        self.camera.as_ref().is_some_and(|cameras| cameras.unanswered.get() > 0)
     }
 }

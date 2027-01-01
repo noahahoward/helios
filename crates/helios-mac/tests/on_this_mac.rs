@@ -32,9 +32,9 @@ fn knows_the_usual_browser() {
 #[test]
 fn permissions_answer_without_a_dialog() {
     let finder = AppId("com.apple.finder".into());
-    match MacPermissions.state(Permission::Control) {
-        Allowed::All => assert!(MacPermissions.may_control(&finder)),
-        Allowed::No => assert!(!MacPermissions.may_control(&finder)),
+    match permissions().state(Permission::Control) {
+        Allowed::All => assert!(permissions().may_control(&finder)),
+        Allowed::No => assert!(!permissions().may_control(&finder)),
         _ => {}
     }
 }

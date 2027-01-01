@@ -11,6 +11,7 @@ pub mod files;
 pub mod film;
 pub mod hear;
 pub mod marks;
+pub mod permissions;
 pub mod picture;
 pub mod table;
 pub mod tree;
@@ -25,6 +26,7 @@ pub use feed::Feed;
 pub use film::{Films, Reel};
 pub use hear::{Hearing, Hears};
 pub use helios_core::{Point, Problem, Rect, Result, session::Away, settings::Keys};
+pub use permissions::{Announced, QUIET};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -233,6 +235,11 @@ pub trait Surroundings: Send + Sync {
     fn is_english(&self) -> bool;
     /// The display on which this place lies.
     fn display_at(&self, point: Point) -> Option<Rect>;
+    /// Whether a window in which the system asks the user something is on the screen, whoever caused it. It may wait, so it
+    /// is not asked on the thread of the interface.
+    fn system_asks(&self) -> bool {
+        false
+    }
 }
 #[derive(Clone)]
 pub struct Picture {
@@ -314,6 +321,14 @@ pub trait Permissions: Send + Sync {
     fn may_control(&self, app: &AppId) -> bool;
     fn ask(&self, what: Permission, app: Option<&AppId>);
     fn open_settings(&self, what: Permission);
+    /// Says that the system is about to be made to ask the user something. `ask` does so itself.
+    fn about_to_ask(&self) {}
+    /// True for a moment after that: until the question is there to be seen on the screen.
+    fn has_just_asked(&self) -> bool {
+        false
+    }
+    /// `tell` runs before the system is made to ask, on the thread that asks. It must not wait. Only the last one is told.
+    fn on_asking(&self, _tell: Box<dyn Fn() + Send + Sync>) {}
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Shortcut {

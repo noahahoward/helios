@@ -4,9 +4,6 @@ use std::sync::Arc;
 
 /// Seconds to wait for the user after asking.
 const PATIENCE: u32 = 120;
-/// Seconds for which a question of the system counts as open if nothing shows that it was answered, as after a no. Long,
-/// because the system does not say when its question goes.
-const UNANSWERED: u32 = 600;
 const KNOWN_APPS: usize = 10;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,13 +20,6 @@ enum Awaited {
     Anything,
 }
 
-/// A question the system was made to ask.
-enum Question {
-    /// For a permission, and what it was before.
-    Setting(Permission, Allowed),
-    App(AppId),
-}
-
 pub struct Access {
     system: Arc<dyn Permissions>,
     pub control: Allowed,
@@ -40,8 +30,6 @@ pub struct Access {
     writes_itself: bool,
     apps: Vec<KnownApp>,
     waits: Option<(Awaited, u32)>,
-    /// Questions of the system that may be open, each with the seconds it is still believed to be.
-    open: Vec<(Question, u32)>,
     asked: Vec<Permission>,
 }
 
@@ -49,7 +37,7 @@ impl Access {
     /// `always` are apps to offer from the start: the one that shows files runs everywhere, and most tasks need it.
     pub fn new(system: Arc<dyn Permissions>, always: Option<(AppId, String)>) -> Self {
         let (control, screen, voice, camera) = (Allowed::No, Allowed::No, Allowed::No, Allowed::No);
-        let mut access = Self { system, control, screen, voice, camera, writes_itself: false, apps: vec![], waits: None, open: vec![], asked: vec![] };
+        let mut access = Self { system, control, screen, voice, camera, writes_itself: false, apps: vec![], waits: None, asked: vec![] };
         if let Some((id, name)) = always {
             access.remember(id, name);
         }
@@ -105,7 +93,6 @@ impl Access {
         let first = !self.asked.contains(&what);
         if first {
             self.asked.push(what);
-            self.open.push((Question::Setting(what, self.system.state(what)), UNANSWERED));
             self.system.ask(what, None);
         }
         if !first || what == Permission::Control {
@@ -127,7 +114,6 @@ impl Access {
     /// Asks for one app, unless it is allowed already.
     pub fn allow(&mut self, id: &AppId) {
         if !self.system.may_control(id) {
-            self.open.push((Question::App(id.clone()), UNANSWERED));
             self.system.ask(Permission::Control, Some(id));
             self.system.open_settings(Permission::Control);
             self.waits = Some((Awaited::App(id.clone()), PATIENCE));
@@ -139,31 +125,12 @@ impl Access {
         self.waits.as_ref().is_some_and(|(what, _)| matches!(what, Awaited::App(app) if app == id))
     }
 
-    /// Whether a question of the system may still be on the screen. Longer than the waiting for one answer: a later request
-    /// does not take an earlier question away.
-    pub fn may_be_asking(&self) -> bool {
-        !self.open.is_empty()
-    }
-
     pub fn is_waiting(&self) -> bool {
         self.waits.is_some()
     }
 
     /// Once a second while waiting. True if something changed.
     pub fn tick(&mut self) -> bool {
-        let system = &self.system;
-        self.open.retain_mut(|(question, left)| {
-            *left -= 1;
-            let is_answered = match question {
-                Question::App(id) => system.may_control(id),
-                // For using apps any change is the answer. Elsewhere only the whole: voice is two questions in a row.
-                Question::Setting(what, before) => {
-                    let now = system.state(*what);
-                    now == Allowed::All || *what == Permission::Control && now != *before
-                }
-            };
-            *left > 0 && !is_answered
-        });
         let Some((what, left)) = self.waits.take() else { return false };
         let changed = self.refresh();
         let arrived = match &what {

@@ -75,6 +75,35 @@ impl FakeSlate {
 const HERE: Rect = Rect { x: 100.0, y: 100.0, width: 60.0, height: 20.0 };
 const THERE: Rect = Rect { x: 600.0, y: 400.0, width: 60.0, height: 20.0 };
 
+/// What lies on the screen beside Helios. It notes who asks.
+#[derive(Default)]
+pub(super) struct FakeAround {
+    asks: std::sync::atomic::AtomicBool,
+    asked_on: Mutex<Vec<std::thread::ThreadId>>,
+}
+
+impl helios_platform::Surroundings for FakeAround {
+    fn clipboard(&self) -> Option<String> {
+        None
+    }
+    fn is_secret_typed(&self) -> bool {
+        false
+    }
+    fn owner_at(&self, _: helios_core::Point) -> Option<u32> {
+        None
+    }
+    fn is_english(&self) -> bool {
+        true
+    }
+    fn display_at(&self, _: helios_core::Point) -> Option<Rect> {
+        None
+    }
+    fn system_asks(&self) -> bool {
+        self.asked_on.lock().unwrap().push(std::thread::current().id());
+        self.asks.load(SeqCst)
+    }
+}
+
 /// A control as the follower sees it. A look waits while the test holds `gate`.
 #[derive(Clone)]
 struct Control {
@@ -112,9 +141,24 @@ impl Bench {
         let arbiter = self.app.model.borrow().arbiter.clone();
         if locked { arbiter.hold(Hold::Locked) } else { arbiter.release(Hold::Locked) }
     }
+    /// Hands marks over as a task does, from a thread of its own, and says what it was told.
+    fn hand_over(&self, marks: Vec<Pointed>) -> Result<(), &'static str> {
+        let pointing = self.marks();
+        let task = std::thread::spawn(move || pointing.show(marks));
+        self.until("an answer", |_| task.is_finished());
+        task.join().unwrap()
+    }
+    #[track_caller]
     fn shows(&self, control: &Control) {
-        self.marks().show(vec![control.mark()]);
+        assert_eq!(self.hand_over(vec![control.mark()]), Ok(()));
         self.until("the mark is up", |b| b.slate.is_showing_round(HERE));
+    }
+    /// New marks are handed over and must not come up, and the task must hear of it.
+    #[track_caller]
+    fn nothing_comes_up(&self, when: &str) {
+        assert!(self.hand_over(vec![Control::at(HERE).mark()]).is_err(), "{when}: called drawn");
+        self.for_a_while();
+        assert!(!self.slate.is_showing() && !self.marks().is_up() && !self.app.marks_are_timed(), "{when}");
     }
     fn for_a_while(&self) {
         let end = Instant::now() + Duration::from_millis(400);
@@ -203,7 +247,7 @@ fn a_stop_takes_them_down_and_what_comes_after_it_stays_away() {
     let control = Control::at(HERE);
     b.shows(&control);
     b.app.command(Command::Stop);
-    b.marks().show(vec![control.mark()]); // what the task still had to say
+    assert!(b.hand_over(vec![control.mark()]).is_err()); // what the task still had to say
     b.until("they are gone", |b| !b.slate.is_showing() && !b.marks().is_up() && !b.app.marks_are_timed());
     b.end.send(Phase::Stopped).unwrap();
     b.until("the stop is over", |b| !b.app.model.borrow().can_stop());
@@ -218,9 +262,7 @@ fn locking_the_screen_takes_them_down_and_none_are_put_up_behind_it() {
     b.shows(&control);
     b.lock_screen(true);
     b.until("they are gone", |b| !b.slate.is_showing() && !b.marks().is_up());
-    b.marks().show(vec![control.mark()]);
-    b.for_a_while();
-    assert!(!b.slate.is_showing() && !b.marks().is_up());
+    b.nothing_comes_up("locked");
     b.lock_screen(false);
     b.for_a_while();
     assert!(!b.slate.is_showing(), "they do not come back");
@@ -233,7 +275,7 @@ fn newer_marks_take_the_place_of_those_whose_look_still_hangs_and_clear_takes_al
     let stuck = first.gate.lock().unwrap();
     b.shows(&first);
     let second = Control::at(THERE);
-    b.marks().show(vec![second.mark()]);
+    assert_eq!(b.hand_over(vec![second.mark()]), Ok(()));
     b.until("the newer ones", |b| b.slate.is_showing_round(THERE) && !b.slate.is_showing_round(HERE));
     drop(stuck);
     b.for_a_while();
@@ -273,111 +315,88 @@ fn escape_while_the_task_still_works_stops_it_and_the_marks_go() {
     assert_eq!(b.app.model.borrow().arbiter.stops(), 1);
 }
 
-/// macOS has more questions than Helios has cards, and no mark may lie beside any of them: every request that can raise
-/// one takes the marks away, and none come until it is over.
+/// Whoever caused it, and however: the window of the question is what counts.
 #[test]
-fn before_macos_may_ask_anything_the_marks_go_and_none_come_until_it_is_over() {
+fn a_question_of_the_system_takes_the_marks_down_for_good_and_once_it_is_gone_marks_work_at_once() {
+    let b = Bench::known("marks-asked");
+    let control = Control::at(HERE);
+    b.shows(&control);
+    b.around.asks.store(true, SeqCst);
+    b.until("they are gone", |b| !b.slate.is_showing() && !b.app.marks_are_timed() && !b.marks().is_up());
+    b.around.asks.store(false, SeqCst);
+    b.for_a_while();
+    assert!(!b.slate.is_showing(), "they do not come back");
+    b.shows(&control);
+    let me = std::thread::current().id();
+    let asked_on = b.around.asked_on.lock().unwrap().clone();
+    assert!(!asked_on.is_empty() && asked_on.iter().all(|thread| *thread != me), "never on the thread of the windows");
+}
+
+/// Between the request and its window there is a gap, whoever asks.
+#[test]
+fn a_request_from_the_task_takes_the_marks_down_and_keeps_new_ones_away_for_a_moment() {
+    let b = Bench::known("marks-task-asks");
+    b.shows(&Control::at(HERE));
+    let permissions = b.app.permissions.clone();
+    std::thread::spawn(move || permissions.ask(Permission::Screen, None)).join().unwrap();
+    b.until("they are gone", |b| !b.slate.is_showing() && !b.app.marks_are_timed());
+    b.nothing_comes_up("just asked");
+    std::thread::sleep(QUIET_HERE);
+    b.shows(&Control::at(HERE));
+}
+
+#[test]
+fn every_request_from_the_windows_takes_the_marks_down_at_once() {
     type Request = fn(&super::camera::Seen);
-    let row = |what| words::PERMISSIONS.iter().position(|one| *one == what).unwrap() as i32;
-    let paths: [(&str, Request, Request); 7] = [
-        ("control", |s| s.bench.app.ask_permission(0), |s| s.bench.permissions.allow("notes")),
-        ("screen", |s| s.bench.app.ask_permission(1), |s| s.bench.permissions.set(|granted| granted.screen = true)),
-        ("microphone", |s| s.bench.app.ask_permission(2), |s| s.bench.permissions.set(|granted| (granted.microphone, granted.dictation) = (true, true))),
-        ("camera-row", |s| s.bench.app.ask_permission(3), |s| s.bench.permissions.set(|granted| granted.camera = true)),
-        ("allow-app", |s| s.bench.app.allow_app(0), |s| s.bench.permissions.allow("safari")),
-        (
-            "add-app",
-            |s| {
-                *s.bench.desk.files.borrow_mut() = vec!["/Applications/Notes.app".into()];
-                s.bench.app.add_app();
-            },
-            |s| s.bench.permissions.allow("notes"),
-        ),
-        (
-            "camera-button",
-            |s| {
-                s.bench.app.open_bar();
-                s.bench.slate.forget(); // the bar is no question, and beside it they may be
-                s.click();
-                assert_eq!(s.camera.asked(), 1);
-                assert!(!s.bench.slate.is_showing(), "at once, not at the next tick");
-            },
-            |s| s.camera.answer(true),
-        ),
+    let paths: [(&str, Request); 4] = [
+        ("permission", |s| s.bench.app.ask_permission(1)),
+        ("allow-app", |s| s.bench.app.allow_app(0)),
+        ("add-app", |s| {
+            *s.bench.desk.files.borrow_mut() = vec!["/Applications/Notes.app".into()];
+            s.bench.app.add_app();
+        }),
+        ("camera", |s| {
+            s.bench.app.open_bar();
+            s.click();
+            assert_eq!(s.camera.asked(), 1);
+            assert!(!s.bench.slate.is_showing(), "at once");
+        }),
     ];
-    assert_eq!([row(Permission::Control), row(Permission::Screen), row(Permission::Microphone), row(Permission::Camera)], [0, 1, 2, 3]);
-    for (name, request, answer) in paths {
+    for (name, request) in paths {
         let seen = super::camera::Seen::new(&format!("marks-{name}"));
         let b = &seen.bench;
-        // An app in the list that may not be used yet.
         b.app.access.borrow_mut().remember(AppId("safari".into()), "Safari".into());
-        let control = Control::at(HERE);
-        b.shows(&control);
-        b.slate.forget();
+        b.shows(&Control::at(HERE));
         request(&seen);
+        b.turn();
         assert!(!b.slate.is_showing(), "{name}");
-        b.marks().show(vec![control.mark()]);
-        b.for_a_while();
-        assert!(!b.slate.is_showing() && !b.slate.has_seen_round(HERE) && !b.marks().is_up() && !b.app.marks_are_timed(), "{name}");
-        answer(&seen);
-        b.until("the wait is over", |b| !b.app.access.borrow().may_be_asking() && !b.app.camera_unanswered());
-        b.shows(&control);
+        seen.camera.answer(false);
+        b.nothing_comes_up(name);
+        std::thread::sleep(QUIET_HERE);
+        b.shows(&Control::at(HERE));
     }
 }
 
-/// A click can be taken back, the question of macOS cannot.
+/// The task says "drawn" only of what is on the screen.
 #[test]
-fn the_cameras_question_counts_until_it_is_answered() {
-    let seen = super::camera::Seen::new("marks-taken-back");
-    let b = &seen.bench;
-    b.app.open_bar();
-    seen.click();
-    seen.click();
-    b.marks().show(vec![Control::at(HERE).mark()]);
+fn what_is_not_on_the_screen_is_not_called_drawn() {
+    let b = Bench::working("marks-honest");
+    // Nobody turns the wheel of the windows.
+    let pointing = b.marks();
+    let control = Control::at(HERE);
+    let marks = vec![control.mark()];
+    assert!(std::thread::spawn(move || pointing.show(marks)).join().unwrap().is_err(), "no answer is no");
     b.for_a_while();
-    assert!(!b.slate.is_showing());
-    seen.camera.answer(false);
-    b.until("answered", |b| !b.app.camera_unanswered());
-    b.shows(&Control::at(HERE));
-}
-
-impl Bench {
-    /// New marks are handed over and must not come up.
-    #[track_caller]
-    fn nothing_comes_up(&self, when: &str) {
-        self.marks().show(vec![Control::at(HERE).mark()]);
-        self.for_a_while();
-        assert!(!self.slate.is_showing() && !self.marks().is_up(), "{when}");
-    }
-}
-
-/// The second request must not make the first forgotten: its question is still on the screen.
-#[test]
-fn of_two_requests_both_have_to_be_over() {
-    let seen = super::camera::Seen::new("marks-two");
-    let b = &seen.bench;
-    b.app.ask_permission(1); // the screen
-    b.app.ask_permission(0); // using apps
-    b.nothing_comes_up("both open");
-    b.permissions.allow("notes");
-    b.until("the second is over", |b| !b.app.access.borrow().is_waiting());
-    b.nothing_comes_up("the screen has not been answered");
-    b.permissions.set(|granted| granted.screen = true);
-    b.until("over", |b| !b.app.access.borrow().may_be_asking());
-    b.shows(&Control::at(HERE));
-
-    b.app.open_bar();
-    seen.click();
-    b.app.ask_permission(2); // the microphone
-    seen.camera.answer(true);
-    b.until("the camera is answered", |b| !b.app.camera_unanswered());
-    b.nothing_comes_up("the microphone has not been answered");
-    // Half of it is no answer: a second question may follow.
-    b.permissions.set(|granted| granted.microphone = true);
+    assert!(!b.slate.is_showing() && !b.marks().is_up(), "and they do not come up later");
+    // Held back by a card.
+    let asked = b.request(Category::Send);
+    b.nothing_comes_up("a card");
+    b.app.approvals.close();
+    b.until("the card goes", |b| b.app.card_shown.get().is_none());
+    asked.join().unwrap();
     b.for_a_while();
-    std::thread::sleep(Duration::from_millis(800));
-    b.nothing_comes_up("speech recognition has not been answered");
-    b.permissions.set(|granted| granted.dictation = true);
-    b.until("over", |b| !b.app.access.borrow().may_be_asking());
-    b.shows(&Control::at(HERE));
+    assert!(!b.slate.is_showing(), "nor after the card");
+    // Covered, so nothing of it would be seen.
+    control.at.lock().unwrap().as_mut().unwrap().is_seen = false;
+    assert!(b.hand_over(vec![control.mark()]).is_err());
 }

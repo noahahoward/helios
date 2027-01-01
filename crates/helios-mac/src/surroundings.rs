@@ -1,13 +1,17 @@
 //! What the safety rules ask the system before every action.
-use crate::ffi::*;
+use crate::{capture, ffi::*};
+use helios_actions::Group;
 use helios_core::{Point, Rect};
 use helios_platform::Surroundings;
 use objc2::rc::autoreleasepool;
-use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
+use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString, NSRunningApplication};
 use objc2_foundation::NSLocale;
 
 #[derive(Clone, Copy, Default)]
 pub struct MacSurroundings;
+
+/// A window smaller than this asks nothing: such an app may have small things of its own on the screen.
+const ASKS_FROM: (f64, f64) = (100.0, 80.0);
 
 impl Surroundings for MacSurroundings {
     fn clipboard(&self) -> Option<String> {
@@ -51,6 +55,18 @@ impl Surroundings for MacSurroundings {
         Some(Rect::new(bounds.x, bounds.y, bounds.width, bounds.height))
     }
 
+    /// A question of macOS is a window of one of the apps that ask for the system, in the public list of windows.
+    fn system_asks(&self) -> bool {
+        let Some(windows) = capture::to_be_seen() else { return true };
+        autoreleasepool(|_| {
+            windows.iter().filter(|(_, frame)| frame.width > ASKS_FROM.0 && frame.height > ASKS_FROM.1).any(|(pid, _)| {
+                let app = NSRunningApplication::runningApplicationWithProcessIdentifier(*pid);
+                let id = app.and_then(|app| app.bundleIdentifier()).map(|id| id.to_string());
+                id.is_some_and(|id| Group::of(&id) == Some(Group::SystemPrompt))
+            })
+        })
+    }
+
     fn is_english(&self) -> bool {
         autoreleasepool(|_| NSLocale::preferredLanguages().firstObject().is_some_and(|language| language.to_string().starts_with("en")))
     }
@@ -64,6 +80,14 @@ pub fn languages() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// To be run by hand, with and without a question of macOS on the screen:
+    /// `cargo test --offline -p helios-mac --lib says_whether_the_system_asks -- --ignored --nocapture`
+    #[test]
+    #[ignore = "says what is on the real screen"]
+    fn says_whether_the_system_asks() {
+        println!("system_asks: {}", MacSurroundings.system_asks());
+    }
 
     /// Only looks. What is in the clipboard belongs to the user, so nobody prints it.
     #[test]
