@@ -87,7 +87,7 @@ impl Studio {
     }
     fn play(&self, notes: &[Note]) -> Result<Played> {
         let app = self.screen.world().tree.app.clone();
-        Musician { hand: &self.hand, app: &app, stop: self.hand.signal.token() }.play(notes, self.hand.arbiter.epoch())
+        Musician { hand: &self.hand, app: &app, epoch: self.hand.arbiter.epoch(), stop: self.hand.signal.token() }.play(notes, BPM)
     }
 }
 fn beat() -> Vec<Note> {
@@ -110,6 +110,19 @@ fn plays_in_time_with_the_song_and_sees_its_notes() {
     );
     assert_eq!(music, ["a down", "a up", "s down", "s up", "a down", "a up", "t down", "t up"]);
     assert!(studio.screen.world().song.is_none(), "nothing goes on recording");
+}
+
+/// The app takes the tempo of the piece, or keeps its own. Then it is played at that one.
+#[test]
+fn the_song_gets_the_tempo_of_the_piece_if_it_takes_it() {
+    let studio = Studio::new();
+    let app = studio.screen.world().tree.app.clone();
+    let musician = Musician { hand: &studio.hand, app: &app, epoch: studio.hand.arbiter.epoch(), stop: studio.hand.signal.token() };
+    assert_eq!(musician.tempo(140).unwrap(), Some(140));
+    studio.screen.world().only_keys = true;
+    assert_eq!(musician.tempo(90).unwrap(), Some(140), "it does not take it");
+    studio.screen.world().tree.elements.retain(|element| element.label != TEMPO);
+    assert_eq!(musician.tempo(90).unwrap(), None);
 }
 
 /// Without the piano the same letters are shortcuts.
@@ -148,6 +161,57 @@ fn a_stop_ends_it_and_says_nothing_else() {
     });
     assert_eq!(studio.play(&beat()).err().map(|problem| problem.code), Some(ErrorCode::Stopped));
     assert!(studio.input.held().is_empty() && studio.screen.world().song.is_none());
+}
+
+/// The button does not show that it records, and the stop comes while it waits for that. It is ended all the same.
+#[test]
+fn a_recording_never_goes_on_by_itself() {
+    let studio = Studio::new();
+    let signal = studio.hand.signal.clone();
+    studio.screen.on_press("Record", move |_| signal.trip(helios_core::StopReason::Button));
+    assert!(studio.play(&beat()).is_err());
+    assert!(studio.screen.world().song.is_none(), "it was stopped");
+    // One that the user has begun is theirs.
+    let theirs = Studio::new();
+    theirs.screen.world().find("Record").unwrap().states = vec![State::On];
+    assert!(matches!(theirs.play(&beat()), Ok(Played::Not(why)) if why.contains("already")));
+    assert!(theirs.input.log().is_empty() && theirs.screen.world().find("Record").unwrap().states.contains(&State::On));
+}
+
+/// The user has used the Mac since the piece was wanted.
+#[test]
+fn nothing_is_pressed_after_the_user_had_the_mac() {
+    let studio = Studio::new();
+    has_sounds(&studio.screen, "MIDI, Software Instrument");
+    let app = studio.screen.world().tree.app.clone();
+    let musician = Musician { hand: &studio.hand, app: &app, epoch: studio.hand.arbiter.epoch(), stop: studio.hand.signal.token() };
+    studio.hand.arbiter.hold(Hold::User);
+    studio.hand.arbiter.release(Hold::User);
+    for end in [musician.new_track().err(), musician.tempo(99).err(), musician.sound(&|_| Ok(Some(0))).err(), musician.play(&beat(), BPM).err()] {
+        assert_eq!(end.map(|problem| problem.code), Some(ErrorCode::Stopped));
+    }
+    assert!(studio.screen.log().iter().all(|line| !line.starts_with("press")) && studio.input.log().is_empty());
+}
+
+/// While the model chooses, the list moves or something comes over it.
+#[test]
+fn a_sound_is_only_clicked_where_it_lies() {
+    for is_covered in [false, true] {
+        let studio = Studio::new();
+        has_sounds(&studio.screen, "MIDI, Software Instrument");
+        let app = studio.screen.world().tree.app.clone();
+        let musician = Musician { hand: &studio.hand, app: &app, epoch: studio.hand.arbiter.epoch(), stop: studio.hand.signal.token() };
+        let pick = |names: &[String]| {
+            let mut world = studio.screen.world();
+            let drum = world.find("Drum Kit").unwrap();
+            (drum.frame.y, drum.visible) = (900.0, Some(helios_core::Rect::new(20.0, 900.0, 100.0, 20.0)));
+            world.lies_there = is_covered.then(|| control(Role::Button, "Delete", 3));
+            Ok(names.iter().position(|name| name == "Drum Kit" || name == "SoCal"))
+        };
+        let sound = musician.sound(&pick).unwrap();
+        assert_eq!(sound.as_deref(), if is_covered { None } else { Some("SoCal") });
+        assert_eq!(studio.input.log().contains(&"move 70 910".to_string()), !is_covered);
+    }
 }
 
 /// It says what it can see and no more.

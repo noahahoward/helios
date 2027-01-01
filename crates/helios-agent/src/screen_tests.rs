@@ -2387,6 +2387,7 @@ fn makes_music_in_an_app_that_records() {
         let b = studio(name, script);
         crate::musician::tests::can_record(&b.screen, &b.input, 300);
         crate::musician::tests::has_sounds(&b.screen, kind);
+        b.screen.world().only_keys = true; // it keeps its own tempo, which is a fast one
         b
     };
     let b = make("music-made", &[&plan, notes, r#"{"choice": 2}"#, r#"{"choice": 1}"#], "MIDI, Software Instrument");

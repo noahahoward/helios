@@ -6,9 +6,8 @@
 use crate::act::Hand;
 use helios_core::{Epoch, ErrorCode, Problem, Result, StopToken};
 use helios_fast::music::{self, BAR, Note, Seen};
-use helios_platform::{Action, App, Element, Limits, Role, State};
+use helios_platform::{Action, App, Element, Limits, Role, State, Value};
 use std::{
-    cell::Cell,
     thread,
     time::{Duration, Instant},
 };
@@ -45,6 +44,9 @@ const BEGINS: Duration = Duration::from_secs(9);
 /// Octaves from the lowest one. So often down, and it is there wherever it was.
 const OCTAVES: u8 = 10;
 const LOOKS: Duration = Duration::from_millis(3);
+/// So often it tries to end a recording, and so long it waits for that each time.
+const ENDS: usize = 3;
+const ENDED: Duration = Duration::from_millis(if cfg!(test) { 60 } else { 600 });
 /// Bar and beat change one after the other. What stands there for so short a time is half of the old and half of the new.
 const HALF: Duration = Duration::from_millis(40);
 const WINDOW: Limits = Limits { visited: 3000, listed: 900, depth: 30, children: 400, total: Duration::from_millis(2000) };
@@ -58,10 +60,39 @@ pub(crate) enum Played {
     Not(&'static str),
 }
 
+/// `epoch` is from the moment the piece was wanted. As soon as the user takes over, pauses or stops, nothing more is pressed for all of it.
 pub(crate) struct Musician<'a> {
     pub hand: &'a Hand,
     pub app: &'a App,
+    pub epoch: Epoch,
     pub stop: StopToken,
+}
+
+/// A recording that runs. However this ends, with a stop, a fault or the last note, the recording ends with it: nobody wants to find it running for hours.
+struct Recording<'a>(&'a Musician<'a>);
+impl Recording<'_> {
+    /// False if it still runs. It does not ask whether it may: ending is always allowed.
+    fn end(&self) -> bool {
+        let runs = || [RECORD, PLAY].iter().any(|name| self.0.named(name).is_some_and(|button| button.states.contains(&State::On)));
+        for _ in 0..ENDS {
+            if !runs() && self.0.named(PLAY).is_some() {
+                return true;
+            }
+            if let Some(play) = self.0.named(PLAY) {
+                _ = self.0.hand.reader.perform(&play, Action::Press);
+            }
+            let end = Instant::now() + ENDED;
+            while Instant::now() < end && runs() {
+                thread::sleep(Duration::from_millis(30));
+            }
+        }
+        !runs()
+    }
+}
+impl Drop for Recording<'_> {
+    fn drop(&mut self) {
+        self.end();
+    }
 }
 
 impl Musician<'_> {
@@ -78,12 +109,40 @@ impl Musician<'_> {
         self.hand.apps.front().is_some_and(|front| front.pid == self.app.pid)
     }
 
+    /// Nothing is pressed while anything holds Helios, or after the user had the Mac in between.
+    fn may(&self) -> Result<()> {
+        self.hand.signal.check(self.stop)?;
+        if self.hand.arbiter.current().is_some() || self.hand.arbiter.epoch() != self.epoch { Err(Problem::new(ErrorCode::Stopped)) } else { Ok(()) }
+    }
+    fn press(&self, element: &Element) -> Result<()> {
+        self.may()?;
+        self.hand.reader.perform(element, Action::Press)
+    }
+
+    /// The song runs at this tempo then. The one of the piece if the app takes it, or its own. None if it cannot be read.
+    pub fn tempo(&self, wanted: u32) -> Result<Option<u32>> {
+        let read = || {
+            let shown = self.named(TEMPO)?.value?.trim().parse::<f64>().ok()?.round();
+            Some(shown as u32).filter(|bpm| (30..=300).contains(bpm))
+        };
+        let Some(now) = read() else { return Ok(None) };
+        if now != wanted
+            && let Some(tempo) = self.named(TEMPO)
+        {
+            self.may()?;
+            // Not every app listens to that. What counts is what stands there afterwards.
+            _ = self.hand.reader.set(&tempo, Value::Number(f64::from(wanted)));
+            self.until(|| read() == Some(wanted))?;
+        }
+        Ok(read())
+    }
+
     /// Chooses what the menus call this, wherever it stands in them.
     fn choose(&self, command: &str) -> Result<bool> {
         let all = self.hand.reader.menu_list(self.app)?;
         let Some(path) = crate::offers::meant(&all, command).map(|one| one.path.clone()) else { return Ok(false) };
         let Some(item) = self.hand.reader.menu_item(self.app, &path)? else { return Ok(false) };
-        self.hand.reader.perform(&item, Action::Press)?;
+        self.press(&item)?;
         Ok(true)
     }
 
@@ -111,13 +170,13 @@ impl Musician<'_> {
         if !is_on()
             && let Some(kind) = kind()
         {
-            self.hand.reader.perform(&kind, Action::Press)?;
+            self.press(&kind)?;
         }
         if !self.until(is_on)? {
             return Ok(false);
         }
         let Some(create) = self.named(CREATE) else { return Ok(false) };
-        self.hand.reader.perform(&create, Action::Press)?;
+        self.press(&create)?;
         self.until(|| self.named(CREATE).is_none())
     }
 
@@ -140,7 +199,7 @@ impl Musician<'_> {
     }
 
     /// Chooses a sound for the track. `pick` is asked twice, with what stands there: for the kind, and for one of that kind.
-    pub fn sound(&self, pick: &dyn Fn(&[String]) -> Result<Option<usize>>, epoch: Epoch) -> Result<Option<String>> {
+    pub fn sound(&self, pick: &dyn Fn(&[String]) -> Result<Option<usize>>) -> Result<Option<String>> {
         if self.library().is_empty() && !(self.choose(LIBRARY)? && self.until(|| !self.library().is_empty())?) {
             return Ok(None);
         }
@@ -151,8 +210,15 @@ impl Musician<'_> {
             let Some(list) = lists.get(step).filter(|list| !list.is_empty()) else { return Ok(None) };
             let names: Vec<String> = list.iter().map(|one| helios_actions::text::clean(&one.label)).collect();
             let Some(one) = pick(&names)?.and_then(|place| list.get(place)) else { return Ok(None) };
-            let Some(at) = one.visible.map(|part| part.center()).filter(|_| self.is_in_front()) else { return Ok(None) };
-            self.hand.fingers.click(at, false, 1, true, epoch)?;
+            // The model has taken its time. The list may have moved, and something else may lie over it by now.
+            let now = self.library().get(step).and_then(|list| list.iter().find(|now| now.label == one.label).cloned());
+            let Some(at) = now.as_ref().and_then(|now| now.visible).map(|part| part.center()) else { return Ok(None) };
+            let lies_there = self.hand.reader.at(self.app, at)?.is_some_and(|found| found.label.trim() == one.label.trim());
+            if !lies_there || !self.is_in_front() || self.hand.around.owner_at(at) != Some(self.app.pid) {
+                return Ok(None);
+            }
+            self.may()?;
+            self.hand.fingers.click(at, false, 1, true, self.epoch)?;
             if step == 0 {
                 // The same kind once more changes nothing, and that is no fault.
                 self.until(|| self.library().get(1).is_some_and(|list| !list.is_empty() && !list.iter().map(|one| &one.label).eq(before.iter())))?;
@@ -162,17 +228,14 @@ impl Musician<'_> {
         Ok(chosen)
     }
 
-    /// Switches one of the buttons for playing, and sees whether it has changed.
-    fn switch(&self, name: &str, on: bool) -> Result<bool> {
-        let is_on = || self.named(name).map(|element| element.states.contains(&State::On));
-        match is_on() {
-            Some(now) if now == on => return Ok(true),
-            None => return Ok(false),
-            _ => {}
-        }
-        let Some(button) = self.named(name) else { return Ok(false) };
+    /// Presses the button that records. What comes back ends the recording in the end, also if nobody could see that it has begun.
+    fn record(&self) -> Result<(Recording<'_>, bool)> {
+        let Some(button) = self.named(RECORD) else { return Ok((Recording(self), false)) };
+        self.may()?;
+        let recording = Recording(self);
         self.hand.reader.perform(&button, Action::Press)?;
-        self.until(|| is_on() == Some(on))
+        let has_begun = self.until(|| self.named(RECORD).is_some_and(|button| button.states.contains(&State::On)))?;
+        Ok((recording, has_begun))
     }
 
     /// When the song has begun, counted from `begin`. It looks at the numbers for bar and beat as often as it can.
@@ -214,42 +277,38 @@ impl Musician<'_> {
     }
 
     /// Plays these notes on the track that is chosen, from its third bar on, and records them.
-    pub fn play(&self, notes: &[Note], epoch: Epoch) -> Result<Played> {
+    pub fn play(&self, notes: &[Note], bpm: u32) -> Result<Played> {
         if !self.is_in_front() {
             return Ok(Played::Not("the music app is not in front"));
         }
         if !self.has_piano() && !(self.choose(PIANO)? && self.until(|| self.has_piano())?) {
             return Ok(Played::Not("the piano on the keys could not be opened"));
         }
-        let Some(bpm) =
-            self.named(TEMPO).and_then(|tempo| tempo.value?.trim().parse::<f64>().ok()).map(|bpm| bpm.round() as u32).filter(|bpm| (30..=300).contains(bpm))
-        else {
-            return Ok(Played::Not("the tempo cannot be read"));
-        };
+        if self.named(RECORD).is_none_or(|button| button.states.contains(&State::On)) {
+            return Ok(Played::Not("a recording runs already, or nothing here records"));
+        }
         let (low, strokes) = music::on_keys(notes, bpm);
         // To the lowest octave first. Nowhere can be read which one it is.
         let octave = |key: &str| helios_actions::Combo::parse(key).ok_or_else(|| Problem::new(ErrorCode::Unsupported));
-        self.hand.fingers.press(&octave("z")?, OCTAVES, epoch)?;
+        self.may()?;
+        self.hand.fingers.press(&octave("z")?, OCTAVES, self.epoch)?;
         if low >= 12 {
-            self.hand.fingers.press(&octave("x")?, low / 12, epoch)?;
+            self.hand.fingers.press(&octave("x")?, low / 12, self.epoch)?;
         }
         if let Some(button) = self.named(TO_BEGINNING) {
-            self.hand.reader.perform(&button, Action::Press)?;
+            self.press(&button)?;
         }
         let begin = Instant::now();
-        if !self.switch(RECORD, true)? {
-            return Ok(Played::Not("the recording did not begin"));
+        let (recording, has_begun) = self.record()?;
+        let taken = if has_begun { self.take(&strokes, (begin, bpm)) } else { Ok(Err("the recording did not begin")) };
+        // First of all it has to end, and if it does not, nothing else is worth saying.
+        if !recording.end() {
+            return Ok(Played::Not("the recording still runs and could not be ended. Please press the button that stops it"));
         }
-        let taken = self.take(&strokes, (begin, bpm), epoch);
-        // However it went, nothing goes on recording.
-        let has_ended = self.switch(PLAY, false);
         let late = match taken? {
             Ok(late) => late,
             Err(why) => return Ok(Played::Not(why)),
         };
-        if !has_ended? {
-            return Ok(Played::Not("the recording could not be ended"));
-        }
         if late > LATE {
             return Ok(Played::Not("this computer was too busy to keep the time"));
         }
@@ -265,7 +324,7 @@ impl Musician<'_> {
     }
 
     /// From the running recording to the last note. How late the latest key was, or why it was given up.
-    fn take(&self, strokes: &[music::Stroke], (begin, bpm): (Instant, u32), epoch: Epoch) -> Result<std::result::Result<Duration, &'static str>> {
+    fn take(&self, strokes: &[music::Stroke], (begin, bpm): (Instant, u32)) -> Result<std::result::Result<Duration, &'static str>> {
         let Some(first) = self.listen(begin, bpm)? else { return Ok(Err("the beat cannot be seen")) };
         let bar = 4.0 * 60.0 / f64::from(bpm);
         let start = first + bar * f64::from(FIRST_BAR) - BEHIND.as_secs_f64();
@@ -273,12 +332,8 @@ impl Musician<'_> {
             return Ok(Err("the beat was found too late"));
         }
         // The piano has gone, or another app has come: then the same letters would do something else.
-        let asked = Cell::new(0u32);
-        let goes_on = || {
-            asked.set(asked.get() + 1);
-            self.is_in_front() && self.has_piano()
-        };
-        let late = self.hand.fingers.play(strokes, begin + Duration::from_secs_f64(start), epoch, &goes_on)?;
+        let goes_on = || self.is_in_front() && self.has_piano();
+        let late = self.hand.fingers.play(strokes, begin + Duration::from_secs_f64(start), self.epoch, &goes_on)?;
         // The last note needs its end.
         thread::sleep(Duration::from_millis(150));
         Ok(Ok(late))

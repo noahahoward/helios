@@ -846,30 +846,41 @@ impl Answers {
         let not = |why: &str| Ok((what(), format!("not done: {why}."), false));
         // Whoever wants to see every step is asked for the whole of it: nobody can say yes to single notes.
         if seat.hand().approvals.asks_always() {
-            let answer = seat.hand().approvals.ask(
-                super::step_request(&Call::Change(super::tools::Change::Music { about: about.into(), place: helios_platform::files::Place::Documents })),
-                stop,
-            );
+            let fact = |name, value: &str| crate::approval::Fact { name, value: clean(value) };
+            let request = crate::approval::Request {
+                app: seat.work.app.id.clone(),
+                app_name: clean(&seat.work.app.name),
+                facts: vec![fact("Step", "add tracks to the open project, play them in and record them"), fact("Music", about)],
+                ..super::step_request(&Call::UseApp(seat.work.app.name.clone()))
+            };
+            let answer = seat.hand().approvals.ask(request, stop);
+            self.signal.check(stop)?;
+            if let crate::approval::Answer::Instead(words) = &answer {
+                seat.work.heard(words);
+            }
             if !answer.is_yes() {
                 return not("the user did not want it");
             }
         }
+        // One moment for all of it: if the user has the Mac in between, nothing of it goes on.
+        let (app, epoch) = (seat.work.app.clone(), seat.hand().arbiter.epoch());
         report(Phase::Saying("I am thinking up the notes.".into()));
         let Some(piece) = composer::compose(engine, about, super::chance(), (&self.signal, stop))? else { return not("no music came out that can be played") };
-        let mut recorded = vec![];
+        let (mut recorded, mut runs_at) = (vec![], piece.bpm);
         for (voice, notes) in &piece.parts {
             self.signal.check(stop)?;
             report(Phase::Saying(format!("I am playing the {}.", voice.word())));
-            let (app, epoch) = (seat.work.app.clone(), seat.hand().arbiter.epoch());
-            let musician = Musician { hand: seat.hand(), app: &app, stop };
+            let musician = Musician { hand: seat.hand(), app: &app, epoch, stop };
+            let Some(bpm) = musician.tempo(piece.bpm)? else { return not("the tempo of the song cannot be read") };
+            runs_at = bpm;
             if !musician.new_track()? {
                 return not(&format!("there is no new track for the {}. Recorded so far: {}", voice.word(), said(&recorded)));
             }
             let pick = |names: &[String]| composer::pick(engine, (*voice, about), names, (&self.signal, stop));
             // Without one it is played with the sound the track has by itself, and that is said.
-            let sound = musician.sound(&pick, epoch)?;
+            let sound = musician.sound(&pick)?;
             self.journal.note("helios", || format!("the {} sound like {}", voice.word(), sound.as_deref().unwrap_or("what the app has chosen")));
-            let played = musician.play(notes, epoch)?;
+            let played = musician.play(notes, bpm)?;
             seat.forget_look();
             match played {
                 Played::Recorded(many) => {
@@ -880,7 +891,7 @@ impl Answers {
                 Played::Not(why) => return not(&format!("{why}. Recorded so far: {}", said(&recorded))),
             }
         }
-        Ok((what(), format!("confirmed: \"{}\" stands there, 8 bars at the tempo of the song: {}", piece.name, said(&recorded)), true))
+        Ok((what(), format!("confirmed: \"{}\" stands there, 8 bars at {runs_at} beats per minute: {}", piece.name, said(&recorded)), true))
     }
 
     /// Whether the page is there that was just opened. Only where the browser is the app at work: nobody goes to another one for this.

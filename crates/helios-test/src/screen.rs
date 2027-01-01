@@ -310,7 +310,15 @@ impl ScreenReader for FakeScreen {
                     world.arrive();
                 }
             }
-            _ => {
+            Value::Number(number) => {
+                world.log.push(format!("set {} {number}", name(element)));
+                if !world.only_keys
+                    && let Some(element) = world.find(name(element))
+                {
+                    element.value = Some(number.to_string());
+                }
+            }
+            Value::Flag(_) => {
                 world.log.push(format!("focus {}", name(element)));
                 let gets_it = world.thief.clone().unwrap_or_else(|| name(element).into());
                 world.focus(&gets_it);
