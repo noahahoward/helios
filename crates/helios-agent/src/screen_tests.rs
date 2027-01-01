@@ -169,7 +169,8 @@ impl Bench {
         let answers = Answers::new(keeper, hands.clone(), signal.clone(), settings)
             .with_screen(Screen { hand, takeover: None, eyes: eyes.map(Arc::new), finder: None })
             .with_habits(habits)
-            .with_net(crate::Net::open(&folder.join("net.json")));
+            .with_net(crate::Net::open(&folder.join("net.json")))
+            .with_shortcuts(crate::Shortcuts::open(&folder.join("shortcuts.json")));
         let answers = Arc::new(answers);
         Self { answers, engine, screen, input, hands, signal, arbiter, approvals, folder, permissions }
     }
@@ -219,6 +220,8 @@ mod short_orders;
 mod typed_over;
 #[path = "waiting_tests.rs"]
 mod waiting;
+#[path = "ways_tests.rs"]
+mod ways;
 
 const USE: &str = r#"{"say":"","do":"open_app","name":"TextEdit"}"#;
 const USE_BRAVE: &str = r#"{"say":"","do":"open_app","name":"Brave Browser"}"#;

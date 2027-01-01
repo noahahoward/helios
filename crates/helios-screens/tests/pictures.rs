@@ -705,6 +705,7 @@ fn every_screen() {
                 saved("open new tab", "In Brave Browser. Used once, last yesterday."),
                 saved("search for …", "In Brave Browser on duckduckgo.com. Used 5 times, last 4 days ago."),
             ]));
+            main.set_shortcuts(list(vec![saved("Searches allrecipes.com directly", "For recipe. Used 3 times, last today.")]));
             main.set_instructions(if dark { "I am a teacher. Use metric units.\nExplain things without technical words." } else { "" }.into());
             main.set_counts(list(vec![4, 1, 1]));
             main.set_has_history(!requests.is_empty());
@@ -738,6 +739,7 @@ fn every_screen() {
                 main.set_actions(list(vec![saved(long, detail), saved("open new tab", "In Brave Browser. Used once, last yesterday.")]));
                 draw("actions-long", dark, 600, 720, &main);
                 main.set_actions(list(vec![]));
+                main.set_shortcuts(list(vec![]));
                 main.set_saves_actions(false);
                 main.set_actions_problem("The list could not be saved. It holds until Helios quits.".into());
                 draw("actions-none", dark, 600, 900, &main);

@@ -17,10 +17,10 @@ const VERSION: i64 = 1;
 /// Ties that are kept. The ones that were not used for the longest time go first.
 const MOST: usize = 600;
 /// Words of one wish that are tied. A longer wish is about too many things.
-const MOST_WORDS: usize = 5;
+pub(crate) const MOST_WORDS: usize = 5;
 /// How sure it has to be: this share of what the words point to, and so much more than the next place.
-const SURE: f64 = 0.6;
-const AHEAD: f64 = 0.25;
+pub(crate) const SURE: f64 = 0.6;
+pub(crate) const AHEAD: f64 = 0.25;
 /// The user has said that it was wrong, or right. That counts as much as so many times that went by without a word.
 const SAID_SO: u32 = 3;
 
@@ -60,7 +60,7 @@ fn stem(word: &str) -> String {
 
 /// What a wish is about, in single words. Without the names of apps: "in Notes" says where, and not what. None if there is nothing
 /// to learn from it, or if it holds what must not be kept.
-fn things(wish: &str, apps: &[&str]) -> Vec<String> {
+pub(crate) fn things(wish: &str, apps: &[&str]) -> Vec<String> {
     let long_number = wish.split(|sign: char| !sign.is_ascii_digit()).any(|number| number.len() > 4);
     if wish.contains(['@', '\n', '\\', '/']) || long_number || !secrets(wish).is_empty() {
         return vec![];

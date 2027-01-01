@@ -82,7 +82,7 @@ const ASKS_AGAIN: usize = 4;
 /// So long Helios waits for it.
 const COMES_BACK: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 15 });
 /// So long a page may take to come up.
-const PAGE_COMES: Duration = Duration::from_secs(4);
+pub(crate) const PAGE_COMES: Duration = Duration::from_secs(4);
 /// Small models type into the address of a browser, read "confirmed", and forget the rest.
 /// For the history, if a step is asked about only because the user wants that of all of them.
 pub(crate) const EVERY_STEP: &str = "asks before every step";

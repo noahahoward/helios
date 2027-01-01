@@ -1290,6 +1290,7 @@ impl App {
                 on_set_saves_actions => |app, on| app.set_saves_actions(on);
                 on_forget_action => |app, row| app.forget_action(row);
                 on_forget_tie => |app, row| app.forget_tie(row);
+                on_forget_shortcut => |app, row| app.forget_shortcut(row);
                 on_forget_actions => |app| app.forget_actions();
                 on_set_notes => |app, text| { app.keep(&USER_NOTES, text.to_string()); app.refresh_account() };
                 on_set_instructions => |app, text| { app.keep(&USER_INSTRUCTIONS, text.to_string()); app.refresh_account() };
@@ -2330,12 +2331,23 @@ mod tests {
         std::fs::write(&file, format!(r#"{{"version":1,"actions":[{},{}]}}"#, one("open new tab", 2), one("new window", 1))).unwrap();
         #[cfg(unix)]
         std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
-        b.app.keep_actions(Habits::open(&file), helios_agent::Net::open(&b.folder.join("net.json")));
+        let shortcuts = b.folder.join("shortcuts.json");
+        let found = r#"{"host":"www.allrecipes.com","path":"/search","parameter":"q","kinds":{"recipe":2},"good":2,"bad":0,"millis":900,"last":1,"out":false}"#;
+        std::fs::write(&shortcuts, format!(r#"{{"version":1,"shortcuts":[{found}]}}"#)).unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(&shortcuts, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+        let open = || helios_agent::Shortcuts::open(&shortcuts);
+        b.app.keep_actions(Habits::open(&file), helios_agent::Net::open(&b.folder.join("net.json")), open());
         let main = b.app.windows.borrow().main.as_ref().unwrap().clone_strong();
         let words = || main.get_actions().iter().map(|row| row.words.to_string()).collect::<Vec<_>>();
         assert!(main.get_saves_actions());
         assert_eq!(words(), ["open new tab", "open new window"]);
         assert!(main.get_actions().row_data(0).unwrap().detail.starts_with("In Brave Browser. Used 2 times, last "));
+        let searched = main.get_shortcuts().row_data(0).unwrap();
+        assert_eq!(searched.words, "Searches allrecipes.com directly");
+        assert!(searched.detail.starts_with("For recipe. Used 2 times, last "), "{}", searched.detail);
+        main.invoke_forget_shortcut(0);
+        assert!(main.get_shortcuts().row_data(0).is_none() && open().list().is_empty());
         main.invoke_forget_action(0);
         assert_eq!((words(), Habits::open(&file).list().len()), (vec!["open new window".to_string()], 1));
         b.desk.answers.borrow_mut().push(false);

@@ -1,6 +1,9 @@
 //! Well-known sites. "Open YouTube" and "find … on YouTube" lead straight there, and no model has to find its way. Only the user's
 //! own words go into the address.
-use crate::tools;
+use crate::{
+    shortcuts::{self, Shortcut, Way},
+    tools,
+};
 use helios_actions::text::Pieces;
 
 pub(crate) struct Site {
@@ -19,16 +22,18 @@ const SITES: [Site; 7] = [
     Site { name: "Gmail", home: "https://mail.google.com", search: None },
     Site { name: "Netflix", home: "https://www.netflix.com", search: None },
 ];
-const LONGEST: usize = 120;
+pub(crate) const LONGEST: usize = 120;
 
 /// What is searched for, and where.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Find {
-    pub site: &'static str,
+    pub site: String,
     pub what: String,
     pub address: String,
     /// The list of results is all the user wants. If not, somebody has to choose one or do something else after it.
     pub is_all: bool,
+    /// Set if the way there was learned and is not built in.
+    pub learned: Option<Way>,
 }
 
 /// "Open YouTube, please": the name of the site and its first page, if that is all the user wants.
@@ -82,10 +87,10 @@ const PLACES: [(&str, &[&str]); 26] = [
     ("new york times", &["www.nytimes.com"]),
 ];
 /// Opening such an address may do something or lead away, instead of only showing a page.
-const DOES: &str = "logout signout login signin signup oauth authorize delete remove buy checkout cart gp order pay purchase subscribe unsubscribe settings \
+pub(crate) const DOES: &str = "logout signout login signin signup oauth authorize delete remove buy checkout cart gp order pay purchase subscribe unsubscribe settings \
                     account password redirect intent share submit install transfer donate sponsors edit new fork url link attribution";
 /// Behind such an address is a file that the browser would save, and anybody can have put it there.
-const FETCHES: &str = "download downloads raw resolve archive zipball tarball attachment attachments export artifact artifacts src print media";
+pub(crate) const FETCHES: &str = "download downloads raw resolve archive zipball tarball attachment attachments export artifact artifacts src print media";
 /// On these sites some addresses do more than show a page, or anybody can put files there. So only pages of these kinds are opened: what may
 /// stand at this place of the path. An empty word means that the address may end there.
 const KINDS: [(&str, usize, &str); 8] = [
@@ -98,9 +103,9 @@ const KINDS: [(&str, usize, &str); 8] = [
     ("www.arxiv.org", 0, "|abs|list|search|pdf"),
     ("huggingface.co", 2, "|tree|blob|discussions"),
 ];
-const SAVED: &str = "dmg pkg mpkg zip app gz tgz xz bz2 7z rar iso jar command sh exe msi deb rpm crx xpi whl gguf safetensors";
+pub(crate) const SAVED: &str = "dmg pkg mpkg zip app gz tgz xz bz2 7z rar iso jar command sh exe msi deb rpm crx xpi whl gguf safetensors";
 /// What names another address inside an address.
-const LEADS_ON: &str = "url u uri link redirect next continue dest destination return goto target";
+pub(crate) const LEADS_ON: &str = "url u uri link redirect next continue dest destination return goto target";
 
 /// A search on the web or on YouTube for nothing but words the user has said. "Find a free version of this song" names no site, and everybody looks there.
 /// Nothing that was read anywhere can go out with it, so every single word of it has to be the user's.
@@ -192,6 +197,16 @@ pub(crate) fn is_wanted(address: &str, by_user: &str, here: &str, private: &tool
         && !private.has_been_read(&format!("{host} {rest}"), before, &known)
 }
 
+/// Whether people call a well-known site like this, and this host is not that site.
+pub(crate) fn is_anothers_name(name: &str, host: &str) -> bool {
+    let places = PLACES.iter().filter(|(known, _)| *known == name);
+    let is_there = |places: &[&str]| places.iter().any(|place| lies_at(place.split('/').next().unwrap_or_default(), host, ""));
+    let is_home = |home: &str| home.trim_start_matches("https://") == host;
+    let mut known = SITES.iter().filter(|site| site.name.to_lowercase() == name).peekable();
+    let is_built_in = known.peek().is_some() || places.clone().next().is_some();
+    is_built_in && !places.into_iter().any(|(_, places)| is_there(places)) && !known.any(|site| is_home(site.home))
+}
+
 /// Whether this host and path belong to one of the places above. "*.wikipedia.org" is every language.
 fn lies_at(place: &str, host: &str, path: &str) -> bool {
     match place.split_once('/') {
@@ -241,7 +256,7 @@ pub(crate) fn in_address(address: &str) -> String {
 }
 
 /// None if it is hidden more than once, or no text.
-fn decoded(address: &str) -> Option<String> {
+pub(crate) fn decoded(address: &str) -> Option<String> {
     let (mut bytes, mut signs) = (vec![], address.bytes());
     while let Some(byte) = signs.next() {
         bytes.push(match byte {
@@ -253,42 +268,123 @@ fn decoded(address: &str) -> Option<String> {
     String::from_utf8(bytes).ok().filter(|text| !text.contains('%') && !text.chars().any(char::is_control))
 }
 
-/// "Find the funniest video on YouTube and play it". `in_browser`: the user asks from one, so a video without a site is on YouTube.
-pub(crate) fn find(request: &str, in_browser: bool) -> Option<Find> {
-    let request = tools::bare(request);
-    let named = SITES.iter().filter(|site| site.search.is_some()).find_map(|site| {
-        let name = site.name.to_lowercase();
-        let there = ["open", "go to"].iter().find_map(|verb| request.strip_prefix(&format!("{verb} {name} and ")));
-        let inside = request.strip_prefix(&format!("search {name} for "));
-        if let Some(rest) = there.filter(|rest| VERBS.iter().any(|(verb, _)| rest.starts_with(verb))).or(inside) {
-            let (head, tail) = cut(rest);
-            return Some((site, head, tail, inside.is_some()));
-        }
-        let (head, tail) = request.split_once(&format!(" on {name}"))?;
-        // "On YouTube Music" is something else.
-        (tail.is_empty() || tail.starts_with([',', '.', ';']) || tail.starts_with(" and ") || tail.starts_with(" then ")).then_some((site, head, tail, false))
+/// A site that can be searched: what it is shown as, what people call it, and how one gets there.
+struct Known<'a> {
+    shown: String,
+    names: Vec<String>,
+    built_in: Option<&'static str>,
+    learned: Option<&'a Shortcut>,
+}
+
+impl Known<'_> {
+    fn address(&self, what: &str) -> Option<String> {
+        self.learned.map(|one| one.way.address(what)).or_else(|| Some(format!("{}{}", self.built_in?, encoded(what))))
+    }
+}
+
+/// The built-in ones first, then the learned ones with the better of them first.
+fn known(learned: &[Shortcut]) -> Vec<Known<'_>> {
+    let built_in = SITES.iter().filter(|site| site.search.is_some());
+    let built_in = built_in.map(|site| Known { shown: site.name.into(), names: vec![site.name.to_lowercase()], built_in: site.search, learned: None });
+    let learned = learned.iter().map(|one| {
+        let names = [Some(one.host()), Some(one.way.host.as_str()), one.site()].into_iter().flatten().map(String::from).collect();
+        Known { shown: one.host().into(), names, built_in: None, learned: Some(one) }
     });
-    let is_video = |head: &str| words(head).any(|word| matches!(word, "video" | "videos" | "vid" | "vids"));
-    let (site, head, tail, has_verb) = named.or_else(|| {
-        let (head, tail) = cut(&request);
-        (in_browser && is_video(head) && !words(head).any(|word| ELSEWHERE.contains(&word))).then_some((&SITES[0], head, tail, false))
-    })?;
-    let (head, plays) = match VERBS.iter().find_map(|(verb, plays)| head.strip_prefix(verb).map(|rest| (rest, *plays))) {
-        Some(found) => found,
-        None if has_verb => (head, false),
-        None => return None,
+    built_in.chain(learned).collect()
+}
+
+const ARTICLES: [&str; 3] = ["a ", "an ", "the "];
+const VIDEOS: [&str; 4] = ["video", "videos", "vid", "clip"];
+
+/// "A YouTube video about ai": the site, whether one is meant and not a list, and what it is about.
+fn named_before<'a, 'b>(known: &'b [Known<'a>], head: &str) -> Option<(&'b Known<'a>, bool, String)> {
+    let one = ARTICLES.iter().find_map(|article| head.strip_prefix(article));
+    let rest = one.or_else(|| head.strip_prefix("some ")).unwrap_or(head);
+    known.iter().find_map(|site| {
+        let rest = site.names.iter().find_map(|name| rest.strip_prefix(name.as_str())?.strip_prefix(' '))?;
+        let (noun, rest) = rest.split_once(' ')?;
+        let is_video = VIDEOS.contains(&noun);
+        let is_of_there = site.learned.is_some_and(|learned| learned.kinds.iter().any(|(kind, _)| noun.trim_end_matches('s') == kind));
+        let what = ["about ", "of ", "for "].iter().find_map(|link| rest.strip_prefix(link))?;
+        (is_video || is_of_there).then(|| (site, is_video && one.is_some(), what.to_string()))
+    })
+}
+
+/// "A recipe for banana bread", where recipes have been found on one site again and again.
+fn by_kind<'a, 'b>(known: &'b [Known<'a>], learned: &[Shortcut], head: &str) -> Option<(&'b Known<'a>, bool, String)> {
+    let one = ARTICLES.iter().find_map(|article| head.strip_prefix(article));
+    let (noun, rest) = one.or_else(|| head.strip_prefix("some ")).unwrap_or(head).split_once(' ')?;
+    let what = ["about ", "of ", "for "].iter().find_map(|link| rest.strip_prefix(link))?;
+    let found = shortcuts::by_kind(learned, &shortcuts::kind_before(head, what)?)?;
+    let site = known.iter().find(|site| site.learned == Some(found))?;
+    let is_elsewhere = words(head).any(|word| ELSEWHERE.contains(&word)) || format!(" {what} ").contains(" on ") || noun.is_empty();
+    (!is_elsewhere).then(|| (site, false, what.to_string()))
+}
+
+/// "Find the funniest video on YouTube and play it". `in_browser`: the user asks from one, so a video without a site is on YouTube.
+/// `learned` are the ways that may be used, and with `may_guess` a wish without a site may go to one of them.
+pub(crate) fn find(request: &str, in_browser: bool, learned: &[Shortcut], may_guess: bool) -> Option<Find> {
+    let request = tools::bare(request);
+    let known = known(learned);
+    let named = known.iter().find_map(|site| {
+        site.names.iter().find_map(|name| {
+            let there = ["open", "go to"].iter().find_map(|verb| request.strip_prefix(&format!("{verb} {name} and ")));
+            let inside = request.strip_prefix(&format!("search {name} for "));
+            if let Some(rest) = there.filter(|rest| VERBS.iter().any(|(verb, _)| rest.starts_with(verb))).or(inside) {
+                let (head, tail) = cut(rest);
+                return Some((site, head, tail, inside.is_some()));
+            }
+            let (head, tail) = request.split_once(&format!(" on {name}"))?;
+            // "On YouTube Music" is something else.
+            (tail.is_empty() || tail.starts_with([',', '.', ';']) || tail.starts_with(" and ") || tail.starts_with(" then "))
+                .then_some((site, head, tail, false))
+        })
+    });
+    let verb = |head| VERBS.iter().find_map(|(verb, plays)| str::strip_prefix(head, verb).map(|rest| (rest, *plays)));
+    let (site, what, wants_one, tail) = if let Some((site, head, tail, has_verb)) = named {
+        let (head, plays) = match verb(head) {
+            Some(found) => found,
+            None if has_verb => (head, false),
+            None => return None,
+        };
+        let (what, wants_one) = what_of(head, plays)?;
+        (site, what, wants_one, tail)
+    } else {
+        let (first, tail) = cut(&request);
+        let (head, plays) = verb(first).map_or((first, None), |(head, plays)| (head, Some(plays)));
+        // Without a verb only "a video about it" is a wish: "the youtube video about cats was funny" is none.
+        let about = named_before(&known, head).filter(|_| plays.is_some() || head.starts_with("a "));
+        let about = about.or_else(|| by_kind(&known, learned, head).filter(|_| may_guess && plays == Some(false)));
+        match about {
+            Some((site, wants_one, what)) => {
+                let (what, _) = what_of(&what, false)?;
+                (site, what, wants_one || plays == Some(true), tail)
+            }
+            None => {
+                let is_video = words(first).any(|word| matches!(word, "video" | "videos" | "vid" | "vids"));
+                (in_browser && is_video && !words(first).any(|word| ELSEWHERE.contains(&word))).then_some(())?;
+                let (what, wants_one) = what_of(head, plays?)?;
+                (known.first()?, what, wants_one, tail)
+            }
+        }
     };
-    let one = ["a ", "an ", "the "].iter().find_map(|article| head.strip_prefix(article));
+    let address = site.address(&what)?;
+    let is_all = !wants_one && tail.trim_matches(|sign: char| !sign.is_alphanumeric()).is_empty();
+    Some(Find { site: site.shown.clone(), what, address, is_all, learned: site.learned.map(|one| one.way.clone()) })
+}
+
+/// What is searched for in these words, and whether one of the results is meant.
+fn what_of(head: &str, plays: bool) -> Option<(String, bool)> {
+    let one = ARTICLES.iter().find_map(|article| head.strip_prefix(article));
     let what = one.or_else(|| head.strip_prefix("some ")).unwrap_or(head).trim();
     // "The next video" and "that video" are there already, and "a video" says nothing to search for.
     let is_there = words(what).any(|word| THERE.contains(&word));
-    let says_nothing = words(what).all(|word| matches!(word, "video" | "videos" | "vid" | "clip" | "song" | "something" | "anything" | "one"));
+    let says_nothing = words(what).all(|word| VIDEOS.contains(&word) || matches!(word, "song" | "something" | "anything" | "one"));
     if is_there || says_nothing || what.chars().count() > LONGEST {
         return None;
     }
     let wants_one = plays || one.is_some() && words(what).any(|word| matches!(word, "video" | "vid" | "clip"));
-    let address = format!("{}{}", site.search?, encoded(what));
-    Some(Find { site: site.name, what: what.into(), address, is_all: !wants_one && tail.trim_matches(|sign: char| !sign.is_alphanumeric()).is_empty() })
+    Some((what.into(), wants_one))
 }
 
 /// And whether it means one of the results and not the list.
@@ -320,7 +416,7 @@ fn cut(text: &str) -> (&str, &str) {
     text.split_at(at)
 }
 
-fn encoded(text: &str) -> String {
+pub(crate) fn encoded(text: &str) -> String {
     let one = |byte: u8| match byte {
         b' ' => "+".to_string(),
         byte if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) => char::from(byte).to_string(),
@@ -332,9 +428,10 @@ fn encoded(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shortcuts::Shortcuts;
 
-    fn found(request: &str) -> Option<(String, &'static str, bool)> {
-        find(request, true).map(|find| (find.what, find.site, find.is_all))
+    fn found(request: &str) -> Option<(String, String, bool)> {
+        find(request, true, &[], false).map(|find| (find.what, find.site, find.is_all))
     }
 
     /// "Find a copyright free version of All Points East" names no site, and the search for it was refused.
@@ -511,7 +608,7 @@ mod tests {
             ("play lofi beats on youtube", "lofi beats", "YouTube", false),
             ("find slint on github", "slint", "GitHub", true),
         ] {
-            assert_eq!(found(request), Some((what.into(), site, is_all)), "{request}");
+            assert_eq!(found(request), Some((what.into(), site.into(), is_all)), "{request}");
         }
     }
 
@@ -532,12 +629,12 @@ mod tests {
         ] {
             assert_eq!(found(request), None, "{request}");
         }
-        assert_eq!(find("find me a funny video of cats", false), None, "not from a browser, and no site was named");
+        assert_eq!(find("find me a funny video of cats", false, &[], false), None, "not from a browser, and no site was named");
     }
 
     #[test]
     fn only_the_words_of_the_user_go_into_the_address() {
-        let address = |request: &str| find(request, true).unwrap().address;
+        let address = |request: &str| find(request, true, &[], false).unwrap().address;
         assert_eq!(address("find me cats & dogs? on youtube"), "https://www.youtube.com/results?search_query=cats+%26+dogs%3F");
         assert_eq!(address("find Köln on wikipedia"), "https://en.wikipedia.org/w/index.php?search=k%C3%B6ln");
         assert!(tools::may_open(&address("find a=b#c on google"), "", false));
@@ -554,5 +651,67 @@ mod tests {
         assert!(is_named_home("youtube.com", "open youtube") && is_named_home("https://www.youtube.com/", "open youtube"));
         assert!(!is_named_home("youtube.com", "open mail") && !is_named_home("youtube.com/?q=4471", "open youtube"));
         assert!(!is_named_home("youtube.com.evil.com", "open youtube"));
+    }
+
+    /// "Find me a YouTube video about ai" searched for nothing: the site stood before the thing.
+    #[test]
+    fn a_site_named_before_the_thing_is_the_site() {
+        for (request, what, is_all) in [
+            ("find me a YouTube video about ai", "ai", false),
+            ("a youtube video about ai", "ai", false),
+            ("Can you find me some youtube videos about the moon, please?", "moon", true),
+            ("find me a youtube video about salt and pepper", "salt and pepper", false),
+        ] {
+            assert_eq!(found(request), Some((what.into(), "YouTube".into(), is_all)), "{request}");
+            assert!(find(request, false, &[], false).is_some(), "from any app: {request}");
+        }
+        for request in ["make a youtube video about cats", "what is a youtube video about cats", "find me a youtube music video about cats"] {
+            assert!(find(request, false, &[], false).is_none(), "{request}");
+        }
+    }
+
+    fn learned() -> (Vec<Shortcut>, std::path::PathBuf) {
+        let folder = std::env::temp_dir().join(format!("helios-sites-{}-{:?}", std::process::id(), std::thread::current().id()));
+        _ = std::fs::remove_dir_all(&folder);
+        let all = Shortcuts::open(&folder.join("shortcuts.json"));
+        for (host, millis) in [("www.allrecipes.com", 900), ("shop.bakery.co.uk", 100), ("www.youtube.com", 50), ("www.here.com", 10)] {
+            for at in 0..3 {
+                let way = Way { host: host.into(), path: "/search".into(), name: "q".into() };
+                all.worked(&way, (host == "www.allrecipes.com").then_some("recipe"), millis, at);
+            }
+        }
+        (all.usable(), folder)
+    }
+
+    #[test]
+    fn a_learned_site_is_searched_like_a_known_one() {
+        let (learned, folder) = learned();
+        let address = "https://www.allrecipes.com/search?q=banana+bread";
+        for (request, is_all) in [
+            ("find banana bread on allrecipes", true),
+            ("search allrecipes for banana bread", true),
+            ("find banana bread on allrecipes.com and open the first one", false),
+            ("find me an allrecipes recipe for banana bread", true),
+            ("find me a recipe for banana bread", true),
+        ] {
+            let found = find(request, false, &learned, true).unwrap_or_else(|| panic!("{request}"));
+            assert_eq!((found.what.as_str(), found.site.as_str(), found.address.as_str()), ("banana bread", "allrecipes.com", address), "{request}");
+            assert_eq!((found.is_all, found.learned.is_some()), (is_all, true), "{request}");
+        }
+        assert_eq!(find("find cats on youtube", false, &learned, true).unwrap().learned, None, "the built-in one comes first");
+        assert!(find("find bread on bakery", false, &learned, true).is_some_and(|found| found.site == "shop.bakery.co.uk"));
+        for request in [
+            "find me a recipe for that",
+            "find the file for banana bread",
+            "find me a poem about banana bread",
+            "find me a recipe for chicken on the grill",
+            "make a recipe for banana bread",
+            "find banana bread on somewhere",
+            "find banana bread on here",
+        ] {
+            assert_eq!(find(request, false, &learned, true), None, "{request}");
+        }
+        assert_eq!(find("find me a recipe for banana bread", false, &learned, false), None, "not when it may belong somewhere else");
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

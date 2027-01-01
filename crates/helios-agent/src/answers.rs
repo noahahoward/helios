@@ -16,6 +16,7 @@ mod steps_done;
 mod take_back;
 #[cfg(unix)]
 mod waiting;
+mod ways;
 pub use moments::Cinema;
 
 use crate::{
@@ -35,6 +36,7 @@ use crate::{
     pages,
     progress::Progress,
     screen::{self, Screen, Seat, Sits},
+    shortcuts::{Shortcuts, Way},
     sites, steps, sums,
     thinker::{self, Brief, Thinker, Thoughts, Why},
     tools::{self, Call, Change, Claim, Loud, Private, Reply, Tool},
@@ -341,6 +343,8 @@ struct Talk {
     by_user: String,
     /// The last wish that came true in an app, and where.
     last_place: Option<(String, Place, Instant)>,
+    /// The way to search a site that was used or learned last, so that the user can say it was wrong.
+    last_way: Option<(Way, Instant)>,
     /// The files that were found.
     shelf: Shelf,
     /// Who got the last question, if it was a model outside.
@@ -400,6 +404,7 @@ pub struct Answers {
     habits: Option<Habits>,
     /// Where the user's wishes belong.
     net: Option<Net>,
+    shortcuts: Option<Shortcuts>,
     arcade: Option<Arcade>,
     progress: Progress,
 }
@@ -433,6 +438,7 @@ impl Answers {
             journal,
             habits: None,
             net: None,
+            shortcuts: None,
             arcade: None,
         }
     }
@@ -452,6 +458,12 @@ impl Answers {
     /// With them what has worked once is done again without the model.
     pub fn with_net(mut self, net: Net) -> Self {
         self.net = Some(net);
+        self
+    }
+
+    /// With them a site that was searched once is searched at once the next time.
+    pub fn with_shortcuts(mut self, shortcuts: Shortcuts) -> Self {
+        self.shortcuts = Some(shortcuts);
         self
     }
 
@@ -710,6 +722,9 @@ impl Answers {
             talk.is_from_outside |= recipient.is_some();
             talk.recipient = recipient;
         }
+        if task.origin != TaskOrigin::Handoff {
+            self.was_wrong(&task.request);
+        }
         let name = engine.name();
         // The bar offers the camera only for a model here. This one may have been switched on after the question was sent.
         if task.camera.is_some() && engine.recipient().is_some() {
@@ -740,7 +755,11 @@ impl Answers {
         }
         // Research is done step by step by the program, from the words of the user alone. It needs no window.
         let mut has_no_search = false;
-        if is_plain && self.hands.tools().contains(&Tool::Search) && crate::research::wanted(&task.request) && sites::find(&task.request, false).is_none() {
+        if is_plain
+            && self.hands.tools().contains(&Tool::Search)
+            && crate::research::wanted(&task.request)
+            && self.search_wanted(&task.request, false).is_none()
+        {
             match self.research(task, &engine, record, stop, report)? {
                 research::Came::Ended(end) => return Ok(end),
                 research::Came::NoSearch => has_no_search = true,
@@ -846,9 +865,13 @@ impl Answers {
         // A task handed over by a model is not in the user's words.
         let is_users = task.origin != TaskOrigin::Handoff && !task.brings_more();
         let habits = self.habits.as_ref().filter(|_| acts.is_some() && is_users && self.settings.get(&SAVE_ACTIONS));
+        let in_browser = task.starting_app.as_ref().is_some_and(|app| Group::of(&app.id.0) == Some(Group::Browser));
+        let search = acts.filter(|_| is_free_to_go(task)).and_then(|screen| Some((screen, self.search_wanted(&task.request, in_browser)?)));
+        // A way that was learned for this is shorter than one that was saved by pressing and typing.
+        let has_way = search.as_ref().is_some_and(|(_, find)| find.learned.is_some());
         // What has worked before needs no model either. Only the user's own words ask for it.
         let mut carried: Option<(Seat, Option<String>)> = None;
-        if let (Some(screen), Some(habits)) = (acts, habits) {
+        if let (Some(screen), Some(habits)) = (acts, habits.filter(|_| !has_way)) {
             let by_user = lock(&self.talk).by_user.clone() + &task.request + "\n";
             let find = |name: &str| self.hands.find_app(name);
             let seen = |window: &str| {
@@ -862,10 +885,14 @@ impl Answers {
                 record.note(line);
                 self.journal.note("helios", || format!("(saved action, without the model) {line}"));
             }
-            if let Some(ran) = ran? {
+            if let Some(mut ran) = ran? {
                 let lines: Vec<_> = tried.iter().map(|(.., line)| line.as_str()).collect();
                 let end = match ran.end {
-                    End::Done => Some((Phase::Done("Done.".into()), Claim::Done)),
+                    End::Done => {
+                        let searched = self.came_up(&mut ran.seat, stop);
+                        self.learn_way(searched, &task.request, None);
+                        Some((Phase::Done("Done.".into()), Claim::Done))
+                    }
                     End::Already => Some((Phase::Done("It is so already.".into()), Claim::Nothing)),
                     // What the user said instead is for the model.
                     End::Declined if ran.seat.work.by_user == by_user => Some((Phase::NotDone("You said no, so it was not done.".into()), Claim::NotDone)),
@@ -892,22 +919,38 @@ impl Answers {
             }
         }
         // Searching on a site needs no model. Choosing from what it has found does.
-        let in_browser = task.starting_app.as_ref().is_some_and(|app| Group::of(&app.id.0) == Some(Group::Browser));
-        let searched = acts.filter(|_| carried.is_none() && is_free_to_go(task)).and_then(|screen| Some((screen, sites::find(&task.request, in_browser)?)));
         let there;
         let (mut task, mut results) = (task, None);
-        if let Some((screen, find)) = searched {
-            self.go(&find.address, task, stop, record)?;
-            if find.is_all {
-                lock(&self.talk).by_user += &format!("{}\n", task.request);
-                let text = format!("These are the results for \"{}\" on {}.", find.what, find.site);
-                self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), Claim::Done), None);
-                return Ok(Phase::Done(text));
-            }
-            if let Some(browser) = screen.hand.wait_for_page(&find.what, stop)? {
-                there = NewTask { starting_app: Some(browser), ..task.clone() };
-                task = &there;
-                results = Some(find);
+        // A learned way that has just not worked.
+        let mut failed = None;
+        if let Some((screen, find)) = search.filter(|_| carried.is_none()) {
+            // Only a learned way is looked after: it may be out of date.
+            let reached = match &find.learned {
+                Some(way) => self.try_way(screen, (&find, way), &task.request, stop, record)?.map(Some),
+                None => {
+                    self.go(&find.address, task, stop, record)?;
+                    Some(None)
+                }
+            };
+            match reached {
+                None => failed = find.learned,
+                Some(_) if find.is_all => {
+                    lock(&self.talk).by_user += &format!("{}\n", task.request);
+                    let text = format!("These are the results for \"{}\" on {}.", find.what, find.site);
+                    self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), Claim::Done), None);
+                    return Ok(Phase::Done(text));
+                }
+                Some(seen) => {
+                    let browser = match seen {
+                        Some(browser) => Some(browser),
+                        None => screen.hand.wait_for_page(&find.what, stop)?,
+                    };
+                    if let Some(browser) = browser {
+                        there = NewTask { starting_app: Some(browser), ..task.clone() };
+                        task = &there;
+                        results = Some(find);
+                    }
+                }
             }
         }
         if !engine.is_ready() {
@@ -1092,6 +1135,10 @@ impl Answers {
             match self.at_once(&engine, &mut sits, (&order, &before, &by_user), &find, record, report, stop)? {
                 at_once::Came::Nothing => {}
                 at_once::Came::All(text) => {
+                    if is_users && sits.instead(&by_user).is_none() && !record.deeds.is_declined {
+                        let searched = self.came_up(&mut sits, stop);
+                        self.learn_way(searched, &task.request, failed.as_ref());
+                    }
                     self.keep(question, record, (text.clone(), Claim::Done), None);
                     return Ok(Phase::Done(text));
                 }
@@ -1985,6 +2032,7 @@ impl Answers {
         if let (Some(sits), Some(from)) = (&seat, &task.starting_app) {
             lock(&self.talk).worked_in = Some((sits.work.app.clone(), Instant::now(), from.pid));
         }
+        let searched = seat.as_mut().and_then(|seat| self.came_up(seat, stop));
         // Where it was done. Only the app: an address comes from a page, and may be that of an advertisement in it.
         let place = seat.as_ref().map(|sits| Place { app: sits.work.app.id.0.clone(), name: sits.work.app.name.clone() });
         drop(seat);
@@ -2011,6 +2059,9 @@ impl Answers {
         // A place counts if it was gone to or something was done there, and only for what the user has said in one piece.
         let has_worked = matches!(end, Phase::Done(_)) && claims != Some(Claim::NotDone) && !deeds.is_declined && deeds.was_there();
         let is_one_wish = by_user.len() == said_before + task.request.len() + 1;
+        if is_users && is_one_wish && matches!(end, Phase::Done(_)) && claims != Some(Claim::NotDone) && !deeds.is_declined {
+            self.learn_way(searched, &task.request, failed.as_ref());
+        }
         if let (Some(net), Some(place)) = (may_learn, place.filter(|_| has_worked && is_one_wish)) {
             net.worked(&task.request, &place, &installed, habits::now());
             lock(&self.talk).last_place = Some((task.request.clone(), place, Instant::now()));

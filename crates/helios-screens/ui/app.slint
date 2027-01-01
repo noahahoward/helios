@@ -257,11 +257,13 @@ export component MainWindow inherits Framed {
     callback set-instructions <=> view.set-instructions;
     in property <[ActionRow]> actions <=> view.actions;
     in property <[ActionRow]> ties <=> view.ties;
+    in property <[ActionRow]> shortcuts <=> view.shortcuts;
     in property <bool> saves-actions <=> view.saves-actions;
     in property <string> actions-problem <=> view.actions-problem;
     callback set-saves-actions <=> view.set-saves-actions;
     callback forget-action <=> view.forget-action;
     callback forget-tie <=> view.forget-tie;
+    callback forget-shortcut <=> view.forget-shortcut;
     callback forget-actions <=> view.forget-actions;
     in property <string> notes <=> view.notes;
     callback set-notes <=> view.set-notes;

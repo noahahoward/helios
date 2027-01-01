@@ -14,6 +14,7 @@ use crate::{
     habits::{Done, Trail},
     offers,
     scene::Scene,
+    shortcuts::Searched,
 };
 use crate::{needs_user, sign_ins::CLOSED};
 use helios_actions::{Action, Choices, Group, Step, text::clean};
@@ -110,6 +111,8 @@ pub(crate) struct Seat<'a> {
     looked_at: Option<u32>,
     /// What it has done, for saving it.
     pub trail: Trail,
+    /// What was typed into the search field of a page, for learning how that site is searched.
+    pub searched: Option<Searched>,
     /// What the model has asked to see next: the lists of the Dock and the menu bar, or the window alone.
     closer: Option<String>,
     /// The last thing it did was to ask for that.
@@ -725,6 +728,7 @@ impl<'a> Seat<'a> {
             only_shows: false,
             looked_at: None,
             trail: Trail::default(),
+            searched: None,
             closer: None,
             has_looked: false,
             is_watching: false,
@@ -988,6 +992,7 @@ impl Seat<'_> {
         self.now = None;
         if self.screen.hand.arbiter.current().is_some_and(|hold| hold != Hold::Voice) {
             self.trail.take_over();
+            self.searched = None;
         }
         self.wait(report, stop)?;
         // Before reading: whatever happens from here on makes the picture old.
@@ -1080,8 +1085,16 @@ impl Seat<'_> {
             words += "The browser could not reach this page, so nothing of it is here. Press cmd+r once to load it again. If it still does not come, tell the user that the page cannot be reached.\n";
         }
         self.trail.seen(&scene.tree);
+        self.notice(&scene);
         self.now = Some((scene, words.clone(), epoch));
         Ok(words)
+    }
+
+    /// The page that has come up after a search, if one was typed.
+    pub(crate) fn notice(&mut self, scene: &Scene) {
+        if self.searched.as_mut().is_some_and(|searched| !searched.see(scene)) {
+            self.searched = None;
+        }
     }
 
     /// What the app can do by its menus, in words for the model. All of it comes from the app.
@@ -1482,6 +1495,10 @@ impl Seat<'_> {
         self.pressed = None;
         let target = presses.as_ref().or_else(|| scene.targets(&step.action).ok().and_then(|(element, _)| element));
         let done = Done::before(&scene.tree, &step.action, target);
+        let searched = match &step.action {
+            Action::Type { text, .. } => target.and_then(|field| Searched::begin(&scene, field, text)),
+            _ => None,
+        };
         // What lies in the Dock, the menu bar or another window is no step in this app, so such a way is not saved.
         let is_elsewhere = match &step.action {
             Action::Click(on) => scene.other(on).is_some(),
@@ -1530,6 +1547,10 @@ impl Seat<'_> {
                 }
                 self.trail.is_spoiled |= is_elsewhere;
                 self.trail.after(done, &outcome.verdict, &outcome.line);
+                if searched.is_some() && !matches!(outcome.verdict, Verdict::Refused | Verdict::Declined) {
+                    self.searched = searched;
+                }
+                self.notice(&outcome.scene);
                 let more = if outcome.verdict == Verdict::Confirmed && !outcome.line.ends_with(crate::act::ONLY_WRITTEN) { DONE_YET } else { "" };
                 let goes_on = self.in_a_row.0 == same && outcome.verdict == Verdict::Unexpected;
                 self.in_a_row = (same, if goes_on { self.in_a_row.1 + 1 } else { usize::from(outcome.verdict == Verdict::Unexpected) });
@@ -1540,6 +1561,7 @@ impl Seat<'_> {
             Err(problem) if problem.code == ErrorCode::Stopped => {
                 hand.signal.check(stop)?;
                 self.trail.take_over();
+                self.searched = None;
                 self.is_own_tab = false;
                 self.was_broken_off = true;
                 self.last = Some(Verdict::NoEffect);

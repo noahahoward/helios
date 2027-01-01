@@ -179,6 +179,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let learns = habits.clone();
     let net = helios_agent::Net::open(&paths::support().join("net.json"));
     let ties = net.clone();
+    let shortcuts = helios_agent::Shortcuts::open(&paths::support().join("shortcuts.json"));
+    let ways = shortcuts.clone();
     // What comes of the steps of a task, for the answer beside it.
     let progress = helios_agent::progress::Progress::default();
     let told = progress.clone();
@@ -205,6 +207,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .with_progress(told)
             .with_habits(learns)
             .with_net(ties)
+            .with_shortcuts(ways)
             .with_arcade(arcade)
             .with_cinema(parts::cinema())
             .with_marks(given.marks)
@@ -232,7 +235,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     app.follow_steps(traced);
     app.follow_reminders(reminders);
     app.keep_talks_in(paths::logs());
-    app.keep_actions(habits, net);
+    app.keep_actions(habits, net, shortcuts);
     app.keep_history(parts::history(), parts::computer(), parts::about(), paths::logs());
     app.connect_outside(known, outside_search);
     // Those of before. One whose time is over is told now, so the app has to be there.

@@ -1,6 +1,6 @@
-//! The page with the saved actions, and with what Helios has learned about where things belong.
+//! The page with the saved actions, and with what Helios has learned about where things belong and how sites are searched.
 use super::*;
-use helios_agent::{Habits, Net, Saved, net::Tie};
+use helios_agent::{Habits, Net, Saved, Shortcut, Shortcuts, net::Tie};
 use helios_core::settings::SAVE_ACTIONS;
 use helios_screens::ActionRow;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -9,9 +9,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub(super) struct Actions {
     habits: OnceCell<Habits>,
     net: OnceCell<Net>,
+    shortcuts: OnceCell<Shortcuts>,
     /// Those the page shows, in its order.
     shown: RefCell<Vec<Saved>>,
     ties: RefCell<Vec<Tie>>,
+    ways: RefCell<Vec<Shortcut>>,
     /// The last change could not be written.
     is_stuck: Cell<bool>,
 }
@@ -24,11 +26,14 @@ fn when(last: i64, now: i64) -> String {
     }
 }
 
+fn times(uses: i64) -> String {
+    if uses == 1 { "once".into() } else { format!("{uses} times") }
+}
+
 fn row(one: &Saved, now: i64) -> ActionRow {
     let page = if one.host.is_empty() { String::new() } else { format!(" on {}", one.host) };
-    let times = if one.uses == 1 { "once".into() } else { format!("{} times", one.uses) };
     let words = one.wish.replace("{}", "…");
-    ActionRow { words: words.into(), detail: format!("In {}{page}. Used {times}, last {}.", one.app_name, when(one.last, now)).into() }
+    ActionRow { words: words.into(), detail: format!("In {}{page}. Used {}, last {}.", one.app_name, times(one.uses), when(one.last, now)).into() }
 }
 
 fn tie_row(one: &Tie, now: i64) -> ActionRow {
@@ -36,9 +41,18 @@ fn tie_row(one: &Tie, now: i64) -> ActionRow {
     ActionRow { words: words.into(), detail: format!("Last {}.", when(one.last, now)).into() }
 }
 
+fn way_row(one: &Shortcut, now: i64) -> ActionRow {
+    let kinds: Vec<&str> = one.kinds.iter().map(|(kind, _)| kind.as_str()).collect();
+    let kinds = if kinds.is_empty() { String::new() } else { format!("For {}. ", kinds.join(", ")) };
+    let failed = if one.is_out { "It did not work the last time. " } else { "" };
+    let detail = format!("{kinds}{failed}Used {}, last {}.", times(one.good.into()), when(one.last, now));
+    ActionRow { words: format!("Searches {} directly", one.host()).into(), detail: detail.into() }
+}
+
 impl App {
     /// The saved actions of whoever does the tasks.
-    pub fn keep_actions(&self, habits: Habits, net: Net) {
+    pub fn keep_actions(&self, habits: Habits, net: Net, shortcuts: Shortcuts) {
+        let _ = self.actions.shortcuts.set(shortcuts);
         let _ = self.actions.habits.set(habits);
         let _ = self.actions.net.set(net);
         self.refresh_actions();
@@ -65,13 +79,22 @@ impl App {
         self.refresh_actions();
     }
 
+    pub(super) fn forget_shortcut(&self, number: i32) {
+        let one = usize::try_from(number).ok().and_then(|at| self.actions.ways.borrow().get(at).cloned());
+        if let (Some(shortcuts), Some(one)) = (self.actions.shortcuts.get(), one) {
+            self.actions.is_stuck.set(shortcuts.forget(&one).is_err());
+        }
+        self.refresh_actions();
+    }
+
     pub(super) fn forget_actions(&self) {
         let question = "Delete everything Helios has learned?";
         if let Some(habits) = self.actions.habits.get()
             && self.ask(|desk| desk.confirm(question, "Helios learns them anew as you use it.", "Delete"))
         {
             let net = self.actions.net.get().is_some_and(|net| net.clear().is_err());
-            self.actions.is_stuck.set(habits.clear().is_err() || net);
+            let ways = self.actions.shortcuts.get().is_some_and(|shortcuts| shortcuts.clear().is_err());
+            self.actions.is_stuck.set(habits.clear().is_err() || net || ways);
         }
         self.refresh_actions();
     }
@@ -86,6 +109,9 @@ impl App {
         let ties = self.actions.net.get().map(Net::list).unwrap_or_default();
         main.set_ties(list(ties.iter().map(|one| tie_row(one, now))));
         *self.actions.ties.borrow_mut() = ties;
+        let ways = self.actions.shortcuts.get().map(Shortcuts::list).unwrap_or_default();
+        main.set_shortcuts(list(ways.iter().map(|one| way_row(one, now))));
+        *self.actions.ways.borrow_mut() = ways;
         main.set_saves_actions(self.settings.get(&SAVE_ACTIONS));
         main.set_actions_problem(if self.actions.is_stuck.get() { "The file of saved actions could not be written." } else { "" }.into());
     }

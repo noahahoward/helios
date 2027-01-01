@@ -40,7 +40,7 @@ fresh() {                                    # everything Helios ever writes, an
   put "$HOME/.helios/source/target/release/much" "$support/Search/program" "$support/run/main.key" "$support/running.lock" "$support/signing.pass" \
     "$HOME/Library/Keychains/helios-signing.keychain-db" "$HOME/Library/Keychains/.fl2CCC384A" "$HOME/Library/Caches/$id/a" "$HOME/Library/Preferences/$id.plist" \
     "$HOME/Library/Saved Application State/$id.savedState/a" "$work/cache/$id/a" "$work/cache/$id.engine/a" "$work/temp/helios-update.Ab12Cd/version" "$work/temp/helios-uninstall.Ab12Cd"
-  put "$support/settings.json" "$support/history.jsonl" "$support/actions.json" "$support/net.json" "$support/voiceprint.txt" "$support/logs/helios.log" "$support/Artifacts/task/a.txt" "$support/something new" \
+  put "$support/settings.json" "$support/history.jsonl" "$support/actions.json" "$support/net.json" "$support/shortcuts.json" "$support/voiceprint.txt" "$support/logs/helios.log" "$support/Artifacts/task/a.txt" "$support/something new" \
     "$HOME/Library/Logs/DiagnosticReports/Helios-2027-01-01.ips" "$HOME/Library/Logs/DiagnosticReports/helios-guard-2027-01-01.ips" \
     "$HOME/Library/Application Support/CrashReporter/Helios_1.plist"
   put "$support/Models/maker/model.gguf"
@@ -61,7 +61,7 @@ check "no empty folder of Helios stays" "$(cd "$work" && find "ho me+(1)" cache 
 check "the keys, the permissions and the login list are asked for" "$(sort "$work/asked" | tr '\n' ';')" \
   "app 0.19.0 --leave-login;defaults delete $id;security delete-generic-password -s $id -a outside.model;security delete-generic-password -s $id -a outside.search;tccutil reset All $id;"
 
-fresh; out=$(remove <<< $'y\nn\nn'); check "data and models stay if that is wanted" "$? $(ls "$support" | tr '\n' ' ')" "0 Artifacts Models actions.json history.jsonl logs net.json settings.json something new voiceprint.txt "
+fresh; out=$(remove <<< $'y\nn\nn'); check "data and models stay if that is wanted" "$? $(ls "$support" | tr '\n' ' ')" "0 Artifacts Models actions.json history.jsonl logs net.json settings.json shortcuts.json something new voiceprint.txt "
 fresh; out=$(remove --yes); check "without questions they stay too" "$? $(ls "$support" | wc -l | tr -d ' ') $(grep -c 'put this folder into the Trash' <<< "$out")" "0 9 1"
 fresh; out=$(remove --yes --models); check "only the models" "$? $(ls "$support" | grep -c Models) $([ -e "$support/history.jsonl" ] && echo history)" "0 0 history"
 fresh; out=$(remove --yes --data); check "only the data" "$? $(ls "$support")" "0 Models"

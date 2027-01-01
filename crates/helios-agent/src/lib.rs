@@ -49,6 +49,8 @@ pub mod screen;
 #[cfg(unix)]
 mod short;
 #[cfg(unix)]
+mod shortcuts;
+#[cfg(unix)]
 mod sites;
 mod steps;
 pub mod sums;
@@ -75,6 +77,8 @@ pub use net::Net;
 pub use research::Page;
 #[cfg(unix)]
 pub use screen::Screen;
+#[cfg(unix)]
+pub use shortcuts::{Shortcut, Shortcuts};
 pub use task::{Attachment, AttachmentKind, Brain, CameraPicture, NewTask, Phase, Runner, TaskOrigin};
 #[cfg(unix)]
 pub use typed_over::TypedOver;
