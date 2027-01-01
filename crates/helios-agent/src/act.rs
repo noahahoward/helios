@@ -372,9 +372,11 @@ impl Hand {
 
     /// The same for each window beside the active one, by itself. Of a closed one nothing is kept, not even its title.
     fn judge_beside(&self, app: &App, scene: &mut Scene) {
-        let windows: Vec<_> = scene.tree.beside.iter().filter(|one| one.shown == Shown::Read).map(|one| one.mark).collect();
-        for window in windows {
-            let is_closed = if scene.turn(window) {
+        let windows: Vec<_> = scene.tree.beside.iter().filter(|one| one.shown != Shown::Closed).map(|one| (one.mark, one.shown)).collect();
+        for (window, shown) in windows {
+            let is_closed = if shown != Shown::Read {
+                self.signed_in.remembers(app, window) // what was closed does not open by not being read
+            } else if scene.turn(window) {
                 let menu = scene.tree.menu.clone();
                 self.judge_window(app, scene);
                 scene.tree.menu = menu; // the menu bar is that of the app

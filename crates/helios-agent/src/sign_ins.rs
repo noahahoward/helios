@@ -101,6 +101,12 @@ impl SignIns {
         all.push(place);
     }
 
+    /// Whether this window, of which nothing has been read, is one that was closed. Nobody knows its page, so the window itself has to do.
+    pub(crate) fn remembers(&self, app: &App, window: WindowMark) -> bool {
+        let here = Place { app: app.clone(), window: Some(window), page: String::new() };
+        self.all().iter().any(|one| one.is(&here))
+    }
+
     /// The user is to sign in here.
     pub(crate) fn waited(&self, app: &App, scene: &Scene) {
         self.note(Place::of(app, scene));

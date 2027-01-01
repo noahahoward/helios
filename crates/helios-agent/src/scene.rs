@@ -155,15 +155,15 @@ impl Scene {
         None
     }
 
-    /// Whether a picture of the active window could show something of another window of the app that no model may see: one that is closed, or one
-    /// that lies over it and was not read.
-    pub(crate) fn hides_a_window(&self) -> bool {
-        let frame = self.tree.window.as_ref().map(|window| window.frame);
+    /// Whether a picture of this area could show something of a window beside the active one that no model may see: one that is closed, or one that
+    /// lies there and was not read. One of which nobody knows where it is may lie anywhere.
+    pub(crate) fn hides_a_window(&self, covered: Rect) -> bool {
         self.tree.beside.iter().any(|one| {
+            let frame = one.window.frame;
             one.has_vault
                 || match one.shown {
                     Shown::Closed => true,
-                    Shown::Unread => frame.is_none_or(|frame| frame.overlap(&one.window.frame).is_some()),
+                    Shown::Unread => frame.width <= 0.0 || frame.height <= 0.0 || covered.overlap(&frame).is_some(),
                     Shown::Read | Shown::PutAway => false,
                 }
         })

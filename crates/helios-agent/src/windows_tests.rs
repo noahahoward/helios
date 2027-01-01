@@ -6,11 +6,14 @@ use helios_platform::Shown;
 use helios_test::{FakeFeed, FakePermissions};
 
 fn seeing(name: &str, script: &[&str]) -> Bench {
+    watched(name, script).0
+}
+fn watched(name: &str, script: &[&str]) -> (Bench, Arc<FakeFeed>) {
     let (feed, permissions) = (FakeFeed::new(), FakePermissions::default());
     permissions.set(|granted| granted.screen = true);
     let (gives, allows) = (feed.clone(), Arc::new(permissions.clone()));
     let eyes = |arbiter: &Arbiter, signal: &StopSignal| Some(crate::Eyes::new(gives, allows, arbiter, signal));
-    Bench::allowed(permissions, name, vec![control(Role::Button, "Bold", 0)], script, Some("/v".into()), eyes)
+    (Bench::allowed(permissions, name, vec![control(Role::Button, "Bold", 0)], script, Some("/v".into()), eyes), feed)
 }
 fn code(value: &str) -> Element {
     Element { value: Some(value.into()), ..control(Role::Field, "Verification code", 0) }
@@ -62,13 +65,13 @@ fn a_window_that_the_reader_keeps_closed_or_has_not_read_keeps_pictures_away() {
         b.screen.world().beside(2).shown = shown;
         assert!(!first_look(&b).contains("data:image"), "{name}");
     }
-    // One that is put away, and one that was not read but lies elsewhere, are in no picture.
+    // One that is put away, and one that was not read but lies on another display, are in no picture.
     for (name, shown) in [("windows-away", Shown::PutAway), ("windows-elsewhere", Shown::Unread)] {
         let b = seeing(name, &[USE, &says("Done.")]);
         b.screen.world().open_beside(2, "Colours", vec![]);
         let mut world = b.screen.world();
         let other = world.beside(2);
-        (other.shown, other.window.frame) = (shown, Rect::new(900.0, 0.0, 90.0, 90.0));
+        (other.shown, other.window.frame) = (shown, Rect::new(1200.0, 0.0, 90.0, 90.0));
         drop(world);
         assert!(first_look(&b).contains("data:image"), "{name}");
     }
@@ -124,4 +127,52 @@ fn what_is_picked_without_a_name_is_in_the_active_window() {
     let app = b.screen.world().tree.app.clone();
     let scene = hand.read(&app).unwrap();
     assert_eq!(largest_to_scroll(&scene).as_deref(), Some("e1"));
+}
+
+/// The picture is of the whole display: a window that was not read is in it wherever it lies there, and one whose place nobody knows may be.
+#[test]
+fn a_window_that_was_not_read_keeps_the_picture_of_the_screen_away() {
+    for (name, frame) in [("windows-far", Rect::new(900.0, 0.0, 90.0, 90.0)), ("windows-nowhere", Rect::default())] {
+        let b = seeing(name, &[USE, &says("Done.")]);
+        b.screen.world().open_beside(2, "Colours", vec![]);
+        let mut world = b.screen.world();
+        let other = world.beside(2);
+        (other.shown, other.window.frame) = (Shown::Unread, frame);
+        drop(world);
+        assert!(!first_look(&b).contains("data:image"), "{name}");
+    }
+}
+
+#[test]
+fn a_code_typed_into_a_window_beside_while_the_picture_is_made_drops_it() {
+    let (b, feed) = watched("windows-typed-meanwhile", &[USE, &says("Done.")]);
+    b.screen.world().open_beside(2, "Bank of Anna", vec![code(""), control(Role::Button, "Verify", 1)]);
+    let screen = b.screen.clone();
+    feed.before_look(1, move || screen.world().beside(2).elements[0].value = Some("482913".into()));
+    let asked = first_look(&b);
+    assert!(feed.log().iter().any(|line| line.starts_with("screen")), "a picture was made");
+    for secret in ["482913", "Bank of Anna", "Verify", "data:image"] {
+        assert!(!asked.contains(secret), "{secret}: {asked}");
+    }
+}
+
+/// A sign-in window does not open up by being put away, or by there being no time to read it.
+#[test]
+fn a_closed_sign_in_window_stays_closed_when_it_is_no_longer_read() {
+    for (name, shown) in [("windows-remembered-away", Shown::PutAway), ("windows-remembered-unread", Shown::Unread)] {
+        let b = seeing(name, &[]);
+        b.screen.world().open_beside(2, "Bank of Anna", vec![code("482913")]);
+        let hand = &b.answers.screen.as_ref().unwrap().hand;
+        let app = b.screen.world().tree.app.clone();
+        assert_eq!(hand.read(&app).unwrap().tree.beside[0].shown, Shown::Closed);
+        let mut world = b.screen.world();
+        let other = world.beside(2);
+        (other.shown, other.default_button) = (shown, Some("Verify".into()));
+        other.elements.clear();
+        drop(world);
+        let scene = hand.read(&app).unwrap();
+        let other = &scene.tree.beside[0];
+        assert_eq!((other.shown, other.window.title.as_str(), &other.default_button), (Shown::Closed, "", &None), "{name}");
+        assert!(!scene.outline().contains("Bank of Anna"), "{}", scene.outline());
+    }
 }

@@ -1086,11 +1086,17 @@ impl Seat<'_> {
                 None => sight.see(&scene, since, &hand.arbiter),
             };
         }
-        // A code may have been typed while the picture was made. Then the window is closed, and nothing is kept of what was read before.
-        if scene.view.is_some() && needs_user::lingers(&scene.tree.elements) {
+        // A code may have been typed while the picture was made, into any window that was read. Then what the window is now counts, and nothing is kept
+        // of what was read before.
+        let has_secret_field = |tree: &Tree| needs_user::lingers(&tree.elements) || tree.beside.iter().any(|window| needs_user::lingers(&window.elements));
+        if let Some(covered) = scene.view.as_ref().map(|view| view.picture.captured).filter(|_| has_secret_field(&scene.tree)) {
             let mut now = hand.read(&self.work.app)?;
-            if now.is_closed {
+            if now.is_closed || now.tree.has_vault || now.hides_a_window(covered) {
+                if !now.is_closed {
+                    now.others = std::mem::take(&mut scene.others);
+                }
                 now.ids = self.numbers.of(&now);
+                now.view = scene.view.take();
                 (scene, self.about_picture) = (now, "");
             }
         }
@@ -1100,7 +1106,7 @@ impl Seat<'_> {
             }
             (scene.view, self.about_picture) = (None, "");
         }
-        if scene.view.is_some() && scene.hides_a_window() {
+        if scene.view.as_ref().is_some_and(|view| scene.hides_a_window(view.picture.captured)) {
             if let Some(sight) = &mut self.sight {
                 sight.close();
             }
