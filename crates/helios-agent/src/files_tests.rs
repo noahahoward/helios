@@ -321,3 +321,65 @@ fn the_wait_for_a_folder_gives_the_watch_for_a_hand_back_however_it_ends() {
     let stopped = wait(&|_| b.signal.trip(helios_core::StopReason::Button));
     assert!(stopped.is_err() && watch.is_running(), "also by a stop");
 }
+
+/// A film player that notes which films were opened.
+struct Opened(Arc<Mutex<Vec<String>>>);
+impl helios_platform::film::Films for Opened {
+    fn open(&self, film: &Path, _: (&StopSignal, StopToken)) -> Result<Box<dyn helios_platform::film::Reel>, Problem> {
+        lock(&self.0).push(film.display().to_string());
+        Err(Problem::new(helios_core::ErrorCode::FileNotFound))
+    }
+}
+
+/// A film that is open in a player was found by nobody: looking into it may bring up the question as a search does.
+#[test]
+fn a_film_in_a_folder_that_is_not_decided_is_waited_for_before_it_is_opened() {
+    let mut b = Bench::new("folder-film", bold(), &[]);
+    let opened = Arc::new(Mutex::new(vec![]));
+    let films = Arc::new(Opened(opened.clone()));
+    Arc::get_mut(&mut b.answers).expect("nobody else has it yet").cinema = Some(crate::Cinema { films, jpeg: Arc::new(|_| Ok(vec![])) });
+    let film = b.folder.join("Desktop").join("clip.mov");
+    std::fs::create_dir_all(b.folder.join("Desktop")).unwrap();
+    std::fs::write(&film, b"film").unwrap();
+    b.screen.world().document = Some(film);
+    b.permissions.set(|granted| granted.home = Some(b.folder.clone()));
+    b.permissions.reset(Permission::Desktop);
+    let player = helios_platform::App {
+        name: "QuickTime Player".into(),
+        id: helios_platform::AppId("com.apple.QuickTimePlayerX".into()),
+        ..b.screen.world().tree.app.clone()
+    };
+    let task = NewTask { starting_app: Some(player), ..NewTask::new("find the frame where the screen turns red") };
+    let phases = Mutex::new(vec![]);
+    b.answers.run(task, b.signal.token(), &|phase| {
+        if phase == Phase::Helper(WAITS.into()) {
+            assert!(lock(&opened).is_empty(), "nothing is opened before the answer");
+            b.signal.trip(helios_core::StopReason::Button);
+        }
+        lock(&phases).push(phase);
+    });
+    let phases = phases.into_inner().unwrap();
+    assert!(phases.contains(&Phase::Helper(WAITS.into())), "{phases:?}");
+    assert_eq!(phases.last(), Some(&Phase::Stopped));
+    assert!(lock(&opened).is_empty());
+}
+
+/// What was found stays known, also after the permissions were reset.
+#[test]
+fn a_numbered_file_is_not_trashed_before_its_folder_is_decided_again() {
+    let script = [FIND, &claims("It is on your desktop.", "nothing"), &uses("f1", "trash"), &claims("It is in the Trash.", "done")];
+    let (b, files) = bench("folder-trash", &script, &[NEW]);
+    lock(&files.all)[0].path = b.folder.join("Desktop").join(NEW);
+    b.permissions.set(|granted| granted.home = Some(b.folder.clone()));
+    cards(&b, crate::Answer::Once);
+    b.last("where is my newest screen recording?");
+    b.permissions.reset(Permission::Desktop);
+    let phases = run_and_see(&b, "so now you can delete it", &|phase| {
+        if *phase == Phase::Helper(WAITS.into()) {
+            assert!(!lock(&files.log).iter().any(|line| line.starts_with("trash")), "not before the answer");
+            b.permissions.reply(Permission::Desktop, true);
+        }
+    });
+    assert!(phases.contains(&Phase::Helper(WAITS.into())), "{phases:?}");
+    assert_eq!(lock(&files.log).last(), Some(&format!("trash {NEW}")));
+}

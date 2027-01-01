@@ -109,6 +109,12 @@ impl Screen {
     }
 }
 
+/// What the user reads if nobody has answered and no model says it for Helios.
+pub(crate) fn not_answered(folder: Permission) -> String {
+    let name = folder.folder().unwrap_or_default();
+    format!("macOS is still asking whether Helios may look into your {name} folder. Answer that question, then ask again.")
+}
+
 /// What another program is told.
 pub(crate) fn not_decided(folder: Permission) -> String {
     let name = folder.folder().unwrap_or_default();

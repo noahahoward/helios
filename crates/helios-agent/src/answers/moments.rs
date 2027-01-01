@@ -302,6 +302,14 @@ impl Answers {
         }
         let epoch = screen.hand.arbiter.epoch();
         let stops = (&self.signal, stop);
+        // Reading the film brings up the question of the system if its folder is not decided, and does not come back.
+        if let Some(folder) = screen.hand.allowance.permissions.folder_of(&path)
+            && let Some(open) = screen.wait_for_folders(&[folder], report, stop)?
+        {
+            let text = crate::screen::folders::not_answered(open);
+            self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), Claim::NotDone), None);
+            return Ok(Some(Phase::NotDone(text)));
+        }
         let reel = cinema.films.open(&path, stops)?;
         report(Phase::Saying("I am looking through the film.".into()));
         record.goes(trace::Doing::Film);

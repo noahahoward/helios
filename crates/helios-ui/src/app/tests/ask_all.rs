@@ -166,3 +166,24 @@ fn a_new_start_in_the_first_start_goes_on_there() {
     assert_eq!(b.app.goes_on_at(), Some(2));
     assert_eq!(b.app.goes_on_at(), None, "once");
 }
+
+/// Another program at work is as busy as a task: nothing is asked over it, and a reset ends it first.
+#[test]
+fn another_program_at_work_counts_as_busy() {
+    let b = Bench::new("ask-guest", false, true);
+    b.desk.keyboard.set(true);
+    let shows = b.app.model.borrow().given().guests;
+    shows.acting(1, Some("tool is using Helios: looking at Notes".into()));
+    b.app.model.borrow_mut().pump();
+    assert!(b.app.model.borrow().guest().is_some());
+    b.desk.answers.borrow_mut().push(true); // "Helios is busy"
+    b.welcome().global::<AskingState>().invoke_ask_all();
+    assert!(!b.welcome().global::<AskingState>().get_running());
+    assert_eq!(b.asks(), Vec::<String>::new());
+    let stops = b.app.model.borrow().arbiter.stops();
+    b.app.show_main(Some(2));
+    // Taken from the end: yes to the reset, no to the new start.
+    *b.desk.answers.borrow_mut() = vec![false, true];
+    b.page().global::<AskingState>().invoke_reset();
+    assert_eq!(b.app.model.borrow().arbiter.stops(), stops + 1, "stopped before anything is taken from under it");
+}

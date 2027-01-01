@@ -721,6 +721,11 @@ impl Call<'_> {
                 player.and_then(|app| hand.film_in(&app)).ok_or("No film is open in QuickTime Player. Find one with find_files and give its number.")?
             }
         };
+        // Reading it would bring up a question of the system, and this program has no turn to wait for the answer.
+        let permissions = &self.hand().allowance.permissions;
+        if let Some(folder) = permissions.folder_of(&film).filter(|&folder| permissions.answer(folder) == Some(helios_platform::Answer::NotAsked)) {
+            return Err(crate::screen::folders::not_decided(folder));
+        }
         let moments = self.parts().moments.clone().ok_or("Finding a moment in a film is not possible here.")?;
         // What is in a film is as private as what is in a window.
         self.says("asking to look through a film");

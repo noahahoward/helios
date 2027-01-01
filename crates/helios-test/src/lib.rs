@@ -102,6 +102,8 @@ pub struct Granted {
     pub looking: Vec<Permission>,
     /// A system that does not see before a new start that it was made to forget.
     pub keeps_after_reset: bool,
+    /// Where the user's folders are. None: no file lies in one the system asks about.
+    pub home: Option<std::path::PathBuf>,
     log: Vec<String>,
 }
 
@@ -177,6 +179,9 @@ impl Permissions for FakePermissions {
     }
     fn open_settings(&self, what: Permission) {
         self.set(|granted| granted.log.push(format!("settings {what:?}")));
+    }
+    fn folder_of(&self, path: &std::path::Path) -> Option<Permission> {
+        helios_platform::files::asks_for(self.0.lock().unwrap().home.as_deref()?, path)
     }
     fn answer(&self, what: Permission) -> Option<Answer> {
         if matches!(what, Permission::Control | Permission::Screen) {

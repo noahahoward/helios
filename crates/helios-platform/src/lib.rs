@@ -397,6 +397,10 @@ pub trait Permissions: Send + Sync {
     fn answer(&self, _what: Permission) -> Option<Answer> {
         None
     }
+    /// The folder the system asks about in which this file lies, if it lies in one.
+    fn folder_of(&self, path: &std::path::Path) -> Option<Permission> {
+        std::env::home_dir().and_then(|home| files::asks_for(&home, path))
+    }
     /// Looks into a folder on a thread of its own and returns at once. The system may ask the user with it.
     fn look_into(&self, _what: Permission) {}
     /// A look into a folder has not come back, so its question may be on the screen.

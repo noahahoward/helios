@@ -45,6 +45,9 @@ impl Permissions for Announced {
     fn open_settings(&self, what: Permission) {
         self.system.open_settings(what);
     }
+    fn folder_of(&self, path: &std::path::Path) -> Option<Permission> {
+        self.system.folder_of(path)
+    }
     fn answer(&self, what: Permission) -> Option<Answer> {
         self.system.answer(what)
     }

@@ -1912,7 +1912,7 @@ impl Answers {
                 (Call::UseFile { .. } | Call::Change(_), Some(screen)) if !is_again => {
                     let used = match &call {
                         Call::Change(change) => self.change_files(&engine, change, (screen, report), &by_user, stop),
-                        Call::UseFile { file, to } => self.use_file((*file, *to), (screen, task), &by_user, stop),
+                        Call::UseFile { file, to } => self.use_file((*file, *to), (screen, task, report), &by_user, stop),
                         _ => unreachable!("only these two come here"),
                     };
                     used.map(|(told, verdict, words)| {
@@ -2375,7 +2375,7 @@ impl Answers {
     fn use_file(
         &self,
         (number, to): (usize, Use),
-        (screen, task): (&Screen, &NewTask),
+        (screen, task, report): (&Screen, &NewTask, &dyn Fn(Phase)),
         by_user: &str,
         stop: StopToken,
     ) -> Result<(Told, Option<Verdict>, Option<String>), Problem> {
@@ -2393,7 +2393,15 @@ impl Answers {
                 files.show(&file)?;
                 (Told::done("It is shown in its folder in the Finder now."), None, None)
             }
-            Use::Trash => came_of(files::trash(&*files, &file, &screen.hand.approvals, stop)?),
+            Use::Trash => {
+                // The number stays known also after the permissions were reset.
+                if let Some(folder) = screen.hand.allowance.permissions.folder_of(&file.path)
+                    && let Some(open) = screen.wait_for_folders(&[folder], report, stop)?
+                {
+                    return Ok((Told::not(screen::folders::still_asked(open)), None, None));
+                }
+                came_of(files::trash(&*files, &file, &screen.hand.approvals, stop)?)
+            }
         })
     }
 
@@ -2439,9 +2447,9 @@ impl Answers {
         // It is thought up before the user is asked, so that the card can say what it is.
         let music = if let Change::Music { about, .. } = change { composer::compose(engine, about, chance(), (&self.signal, stop))? } else { None };
         // Before the card, so that no question of the system comes up between the yes and what was agreed to.
-        if let Some(folder) = crate::changes::needs(change)
-            && let Some(open) = screen.wait_for_folders(&[folder], report, stop)?
-        {
+        // What is renamed or moved was found once, but the permissions may have been reset since.
+        let lies_in = |path: &std::path::Path| screen.hand.allowance.permissions.folder_of(path);
+        if let Some(open) = screen.wait_for_folders(&crate::changes::folders_of(change, &picked, &lies_in), report, stop)? {
             return Ok((Told::not(screen::folders::still_asked(open)), None, None));
         }
         let mut last = lock(&self.changed);

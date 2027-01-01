@@ -168,6 +168,12 @@ impl Wanted {
     }
 }
 
+/// The folder the system asks about in which this lies: the Desktop, the Documents or the Downloads below `home`.
+pub fn asks_for(home: &Path, path: &Path) -> Option<Permission> {
+    let first = path.strip_prefix(home).ok()?.components().next()?.as_os_str();
+    [Permission::Desktop, Permission::Documents, Permission::Downloads].into_iter().find(|what| what.folder().is_some_and(|name| first == name))
+}
+
 /// Whether something at this path below the user's folder is theirs to be found: not what programs keep for themselves, and not
 /// what lies inside of something that looks like one file.
 pub fn is_the_users(below_home: &Path) -> bool {
@@ -245,6 +251,15 @@ mod tests {
 
     fn wanted(sort: Sort, words: &[&str]) -> Wanted {
         Wanted { sort, place: Place::Anywhere, words: words.iter().map(|word| word.to_string()).collect() }
+    }
+
+    #[test]
+    fn a_file_says_which_folder_of_the_system_it_lies_in() {
+        let home = Path::new("/somewhere/home");
+        assert_eq!(asks_for(home, &home.join("Desktop/a/film.mov")), Some(Permission::Desktop));
+        assert_eq!(asks_for(home, &home.join("Downloads")), Some(Permission::Downloads));
+        assert_eq!(asks_for(home, &home.join("Movies/film.mov")), None);
+        assert_eq!(asks_for(home, Path::new("/elsewhere/Desktop/film.mov")), None);
     }
 
     #[test]

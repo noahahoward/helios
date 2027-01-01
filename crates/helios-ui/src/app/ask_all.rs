@@ -132,8 +132,9 @@ impl App {
         if self.is_asking_all() {
             return;
         }
-        // A task, or the camera, may be waiting for a question of its own.
-        if self.model.borrow().is_running() || self.camera_asks() {
+        // A task, another program at work, or the camera may be waiting for a question of its own.
+        let works = self.model.borrow().is_running() || self.model.borrow().guest().is_some();
+        if works || self.camera_asks() {
             self.ask(|desk| desk.confirm("Helios is busy", "Stop what it is doing first, then try again.", "OK"));
             return;
         }
@@ -202,7 +203,8 @@ impl App {
         if self.is_asking_all() || !self.ask(|desk| desk.confirm("Reset permissions?", detail, "Reset")) {
             return;
         }
-        if self.model.borrow().is_running() {
+        let works = self.model.borrow().can_stop();
+        if works {
             self.model.borrow_mut().stop();
         }
         self.camera_off();

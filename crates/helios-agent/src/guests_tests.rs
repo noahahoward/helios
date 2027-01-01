@@ -515,6 +515,20 @@ fn a_search_of_another_program_never_asks_for_a_folder_and_never_touches_the_wat
     assert!(bench.call(1, "find_files", r#"{"kind":"video","place":"desktop"}"#).unwrap().contains("Holiday.mov"));
 }
 
+/// A number stays known, and the film behind it may lie in a folder that the system asks about again.
+#[test]
+fn a_film_in_a_folder_that_is_not_decided_is_not_looked_through_for_another_program() {
+    let bench = Bench::new(buttons());
+    bench.enter(1);
+    bench.call(1, "find_files", r#"{"kind":"video"}"#).unwrap();
+    bench.permissions.set(|granted| granted.home = Some("/pretended".into()));
+    helios_platform::Permissions::reset(&bench.permissions, helios_platform::Permission::Desktop);
+    let looked = bench.permissions.log().len();
+    let said = bench.call(1, "find_moment", r#"{"file":"f1","what":"a dog"}"#).unwrap_err();
+    assert_eq!(said, "Helios may not look into the Desktop folder yet. The user can allow it in Helios, under Permissions.");
+    assert_eq!(bench.permissions.log().len(), looked, "nothing was asked or looked into");
+}
+
 /// What a program writes was read somewhere else, as far as anybody knows.
 #[test]
 fn an_address_typed_into_a_browser_is_asked_about() {
