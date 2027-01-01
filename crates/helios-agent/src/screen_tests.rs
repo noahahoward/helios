@@ -2368,3 +2368,80 @@ fn a_stop_while_the_plan_is_still_written_ends_all_of_it() {
     });
     assert!(!b.screen.log().contains(&"press italic".into()));
 }
+
+/// "Open Mail and…": by the time the sentence is over, Mail is there. Nothing but opening an app is ever begun early.
+#[test]
+fn an_app_is_opened_while_the_user_still_says_what_to_do_in_it() {
+    let begins = |words: &[&str]| {
+        let b = plans("begins", bold(), &[]);
+        let began: Vec<bool> = words.iter().map(|words| b.answers.begins(words)).collect();
+        assert!(b.asked().is_empty(), "no model is needed for it");
+        (began, b.did())
+    };
+    assert_eq!(
+        begins(&["Open", "Open Mail", "Open Mail and"]),
+        (vec![false, false, true], vec!["app Mail".to_string()]),
+        "only when it is clear that the name is complete"
+    );
+    assert_eq!(begins(&["Hey Helios, open Mail, then write"]).1, ["app Mail"]);
+    for words in [
+        "Don't open Mail and",
+        "I could open Mail and",
+        "Close Mail and",
+        "Delete the mail and",
+        "Open the door and",
+        "Did you open Mail and",
+        "Send the mail and then",
+    ] {
+        assert_eq!(begins(&[words]), (vec![false], vec![]), "{words}");
+    }
+    // Whoever wants to be asked before every step is asked, and that needs the whole sentence.
+    let b = plans("begins-low", bold(), &[]);
+    b.approvals.ask_always_if(|| true);
+    assert!(!b.answers.begins("Open Mail and write") && b.did().is_empty());
+}
+
+/// What types or presses keys waits until the whole plan is there and makes sense.
+#[test]
+fn what_writes_something_waits_for_the_whole_plan() {
+    for (end, writes) in [(r#"{"do":"click","label":"Bold"}],"then":"done"}"#, true), (r#"{"do":"delete_all"}],"then":"done"}"#, false)] {
+        let reply = format!(r#"{{"kind":"use","say":"Wrote it.","steps":[{{"do":"type","into":"Name","text":"Ada"}},⏸{end}"#);
+        let mut all = two_to_press();
+        all.push(control(Role::Field, "Name", 2));
+        let b = plans("waits-whole", all, &[&reply]);
+        b.screen.on_press("Bold", |world| world.find("Bold").unwrap().states.push(helios_platform::State::On));
+        let has_written = || b.screen.world().find("Name").unwrap().value.as_deref() == Some("Ada") || b.input.log().join(" ").contains("Ada");
+        thread::scope(|scope| {
+            let over = scope.spawn(|| from_here(&b, "write Ada into the name and then click bold"));
+            thread::sleep(Duration::from_millis(300));
+            assert!(!b.asked().is_empty() && !has_written(), "too early");
+            b.engine.goes_on.store(true, std::sync::atomic::Ordering::SeqCst);
+            // Long enough for a step, and then it has to end: after a plan that makes no sense the slower way would go on asking.
+            let limit = Instant::now() + Duration::from_millis(700);
+            while !has_written() && Instant::now() < limit {
+                thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(has_written(), writes, "{end}");
+            b.signal.trip(helios_core::StopReason::Hotkey);
+            over.join().unwrap();
+        });
+    }
+}
+
+/// The rest of a plan that turns out to make no sense is not done, and what was done already is not forgotten.
+#[test]
+fn a_plan_that_breaks_in_the_middle_tells_what_was_done() {
+    let reply =
+        r#"{"kind":"use","say":"Done both.","steps":[{"do":"click","label":"Bold"},⏸{"do":"delete_all"},{"do":"click","label":"Italic"}],"then":"done"}"#;
+    let b = plans("breaks", two_to_press(), &[reply, &says("Bold is on.")]);
+    b.screen.on_press("Bold", |world| world.find("Bold").unwrap().states.push(helios_platform::State::On));
+    let log = thread::scope(|scope| {
+        let end = scope.spawn(|| from_here(&b, "click bold and then click italic"));
+        let log = pressed_early(&b, "bold", || ());
+        end.join().unwrap();
+        log
+    });
+    assert!(log.contains(&"press bold".into()) && !b.screen.log().contains(&"press italic".into()));
+    let asked = b.asked();
+    assert!(asked.len() > 1 && asked[1].contains("You clicked"), "what was done is told to whoever goes on");
+}

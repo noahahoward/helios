@@ -9,7 +9,10 @@ use helios_core::{ErrorCode, Json, Problem, StopToken};
 use helios_engine::{Form, Message, Speaker};
 use helios_platform::App;
 use std::{
-    sync::mpsc,
+    sync::{
+        atomic::{AtomicBool, Ordering::SeqCst},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -94,7 +97,25 @@ pub(super) enum Planned {
     Scroll { to: Side, pages: u8 },
 }
 
+/// The steps one after the other, as they become known. As soon as something is wrong with the plan none of the rest comes, also if it waits already.
+struct Arriving<'a> {
+    steps: mpsc::Receiver<Planned>,
+    is_broken: &'a AtomicBool,
+}
+impl Iterator for Arriving<'_> {
+    type Item = Planned;
+    fn next(&mut self) -> Option<Planned> {
+        self.steps.recv().ok().filter(|_| !self.is_broken.load(SeqCst))
+    }
+}
+
 impl Planned {
+    /// Whether it may be done before all of the plan is there. What types, presses keys or goes to a page waits until the whole was read and makes sense.
+    /// A click is judged like any other, with its card if it needs one.
+    fn may_begin(&self) -> bool {
+        matches!(self, Self::Click(_) | Self::OpenApp(_) | Self::Scroll { .. })
+    }
+
     /// For the model and for the log. What is typed is not repeated.
     fn words(&self) -> String {
         match self {
@@ -188,13 +209,12 @@ pub(super) fn begun(reply: &str) -> Option<Vec<Planned>> {
         let Some((end, _)) = end else { break };
         // By the same reading as the whole, so that nothing counts here that would not count there.
         let one = &rest[from..=from + end];
-        steps.extend(read(&format!(r#"{{"kind":"use","say":"","steps":[{one}],"then":"done"}}"#))?.steps);
+        steps.extend(read(&format!(r#"{head}"steps":[{one}],"then":"done"}}"#))?.steps);
         rest = &rest[from + end + 1..];
         if steps.len() > 10 {
             return None; // more than the form allows, from a server that does not keep to it
         }
     }
-    debug_assert!(head.len() < reply.len());
     Some(steps)
 }
 
@@ -391,29 +411,34 @@ impl Answers {
             let looked = began.elapsed();
             // The first step is carried out while the model still writes the next one.
             let (give, steps) = mpsc::channel::<Planned>();
-            let (round, reply) = thread::scope(|scope| {
+            let is_broken = AtomicBool::new(false);
+            let (round, written) = thread::scope(|scope| {
                 let writes = scope.spawn(|| {
-                    let (give, mut given) = (give, 0);
-                    let mut is_sound = true;
-                    let reply = engine.ask(&messages, LONGEST, &form, (&self.signal, stop), &mut |so_far| {
-                        let steps = if is_sound { begun(so_far) } else { return };
-                        is_sound = steps.is_some();
-                        for step in steps.into_iter().flatten().skip(given) {
-                            given += 1;
-                            _ = give.send(step);
-                        }
-                    });
+                    let reply = self.write_plan(engine, &messages, &form, give, &is_broken, stop);
                     (reply, began.elapsed())
                 });
+                let steps = Arriving { steps, is_broken: &is_broken };
                 let round = self.carry_out_plan(engine, seat, steps, by_user, find, (&mut done, &mut settled, record, report), stop);
                 (round, writes.join())
             });
-            let (reply, decided) = reply.map_err(|_| Problem::new(ErrorCode::EngineCrashed))?;
-            let reply = reply?.text;
+            let (reply, decided) = written.map_err(|_| Problem::new(ErrorCode::EngineCrashed))?;
+            let round = round?;
+            let reply = match reply {
+                Ok(reply) => reply,
+                // What was done for it already must not be forgotten, or it would be done once more. The engine here comes back by itself. A server that is
+                // gone does not, so then the order ends and the history says how far it came.
+                Err(problem) if matches!(engine, Engine::Here(_)) && problem.code != ErrorCode::Stopped && !done.is_empty() => {
+                    self.journal.note("helios", || format!("the plan broke off: {} {}", problem.message(), problem.detail));
+                    break;
+                }
+                Err(problem) => return Err(problem),
+            };
             self.journal.note(&engine.name(), || {
                 format!("(plans ahead, looked {looked:.1?}, decided {:.1?}{}) {reply}", decided - looked, if was_read { ", read before" } else { "" })
             });
-            let round = round?;
+            if is_broken.load(SeqCst) {
+                break;
+            }
             // What was begun has been done, also if the rest of it makes no sense. Then the slower way goes on from there.
             let Some(plan) = read(&reply) else { break };
             if plan.steps.is_empty() {
@@ -446,6 +471,42 @@ impl Answers {
             "[{mark} begins: what you have done for this already, all at once]\n{}\n[{mark} ends]\nLook at the screen as it is now. Do only what is still missing of what the user wants, and do nothing of this again. If nothing is missing, answer.",
             done.join("\n")
         )))
+    }
+
+    /// Has the model write the plan, and hands over what may begin before all of it is there and checked. The rest follows as soon as it is.
+    fn write_plan(
+        &self,
+        engine: &Engine,
+        messages: &[Message],
+        form: &Form,
+        give: mpsc::Sender<Planned>,
+        is_broken: &AtomicBool,
+        stop: StopToken,
+    ) -> Result<String, Problem> {
+        let mut given: Vec<Planned> = vec![];
+        let reply = engine.ask(messages, LONGEST, form, (&self.signal, stop), &mut |so_far| {
+            if is_broken.load(SeqCst) {
+                return;
+            }
+            // An engine that has fallen over writes the whole answer once more, and it may be another one.
+            match begun(so_far).filter(|steps| steps.len() < given.len() || steps.starts_with(&given)) {
+                None => is_broken.store(true, SeqCst),
+                Some(steps) => {
+                    for step in steps.into_iter().skip(given.len()).take_while(Planned::may_begin) {
+                        given.push(step.clone());
+                        _ = give.send(step);
+                    }
+                }
+            }
+        });
+        let whole = reply.as_ref().ok().and_then(|reply| read(&reply.text));
+        match whole.filter(|plan| plan.steps.starts_with(&given)) {
+            Some(plan) => plan.steps.into_iter().skip(given.len()).for_each(|step| _ = give.send(step)),
+            // Something else than an order has no steps, and that is no fault.
+            None if given.is_empty() => {}
+            None => is_broken.store(true, SeqCst),
+        }
+        reply.map(|reply| reply.text)
     }
 
     /// Reads the window in front again and again, as long as the user speaks or types, and has the engine read it whenever it has changed.
@@ -486,7 +547,7 @@ impl Answers {
         &self,
         engine: &Engine,
         seat: &mut Seat,
-        steps: mpsc::Receiver<Planned>,
+        steps: Arriving,
         by_user: &str,
         find: &dyn Fn(&str) -> Option<String>,
         (done, settled, record, report): (&mut Vec<String>, &mut Vec<Switched>, &mut Record, &dyn Fn(Phase)),
@@ -499,7 +560,7 @@ impl Answers {
         let mut menu: Option<String> = None;
         // Whoever looks once more must not take back what the same order has just brought about. Within one plan it may be meant.
         let before = settled.clone();
-        for (number, planned) in steps.iter().enumerate() {
+        for (number, planned) in steps.enumerate() {
             let planned = &planned;
             self.signal.check(stop)?;
             if seat.work.was_told_no() || seat.instead(by_user).is_some() || !seat.may_go_on(stop) {

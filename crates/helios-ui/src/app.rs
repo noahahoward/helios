@@ -2026,8 +2026,14 @@ mod tests {
     struct Worker {
         ends: Mutex<mpsc::Receiver<Phase>>,
         seen: Mutex<Vec<(&'static str, NewTask)>>,
+        /// The half sentences it was given, and the first word from which on it begins with something.
+        begun: Mutex<Vec<String>>,
     }
     impl Runner for Worker {
+        fn begins(&self, so_far: &str) -> bool {
+            self.begun.lock().unwrap().push(so_far.into());
+            so_far.contains(" and")
+        }
         fn run(&self, task: NewTask, _: StopToken, report: &dyn Fn(Phase)) {
             self.seen.lock().unwrap().push(("run", task));
             while let Ok(phase) = self.ends.lock().unwrap().recv_timeout(Duration::from_secs(5)) {
@@ -2084,7 +2090,7 @@ mod tests {
             settings.set(&KEEP_IN_MENU_BAR, &false).unwrap();
             settings.set(&KNOWS_HELIOS, &known).unwrap();
             let (end, ends) = mpsc::channel();
-            let worker = Arc::new(Worker { ends: Mutex::new(ends), seen: Mutex::default() });
+            let worker = Arc::new(Worker { ends: Mutex::new(ends), seen: Mutex::default(), begun: Mutex::default() });
             let (desk, shortcuts, permissions) = (Rc::new(FakeDesk::default()), FakeShortcuts::default(), FakePermissions::default());
             let voice = FakeVoice::default();
             let slate = marks::FakeSlate::default();

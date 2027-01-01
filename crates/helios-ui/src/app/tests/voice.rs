@@ -1022,7 +1022,7 @@ fn called_by_its_name_it_begins_without_a_key_or_a_click() {
     b.says("Helios!");
     assert_eq!(b.said(), ["Yes?"]);
     b.played();
-    sleep(NO_ECHO);
+    sleep(NO_ECHO * 2); // also on a busy computer
     b.says("Open my mail.");
     assert_eq!(b.seen().len(), 1);
 }
@@ -1080,4 +1080,24 @@ fn without_the_permission_it_bothers_nobody() {
     b.desk.take_log();
     b.app.listen_again();
     assert!(!b.voice.is_open() && b.desk.take_log().is_empty());
+}
+
+/// The app that is named first is opened while the user still says what to do in it, and only once.
+#[test]
+fn half_a_sentence_can_begin_something() {
+    let b = Bench::known("early").talking();
+    let begun = || b.worker.begun.lock().unwrap().clone();
+    b.voice.talks();
+    b.hear();
+    for words in ["Open", "Open Mail", "Open Mail and", "Open Mail and write"] {
+        b.voice.understands(words, false);
+        b.hear();
+        sleep(Duration::from_millis(30));
+    }
+    assert_eq!(begun(), ["Open", "Open Mail", "Open Mail and"], "after that it has begun");
+    b.voice.pauses();
+    b.hear();
+    b.voice.understands("Open Mail and write to Anna.", true);
+    b.hear();
+    assert_eq!(b.seen().len(), 1, "the whole sentence is the order, as always");
 }

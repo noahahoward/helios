@@ -177,6 +177,8 @@ pub struct VoiceControl {
     learns: bool,
     /// It only listens to what is said to it by its name, for whoever cannot press anything to begin.
     waits_for_name: bool,
+    /// Something was said since the microphone was opened. What comes first after somebody has opened it by hand is certainly for Helios.
+    has_heard: bool,
     /// It was called and has asked what there is. Until then the next sentence is for it, and only that one.
     called_until: Option<Instant>,
     /// So long somebody may be silent in the middle of a sentence.
@@ -225,6 +227,7 @@ impl VoiceControl {
             can_judge: false,
             learns: false,
             waits_for_name: false,
+            has_heard: false,
             called_until: None,
             patience: UTTERANCE_PAUSE,
             awake_until: None,
@@ -257,6 +260,16 @@ impl VoiceControl {
         }
     }
 
+    /// What was said so far in the sentence that goes on now, if it is certain that it is for Helios: the key is down, it was called by its name, or it
+    /// is the first thing after somebody has begun to talk to it. Whose voice it is shows only at the end, so with "Only my voice" the key has to be down.
+    pub fn meant_so_far(&self) -> Option<String> {
+        let one = self.utterances.last().filter(|one| one.ended.is_none() && one.is_somebody && self.scene == Scene::Idle && !self.learns)?;
+        let name = called(&one.words);
+        let is_first = !self.waits_for_name && !self.has_heard && !self.echo.is_near(one.began);
+        let is_meant = one.is_held || !self.knows.tells_apart() && (name.is_some() || is_first || self.called_until.is_some_and(|until| one.last < until));
+        is_meant.then(|| name.unwrap_or_else(|| one.words.trim().to_string())).filter(|words| !words.is_empty())
+    }
+
     /// The microphone is open or opening, whatever else goes on.
     pub fn is_open(&self) -> bool {
         self.microphone != Microphone::Closed
@@ -282,6 +295,7 @@ impl VoiceControl {
         self.microphone = Microphone::Opening;
         self.ear = Ear::default();
         self.ignores_since = None;
+        self.has_heard = false;
         (self.last_clip, self.last_use) = (now, now);
         Ok(())
     }
@@ -647,6 +661,7 @@ impl VoiceControl {
     fn settle(&mut self, at: usize, by: By, now: Instant) -> Option<Order> {
         let one = self.utterances.remove(at);
         let text = one.words.trim();
+        self.has_heard |= !text.is_empty();
         if plain(text).is_empty() {
             self.go_on(now);
             return None;

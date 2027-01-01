@@ -7,8 +7,7 @@ what has changed for the user goes into `CHANGELOG.md`.
 
 Ideas from [BUA Dive](https://github.com/AliSharjeell/BUADive) (MIT), to be built our own way on the planner:
 
-- [ ] **Begin while the user still speaks.** "Open YouTube and…" can open YouTube before the sentence is over. Only what is certain by then and does no harm:
-      opening an app, a site or a tab. Never a click, a text or anything a rule asks about, and if the sentence ends differently, nothing of it counts.
+- [ ] **Begin while the user still speaks:** an app that is named first is opened early. Still missing: a new tab, and trying it with a real voice.
 - [ ] **Change one's mind.** "Scratch that" drops what runs, "after that…" puts something behind it, and an order in between is done first and then the
       old one goes on where it was, after a new look at the screen.
 

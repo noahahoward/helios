@@ -2398,6 +2398,24 @@ impl Runner for Answers {
         }
     }
 
+    fn begins(&self, so_far: &str) -> bool {
+        let Some(screen) = self.screen.as_ref().filter(|screen| self.plans_ahead && !screen.hand.approvals.asks_always()) else { return false };
+        let Some(app) = tools::opens_first(so_far, &|name| self.hands.find_app(name)) else { return false };
+        // Somebody who may not see the screen has to do nothing in an app, and a task that runs has the screen.
+        if !self.engines.choose().is_ok_and(|engine| engine.works())
+            || lock(&self.added).is_some()
+            || screen.hand.arbiter.current().is_some_and(|hold| hold != helios_core::Hold::Voice)
+        {
+            return false;
+        }
+        let call = Call::OpenApp(app);
+        let told = self.carry_out(&call, &Known { by_user: so_far, outside: false, here: "" }, self.signal.token());
+        self.journal.note("helios", || {
+            format!("{} (while the user still speaks): {}", call.words(), told.as_ref().map_or_else(|problem| problem.message(), |told| told.line.clone()))
+        });
+        told.is_ok_and(|told| told.is_done)
+    }
+
     fn read_ahead(&self, from: Option<&App>, is_wanted: &dyn Fn() -> bool) {
         self.keep_reading(from, is_wanted);
     }

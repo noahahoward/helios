@@ -67,6 +67,8 @@ pub(super) struct Voice {
     began: Cell<Instant>,
     /// The stops that voice knows of. If there are more, it has to end.
     stops: Cell<u64>,
+    /// What was tried last for the sentence that goes on, and whether something was begun for it. A new one for every sentence.
+    early: RefCell<(String, Arc<AtomicBool>)>,
     /// The user has ended it by hand, so it does not come back by itself.
     is_resting: Cell<bool>,
     /// The model was asked to load while the user still speaks.
@@ -148,6 +150,7 @@ impl Voice {
             clip: Cell::default(),
             computer_speaks: parts.languages,
             stops: Cell::new(arbiter.stops()),
+            early: RefCell::default(),
             is_resting: Cell::default(),
             control: RefCell::new(control),
             news,
@@ -637,8 +640,14 @@ impl App {
         }
         let is_on = voice.state() != State::Off;
         match voice.state() {
-            State::Hearing(_) => self.read_ahead(self.speaks_from()),
-            _ if !self.bar_is_open.get() => self.reads_ahead.borrow().store(false, std::sync::atomic::Ordering::SeqCst),
+            State::Hearing(_) => {
+                self.begin_early(voice);
+                self.read_ahead(self.speaks_from());
+            }
+            _ if !self.bar_is_open.get() => {
+                voice.early.take();
+                self.reads_ahead.borrow().store(false, std::sync::atomic::Ordering::SeqCst);
+            }
             _ => {}
         }
         if let Some(beside) = self.beside.get().filter(|_| !voice.is_open()) {
@@ -670,6 +679,24 @@ impl App {
         if let Some(tray) = &*self.tray.borrow() {
             tray.set_voice(voice.sign());
         }
+    }
+
+    /// "Open Messages and…" opens it while the user goes on speaking. Once for a sentence, and only if it is certain that it is for Helios.
+    fn begin_early(&self, voice: &Voice) {
+        let Some(words) = voice.control.borrow().meant_so_far() else { return };
+        let mut early = voice.early.borrow_mut();
+        if early.0 == words || early.1.load(SeqCst) {
+            return;
+        }
+        let Some(runner) = self.model.borrow().reader() else { return };
+        early.0.clone_from(&words);
+        let has_begun = early.1.clone();
+        std::thread::spawn(move || {
+            // Two sayings of the same sentence can come close together.
+            if !has_begun.swap(true, SeqCst) && !runner.begins(&words) {
+                has_begun.store(false, SeqCst);
+            }
+        });
     }
 
     // Settings

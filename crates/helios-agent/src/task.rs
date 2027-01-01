@@ -137,6 +137,11 @@ pub trait Runner: Send + Sync {
     fn add(&self, addition: NewTask) -> Option<NewTask>;
     /// The user has pressed a shortcut of Helios. That is not taking over.
     fn shortcut(&self) {}
+    /// What the user has said so far, in the middle of a sentence that is certainly for Helios. True if something was begun for it already. It has to be
+    /// harmless and certain, because the sentence may still end in another way.
+    fn begins(&self, _so_far: &str) -> bool {
+        false
+    }
     /// The user has begun to speak or to type. Until this is no longer wanted, the window in front is read ahead, so that the order
     /// itself meets a model that has seen the screen already. `from`: where they were, while Helios' own window is in front.
     fn read_ahead(&self, _from: Option<&helios_platform::App>, _is_wanted: &dyn Fn() -> bool) {}

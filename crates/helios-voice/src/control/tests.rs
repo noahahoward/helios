@@ -1567,3 +1567,30 @@ fn a_call_counts_for_one_sentence_and_not_for_ever() {
     assert_eq!(rig.says(2, "never mind"), vec![Order::Command(Command::Stop)]);
     assert!(is_judged(rig.says(3, "we should paint the kitchen")), "after a never mind");
 }
+
+/// Something may be begun before a sentence is over only if it is certain that it is meant for Helios.
+#[test]
+fn words_count_early_only_if_they_are_certainly_for_helios() {
+    let early = |rig: &mut Rig, number: u32, words: &str| {
+        rig.sound(VOICE, 400);
+        rig.words(number, words, false);
+        rig.control.meant_so_far()
+    };
+    // The first thing that is said after voice was begun by hand.
+    let mut rig = Rig::new(true);
+    assert_eq!(early(&mut rig, 1, "open mail and").as_deref(), Some("open mail and"));
+    rig.sound(QUIET, 720);
+    rig.words(1, "open mail and wait", true);
+    assert_eq!(early(&mut rig, 2, "open mail and"), None, "later it may be said to somebody else");
+    rig.sound(QUIET, 720);
+    rig.words(2, "open mail and wait", true);
+    assert_eq!(early(&mut rig, 3, "Helios, open mail and").as_deref(), Some("open mail and"));
+    // While it waits for its name, only with it.
+    let mut rig = waiting();
+    assert_eq!(early(&mut rig, 1, "open mail and"), None);
+    // With the key held down.
+    let mut rig = Rig::off();
+    rig.control.hold(rig.now).unwrap();
+    rig.mic(Mic::Open { echo_is_removed: true, device: device("desk") });
+    assert_eq!(early(&mut rig, 1, "open mail and").as_deref(), Some("open mail and"));
+}
