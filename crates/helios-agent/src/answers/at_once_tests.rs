@@ -21,3 +21,17 @@ fn reads_a_plan_and_takes_none_that_makes_no_sense() {
         assert_eq!(read(wrong), None, "{wrong}");
     }
 }
+
+#[test]
+fn only_a_bare_button_has_an_opposite() {
+    for (label, other) in [
+        ("Play", Some("pause")),
+        ("Pause (k)", Some("play")),
+        ("Unmute", Some("mute")),
+        ("Play video", Some("pause")),
+        ("Play the cats", None),
+        ("Playlist", None),
+    ] {
+        assert_eq!(opposite(label), other, "{label}");
+    }
+}
