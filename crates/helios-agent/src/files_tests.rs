@@ -242,6 +242,22 @@ fn run_and_see(b: &Bench, words: &str, then: &(dyn Fn(&Phase) + Sync)) -> Vec<Ph
     phases.into_inner().unwrap()
 }
 
+/// "What does my TextEdit document say?": it looked for a file called TextEdit and told of the newest files instead.
+#[test]
+fn a_name_that_no_file_has_but_an_open_app_is_said_to_be_that_app() {
+    let find = |name: &str| format!(r#"{{"say":"","do":"find_files","kind":"document","place":"anywhere","name":"{name}"}}"#);
+    for (name, is_told) in [("TextEdit", true), ("textedit document", true), ("Holiday", false)] {
+        let (b, _) = bench("folder-app", &[&find(name), &claims("I did not find it.", "not done")], &[NEW]);
+        b.last("what does my TextEdit document say?");
+        let told = b.asked()[1].contains("TextEdit is an app that is open");
+        assert_eq!(told, is_told, "{name}: {}", b.asked()[1]);
+    }
+    // A file that has the name is the file.
+    let (b, _) = bench("folder-app-file", &[&find("TextEdit"), &claims("There it is.", "nothing")], &["TextEdit tips.pdf"]);
+    b.last("where is my file about TextEdit?");
+    assert!(!b.asked()[1].contains("is an app that is open"), "{}", b.asked()[1]);
+}
+
 const WAITS: &str = "macOS asks whether Helios may look into your Desktop folder. Answer that question and Helios goes on. Stop ends the wait.";
 
 fn finds(files: &Pretended) -> usize {

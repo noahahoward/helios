@@ -220,6 +220,11 @@ pub fn screen(
     cursor: Option<Arc<dyn Leads>>,
 ) -> Screen {
     let fingers = Arc::new(Fingers::new(input.clone(), arbiter.clone()));
+    let kept = settings.clone();
+    let named = settings.clone();
+    let logins = helios_agent::Logins::new(move || kept.get(&helios_core::settings::FILLS_LOGINS), move || named.get(&helios_core::settings::LOGIN_KEYS));
+    let keeps = logins.clone();
+    fingers.keep_back(move |keys| keeps.keeps(&MacApps, keys));
     // Whatever holds Helios also takes its hands off the keys, on the thread that holds it.
     let held = fingers.clone();
     arbiter.on_change(move |hold| {
@@ -249,6 +254,7 @@ pub fn screen(
         own_pid: std::process::id(),
         typed_over: Default::default(),
         signed_in: Default::default(),
+        logins,
         allowance: helios_agent::Allowance::new(helios_mac::permissions()),
     };
     let finder = helios_agent::finder::Pointer::new(pointer(&finds_with).keeper().clone(), signal.clone());

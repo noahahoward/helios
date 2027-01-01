@@ -141,6 +141,14 @@ pub(crate) fn needed(elements: &[Element]) -> Option<Need> {
     [Need::Password, Need::Code, Need::Robot].into_iter().find(|need| all.contains(need))
 }
 
+/// A password the user has already, and not one that they are to think up: only one field for it, and nothing says that it is new.
+pub(crate) fn has_a_login(elements: &[Element]) -> bool {
+    const NEW: &str = "new|create|choose|confirm|repeat|retype|again|re-enter|set|register|sign up|signup";
+    let mut fields = elements.iter().zip(secrets(elements)).filter(|(element, is_secret)| of(element, *is_secret) == Some(Need::Password));
+    let (Some((field, _)), None) = (fields.next(), fields.next()) else { return false };
+    !is_called(field, NEW)
+}
+
 /// A field for a secret, also one that cannot be seen or used just now: scrolled out of sight, or greyed out while it is sent. A
 /// frame of a robot check does not count: some stay on the page, unseen, after it is passed.
 pub(crate) fn lingers(elements: &[Element]) -> bool {

@@ -124,6 +124,30 @@ fn a_way_that_shows_an_error_is_left_for_the_ordinary_way() {
     assert!(b.did().is_empty(), "it is not tried again");
 }
 
+/// Some sites take seconds for their first word. As long as the browser loads, the results can still come, and the ordinary way would take longer still.
+#[test]
+fn a_slow_site_is_waited_for_as_long_as_the_browser_loads() {
+    for (name, comes) in [("ways-slow", true), ("ways-never", false)] {
+        let b = learned(name);
+        let screen = b.screen.clone();
+        *lock(&b.hands.4) = Some(Box::new(move || {
+            screen.world().tree.elements.insert(0, control(Role::Button, "Stop", 9));
+            let screen = screen.clone();
+            thread::spawn(move || {
+                if comes {
+                    thread::sleep(crate::act::PAGE_COMES + Duration::from_millis(600));
+                    screen.world().tree.elements = vec![in_page(Role::Heading, "Pasta", 0, "https://www.allrecipes.com/search?q=pasta")];
+                }
+            });
+        }));
+        let end = from_here(&b, "find pasta on allrecipes");
+        if comes {
+            assert!(end.text().contains("These are the results"), "{end:?}");
+        }
+        assert_eq!(kept(&b), one(if comes { 2 } else { 1 }, 0, false), "{name}: a slow site is no wrong address");
+    }
+}
+
 #[test]
 fn what_the_user_calls_wrong_is_not_used_again() {
     let b = learned("way-wrong");

@@ -10,6 +10,8 @@ use std::{
 
 pub(super) const MOST_WAITS: usize = 3;
 const DONE_THEIR_PART: &str = "The user has done their part. Look at the screen as it is now, and go on with the task.";
+const ASKED_THE_MANAGER: &str =
+    "I have asked your password manager. If it wants something from you, please do that, or sign in yourself. I will go on when you are done.";
 const SAID_SOMETHING: &str = "The wait is over, because the user has said something. Look at the screen as it is now.";
 const LOOK_EVERY: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 1000 });
 const STILL: Duration = Duration::from_millis(if cfg!(test) { 150 } else { 2000 });
@@ -112,9 +114,29 @@ impl Answers {
         if let Some(scene) = seat.scene() {
             hand.signed_in.waited(&app, scene);
         }
+        // Before anything is asked: whoever answers a card uses the mouse, and takes nothing over by that.
         let hands_off = seat.hands_off();
+        let login = seat.scene().and_then(|scene| hand.logins.here(&*hand.apps, scene).map(|login| (login.request(&seat.work.task, scene), login)));
+        let has_filled = match login {
+            Some((request, login)) => match hand.approvals.ask(request, stop) {
+                answer if answer.is_yes() => {
+                    self.signal.check(stop)?;
+                    login.fill(&hand, &app, |scene| scene.page_in_front() == place.page && place.is(scene))
+                }
+                // They want something else, which the task has to hear.
+                approval::Answer::Instead(words) => {
+                    if let Some(added) = lock(&self.added).as_mut() {
+                        added.push_back(NewTask::new(words));
+                    }
+                    false
+                }
+                _ => false,
+            },
+            None => false,
+        };
+        self.signal.check(stop)?;
         self.journal.note("helios", || format!("waits for the user in {}", app.name));
-        report(Phase::Helper(need.words().into()));
+        report(Phase::Helper(if has_filled { ASKED_THE_MANAGER } else { need.words() }.into()));
         let since = Instant::now();
         // What the window has looked like, and since when.
         let mut still: Option<(u64, Instant)> = None;

@@ -120,6 +120,7 @@ impl Bench {
             own_pid: 1,
             typed_over: Default::default(),
             signed_in: Default::default(),
+            logins: Default::default(),
             allowance: crate::Allowance { permissions: Arc::new(permissions.clone()), every: Duration::from_millis(10), most: Duration::from_millis(300) },
         };
         let seen = Arc::new(Seen::default());

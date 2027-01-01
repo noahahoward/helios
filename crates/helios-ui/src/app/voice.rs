@@ -2,11 +2,11 @@
 //!
 //! The rule above all others: the microphone is never open and Helios never speaks without the orb on the screen. So the orb
 //! comes first and goes last, and whether it is there follows only from what voice really does. The one exception is in `mouth.rs`.
-use super::*;
 use super::{
     aside::Back,
     know::{Know, Knows},
 };
+use super::{card::Takes, *};
 use crate::languages;
 use helios_agent::{Asks, NewTask, Reply, TaskOrigin};
 use helios_core::{
@@ -441,8 +441,9 @@ impl App {
         control.set_scene(match self.approvals.card().map(|card| matches!(card.asks, Asks::Question(_)) && card.from.is_none()) {
             Some(true) => Scene::Question,
             Some(false) => match aloud {
-                Some((number, false)) => Scene::Consent(number),
-                Some((number, true)) => Scene::Hand(number),
+                Some((number, Takes::Voice)) => Scene::Consent(number),
+                Some((number, Takes::OwnVoice)) => Scene::OwnVoice(number),
+                Some((number, Takes::Hand)) => Scene::Hand(number),
                 None => Scene::Approval,
             },
             None if is_running => Scene::Working,
@@ -546,7 +547,13 @@ impl App {
             }
             Order::Allowed(number) => {
                 // It may be another card by now, or one that nobody can have seen yet.
-                if self.card_for_voice() != Some(number) || !self.approvals.allow_aloud(number) {
+                let is_allowed = match self.card_aloud() {
+                    Some((shown, Takes::Voice)) if shown == number => self.approvals.allow_aloud(number),
+                    // Only a voice that is certainly the user's gets here, see `Scene::OwnVoice`.
+                    Some((shown, Takes::OwnVoice)) if shown == number => self.approvals.allow_by_own_voice(number),
+                    _ => false,
+                };
+                if !is_allowed {
                     self.ask_yes_or_no(voice);
                 }
             }

@@ -17,6 +17,15 @@ fn key_sign(sign: Sign) -> KeySign {
     }
 }
 
+/// What a yes to a card takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Takes {
+    Voice,
+    /// Only for a login: a voice that is certainly the user's.
+    OwnVoice,
+    Hand,
+}
+
 impl App {
     pub(super) fn connect_card(&self) {
         connect!(self, self.card_window,
@@ -155,7 +164,7 @@ impl App {
 
     /// The card that a spoken yes may answer: the talk began by voice, the card is on the screen, and it is about nothing that takes a hand.
     pub(super) fn card_for_voice(&self) -> Option<u64> {
-        self.card_aloud().filter(|(_, takes_a_hand)| !takes_a_hand).map(|(number, _)| number)
+        self.card_aloud().filter(|(_, takes)| *takes == Takes::Voice).map(|(number, _)| number)
     }
 
     /// Reads the card aloud if the talk began by voice. Not that of another program, which nobody has asked for. That can fail: somebody speaks, or spoken replies are switched off.
@@ -164,7 +173,7 @@ impl App {
         if let Asks::Approval(request) = &card.asks
             && self.model.borrow().began_aloud()
         {
-            let (essence, rest) = words::card_aloud(request);
+            let (essence, rest) = words::card_aloud(request, self.knows_the_user());
             self.say_with(helios_voice::Reply::Question, true, |control| control.read_card(card.number, (&essence, &rest), Instant::now()));
         }
     }
@@ -174,13 +183,24 @@ impl App {
         self.voice.as_ref()?.control.borrow().heard(self.card_shown.get()?)
     }
 
-    /// The card on the screen in a talk that began by voice, which a spoken no may answer, and whether a yes takes a hand. It also does as long as
+    /// The card on the screen in a talk that began by voice, which a spoken no may answer, and what a yes takes. A hand also as long as
     /// nobody has heard what it is about.
-    pub(super) fn card_aloud(&self) -> Option<(u64, bool)> {
+    pub(super) fn card_aloud(&self) -> Option<(u64, Takes)> {
         let card = self.approvals.card().filter(|card| self.card_shown.get() == Some(card.number) && card.from.is_none())?;
         let Asks::Approval(request) = &card.asks else { return None };
         let was_heard = self.card_heard().is_some_and(|heard| heard >= Heard::Essence);
-        self.model.borrow().began_aloud().then(|| (card.number, request.takes_a_hand() || !was_heard))
+        let takes = match request {
+            _ if !was_heard => Takes::Hand,
+            login if login.is_login() && self.knows_the_user() => Takes::OwnVoice,
+            request if request.takes_a_hand() => Takes::Hand,
+            _ => Takes::Voice,
+        };
+        self.model.borrow().began_aloud().then_some((card.number, takes))
+    }
+
+    /// Helios has learned the voice of the user and can tell it from others right now.
+    fn knows_the_user(&self) -> bool {
+        self.voice.as_ref().is_some_and(|voice| voice.control.borrow().tells_apart())
     }
 
     /// In front of everything, with the keyboard. Not while the bar or a dialog stands over it.

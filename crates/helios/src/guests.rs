@@ -227,6 +227,7 @@ mod tests {
                 own_pid: 1,
                 typed_over: Default::default(),
                 signed_in: Default::default(),
+                logins: Default::default(),
                 allowance: helios_agent::Allowance::new(Arc::new(permissions)),
             };
             let bridge = Arc::new(Bridge::default());

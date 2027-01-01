@@ -57,6 +57,9 @@ pub struct Fact {
 /// The name of the fact that one yes is for many clicks.
 pub(crate) const REPEATS: &str = "And then";
 
+/// The name of the fact that this one is about a login, and who fills it in.
+pub(crate) const FILLS: &str = "It comes from";
+
 /// One action that needs the user's yes. There is no place in it for what the model says about the action.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
@@ -77,8 +80,14 @@ impl Request {
         self.assessment.category
     }
 
+    /// The password manager of the user is to fill in a login. Only Helios itself asks for that, in `logins`.
+    pub fn is_login(&self) -> bool {
+        self.category() == Category::Credential && self.facts.iter().any(|fact| fact.name == FILLS)
+    }
+
     pub fn title(&self) -> String {
         match self.category() {
+            Category::Credential if self.is_login() => "Fill in your login?",
             Category::Send => "Send this message?",
             Category::Submit => "Submit this form?",
             Category::Delete => "Delete this?",
@@ -604,6 +613,16 @@ impl Approvals {
             let Asks::Approval(request) = &open.card.asks else { return None };
             let was_there = open.appeared.is_some_and(|appeared| appeared.elapsed() >= waits);
             (was_there && !request.takes_a_hand() && open.card.from.is_none()).then_some(Verdict::Answer(Answer::Once))
+        })
+    }
+
+    /// A yes to a login, by a voice that was recognised as the user's beyond doubt. Whoever calls this has made sure of that, and that the user has
+    /// let Helios learn their voice. Everything else that takes a hand still does.
+    pub fn allow_by_own_voice(&self, number: u64) -> bool {
+        self.decide(number, |open, waits| {
+            let Asks::Approval(request) = &open.card.asks else { return None };
+            let was_there = open.appeared.is_some_and(|appeared| appeared.elapsed() >= waits);
+            (was_there && request.is_login() && open.card.from.is_none()).then_some(Verdict::Answer(Answer::Once))
         })
     }
 

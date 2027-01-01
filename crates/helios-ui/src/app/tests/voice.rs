@@ -661,6 +661,62 @@ fn what_takes_a_hand_is_never_allowed_by_voice() {
     }
 }
 
+/// The one exception: a login from the password manager, and only in a voice that is certainly the user's.
+#[test]
+fn a_login_can_be_allowed_by_the_users_own_voice_and_by_no_other() {
+    use helios_platform::By;
+    use helios_voiceprint::{Known, Voiceprint};
+    let yes = "Yes, please do that for me now.";
+    // Whose voice, whether Helios knows the user's, whether it is about a login, and whether that is enough.
+    for (by, is_known, is_login, is_enough) in [
+        (By::CertainlyUser, true, true, true),
+        (By::User, true, true, false),
+        (By::Unknown, true, true, false),
+        (By::SomebodyElse, true, true, false),
+        (By::CertainlyUser, false, true, false),
+        (By::CertainlyUser, true, false, false),
+    ] {
+        let b = Bench::known("voice-login").talking();
+        if is_known {
+            let knows = helios_voice::Acquaintance::default();
+            knows.set_user(Known::new(vec![Voiceprint::new(vec![1.0; 256]).unwrap()]));
+            b.app.voice.as_ref().unwrap().control.borrow_mut().set_acquaintance(knows);
+        }
+        b.says("read my new mail");
+        b.until("it runs", |b| b.seen().len() == 1);
+        let (approvals, token) = {
+            let model = b.app.model.borrow();
+            (model.approvals.clone(), model.signal.token())
+        };
+        let mut request = super::card::request(Category::Credential);
+        if is_login {
+            request.facts = vec![helios_agent::Fact { name: "It comes from", value: "1Password".into() }];
+        }
+        assert_eq!(request.is_login(), is_login);
+        let asked = std::thread::spawn(move || approvals.ask(request, token));
+        b.until("a card", |b| b.app.card_shown.get().is_some());
+        b.hear();
+        assert!(b.app.card_window.get_takes_a_hand(), "the button stays red");
+        let read = b.hears_out();
+        assert_eq!(read.contains("Only your own voice counts"), is_known && is_login, "{read}");
+        b.until_ready();
+        sleep(NO_ECHO);
+        b.voice.talks();
+        b.voice.pauses();
+        b.hear();
+        b.voice.understands_by(yes, true, by);
+        b.hear();
+        if is_enough {
+            assert_eq!(b.answer(asked), Answer::Once);
+            continue;
+        }
+        b.still_asks(&asked, &format!("{by:?}, known: {is_known}, login: {is_login}"));
+        b.hears_out();
+        b.app.card_window.invoke_refuse();
+        assert_eq!(b.answer(asked), Answer::No);
+    }
+}
+
 /// A word about a task that was typed does not open the way for a yes.
 #[test]
 fn an_addition_by_voice_makes_no_talk_by_voice() {

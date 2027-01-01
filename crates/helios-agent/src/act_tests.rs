@@ -46,6 +46,7 @@ impl Bench {
             own_pid: 1,
             typed_over: Default::default(),
             signed_in: Default::default(),
+            logins: Default::default(),
             allowance: {
                 let permissions = helios_test::FakePermissions::default();
                 permissions.set(|granted| granted.all = true);

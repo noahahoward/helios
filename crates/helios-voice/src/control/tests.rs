@@ -1770,6 +1770,49 @@ fn with_only_my_voice_a_yes_has_to_be_long_enough_to_know_the_voice() {
     assert_eq!(says("no", By::Unknown), [Order::Refused(3, None)], "a no harms nobody");
 }
 
+/// A login is filled in after a yes in the voice of the user alone. A short yes, a voice that only may be theirs, a key that is held down and a stranger
+/// who was let through are all not enough.
+#[test]
+fn a_login_takes_a_yes_that_is_certainly_in_the_voice_of_the_user() {
+    let yes = "Yes, please do that for me now.";
+    let says = |text: &str, by, is_final: bool, is_known: bool| {
+        let mut rig = if is_known { only_mine(&["desk"]).0 } else { Rig::new(true) };
+        rig.control.set_scene(Scene::OwnVoice(3));
+        rig.sound(VOICE, 400);
+        rig.sound(QUIET, 720);
+        rig.words_by(1, text, is_final, by);
+        if !is_final {
+            rig.sound(QUIET, FINAL_WORDS.as_millis() as u32 + 100);
+        }
+        std::mem::take(&mut rig.orders)
+    };
+    assert_eq!(says(yes, By::CertainlyUser, true, true), [Order::Allowed(3)]);
+    assert_eq!(says(yes, By::User, true, true), [Order::LongerYes], "it may be somebody who sounds alike");
+    assert_eq!(says("yes", By::Unknown, true, true), [Order::LongerYes]);
+    assert_eq!(says(yes, By::SomebodyElse, true, true), [Order::SomebodyElse]);
+    assert!(!says(yes, By::CertainlyUser, false, true).contains(&Order::Allowed(3)), "it may have gone on");
+    // Nobody has told Helios how the user sounds.
+    for by in [By::Unknown, By::User, By::CertainlyUser] {
+        assert_eq!(says(yes, by, true, false), [Order::ConfirmOnScreen], "{by:?}");
+    }
+    assert_eq!(says("no", By::Unknown, true, true), [Order::Refused(3, None)], "a no harms nobody");
+    assert_eq!(says("no, I do it myself", By::Unknown, true, true), [Order::Refused(3, Some("I do it myself".into()))]);
+    assert_eq!(says("what is that?", By::User, true, true), [Order::YesOrNo]);
+    assert_eq!(says("stop", By::Unknown, true, true), [Order::Command(Command::Stop)]);
+}
+
+/// Whoever holds the key down can be anybody who stands at the computer.
+#[test]
+fn a_held_key_does_not_stand_for_the_voice_at_a_login() {
+    let (mut rig, _) = only_mine(&["desk"]);
+    rig.control.set_scene(Scene::OwnVoice(3));
+    rig.control.hold(rig.now).unwrap();
+    rig.sound(VOICE, 400);
+    rig.control.release(rig.now);
+    rig.words_by(1, "yes", true, By::Unknown);
+    assert!(!rig.orders.contains(&Order::Allowed(3)) && rig.orders.contains(&Order::LongerYes), "{:?}", rig.orders);
+}
+
 #[test]
 fn what_is_said_at_work_can_come_after_it_or_before_it_or_end_it() {
     let at_work = |judged, words: &str| {

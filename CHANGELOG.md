@@ -13,6 +13,9 @@ feature or a visible change in how something works, the first only for a rewrite
   stop ends the wait at once. Not tried with a real question of macOS yet.
 - **Helios waits while you sign in.** If a page or an app wants a password, a code or proof that you are no robot, Helios says so, gives you mouse and keyboard and goes on by itself when you are
   done. You can also say "go on" or "never mind". What you type there is never read, and a window with a secret in it is closed to every model. Tried on pages made for it, and not on a real sign-in yet.
+- **1Password can fill in your logins.** Off until you switch it on under Settings, Signing in. When a page wants your password, Helios asks you, every time, and after your yes presses the
+  shortcut of 1Password. No model sees the password or knows of it, and nothing else can press that shortcut. If Helios knows your voice, a yes in your voice counts, and in no other.
+  Tried with a pretended 1Password only so far.
 - **Helios never says for you that you are no robot.** It had pressed such a box itself once in a trial. That is forbidden now, whatever a model or a page wants, and it waits for you.
 - **A site that was searched once is searched at once the next time.** What is learned stands on the page Saved actions, without the words you searched for, and can be deleted there.
 - **"Undo that" puts your own text back** if Helios has written over it, as long as the field is the same one and nobody has changed it since. What was sent cannot be taken back.
@@ -23,6 +26,9 @@ feature or a visible change in how something works, the first only for a rewrite
 - Fixed: a command in the menus of an app is found also if it is called almost so, such as "New Track" and "New Tracks". "Make me a beat" had given up over that before its first
   track. A part of a song that goes round and round is switched off while Helios plays, and on again afterwards.
 - Fixed: right after a window had closed, Helios could say that the app is not on this computer. It looks again now.
+- Fixed: Helios could press "Spotlight" when it meant "Light", because the one word stands inside the other.
+- Fixed: asked what is in an open app, such as "my TextEdit document", Helios could look for a file of that name and tell of other files.
+- Fixed: a slow site that was searched once was given up too early the next time, and then no longer searched at once.
 - Fixed: a field to search with was not seen if a very long list came before it, such as the loops of GarageBand.
 - Fixed: if two things in a window have the same name, what you drag lands on the one where it can be put, such as the lane of a track and not its head full of knobs.
 

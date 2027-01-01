@@ -217,6 +217,8 @@ pub struct Hand {
     pub typed_over: crate::TypedOver,
     /// Where it has waited for the user to sign in.
     pub signed_in: crate::SignIns,
+    /// Whether a password manager fills in logins, and by which shortcut.
+    pub logins: crate::Logins,
 }
 
 /// For the symbols of all other apps together, and so many of them at most.

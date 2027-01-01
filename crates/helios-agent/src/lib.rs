@@ -28,6 +28,7 @@ pub mod habits;
 pub mod history;
 #[cfg(unix)]
 pub mod journal;
+mod logins;
 mod looks;
 mod musician;
 #[cfg(unix)]
@@ -73,6 +74,7 @@ pub use eyes::Eyes;
 #[cfg(unix)]
 pub use habits::{Habits, Saved};
 #[cfg(unix)]
+pub use logins::Logins;
 pub use net::Net;
 pub use research::Page;
 #[cfg(unix)]

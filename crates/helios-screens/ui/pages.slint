@@ -826,6 +826,12 @@ export component SettingsView inherits Rectangle {
     background: Theme.floor;
     in property <int> replies;
     in property <bool> voice-corner;
+    // The password manager fills in logins, and by which shortcut.
+    in property <bool> fills-logins;
+    callback set-fills-logins(bool);
+    in-out property <string> login-keys;
+    in property <string> login-keys-problem;
+    callback set-login-keys(string);
     in property <bool> waits-for-name;
     callback set-waits-for-name(bool);
     in property <bool> speaks-simply;
@@ -874,6 +880,7 @@ export component SettingsView inherits Rectangle {
     // How high it is without scrolling.
     out property <length> whole: all.preferred-height;
     public function show-voice() { scroll.show(voice.y); }
+    public function show-logins() { scroll.show(logins.y); }
     public function show-search() { scroll.show(web.y); }
     public function show-end() { scroll.show(all.preferred-height); }
     public function show-updates() { scroll.show(updates.y); }
@@ -1018,6 +1025,28 @@ export component SettingsView inherits Rectangle {
                         for device[i] in CameraState.devices: VerticalLayout {
                             if i > 0: Rule { }
                             CameraChoice { name: device; chosen: CameraState.chosen == i; clicked => { CameraState.choose(i); } }
+                        }
+                    }
+                }
+            }
+            Rectangle { height: 26px; }
+            logins := VerticalLayout {
+                Heading { text: "Signing in"; }
+                Rectangle { height: 10px; }
+                Group {
+                    VerticalLayout {
+                        Setting {
+                            name: "1Password fills in logins";
+                            detail: root.fills-logins ? "When a page wants your password, Helios asks you, every time. After your yes it presses the shortcut of 1Password. Helios and its models never see the password. If Helios knows your voice, you can say yes with it, and nobody else can."
+                                : "When a page wants your password, Helios can ask 1Password to fill it in, each time only after your yes. Until you switch this on, you sign in yourself.";
+                            Toggle { name: "1Password fills in logins"; on: root.fills-logins; toggled(on) => { root.set-fills-logins(on); } }
+                        }
+                        if root.fills-logins: Rule { }
+                        if root.fills-logins: Setting {
+                            name: "Shortcut of 1Password";
+                            detail: root.login-keys-problem != "" ? root.login-keys-problem : "Only if you have changed it there. Write it like cmd+shift+p and press return.";
+                            warns: root.login-keys-problem != "";
+                            VerticalLayout { alignment: center; Field { width: 170px; name: "Shortcut of 1Password"; example: "cmd+backslash"; text <=> root.login-keys; accepted => { root.set-login-keys(self.text); } } }
                         }
                     }
                 }

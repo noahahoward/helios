@@ -454,9 +454,15 @@ pub(crate) fn aim_among(scene: &Scene, action: &Action, meant: Option<&str>, lis
             return 0;
         }
         let value = element.value.iter().filter(|_| element.role != Role::Field);
-        let all = std::iter::once(&element.label).chain(&element.names).chain(value).chain(&element.identifier).chain(&app);
-        let known: Vec<_> = all.flat_map(|name| telling(name)).collect();
-        wanted.iter().filter(|word| known.iter().any(|known| known == *word || word.len() > 3 && known.contains(word.as_str()))).count()
+        let shown: Vec<_> = std::iter::once(&element.label).chain(&element.names).chain(value).chain(&app).flat_map(|name| telling(name)).collect();
+        // Apps write several words as one: "toggleBold:". What stands on a control is words, and "Spotlight" is no "Light".
+        let inner: Vec<_> = element.identifier.iter().flat_map(|name| telling(name)).collect();
+        let is_it = |word: &String| {
+            let is_long = word.len() > 3;
+            shown.iter().any(|known| known == word || is_long && known.starts_with(word.as_str()))
+                || inner.iter().any(|known| known == word || is_long && known.contains(word.as_str()))
+        };
+        wanted.iter().filter(|word| is_it(word)).count()
     };
     // What the model writes as the name it has read in the list. If this control only has the words in some other name of its, or in part, and
     // another one is called just that, the number was the mistake.

@@ -877,6 +877,18 @@ fn every_screen() {
         settings.window().set_size(slint::LogicalSize::new(560.0, 860.0));
         settings.invoke_show_voice();
         draw("settings-languages", dark, 860, 560, &settings);
+        for (name, on, problem) in [
+            ("settings-logins-off", false, ""),
+            ("settings-logins", true, ""),
+            ("settings-logins-wrong", true, "That is no shortcut. Write it like cmd+shift+p."),
+        ] {
+            settings.set_choosing_languages(false);
+            settings.set_fills_logins(on);
+            settings.set_login_keys_problem(problem.into());
+            settings.set_login_keys(if problem.is_empty() { "" } else { "p" }.into());
+            settings.invoke_show_logins();
+            draw(name, dark, 420, 560, &settings);
+        }
         settings.set_choosing_languages(false);
         let word = |heard: &str, meant: &str| OwnWordRow { heard: heard.into(), meant: meant.into() };
         settings.set_own_words(list(vec![

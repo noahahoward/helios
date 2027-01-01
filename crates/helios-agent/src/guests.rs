@@ -692,7 +692,7 @@ impl Call<'_> {
             closed.set(found.as_ref().err().copied());
             Ok(found)
         };
-        let found = files::find(files.as_ref(), &files::wanted(sort, place, name), &mut self.inner.shelf, &search);
+        let found = files::find(files.as_ref(), (&files::wanted(sort, place, name), None), &mut self.inner.shelf, &search);
         self.did(Kind::Find, None, if found.is_ok() { End::Worked } else { End::Failed }, began);
         let (lines, _) = found.map_err(|problem| problem.message())?;
         if let Some(folder) = closed.get() {

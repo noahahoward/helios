@@ -316,6 +316,12 @@ export component SettingsWindow inherits Framed {
     callback set-cursor <=> view.set-cursor;
     in property <bool> goes-along <=> view.goes-along;
     callback set-goes-along <=> view.set-goes-along;
+    in property <bool> fills-logins <=> view.fills-logins;
+    callback set-fills-logins <=> view.set-fills-logins;
+    in-out property <string> login-keys <=> view.login-keys;
+    in property <string> login-keys-problem <=> view.login-keys-problem;
+    callback set-login-keys <=> view.set-login-keys;
+    public function show-logins() { view.show-logins(); }
     in property <int> autonomy <=> view.autonomy;
     callback set-autonomy <=> view.set-autonomy;
     in property <bool> can-update <=> view.can-update;

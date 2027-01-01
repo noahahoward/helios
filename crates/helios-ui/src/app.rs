@@ -14,8 +14,9 @@ use helios_core::{
     log,
     session::Session,
     settings::{
-        ASKS_ALWAYS, AnswerLength, CURSOR_MOVEMENT, CursorMovement, FULL_ACCESS, FULL_AUTONOMY, HOT_CORNERS, KEEP_IN_MENU_BAR, KEEP_TALKS, KNOWS_HELIOS,
-        OPEN_AT_LOGIN, Opens, POINTER_GOES_ALONG, PUSH_TO_TALK, SHORTCUT_OPENS, USER_ANSWERS, USER_INSTRUCTIONS, USER_NAME, USER_NOTES,
+        ASKS_ALWAYS, AnswerLength, CURSOR_MOVEMENT, CursorMovement, FILLS_LOGINS, FULL_ACCESS, FULL_AUTONOMY, HOT_CORNERS, KEEP_IN_MENU_BAR, KEEP_TALKS,
+        KNOWS_HELIOS, LOGIN_KEYS, OPEN_AT_LOGIN, Opens, POINTER_GOES_ALONG, PUSH_TO_TALK, SHORTCUT_OPENS, USER_ANSWERS, USER_INSTRUCTIONS, USER_NAME,
+        USER_NOTES,
     },
     tunables,
     watchdog::Watchdog,
@@ -167,6 +168,8 @@ pub struct App {
     recording: Cell<Option<Shortcut>>,
     key_hint: RefCell<Option<(Shortcut, String)>>,
     settings_problem: RefCell<String>,
+    /// What was written as the shortcut of the password manager is none.
+    login_keys_are_wrong: Cell<bool>,
     shown: RefCell<Option<Phase>>,
     hiding: Timer,
     /// Runs from the press of the key that opens Helios until it counts as held.
@@ -350,6 +353,7 @@ impl App {
             recording: Cell::new(None),
             key_hint: RefCell::default(),
             settings_problem: RefCell::default(),
+            login_keys_are_wrong: Cell::default(),
             shown: RefCell::default(),
             hiding: Timer::default(),
             holding: Timer::default(),
@@ -1390,6 +1394,8 @@ impl App {
                 on_set_opens => |app, index| app.keep(&SHORTCUT_OPENS, if index == 1 { Opens::Voice } else { Opens::Typing });
                 on_set_cursor => |app, index| app.set_cursor(index);
                 on_set_goes_along => |app, on| app.keep(&POINTER_GOES_ALONG, on);
+                on_set_fills_logins => |app, on| app.set_fills_logins(on);
+                on_set_login_keys => |app, keys| app.set_login_keys(&keys);
                 on_set_autonomy => |app, level| app.set_autonomy(level);
                 on_press_update => |app| app.press_update();
                 on_set_auto_update => |app, on| app.set_auto_update(on);
@@ -1579,6 +1585,12 @@ impl App {
         window.set_push_to_talk(self.settings.get(&PUSH_TO_TALK));
         window.set_opens(i32::from(self.settings.get(&SHORTCUT_OPENS) == Opens::Voice));
         window.set_goes_along(self.settings.get(&POINTER_GOES_ALONG));
+        window.set_fills_logins(self.settings.get(&FILLS_LOGINS));
+        let is_wrong = self.login_keys_are_wrong.get();
+        window.set_login_keys_problem(if is_wrong { "That is no shortcut. Write it like cmd+shift+p." } else { "" }.into());
+        if !is_wrong {
+            window.set_login_keys(self.settings.get(&LOGIN_KEYS).into());
+        }
         window.set_autonomy(if self.settings.get(&ASKS_ALWAYS) { 0 } else { 1 + i32::from(self.settings.get(&FULL_AUTONOMY)) });
         window.set_cursor(match self.settings.get(&CURSOR_MOVEMENT) {
             CursorMovement::Natural => 0,
@@ -1656,6 +1668,28 @@ impl App {
             // The careful one first, so that there is no moment in which neither counts.
             self.keep(&ASKS_ALWAYS, level == 0);
             self.keep(&FULL_AUTONOMY, level == 2);
+        }
+        self.refresh_settings();
+    }
+
+    /// Switched on only after the user has read what it does and agreed to it.
+    fn set_fills_logins(&self, on: bool) {
+        let question = "Let 1Password fill in logins?";
+        let detail = "When a page or an app wants your password, Helios asks you each time. After your yes it presses the shortcut of 1Password, and 1Password may sign you in at \
+                      once. Helios and its models never see the password. If Helios knows your voice, a yes in your voice counts as well.";
+        if !on || self.ask(|desk| desk.confirm(question, detail, "Turn on")) {
+            self.keep(&FILLS_LOGINS, on);
+        }
+        self.refresh_settings();
+    }
+
+    /// What is no shortcut is not taken, and the one before still counts.
+    fn set_login_keys(&self, words: &str) {
+        let words = words.trim().to_lowercase();
+        let is_one = words.is_empty() || helios_agent::Logins::is_shortcut(&words);
+        self.login_keys_are_wrong.set(!is_one);
+        if is_one {
+            self.keep(&LOGIN_KEYS, words);
         }
         self.refresh_settings();
     }
@@ -2819,6 +2853,31 @@ mod tests {
         b.end.send(Phase::Stopped).unwrap();
         b.until("it has ended", |b| !b.app.model.borrow().is_running());
         assert_eq!(b.app.cursor(), None);
+    }
+
+    /// Nobody switches it on without having read what it does.
+    #[test]
+    fn filling_in_logins_takes_an_agreement_and_a_shortcut_that_is_one() {
+        let b = Bench::known("fills-logins");
+        b.app.show_settings();
+        let settings = b.app.windows.borrow().settings.as_ref().unwrap().clone_strong();
+        assert!(!settings.get_fills_logins(), "off until the user says so");
+        b.desk.answers.borrow_mut().push(false);
+        settings.invoke_set_fills_logins(true);
+        assert!(!b.app.settings.get(&FILLS_LOGINS) && !settings.get_fills_logins());
+        b.desk.answers.borrow_mut().push(true);
+        settings.invoke_set_fills_logins(true);
+        assert!(b.app.settings.get(&FILLS_LOGINS) && settings.get_fills_logins());
+        settings.invoke_set_login_keys(" Cmd+Shift+P ".into());
+        assert_eq!((b.app.settings.get(&LOGIN_KEYS).as_str(), settings.get_login_keys_problem().as_str()), ("cmd+shift+p", ""));
+        for wrong in ["p", "return", "nonsense", "cmd+"] {
+            settings.invoke_set_login_keys(wrong.into());
+            assert!(b.app.settings.get(&LOGIN_KEYS) == "cmd+shift+p" && !settings.get_login_keys_problem().is_empty(), "{wrong}");
+        }
+        settings.invoke_set_login_keys("".into());
+        assert_eq!((b.app.settings.get(&LOGIN_KEYS).as_str(), settings.get_login_keys_problem().as_str()), ("", ""), "the usual one");
+        settings.invoke_set_fills_logins(false);
+        assert!(!b.app.settings.get(&FILLS_LOGINS), "off needs no question");
     }
 
     #[test]

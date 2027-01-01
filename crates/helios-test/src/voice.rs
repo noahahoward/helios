@@ -61,8 +61,12 @@ impl FakeVoice {
     }
     /// What the dictation makes of it.
     pub fn understands(&self, text: &str, is_final: bool) {
+        self.understands_by(text, is_final, By::Unknown);
+    }
+    /// The same, and it is known whose voice it was.
+    pub fn understands_by(&self, text: &str, is_final: bool, by: By) {
         let (number, tell) = self.0.words.lock().unwrap().clone().expect("an utterance");
-        tell(number, Ok(Words { number, text: text.into(), is_final, by: By::Unknown }));
+        tell(number, Ok(Words { number, text: text.into(), is_final, by }));
     }
     /// The final words of the utterance before the last one. They may come when the next has begun.
     pub fn understands_earlier(&self, text: &str) {

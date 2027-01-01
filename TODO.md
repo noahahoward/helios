@@ -79,7 +79,7 @@ Acting:
 - [ ] Hand an order to another agent such as Claude Code or Codex, and answer its questions.
 - [ ] A phone: give orders from it, and use one that is connected.
 
-- [ ] Sign in with a password manager such as 1Password, with a yes each time. The manager fills in the password itself. No model ever sees it.
+- [ ] Try filling in a login with the real 1Password, with a login made up for it and only after the owner has agreed: a page in a browser and an app. Does it sign in by itself, or does the button have to be pressed?
 - [ ] Have the password manager make a password for a new account. None of them has a shortcut for that, so a way has to be found first.
 
 Voice and memory:

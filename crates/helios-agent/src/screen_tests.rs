@@ -165,6 +165,7 @@ impl Bench {
             own_pid: 1,
             typed_over: Default::default(),
             signed_in: Default::default(),
+            logins: Default::default(),
             allowance: allowance(&permissions),
         };
         let eyes = eyes(&arbiter, &signal);
@@ -212,6 +213,8 @@ mod changing;
 mod files;
 #[path = "habits_tests.rs"]
 mod habits;
+#[path = "login_tests.rs"]
+mod login;
 #[path = "own_server_tests.rs"]
 mod own_server;
 #[path = "picture_tests.rs"]
@@ -1734,6 +1737,31 @@ fn a_number_is_no_name() {
     let asked = b.asked();
     assert!(asked[2].contains(r#"e1 is \"Bold\", and e2 is \"Wrap\""#), "{}", asked[2]);
     assert_eq!(b.screen.log(), ["press bold"]);
+}
+
+/// "Light" was not in the list yet, and the number was that of "Spotlight". A word that only stands inside another one is no name of it. What it is called
+/// by the app itself, such as "toggleBold:", still counts, and so does the beginning of a word.
+#[test]
+fn a_word_inside_another_word_is_not_its_name() {
+    let click = |on: &str, label: &str| format!(r#"{{"say":"","do":"click","on":"{on}","label":"{label}","expect":""}}"#);
+    for (stands, wanted) in [("Spotlight", "Light"), ("Repost", "Post"), ("Household", "Hold")] {
+        let b = Bench::new(
+            "inside",
+            vec![control(Role::Button, stands, 0), control(Role::Button, "Other", 1)],
+            &[USE, &click("e1", wanted), &says("It is not there.")],
+        );
+        ticks(&b);
+        b.last("press it");
+        assert!(b.screen.log().is_empty() && b.asked()[2].contains("not done"), "{stands}: {}", b.asked()[2]);
+    }
+    for (element, wanted) in
+        [(control(Role::Button, "Bookmarks", 0), "Bookmark"), (Element { identifier: Some("toggleBold:".into()), ..control(Role::Button, "B", 0) }, "Bold")]
+    {
+        let b = Bench::new("begins", vec![element, control(Role::Button, "Other", 1)], &[USE, &click("e1", wanted), &says("Done.")]);
+        ticks(&b);
+        b.last("press it");
+        assert_eq!(b.screen.log().len(), 1, "{wanted}");
+    }
 }
 
 /// A page may not move or open what the user has not spoken of, no more than it may open an app.

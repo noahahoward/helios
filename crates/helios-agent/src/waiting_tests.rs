@@ -4,13 +4,13 @@ use crate::needs_user::{Need, needed};
 use helios_platform::{Action, Rect, State as Is};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
-const WAIT: &str = r#"{"say":"","do":"wait_for_user"}"#;
+pub(super) const WAIT: &str = r#"{"say":"","do":"wait_for_user"}"#;
 
 /// As a browser tells it: these stand in the page.
 fn paged(elements: Vec<Element>) -> Vec<Element> {
     elements.into_iter().map(|element| Element { in_page: true, ..element }).collect()
 }
-fn sign_in() -> Vec<Element> {
+pub(super) fn sign_in() -> Vec<Element> {
     vec![control(Role::Field, "Email", 0), control(Role::SecureField, "Password", 1), control(Role::Button, "Sign in", 2)]
 }
 fn inbox() -> Vec<Element> {
@@ -30,21 +30,21 @@ fn the_user(b: &Bench, does: impl FnOnce(&Bench2) + Send + 'static) -> Arc<Mutex
     });
     phases
 }
-struct Bench2 {
+pub(super) struct Bench2 {
     input: Arc<FakeInput>,
     answers: Arc<Answers>,
     screen: Arc<helios_test::FakeScreen>,
 }
 impl Bench2 {
-    fn shows(&self, elements: Vec<Element>) {
+    pub(super) fn shows(&self, elements: Vec<Element>) {
         self.screen.world().tree.elements = elements;
     }
-    fn says(&self, words: &str) {
+    pub(super) fn says(&self, words: &str) {
         assert!(self.answers.add(NewTask::new(words)).is_none(), "{words}");
     }
 }
 /// The task runs while the user does their part. Says how it ended.
-fn waits(b: &Bench, does: impl FnOnce(&Bench2) + Send + 'static) -> Phase {
+pub(super) fn waits(b: &Bench, does: impl FnOnce(&Bench2) + Send + 'static) -> Phase {
     let phases = the_user(b, does);
     let task = NewTask { starting_app: Some(b.screen.world().tree.app.clone()), ..NewTask::new("read my new mail") };
     b.answers.run(task, b.signal.token(), &|phase| lock(&phases).push(phase));
@@ -55,7 +55,7 @@ fn waits(b: &Bench, does: impl FnOnce(&Bench2) + Send + 'static) -> Phase {
 fn waiting(name: &str, elements: Vec<Element>) -> Bench {
     Bench::new(name, elements, &[USE, WAIT, &claims("Here is your mail.", "not done")])
 }
-fn gave_up(end: &Phase) {
+pub(super) fn gave_up(end: &Phase) {
     assert!(matches!(end, Phase::NotDone(text) if text.contains("waited")), "{end:?}");
 }
 fn went_on(b: &Bench, end: &Phase) {

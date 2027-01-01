@@ -10,6 +10,8 @@ use helios_core::{address::Address, settings::Key};
 use helios_platform::Vault;
 
 /// So long a page with results that was typed for may take after the task has ended.
+/// The longest wait for a page that the browser is still loading. Some sites take seven seconds for their first word.
+const LOADS_AT_MOST: Duration = Duration::from_secs(if cfg!(test) { 6 } else { 15 });
 const STILL_COMES: Duration = Duration::from_secs(2);
 
 /// What came of opening a page of results.
@@ -155,7 +157,7 @@ impl Answers {
 
     /// The browser that shows these results, with what is in it. Also a page that wants the user first.
     fn results_come(&self, screen: &Screen, way: &Way, what: &str, stop: StopToken) -> Result<Came, Problem> {
-        let end = Instant::now() + crate::act::PAGE_COMES;
+        let began = Instant::now();
         let (mut last, mut is_awake) = (None, false);
         loop {
             self.signal.check(stop)?;
@@ -171,9 +173,12 @@ impl Answers {
                     last = Some((app, scene));
                 }
             }
-            if Instant::now() >= end {
+            let is_loading = last.as_ref().is_some_and(|(_, scene)| scene.is_loading());
+            if began.elapsed() >= if is_loading { LOADS_AT_MOST } else { crate::act::PAGE_COMES } {
                 return Ok(match last {
                     Some((app, scene)) if needs_user::needed(&scene.tree.elements).is_some() => Came::There(app, Box::new(scene)),
+                    // A slow site says nothing about the address.
+                    Some(_) if is_loading => Came::Unseen,
                     Some((_, scene)) => Came::Not { is_private: shortcuts::is_secretive(&scene.tree) },
                     None => Came::Unseen,
                 });

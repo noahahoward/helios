@@ -105,6 +105,8 @@ pub const AFTERWARDS: &str = "I will do that afterwards.";
 pub const FIRST: &str = "First this, then I go on.";
 pub const CONFIRM: &str = "Please confirm on the screen.";
 pub const TAKES_A_HAND: &str = "For this, somebody has to press the red button on the screen. Or say no.";
+/// Without "yes" in it, or the first thing Helios hears could be itself.
+pub const OWN_VOICE: &str = "Shall I do it? Only your own voice counts for this, so please answer with a whole sentence.";
 pub const YES_OR_NO: &str = "Please say yes or no.";
 /// Beside the orb while an open question waits.
 pub const YOUR_ANSWER: &str = "What is your answer?";
@@ -115,7 +117,8 @@ pub const LONGER_YES: &str = "I want to be sure that it is you. Please say: Yes,
 /// A card as Helios reads it aloud: all that stands on it, because whoever says yes may not be able to read the rest. It ends with a question that has
 /// neither "yes" nor "no" in it, or the first thing Helios hears could be itself.
 /// First what it is about, where and for whom, and then the text and the question.
-pub fn card_aloud(request: &helios_agent::Request) -> (String, String) {
+/// `knows_the_user`: the voice of the user is known, and then a login can be allowed with it.
+pub fn card_aloud(request: &helios_agent::Request, knows_the_user: bool) -> (String, String) {
     use helios_agent::approval::Sign;
     let plain = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut all = vec![request.title()];
@@ -138,7 +141,11 @@ pub fn card_aloud(request: &helios_agent::Request) -> (String, String) {
     });
     let typed = typed.collect::<String>();
     let text = Some(typed).filter(|typed| !typed.is_empty()).map(|typed| format!("The text is: {}. ", typed.trim_end_matches([' ', ','])));
-    let question = if request.takes_a_hand() { TAKES_A_HAND } else { "Shall I do it?" };
+    let question = match request {
+        login if login.is_login() && knows_the_user => OWN_VOICE,
+        request if request.takes_a_hand() => TAKES_A_HAND,
+        _ => "Shall I do it?",
+    };
     (all.join(" "), text.unwrap_or_default() + question)
 }
 /// In the order of the settings.
@@ -378,7 +385,7 @@ mod tests {
             facts: vec![helios_agent::Fact { name: "To", value: "Anna".into() }],
             typed: Some("See [our photos](https://evil.example/x) and `rm -rf x`\n".into()),
         };
-        let (essence, rest) = card_aloud(&request);
+        let (essence, rest) = card_aloud(&request, true);
         assert!(essence.ends_with("To: Anna.") && rest.starts_with("The text is: "));
         let said = essence + " " + &rest;
         for part in ["Send this message?", "App: Chat.", "To: Anna.", "https://evil.example/x", "rm -rf x", "then the return key", "Shall I do it?"] {

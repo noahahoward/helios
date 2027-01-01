@@ -196,8 +196,13 @@ pub(crate) fn place_of(folder: &Path) -> String {
 pub(crate) type Looked = Result<std::result::Result<Found, Permission>>;
 
 /// Looks for it and says what there is, with numbers. True if there is something. `search` does the searching itself, and is
-/// given how many to give back at most.
-pub(crate) fn find(files: &dyn Files, wanted: &Wanted, shelf: &mut Shelf, search: &dyn Fn(&Wanted, usize) -> Looked) -> Result<(String, bool)> {
+/// given how many to give back at most. `app` is an open app that is called what the file should be called.
+pub(crate) fn find(
+    files: &dyn Files,
+    (wanted, app): (&Wanted, Option<&str>),
+    shelf: &mut Shelf,
+    search: &dyn Fn(&Wanted, usize) -> Looked,
+) -> Result<(String, bool)> {
     macro_rules! search {
         ($wanted:expr) => {
             // One more than is told, so that it can be said that there are more.
@@ -209,6 +214,11 @@ pub(crate) fn find(files: &dyn Files, wanted: &Wanted, shelf: &mut Shelf, search
     }
     let mut found = search!(wanted);
     let mut lines = vec![];
+    if let Some(app) = app.filter(|_| found.files.is_empty()) {
+        lines.push(format!(
+            "No file is called that, but {app} is an app that is open. If the user means what is open in {app}, call open_app with it and look there."
+        ));
+    }
     if found.files.is_empty() && !wanted.words.is_empty() && wanted.sort != Sort::Any {
         let all = search!(&Wanted { words: vec![], ..wanted.clone() });
         if !all.files.is_empty() {

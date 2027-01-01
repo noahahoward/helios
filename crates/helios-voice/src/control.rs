@@ -65,6 +65,8 @@ pub enum Scene {
     Approval,
     /// It waits for a yes to the card with this number, and it may be said aloud.
     Consent(u64),
+    /// The same, but a yes counts only in a voice that is certainly the user's. Without a known voice it is like `Hand`.
+    OwnVoice(u64),
     /// The same, but only a hand may say yes to it. A no can be said.
     Hand(u64),
 }
@@ -419,6 +421,10 @@ impl VoiceControl {
         self.last_use = now;
     }
 
+    /// Whether the voice of the user is known and can be told from others.
+    pub fn tells_apart(&self) -> bool {
+        self.knows.tells_apart()
+    }
     /// What is known of the user's voice, to be shared with whoever listens.
     pub fn set_acquaintance(&mut self, knows: Acquaintance) {
         self.knows = knows;
@@ -474,7 +480,7 @@ impl VoiceControl {
         if scene == Scene::Approval {
             self.utterances.iter_mut().for_each(|one| one.saw_approval = true);
             self.has_seen_approval();
-        } else if matches!(scene, Scene::Consent(_) | Scene::Hand(_)) {
+        } else if matches!(scene, Scene::Consent(_) | Scene::OwnVoice(_) | Scene::Hand(_)) {
             self.has_seen_approval(); // what waits to be judged was said before it
         }
     }
@@ -675,7 +681,7 @@ impl VoiceControl {
             is_somebody: self.held.is_some(),
             ended: None,
             saw_approval: self.scene == Scene::Approval,
-            for_card: if let Scene::Consent(number) | Scene::Hand(number) = self.scene { Some(number) } else { None },
+            for_card: if let Scene::Consent(number) | Scene::OwnVoice(number) | Scene::Hand(number) = self.scene { Some(number) } else { None },
             microphone: self.device.0.clone(),
             level: None,
             above_noise: None,
@@ -857,7 +863,22 @@ impl VoiceControl {
             self.obey(stop);
             return Some(Order::Command(stop));
         }
-        if let Scene::Hand(number) = self.scene {
+        if let Scene::OwnVoice(number) = self.scene
+            && self.knows.tells_apart()
+        {
+            let is_for_it = one.for_card == Some(number) && !(is_near && !is_person);
+            return Some(match consent(&really) {
+                _ if !is_for_it => Order::YesOrNo,
+                Consent::Yes if !is_final => Order::YesOrNo,
+                // A key that is held down says nothing about who speaks.
+                Consent::Yes if by != By::CertainlyUser => Order::LongerYes,
+                Consent::Yes => Order::Allowed(number),
+                Consent::No => Order::Refused(number, None),
+                Consent::Instead(words) => Order::Refused(number, Some(self.own_words.mend(&words))),
+                Consent::Unclear => Order::YesOrNo,
+            });
+        }
+        if let Scene::Hand(number) | Scene::OwnVoice(number) = self.scene {
             let is_for_it = one.for_card == Some(number) && !(is_near && !is_person);
             return Some(match consent(&really) {
                 Consent::No if is_for_it => Order::Refused(number, None),
@@ -955,7 +976,7 @@ impl VoiceControl {
         }
         let is_busy = self.pending.is_some()
             || self.speech.is_some()
-            || matches!(self.scene, Scene::Working | Scene::Approval | Scene::Consent(_) | Scene::Hand(_))
+            || matches!(self.scene, Scene::Working | Scene::Approval | Scene::Consent(_) | Scene::OwnVoice(_) | Scene::Hand(_))
             || self.utterances.iter().any(|one| !one.words.is_empty());
         if is_busy {
             self.last_use = now;

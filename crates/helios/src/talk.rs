@@ -730,6 +730,7 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
             own_pid: std::process::id(),
             typed_over: Default::default(),
             signed_in: Default::default(),
+            logins: Default::default(),
             allowance: helios_agent::Allowance::new(helios_mac::permissions()),
         };
         let answers =

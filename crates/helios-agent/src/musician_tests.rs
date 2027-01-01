@@ -83,6 +83,7 @@ impl Studio {
             own_pid: 1,
             typed_over: Default::default(),
             signed_in: Default::default(),
+            logins: Default::default(),
             allowance: crate::Allowance::new(Arc::new(permissions)),
         };
         Self { screen, input, hand }

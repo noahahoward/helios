@@ -7,7 +7,7 @@ use helios_actions::{Combo, Side};
 use helios_core::{Arbiter, Epoch, ErrorCode, Glide, Hold, Point, Problem, Result};
 use helios_platform::{Held, Input};
 use std::{
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard, OnceLock},
     thread,
     time::{Duration, Instant},
 };
@@ -54,6 +54,8 @@ const RESTS: Duration = ms(60);
 /// If the pointer is farther away than this from where Helios put it, the user has moved it.
 const SAME_PLACE: f64 = 2.0;
 
+type IsKept = Box<dyn Fn(&Combo) -> bool + Send + Sync>;
+
 pub struct Fingers {
     input: Arc<dyn Input>,
     arbiter: Arbiter,
@@ -63,6 +65,8 @@ pub struct Fingers {
     put: Mutex<Option<Point>>,
     /// Where the thing that hangs on the pointer was taken from.
     taken_from: Mutex<Option<Point>>,
+    /// Which keys nobody may press but by `press_kept`.
+    is_kept: OnceLock<IsKept>,
 }
 
 /// One action. When it ends, in whatever way, everything it holds is let go.
@@ -78,7 +82,7 @@ impl Drop for Grip<'_> {
 
 impl Fingers {
     pub fn new(input: Arc<dyn Input>, arbiter: Arbiter) -> Self {
-        Self { input, arbiter, held: Mutex::default(), put: Mutex::default(), taken_from: Mutex::default() }
+        Self { input, arbiter, held: Mutex::default(), put: Mutex::default(), taken_from: Mutex::default(), is_kept: OnceLock::new() }
     }
 
     fn held(&self) -> MutexGuard<'_, Vec<Held>> {
@@ -236,7 +240,25 @@ impl Fingers {
         grip.back(before, at, puts_back)
     }
 
+    /// The shortcut by which a password manager fills in a login. Every key goes through here, whoever wants it: a model, a saved action,
+    /// another program, a game. So it is held back here, and asked about each time. Only the first call counts.
+    pub fn keep_back(&self, is_kept: impl Fn(&Combo) -> bool + Send + Sync + 'static) {
+        let _ = self.is_kept.set(Box::new(is_kept));
+    }
+
     pub fn press(&self, keys: &Combo, times: u8, epoch: Epoch) -> Result<()> {
+        if self.is_kept.get().is_some_and(|is_kept| is_kept(keys)) {
+            return Err(Problem::about(ErrorCode::BlockedByRule, "this shortcut fills in passwords, and only you can ask for that"));
+        }
+        self.press_all(keys, times, epoch)
+    }
+
+    /// Once, and only for the login that the user has just said yes to.
+    pub fn press_kept(&self, keys: &Combo, epoch: Epoch) -> Result<()> {
+        self.press_all(keys, 1, epoch)
+    }
+
+    fn press_all(&self, keys: &Combo, times: u8, epoch: Epoch) -> Result<()> {
         let code = |name: &str| self.input.key_code(name).map(Held::Key).ok_or_else(|| Problem::new(ErrorCode::Unsupported).because("no such key"));
         let modifiers = [(keys.cmd, "cmd"), (keys.shift, "shift"), (keys.opt, "opt"), (keys.ctrl, "ctrl")];
         let modifiers = modifiers.iter().filter(|(is_wanted, _)| *is_wanted).map(|(_, name)| code(name)).collect::<Result<Vec<_>>>()?;

@@ -70,6 +70,7 @@ fn chosen(settings: &Settings, lines: &mut Vec<String>) {
             &FULL_AUTONOMY,
             &ASKS_ALWAYS,
             &POINTER_GOES_ALONG,
+            &FILLS_LOGINS,
         ],
         lines,
     );

@@ -2527,7 +2527,11 @@ impl Answers {
                     Some(screen) => screen.search_files(&files, wanted, most, report, stop),
                     None => files.find(wanted, most).map(Ok),
                 };
-                let found = files::find(&*files, &wanted, &mut shelf, &search);
+                // "My TextEdit document" is no file with that name.
+                let open = self.screen.as_ref().map(|screen| screen.hand.apps.running()).unwrap_or_default();
+                let is_said = |app: &String| helios_actions::words::says(name, &helios_actions::words::plain(app));
+                let app = open.iter().map(|app| helios_actions::text::clean(&app.name)).find(is_said);
+                let found = files::find(&*files, (&wanted, app.as_deref()), &mut shelf, &search);
                 lock(&self.talk).shelf = shelf;
                 found.map(|(line, is_done)| Told { line, is_done })
             }
