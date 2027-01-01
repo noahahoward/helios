@@ -122,6 +122,11 @@ impl Hand {
         if !point::is_same_hit(spot, &now) {
             return Err(refuses("check: something else lies where it is taken"));
         }
+        #[cfg(debug_assertions)]
+        if std::env::var_os("HELIOS_KEEP_TURNS").is_some() {
+            let hit = |spot: &Spot| spot.hit.as_ref().map(|hit| (hit.role, hit.label.clone(), hit.frame));
+            eprintln!("DRAG from {:?} {:?} to {end:?} {:?}", spot.at, hit(spot), scene.landing.as_ref().and_then(hit));
+        }
         let from = self.free(work, spot.at)?;
         // Why letting go was not allowed, which the fingers do not pass on.
         let why = Cell::new(None);

@@ -461,14 +461,16 @@ impl Scene {
         }
     }
 
-    /// The file this stands for. A row of a list often says nothing itself, and only the name in it does: then it is that one, if there is just one in it.
+    /// The file this stands for. A row of a list often says nothing itself, and only the name in it does: then it is that one, if there is just one in it. Not
+    /// in a page, which can name any file it likes, and only what belongs to the row counts, and not what merely lies over it.
     pub(crate) fn file_of<'a>(&'a self, one: &'a Element) -> Option<&'a Path> {
-        if one.file.is_some() || one.role != Role::Row {
+        if one.file.is_some() || one.role != Role::Row || one.in_page {
             return one.file.as_deref();
         }
-        let row = one.visible?;
-        let lies_in = |other: &&Element| other.visible.is_some_and(|part| row.contains(part.center()) && part.height <= row.height + 1.0);
-        let mut named = self.tree.elements.iter().filter(lies_in).filter_map(|other| other.file.as_deref());
+        let all = &self.tree.elements;
+        let at = all.iter().position(|other| is_the_same(one, other) && is_at(one, other))?;
+        let depth = all[at].depth;
+        let mut named = all[at + 1..].iter().take_while(|other| other.depth > depth).filter(|other| !other.in_page).filter_map(|other| other.file.as_deref());
         let first = named.next()?;
         named.all(|other| other == first).then_some(first)
     }
@@ -476,7 +478,13 @@ impl Scene {
     /// The folder in which something lands, as the rules judge it. For the card.
     pub(crate) fn goes_to(&self, action: &Action) -> Option<String> {
         let (_, end) = self.targets(action).ok()?;
-        matches!(action, Action::Drag { .. } | Action::DragAt { .. }).then(|| self.place(action, end)).flatten().map(|found| found.path)
+        // By number the rules fall back on the folder that is shown, to be on the safe side. That is a guess, and a card says only what is known.
+        let is_known = match action {
+            Action::Drag { .. } => end.is_some_and(|end| self.file_of(end).is_some()),
+            Action::DragAt { .. } => true,
+            _ => false,
+        };
+        is_known.then(|| self.place(action, end)).flatten().map(|found| found.path)
     }
 
     /// Where something lands: the folder it is dropped on, or the one that is shown in front.

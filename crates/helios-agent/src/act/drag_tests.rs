@@ -710,6 +710,7 @@ fn a_row_is_the_one_file_that_is_named_in_it() {
     let folder = Folder::new("rows");
     let row = |label: &str, y: f64| lies(Role::Row, label, (20.0, y, 500.0, 20.0));
     let name = |label: &str, y: f64| kept(Role::Field, label, (60.0, y + 2.0, 60.0, 16.0), &folder.0.join(label));
+    let name = |label: &str, y: f64| Element { depth: 1, ..name(label, y) };
     let list = lies(Role::List, "list view", (0.0, 40.0, 600.0, 400.0));
     let window = || vec![row("report.txt · Today", 60.0), name("report.txt", 60.0), row("Archive · Folder", 190.0), name("Archive", 190.0), list.clone()];
     // At the far right of both rows, where neither name lies.
@@ -733,11 +734,54 @@ fn a_row_is_the_one_file_that_is_named_in_it() {
     let (_, is_folder, facts) = run(icons);
     assert!(is_folder, "{facts}");
     let mut two = window();
-    two.push(kept(Role::Field, "other", (200.0, 192.0, 60.0, 16.0), &folder.0.join("report.txt")));
+    two.insert(4, Element { depth: 1, ..kept(Role::Field, "other", (200.0, 192.0, 60.0, 16.0), &folder.0.join("report.txt")) });
     let mut none = window();
     none.retain(|one| one.label != "Archive");
-    for (elements, why) in [(two, "nobody knows which of the two is meant"), (none, "nobody knows what this row is")] {
+    // It only lies over the row and belongs to something else, or a page says so, where everything is called what the page likes.
+    let mut beside = window();
+    beside[3].depth = 0;
+    let mut paged = window();
+    paged.iter_mut().for_each(|one| (one.in_page, one.page) = (true, "https://files.example/".into()));
+    for (elements, why) in [
+        (two, "nobody knows which of the two is meant"),
+        (none, "nobody knows what this row is"),
+        (beside, "the name is not in the row"),
+        (paged, "a page cannot say which file it is"),
+    ] {
         let (_, is_folder, facts) = run(elements);
         assert!(!is_folder && !facts.is_empty(), "{why}: {facts}");
     }
+}
+
+/// By number, from one row onto another. A row that stands for a folder takes it in, so it is let go in the middle of that row and not between two of them, which
+/// would be the folder around.
+#[test]
+fn what_goes_into_a_folder_by_number_is_let_go_in_the_middle_of_its_row() {
+    let folder = Folder::new("number");
+    let row = |label: &str, y: f64| lies(Role::Row, label, (20.0, y, 500.0, 20.0));
+    let name = |label: &str, y: f64| Element { depth: 1, ..kept(Role::Field, label, (60.0, y + 2.0, 60.0, 16.0), &folder.0.join(label)) };
+    let mut s = sees(FINDER, vec![row("report.txt", 60.0), name("report.txt", 60.0), row("Archive", 190.0), name("Archive", 190.0)]);
+    s.cards(Answer::Once, |_, _| ());
+    let outcome = s.click(Action::Drag { from: "e1".into(), to: "e3".into() });
+    let at = let_go(&s.b.input.log()).unwrap_or_else(|| panic!("{}", outcome.line));
+    assert!((at.y - (WINDOW.y + 200.0)).abs() < 2.0, "{at:?}");
+}
+
+/// By number onto something that says no folder: the rules take the one that is shown for it, and the card must not say so.
+#[test]
+fn a_card_names_no_folder_that_was_only_guessed() {
+    let folder = Folder::new("guess");
+    let window = vec![
+        kept(Role::Row, "report.txt", (20.0, 60.0, 200.0, 20.0), &folder.0.join("report.txt")),
+        lies(Role::Button, "Somewhere", (20.0, 190.0, 200.0, 20.0)),
+        kept(Role::List, "Files", (0.0, 40.0, 400.0, 500.0), &folder.0),
+    ];
+    let mut s = sees(FINDER, window);
+    let facts = Arc::new(std::sync::Mutex::new(String::new()));
+    let seen = facts.clone();
+    s.b.is_answered.store(true, SeqCst);
+    s.answers(Answer::No, move |request| *seen.lock().unwrap() = request.facts.iter().map(|fact| format!("{}: {}\n", fact.name, fact.value)).collect());
+    s.click(Action::Drag { from: "e1".into(), to: "e2".into() });
+    let facts = facts.lock().unwrap();
+    assert!(facts.contains("Goes to: Somewhere\n"), "{facts}");
 }

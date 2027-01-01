@@ -210,7 +210,7 @@ fn is_the_desktop(title: &str) -> bool {
 
 /// Closes the window of Finder in front if it shows the temporary folder or something in it, which only a case can have opened. When the folder of a case is
 /// gone, Finder does not close its window but shows the folder around it.
-fn close_what_a_case_opened() {
+pub(super) fn close_what_a_case_opened() {
     let (Some(app), Ok(ours)) = (running(FINDER), std::env::temp_dir().canonicalize()) else { return };
     let reader = MacReader::default();
     let Ok(tree) = reader.read(&app, LIMITS) else { return };

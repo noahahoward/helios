@@ -1171,7 +1171,7 @@ impl Hand {
                 let (element, end) = (element.ok_or_else(gone)?, end.ok_or_else(gone)?);
                 let (from, mut to) = (self.place(work, element)?, self.place(work, end)?);
                 // In a list that is put in order, something goes between two rows and not onto one. Onto a folder it goes inside.
-                let puts_in_order = element.role == Role::Row && end.role == Role::Row && element.around == end.around && end.file.is_none();
+                let puts_in_order = element.role == Role::Row && end.role == Role::Row && element.around == end.around && scene.file_of(end).is_none();
                 if puts_in_order && let Some(row) = end.visible {
                     to.y = if from.y > to.y { row.y + 2.0 } else { row.y + row.height - 2.0 };
                 }
