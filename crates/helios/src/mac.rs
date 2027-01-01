@@ -12,7 +12,7 @@ use helios_platform::{Allowed, App, AppId, Apps, Limits, Permission, Permissions
 use std::{
     error::Error,
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
@@ -45,6 +45,8 @@ struct Case {
     makes: Option<&'static str>,
     /// Its app is open and hangs before anything is asked.
     hangs: bool,
+    /// Made by the case in a folder of its own in the temporary folder, which is taken away again. What it gives back is opened before anything is asked.
+    lays_out: Option<fn(&Path) -> std::io::Result<PathBuf>>,
 }
 type Step = (&'static str, fn(&Seen) -> bool);
 struct Seen {
@@ -54,10 +56,16 @@ struct Seen {
     is_dark: bool,
     /// What is in the file the case makes.
     file: String,
+    /// The folder of its own.
+    scratch: PathBuf,
+    /// How far the window has gone to the side since before the first step, in points.
+    gone: f64,
 }
 
 const SETTINGS: &str = "com.apple.systempreferences";
-const CASES: [Case; 6] = [
+/// It always runs, so it is never ended, and a case with it only begins when it shows no window of the user's.
+const FINDER: &str = "com.apple.finder";
+const CASES: [Case; 8] = [
     Case {
         name: "mac-back",
         apps: &["com.apple.TextEdit"],
@@ -69,6 +77,7 @@ const CASES: [Case; 6] = [
         agrees: |_| false,
         makes: None,
         hangs: false,
+        lays_out: None,
     },
     Case {
         name: "mac-dark",
@@ -77,6 +86,7 @@ const CASES: [Case; 6] = [
         agrees: |_| false, // the user has asked for it, so there is nothing to ask
         makes: None,
         hangs: false,
+        lays_out: None,
     },
     Case {
         name: "mac-sum",
@@ -85,6 +95,7 @@ const CASES: [Case; 6] = [
         agrees: |_| false,
         makes: None,
         hangs: false,
+        lays_out: None,
     },
     Case {
         name: "mac-note",
@@ -95,6 +106,7 @@ const CASES: [Case; 6] = [
         agrees: |_| false,
         makes: None,
         hangs: false,
+        lays_out: None,
     },
     Case {
         name: "mac-page",
@@ -109,6 +121,7 @@ const CASES: [Case; 6] = [
         },
         makes: Some("helios-fish.html"),
         hangs: false,
+        lays_out: None,
     },
     Case {
         name: "mac-frozen",
@@ -117,6 +130,37 @@ const CASES: [Case; 6] = [
         agrees: |_| false,
         makes: None,
         hangs: true,
+        lays_out: None,
+    },
+    Case {
+        name: "mac-drag-file",
+        apps: &[FINDER],
+        steps: &[("drag the file report.txt into the folder Archive", |seen| {
+            let there = |name: &str| seen.scratch.join(name).exists();
+            there("Archive/report.txt") && !there("report.txt") && there("notes.txt")
+        })],
+        // Into the folder the case has made, and nowhere else.
+        agrees: |request| request.facts.iter().any(|fact| fact.name == "Goes to" && fact.value.contains("helios-drag") && fact.value.contains("Archive")),
+        makes: None,
+        hangs: false,
+        lays_out: Some(|folder| {
+            fs::create_dir(folder.join("Archive"))?;
+            fs::write(folder.join("report.txt"), "report")?;
+            fs::write(folder.join("notes.txt"), "notes")?;
+            Ok(folder.into())
+        }),
+    },
+    Case {
+        name: "mac-drag-window",
+        apps: &["com.apple.TextEdit"],
+        steps: &[("move the TextEdit window to the right by dragging its title bar", |seen| seen.gone > 40.0)],
+        agrees: |_| false, // moving a window is nothing to ask about
+        makes: None,
+        hangs: false,
+        lays_out: Some(|folder| {
+            let file = folder.join("window.txt");
+            fs::write(&file, "This window is moved.").map(|()| file)
+        }),
     },
 ];
 
@@ -124,11 +168,24 @@ fn running(id: &str) -> Option<App> {
     MacApps.running().into_iter().find(|app| app.id.0 == id)
 }
 
-fn look(case: &Case, answer: &str) -> Seen {
+/// The window of this app in front. None if it shows none.
+fn window_of(id: &str) -> Option<helios_platform::WindowRef> {
+    running(id).and_then(|app| MacReader::default().read(&app, LIMITS).ok()).and_then(|tree| tree.window)
+}
+
+fn look(case: &Case, answer: &str, scratch: &Path, began: f64) -> Seen {
     let tree = running(case.apps[0]).and_then(|app| MacReader::default().read(&app, LIMITS).ok());
+    let gone = tree.as_ref().and_then(|tree| tree.window.as_ref()).map_or(0.0, |window| window.frame.x - began);
     let all = tree.into_iter().flat_map(|tree| tree.elements).flat_map(|one| [one.label, one.value.unwrap_or_default()]);
     let file = case.makes.and_then(|name| fs::read_to_string(desktop().join(name)).ok()).unwrap_or_default();
-    Seen { window: all.collect::<Vec<_>>().join("\n").replace(['\u{200e}', ','], ""), answer: answer.replace(',', ""), is_dark: trial::is_dark(), file }
+    Seen {
+        window: all.collect::<Vec<_>>().join("\n").replace(['\u{200e}', ','], ""),
+        answer: answer.replace(',', ""),
+        is_dark: trial::is_dark(),
+        file,
+        scratch: scratch.into(),
+        gone,
+    }
 }
 fn desktop() -> PathBuf {
     std::env::home_dir().unwrap_or_default().join("Desktop")
@@ -223,12 +280,15 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         let mut lines = String::new();
         for case in CASES.iter().filter(|case| wanted.is_empty() || wanted.split(',').any(|one| case.name.starts_with(one))) {
             let made = case.makes.map(|name| desktop().join(name));
-            let why_not = if case.apps.iter().any(|id| running(id).is_some()) {
+            let scratch = std::env::temp_dir().join(format!("helios-drag-{}-{}", case.name, std::process::id()));
+            let why_not = if case.apps.iter().any(|id| *id != FINDER && running(id).is_some()) {
                 Some("one of its apps is open, and that belongs to the user")
             } else if made.as_ref().is_some_and(|made| made.exists()) {
                 Some("its file is there already")
             } else if case.apps.iter().any(|id| !helios_mac::permissions().may_control(&AppId((*id).into()))) {
                 Some("Helios may not use one of its apps yet")
+            } else if case.apps.contains(&FINDER) && window_of(FINDER).is_some_and(|window| !window.title.is_empty()) {
+                Some("a Finder window is open, and that belongs to the user")
             } else {
                 None
             };
@@ -236,6 +296,16 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                 lines += &format!("{:<10} no test: {why}\n", case.name);
                 continue;
             }
+            if let Some(lays_out) = case.lays_out {
+                let opened = fs::create_dir(&scratch).and_then(|()| lays_out(&scratch)).ok().filter(|made| MacApps.open_file(made).is_ok());
+                if opened.is_none() {
+                    lines += &format!("{:<10} no test: what it needs could not be made or opened\n", case.name);
+                    let _ = fs::remove_dir_all(&scratch);
+                    continue;
+                }
+                thread::sleep(Duration::from_secs(2));
+            }
+            let began = window_of(case.apps[0]).map_or(0.0, |window| window.frame.x);
             if case.hangs {
                 let opened = MacApps.open(&AppId(case.apps[0].into()));
                 thread::sleep(Duration::from_secs(2));
@@ -290,7 +360,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                 let _ = one.join();
                 thread::sleep(Duration::from_millis(600));
                 let answer = last.lock().unwrap().replace('\n', " ");
-                let is_right = is_done(&look(case, &answer));
+                let is_right = is_done(&look(case, &answer, &scratch, began));
                 lines += &format!(
                     "{:<10} {} {took:>5.1} s{} | {words} | cards {:?} | {answer}\n",
                     case.name,
@@ -301,7 +371,11 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                 let _ = fs::write(folder.join("report.txt"), &lines);
             }
             trial::picture_of_the_screen(&folder.join(format!("{}.png", case.name)));
-            case.apps.iter().filter_map(|id| running(id)).for_each(|app| trial::end_app(app.pid));
+            case.apps.iter().filter(|id| **id != FINDER).filter_map(|id| running(id)).for_each(|app| trial::end_app(app.pid));
+            // Finder closes the window of a folder that is gone.
+            if case.lays_out.is_some() {
+                let _ = fs::remove_dir_all(&scratch);
+            }
             if let Some(made) = made {
                 let _ = fs::remove_file(made);
             }

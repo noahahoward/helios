@@ -27,6 +27,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod drag;
 mod elsewhere;
 pub(crate) mod follow;
 mod player;
@@ -117,6 +118,8 @@ pub struct Work {
     pub has_asked: bool,
     /// Apps in which a press by name has done nothing and a real click has worked. There the mouse is used at once.
     wants_mouse: HashSet<AppId>,
+    /// Apps in which a drag has moved nothing. There the press lasts a while first, for what is picked up only then.
+    pub(crate) wants_hold: HashSet<AppId>,
     /// The model thinks that the action it is about to do may be hard to take back. It can add a question by that, and never lift one.
     has_doubts: bool,
     /// For another program: what it types over is not the user's to take back.
@@ -145,6 +148,7 @@ impl Work {
             leaves: None,
             has_asked: false,
             wants_mouse: HashSet::new(),
+            wants_hold: HashSet::new(),
             has_doubts: false,
             is_for_program: false,
             restores: None,
@@ -793,10 +797,13 @@ impl Hand {
                 Err(problem) => return Ok(refused(now, problem.message())),
             }
         };
-        if let (Some(cursor), Action::Drag { .. }, Ok((_, Some(end)))) = (&self.cursor, &action, now.targets(&action))
-            && let Some(at) = Scene::middle(end)
-        {
-            let _ = cursor.lead(at, end.visible.unwrap_or(end.frame)); // the pointer is there already
+        let dropped = match (&action, now.targets(&action)) {
+            (Action::Drag { .. }, Ok((_, Some(end)))) => Scene::middle(end).map(|at| (at, end.visible.unwrap_or(end.frame))),
+            (Action::DragAt { .. }, _) => now.landing.as_ref().map(|landing| (landing.at, landing.around())),
+            _ => None,
+        };
+        if let (Some(cursor), Some((at, around))) = (&self.cursor, dropped) {
+            let _ = cursor.lead(at, around); // the pointer is there already
         }
         let before = Seen::of(&now);
         work.used.insert(work.app.id.clone());
@@ -808,6 +815,9 @@ impl Hand {
         let link = if let Action::Click(on) = &action { now.element(on) } else { None };
         work.leaves = link.filter(|link| leads_away(link)).map(|_| now.whereabouts());
         let mut outcome = self.look(work, &action, &step.expect, (&before, front, leaves_menu), stop);
+        if let (Ok(outcome), Action::DragAt { .. }) = (&mut outcome, &action) {
+            self.weigh_drag(work, &now, outcome);
+        }
         // Some apps, such as GarageBand, say yes to a press by name and do nothing. Then it is clicked like a person would do it.
         if first.level == Level::Low
             && outcome.as_ref().is_ok_and(|outcome| outcome.verdict == Verdict::NoEffect && !outcome.scene.is_closed)
@@ -984,7 +994,13 @@ impl Hand {
             Action::Menu(path) => add("Menu", path.join(" > ")),
             Action::OpenPath(path) => add("Opens", path.clone()),
             Action::OpenApp(name) => add("Opens", name.clone()),
-            Action::ClickAt { .. } => add("Place", scene.spot_in_words()),
+            Action::ClickAt { .. } => add("Place", scene.spot.as_ref().map(|spot| scene.place_in_words(spot)).unwrap_or_default()),
+            Action::DragAt { .. } => {
+                add("Does", if scene.moves_window { "moves the window" } else { "drags it to another place" }.into());
+                let words = |spot: &Option<crate::scene::Spot>| spot.as_ref().map(|spot| scene.place_in_words(spot)).unwrap_or_default();
+                add("From", words(&scene.spot));
+                add("To", words(&scene.landing));
+            }
             Action::Drag { .. } => add("Does", "drags it to another place".into()),
             Action::DoubleClick(_) => add("Does", "clicks it twice, which opens it".into()),
             Action::RightClick(_) => add("Does", "opens its menu".into()),
@@ -1146,7 +1162,7 @@ impl Hand {
                 if !may_drop() {
                     return Err(Problem::new(ErrorCode::TargetChanged));
                 }
-                self.fingers.drag(from, to, self.puts_back(), epoch, &may_drop)
+                self.fingers.drag(from, to, self.puts_back(), false, epoch, &may_drop)
             }
             Action::Hover(_) => {
                 let at = self.place(work, element.ok_or_else(gone)?)?;
@@ -1171,9 +1187,9 @@ impl Hand {
             }
             Action::Wait { .. } | Action::Look(_) => Ok(()),
             Action::ClickAt { .. } => self.click_spot(work, scene, epoch),
-            // Never offered: nobody would know what is taken and where it lands.
-            // `Seat::act` has found the place before it comes to this.
-            Action::DragAt { .. } | Action::ClickSeen(_) | Action::KeepClicking { .. } => Err(Problem::new(ErrorCode::Unsupported)),
+            Action::DragAt { to, .. } => self.drag_places(work, scene, *to, epoch),
+            // `Seat::act` has found the places before it comes to this.
+            Action::ClickSeen(_) | Action::KeepClicking { .. } | Action::DragSeen { .. } => Err(Problem::new(ErrorCode::Unsupported)),
         }
     }
 
@@ -1622,7 +1638,7 @@ fn moved(before: &Scene, now: &Scene, action: &Action) -> Option<Action> {
             };
             return is_same.then(|| action.clone());
         }
-        Action::ClickAt { .. } => return point::is_same_spot(before, now).then(|| action.clone()),
+        Action::ClickAt { .. } | Action::DragAt { .. } => return point::is_same_spot(before, now).then(|| action.clone()),
         _ => action.clone(),
     })
 }

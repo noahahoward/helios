@@ -1,0 +1,205 @@
+//! Taking hold at one place of the picture and letting go at another. Both ends are looked up and judged before anything is pressed, and looked up once
+//! more before letting go. A title bar is the one place from which a drag only moves a window.
+use super::{Hand, Outcome, Verdict, Work, is_at, is_the_same, point};
+use crate::{
+    eyes::is_same as is_same_frame,
+    scene::{Scene, Spot},
+};
+use helios_actions::Role;
+use helios_core::{Epoch, ErrorCode, Point, Problem, Rect, Result};
+use helios_platform::{Element, State};
+use std::time::Instant;
+
+/// So far apart the two ends are at least. Less is a click, which is judged otherwise.
+const LEAST_WAY: f64 = 5.0;
+/// So far down a window its title bar surely reaches.
+const TITLE_BAR: f64 = 28.0;
+const SAME_PLACE: f64 = 2.0;
+
+/// A thing that only holds others. Asked what lies there, a Mac does not name it.
+fn is_box(element: &Element) -> bool {
+    matches!(element.role, Role::Group | Role::Area | Role::List | Role::Table)
+}
+fn covers(element: &Element, at: Point) -> bool {
+    element.visible.is_some_and(|part| part.contains(at))
+}
+fn lies_in_window(scene: &Scene, window: &Rect, at: Point) -> bool {
+    window.contains(at) || scene.tree.elements.iter().any(|element| covers(element, at))
+}
+
+impl Hand {
+    pub(super) fn aim_drag(&self, scene: &mut Scene, from: (u16, u16), to: (u16, u16)) -> std::result::Result<(), String> {
+        let view = scene.view.clone().ok_or("there is no picture to point at. Use drag with two things from the list.")?;
+        if view.is_old() {
+            return Err("the picture is too old. Look at it again.".into());
+        }
+        let (at, end) = (view.place(from.0, from.1), view.place(to.0, to.1));
+        if (at.x - end.x).hypot(at.y - end.y) < LEAST_WAY {
+            return Err("both ends are the same place. That would be a click.".into());
+        }
+        if !lies_in_window(scene, &view.window, at) {
+            return Err("nothing of this window lies where it should be taken.".into());
+        }
+        let spot = self.spot(scene, at)?;
+        if !spot.is_ours {
+            return Err("nobody knows whose place it is where it should be taken.".into());
+        }
+        scene.moves_window = self.is_title_bar(scene, at);
+        if !scene.moves_window {
+            if !lies_in_window(scene, &view.window, end) {
+                return Err("the place it should go to is not in this window.".into());
+            }
+            let mut landing = self.landing(scene, end)?;
+            let is_button = |hit: &Element| {
+                matches!(
+                    hit.role,
+                    Role::Button | Role::Link | Role::Checkbox | Role::Radio | Role::Popup | Role::Tab | Role::MenuItem | Role::Disclosure | Role::Symbol
+                )
+            };
+            if spot.hit.as_ref().zip(landing.hit.as_ref()).is_some_and(|(one, two)| is_button(one) && is_the_same(one, two) && is_at(one, two)) {
+                return Err("both ends lie on one button. That would be a click.".into());
+            }
+            // Where nothing with a name lies, what is drawn there says what the place is for.
+            if landing.hit.as_ref().is_none_or(|hit| hit.label.trim().is_empty()) {
+                let read = view.words_at(end);
+                landing.was_read = read.is_some();
+                (landing.drawn, landing.beside) = read.unwrap_or_default();
+            }
+            scene.landing = Some(landing);
+        }
+        scene.spot = Some(Spot { is_known: spot.is_known && !view.is_unlisted, ..spot });
+        point::looks_the_same(scene, Instant::now())
+    }
+
+    /// What lies where something would be let go. Where the app names nothing, the smallest listed box around the place is meant, such as an empty list or
+    /// column. Where it cannot be read, nobody knows.
+    pub(super) fn landing(&self, scene: &Scene, at: Point) -> std::result::Result<Spot, String> {
+        let spot = self.spot(scene, at)?;
+        if !spot.is_ours {
+            return Err("nobody knows whose place it is where it should go to.".into());
+        }
+        if spot.hit.is_some() || !matches!(self.reader.at_surely(&scene.tree.app, at), Ok(None)) {
+            return Ok(spot);
+        }
+        let area = |element: &&Element| element.visible.map_or(f64::MAX, |part| part.width * part.height);
+        let around = scene.tree.elements.iter().filter(|element| is_box(element) && covers(element, at));
+        Ok(Spot { hit: around.min_by(|one, other| area(one).total_cmp(&area(other))).cloned(), is_known: false, ..spot })
+    }
+
+    /// Only a strip at the top of a window where nothing is but perhaps its name. In any doubt it is a drag like every other.
+    pub(super) fn is_title_bar(&self, scene: &Scene, at: Point) -> bool {
+        let Some(window) = &scene.tree.window else { return false };
+        let frame = window.frame;
+        let is_name = |element: &Element| {
+            matches!(element.role, Role::Text | Role::Heading | Role::SeenText) && !element.in_page && element.file.is_none() && element.label == window.title
+        };
+        !scene.tree.menu_is_open
+            && frame.contains(at)
+            && at.y < frame.y + TITLE_BAR
+            && scene.tree.elements.iter().filter(|element| covers(element, at)).all(is_name)
+            && self.reader.at_surely(&scene.tree.app, at).is_ok_and(|hit| hit.is_none_or(|hit| is_name(&hit)))
+    }
+
+    /// Takes hold where `scene` was judged for it and lets go at `to`.
+    pub(super) fn drag_places(&self, work: &Work, scene: &Scene, to: (u16, u16), epoch: Epoch) -> Result<()> {
+        let changed = || Problem::new(ErrorCode::TargetChanged);
+        let (spot, view) = scene.spot.as_ref().zip(scene.view.as_ref()).ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;
+        let end = view.place(to.0, to.1);
+        self.to_front(work, Some(spot.at))?;
+        point::looks_the_same(scene, Instant::now()).map_err(|_| changed())?;
+        if !point::is_same_hit(spot, &self.spot(scene, spot.at).map_err(|_| changed())?) {
+            return Err(changed());
+        }
+        let from = self.free(work, spot.at)?;
+        if scene.moves_window {
+            // Never held: a title that is held can be picked up as the file it names. And if it was no title bar after all, the window stays where it is,
+            // and everything goes back.
+            return self.fingers.drag(from, end, self.puts_back(), false, epoch, &|| self.has_moved_window(work, scene, end));
+        }
+        let holds = work.wants_hold.contains(&work.app.id);
+        let end = self.free(work, end)?;
+        let may_drop = || self.still_takes(work, scene, end);
+        if !may_drop() {
+            return Err(changed());
+        }
+        self.fingers.drag(from, end, self.puts_back(), holds, epoch, &may_drop)
+    }
+
+    /// Whether the window that was read now stands somewhere else, as large as before, under the pointer.
+    fn has_moved_window(&self, work: &Work, scene: &Scene, at: Point) -> bool {
+        let Some(old) = scene.tree.window.as_ref().map(|window| window.frame) else { return false };
+        self.reader.window_at(&work.app, at).is_some_and(|there| {
+            let now = there.window.frame;
+            Some(there.mark) == scene.window
+                && (now.width - old.width).abs() <= SAME_PLACE
+                && (now.height - old.height).abs() <= SAME_PLACE
+                && (now.x - old.x).hypot(now.y - old.y) > SAME_PLACE
+        })
+    }
+
+    /// Whether what is let go at `at` still goes where it was judged to go: the same window of the same app, and the same thing there.
+    fn still_takes(&self, work: &Work, scene: &Scene, at: Point) -> bool {
+        let Some(landing) = &scene.landing else { return false };
+        let read = scene.tree.window.as_ref().map(|window| window.frame);
+        let window = self.reader.window_at(&work.app, at);
+        let is_same_window = window.zip(read).is_some_and(|(there, read)| Some(there.mark) == scene.window && is_same_frame(&there.window.frame, &read));
+        if !is_same_window || self.around.owner_at(at) != Some(work.app.pid) {
+            return false;
+        }
+        let found = self.reader.at_surely(&work.app, at);
+        // Where nothing was, nothing may be now. Only a place nobody could read when it was judged may still say nothing.
+        let Some(judged) = &landing.hit else { return found.map_or(landing.is_unread, |found| found.is_none()) };
+        let stands = |one: &Element| self.fresh(one).is_some_and(|now| is_the_same(one, &now) && is_at(one, &now));
+        // A thing of a page may follow the pointer and lie over the place. Then the place has to stand where it did.
+        let carried = scene.spot.as_ref().and_then(|spot| spot.hit.as_ref()).filter(|one| one.in_page && one.file.is_none());
+        if found.as_ref().is_ok_and(|found| found.as_ref().zip(carried).is_some_and(|(found, carried)| is_the_same(carried, found))) {
+            return stands(judged);
+        }
+        if is_box(judged) {
+            found.is_ok_and(|found| found.is_none_or(|found| is_the_same(judged, &found))) && stands(judged)
+        } else {
+            self.lands_in(work, judged, at)
+        }
+    }
+
+    /// A drag counts only if something has moved: the window, the thing that was taken, something in the list, or the picture at both ends. That a thing is
+    /// chosen now says nothing, because the press alone does that.
+    pub(super) fn weigh_drag(&self, work: &mut Work, before: &Scene, outcome: &mut Outcome) {
+        let frame = |scene: &Scene| scene.tree.window.as_ref().map(|window| window.frame);
+        if before.moves_window {
+            let has_moved = frame(before).zip(frame(&outcome.scene)).is_some_and(|(old, now)| (now.x - old.x).hypot(now.y - old.y) > SAME_PLACE);
+            (outcome.verdict, outcome.line) = if has_moved {
+                (Verdict::Confirmed, "confirmed: the window has moved".into())
+            } else {
+                (Verdict::NoEffect, "nothing has moved: the window is where it was".into())
+            };
+            return;
+        }
+        let (Some(spot), Some(view)) = (&before.spot, &before.view) else { return };
+        let taken = spot.hit.as_ref().filter(|hit| !is_box(hit));
+        // Only what touches an end or lies between the two counts: a clock that runs elsewhere in the window says nothing.
+        let end = before.landing.as_ref().map_or(spot.at, |landing| landing.at);
+        let way = Rect::new(spot.at.x.min(end.x) - 2.0, spot.at.y.min(end.y) - 2.0, (spot.at.x - end.x).abs() + 4.0, (spot.at.y - end.y).abs() + 4.0);
+        let shape = |scene: &Scene| {
+            let line = |element: &Element| {
+                let counts = |state: &&State| !matches!(state, State::Focused) && !(taken.is_some() && matches!(state, State::Selected));
+                let states: Vec<_> = element.states.iter().filter(counts).collect();
+                format!("{:?} {:?} {:?} {:?} {states:?}", element.role, element.label, element.value, element.frame)
+            };
+            scene.tree.elements.iter().filter(|element| element.frame.overlap(&way).is_some()).map(line).collect::<Vec<_>>()
+        };
+        let has_left = taken.and_then(|taken| Some((taken, self.fresh(taken)?))).is_some_and(|(old, now)| !is_at(old, &now));
+        let is_pictured = || view.shows_another(spot.at) && before.landing.as_ref().is_some_and(|landing| view.shows_another(landing.at));
+        if has_left || shape(before) != shape(&outcome.scene) {
+            if outcome.verdict == Verdict::NoEffect {
+                (outcome.verdict, outcome.line) = (Verdict::Unexpected, "something has moved. Look at it: is this what you wanted?".into());
+            }
+        } else if is_pictured() {
+            (outcome.verdict, outcome.line) =
+                (Verdict::Unexpected, "the list shows no change, but the picture has changed at both ends. Look at it: is this what you wanted?".into());
+        } else {
+            work.wants_hold.insert(work.app.id.clone());
+            (outcome.verdict, outcome.line) = (Verdict::NoEffect, "nothing has moved. Do not say that it is done".into());
+        }
+    }
+}

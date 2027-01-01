@@ -358,3 +358,32 @@ fn nothing_is_clicked_in_another_app_s_closed_window() {
     assert!(s.pressed().is_empty() && !s.has_clicked());
     assert_eq!(s.app(), "TextEdit");
 }
+
+/// Both ends lie in the window that was read. Nothing is dragged into the Dock, into the window of another app or onto the desktop.
+#[test]
+fn what_is_dragged_stays_in_its_window() {
+    let trash = item(Role::Button, "Trash", -400.0, 950.0);
+    let there = item(Role::Button, "Archive", -100.0, 200.0);
+    for end in [trash.frame.center(), there.frame.center(), Point { x: 300.0, y: 800.0 }] {
+        let mut s = sees(vec![dock(vec![trash.clone()]), beside("com.apple.mail", "Mail", vec![there.clone()])]);
+        let start = s.b.screen.world().tree.elements[0].frame.center();
+        let outcome = s.look_and(drag_at((start.x, start.y), (end.x, end.y)), |_| ());
+        assert_eq!((outcome.verdict, s.has_clicked()), (Verdict::Refused, false), "{end:?}: {}", outcome.line);
+    }
+}
+
+/// A window goes wherever its title bar is taken, also beyond where it stood.
+#[test]
+fn a_window_is_moved_across_the_screen() {
+    let mut s = sees(vec![]);
+    let screen = s.b.screen.clone();
+    let old = screen.world().tree.window.as_ref().unwrap().frame;
+    s.b.input.on_drag(move |from, now, _| {
+        let mut world = screen.world();
+        let frame = &mut world.tree.window.as_mut().unwrap().frame;
+        (frame.x, frame.y) = (old.x + now.x - from.x, old.y + now.y - from.y);
+    });
+    let start = (old.x + old.width / 2.0, old.y + 14.0);
+    let outcome = s.look_and(drag_at(start, (start.0 - 150.0, start.1 + 200.0)), |_| ());
+    assert_eq!((outcome.verdict, outcome.line.as_str()), (Verdict::Confirmed, "confirmed: the window has moved"));
+}

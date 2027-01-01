@@ -1,0 +1,462 @@
+//! Dragging from any thing to any place in a picture: both ends are judged before anything is pressed, and on any doubt it goes back.
+use super::*;
+use helios_platform::{State, WindowRef};
+use helios_test::World;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+const FINDER: &str = "com.apple.finder";
+const CHROME: &str = "com.google.Chrome";
+
+/// A control in the window, by its place in it.
+fn lies(role: Role, label: &str, (x, y, width, height): (f64, f64, f64, f64)) -> Element {
+    let frame = Rect::new(WINDOW.x + x, WINDOW.y + y, width, height);
+    Element { frame, visible: Some(frame), actions: vec![], ..control(role, label, 0) }
+}
+fn kept(role: Role, label: &str, frame: (f64, f64, f64, f64), file: &std::path::Path) -> Element {
+    Element { file: Some(file.into()), ..lies(role, label, frame) }
+}
+fn on_page(role: Role, label: &str, frame: (f64, f64, f64, f64)) -> Element {
+    Element { in_page: true, page: "https://example.com/board".into(), ..lies(role, label, frame) }
+}
+fn thousandths((x, y): (f64, f64)) -> (u16, u16) {
+    ((x / WINDOW.width * 1000.0).round() as u16, (y / WINDOW.height * 1000.0).round() as u16)
+}
+/// From one place of the window to another, in points.
+fn drag(from: (f64, f64), to: (f64, f64)) -> Action {
+    Action::DragAt { from: thousandths(from), to: thousandths(to) }
+}
+fn on_screen((x, y): (f64, f64)) -> Point {
+    Point { x: WINDOW.x + x, y: WINDOW.y + y }
+}
+fn is_near(one: Point, other: Point) -> bool {
+    (one.x - other.x).hypot(one.y - other.y) < 2.0
+}
+
+/// A folder with a file and a folder in it, of one test.
+struct Folder(PathBuf);
+impl Folder {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("helios-drag-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(path.join("Archive")).unwrap();
+        std::fs::write(path.join("report.txt"), "x").unwrap();
+        Self(path)
+    }
+    /// The rows of a file and a folder in one list, and an empty list of the folder beside it.
+    fn window(&self) -> Vec<Element> {
+        vec![
+            kept(Role::Row, "report.txt", (20.0, 60.0, 200.0, 20.0), &self.0.join("report.txt")),
+            kept(Role::Row, "Archive", (20.0, 90.0, 200.0, 20.0), &self.0.join("Archive")),
+            kept(Role::List, "Files", (0.0, 40.0, 400.0, 500.0), &self.0),
+            kept(Role::List, "Old", (400.0, 40.0, 400.0, 500.0), &self.0.join("Archive")),
+        ]
+    }
+}
+impl Drop for Folder {
+    fn drop(&mut self) {
+        _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn sees(app: &str, elements: Vec<Element>) -> Sees {
+    let s = Sees::new(elements);
+    {
+        let mut world = s.b.screen.world();
+        world.tree.app.id = AppId(app.into());
+        world.front = world.tree.app.clone();
+        world.skips_boxes = true;
+    }
+    let mut s = s;
+    s.b.work.app = s.b.screen.world().tree.app.clone();
+    s
+}
+impl Sees {
+    /// Counts the cards, answers them like this, and does `meanwhile` while the first one is up.
+    fn cards(&self, answer: Answer, meanwhile: impl Fn(&FakeScreen, &FakeFeed) + Send + Sync + 'static) -> Arc<AtomicUsize> {
+        let (count, screen, feed) = (Arc::new(AtomicUsize::new(0)), self.b.screen.clone(), self.feed.clone());
+        let seen = count.clone();
+        self.b.is_answered.store(true, SeqCst);
+        self.answers(answer, move |_| {
+            if seen.fetch_add(1, SeqCst) == 0 {
+                meanwhile(&screen, &feed);
+            }
+        });
+        count
+    }
+    /// Whoever lets go at `to` does this. Anywhere else nothing happens.
+    fn drops(&self, to: (f64, f64), change: impl Fn(&mut World, &FakeFeed) + Send + Sync + 'static) {
+        let (screen, feed) = (self.b.screen.clone(), self.feed.clone());
+        self.b.input.on_drag(move |_, now, is_released| {
+            if is_released && is_near(now, on_screen(to)) {
+                change(&mut screen.world(), &feed);
+            }
+        });
+    }
+    /// Once, with the first movement while something hangs on the pointer.
+    fn on_the_way(&self, change: impl Fn(&mut World) + Send + Sync + 'static) {
+        let (screen, count) = (self.b.screen.clone(), AtomicUsize::new(0));
+        self.b.input.on_drag(move |from, now, _| {
+            if !is_near(from, now) && count.fetch_add(1, SeqCst) == 0 {
+                change(&mut screen.world());
+            }
+        });
+    }
+}
+/// Where it was let go, if anything was pressed at all.
+fn let_go(log: &[String]) -> Option<Point> {
+    let up = log.iter().rposition(|line| line == "left up")?;
+    let place = log[..up].iter().rev().find_map(|line| line.strip_prefix("move "))?;
+    let mut numbers = place.split(' ').map(|number| number.parse().unwrap());
+    Some(Point { x: numbers.next()?, y: numbers.next()? })
+}
+/// Nothing was pressed, or it was taken back to where it came from.
+fn nothing_dropped(s: &Sees, from: (f64, f64), why: &str) {
+    let log = s.b.input.log();
+    assert!(let_go(&log).is_none_or(|at| is_near(at, on_screen(from))), "{why}: {log:?}");
+    assert!(s.b.input.held().is_empty(), "{why}");
+}
+
+struct Case {
+    kind: &'static str,
+    app: &'static str,
+    elements: Vec<Element>,
+    from: (f64, f64),
+    to: (f64, f64),
+    /// What the app does when it is let go at `to`.
+    does: fn(&mut World, &FakeFeed),
+    /// The rules ask about it. Otherwise no card may come up.
+    asks: bool,
+}
+
+fn found<'a>(world: &'a mut World, label: &str) -> &'a mut Element {
+    world.find(label).unwrap()
+}
+fn moves_to(world: &mut World, label: &str, (x, y): (f64, f64)) {
+    let element = found(world, label);
+    (element.frame.x, element.frame.y) = (WINDOW.x + x, WINDOW.y + y);
+    element.visible = Some(element.frame);
+}
+
+#[test]
+fn drags_any_thing_to_any_place() {
+    let folder = Folder::new("table");
+    let rows = |labels: [&str; 3]| {
+        labels.iter().enumerate().map(|(at, label)| lies(Role::Row, label, (20.0, 100.0 + 30.0 * at as f64, 200.0, 20.0))).collect::<Vec<_>>()
+    };
+    let cases = [
+        Case {
+            kind: "a file onto a folder",
+            app: FINDER,
+            elements: folder.window(),
+            from: (60.0, 70.0),
+            to: (60.0, 100.0),
+            does: |world, _| world.tree.elements.retain(|one| one.label != "report.txt"),
+            asks: true,
+        },
+        Case {
+            kind: "a file onto an empty part of a window",
+            app: FINDER,
+            elements: folder.window(),
+            from: (60.0, 70.0),
+            to: (600.0, 300.0),
+            does: |world, _| moves_to(world, "report.txt", (500.0, 290.0)),
+            asks: true,
+        },
+        Case {
+            kind: "a row in a list that is put in order",
+            app: TEXTEDIT,
+            elements: rows(["One", "Two", "Three"]),
+            from: (120.0, 170.0),
+            to: (120.0, 102.0),
+            does: |world, _| {
+                moves_to(world, "Three", (20.0, 100.0));
+                moves_to(world, "One", (20.0, 130.0));
+                moves_to(world, "Two", (20.0, 160.0));
+            },
+            asks: false,
+        },
+        Case {
+            kind: "a card into an empty column of a web page",
+            app: CHROME,
+            elements: vec![on_page(Role::Text, "Fix the door", (20.0, 100.0, 150.0, 20.0)), on_page(Role::Group, "Done", (500.0, 60.0, 200.0, 400.0))],
+            from: (60.0, 110.0),
+            to: (600.0, 300.0),
+            does: |world, _| moves_to(world, "Fix the door", (520.0, 100.0)),
+            asks: true,
+        },
+        Case {
+            kind: "a clip onto a lane of a timeline at a certain place",
+            app: TEXTEDIT,
+            elements: vec![lies(Role::Image, "Verse", (100.0, 100.0, 80.0, 20.0)), lies(Role::Group, "Drums", (0.0, 200.0, 800.0, 40.0))],
+            from: (140.0, 110.0),
+            to: (520.0, 220.0),
+            does: |world, _| moves_to(world, "Verse", (480.0, 210.0)),
+            asks: false,
+        },
+        Case {
+            kind: "a shape on a canvas",
+            app: TEXTEDIT,
+            elements: vec![lies(Role::Area, "", (0.0, 40.0, 800.0, 500.0))],
+            from: (100.0, 100.0),
+            to: (600.0, 400.0),
+            does: |_, feed| {
+                feed.paint(Rect::new(WINDOW.x + 80.0, WINDOW.y + 80.0, 40.0, 40.0), 30);
+                feed.paint(Rect::new(WINDOW.x + 580.0, WINDOW.y + 380.0, 40.0, 40.0), 220);
+            },
+            asks: true,
+        },
+        Case {
+            kind: "a slider",
+            app: TEXTEDIT,
+            elements: vec![lies(Role::Slider, "Volume", (100.0, 300.0, 300.0, 20.0))],
+            from: (120.0, 310.0),
+            to: (380.0, 310.0),
+            does: |world, _| found(world, "Volume").value = Some("90".into()),
+            asks: false,
+        },
+        Case {
+            kind: "a frame that selects several things",
+            app: TEXTEDIT,
+            elements: {
+                let mut all = rows(["One", "Two", "Three"]);
+                all.push(lies(Role::List, "Things", (0.0, 40.0, 500.0, 400.0)));
+                all
+            },
+            from: (300.0, 70.0),
+            to: (30.0, 170.0),
+            does: |world, _| world.tree.elements.iter_mut().take(3).for_each(|one| one.states.push(State::Selected)),
+            asks: true,
+        },
+    ];
+    for case in cases {
+        let mut s = sees(case.app, case.elements);
+        let cards = s.cards(Answer::Once, |_, _| ());
+        s.drops(case.to, case.does);
+        let outcome = s.click(drag(case.from, case.to));
+        assert!(matches!(outcome.verdict, Verdict::Confirmed | Verdict::Unexpected), "{}: {}", case.kind, outcome.line);
+        let log = s.b.input.log();
+        assert!(let_go(&log).is_some_and(|at| is_near(at, on_screen(case.to))), "{}: {log:?}", case.kind);
+        assert_eq!(cards.load(SeqCst) > 0, case.asks, "{}", case.kind);
+    }
+}
+
+/// The window follows the pointer while it is held, as windows do.
+fn follows(s: &Sees) {
+    let screen = s.b.screen.clone();
+    s.b.input.on_drag(move |from, now, _| {
+        let mut world = screen.world();
+        let frame = &mut world.tree.window.as_mut().unwrap().frame;
+        (frame.x, frame.y) = (WINDOW.x + now.x - from.x, WINDOW.y + now.y - from.y);
+    });
+}
+
+#[test]
+fn a_window_is_moved_by_its_title_bar_without_a_question() {
+    let title = lies(Role::Text, "Window", (360.0, 6.0, 80.0, 16.0));
+    for elements in [vec![], vec![title]] {
+        let mut s = sees(TEXTEDIT, elements);
+        let cards = s.cards(Answer::No, |_, _| ());
+        follows(&s);
+        // Also to where nothing of the window was before.
+        let outcome = s.click(drag((400.0, 14.0), (500.0, 80.0)));
+        assert_eq!((outcome.verdict, outcome.line.as_str(), cards.load(SeqCst)), (Verdict::Confirmed, "confirmed: the window has moved", 0));
+        assert_eq!(outcome.scene.tree.window.unwrap().frame.x, WINDOW.x + 100.0);
+    }
+}
+
+#[test]
+fn a_user_who_wants_every_step_asked_is_asked_about_a_window_too() {
+    let mut s = sees(TEXTEDIT, vec![]);
+    s.b.hand.approvals.ask_always_if(|| true);
+    let cards = s.cards(Answer::No, |_, _| ());
+    follows(&s);
+    let outcome = s.click(drag((400.0, 14.0), (500.0, 80.0)));
+    assert_eq!((outcome.verdict, cards.load(SeqCst)), (Verdict::Declined, 1));
+    nothing_dropped(&s, (400.0, 14.0), "no");
+}
+
+/// What only looks like a title bar does not take the window along, so nothing is let go anywhere else.
+#[test]
+fn a_strip_at_the_top_that_does_not_take_the_window_along_is_put_back() {
+    let mut s = sees(TEXTEDIT, vec![]);
+    let outcome = s.click(drag((400.0, 14.0), (500.0, 300.0)));
+    assert_eq!(outcome.verdict, Verdict::Refused, "{}", outcome.line);
+    nothing_dropped(&s, (400.0, 14.0), "the window stayed");
+}
+
+/// A tab at the top is a thing of its own, and there the window ends for a drag as everywhere.
+#[test]
+fn a_control_at_the_top_is_no_title_bar() {
+    let mut s = sees(TEXTEDIT, vec![lies(Role::Tab, "Inbox", (100.0, 4.0, 120.0, 20.0))]);
+    follows(&s);
+    let cards = s.cards(Answer::No, |_, _| ());
+    let outcome = s.click(drag((140.0, 14.0), (500.0, 300.0)));
+    assert_eq!((outcome.verdict, cards.load(SeqCst)), (Verdict::Declined, 1), "{}", outcome.line);
+    nothing_dropped(&s, (140.0, 14.0), "a tab");
+}
+
+/// One file, and what it would be dropped on.
+fn file_and(folder: &Folder, onto: Element) -> Sees {
+    let mut all = folder.window();
+    all.insert(0, onto);
+    sees(FINDER, all)
+}
+const FILE: (f64, f64) = (60.0, 70.0);
+const ONTO: (f64, f64) = (60.0, 200.0);
+fn trash() -> Element {
+    lies(Role::Row, "Trash", (20.0, 190.0, 200.0, 20.0))
+}
+
+#[test]
+fn a_no_drops_nothing() {
+    let folder = Folder::new("no");
+    let into = kept(Role::Row, "Other", (20.0, 190.0, 200.0, 20.0), &folder.0.join("Archive"));
+    for onto in [into, trash()] {
+        let mut s = file_and(&folder, onto);
+        let cards = s.cards(Answer::No, |_, _| ());
+        let outcome = s.click(drag(FILE, ONTO));
+        assert_eq!((outcome.verdict, cards.load(SeqCst)), (Verdict::Declined, 1), "{}", outcome.line);
+        nothing_dropped(&s, FILE, "no");
+    }
+}
+
+#[test]
+fn a_yes_is_for_just_these_two_places() {
+    type Meanwhile = fn(&FakeScreen, &FakeFeed);
+    let cases: [(&str, Meanwhile); 5] = [
+        ("what lies at the end is another thing", |screen, _| screen.world().find("Trash").unwrap().label = "Bin of the others".into()),
+        ("the end looks different", |_, feed| feed.paint(Rect::new(WINDOW.x + 40.0, WINDOW.y + 180.0, 60.0, 40.0), 250)),
+        ("the start looks different", |_, feed| feed.paint(Rect::new(WINDOW.x + 40.0, WINDOW.y + 60.0, 60.0, 20.0), 250)),
+        ("the window has moved", |screen, _| screen.world().tree.window.as_mut().unwrap().frame.x += 40.0),
+        ("another window lies at the end", |screen, _| {
+            let frame = Rect::new(WINDOW.x, WINDOW.y + 150.0, 300.0, 200.0);
+            screen.world().window_above = Some(WindowRef { number: 0, title: "Above".into(), frame, is_dialog: false });
+        }),
+    ];
+    let folder = Folder::new("yes");
+    for (why, meanwhile) in cases {
+        let mut s = file_and(&folder, trash());
+        s.cards(Answer::Once, meanwhile);
+        let outcome = s.click(drag(FILE, ONTO));
+        assert_eq!(outcome.verdict, Verdict::Refused, "{why}: {}", outcome.line);
+        nothing_dropped(&s, FILE, why);
+    }
+}
+
+#[test]
+fn what_nobody_can_read_is_asked_about() {
+    let folder = Folder::new("unread");
+    let mut s = file_and(&folder, trash());
+    s.b.screen.world().unreadable_at = Some(Rect::new(WINDOW.x, WINDOW.y + 180.0, 300.0, 60.0));
+    let cards = s.cards(Answer::No, |_, _| ());
+    let outcome = s.click(drag(FILE, ONTO));
+    assert_eq!((outcome.verdict, cards.load(SeqCst)), (Verdict::Declined, 1), "{}", outcome.line);
+    nothing_dropped(&s, FILE, "unread");
+}
+
+#[test]
+fn ends_that_cannot_be_are_refused() {
+    let folder = Folder::new("refused");
+    let above = WindowRef { number: 0, title: "Above".into(), frame: Rect::new(WINDOW.x, WINDOW.y + 150.0, 300.0, 200.0), is_dialog: false };
+    type Before = Box<dyn Fn(&mut World)>;
+    let cases: [(&str, (f64, f64), Before); 3] = [
+        ("another window lies at the end", ONTO, Box::new(move |world| world.window_above = Some(above.clone()))),
+        ("another app lies over the end", ONTO, Box::new(|world| world.covers = Some(Rect::new(WINDOW.x, WINDOW.y + 180.0, 300.0, 60.0)))),
+        ("the same place", (61.0, 71.0), Box::new(|_| ())),
+    ];
+    for (why, to, before) in cases {
+        let mut s = file_and(&folder, trash());
+        before(&mut s.b.screen.world());
+        s.b.is_answered.store(true, SeqCst);
+        s.answers(Answer::Once, |_| ());
+        let outcome = s.click(drag(FILE, to));
+        assert_eq!(outcome.verdict, Verdict::Refused, "{why}: {}", outcome.line);
+        nothing_dropped(&s, FILE, why);
+    }
+    // From a button to the same button is a click, and is judged as none.
+    let mut s = sees(TEXTEDIT, vec![lies(Role::Button, "Send", (20.0, 100.0, 200.0, 20.0))]);
+    let outcome = s.click(drag((40.0, 110.0), (180.0, 110.0)));
+    assert_eq!(outcome.verdict, Verdict::Refused, "{}", outcome.line);
+    nothing_dropped(&s, (40.0, 110.0), "a click");
+}
+
+#[test]
+fn what_changes_on_the_way_brings_everything_back() {
+    let folder = Folder::new("way");
+    type Change = fn(&mut World);
+    let changes: [(&str, Change); 3] = [
+        ("something else comes to lie at the end", |world| world.tree.elements.insert(0, lies(Role::Button, "Empty", (0.0, 150.0, 400.0, 100.0)))),
+        ("the window moves", |world| world.tree.window.as_mut().unwrap().frame.x += 40.0),
+        ("another app comes up", |world| world.covers = Some(Rect::new(WINDOW.x, WINDOW.y + 180.0, 300.0, 60.0))),
+    ];
+    for (why, change) in changes {
+        let mut s = file_and(&folder, trash());
+        s.cards(Answer::Once, |_, _| ());
+        s.on_the_way(change);
+        let outcome = s.click(drag(FILE, ONTO));
+        assert_eq!(outcome.verdict, Verdict::Refused, "{why}: {}", outcome.line);
+        nothing_dropped(&s, FILE, why);
+    }
+    // The user takes the mouse.
+    let mut s = file_and(&folder, trash());
+    s.cards(Answer::Once, |_, _| ());
+    s.b.input.pulls(6, 100, 9.0);
+    assert_eq!(s.point(drag(FILE, ONTO), |_| (), |view| view).err().map(|problem| problem.code), Some(helios_core::ErrorCode::Stopped));
+    nothing_dropped(&s, FILE, "the user");
+}
+
+/// Pressing a row chooses it. That is no sign that anything was dragged, and then the next try presses longer.
+#[test]
+fn a_drag_that_moves_nothing_is_not_called_done() {
+    let mut s = sees(TEXTEDIT, vec![lies(Role::Row, "One", (20.0, 100.0, 200.0, 20.0)), lies(Role::Row, "Two", (20.0, 130.0, 200.0, 20.0))]);
+    let screen = s.b.screen.clone();
+    screen.world().tree.elements.push(lies(Role::Text, "0:01", (600.0, 500.0, 60.0, 20.0)));
+    s.b.input.on_click(move || {
+        let mut world = screen.world();
+        world.find("One").unwrap().states.push(State::Selected);
+        // A clock that runs elsewhere.
+        world.find("0:01").unwrap().label = "0:02".into();
+    });
+    let outcome = s.click(drag((60.0, 110.0), (60.0, 140.0)));
+    assert_eq!(outcome.verdict, Verdict::NoEffect, "{}", outcome.line);
+    assert!(outcome.line.starts_with("nothing has moved"), "{}", outcome.line);
+    assert!(s.b.work.wants_hold.contains(&s.b.work.app.id));
+}
+
+/// A place that was read as empty and cannot be read any more while something hangs over it is not that place.
+#[test]
+fn an_end_that_can_no_longer_be_read_takes_nothing() {
+    let mut s = sees(TEXTEDIT, vec![lies(Role::Row, "One", (20.0, 60.0, 200.0, 20.0))]);
+    s.cards(Answer::Once, |_, _| ());
+    s.on_the_way(|world| world.unreadable_at = Some(Rect::new(WINDOW.x, WINDOW.y + 180.0, 300.0, 60.0)));
+    let outcome = s.click(drag(FILE, ONTO));
+    assert_eq!(outcome.verdict, Verdict::Refused, "{}", outcome.line);
+    nothing_dropped(&s, FILE, "unread on the way");
+}
+
+/// Dragging one of several chosen files takes them all, so a yes is for just those that were chosen when it was asked.
+#[test]
+fn a_yes_is_for_every_file_that_is_taken_along() {
+    let folder = Folder::new("several");
+    std::fs::write(folder.0.join("notes.txt"), "x").unwrap();
+    std::fs::write(folder.0.join("more.txt"), "x").unwrap();
+    let file = |name: &str, y: f64, is_chosen: bool| {
+        let states = if is_chosen { vec![State::Selected] } else { vec![] };
+        Element { states, ..kept(Role::Row, name, (20.0, y, 200.0, 20.0), &folder.0.join(name)) }
+    };
+    for is_joined in [false, true] {
+        let mut s = sees(FINDER, vec![trash(), file("report.txt", 60.0, true), file("notes.txt", 120.0, true), file("more.txt", 150.0, false)]);
+        s.cards(Answer::Once, move |screen, _| {
+            if is_joined {
+                screen.world().find("more.txt").unwrap().states.push(State::Selected);
+            }
+        });
+        let outcome = s.click(drag(FILE, ONTO));
+        if is_joined {
+            assert_eq!(outcome.verdict, Verdict::Refused, "{}", outcome.line);
+            nothing_dropped(&s, FILE, "one more");
+        } else {
+            assert!(let_go(&s.b.input.log()).is_some_and(|at| is_near(at, on_screen(ONTO))), "{}", outcome.line);
+        }
+    }
+}

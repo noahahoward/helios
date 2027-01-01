@@ -48,11 +48,17 @@ pub(crate) fn without_clock(title: &str) -> String {
 /// Whether the same lies under the place as before. Two unknown things are the same here; whether they look the same is
 /// another question, see `looks_the_same`.
 pub(super) fn is_same_spot(before: &Scene, now: &Scene) -> bool {
-    before.spot.as_ref().zip(now.spot.as_ref()).is_some_and(|(before, now)| is_same_hit(before, now))
+    let is_same_end = match (&before.landing, &now.landing) {
+        (Some(before), Some(now)) => is_same_hit(before, now),
+        (None, None) => true,
+        _ => false,
+    };
+    before.spot.as_ref().zip(now.spot.as_ref()).is_some_and(|(before, now)| is_same_hit(before, now)) && is_same_end && before.moves_window == now.moves_window
 }
-fn is_same_hit(before: &Spot, now: &Spot) -> bool {
+pub(super) fn is_same_hit(before: &Spot, now: &Spot) -> bool {
     before.at == now.at
         && before.is_ours == now.is_ours
+        && before.is_unread == now.is_unread
         && match (&before.hit, &now.hit) {
             (Some(one), Some(other)) => is_the_same(one, other) && is_at(one, other) && stands_as_before(one, other),
             (None, None) => true,
@@ -64,7 +70,11 @@ impl Hand {
     /// Finds out what lies at the place the model has chosen, and puts it into `scene`, which is what the model saw. Does nothing
     /// for every other action. The problem is for the model.
     pub(super) fn aim(&self, scene: &mut Scene, action: &Action) -> std::result::Result<(), String> {
-        let Action::ClickAt { x, y } = action else { return Ok(()) };
+        let (x, y) = match action {
+            Action::ClickAt { x, y } => (x, y),
+            Action::DragAt { from, to } => return self.aim_drag(scene, *from, *to),
+            _ => return Ok(()),
+        };
         let view = scene.view.clone().ok_or("there is no picture to point at. Choose from the list.")?;
         if view.is_old() {
             return Err(format!("the picture is too old. {LOOK_AGAIN}"));
@@ -106,14 +116,25 @@ impl Hand {
         now.spot =
             Some(Spot { is_known: found.is_known && spot.is_known, drawn: spot.drawn.clone(), beside: spot.beside.clone(), was_read: spot.was_read, ..found });
         now.view = Some(view.clone());
+        if let Some(landing) = &before.landing {
+            let found = self.landing(now, landing.at)?;
+            let (is_known, drawn, beside) = (found.is_known && landing.is_known, landing.drawn.clone(), landing.beside.clone());
+            now.landing = Some(Spot { is_known, drawn, beside, was_read: landing.was_read, ..found });
+        }
+        now.moves_window = before.moves_window && self.is_title_bar(now, spot.at);
+        if now.moves_window != before.moves_window {
+            return Err(format!("the screen changed. {LOOK_AGAIN}"));
+        }
         looks_the_same(now, Instant::now())
     }
 
     /// If it cannot be found out what lies there, nobody knows it. That is no harmless answer: see `Facts::target`. The rules judge
     /// the window that was read, so nothing in another one may be hit.
-    fn spot(&self, scene: &Scene, at: Point) -> std::result::Result<Spot, String> {
+    pub(super) fn spot(&self, scene: &Scene, at: Point) -> std::result::Result<Spot, String> {
         let app = &scene.tree.app;
-        let hit = self.reader.at_surely(app, at).ok().flatten();
+        let found = self.reader.at_surely(app, at);
+        let is_unread = found.is_err();
+        let hit = found.ok().flatten();
         let is_same = |element: &Element, hit: &Element| is_the_same(element, hit) && is_at(element, hit) && stands_as_before(element, hit);
         let listed = hit.as_ref().is_some_and(|hit| scene.tree.elements.iter().any(|element| is_same(element, hit)));
         // An open menu lies above all windows and belongs to none.
@@ -138,7 +159,7 @@ impl Hand {
         };
         let hit = hit.filter(|_| is_ours);
         let is_known = listed && hit.as_ref().is_some_and(|hit| is_known_control(&as_target(hit)));
-        Ok(Spot { at, hit, is_known, is_ours, drawn: None, beside: vec![], was_read: false })
+        Ok(Spot { at, hit, is_known, is_ours, drawn: None, beside: vec![], was_read: false, is_unread })
     }
 
     /// The slow comparison comes first, because it waits for the newest frame. Whose window lies there, what is in it and whose app it
@@ -164,8 +185,9 @@ impl Hand {
 /// seen: the page may have been scrolled meanwhile, and the same place may be another button. Asked again on every step of the
 /// way, the last time right before the click. The frame is from `since` or later.
 pub(super) fn looks_the_same(scene: &Scene, since: Instant) -> std::result::Result<(), String> {
-    let (Some(spot), Some(view)) = (&scene.spot, &scene.view) else { return Ok(()) };
-    if spot.is_known || view.still_shows(spot.at, since) { Ok(()) } else { Err(format!("what is there looks different now. {LOOK_AGAIN}")) }
+    let Some(view) = &scene.view else { return Ok(()) };
+    let mut ends = [&scene.spot, &scene.landing].into_iter().flatten();
+    if ends.all(|spot| spot.is_known || view.still_shows(spot.at, since)) { Ok(()) } else { Err(format!("what is there looks different now. {LOOK_AGAIN}")) }
 }
 
 /// The list may know nothing about what was clicked. If only the picture has changed, that is something, but no proof: a film

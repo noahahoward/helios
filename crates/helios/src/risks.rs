@@ -123,6 +123,7 @@ fn facts<'a>(action: &'a Action, app: &'a str, target: &'a Target, nearby: &'a [
         wants_look: false,
         is_unsure: false,
         end: None,
+        moves_window: false,
         files: &[],
         place: None,
         save: None,

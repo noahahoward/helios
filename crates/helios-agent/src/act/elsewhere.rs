@@ -57,10 +57,24 @@ impl Hand {
         }
         let screen = || scene.view.clone().filter(|view| view.is_screen);
         if let Action::DragAt { from, to } = step.action {
-            return match screen() {
-                Some(view) => done(self.drag_there(work, scene, view, from, to, step, epoch, stop)?),
-                None => here(scene),
+            let Some(view) = screen().filter(|view| !view.is_old()) else { return here(scene) };
+            let (at, end) = (view.place(from.0, from.1), view.place(to.0, to.1));
+            let owner = |at: Point| self.around.owner_at(at).and_then(|pid| self.apps.running().into_iter().find(|app| app.pid == pid));
+            let Some(taken) = owner(at) else { return done(refused(scene, "it cannot be found out what lies there.")) };
+            if Group::of(&taken.id.0) == Some(Group::System) {
+                return done(self.drag_there(work, scene, view, from, to, step, epoch, stop)?);
+            }
+            // Both ends have to lie in the window that was read. Where the end of a window that is moved lies makes no difference.
+            let is_read = |at: Point| self.reader.window_at(&work.app, at).is_some_and(|there| Some(there.mark) == scene.window);
+            if taken.pid == work.app.pid && is_read(at) {
+                return here(scene);
+            }
+            let why = if owner(end).is_some_and(|other| other.pid == taken.pid) {
+                "that is another window. Bring it to the front with open_app first, and look at it."
+            } else {
+                "both ends have to lie in one window. What lies in another one, in the Dock or in the menu bar cannot be dragged there."
             };
+            return done(refused(scene, why));
         }
         let Action::ClickAt { x, y } = step.action else { return here(scene) };
         // An old one is refused further on.
@@ -178,7 +192,10 @@ impl Hand {
         }
         let window = self.window_of(&owner, at);
         let there = There { app: owner, at, hit: Some(hit), window, view: Some(view) };
-        let scene = Self::there(&there);
+        let mut scene = Self::there(&there);
+        // The same slider at both ends, which is what makes this a press.
+        scene.landing = scene.spot.as_ref().map(|spot| Spot { at: end, hit: Some(other), drawn: None, beside: vec![], ..*spot });
+        scene.landing.iter_mut().for_each(|landing| landing.is_known = true);
         if let Err(why) = point::looks_the_same(&scene, Instant::now()) {
             return Ok(refused(home, why));
         }
@@ -202,7 +219,7 @@ impl Hand {
             let now = self.reader.at(&there.app, end).ok().flatten();
             self.around.owner_at(end) == Some(there.app.pid) && there.hit.as_ref().zip(now).is_some_and(|(one, two)| is_the_same(one, &two))
         };
-        self.fingers.drag(at, end, self.puts_back(), epoch, &may_drop)?;
+        self.fingers.drag(at, end, self.puts_back(), false, epoch, &may_drop)?;
         work.used.insert(there.app.id.clone());
         self.after_there(work, &there, front, epoch, stop)
     }
@@ -314,6 +331,7 @@ impl Hand {
             drawn: None,
             beside: vec![],
             was_read: false,
+            is_unread: false,
         });
         Scene { view: there.view.clone(), spot, ..Scene::new(tree) }
     }

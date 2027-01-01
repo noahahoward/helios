@@ -61,6 +61,11 @@ pub enum Action {
         from: (u16, u16),
         to: (u16, u16),
     },
+    /// The same, both ends in words, see `ClickSeen`.
+    DragSeen {
+        what: String,
+        to: String,
+    },
 }
 
 /// An action, and what should be on the screen afterwards.
@@ -136,7 +141,14 @@ const KEEP_CLICKING: Row = (
 const DRAG_AT: Row = (
     "drag_at",
     &[("x", "to-1000"), ("y", "to-1000"), ("x2", "to-1000"), ("y2", "to-1000")],
-    "drag_at (x, y, x2, y2) drags a volume or brightness slider in the picture from one place on it to another",
+    "drag_at (x, y, x2, y2) takes hold at a place in the picture and lets go at another, where drag cannot say it: moves a thing or a window by its title bar, \
+sets a slider, selects with a frame",
+);
+const DRAG_SEEN: Row = (
+    "drag_at",
+    &[("what", "name-100"), ("to", "name-100")],
+    "drag_at (what, to) takes hold of something in the picture and lets go somewhere else in it, where drag cannot say it: moves a thing or a window by its title \
+bar, sets a slider, selects with a frame. what: what to take, how it looks and where. to: where to let go, such as \"the empty space right of bar 5\"",
 );
 
 const RULES: [(&str, &str); 14] = [
@@ -205,7 +217,7 @@ impl Choices {
             (true, WAIT),
             (self.can_point, if self.names_places { CLICK_SEEN } else { CLICK_AT }),
             (self.can_point && self.names_places, KEEP_CLICKING),
-            (self.can_drag_at, DRAG_AT),
+            (self.can_drag_at, if self.names_places { DRAG_SEEN } else { DRAG_AT }),
         ];
         let changes_nothing = |row: &Row| !self.only_looks || [SCROLL.0, LOOK.0, WAIT.0].contains(&row.0);
         offered.into_iter().filter(|(is_offered, row)| *is_offered && changes_nothing(row)).map(|(_, row)| row).collect()
@@ -304,7 +316,8 @@ impl Choices {
     pub fn read(&self, reply: &Json) -> Option<Result<Step>> {
         let word = reply.get("do").and_then(Json::as_str)?;
         let click_at = if self.names_places { CLICK_SEEN } else { CLICK_AT };
-        let (word, fields, _) = [CLICK, DOUBLE, RIGHT, TYPE, PRESS, SCROLL, DRAG, HOVER, MENU, OPEN_PATH, LOOK, WAIT, click_at, KEEP_CLICKING, DRAG_AT]
+        let drag_at = if self.names_places { DRAG_SEEN } else { DRAG_AT };
+        let (word, fields, _) = [CLICK, DOUBLE, RIGHT, TYPE, PRESS, SCROLL, DRAG, HOVER, MENU, OPEN_PATH, LOOK, WAIT, click_at, KEEP_CLICKING, drag_at]
             .into_iter()
             .find(|row| row.0 == word)?;
         Some(self.step(word, fields, reply).ok_or_else(|| Problem::new(ErrorCode::BadReply).because("an action that is not possible")))
@@ -358,6 +371,7 @@ impl Choices {
                 let (x, y) = place("x", "y")?;
                 Action::ClickAt { x, y }
             }
+            "drag_at" if self.names_places => Action::DragSeen { what: named("what")?, to: named("to")? },
             "drag_at" => Action::DragAt { from: place("x", "y")?, to: place("x2", "y2")? },
             _ => return None,
         };
@@ -441,7 +455,10 @@ mod tests {
         assert_eq!(read(&named, again).unwrap().action, Action::KeepClicking { what: "blue square".into(), seconds: 30 });
         assert_eq!((read(&all(), again), read(&named, &again.replace("30", "31"))), (None, None));
         assert!(named.rules().contains("name-100 ::= ") && named.alternatives().iter().any(|row| row.contains("what") && row.contains("name-100")));
-        assert_eq!(read(&Choices { can_point: false, ..named }, plus), None, "without a picture nobody points");
+        assert_eq!(read(&Choices { can_point: false, ..named.clone() }, plus), None, "without a picture nobody points");
+        let drag = r#""do":"drag_at","what":"blue card","to":"empty column on the right""#;
+        assert_eq!(read(&named, drag).unwrap().action, Action::DragSeen { what: "blue card".into(), to: "empty column on the right".into() });
+        assert_eq!((read(&all(), drag), read(&named, r#""do":"drag_at","x":1,"y":2,"x2":3,"y2":4"#)), (None, None));
     }
 
     #[test]

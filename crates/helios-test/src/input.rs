@@ -20,7 +20,13 @@ struct State {
     pull: Option<(usize, usize, f64)>,
     then: Option<(usize, Box<dyn FnOnce() + Send>)>,
     on_click: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
+    on_drag: Option<std::sync::Arc<Drags>>,
+    /// Where the left button went down, as long as it is.
+    taken: Option<Point>,
 }
+
+/// Of a drag: where it began, where the pointer is, and whether it has just let go.
+type Drags = dyn Fn(Point, Point, bool) + Send + Sync;
 
 #[derive(Default)]
 pub struct FakeInput(Mutex<State>);
@@ -67,6 +73,21 @@ impl FakeInput {
         self.state().on_click = Some(std::sync::Arc::new(run));
     }
 
+    /// Runs with every movement while the left button is held, and once more when it is let go.
+    pub fn on_drag(&self, run: impl Fn(Point, Point, bool) + Send + Sync + 'static) {
+        self.state().on_drag = Some(std::sync::Arc::new(run));
+    }
+
+    fn dragged(&self, from: Option<Point>, is_released: bool) {
+        let (run, now) = {
+            let state = self.state();
+            (state.on_drag.clone(), state.pointer)
+        };
+        if let Some((run, from)) = run.zip(from) {
+            run(from, now, is_released);
+        }
+    }
+
     fn note(&self, line: String, change: impl FnOnce(&mut State)) -> Result<()> {
         let mut state = self.state();
         change(&mut state);
@@ -94,7 +115,10 @@ impl Input for FakeInput {
         self.state().pointer
     }
     fn move_to(&self, to: Point) -> Result<()> {
-        self.note(format!("move {} {}", to.x, to.y), |state| state.pointer = to)
+        self.note(format!("move {} {}", to.x, to.y), |state| state.pointer = to)?;
+        let taken = self.state().taken;
+        self.dragged(taken, false);
+        Ok(())
     }
     fn press(&self, what: Held, down: bool) -> Result<()> {
         let name = match what {
@@ -108,6 +132,16 @@ impl Input for FakeInput {
                 state.held.push(what);
             }
         })?;
+        if what == Held::Left {
+            let taken = {
+                let mut state = self.state();
+                let pointer = state.pointer;
+                std::mem::replace(&mut state.taken, down.then_some(pointer))
+            };
+            if !down {
+                self.dragged(taken, true);
+            }
+        }
         let on_click = self.state().on_click.clone().filter(|_| down && what == Held::Left);
         if let Some(run) = on_click {
             run();

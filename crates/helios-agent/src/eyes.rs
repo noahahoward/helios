@@ -132,6 +132,10 @@ impl View {
             .newest(since)
             .is_ok_and(|now| now.captured == self.picture.captured && print(&self.picture).zip(print(&now)).is_some_and(|(before, now)| !before.differs(&now)))
     }
+    /// Whether this place surely looks different now. If nobody can say, it does not.
+    pub(crate) fn shows_another(&self, at: Point) -> bool {
+        self.feed.newest(Instant::now()).is_ok_and(|now| now.captured == self.picture.captured && !same_around(&self.picture, &now, at))
+    }
     /// Whether anything in the window looks different now. If nobody can say, it does not.
     pub fn has_changed(&self, at: Point) -> bool {
         self.feed.newest(Instant::now()).is_ok_and(|now| {

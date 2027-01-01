@@ -32,6 +32,12 @@ const ASKS: Duration = ms(150);
 const BEFORE_DRAG: Duration = ms(80);
 /// The place where something is dropped has to notice first that something is coming.
 const BEFORE_DROP: Duration = ms(120);
+/// For what is picked up only after a long press.
+const LONG_PRESS: Duration = ms(700);
+/// Some apps begin a drag only once the pointer has moved a little: so many small steps of so many points come first.
+const NUDGES: u32 = 3;
+const NUDGE: f64 = 3.0;
+const BETWEEN_NUDGES: Duration = ms(16);
 const DRAG_STEPS: u32 = 16;
 /// Points per second, within these limits.
 const DRAG_SPEED: f64 = 1600.0;
@@ -137,17 +143,24 @@ impl Fingers {
         grip.up(Held::Left)
     }
 
-    /// `may_drop` is asked right before letting go. If not, everything goes back to where it was.
-    pub fn drag(&self, from: Point, to: Point, puts_back: bool, epoch: Epoch, may_drop: &dyn Fn() -> bool) -> Result<()> {
+    /// `may_drop` is asked right before letting go. If not, everything goes back to where it was. With `holds` the press lasts before it moves.
+    pub fn drag(&self, from: Point, to: Point, puts_back: bool, holds: bool, epoch: Epoch, may_drop: &dyn Fn() -> bool) -> Result<()> {
         let (grip, before) = (self.begin(epoch)?, self.input.pointer());
         grip.move_to(from)?;
         grip.wait(BEFORE_PRESS)?;
         *self.taken_from.lock().unwrap_or_else(|broken| broken.into_inner()) = Some(from);
         grip.down(Held::Left)?;
-        grip.wait(BEFORE_DRAG)?;
+        grip.wait(if holds { LONG_PRESS } else { BEFORE_DRAG })?;
         let (x, y) = (to.x - from.x, to.y - from.y);
         let time = Duration::from_secs_f64((x.hypot(y) / DRAG_SPEED).clamp(DRAG_SHORTEST, DRAG_LONGEST));
         let (mut pull, mut last) = (Pull::new(self.input.user_events().moves), from);
+        for nudge in 1..=NUDGES {
+            grip.leaves_it_to_a_hand(&mut pull, last)?;
+            let part = (f64::from(nudge) * NUDGE / x.hypot(y).max(NUDGE)).min(1.0);
+            last = Point { x: from.x + x * part, y: from.y + y * part };
+            grip.move_to(last)?;
+            grip.wait(BETWEEN_NUDGES)?;
+        }
         for step in 1..=DRAG_STEPS {
             grip.leaves_it_to_a_hand(&mut pull, last)?;
             let part = f64::from(step) / f64::from(DRAG_STEPS);
@@ -162,6 +175,11 @@ impl Fingers {
         }
         if !may_drop() {
             return Err(Problem::new(ErrorCode::TargetChanged));
+        }
+        // Looking may have taken a while, and the user may have taken the mouse meanwhile.
+        grip.leaves_it_to_a_hand(&mut pull, to)?;
+        if !grip.is_near(SAME_PLACE) {
+            return grip.gives_way();
         }
         grip.up(Held::Left)?;
         grip.back(before, to, puts_back)
@@ -419,11 +437,11 @@ mod tests {
     #[test]
     fn what_was_dragged_half_way_goes_back() {
         let (fingers, input, arbiter) = fingers();
-        assert_eq!(fingers.drag(HOME, THERE, true, arbiter.epoch(), &|| false).unwrap_err().code, ErrorCode::TargetChanged);
-        assert_eq!(input.log()[16..], ["move 281.6875 187.9375", "move 300 200", "move 7 7", "left up"], "dropped where it came from");
+        assert_eq!(fingers.drag(HOME, THERE, true, false, arbiter.epoch(), &|| false).unwrap_err().code, ErrorCode::TargetChanged);
+        assert_eq!(input.log()[19..], ["move 281.6875 187.9375", "move 300 200", "move 7 7", "left up"], "dropped where it came from");
         assert_eq!(fingers.put(), Some(HOME), "or it would look as if the user had moved it back");
         let (dragging, epoch) = (fingers.clone(), arbiter.epoch());
-        let drag = thread::spawn(move || dragging.drag(HOME, THERE, true, epoch, &|| true));
+        let drag = thread::spawn(move || dragging.drag(HOME, THERE, true, false, epoch, &|| true));
         thread::sleep(Duration::from_millis(200));
         stop(&fingers, &arbiter);
         assert_eq!(drag.join().unwrap().unwrap_err().code, ErrorCode::Stopped);
@@ -431,11 +449,32 @@ mod tests {
         assert_eq!(log[log.len() - 2..], ["move 7 7", "left up"], "{log:?}");
         arbiter.release(Hold::Stopped);
         // One that has ended leaves nothing behind for the next press.
-        fingers.drag(HOME, THERE, false, arbiter.epoch(), &|| true).unwrap();
+        fingers.drag(HOME, THERE, false, false, arbiter.epoch(), &|| true).unwrap();
         assert_eq!(input.log().last().unwrap(), "left up");
         input.log();
         assert_eq!(fingers.let_go(), 0);
         assert_eq!(input.log(), Vec::<String>::new());
+    }
+
+    /// A few small steps first, for what begins to drag only then, and for a long press nothing moves for a while.
+    #[test]
+    fn a_drag_begins_with_small_steps_and_can_hold_first() {
+        for (holds, least) in [(false, BEFORE_DRAG), (true, LONG_PRESS)] {
+            let (fingers, input, arbiter) = fingers();
+            let moved = Arc::new(Mutex::new(None));
+            let seen = moved.clone();
+            input.on_drag(move |from, now, _| {
+                if from != now {
+                    seen.lock().unwrap().get_or_insert_with(Instant::now);
+                }
+            });
+            let start = Instant::now();
+            fingers.drag(HOME, THERE, false, holds, arbiter.epoch(), &|| true).unwrap();
+            assert!(moved.lock().unwrap().unwrap() - start >= least);
+            let log = input.log();
+            let first: Vec<f64> = log[2].split(' ').skip(1).map(|number| number.parse().unwrap()).collect();
+            assert!((first[0] - HOME.x).hypot(first[1] - HOME.y) <= NUDGE + 0.01, "{log:?}");
+        }
     }
 
     #[test]
@@ -478,7 +517,7 @@ mod tests {
         assert_eq!((arbiter.current(), input.log().len() < 20), (Some(Hold::User), true));
         let (one, input, arbiter) = fingers();
         input.pulls(4, 100, 9.0);
-        assert_eq!(one.drag(HOME, THERE, true, arbiter.epoch(), &|| true).unwrap_err().code, ErrorCode::Stopped);
+        assert_eq!(one.drag(HOME, THERE, true, false, arbiter.epoch(), &|| true).unwrap_err().code, ErrorCode::Stopped);
         let log = input.log();
         assert_eq!((arbiter.current(), input.held().len(), &log[log.len() - 2..]), (Some(Hold::User), 0, &["move 7 7".to_string(), "left up".into()][..]));
         assert!(log.len() < 12, "{log:?}");
@@ -584,7 +623,7 @@ mod tests {
     fn always_lets_go() {
         type Act = fn(&Fingers, Epoch) -> Result<()>;
         let acts: [Act; 2] = [
-            |fingers, epoch| fingers.drag(HOME, Point { x: 60.0, y: 7.0 }, true, epoch, &|| true),
+            |fingers, epoch| fingers.drag(HOME, Point { x: 60.0, y: 7.0 }, true, false, epoch, &|| true),
             |fingers, epoch| fingers.press(&Combo::parse("cmd+shift+s").unwrap(), 2, epoch),
         ];
         for act in acts {

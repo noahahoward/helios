@@ -92,6 +92,7 @@ fn assessed(app: &str, action: Action, target: Option<Target>, change: impl Fn(&
         is_expected_app: true,
         carries_private: false,
         is_english: true,
+        moves_window: false,
     };
     change(&mut facts);
     assess(&facts)
@@ -760,6 +761,7 @@ fn foreign_words_for_what_matters_ask_on_an_english_system_too() {
 
 const CONTROL_CENTER: &str = "com.apple.controlcenter";
 const DOCK: &str = "com.apple.dock";
+const PASSWORDS: &str = "com.apple.Passwords";
 
 /// In the Dock, the menu bar and Control Center only what shows something or changes how loud or bright it is goes without a yes.
 #[test]
@@ -772,7 +774,6 @@ fn the_parts_of_the_system() {
         ("com.apple.systemuiserver", click(), on(Role::Popup, "Siri")),
         ("com.apple.MenuBarAgent", click(), on(Role::Popup, "Sound")),
         (CONTROL_CENTER, at(), on(Role::Slider, "Sound")),
-        (CONTROL_CENTER, drag_at.clone(), on(Role::Slider, "Display")),
         (DOCK, at(), button("Trash")),
         (DOCK, click(), button("Downloads")),
     ] {
@@ -794,6 +795,11 @@ fn the_parts_of_the_system() {
         let name = target.clone().map(|target| target.label).unwrap_or_default();
         assert_eq!(check(app, action, target, |_| ()).0, Ask, "{app} {name}");
     }
+    // A slider is dragged along itself. Let go anywhere else, it is a drop like every other.
+    let display = on(Role::Slider, "Display").unwrap();
+    let same = leak(display.clone());
+    assert_eq!(check(CONTROL_CENTER, drag_at.clone(), Some(display.clone()), |facts| facts.end = Some(same)), (Low, Nothing));
+    assert_eq!(check(CONTROL_CENTER, drag_at, Some(display), |_| ()).0, Ask);
     // The Apple menu belongs to whatever app is in front.
     for item in ["Sleep", "Restart…", "Shut Down…", "Log Out Ann…", "Lock Screen", "Force Quit…", "Empty Trash…", "System Settings…"] {
         assert_eq!(check(TEXTEDIT, at(), on(Role::MenuItem, item), |_| ()).0, Ask, "{item}");
@@ -1233,4 +1239,20 @@ fn a_robot_check_is_never_passed_by_helios() {
     }
     assert_ne!(level(Action::ClickAt { x: 1, y: 1 }, of(Role::Button, "Help"), beside), Level::Never);
     assert_ne!(level(Action::Hover("1".into()), of(Role::Checkbox, "I'm not a robot"), page), Level::Never, "looking is no pressing");
+}
+
+/// In a picture anything may be taken hold of and let go anywhere. What nobody knows is asked about, and a window by its title bar is only moved.
+#[test]
+fn dragging_in_a_picture() {
+    use {Category::*, Level::*};
+    let drag = Action::DragAt { from: (1, 1), to: (2, 2) };
+    let column = leak(on(Role::Group, "Done").unwrap());
+    let onto = |facts: &mut Facts| facts.end = Some(column);
+    assert_eq!(check(TEXTEDIT, drag.clone(), on(Role::Image, "Verse"), onto), (Low, Nothing));
+    for taken in [None, on(Role::Image, ""), on(Role::List, "Files"), on(Role::Area, "Canvas")] {
+        assert_eq!(check(TEXTEDIT, drag.clone(), taken.clone(), onto), (Ask, Unknown), "{taken:?}");
+    }
+    assert_eq!(check(TEXTEDIT, drag.clone(), on(Role::Image, "Verse"), same), (Ask, Unknown), "nobody knows where it lands");
+    assert_eq!(check(TEXTEDIT, drag.clone(), None, |facts| facts.moves_window = true), (Low, Nothing));
+    assert_eq!(check(PASSWORDS, drag, None, |facts| facts.moves_window = true).0, Never);
 }

@@ -38,6 +38,10 @@ pub struct Scene {
     pub view: Option<Arc<View>>,
     /// Where in this picture the model wants to click.
     pub spot: Option<Spot>,
+    /// Where in it a drag that began at `spot` is to end. None for a window that is moved.
+    pub landing: Option<Spot>,
+    /// `spot` is the title bar, so a drag from there takes the window along and nothing else.
+    pub moves_window: bool,
     /// What the Dock and the menu bar show, if the model has asked for it: the app of each, and the control. Numbered after the window.
     pub others: Vec<(App, Element)>,
     /// The number each control is called by, first those of the window and then the others. In a task a control keeps its number,
@@ -58,6 +62,8 @@ pub struct Spot {
     pub beside: Vec<String>,
     /// The picture was read there, so `drawn` and `beside` say what they say.
     pub was_read: bool,
+    /// The app could not say what lies there, which is not the same as nothing lying there.
+    pub is_unread: bool,
 }
 impl Spot {
     /// What the cursor marks.
@@ -123,7 +129,8 @@ fn gap(one: Rect, other: Rect) -> f64 {
 
 impl Scene {
     pub fn new(tree: Tree) -> Self {
-        Self { ids: (1..=tree.elements.len()).collect(), tree, is_closed: false, window: None, view: None, spot: None, others: vec![] }
+        let ids = (1..=tree.elements.len()).collect();
+        Self { ids, tree, is_closed: false, window: None, view: None, spot: None, landing: None, moves_window: false, others: vec![] }
     }
 
     /// Whoever adds `others` or numbers of its own keeps `ids` as long as both lists together. Without it they are counted.
@@ -287,7 +294,7 @@ impl Scene {
             can_look: true,
             can_point: self.view.is_some(),
             names_places: false,
-            can_drag_at: self.view.as_ref().is_some_and(|view| view.is_screen),
+            can_drag_at: self.view.is_some(),
             can_open_path: false,
             only_looks: false,
         }
@@ -304,8 +311,9 @@ impl Scene {
             // In an open menu the chosen item has the keyboard, whatever the window behind it says.
             Action::Press { .. } if self.tree.menu_is_open => (self.chosen_item(), None),
             Action::Press { .. } | Action::Menu(_) => (self.focused(), None),
-            Action::ClickSeen(_) | Action::KeepClicking { .. } => (None, None),
-            Action::ClickAt { .. } | Action::DragAt { .. } => (self.spot.as_ref().and_then(|spot| spot.hit.as_ref()), None),
+            Action::ClickSeen(_) | Action::KeepClicking { .. } | Action::DragSeen { .. } => (None, None),
+            Action::ClickAt { .. } => (self.spot.as_ref().and_then(|spot| spot.hit.as_ref()), None),
+            Action::DragAt { .. } => (self.spot.as_ref().and_then(|spot| spot.hit.as_ref()), self.landing.as_ref().and_then(|spot| spot.hit.as_ref())),
             Action::Look(_) | Action::Wait { .. } | Action::OpenApp(_) | Action::OpenPath(_) => (None, None),
         })
     }
@@ -349,7 +357,12 @@ impl Scene {
     fn with_facts<T>(&self, action: &Action, hit: Option<&Element>, moment: &Moment, judge: impl FnOnce(&Facts) -> T) -> Result<T> {
         let (element, end_element) = self.targets(action)?;
         let element = element.or(hit);
-        let (target, end) = (element.map(as_target), end_element.map(as_target));
+        let (target, mut end) = (element.map(as_target), end_element.map(as_target));
+        // A place to drop on may be drawn and not listed, and what is written there says what it does.
+        let drawn = self.landing.as_ref().filter(|_| matches!(action, Action::DragAt { .. })).and_then(|spot| spot.drawn.clone());
+        if let (Some(end), Some(drawn)) = (&mut end, drawn) {
+            end.names.push(drawn);
+        }
         let files = match (action, &moment.opens) {
             (Action::OpenApp(_), opens) => opens.iter().filter_map(|(_, path)| on_disk(path)).collect(),
             _ => self.files(action, element),
@@ -398,6 +411,7 @@ impl Scene {
             is_own_window: self.tree.app.pid == moment.own_pid,
             is_expected_app: moment.is_expected_app,
             is_english: moment.is_english,
+            moves_window: self.moves_window,
         };
         Ok(judge(&facts))
     }
@@ -409,19 +423,29 @@ impl Scene {
             let found: Vec<_> = paths.into_iter().filter_map(on_disk).collect();
             if found.len() == count { found } else { vec![] } // one that cannot be found makes all of them unknown
         };
-        let own = element.and_then(|element| element.file.as_deref());
+        // At a place in a picture what is hit may be a mere part of the row or icon that stands for the file.
+        let dragged_from = self.spot.as_ref().filter(|_| matches!(action, Action::DragAt { .. })).map(|spot| spot.at);
+        let is_under = |one: &&Element| dragged_from.is_some_and(|at| one.visible.is_some_and(|part| part.contains(at)));
+        let stands_there = self.tree.elements.iter().filter(is_under).filter(|one| matches!(one.role, Role::Row | Role::Cell | Role::Image | Role::Group));
+        let own = element.and_then(|element| element.file.as_deref()).or_else(|| stands_there.filter_map(|one| one.file.as_deref()).next());
         let selected: Vec<_> = self
             .tree
             .elements
             .iter()
             .filter(|element| element.states.contains(&State::Selected) && matches!(element.role, Role::Row | Role::Cell | Role::Image | Role::Group))
             .collect();
-        let is_selected = element.is_some_and(|element| element.states.contains(&State::Selected));
+        let is_selected = element.is_some_and(|element| element.states.contains(&State::Selected)) || selected.iter().any(is_under);
         match action {
             Action::OpenPath(path) => on_disk(&home(path)).into_iter().collect(),
             // A click on something that is not selected chooses only that. Otherwise it is about all that are.
-            Action::DoubleClick(_) | Action::Drag { .. } if !is_selected => found(own.into_iter().collect()),
-            Action::DoubleClick(_) | Action::Drag { .. } | Action::Press { .. } | Action::Menu(_) | Action::Click(_) | Action::ClickAt { .. } => {
+            Action::DoubleClick(_) | Action::Drag { .. } | Action::DragAt { .. } if !is_selected => found(own.into_iter().collect()),
+            Action::DoubleClick(_)
+            | Action::Drag { .. }
+            | Action::DragAt { .. }
+            | Action::Press { .. }
+            | Action::Menu(_)
+            | Action::Click(_)
+            | Action::ClickAt { .. } => {
                 // There may be more of them further down, where nobody has looked.
                 let is_whole = !self.tree.truncated && self.tree.elements.iter().all(|element| element.hidden_rows == 0);
                 let paths: Vec<_> = selected.iter().filter_map(|element| element.file.as_deref()).collect();
@@ -433,6 +457,9 @@ impl Scene {
 
     /// Where something lands: the folder it is dropped on, or the one that is shown in front.
     fn place(&self, action: &Action, end: Option<&Element>) -> Option<Found> {
+        if matches!(action, Action::DragAt { .. }) {
+            return self.lies_in(end);
+        }
         let shown = || self.tree.elements.iter().find(|element| matches!(element.role, Role::List | Role::Table | Role::Area) && element.file.is_some());
         let onto = end.and_then(|end| end.file.as_deref()).and_then(on_disk);
         match (action, onto) {
@@ -441,6 +468,26 @@ impl Scene {
             (Action::Drag { .. }, Some(onto)) if onto.is_program => Some(onto),
             _ => shown().and_then(|list| on_disk(list.file.as_deref()?)),
         }
+    }
+
+    /// The folder that takes what is let go at `landing`: the smallest listed thing there that stands for a file, and for a plain file the folder around
+    /// it. None if nobody knows, also where the list is not whole.
+    fn lies_in(&self, end: Option<&Element>) -> Option<Found> {
+        let at = self.landing.as_ref()?.at;
+        if self.tree.truncated {
+            return None;
+        }
+        let area = |one: &Element| one.visible.map_or(f64::MAX, |part| part.width * part.height);
+        let is_there = |one: &&Element| one.file.is_some() && one.visible.is_some_and(|part| part.contains(at));
+        let mut all: Vec<_> = self.tree.elements.iter().filter(is_there).chain(end.filter(|end| end.file.is_some())).collect();
+        all.sort_by(|one, other| area(one).total_cmp(&area(other)));
+        for one in all {
+            let found = on_disk(one.file.as_deref()?)?;
+            if found.is_folder || found.is_program {
+                return Some(found);
+            }
+        }
+        None
     }
 
     /// The name in a window that asks where to save.
@@ -510,15 +557,18 @@ impl Scene {
         };
         let mut all: Vec<_> = self.tree.elements.iter().filter(counts).map(line).collect();
         let target = self.targets(action).ok().and_then(|(element, _)| element);
-        let nearby = target.map(|element| self.nearby(element)).unwrap_or_default();
-        all.extend(nearby.into_iter().filter(|text| is_price(text)));
+        let end = self.targets(action).ok().and_then(|(_, end)| end).filter(|_| matches!(action, Action::DragAt { .. }));
+        for one in [target, end] {
+            let nearby = one.map(|element| self.nearby(element)).unwrap_or_default();
+            all.extend(nearby.into_iter().filter(|text| is_price(text)));
+        }
         all.extend(self.question(target));
         all
     }
 
     /// Where in the window the chosen place lies, for the user, who has to decide about it.
-    pub fn spot_in_words(&self) -> String {
-        let (Some(spot), Some(window)) = (&self.spot, &self.tree.window) else { return String::new() };
+    pub fn place_in_words(&self, spot: &Spot) -> String {
+        let Some(window) = &self.tree.window else { return String::new() };
         let third = |place: f64, start: f64, length: f64| (((place - start) / length * 3.0).max(0.0) as usize).min(2);
         let (down, across) = (third(spot.at.y, window.frame.y, window.frame.height), third(spot.at.x, window.frame.x, window.frame.width));
         let words = [["top left", "top", "top right"], ["left", "middle", "right"], ["bottom left", "bottom", "bottom right"]][down][across];

@@ -565,7 +565,9 @@ fn in_past(scene: Option<&Scene>, action: &Action) -> String {
         Action::ClickAt { .. } => "clicked a place in the picture".into(),
         Action::KeepClicking { what, .. } => format!("clicked \"{}\" in the picture again and again", clean(what)),
         Action::ClickSeen(what) => format!("clicked \"{}\" in the picture", clean(what)),
-        Action::Look(_) | Action::Wait { .. } | Action::DragAt { .. } => "looked and waited".into(),
+        Action::DragAt { .. } => "dragged something in the picture to another place".into(),
+        Action::DragSeen { what, to } => format!("dragged \"{}\" to \"{}\" in the picture", clean(what), clean(to)),
+        Action::Look(_) | Action::Wait { .. } => "looked and waited".into(),
     }
 }
 
@@ -1281,6 +1283,23 @@ impl Seat<'_> {
         Ok(Ok(Action::ClickAt { x, y }))
     }
 
+    /// Both ends of a drag in the picture. What is taken is looked up like what is clicked. The place it goes to may be told by what stands beside it, such
+    /// as "right of the clip", so nothing that lies there has to be called that. What does lie there is judged all the same.
+    fn find_drag(&self, scene: &Scene, (what, to): (&str, &str), stop: StopToken) -> Result<std::result::Result<Action, String>> {
+        let from = match self.find_in_picture(scene, what, stop)? {
+            Ok(Action::ClickAt { x, y }) => (x, y),
+            Ok(other) => return Ok(Ok(other)),
+            Err(why) => return Ok(Err(why)),
+        };
+        let (Some(finder), Some(view)) = (&self.screen.finder, &scene.view) else { return Ok(Err("not done: there is no picture to look at.".into())) };
+        let to = clean(to);
+        Ok(match finder.find(&view.jpeg, &to, stop) {
+            Err(problem) if problem.code == ErrorCode::Stopped => return Err(problem),
+            Ok(Some(to)) => Ok(Action::DragAt { from, to }),
+            _ => Err(format!("not done: \"{to}\" was not found in the picture. Say in other words what it looks like and where it is.")),
+        })
+    }
+
     /// See `act::follow`.
     fn keep_clicking(&mut self, scene: Scene, (what, seconds): (&str, u8), stop: StopToken, has_doubts: &crate::act::HasDoubts) -> Result<String> {
         let first = self.find_in_picture(&scene, what, stop)?;
@@ -1339,6 +1358,15 @@ impl Seat<'_> {
         }
         let found = match &step.action {
             Action::ClickSeen(what) => match self.find_in_picture(&scene, what, stop)? {
+                Ok(action) => Some(Step { action, expect: step.expect.clone() }),
+                Err(why) => {
+                    self.failures += if self.last_wrong.as_ref() == Some(&why) { SAME_AGAIN } else { 1 };
+                    self.last_wrong = Some(why.clone());
+                    self.last = Some(Verdict::Refused);
+                    return Ok(why);
+                }
+            },
+            Action::DragSeen { what, to } => match self.find_drag(&scene, (what, to), stop)? {
                 Ok(action) => Some(Step { action, expect: step.expect.clone() }),
                 Err(why) => {
                     self.failures += if self.last_wrong.as_ref() == Some(&why) { SAME_AGAIN } else { 1 };
@@ -1423,6 +1451,8 @@ impl Seat<'_> {
                  answer. Otherwise do something else."
             ));
         }
+        // One that has moved nothing is tried once more, with a press that lasts.
+        let has_held = self.work.wants_hold.contains(&self.work.app.id);
         let pointed = if let Action::ClickAt { x, y } = step.action { scene.view.clone().map(|view| (view.place(x, y), view)) } else { None };
         let presses = match &step.action {
             Action::Click(on) => scene.element(on).cloned(),
@@ -1502,6 +1532,8 @@ impl Seat<'_> {
         // What lies in the Dock, the menu bar or another window is no step in this app, so such a way is not saved.
         let is_elsewhere = match &step.action {
             Action::Click(on) => scene.other(on).is_some(),
+            // Places in a picture are no way that could be gone again.
+            Action::DragAt { .. } => true,
             _ => pointed.is_some() && presses.is_none(),
         };
         let hand = &self.screen.hand;
@@ -1541,7 +1573,9 @@ impl Seat<'_> {
                 }
                 self.pressed = presses.filter(|_| has_worked).map(|element| (element, self.work.by_user.len()));
                 // The list may be the same although the picture is another one. Whoever is told to look again may point there again.
-                if !(outcome.verdict == Verdict::Refused && matches!(step.action, Action::ClickAt { .. })) {
+                let is_dragged = matches!(step.action, Action::DragAt { .. });
+                let is_refused = outcome.verdict == Verdict::Refused && (is_dragged || matches!(step.action, Action::ClickAt { .. }));
+                if !(is_refused || is_dragged && !has_held && outcome.verdict == Verdict::NoEffect) {
                     let tried = self.tried.entry(key).or_insert((0, has_worked));
                     *tried = (tried.0 + 1, has_worked);
                 }

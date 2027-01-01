@@ -929,3 +929,17 @@ fn an_answer_about_a_film_may_quote() {
     let form = helios_core::Json::parse(s.b.asked()[0].as_bytes()).unwrap().get("grammar").and_then(helios_core::Json::as_str).unwrap().to_string();
     assert!(form.contains(r#""\\" ["n]"#), "{form}");
 }
+
+#[test]
+fn says_in_words_what_is_dragged_and_where_to() {
+    let drag = r#"{"say":"","do":"drag_at","what":"fat letter B for bold","to":"the empty space below it","expect":""}"#;
+    // Where the second thing is not found, nothing is taken.
+    for (places, is_dragged) in [([Some((70, 38)), Some((600, 600))], true), ([Some((70, 38)), None], false)] {
+        let (s, finds) = finding(&format!("drags-{is_dragged}"), &[USE, drag, &says("Done."), &says("Done.")], &places);
+        let _cards = cards_answered(&s.b, crate::Answer::Once);
+        s.b.ask("put bold lower down");
+        assert_eq!(*lock(&finds.1), ["fat letter B for bold", "the empty space below it"]);
+        assert_eq!(s.b.input.log().iter().any(|line| line == "left down"), is_dragged, "{}", s.b.asked()[2]);
+        assert!(s.b.asked()[0].contains("drag_at (what, to)"));
+    }
+}

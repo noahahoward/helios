@@ -146,6 +146,8 @@ pub struct Facts<'a> {
     pub is_expected_app: bool,
     /// Whether the names here are in English: on a web page the language of the page, elsewhere that of the system.
     pub is_english: bool,
+    /// What is dragged is the window itself, by its title bar, so nothing is taken and nothing is dropped.
+    pub moves_window: bool,
 }
 
 /// What an action really does.
@@ -271,10 +273,11 @@ fn effects<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
         Action::OpenApp(_) | Action::OpenPath(_) => vec![Open],
         Action::Click(_) if is_choice_in_a_list(facts) => vec![Write],
         Action::Click(_) => press(facts, target),
-        // Between two places in the picture only a slider is dragged, and that is pressing it.
-        Action::DragAt { .. } if target.is_some_and(|target| target.role == Role::Slider) => press(facts, target),
+        Action::DragAt { .. } if facts.moves_window => vec![Look],
+        // A slider that is dragged along itself is pressed. Let go anywhere else, something may be dropped there.
+        Action::DragAt { .. } if target.is_some_and(|target| target.role == Role::Slider && facts.end == Some(target)) => press(facts, target),
         // Nobody has looked yet where that is.
-        Action::ClickSeen(_) | Action::KeepClicking { .. } => vec![Anything],
+        Action::ClickSeen(_) | Action::KeepClicking { .. } | Action::DragSeen { .. } => vec![Anything],
         Action::ClickAt { .. } if is_drawn_for_a_game(facts) => vec![Game],
         Action::ClickAt { .. } => {
             let mut all = press(facts, target);
@@ -295,6 +298,15 @@ fn effects<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
         Action::Drag { .. } | Action::DragAt { .. } => {
             let mut all = vec![Land];
             all.extend(target.into_iter().chain(facts.end).map(|target| Press(name(target))));
+            // In a picture anything may be taken hold of. What has no name, or is a whole list from which a frame begins, nobody knows. Where it ends
+            // unknown, `Land` asks.
+            let is_unknown = |target: &Target| {
+                matches!(target.role, Role::List | Role::Table | Role::Area)
+                    || std::iter::once(&target.label).chain(&target.names).all(|name| name.trim().is_empty())
+            };
+            if matches!(facts.action, Action::DragAt { .. }) && target.is_none_or(is_unknown) {
+                all.push(Anything);
+            }
             all
         }
         Action::Menu(path) => menu(facts, path),

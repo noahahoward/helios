@@ -4,6 +4,9 @@ use crate::act::point::is_same_screen;
 use crate::{Eyes, eyes::View};
 use helios_test::{FakeFeed, FakePermissions};
 
+#[path = "drag_tests.rs"]
+mod drag;
+
 /// The window of the pretended screen, 800 × 600 points, moved to a display on the left.
 const WINDOW: Rect = Rect { x: -1000.0, y: 100.0, width: 800.0, height: 600.0 };
 /// The control `place` of `control`, moved along with it.
@@ -198,10 +201,10 @@ fn never_clicks_into_something_else() {
     let s = Sees::new(vec![there(Role::Button, "Show password", 0)]);
     let app = App { id: AppId("com.apple.Passwords".into()), ..s.b.work.app.clone() };
     assert!(s.b.hand.read(&app).is_err());
-    // Nothing is dragged between two places.
+    // Nothing is dragged between two places without a yes.
     let mut s = Sees::new(vec![there(Role::Button, "Play", 0)]);
-    assert_ne!(s.point(Action::DragAt { from: (88, 50), to: (500, 500) }, |s| _ = s.b.answers(Answer::Once), |view| view).unwrap().verdict, Verdict::Confirmed);
-    assert!(!s.has_clicked());
+    let outcome = s.point(Action::DragAt { from: (88, 50), to: (500, 500) }, |s| _ = s.b.answers(Answer::No), |view| view).unwrap();
+    assert_eq!((outcome.verdict, s.has_clicked()), (Verdict::Declined, false), "{}", outcome.line);
 }
 
 /// Its app has to come to the front first, and then everything is looked at once more.

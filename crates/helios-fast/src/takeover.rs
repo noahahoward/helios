@@ -316,7 +316,7 @@ mod tests {
         takeover.start();
         thread::sleep(LATE);
         let (dragging, epoch) = (fingers.clone(), arbiter.epoch());
-        let drag = thread::spawn(move || dragging.drag(PUT, Point { x: 900.0, y: 100.0 }, true, epoch, &|| true));
+        let drag = thread::spawn(move || dragging.drag(PUT, Point { x: 900.0, y: 100.0 }, true, false, epoch, &|| true));
         thread::sleep(Duration::from_millis(250));
         assert_eq!((input.held().len(), arbiter.current()), (1, None), "its own movements are no reason to stop");
         input.user_does(UserEvents { buttons: 1, ..UserEvents::default() });

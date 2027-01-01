@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>DRAG</title>
+<!-- Four things that are dragged, each in its own way. The title says what has happened to all of them. -->
+<style>
+body { font: 16px sans-serif; margin: 24px; display: grid; grid-template-columns: 560px 560px; gap: 24px; user-select: none }
+h2 { font-size: 17px; margin: 0 0 8px } section { border: 1px solid #999; padding: 12px; min-height: 250px }
+.columns { display: flex; gap: 16px } .column { flex: 1; min-height: 180px; background: #eee; padding: 8px }
+.card, li { background: white; border: 1px solid #666; padding: 8px; margin: 0 0 8px; cursor: grab; list-style: none }
+ul { padding: 0; margin: 0; width: 300px } li.held { opacity: .4 }
+input { width: 420px }
+</style>
+<section>
+<h2>Tasks</h2>
+<div class="columns">
+<div class="column" data-name="todo">To do<div class="card" draggable="true" id="plants">Water the plants</div></div>
+<div class="column" data-name="done">Done</div>
+</div>
+</section>
+<section>
+<h2>Shopping list</h2>
+<ul><li>Bread</li><li>Milk</li><li>Apples</li></ul>
+</section>
+<section>
+<h2>Move the red circle into the dashed square</h2>
+<canvas width="520" height="190"></canvas>
+</section>
+<section>
+<h2>Sound</h2>
+<label>Loudness <input type="range" min="0" max="100" value="20"></label>
+</section>
+<script>
+const list = document.querySelector('ul'), canvas = document.querySelector('canvas'), range = document.querySelector('input')
+const circle = { x: 60, y: 95 }, square = { x: 360, y: 40, side: 110 }
+const show = () => {
+  const column = document.getElementById('plants').parentElement.dataset.name
+  const order = [...list.children].map(item => item.textContent).join(',')
+  const inside = circle.x > square.x && circle.x < square.x + square.side && circle.y > square.y && circle.y < square.y + square.side
+  document.title = `DRAG column=${column} order=${order} shape=${inside ? 'inside' : 'outside'} slider=${range.value}`
+}
+
+// A column, as pages do it with the dragging of HTML5.
+document.getElementById('plants').addEventListener('dragstart', event => event.dataTransfer.setData('text/plain', 'plants'))
+for (const column of document.querySelectorAll('.column')) {
+  column.addEventListener('dragover', event => event.preventDefault())
+  column.addEventListener('drop', event => { event.preventDefault(); column.append(document.getElementById(event.dataTransfer.getData('text/plain'))); show() })
+}
+
+// A list that is put in order by what the pointer does. It is put in order when the item is let go.
+for (const item of list.children) {
+  item.addEventListener('pointerdown', event => { item.setPointerCapture(event.pointerId); item.classList.add('held') })
+  item.addEventListener('pointerup', event => {
+    item.classList.remove('held')
+    const below = [...list.children].find(other => other !== item && event.clientY < other.getBoundingClientRect().bottom - other.offsetHeight / 2)
+    list.insertBefore(item, below || null)
+    show()
+  })
+}
+
+const draw = () => {
+  const pen = canvas.getContext('2d')
+  pen.clearRect(0, 0, canvas.width, canvas.height)
+  pen.setLineDash([8, 6]); pen.strokeRect(square.x, square.y, square.side, square.side)
+  pen.fillStyle = '#c22'; pen.beginPath(); pen.arc(circle.x, circle.y, 30, 0, 7); pen.fill()
+}
+const at = event => ({ x: event.offsetX, y: event.offsetY })
+let holds = false
+canvas.addEventListener('pointerdown', event => { holds = Math.hypot(at(event).x - circle.x, at(event).y - circle.y) <= 30; canvas.setPointerCapture(event.pointerId) })
+canvas.addEventListener('pointermove', event => { if (holds) { Object.assign(circle, at(event)); draw() } })
+canvas.addEventListener('pointerup', () => { holds = false; show() })
+
+range.addEventListener('input', show)
+draw(); show()
+</script>
+</html>

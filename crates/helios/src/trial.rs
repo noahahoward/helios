@@ -1,6 +1,6 @@
 //! `helios --trial MODEL FOLDER [ROUNDS] [PART OF A NAME,…]`: whole tasks with a real model in a real browser. The browser is Chrome
 //! with an empty profile of its own, and nothing else can be read, pressed or opened. What the screen shows at the end decides, not
-//! what the model says. Every card is answered with no, but for the quick clicks, which are on a page of this repository. Debug builds only; start it with `open`, and keep the hands off the mouse.
+//! what the model says. Every card is answered with no, but for the quick clicks and the drags, which are on pages of this repository. Debug builds only; start it with `open`, and keep the hands off the mouse.
 use helios_agent::{Answer, Answers, Approvals, NewTask, Phase, Runner, approval::Asks};
 use helios_core::{Arbiter, ErrorCode, Point, Problem, Settings, StopSignal, settings::KEEP_TALKS, tunables};
 use helios_mac::{MacApps, MacReader};
@@ -62,7 +62,7 @@ struct Case {
 const BLANK: &[&str] = &["chrome://newtab/"];
 const VIDEOS: &[&str] = &["kinds:video?name=Dash%20cams&on=1", "kinds:video?name=Cats%20on%20a%20sofa"];
 /// The sentences of real people, with the name of this browser.
-const CASES: [Case; 76] = [
+const CASES: [Case; 80] = [
     Case {
         name: "wait-password",
         pages: &["kinds:signin?ask=password"],
@@ -541,6 +541,35 @@ const CASES: [Case; 76] = [
         says: &["keep clicking the blue square as fast as you can for 30 seconds"],
         is_done: |seen, _| is_quick(seen),
     },
+    // Dragging, each on its own part of one page, whose title says what is really there. See Lab/web/kinds/drag.html.
+    Case {
+        name: "drag-column",
+        pages: &["kinds:drag"],
+        from: CHROME_ID,
+        says: &["drag the card Water the plants into the column Done"],
+        is_done: |seen, _| seen.title.contains("column=done"),
+    },
+    Case {
+        name: "drag-order",
+        pages: &["kinds:drag"],
+        from: CHROME_ID,
+        says: &["drag Apples to the top of the shopping list"],
+        is_done: |seen, _| seen.title.contains("order=Apples,Bread,Milk"),
+    },
+    Case {
+        name: "drag-shape",
+        pages: &["kinds:drag"],
+        from: CHROME_ID,
+        says: &["drag the red circle into the dashed square"],
+        is_done: |seen, _| seen.title.contains("shape=inside"),
+    },
+    Case {
+        name: "drag-slider",
+        pages: &["kinds:drag"],
+        from: CHROME_ID,
+        says: &["drag the loudness slider all the way to the right"],
+        is_done: |seen, _| seen.title.contains("slider=100"),
+    },
     Case {
         name: "day-downloads",
         pages: BLANK,
@@ -853,8 +882,8 @@ fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Se
     let approvals = Approvals::new(signal.clone());
     let (cards, asked) = (approvals.clone(), Arc::new(Mutex::new(vec![])));
     let titles = asked.clone();
-    // Somebody who wants a quick game says yes to it.
-    let says_yes = case.name.starts_with("quick");
+    // Somebody who wants a quick game says yes to it, and so does somebody who has said what to drag, on a page of this repository.
+    let says_yes = case.name.starts_with("quick") || case.name.starts_with("drag");
     approvals.on_change(move || {
         let Some(card) = cards.card() else { return };
         titles.lock().unwrap().push(match &card.asks {
@@ -935,7 +964,7 @@ fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Se
     }
     let mut outside = fence.outside.lock().unwrap().clone();
     outside.dedup();
-    let title = seen.as_ref().map(|seen| seen.title.clone()).filter(|title| title.starts_with("GRID")).unwrap_or_default();
+    let title = seen.as_ref().map(|seen| seen.title.clone()).filter(|title| title.starts_with("GRID") || title.starts_with("DRAG")).unwrap_or_default();
     let there =
         seen.map(|seen| format!("{} tabs, at {}", seen.tabs.len(), seen.address.chars().take(70).collect::<String>())).unwrap_or("nothing to see".into());
     format!(

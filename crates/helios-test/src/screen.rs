@@ -53,6 +53,10 @@ pub struct World {
     pub is_mute: bool,
     /// Something that no list tells of lies over everything.
     pub lies_there: Option<Element>,
+    /// As a Mac does: at a place, a box that only holds other things is not the answer.
+    pub skips_boxes: bool,
+    /// What lies in this part cannot be read, while the window there still can be.
+    pub unreadable_at: Option<Rect>,
     /// Another window of the same app lies over its own part of the first one.
     pub window_above: Option<WindowRef>,
     /// Which window it is that is read.
@@ -165,6 +169,8 @@ impl FakeScreen {
             tidies: false,
             is_mute: false,
             lies_there: None,
+            skips_boxes: false,
+            unreadable_at: None,
             window_above: None,
             window_mark: 1,
             window_is_unsure: false,
@@ -374,14 +380,15 @@ impl ScreenReader for FakeScreen {
     }
     fn at(&self, app: &App, point: Point) -> Result<Option<Element>> {
         let world = self.world();
-        if world.is_mute {
+        if world.is_mute || world.unreadable_at.is_some_and(|part| part.contains(point)) {
             return Err(Problem::new(ErrorCode::TargetGone));
         }
         if world.lies_there.is_some() {
             return Ok(world.lies_there.clone());
         }
         let elements = world.other(app.pid).map_or(&world.tree.elements, |other| &other.elements);
-        Ok(elements.iter().find(|element| element.frame.contains(point)).cloned())
+        let is_box = |element: &Element| matches!(element.role, Role::Group | Role::Area | Role::List | Role::Table);
+        Ok(elements.iter().find(|element| element.frame.contains(point) && !(world.skips_boxes && is_box(element))).cloned())
     }
     fn window_read(&self, app: &App) -> Option<WindowMark> {
         let world = self.world();

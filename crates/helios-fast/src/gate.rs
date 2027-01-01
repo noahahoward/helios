@@ -191,6 +191,7 @@ impl<'a> Gate<'a> {
             is_own_window: false, // that means the windows with Helios' settings and questions
             is_expected_app: true,
             is_english: here.is_english,
+            moves_window: false,
         };
         let assessment = assess(&facts);
         if assessment.level == Level::Low {
