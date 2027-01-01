@@ -26,7 +26,7 @@ pub(super) enum Where {
 }
 
 /// The ids an action names.
-fn named(action: &Action) -> Vec<&str> {
+pub(super) fn named(action: &Action) -> Vec<&str> {
     match action {
         Action::Click(on) | Action::DoubleClick(on) | Action::RightClick(on) | Action::Hover(on) | Action::Look(on) => vec![on],
         Action::Type { on, .. } | Action::Scroll { on, .. } => vec![on],
@@ -322,6 +322,7 @@ impl Hand {
             skipped: false,
             has_vault: false,
             is_unsure: false,
+            beside: vec![],
         };
         let spot = there.view.as_ref().map(|_| Spot {
             at: there.at,

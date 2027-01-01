@@ -1,0 +1,127 @@
+//! An app with several windows, as the model gets to see it.
+use super::*;
+use crate::screen::{Numbers, largest_to_scroll};
+use helios_core::Rect;
+use helios_platform::Shown;
+use helios_test::{FakeFeed, FakePermissions};
+
+fn seeing(name: &str, script: &[&str]) -> Bench {
+    let (feed, permissions) = (FakeFeed::new(), FakePermissions::default());
+    permissions.set(|granted| granted.screen = true);
+    let (gives, allows) = (feed.clone(), Arc::new(permissions.clone()));
+    let eyes = |arbiter: &Arbiter, signal: &StopSignal| Some(crate::Eyes::new(gives, allows, arbiter, signal));
+    Bench::allowed(permissions, name, vec![control(Role::Button, "Bold", 0)], script, Some("/v".into()), eyes)
+}
+fn code(value: &str) -> Element {
+    Element { value: Some(value.into()), ..control(Role::Field, "Verification code", 0) }
+}
+/// What the model was asked after its first look at the app.
+fn first_look(b: &Bench) -> String {
+    b.ask("what is there?");
+    b.asked()[1].clone()
+}
+
+#[test]
+fn the_model_is_told_of_every_window_and_of_what_is_in_it() {
+    let b = seeing("windows", &[USE, &says("Done.")]);
+    b.screen.world().open_beside(2, "Colours", vec![control(Role::Button, "Vermilion", 0)]);
+    let asked = first_look(&b);
+    assert!(asked.contains("Colours") && asked.contains("Vermilion"), "{asked}");
+    assert!(asked.contains("data:image"), "nothing there keeps the picture away");
+}
+
+/// A sign-in in a window beside the active one: nothing of it is told, and no picture may show it.
+#[test]
+fn a_window_with_a_sign_in_is_closed_by_itself_and_keeps_pictures_away() {
+    let b = seeing("windows-sign-in", &[USE, &says("Done.")]);
+    b.screen.world().open_beside(2, "Bank of Anna", vec![code("482913"), control(Role::Button, "Verify", 1)]);
+    let asked = first_look(&b);
+    for secret in ["482913", "Bank of Anna", "Verify", "data:image"] {
+        assert!(!asked.contains(secret), "{secret}: {asked}");
+    }
+    assert!(asked.contains("Bold") && asked.contains("closed to you"), "the active window is read as ever: {asked}");
+}
+
+/// And when the sign-in is in the active window, the app is as closed as ever: its other windows are not read through it.
+#[test]
+fn nothing_of_other_windows_is_told_beside_a_sign_in() {
+    let b = seeing("windows-sign-in-front", &[]);
+    b.screen.world().tree.elements = vec![code("482913")];
+    b.screen.world().open_beside(2, "Colours", vec![control(Role::Button, "Vermilion", 0)]);
+    let hand = &b.answers.screen.as_ref().unwrap().hand;
+    let app = b.screen.world().tree.app.clone();
+    let scene = hand.read(&app).unwrap();
+    assert!(scene.is_closed && scene.tree.beside.is_empty(), "{}", scene.outline());
+}
+
+#[test]
+fn a_window_that_the_reader_keeps_closed_or_has_not_read_keeps_pictures_away() {
+    for (name, shown) in [("windows-closed", Shown::Closed), ("windows-unread", Shown::Unread)] {
+        let b = seeing(name, &[USE, &says("Done.")]);
+        b.screen.world().open_beside(2, "", vec![]);
+        b.screen.world().beside(2).shown = shown;
+        assert!(!first_look(&b).contains("data:image"), "{name}");
+    }
+    // One that is put away, and one that was not read but lies elsewhere, are in no picture.
+    for (name, shown) in [("windows-away", Shown::PutAway), ("windows-elsewhere", Shown::Unread)] {
+        let b = seeing(name, &[USE, &says("Done.")]);
+        b.screen.world().open_beside(2, "Colours", vec![]);
+        let mut world = b.screen.world();
+        let other = world.beside(2);
+        (other.shown, other.window.frame) = (shown, Rect::new(900.0, 0.0, 90.0, 90.0));
+        drop(world);
+        assert!(first_look(&b).contains("data:image"), "{name}");
+    }
+}
+
+#[test]
+fn a_number_is_not_handed_on_to_the_button_of_the_same_name_in_another_window() {
+    let b = seeing("windows-numbers", &[]);
+    b.screen.world().tree.elements.clear();
+    b.screen.world().open_beside(2, "Rename", vec![control(Role::Button, "OK", 0)]);
+    let hand = &b.answers.screen.as_ref().unwrap().hand;
+    let app = b.screen.world().tree.app.clone();
+    let mut numbers = Numbers::default();
+    let first = numbers.of(&hand.read(&app).unwrap());
+    b.screen.world().close_beside(2);
+    b.screen.world().open_beside(3, "Erase disk", vec![control(Role::Button, "OK", 0)]);
+    assert_ne!(numbers.of(&hand.read(&app).unwrap()), first);
+}
+
+/// One that has opened or closed since the last look is told with the next one.
+#[test]
+fn the_next_look_tells_of_windows_that_have_opened_or_closed() {
+    let b = seeing("windows-news", &[USE, r#"{"say":"","do":"click","on":"e1","expect":""}"#, &says("Done.")]);
+    b.screen.on_press("Bold", |world| world.open_beside(2, "Fonts", vec![]));
+    b.ask("make it bold");
+    let asked = b.asked()[2].clone();
+    assert!(asked.contains("window \\\\\\\"Fonts\\\\\\\" has opened") || asked.contains("has opened"), "{asked}");
+}
+
+/// Also when no step of Helios has opened it.
+#[test]
+fn a_window_that_comes_by_itself_is_told_with_the_next_look() {
+    let scroll = r#"{"say":"","do":"wait","seconds":1,"for":"","expect":""}"#;
+    let b = seeing("windows-by-itself", &[USE, scroll, &says("Done.")]);
+    // The third reading, well after the first look.
+    b.screen.before_read(3, |world| world.open_beside(2, "Update ready", vec![]));
+    b.ask("wait a moment");
+    let asked = b.asked()[2].clone();
+    assert!(asked.contains("Since the last look: the window") && asked.contains("has opened"), "{asked}");
+}
+
+/// "Scroll down" and "go back" are about the window the user is in, however large a list of another one is.
+#[test]
+fn what_is_picked_without_a_name_is_in_the_active_window() {
+    let b = seeing("windows-picked", &[]);
+    let list = |width: f64| {
+        let frame = Rect::new(0.0, 100.0, width, 100.0);
+        Element { frame, visible: Some(frame), ..control(Role::List, "Items", 0) }
+    };
+    b.screen.world().tree.elements = vec![list(100.0)];
+    b.screen.world().open_beside(2, "Library", vec![list(300.0)]);
+    let hand = &b.answers.screen.as_ref().unwrap().hand;
+    let app = b.screen.world().tree.app.clone();
+    let scene = hand.read(&app).unwrap();
+    assert_eq!(largest_to_scroll(&scene).as_deref(), Some("e1"));
+}

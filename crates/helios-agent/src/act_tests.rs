@@ -7,6 +7,8 @@ use helios_test::{FakeInput, FakeScreen, control};
 mod doubt;
 #[path = "act/point_tests.rs"]
 mod point;
+#[path = "act/windows_tests.rs"]
+mod windows;
 
 const TEXTEDIT: &str = "com.apple.TextEdit";
 

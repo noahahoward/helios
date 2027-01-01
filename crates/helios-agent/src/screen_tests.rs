@@ -2980,3 +2980,5 @@ fn a_plan_that_wants_to_drag_goes_the_slower_way() {
     let place = b.screen.world().tree.elements[3].frame.center();
     assert!(!b.input.log().contains(&format!("move {} {}", place.x, place.y)), "nothing after it is done: {:?}", b.input.log());
 }
+#[path = "windows_tests.rs"]
+mod windows;

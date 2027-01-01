@@ -1,8 +1,8 @@
 //! A screen with one window that does what the test says, also at the worst moment.
 use helios_core::{ErrorCode, Point, Problem, Rect, Result};
 use helios_platform::{
-    Action, App, AppId, Apps, Element, Limits, MenuCommand, NativeElement, Recheck, Role, ScreenReader, State, Surroundings, Tree, Value, Vault, WindowMark,
-    WindowRef, WindowThere,
+    Action, App, AppId, Apps, Beside, Element, Limits, MenuCommand, NativeElement, Recheck, Role, ScreenReader, Shown, State, Surroundings, Tree, Value, Vault,
+    WindowMark, WindowRef, WindowThere,
 };
 use std::{
     path::{Path, PathBuf},
@@ -67,6 +67,8 @@ pub struct World {
     pub window_above: Option<WindowRef>,
     /// Which window it is that is read.
     pub window_mark: u64,
+    /// A floating panel among the windows beside: it lies above all others, and raising it does not make it the active one.
+    pub floats: Option<u64>,
     /// Whether the uppermost window asks something cannot be read.
     pub window_is_unsure: bool,
     /// The system has a question of its own on the screen.
@@ -106,7 +108,8 @@ pub struct World {
 
 pub struct FakeScreen(Mutex<World>);
 
-struct Name(String);
+/// Its name, and the window it was put into beside the first one. 0 for all others.
+struct Name(String, u64);
 impl NativeElement for Name {
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -135,7 +138,7 @@ pub fn control(role: Role, label: &str, place: u16) -> Element {
         around: "window/group".into(),
         file: None,
         leads_to: String::new(),
-        native: Arc::new(Name(label.into())),
+        native: Arc::new(Name(label.into(), 0)),
     }
 }
 
@@ -155,6 +158,7 @@ impl FakeScreen {
             skipped: false,
             is_unsure: false,
             has_vault: false,
+            beside: vec![],
         };
         let world = World {
             tree,
@@ -182,6 +186,7 @@ impl FakeScreen {
             words_are_seen: false,
             window_above: None,
             window_mark: 1,
+            floats: None,
             window_is_unsure: false,
             system_asks: false,
             covers: None,
@@ -256,18 +261,62 @@ impl FakeScreen {
 }
 
 impl World {
+    /// Another window of the app of `tree` opens, to the right of the middle of the first one, where the active one lies over it.
+    /// Its mark is 2 or more; 1 is the first window.
+    pub fn open_beside(&mut self, mark: u64, title: &str, elements: Vec<Element>) {
+        let shift = |rect: Rect| Rect { x: rect.x + 400.0, ..rect };
+        let elements = elements.into_iter().map(|element| Element {
+            frame: shift(element.frame),
+            visible: element.visible.map(shift),
+            native: Arc::new(Name(element.label.clone(), mark)),
+            ..element
+        });
+        self.tree.beside.push(Beside {
+            mark: WindowMark(mark),
+            window: WindowRef { number: 0, title: title.into(), frame: Rect::new(400.0, 0.0, 400.0, 600.0), is_dialog: false },
+            shown: Shown::Read,
+            elements: elements.collect(),
+            default_button: None,
+            truncated: false,
+            skipped: false,
+            is_unsure: false,
+            has_vault: false,
+        });
+    }
+    pub fn beside(&mut self, mark: u64) -> &mut Beside {
+        self.tree.beside.iter_mut().find(|one| one.mark == WindowMark(mark)).expect("no such window")
+    }
+    pub fn close_beside(&mut self, mark: u64) {
+        self.tree.beside.retain(|one| one.mark != WindowMark(mark));
+    }
+    /// The window of the app of `tree` that lies uppermost there, with what is in it.
+    fn uppermost(&self, point: Point) -> Option<(WindowMark, WindowRef, &[Element])> {
+        if let Some(above) = self.window_above.as_ref().filter(|above| above.frame.contains(point)) {
+            return Some((WindowMark(99), above.clone(), &[]));
+        }
+        let is_there = |one: &&Beside| one.shown != Shown::PutAway && one.window.frame.contains(point);
+        let floating = self.tree.beside.iter().filter(is_there).find(|one| Some(one.mark.0) == self.floats);
+        let own = self.tree.window.clone().filter(|window| window.frame.contains(point));
+        let own = own.map(|window| (WindowMark(self.window_mark), window, self.tree.elements.as_slice()));
+        floating.map(told).or(own).or_else(|| self.tree.beside.iter().find(is_there).map(told))
+    }
     /// The one that is meant: of two with one name the very one, if it has not moved.
     fn very(&mut self, element: &Element) -> Option<Element> {
-        let is_it = |one: &&Element| name(one) == name(element) && one.role == element.role && one.frame == element.frame;
-        let same = self.tree.elements.iter().find(is_it).cloned();
-        same.or_else(|| self.find(name(element)).cloned())
+        let is_own = |one: &&Element| name(one) == name(element) && window_of(one) == window_of(element);
+        let all = || self.tree.elements.iter().chain(self.tree.beside.iter().flat_map(|beside| &beside.elements));
+        let same = all().filter(is_own).find(|one| one.role == element.role && one.frame == element.frame);
+        let found = same.or_else(|| all().find(is_own)).cloned();
+        // What stands in a bar or in another app is found by its name alone.
+        found.or_else(|| self.others.iter().flat_map(|other| &other.elements).find(|one| name(one) == name(element)).cloned())
     }
 
     fn other(&self, pid: u32) -> Option<&Other> {
         self.others.iter().find(|other| other.app.pid == pid)
     }
     pub fn find(&mut self, name: &str) -> Option<&mut Element> {
-        self.tree.elements.iter_mut().chain(self.others.iter_mut().flat_map(|other| &mut other.elements)).find(|element| element.label == name)
+        let beside = self.tree.beside.iter_mut().flat_map(|beside| &mut beside.elements);
+        let others = self.others.iter_mut().flat_map(|other| &mut other.elements);
+        self.tree.elements.iter_mut().chain(beside).chain(others).find(|element| element.label == name)
     }
     pub fn focus(&mut self, name: &str) {
         for element in &mut self.tree.elements {
@@ -297,6 +346,19 @@ impl World {
 
 fn name(element: &Element) -> &str {
     element.native.as_any().downcast_ref::<Name>().map_or("", |name| &name.0)
+}
+fn window_of(element: &Element) -> u64 {
+    element.native.as_any().downcast_ref::<Name>().map_or(0, |name| name.1)
+}
+fn told(one: &Beside) -> (WindowMark, WindowRef, &[Element]) {
+    (one.mark, one.window.clone(), one.elements.as_slice())
+}
+/// For the log. What is done in a window beside the first one says in which.
+fn called(element: &Element) -> String {
+    match window_of(element) {
+        0 => name(element).into(),
+        window => format!("{} in window {window}", name(element)),
+    }
 }
 
 fn cut(element: &mut Element) {
@@ -340,7 +402,7 @@ impl ScreenReader for FakeScreen {
         }
         let other = world.other(app.pid).ok_or_else(|| Problem::about(ErrorCode::AppNotFound, &app.name))?;
         let (app, window, elements) = (other.app.clone(), other.window.clone(), other.elements.clone());
-        Ok(Tree { app, window, elements, menu: vec![], default_button: None, menu_is_open: false, ..world.tree.clone() })
+        Ok(Tree { app, window, elements, menu: vec![], default_button: None, menu_is_open: false, beside: vec![], ..world.tree.clone() })
     }
     fn recheck(&self, element: &Element) -> Recheck {
         if self.look_again(element).is_some() { Recheck::Same } else { Recheck::Gone }
@@ -382,7 +444,7 @@ impl ScreenReader for FakeScreen {
     }
     fn perform(&self, element: &Element, action: Action) -> Result<()> {
         let mut world = self.world();
-        world.log.push(format!("{action:?} {}", name(element)).to_lowercase());
+        world.log.push(format!("{action:?} {}", called(element)).to_lowercase());
         world.press(name(element));
         Ok(())
     }
@@ -391,7 +453,7 @@ impl ScreenReader for FakeScreen {
         match value {
             Value::Text(_) if world.only_keys => return Err(Problem::new(ErrorCode::Unsupported)),
             Value::Text(text) => {
-                world.log.push(format!("set {} {text}", name(element)));
+                world.log.push(format!("set {} {text}", called(element)));
                 let text = if world.tidies { text.to_uppercase() } else { text };
                 world.on_its_way = Some((name(element).into(), text));
                 if world.late == 0 {
@@ -407,7 +469,7 @@ impl ScreenReader for FakeScreen {
                 }
             }
             Value::Flag(_) => {
-                world.log.push(format!("focus {}", name(element)));
+                world.log.push(format!("focus {}", called(element)));
                 let gets_it = world.thief.clone().unwrap_or_else(|| name(element).into());
                 world.focus(&gets_it);
             }
@@ -437,7 +499,8 @@ impl ScreenReader for FakeScreen {
         if world.silent_at.is_some_and(|part| part.contains(point)) {
             return Ok(None);
         }
-        let elements = world.other(app.pid).map_or(&world.tree.elements, |other| &other.elements);
+        let uppermost = || world.uppermost(point).map_or(world.tree.elements.as_slice(), |(_, _, elements)| elements);
+        let elements = world.other(app.pid).map_or_else(uppermost, |other| other.elements.as_slice());
         let is_box = |element: &Element| matches!(element.role, Role::Group | Role::Area | Role::List | Role::Table);
         let mut found = elements.iter().find(|element| element.frame.contains(point) && !(world.skips_boxes && is_box(element))).cloned();
         if let Some(words) = found.as_mut().filter(|found| world.words_are_seen && matches!(found.role, Role::Text | Role::Heading | Role::Image)) {
@@ -458,10 +521,27 @@ impl ScreenReader for FakeScreen {
             let window = world.others[number].window.clone()?;
             return Some(WindowThere { mark: WindowMark(50 + number as u64), window, is_unsure: false });
         }
-        let above = world.window_above.clone().filter(|above| above.frame.contains(point)).map(|above| (WindowMark(99), above));
-        let own = || Some((WindowMark(world.window_mark), world.tree.window.clone().filter(|window| window.frame.contains(point))?));
-        let (mark, window) = above.or_else(own).filter(|_| !world.is_mute)?;
+        let (mark, window, _) = world.uppermost(point).filter(|_| !world.is_mute)?;
         Some(WindowThere { mark, window, is_unsure: world.window_is_unsure })
+    }
+    fn raise_window(&self, _: &App, mark: WindowMark) -> bool {
+        let mut world = self.world();
+        let world = &mut *world;
+        let Some(place) = world.tree.beside.iter().position(|one| one.mark == mark) else { return mark.0 == world.window_mark };
+        world.log.push(format!("raise window {}", mark.0));
+        if world.floats == Some(mark.0) {
+            return true;
+        }
+        let tree = &mut world.tree;
+        let beside = &mut tree.beside[place];
+        let Some(window) = &mut tree.window else { return false };
+        std::mem::swap(window, &mut beside.window);
+        std::mem::swap(&mut tree.elements, &mut beside.elements);
+        std::mem::swap(&mut tree.default_button, &mut beside.default_button);
+        std::mem::swap(&mut tree.is_unsure, &mut beside.is_unsure);
+        let old = WindowMark(std::mem::replace(&mut world.window_mark, mark.0));
+        beside.mark = old;
+        true
     }
     fn raise(&self, app: &App, _: Point) -> bool {
         self.world().log.push(format!("raise {}", app.name));

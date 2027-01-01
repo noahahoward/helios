@@ -13,7 +13,7 @@ use helios_actions::{Action, Assessment, Category, Combo, Group, Level, Pressed,
 use helios_core::{Arbiter, Epoch, ErrorCode, Point, Problem, Rect, Result, StopSignal, StopToken, id::TaskId};
 use helios_fast::Fingers;
 use helios_platform::{
-    Action as Native, App, AppId, Apps, Cursor, Element, Limits, ScreenReader, State, Surroundings, Value, Vault,
+    Action as Native, App, AppId, Apps, Cursor, Element, Limits, ScreenReader, Shown, State, Surroundings, Value, Vault, WindowMark,
     feed::Hides,
     vaults,
     window::{Area, is_own},
@@ -41,6 +41,8 @@ const LOOKS: [u64; 7] = [40, 100, 200, 350, 600, 1000, 1500];
 const COMES_UP: Duration = Duration::from_millis(600);
 /// How long a browser may take to show its page after it was asked for it the first time. It was 2 seconds when measured.
 const WAKES_UP: Duration = Duration::from_millis(3500);
+/// So long a window takes to come up over the others of its app.
+const RAISES: Duration = Duration::from_millis(150);
 /// How long an app may take to show a text it has accepted.
 const SHOWS_TEXT: Duration = Duration::from_millis(500);
 const GETS_KEYBOARD: Duration = Duration::from_millis(300);
@@ -88,6 +90,7 @@ pub(crate) const PAGE_COMES: Duration = Duration::from_secs(4);
 /// For the history, if a step is asked about only because the user wants that of all of them.
 pub(crate) const EVERY_STEP: &str = "asks before every step";
 pub(crate) const DOUBTS: &str = "the model has doubts";
+const TWO_WINDOWS: &str = "both have to be in one window. Dragging from one window into another is not possible yet";
 const NO_SUCH_PATH: &str = "There is no file or folder at that path. Never make up a path.";
 pub(crate) const ONLY_WRITTEN: &str = ". It is only written there. Nothing was opened or searched yet: press return now";
 
@@ -110,6 +113,10 @@ pub struct Work {
     written: Pieces,
     /// The app had to be brought to the front, and nothing was done yet.
     came_up: Cell<bool>,
+    /// The window what is about to be done is in, and whether it is one beside the active one. None where no window has to lie there.
+    in_window: Cell<Option<(WindowMark, bool)>>,
+    /// The window that was raised for this action.
+    raised: Cell<Option<WindowMark>>,
     /// What the user has said no to in this app, and how much they had said by then.
     refused: Vec<(AppId, Category, usize)>,
     /// The page a link that was just pressed leads away from.
@@ -144,6 +151,8 @@ impl Work {
             typed: HashSet::new(),
             written: Pieces::default(),
             came_up: Cell::new(false),
+            in_window: Cell::new(None),
+            raised: Cell::new(None),
             refused: vec![],
             leaves: None,
             has_asked: false,
@@ -328,14 +337,13 @@ impl Hand {
         // Every reading of a window comes this way, so a closed one is closed for whoever reads it.
         let judged = |tree| {
             let mut scene = named(tree);
-            // A field without a value is an empty one. Only a field that does not say what it holds counts as filled.
-            let secrets = crate::needs_user::secrets(&scene.tree.elements);
-            for (element, is_secret) in scene.tree.elements.iter_mut().zip(secrets) {
-                if is_secret && element.value.is_none() && element.role != Role::SecureField {
-                    element.value = self.reader.whole_text(element);
-                }
+            self.judge_window(app, &mut scene);
+            // Nothing of the other windows of an app with an open sign-in is told through it.
+            if scene.is_closed {
+                scene.tree.beside.clear();
+            } else {
+                self.judge_beside(app, &mut scene);
             }
-            self.signed_in.judge(app, &mut scene);
             scene
         };
         self.reader.read(app, LIMITS).map(judged).map_err(|problem| {
@@ -348,6 +356,40 @@ impl Hand {
                 problem
             }
         })
+    }
+
+    /// Closes the window of `tree`, if a secret stands in it.
+    fn judge_window(&self, app: &App, scene: &mut Scene) {
+        // A field without a value is an empty one. Only a field that does not say what it holds counts as filled.
+        let secrets = crate::needs_user::secrets(&scene.tree.elements);
+        for (element, is_secret) in scene.tree.elements.iter_mut().zip(secrets) {
+            if is_secret && element.value.is_none() && element.role != Role::SecureField {
+                element.value = self.reader.whole_text(element);
+            }
+        }
+        self.signed_in.judge(app, scene);
+    }
+
+    /// The same for each window beside the active one, by itself. Of a closed one nothing is kept, not even its title.
+    fn judge_beside(&self, app: &App, scene: &mut Scene) {
+        let windows: Vec<_> = scene.tree.beside.iter().filter(|one| one.shown == Shown::Read).map(|one| one.mark).collect();
+        for window in windows {
+            let is_closed = if scene.turn(window) {
+                let menu = scene.tree.menu.clone();
+                self.judge_window(app, scene);
+                scene.tree.menu = menu; // the menu bar is that of the app
+                let is_closed = std::mem::take(&mut scene.is_closed);
+                scene.turn_home();
+                is_closed
+            } else {
+                true // nobody can look at it by itself
+            };
+            if let Some(one) = scene.tree.beside.iter_mut().find(|one| is_closed && one.mark == window) {
+                (one.shown, one.default_button) = (Shown::Closed, None);
+                one.window.title.clear();
+                one.elements.clear();
+            }
+        }
     }
 
     /// Whether the app gives no answer several times in a row. Once means nothing: it may be busy for a moment.
@@ -659,10 +701,16 @@ impl Hand {
     /// asked. It hears only of what the rules know nothing bad of.
     pub fn act_unless(&self, work: &mut Work, scene: Scene, step: &Step, now: (Epoch, StopToken), has_doubts: &HasDoubts) -> Result<Outcome> {
         work.has_doubts = false;
-        let outcome = self.act_once(work, scene, step, now, has_doubts);
+        work.raised.set(None);
+        let mut outcome = self.act_once(work, scene, step, now, has_doubts);
         work.has_doubts = false;
+        work.in_window.set(None);
         let after = outcome.as_ref().ok().map(|outcome| &outcome.scene);
         self.remember(work, &step.action, after, outcome.is_ok() && self.arbiter.epoch() == now.0);
+        // Whoever goes on reads the app as it is, with the active window first.
+        if let Ok(outcome) = &mut outcome {
+            outcome.scene.turn_home();
+        }
         outcome
     }
 
@@ -686,6 +734,16 @@ impl Hand {
 
     fn act_once(&self, work: &mut Work, mut scene: Scene, step: &Step, (epoch, stop): (Epoch, StopToken), has_doubts: &HasDoubts) -> Result<Outcome> {
         self.signal.check(stop)?;
+        // A control in a window beside the active one is judged and reached there. Keys and the menu bar go to the active window.
+        let windows: Vec<_> = elsewhere::named(&step.action).into_iter().map(|id| scene.window_of(id)).collect();
+        if windows.windows(2).any(|pair| pair[0] != pair[1]) {
+            return Ok(refused(scene, TWO_WINDOWS));
+        }
+        if let Some(Some(window)) = windows.first()
+            && !scene.turn(*window)
+        {
+            return Ok(refused(scene, "that window cannot be read now. Look again."));
+        }
         let lane = self.where_it_lands(work, &scene, step);
         let step = lane.as_ref().unwrap_or(step);
         let named = self.by_names(&scene, step);
@@ -854,7 +912,13 @@ impl Hand {
             }
         }
         // Some apps, such as GarageBand, say yes to a press by name and do nothing. Then it is clicked like a person would do it.
+        // What was pressed in one window may show in another one. Then it has done something, and a second press would undo it or do it twice.
+        let moved_beside = outcome.as_ref().is_ok_and(|outcome| outcome.verdict == Verdict::NoEffect && Seen::of(&outcome.scene).others != before.others);
+        if let (true, Ok(outcome)) = (moved_beside, &mut outcome) {
+            outcome.line += ". Something in another window has changed, though: look before you do it again";
+        }
         if first.level == Level::Low
+            && !moved_beside
             && outcome.as_ref().is_ok_and(|outcome| outcome.verdict == Verdict::NoEffect && !outcome.scene.is_closed)
             && !work.wants_mouse.contains(&work.app.id)
             && self.may_click_instead(&now, &action)
@@ -865,6 +929,7 @@ impl Hand {
         }
         if let (Ok(outcome), Action::Click(on)) = (&mut outcome, &action)
             && outcome.verdict == Verdict::Unexpected
+            && outcome.scene.window == now.window
             && let Some(news) = now.element(on).and_then(|pressed| flipped(pressed, &outcome.scene))
         {
             (outcome.verdict, outcome.line) = (Verdict::Confirmed, format!("confirmed: {news}"));
@@ -876,7 +941,7 @@ impl Hand {
             let holds_it = |element: &Element| {
                 element.role == field.role && is_at(field, element) && element.value.as_deref().is_some_and(|value| value.contains(text.trim()))
             };
-            if outcome.verdict == Verdict::Unexpected && outcome.scene.tree.elements.iter().any(holds_it) {
+            if outcome.verdict == Verdict::Unexpected && outcome.scene.window == now.window && outcome.scene.tree.elements.iter().any(holds_it) {
                 (outcome.verdict, outcome.line) = (Verdict::Confirmed, "confirmed: the text stands there now".into());
             }
             // Small models take what is written for sent.
@@ -917,7 +982,8 @@ impl Hand {
         };
         if let Some((at, around)) = place {
             // Behind another window it would point at something else.
-            if self.around.owner_at(at) != Some(scene.tree.app.pid) {
+            let is_under = || scene.is_turned() && self.reader.window_at(&scene.tree.app, at).is_none_or(|there| Some(there.mark) != scene.window);
+            if self.around.owner_at(at) != Some(scene.tree.app.pid) || is_under() {
                 return Ok(());
             }
             let seconds = cursor.lead(at, around);
@@ -1012,9 +1078,11 @@ impl Hand {
 
     /// The same window as before. A different one is a different screen.
     fn again(&self, work: &Work, before: &Scene) -> Result<Scene> {
-        let now = self.read(&work.app)?;
-        if !point::is_same_screen(before, &now) {
-            let tree = helios_platform::Tree { elements: vec![], ..now.tree };
+        let mut now = self.read(&work.app)?;
+        // One beside the active window is looked for by which one it is, never by what it is called. By now it may be the active one.
+        let is_there = !before.is_turned() || before.window.is_some_and(|window| now.turn(window));
+        if !is_there || !point::is_same_screen(before, &now) {
+            let tree = helios_platform::Tree { elements: vec![], beside: vec![], ..now.tree };
             return Ok(Scene { window: now.window, is_closed: now.is_closed, ..Scene::new(tree) }); // nothing in it is what was meant
         }
         Ok(now)
@@ -1092,6 +1160,11 @@ impl Hand {
         let gone = || Problem::new(ErrorCode::TargetGone);
         let (element, end) = scene.targets(action)?;
         let can = |element: &Element, wanted: Native| element.actions.contains(&wanted);
+        work.in_window.set(in_window(scene, action));
+        // Its menu is listed with the active window, so a window has to be that one before a menu of it is opened.
+        if scene.is_turned() && matches!(action, Action::RightClick(_)) {
+            self.window_to_front(work, None)?;
+        }
         match action {
             Action::Click(_) => {
                 let element = element.ok_or_else(gone)?;
@@ -1234,7 +1307,7 @@ impl Hand {
     /// when it finds `came_up`.
     fn to_front(&self, work: &Work, at: Option<Point>) -> Result<()> {
         if self.apps.front().is_some_and(|front| front.pid == work.app.pid) {
-            return Ok(());
+            return self.window_to_front(work, at);
         }
         self.apps.activate(&work.app)?;
         // An app is in front a moment before its windows are.
@@ -1244,6 +1317,31 @@ impl Hand {
         }
         work.came_up.set(true);
         Err(refuses("check: the app had to be brought to the front first"))
+    }
+
+    /// Real clicks and keys go to whatever window lies or listens there. So a window beside the active one is raised before them, and no window of the
+    /// app may lie over the place. A panel that floats does not become the active one: a click may reach it, and keys may not.
+    fn window_to_front(&self, work: &Work, at: Option<Point>) -> Result<()> {
+        let Some((window, is_beside)) = work.in_window.get() else { return Ok(()) };
+        let there = at.and_then(|at| self.reader.window_at(&work.app, at)).map(|there| there.mark);
+        let is_covered = at.is_some() && there.is_some_and(|there| there != window);
+        if !is_beside && !is_covered {
+            return Ok(());
+        }
+        if work.raised.get() == Some(window) {
+            return match at {
+                Some(_) if there == Some(window) => Ok(()),
+                Some(_) => Err(refuses("check: another window of the app lies over the place")),
+                None => Err(refuses("check: that window does not take the keys")),
+            };
+        }
+        if !self.reader.raise_window(&work.app, window) {
+            return Err(refuses("check: that window cannot be brought forward"));
+        }
+        work.raised.set(Some(window));
+        thread::sleep(RAISES);
+        work.came_up.set(true);
+        Err(refuses("check: the window had to be brought to the front first"))
     }
 
     /// Where the pointer has to go. Refused if another app would get the click: a question of the system may have come up.
@@ -1271,7 +1369,9 @@ impl Hand {
             return None;
         }
         let facts = |one: &Element| (one.label.clone(), one.names.clone(), one.file.clone(), one.leads_to.clone(), one.in_page, one.page.clone(), one.is_sure);
-        let is_twin = |id: &String| id != to && scene.element(id).is_some_and(|one| one.is_sure && facts(one) == facts(end) && lands(one));
+        let is_twin = |id: &String| {
+            id != to && scene.window_of(id).is_none() && scene.element(id).is_some_and(|one| one.is_sure && facts(one) == facts(end) && lands(one))
+        };
         let mut twins = scene.choices().any.into_iter().filter(is_twin);
         let twin = twins.next().filter(|_| twins.next().is_none())?;
         Some(Step { action: Action::Drag { from: from.clone(), to: twin }, expect: step.expect.clone() })
@@ -1357,7 +1457,17 @@ impl Hand {
         before: (&Seen, Option<u32>, bool),
         (epoch, stop): (Epoch, StopToken),
     ) -> Result<Outcome> {
-        let now = self.again(work, scene)?;
+        let mut now = self.again(work, scene)?;
+        work.in_window.set(in_window(&now, action));
+        // A window that is not the active one, or lies under another one of its app, is raised first and looked at anew.
+        let there = match moved(scene, &now, action) {
+            Some(Action::Click(on)) => now.element(&on).and_then(Scene::middle),
+            _ => None,
+        };
+        if there.is_some_and(|at| self.window_to_front(work, Some(at)).is_err()) && work.came_up.replace(false) {
+            now = self.again(work, scene)?;
+            work.in_window.set(in_window(&now, action));
+        }
         let same = moved(scene, &now, action).filter(|_| Seen::of(&now) == *before.0);
         let Some(same @ Action::Click(on)) = &same else { return self.look(work, action, expect, before, stop) };
         let element = now.element(on).ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;
@@ -1525,11 +1635,14 @@ impl Hand {
                 thread::sleep(Duration::from_millis(10).min(next.saturating_sub(start.elapsed())));
             }
             self.follow(work, action, front);
-            let scene = match self.read(&work.app) {
+            let mut scene = match self.read(&work.app) {
                 Ok(scene) => scene,
                 Err(problem) if matches!(problem.code, ErrorCode::VaultInFront | ErrorCode::ControlNotAllowed) => return Err(problem),
                 Err(_) => continue,
             };
+            if before.has_closed(&mut scene) {
+                return Ok(Outcome { verdict: Verdict::Confirmed, line: format!("confirmed: {}", before.news(&Seen::of(&scene))), scene });
+            }
             let now = Seen::of(&scene);
             let is_done = match action {
                 Action::Wait { .. } if !wanted.is_empty() => now.has(wanted) || now.shows_most(wanted, before),
@@ -1547,12 +1660,14 @@ impl Hand {
                 } else {
                     scene
                 };
-                let scene = if matches!(action, Action::Wait { .. }) { scene } else { self.calm(&work.app, scene, stop)? };
+                let mut scene = if matches!(action, Action::Wait { .. }) { scene } else { self.calm(&work.app, scene, stop)? };
+                before.has_closed(&mut scene); // turns to the window again
                 let now = Seen::of(&scene);
                 return Ok(told(scene, before, &now, action, expect));
             }
         }
-        let scene = self.read(&work.app)?;
+        let mut scene = self.read(&work.app)?;
+        before.has_closed(&mut scene);
         let line = match action {
             Action::Wait { .. } if wanted.is_empty() => return Ok(Outcome { verdict: Verdict::Confirmed, line: "confirmed: the time is over".into(), scene }),
             Action::Wait { seconds, text } => format!("\"{text}\" did not appear within {seconds} s"),
@@ -1670,6 +1785,12 @@ pub(crate) fn is_at(one: &Element, other: &Element) -> bool {
     gaps.iter().all(|gap| gap.abs() <= SAME_PLACE)
 }
 
+/// The window that has to be there when a real click or key is made for this. None for a menu, which lies over every window.
+fn in_window(scene: &Scene, action: &Action) -> Option<(WindowMark, bool)> {
+    let is_in_menu = scene.tree.menu_is_open || scene.targets(action).is_ok_and(|(element, _)| element.is_some_and(|element| element.role == Role::MenuItem));
+    scene.window.filter(|_| !is_in_menu).map(|window| (window, scene.is_turned()))
+}
+
 /// "cmd+t" is for the app, whatever has the keyboard. What pastes, sends or deletes is not.
 fn is_for_the_app(keys: &Combo) -> bool {
     keys.cmd && !matches!(keys.key.as_str(), "v" | "x" | "return" | "delete" | "forwarddelete")
@@ -1753,17 +1874,61 @@ fn is_so_already(scene: &Scene, action: &Action) -> bool {
 }
 
 /// What can be seen of a window, in a form that can be compared.
-#[derive(Debug, Clone, PartialEq)]
-struct Seen {
+#[derive(Debug, Clone)]
+pub(crate) struct Seen {
     app: u32,
     window: String,
+    /// Every window of the app there is, whichever is active.
+    windows: Vec<Open>,
+    /// The window this is about, if it is not the active one.
+    beside: Option<WindowMark>,
+    /// What stands in the other windows. It is no part of the comparison: one of them may play or count all the time.
+    others: Vec<String>,
     /// What stands in the line of the browser. Empty in other apps.
     address: String,
     lines: Vec<String>,
 }
 
+/// A window of the app. The same one whatever it is called by now.
+#[derive(Debug, Clone)]
+struct Open {
+    mark: WindowMark,
+    title: String,
+}
+impl PartialEq for Open {
+    fn eq(&self, other: &Self) -> bool {
+        self.mark == other.mark
+    }
+}
+impl PartialEq for Seen {
+    fn eq(&self, other: &Self) -> bool {
+        (self.app, &self.window, &self.windows, &self.address, &self.lines) == (other.app, &other.window, &other.windows, &other.address, &other.lines)
+    }
+}
+
 impl Seen {
-    fn of(scene: &Scene) -> Self {
+    /// Turns the scene to the window this is about. True if that window is not there any more.
+    fn has_closed(&self, scene: &mut Scene) -> bool {
+        self.beside.is_some_and(|window| !scene.turn(window))
+    }
+
+    /// Which windows have opened and closed since, in words.
+    pub(crate) fn news(&self, now: &Seen) -> String {
+        let only = |one: &Seen, other: &Seen| one.windows.iter().filter(|window| !other.windows.contains(window)).cloned().collect::<Vec<_>>();
+        let told = |windows: Vec<Open>, what: &str| {
+            let name = |window: Open| match helios_actions::text::clean(&window.title).replace('"', "'") {
+                title if title.trim().is_empty() => format!("a window has {what}"),
+                title => format!("the window \"{title}\" has {what}"),
+            };
+            windows.into_iter().map(name).collect::<Vec<_>>()
+        };
+        if self.app != now.app {
+            return String::new();
+        }
+        [told(only(now, self), "opened"), told(only(self, now), "closed")].concat().join(", and ")
+    }
+
+    pub(crate) fn of(scene: &Scene) -> Self {
         let line = |element: &Element| {
             // Which one has the keyboard changes by itself and says little, but for a field it is what a click is for.
             let states: Vec<_> = element.states.iter().map(|state| format!("{state:?}")).collect();
@@ -1772,7 +1937,14 @@ impl Seen {
         };
         let window = scene.tree.window.as_ref().map(|window| window.title.clone()).unwrap_or_default();
         let address = if Group::of(&scene.tree.app.id.0) == Some(Group::Browser) { scene.whereabouts().1 } else { String::new() };
-        Self { app: scene.tree.app.pid, window, address, lines: scene.tree.elements.iter().map(line).collect() }
+        let active = scene.window.map(|mark| Open { mark, title: window.clone() });
+        let mut windows: Vec<_> =
+            active.into_iter().chain(scene.tree.beside.iter().map(|one| Open { mark: one.mark, title: one.window.title.clone() })).collect();
+        windows.sort_by_key(|window| window.mark.0);
+        let mut others: Vec<_> = scene.tree.beside.iter().flat_map(|other| other.elements.iter().map(line)).collect();
+        others.sort();
+        let beside = scene.window.filter(|_| scene.is_turned());
+        Self { app: scene.tree.app.pid, window, windows, beside, others, address, lines: scene.tree.elements.iter().map(line).collect() }
     }
     fn has(&self, text: &str) -> bool {
         let text = text.to_lowercase();
@@ -1864,6 +2036,11 @@ fn told(scene: Scene, before: &Seen, now: &Seen, action: &Action, expect: &str) 
         format!("{news}. New on the screen: {names}{}", if came.len() > MOST_NEWS { " and more" } else { "" })
     } else {
         news
+    };
+    let news = match before.news(now) {
+        windows if windows.is_empty() => news,
+        windows if news == "something has gone from the screen" => windows,
+        windows => format!("{news}, and {windows}"),
     };
     let news = helios_actions::text::clean(&news);
     let is_as_expected = expect.trim().is_empty()

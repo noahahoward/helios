@@ -125,6 +125,7 @@ impl ScreenReader for Invented {
             skipped: false,
             is_unsure: false,
             has_vault: false,
+            beside: vec![],
         })
     }
     fn recheck(&self, _: &Element) -> Recheck {

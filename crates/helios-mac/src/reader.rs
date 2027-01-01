@@ -1425,6 +1425,7 @@ impl MacReader {
             truncated: false,
             skipped: false,
             has_vault: false,
+            beside: vec![],
             is_unsure: is_broken(&bar) || is_broken(&focused),
         };
         // A menu that is open lies above everything else and takes every key.

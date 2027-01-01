@@ -255,7 +255,10 @@ fn way(seat: &Seat, keys: &str, names: [&str; 2]) -> Option<Action> {
         return Some(Action::Press { keys: Combo::parse(keys)?, times: 1 });
     }
     let is_it = |id: &String| {
-        scene.element(id).is_some_and(|element| !element.in_page && element.role == Role::Button && names.contains(&element.label.to_lowercase().as_str()))
+        scene.window_of(id).is_none()
+            && scene
+                .element(id)
+                .is_some_and(|element| !element.in_page && element.role == Role::Button && names.contains(&element.label.to_lowercase().as_str()))
     };
     scene.choices().pressable.into_iter().find(is_it).map(Action::Click)
 }
