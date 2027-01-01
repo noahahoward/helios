@@ -426,6 +426,9 @@ impl Apps for Only {
     fn running(&self) -> Vec<OtherApp> {
         vec![self.app.clone()]
     }
+    fn runs(&self, app: &OtherApp) -> bool {
+        MacApps.runs(app)
+    }
     fn installed(&self) -> Vec<(AppId, String, PathBuf)> {
         vec![]
     }

@@ -322,6 +322,10 @@ pub struct UserEvents {
 pub trait Apps: Send + Sync {
     fn front(&self) -> Option<App>;
     fn running(&self) -> Vec<App>;
+    /// Whether just this one still runs, asked anew. A list may be a little behind.
+    fn runs(&self, app: &App) -> bool {
+        self.running().iter().any(|other| other.pid == app.pid)
+    }
     fn installed(&self) -> Vec<(AppId, String, PathBuf)>;
     fn activate(&self, app: &App) -> Result<()>;
     /// Asks it to quit, as its own menu does. It may ask the user first.

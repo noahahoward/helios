@@ -413,6 +413,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|broken| broken.into_inner())
 }
 
+/// What the user is told when an app has gone in the middle of it.
+fn has_closed(app: &str) -> String {
+    format!("{app} has closed by itself, so what I did there may be gone.")
+}
+
 impl Answers {
     pub fn new(engines: impl Into<Engines>, hands: Arc<dyn Hands>, signal: StopSignal, settings: Settings) -> Self {
         let journal = Journal::new(settings.clone());
@@ -1136,6 +1141,11 @@ impl Answers {
             }
             match self.at_once(&engine, &mut sits, (&order, &before, &by_user), &find, record, report, stop)? {
                 at_once::Came::Nothing => {}
+                at_once::Came::All(_) if let Some(app) = sits.has_quit() => {
+                    let text = has_closed(&app);
+                    self.keep(question, record, (text.clone(), Claim::NotDone), None);
+                    return Ok(Phase::NotDone(text));
+                }
                 at_once::Came::All(text) => {
                     if is_users && sits.instead(&by_user).is_none() {
                         let searched = self.came_up(&mut sits, stop);
@@ -1262,6 +1272,7 @@ impl Answers {
         let (mut read, mut is_questioned) = (checks::Read::default(), false);
         // Whether it was told once that a search it typed has not started.
         let mut was_told_unstarted = false;
+        let (mut was_told_quit, mut is_gone) = (false, false);
         if !read_before.is_empty() {
             read.page(&read_before);
         }
@@ -1736,6 +1747,24 @@ impl Answers {
                     report(Phase::Thinking);
                     continue;
                 }
+                // The model has seen the text there, and a moment later the app was gone.
+                if claims == Some(Claim::Done)
+                    && let Some(app) = seat.as_ref().and_then(Seat::has_quit)
+                {
+                    if was_told_quit {
+                        is_gone = true;
+                        break (has_closed(&app), Some(Claim::NotDone));
+                    }
+                    was_told_quit = true;
+                    messages.push(Message::new(Speaker::Model, reply.text));
+                    let why = format!(
+                        "The user has not seen this answer. {app} has quit meanwhile, and not because they wanted it: what was done there may be gone. Open it once more and look, or say so."
+                    );
+                    messages.push(Message::new(Speaker::User, why + if may == May::Answer { TOO_LATE } else { "" }));
+                    self.journal.note("helios", || "the answer was given back: the app has quit".into());
+                    report(Phase::Thinking);
+                    continue;
+                }
                 if !is_questioned {
                     self.note_earlier(&mut read, &question, &by_user);
                     let honest = claims == Some(Claim::NotDone);
@@ -2069,6 +2098,7 @@ impl Answers {
         // The talk keeps what the model has said. If the note below it stood there as well, the model would write such notes itself.
         let said = text.clone();
         let end = match () {
+            () if is_gone => Phase::NotDone(text),
             // In honest words, whatever the answer says.
             () if let Some((true, told)) = &unstarted => Phase::NotDone(format!("{text}\n\n{told}")),
             () if let Some((false, told)) = &unstarted => Phase::Unconfirmed(format!("{text}\n\n{told}")),
