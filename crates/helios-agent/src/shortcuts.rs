@@ -338,6 +338,8 @@ impl Searched {
 pub struct Shortcuts {
     file: Arc<PathBuf>,
     all: Arc<Mutex<Vec<Shortcut>>>,
+    /// Not used again for as long as the program runs, where nothing may be written about why.
+    left: Arc<Mutex<Vec<Way>>>,
 }
 
 impl Shortcuts {
@@ -345,11 +347,15 @@ impl Shortcuts {
     pub fn open(file: &Path) -> Self {
         let json = habits::read_private(file).filter(|json| json.get("version").and_then(Json::as_int) == Some(VERSION));
         let all = json.as_ref().and_then(|json| json.get("shortcuts")?.as_list()).unwrap_or_default().iter().filter_map(read).take(MOST).collect();
-        Self { file: Arc::new(file.into()), all: Arc::new(Mutex::new(all)) }
+        Self { file: Arc::new(file.into()), all: Arc::new(Mutex::new(all)), left: Arc::default() }
     }
 
     fn all(&self) -> MutexGuard<'_, Vec<Shortcut>> {
         self.all.lock().unwrap_or_else(|broken| broken.into_inner())
+    }
+
+    fn left(&self) -> MutexGuard<'_, Vec<Way>> {
+        self.left.lock().unwrap_or_else(|broken| broken.into_inner())
     }
 
     fn save(&self, all: &[Shortcut]) -> std::io::Result<()> {
@@ -365,7 +371,7 @@ impl Shortcuts {
 
     /// Those that may be used: the one with the better record first, then the faster one.
     pub(crate) fn usable(&self) -> Vec<Shortcut> {
-        let mut all: Vec<_> = self.all().iter().filter(|one| !one.is_out).cloned().collect();
+        let mut all: Vec<_> = self.all().iter().filter(|one| !one.is_out && !self.left().contains(&one.way)).cloned().collect();
         let times = |one: &Shortcut| u64::from(one.good) + u64::from(one.bad);
         all.sort_by(|one, two| (u64::from(two.good) * times(one)).cmp(&(u64::from(one.good) * times(two))).then(one.millis.cmp(&two.millis)));
         all
@@ -394,6 +400,7 @@ impl Shortcuts {
         let times = u64::from(one.good);
         one.millis = one.millis.saturating_mul(times).saturating_add(millis) / (times + 1);
         (one.good, one.last, one.is_out) = (one.good.saturating_add(1), now, false);
+        self.left().retain(|other| other != way);
         let has_room = one.kinds.len() < MOST_KINDS;
         if let Some(kind) = kind {
             match one.kinds.iter_mut().find(|(word, _)| word == kind) {
@@ -418,11 +425,7 @@ impl Shortcuts {
 
     /// The same where nothing may be counted: it is only not used again.
     pub(crate) fn leave(&self, way: &Way) {
-        let mut all = self.all();
-        let Some(one) = all.iter_mut().find(|one| one.way == *way) else { return };
-        one.is_out = true;
-        one.kinds.clear();
-        let _ = self.save(&all);
+        self.left().push(way.clone());
     }
 }
 

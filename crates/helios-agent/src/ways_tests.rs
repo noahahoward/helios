@@ -235,10 +235,39 @@ fn without_a_history_a_way_is_taken_and_nothing_is_counted() {
     opens(&b, AGAIN, "Pasta");
     assert_eq!(from_here(&b, "find pasta on allrecipes"), done("These are the results for \"pasta\" on allrecipes.com."));
     assert_eq!((b.did(), file(&b)), (vec![PASTA.to_string()], before));
-    // One that does not work is left alone all the same.
-    opens(&b, AGAIN, "404 Page not found");
-    from_here(&b, "find pasta on allrecipes");
-    assert_eq!(kept(&b), one(1, 0, true));
+}
+
+/// It is left alone for as long as the program runs, and not a byte about it is written.
+#[test]
+fn a_failure_where_nothing_may_be_kept_writes_nothing() {
+    for (name, is_private) in [("way-unkept-error", false), ("way-shy-error", true)] {
+        let b = learned(name);
+        if is_private {
+            b.screen.world().tree.window.as_mut().unwrap().title = "Pasta (Incognito)".into();
+        } else {
+            b.answers.settings.set(&KEEP_HISTORY, &KeepHistory::Never).unwrap();
+        }
+        let before = file(&b);
+        opens(&b, AGAIN, "404 Page not found");
+        from_here(&b, "find pasta on allrecipes");
+        assert_eq!((b.did(), file(&b)), (vec![PASTA.to_string()], before.clone()), "{name}");
+        from_here(&b, "find pasta on allrecipes");
+        assert_eq!((b.did(), file(&b)), (vec![], before), "{name}: it is not tried again");
+    }
+}
+
+/// What is left alone in memory is not written out with the next thing that is saved.
+#[test]
+fn what_is_only_left_alone_is_not_saved_later() {
+    let b = learned("way-left");
+    let all = Shortcuts::open(&b.folder.join("shortcuts.json"));
+    let way = crate::shortcuts::way(FOUND, "banana bread", WISH).unwrap();
+    all.leave(&way);
+    assert!(all.usable().is_empty());
+    all.worked(&crate::shortcuts::Way { host: "other.com".into(), ..way.clone() }, None, 1, 9);
+    assert!(kept(&b).iter().all(|one| !one.3), "{:?}", kept(&b));
+    all.worked(&way, None, 1, 10);
+    assert_eq!(all.usable().len(), 2, "it has worked by hand again");
 }
 
 #[test]
