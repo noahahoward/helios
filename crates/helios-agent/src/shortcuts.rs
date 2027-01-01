@@ -76,16 +76,22 @@ impl Shortcut {
         self.way.host.strip_prefix("www.").unwrap_or(&self.way.host)
     }
 
-    /// What people call it: "allrecipes" for www.allrecipes.com. None if that word says nothing by itself, as in "here.com".
+    /// What people call it: "allrecipes" for www.allrecipes.com. None if that word says nothing by itself, as in "here.com", and for everything
+    /// beside the site itself: on a host that many share, "someone.platform.com" is not the platform. Which endings are two parts long cannot all
+    /// be known, so an unknown one leaves only the full address.
     pub(crate) fn site(&self) -> Option<&str> {
-        let name = site_of(&self.way.host);
-        thing(name).map(|_| name)
+        let parts: Vec<&str> = self.host().split('.').collect();
+        let is_site = parts.len() == 2 && !SECOND.contains(&parts[0]) || parts.len() == 3 && parts[2].len() == 2 && SECOND.contains(&parts[1]);
+        is_site.then_some(parts[0]).filter(|name| thing(name).is_some())
     }
 }
 
+/// What stands before the country in an ending of two parts, as in "co.uk".
+const SECOND: [&str; 7] = ["co", "com", "org", "net", "ac", "gov", "edu"];
+
 fn site_of(host: &str) -> &str {
     let parts: Vec<&str> = host.split('.').collect();
-    let is_second = parts.len() > 2 && ["co", "com", "org", "net", "ac", "gov", "edu"].contains(&parts[parts.len() - 2]);
+    let is_second = parts.len() > 2 && SECOND.contains(&parts[parts.len() - 2]);
     parts.get(parts.len().saturating_sub(if is_second { 3 } else { 2 })).copied().unwrap_or(host)
 }
 
@@ -265,7 +271,7 @@ fn read(json: &Json) -> Option<Shortcut> {
 }
 
 /// The marks of a window that keeps nothing. Where a browser shows none of them, it cannot be told.
-fn is_secretive(tree: &Tree) -> bool {
+pub(crate) fn is_secretive(tree: &Tree) -> bool {
     let says = |text: &str| {
         let text = text.to_lowercase();
         ["incognito", "inprivate", "private browsing", "(private)"].iter().any(|mark| text.contains(mark))
@@ -406,6 +412,15 @@ impl Shortcuts {
         let mut all = self.all();
         let Some(one) = all.iter_mut().find(|one| one.way == *way) else { return };
         (one.bad, one.last, one.is_out) = (one.bad.saturating_add(1), now, true);
+        one.kinds.clear();
+        let _ = self.save(&all);
+    }
+
+    /// The same where nothing may be counted: it is only not used again.
+    pub(crate) fn leave(&self, way: &Way) {
+        let mut all = self.all();
+        let Some(one) = all.iter_mut().find(|one| one.way == *way) else { return };
+        one.is_out = true;
         one.kinds.clear();
         let _ = self.save(&all);
     }
@@ -574,6 +589,28 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
             assert_eq!(Shortcuts::open(&file).list(), [], "others could write it");
+        }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// A tenant on a shared host was called like the host itself.
+    #[test]
+    fn only_the_site_itself_has_the_short_name() {
+        let (all, folder) = store("names");
+        for (host, name) in [
+            ("platformly.com", Some("platformly")),
+            ("www.platformly.com", Some("platformly")),
+            ("www.bakery.co.uk", Some("bakery")),
+            ("someone.platformly.com", None),
+            ("www.someone.platformly.com", None),
+            ("someone.bakery.co.uk", None),
+            ("someone.hostily.app", None),
+            ("someone.nice.pages", None),
+            ("someone.nice.uk", None),
+        ] {
+            all.clear().unwrap();
+            all.worked(&to(host), None, 1, 1);
+            assert_eq!(all.list()[0].site(), name, "{host}");
         }
         std::fs::remove_dir_all(folder).unwrap();
     }

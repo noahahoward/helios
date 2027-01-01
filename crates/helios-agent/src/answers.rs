@@ -854,7 +854,9 @@ impl Answers {
             && is_free_to_go(task)
             && let Some((site, address)) = sites::home(&task.request)
         {
-            self.go(address, task, stop, record)?;
+            if !self.go(address, task, stop, record)? {
+                return Ok(self.not_opened(task, record));
+            }
             lock(&self.talk).by_user += &format!("{}\n", task.request);
             let text = format!("{site} is open.");
             self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), Claim::Done), None);
@@ -895,7 +897,7 @@ impl Answers {
                     }
                     End::Already => Some((Phase::Done("It is so already.".into()), Claim::Nothing)),
                     // What the user said instead is for the model.
-                    End::Declined if ran.seat.work.by_user == by_user => Some((Phase::NotDone("You said no, so it was not done.".into()), Claim::NotDone)),
+                    End::Declined if ran.seat.work.by_user == by_user => Some((Phase::NotDone(SAID_NO.into()), Claim::NotDone)),
                     End::Declined => {
                         carried = Some((ran.seat, Some(lines.join("\n"))));
                         None
@@ -926,31 +928,29 @@ impl Answers {
         if let Some((screen, find)) = search.filter(|_| carried.is_none()) {
             // Only a learned way is looked after: it may be out of date.
             let reached = match &find.learned {
-                Some(way) => self.try_way(screen, (&find, way), &task.request, stop, record)?.map(Some),
-                None => {
-                    self.go(&find.address, task, stop, record)?;
-                    Some(None)
-                }
+                Some(way) => self.try_way(screen, (&find, way), task, stop, record)?,
+                None if self.go(&find.address, task, stop, record)? => ways::Reached::Opened,
+                None => ways::Reached::Refused,
             };
-            match reached {
-                None => failed = find.learned,
-                Some(_) if find.is_all => {
+            let browser = match reached {
+                ways::Reached::Refused => return Ok(self.not_opened(task, record)),
+                ways::Reached::Not => {
+                    failed = find.learned.clone();
+                    None
+                }
+                ways::Reached::Opened | ways::Reached::Shown(_) if find.is_all => {
                     lock(&self.talk).by_user += &format!("{}\n", task.request);
                     let text = format!("These are the results for \"{}\" on {}.", find.what, find.site);
                     self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), Claim::Done), None);
                     return Ok(Phase::Done(text));
                 }
-                Some(seen) => {
-                    let browser = match seen {
-                        Some(browser) => Some(browser),
-                        None => screen.hand.wait_for_page(&find.what, stop)?,
-                    };
-                    if let Some(browser) = browser {
-                        there = NewTask { starting_app: Some(browser), ..task.clone() };
-                        task = &there;
-                        results = Some(find);
-                    }
-                }
+                ways::Reached::Opened => screen.hand.wait_for_page(&find.what, stop)?,
+                ways::Reached::Shown(browser) | ways::Reached::Waits(browser) => Some(browser),
+            };
+            if let Some(browser) = browser {
+                there = NewTask { starting_app: Some(browser), ..task.clone() };
+                task = &there;
+                results = Some(find);
             }
         }
         if !engine.is_ready() {
@@ -1183,10 +1183,12 @@ impl Answers {
         if let (Some(screen), Some(app), Some(find)) = (apps, &task.starting_app, &results) {
             seat = self.sit_here(screen, app, task, &by_user, sees, stop)?;
             seat.iter_mut().for_each(|seat| seat.is_own_tab = true);
-            let line = format!(
-                "Helios has just opened the results for \"{}\" on {} in {}. Do not search for it again. Click the title of the result that fits best, then do what else the user wants.",
-                find.what, find.site, app.name
-            );
+            let then = if find.is_all {
+                "The results are all the user wants, once the page shows them."
+            } else {
+                "Click the title of the result that fits best, then do what else the user wants."
+            };
+            let line = format!("Helios has just opened the results for \"{}\" on {} in {}. Do not search for it again. {then}", find.what, find.site, app.name);
             say_more(&mut messages, &line);
         } else if let (Some(screen), Some(app)) = (apps, is_for())
             && seat.is_none()
@@ -2162,14 +2164,25 @@ impl Answers {
     }
 
     /// Opens a page Helios has put together itself, from a site it knows and the words of the user.
-    fn go(&self, address: &str, task: &NewTask, stop: StopToken, record: &mut Record) -> Result<(), Problem> {
+    /// False if the user did not want it, see `agrees_to_open`.
+    fn go(&self, address: &str, task: &NewTask, stop: StopToken, record: &mut Record) -> Result<bool, Problem> {
         let call = Call::OpenPage(address.into());
+        if !self.agrees_to_open(&call, task, stop, record)? {
+            return Ok(false);
+        }
         let told = self.carry_out(&call, &Known { by_user: &task.request, outside: false, here: "", clock: None }, stop)?;
         self.journal.note("helios", || format!("{} (without the model): {}", call.words(), told.line));
         record.note(&format!("{}: {}", call.words(), told.line));
         record.deeds.used(&call, told.is_done, false);
         record.used(&call, None, if told.is_done { trace::End::Worked } else { trace::End::Failed });
-        if told.is_done { Ok(()) } else { Err(Problem::new(ErrorCode::PathNotAllowed)) }
+        if told.is_done { Ok(true) } else { Err(Problem::new(ErrorCode::PathNotAllowed)) }
+    }
+
+    /// The user's no to opening a page ends the task: nothing else is tried in its place.
+    fn not_opened(&self, task: &NewTask, record: &Record) -> Phase {
+        lock(&self.talk).by_user += &format!("{}\n", task.request);
+        self.keep(Message::new(Speaker::User, task.request.clone()), record, (SAID_NO.into(), Claim::NotDone), None);
+        Phase::NotDone(SAID_NO.into())
     }
 
     fn keep(&self, mut question: Message, record: &Record, (answer, claims): (String, Claim), seen: Option<(String, String)>) {
@@ -2526,6 +2539,7 @@ fn came_of(outcome: Outcome) -> (Told, Option<Verdict>, Option<String>) {
 /// After a no to something that matters.
 const NO_IS_NO: &str =
     "\nThe user has decided that. Do nothing more for it, in no other place and in no other way. Answer now, and say what was done and what was not.";
+const SAID_NO: &str = "You said no, so it was not done.";
 const NOT_THIS_STEP: &str = "The user said no to this step. Do something else, or say that it was not done.";
 
 /// Whether something happens by this tool that the user may want to see first, and that has no card of its own.

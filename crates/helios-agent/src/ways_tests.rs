@@ -218,3 +218,87 @@ fn a_learned_way_goes_before_a_saved_action() {
         assert_eq!((opened, pressed), (has_way, !has_way), "{has_way}");
     }
 }
+
+const AGAIN: &str = "https://www.allrecipes.com/search?q=pasta";
+const NO: &str = "You said no, so it was not done.";
+
+fn file(b: &Bench) -> String {
+    fs::read_to_string(b.folder.join("shortcuts.json")).unwrap()
+}
+
+/// Without a history a way may still be taken, and nothing about it is counted.
+#[test]
+fn without_a_history_a_way_is_taken_and_nothing_is_counted() {
+    let b = learned("way-unkept");
+    b.answers.settings.set(&KEEP_HISTORY, &KeepHistory::Never).unwrap();
+    let before = file(&b);
+    opens(&b, AGAIN, "Pasta");
+    assert_eq!(from_here(&b, "find pasta on allrecipes"), done("These are the results for \"pasta\" on allrecipes.com."));
+    assert_eq!((b.did(), file(&b)), (vec![PASTA.to_string()], before));
+    // One that does not work is left alone all the same.
+    opens(&b, AGAIN, "404 Page not found");
+    from_here(&b, "find pasta on allrecipes");
+    assert_eq!(kept(&b), one(1, 0, true));
+}
+
+#[test]
+fn nothing_is_counted_in_a_private_window() {
+    let b = learned("way-shy");
+    let before = file(&b);
+    opens(&b, AGAIN, "Pasta");
+    b.screen.world().tree.window.as_mut().unwrap().title = "Pasta (Incognito)".into();
+    assert_eq!(from_here(&b, "find pasta on allrecipes"), done("These are the results for \"pasta\" on allrecipes.com."));
+    assert_eq!((b.did(), file(&b)), (vec![PASTA.to_string()], before));
+}
+
+/// Whoever wants to be asked before every step is asked before a page is opened by the program, and a no ends it.
+#[test]
+fn a_page_is_asked_about_before_it_is_opened() {
+    let b = learned("way-asks");
+    b.approvals.ask_always_if(|| true);
+    let (asked, before) = (b.asked().len(), file(&b));
+    for wish in ["find pasta on allrecipes", "search wikipedia for tide pools", "open youtube"] {
+        user_says(&b, 0, crate::Answer::No);
+        assert_eq!(from_here(&b, wish), Phase::NotDone(NO.into()), "{wish}");
+    }
+    assert_eq!((b.did(), b.asked().len(), file(&b)), (vec![], asked, before));
+    agrees(&b);
+    opens(&b, AGAIN, "Pasta");
+    assert_eq!(from_here(&b, "find pasta on allrecipes"), done("These are the results for \"pasta\" on allrecipes.com."));
+    assert_eq!((b.did(), kept(&b)), (vec![PASTA.to_string()], one(2, 0, false)));
+}
+
+#[test]
+fn a_stop_at_that_card_opens_nothing() {
+    let b = learned("way-stopped");
+    b.approvals.ask_always_if(|| true);
+    let before = file(&b);
+    let (approvals, signal) = (b.approvals.clone(), b.signal.clone());
+    b.approvals.on_change(move || {
+        if approvals.card().is_some() {
+            let signal = signal.clone();
+            thread::spawn(move || signal.trip(helios_core::StopReason::Hotkey));
+        }
+    });
+    assert_eq!(from_here(&b, "find pasta on allrecipes"), Phase::Stopped);
+    assert_eq!((b.did(), file(&b)), (vec![], before));
+}
+
+/// A check that they are no robot is no result, and it is the user's to pass.
+#[test]
+fn results_behind_a_check_are_waited_for_and_not_counted() {
+    let b = learned("way-robot");
+    let before = file(&b);
+    opens(&b, AGAIN, "Pasta");
+    let screen = b.screen.clone();
+    let open = lock(&b.hands.4).take().unwrap();
+    *lock(&b.hands.4) = Some(Box::new(move || {
+        open();
+        screen.world().tree.elements.push(in_page(Role::Checkbox, "I'm not a robot", 1, AGAIN));
+    }));
+    // The model goes on in the ordinary way, and there the program offers it to wait.
+    b.engine.answers.lock().unwrap().push_back(r#"{"say":"","do":"wait_for_user"}"#.into());
+    let phases = b.ask("find pasta on allrecipes");
+    assert!(phases.iter().any(|phase| matches!(phase, Phase::Helper(words) if words.contains("robot"))), "{phases:?}");
+    assert_eq!(file(&b), before);
+}

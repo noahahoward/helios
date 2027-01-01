@@ -1,12 +1,35 @@
 //! Ways to search a site that were learned: going there at once, and learning them from what has just worked. Nothing of the wish or the
 //! address goes into a log.
 use super::*;
-use crate::shortcuts::{self, Searched, Way};
+use crate::{
+    needs_user,
+    scene::Scene,
+    shortcuts::{self, Searched, Way},
+};
 use helios_core::{address::Address, settings::Key};
 use helios_platform::Vault;
 
 /// So long a page with results that was typed for may take after the task has ended.
 const STILL_COMES: Duration = Duration::from_secs(2);
+
+/// What came of opening a page of results.
+pub(super) enum Reached {
+    /// A built-in way: it is not looked after.
+    Opened,
+    Shown(App),
+    /// The user has to sign in or pass a check there first.
+    Waits(App),
+    /// The way did not do, so the task goes on as if nothing had been learned.
+    Not,
+    /// The user did not want it.
+    Refused,
+}
+
+enum Came {
+    There(App, Box<Scene>),
+    Not,
+    Unseen,
+}
 
 impl Answers {
     /// What the user wants searched, and how to get there. With what has been learned, as long as it may be used.
@@ -27,62 +50,109 @@ impl Answers {
         sites::find(request, in_browser, &learned, may_guess)
     }
 
+    /// Whether anything about a way may be kept.
+    fn may_keep_ways(&self) -> bool {
+        self.settings.get(&SAVE_ACTIONS) && self.settings.get(&KEEP_HISTORY) != KeepHistory::Never
+    }
+
+    /// A way that did not do: it is left alone, and counted where that may be.
+    fn did_not_work(&self, way: &Way, is_private: bool) {
+        let Some(shortcuts) = &self.shortcuts else { return };
+        if self.may_keep_ways() && !is_private {
+            shortcuts.failed(way, habits::now());
+        } else {
+            shortcuts.leave(way);
+        }
+    }
+
     /// "No, that was wrong", right after a shortcut.
     pub(super) fn was_wrong(&self, request: &str) {
         let last = lock(&self.talk).last_way.take().filter(|(_, when)| when.elapsed() < GOES_ON);
         let says_so = looks::corrects(request) || request.to_lowercase().split(|sign: char| !sign.is_alphanumeric()).any(|word| word == "wrong");
-        if let (Some(shortcuts), Some((way, _))) = (&self.shortcuts, last)
-            && says_so
-        {
-            shortcuts.failed(&way, habits::now());
+        if let Some((way, _)) = last.filter(|_| says_so) {
+            self.did_not_work(&way, false);
             self.journal.note("helios", || "a learned shortcut was wrong".into());
         }
     }
 
-    /// Opens the results with a learned way and looks whether they are there. The browser that shows them, or None: then the task goes on as if
-    /// nothing had been learned.
+    /// Whoever wants to be asked before every step is asked before the program opens a page by itself. False: not a yes, and then nothing
+    /// else is done for it either.
+    pub(super) fn agrees_to_open(&self, call: &Call, task: &NewTask, stop: StopToken, record: &mut Record) -> Result<bool, Problem> {
+        let Some(screen) = self.screen.as_ref().filter(|screen| screen.hand.approvals.asks_always()) else { return Ok(true) };
+        let answer = screen.hand.approvals.ask(step_request(call), stop);
+        self.signal.check(stop)?;
+        if answer.is_yes() {
+            return Ok(true);
+        }
+        record.deeds.is_declined = true;
+        record.used(call, None, trace::End::Declined);
+        record.note(&format!("{}: the user did not want this step", call.words()));
+        // What they wrote on the card in place of a yes is their next order.
+        if let crate::Answer::Instead(words) = answer {
+            self.add(NewTask { request: words, ..task.clone() });
+        }
+        Ok(false)
+    }
+
+    /// Opens the results with a learned way and looks whether they are there.
     pub(super) fn try_way(
         &self,
         screen: &Screen,
         (find, way): (&sites::Find, &Way),
-        request: &str,
+        task: &NewTask,
         stop: StopToken,
         record: &mut Record,
-    ) -> Result<Option<App>, Problem> {
-        let Some(shortcuts) = &self.shortcuts else { return Ok(None) };
-        let (call, began) = (Call::OpenPage(find.address.clone()), Instant::now());
+    ) -> Result<Reached, Problem> {
+        let call = Call::OpenPage(find.address.clone());
+        if !self.agrees_to_open(&call, task, stop, record)? {
+            return Ok(Reached::Refused);
+        }
+        let began = Instant::now();
         // The same rules as for every page that is opened.
-        let told = self.carry_out(&call, &Known { by_user: request, outside: false, here: "", clock: None }, stop);
+        let told = self.carry_out(&call, &Known { by_user: &task.request, outside: false, here: "", clock: None }, stop);
         let came = match told {
             Ok(told) if told.is_done => self.results_come(screen, way, &find.what, stop)?,
             Err(problem) if problem.code == ErrorCode::Stopped => return Err(problem),
-            _ => Some((None, false)),
+            _ => Came::Not,
         };
-        match came {
-            Some((Some(browser), true)) => {
-                self.journal.note("helios", || "used a learned shortcut".into());
-                record.note("Opened the results with a learned shortcut.");
-                record.deeds.used(&call, true, false);
-                record.used(&call, None, trace::End::Worked);
-                let millis = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
-                shortcuts.worked(way, shortcuts::kind_before(request, &find.what).as_deref(), millis, habits::now());
-                lock(&self.talk).last_way = Some((way.clone(), Instant::now()));
-                Ok(Some(browser))
-            }
-            Some(_) => {
+        let (browser, scene) = match came {
+            Came::There(browser, scene) => (browser, scene),
+            Came::Not => {
                 self.journal.note("helios", || "a learned shortcut did not work, so the ordinary way".into());
-                shortcuts.failed(way, habits::now());
-                Ok(None)
+                self.did_not_work(way, false);
+                return Ok(Reached::Not);
             }
             // Nobody can see the page, so nothing is said about the way.
-            None => Ok(None),
+            Came::Unseen => return Ok(Reached::Not),
+        };
+        // A sign-in or a check is the user's to pass, and says nothing about the way.
+        if needs_user::needed(&scene.tree.elements).is_some() {
+            return Ok(Reached::Waits(browser));
         }
+        let is_private = shortcuts::is_secretive(&scene.tree);
+        if scene.is_no_page() {
+            self.journal.note("helios", || "a learned shortcut did not work, so the ordinary way".into());
+            self.did_not_work(way, is_private);
+            return Ok(Reached::Not);
+        }
+        self.journal.note("helios", || "used a learned shortcut".into());
+        record.note("Opened the results with a learned shortcut.");
+        record.deeds.used(&call, true, false);
+        record.used(&call, None, trace::End::Worked);
+        if let Some(shortcuts) = self.shortcuts.as_ref().filter(|_| !is_private) {
+            if self.may_keep_ways() {
+                let millis = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
+                shortcuts.worked(way, shortcuts::kind_before(&task.request, &find.what).as_deref(), millis, habits::now());
+            }
+            lock(&self.talk).last_way = Some((way.clone(), Instant::now()));
+        }
+        Ok(Reached::Shown(browser))
     }
 
-    /// The browser that shows these results, and whether they are no error. None if no page can be looked at.
-    fn results_come(&self, screen: &Screen, way: &Way, what: &str, stop: StopToken) -> Result<Option<(Option<App>, bool)>, Problem> {
+    /// The browser that shows these results, with what is in it. Also a page that wants the user first.
+    fn results_come(&self, screen: &Screen, way: &Way, what: &str, stop: StopToken) -> Result<Came, Problem> {
         let end = Instant::now() + crate::act::PAGE_COMES;
-        let (mut has_looked, mut is_awake) = (false, false);
+        let (mut last, mut is_awake) = (None, false);
         loop {
             self.signal.check(stop)?;
             let front = screen.hand.apps.front().filter(|app| Group::of(&app.id.0) == Some(Group::Browser));
@@ -91,14 +161,18 @@ impl Answers {
                     screen.hand.wake(&app, stop)?;
                 }
                 if let Ok(scene) = screen.hand.read(&app) {
-                    has_looked = true;
                     if way.shows(scene.page_in_front(), what) && !scene.is_loading() && !scene.is_cut_off() {
-                        return Ok(Some((Some(app), !scene.is_no_page())));
+                        return Ok(Came::There(app, Box::new(scene)));
                     }
+                    last = Some((app, scene));
                 }
             }
             if Instant::now() >= end {
-                return Ok(has_looked.then_some((None, false)));
+                return Ok(match last {
+                    Some((app, scene)) if needs_user::needed(&scene.tree.elements).is_some() => Came::There(app, Box::new(scene)),
+                    Some(_) => Came::Not,
+                    None => Came::Unseen,
+                });
             }
             std::thread::sleep(Duration::from_millis(100));
         }
@@ -108,7 +182,9 @@ impl Answers {
     pub(super) fn came_up(&self, seat: &mut Seat, stop: StopToken) -> Option<Searched> {
         let end = Instant::now() + STILL_COMES;
         while seat.searched.as_ref().is_some_and(Searched::is_on_its_way) && Instant::now() < end && self.signal.check(stop).is_ok() {
-            if let Ok(scene) = seat.hand().read(&seat.work.app) {
+            let hand = seat.hand();
+            let may_look = hand.may_control(&seat.work.app) && hand.vault(&seat.work.app) == Vault::No;
+            if may_look && let Ok(scene) = hand.read(&seat.work.app) {
                 seat.notice(&scene);
             }
             std::thread::sleep(Duration::from_millis(100));
@@ -119,8 +195,7 @@ impl Answers {
     /// A task has gone well. If words of it were searched for on a page, the site is searched like that the next time. `failed` has just not worked:
     /// that it was done by hand now proves nothing about the shorter address.
     pub(super) fn learn_way(&self, searched: Option<Searched>, request: &str, failed: Option<&Way>) {
-        let may_learn = self.settings.get(&SAVE_ACTIONS) && self.settings.get(&KEEP_HISTORY) != KeepHistory::Never;
-        let Some(shortcuts) = self.shortcuts.as_ref().filter(|_| may_learn) else { return };
+        let Some(shortcuts) = self.shortcuts.as_ref().filter(|_| self.may_keep_ways()) else { return };
         let Some((way, millis, typed)) = searched.and_then(|searched| searched.way(request)) else { return };
         // A server of the user's own is nobody's business, whatever its name.
         let is_own = ["outside.model.address", "outside.search.address"]

@@ -674,7 +674,9 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("helios-sites-{}-{:?}", std::process::id(), std::thread::current().id()));
         _ = std::fs::remove_dir_all(&folder);
         let all = Shortcuts::open(&folder.join("shortcuts.json"));
-        for (host, millis) in [("www.allrecipes.com", 900), ("shop.bakery.co.uk", 100), ("www.youtube.com", 50), ("www.here.com", 10)] {
+        for (host, millis) in
+            [("www.allrecipes.com", 900), ("www.bakery.co.uk", 100), ("someone.platformly.com", 90), ("www.youtube.com", 50), ("www.here.com", 10)]
+        {
             for at in 0..3 {
                 let way = Way { host: host.into(), path: "/search".into(), name: "q".into() };
                 all.worked(&way, (host == "www.allrecipes.com").then_some("recipe"), millis, at);
@@ -699,7 +701,7 @@ mod tests {
             assert_eq!((found.is_all, found.learned.is_some()), (is_all, true), "{request}");
         }
         assert_eq!(find("find cats on youtube", false, &learned, true).unwrap().learned, None, "the built-in one comes first");
-        assert!(find("find bread on bakery", false, &learned, true).is_some_and(|found| found.site == "shop.bakery.co.uk"));
+        assert!(find("find bread on bakery", false, &learned, true).is_some_and(|found| found.site == "bakery.co.uk"));
         for request in [
             "find me a recipe for that",
             "find the file for banana bread",
@@ -708,6 +710,7 @@ mod tests {
             "make a recipe for banana bread",
             "find banana bread on somewhere",
             "find banana bread on here",
+            "find banana bread on platformly",
         ] {
             assert_eq!(find(request, false, &learned, true), None, "{request}");
         }
