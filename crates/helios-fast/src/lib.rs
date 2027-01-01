@@ -4,6 +4,7 @@ pub mod blocks;
 pub mod build;
 pub mod controller;
 pub mod fingers;
+pub mod follow;
 pub mod games;
 pub mod gate;
 pub mod grid;
