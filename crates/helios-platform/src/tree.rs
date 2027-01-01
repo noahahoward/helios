@@ -245,13 +245,19 @@ pub fn read_noting_vaults<S: Source>(source: &S, roots: Vec<S::Node>, seen: Rect
 impl<S: Source> Walk<'_, S> {
     /// Whether there is time and room for one more.
     fn goes_on(&mut self) -> bool {
-        let is_over = self.visited >= self.limits.visited || self.found.len() >= self.limits.listed as usize || Instant::now() >= self.end;
-        self.is_cut |= is_over;
+        let is_over = self.visited >= self.limits.visited || Instant::now() >= self.end;
+        self.is_cut |= is_over || self.is_full();
         !is_over
+    }
+    /// The list is as long as it may be. Then only a field to search with is still looked for: in front of a list that is too long to be shown nobody can do
+    /// without it, and it often comes last.
+    fn is_full(&self) -> bool {
+        self.found.len() >= self.limits.listed as usize
     }
 
     fn visit(&mut self, node: &S::Node, mut place: Place) {
-        if !self.goes_on() {
+        // A page is too large for that, and has its own search field at its top.
+        if !self.goes_on() || self.is_full() && place.within.in_page {
             return;
         }
         self.visited += 1;
@@ -298,6 +304,7 @@ impl<S: Source> Walk<'_, S> {
         let text = if thing.role == Role::Text { words(&thing, &label) } else { String::new() };
         let is_listed = visible.is_some()
             && !thing.is_window
+            && (!self.is_full() || thing.is_search)
             && match thing.role {
                 Role::Text => is_new_text(&text),
                 Role::Heading => !holds_link && is_new_text(&label),
@@ -661,6 +668,24 @@ mod tests {
     }
     fn lines(root: &Fake) -> String {
         outline(&[], &walk(root, LIMITS, &Pretend::default()).0, 12_000, &|text| text.into())
+    }
+
+    /// GarageBand: the loops filled the whole list, and the field to search them with came after them.
+    #[test]
+    fn a_search_field_is_listed_also_behind_a_list_that_is_too_long() {
+        let rows = |many: usize| (0..many).map(|number| fake(Role::Row, &format!("Loop {number}"), vec![])).collect::<Vec<_>>();
+        let search = || with(fake(Role::Field, "Search Loops", vec![]), |field| field.is_search = true);
+        let few = Limits { listed: 10, ..LIMITS };
+        let window = fake(Role::Group, "", vec![fake(Role::Table, "Loops", rows(40)), fake(Role::Button, "Done", vec![]), search()]);
+        let (found, is_cut) = walk(&window, few, &Pretend::default());
+        assert!(is_cut && found.len() == 11 && found[10].label == "Search Loops", "{}", found.len());
+        // Nobody walks through a whole page for it.
+        let page = with(fake(Role::Area, "News", vec![fake(Role::Table, "Hits", rows(40)), search()]), |page| {
+            (page.is_page, page.leads_to) = (true, "https://a.example/".into())
+        });
+        let pretend = Pretend::default();
+        let (found, is_cut) = walk(&fake(Role::Group, "", vec![page]), few, &pretend);
+        assert!(is_cut && found.len() == 10 && found.iter().all(|one| !one.is_search));
     }
 
     /// Without a place in the list nobody would learn its name, and the rules would judge it blind.

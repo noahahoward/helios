@@ -3,7 +3,7 @@ use helios_core::{Arbiter, Hold, Point, StopSignal};
 use helios_fast::Fingers;
 use helios_platform::{MenuCommand, Role};
 use helios_test::{FakeInput, FakeScreen, World, control};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 const BPM: u32 = 240;
 
@@ -42,7 +42,7 @@ pub(crate) fn can_record(screen: &Arc<FakeScreen>, input: &Arc<FakeInput>, bpm: 
 /// A new track asks what it shall be, and its sounds stand in two lists. Only this kind of track can be made.
 pub(crate) fn has_sounds(screen: &Arc<FakeScreen>, kind: &'static str) {
     let mut world = screen.world();
-    world.commands.push(MenuCommand { path: vec!["Track".into(), NEW_TRACK.into()], keys: String::new(), is_enabled: true, is_on: false });
+    world.commands.push(MenuCommand { path: vec!["Track".into(), NEW_TRACK[0].into()], keys: String::new(), is_enabled: true, is_on: false });
     let inside = |role: Role, label: &str, depth: u16, at: u16| Element { depth, ..control(role, label, at) };
     world.tree.elements.extend([
         inside(Role::List, LIBRARY, 1, 12),
@@ -54,7 +54,7 @@ pub(crate) fn has_sounds(screen: &Arc<FakeScreen>, kind: &'static str) {
         inside(Role::Text, "SoCal", 3, 18),
     ]);
     drop(world);
-    screen.on_press(NEW_TRACK, move |world| {
+    screen.on_press(NEW_TRACK[0], move |world| {
         world.tree.elements.push(control(Role::Radio, kind, 20));
         world.tree.elements.push(Element { actions: vec![Action::Press], ..control(Role::Button, CREATE, 21) });
     });
@@ -110,6 +110,22 @@ fn plays_in_time_with_the_song_and_sees_its_notes() {
     );
     assert_eq!(music, ["a down", "a up", "s down", "s up", "a down", "a up", "t down", "t up"]);
     assert!(studio.screen.world().song.is_none(), "nothing goes on recording");
+}
+
+/// Seen with the owner's project: it went round and round in four bars.
+#[test]
+fn a_part_that_goes_round_is_switched_off_for_it_and_on_again() {
+    let studio = Studio::new();
+    studio.screen.world().tree.elements.push(Element { states: vec![State::On], ..control(Role::Checkbox, CYCLE, 11) });
+    let order = Arc::new(Mutex::new(vec![]));
+    let seen = order.clone();
+    studio.screen.on_press(CYCLE, move |world| {
+        let states = &mut world.find(CYCLE).unwrap().states;
+        *states = if states.contains(&State::On) { vec![] } else { vec![State::On] };
+        seen.lock().unwrap().push(states.contains(&State::On));
+    });
+    assert!(matches!(studio.play(&beat()), Ok(Played::Recorded(4))));
+    assert_eq!(*order.lock().unwrap(), [false, true]);
 }
 
 /// The app takes the tempo of the piece, or keeps its own. Then it is played at that one.

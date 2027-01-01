@@ -287,7 +287,13 @@ impl ScreenReader for FakeScreen {
                 return Some(Element { value: Some(shown.to_string()), ..element.clone() });
             }
         }
-        if world.is_busy { None } else { world.find(name(element)).cloned() }
+        if world.is_busy {
+            return None;
+        }
+        // Of two with one name the very one, if it has not moved.
+        let is_it = |one: &&Element| name(one) == name(element) && one.role == element.role && one.frame == element.frame;
+        let same = world.tree.elements.iter().find(is_it).cloned();
+        same.or_else(|| world.find(name(element)).cloned())
     }
     fn window_named(&self, _: &App, title: &str) -> Option<Vec<Element>> {
         self.world().beside.clone().filter(|(name, _)| name == title).map(|(_, all)| all)

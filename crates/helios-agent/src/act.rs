@@ -1058,6 +1058,7 @@ impl Hand {
             }
             Action::Drag { .. } => {
                 let (element, end) = (element.ok_or_else(gone)?, end.ok_or_else(gone)?);
+                let end = self.where_it_lands(work, scene, end);
                 let (from, mut to) = (self.place(work, element)?, self.place(work, end)?);
                 // In a list that is put in order, something goes between two rows and not onto one. Onto a folder it goes inside.
                 let puts_in_order = element.role == Role::Row && end.role == Role::Row && element.around == end.around && end.file.is_none();
@@ -1122,6 +1123,18 @@ impl Hand {
     fn free(&self, work: &Work, at: Point) -> Result<Point> {
         self.to_front(work, Some(at))?;
         if self.around.owner_at(at) == Some(work.app.pid) { Ok(at) } else { Err(Problem::new(ErrorCode::TargetChanged)) }
+    }
+
+    /// A track has its name twice: on its head with all the knobs, and on the lane where things are put. If something else lies on the one that was named,
+    /// the other one of the same name is meant, if there is just one where it would land.
+    fn where_it_lands<'a>(&self, work: &Work, scene: &'a Scene, end: &'a Element) -> &'a Element {
+        let lands = |one: &Element| self.place(work, one).is_ok_and(|at| self.lands_in(work, one, at));
+        if end.label.trim().is_empty() || lands(end) {
+            return end;
+        }
+        let is_twin = |one: &&Element| !std::ptr::eq(*one, end) && one.label == end.label && one.file == end.file && one.leads_to == end.leads_to;
+        let mut twins = scene.tree.elements.iter().filter(is_twin).filter(|one| one.visible.is_some() && lands(one));
+        twins.next().filter(|_| twins.next().is_none()).unwrap_or(end)
     }
 
     /// Whether what is dropped at `at` lands in this control: it still stands there, and what lies at that place is the control

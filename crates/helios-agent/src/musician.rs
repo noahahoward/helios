@@ -20,11 +20,13 @@ const BEAT_SHOWN: &str = "beat";
 const TEMPO: &str = "Tempo";
 const RECORD: &str = "Record";
 const PLAY: &str = "Play";
-const TO_BEGINNING: &str = "Go to Beginning";
+const TO_BEGINNING: [&str; 2] = ["Go to Beginning", "Return to Beginning"];
+/// The song runs round and round in a part of it. Nothing can be played in from the first bar on then.
+const CYCLE: &str = "Cycle";
 const EDITOR: &str = "Editor";
 /// How a recorded note begins in the editor: "Note at 3 bars 2 beats, C2".
 const A_NOTE: &str = "Note at ";
-const NEW_TRACK: &str = "New Tracks…";
+const NEW_TRACK: [&str; 2] = ["New Track…", "New Tracks…"];
 const CREATE: &str = "Create";
 /// The kind of track that is played on keys. All others but the drummer listen to the microphone.
 const PLAYED_ON_KEYS: &str = "Software Instrument";
@@ -156,6 +158,28 @@ impl Musician<'_> {
         Ok(true)
     }
 
+    /// The same under one of these names: they change from one version of an app to the next.
+    fn choose_one(&self, commands: &[&str]) -> Result<bool> {
+        for command in commands {
+            if self.choose(command)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Switches going round in a part of the song on or off. Whether it was the other way before.
+    fn cycle(&self, on: bool) -> Result<bool> {
+        let is_on = || self.named(CYCLE).map(|button| button.states.contains(&State::On));
+        if is_on().is_none_or(|is| is == on) {
+            return Ok(false);
+        }
+        if let Some(button) = self.named(CYCLE) {
+            self.press(&button)?;
+        }
+        self.until(|| is_on() == Some(on))
+    }
+
     fn until(&self, is_so: impl Fn() -> bool) -> Result<bool> {
         let end = Instant::now() + APPEARS;
         loop {
@@ -172,7 +196,7 @@ impl Musician<'_> {
 
     /// Makes a track that is played on keys. False if it is not sure that it would be one: a track of another kind records the room.
     pub fn new_track(&self) -> Result<bool> {
-        if !self.is_in_front() || !self.choose(NEW_TRACK)? || !self.until(|| self.named(CREATE).is_some())? {
+        if !self.is_in_front() || !self.choose_one(&NEW_TRACK)? || !self.until(|| self.named(CREATE).is_some())? {
             return Ok(false);
         }
         let kind = || self.all().into_iter().find(|element| element.label.contains(PLAYED_ON_KEYS));
@@ -291,6 +315,16 @@ impl Musician<'_> {
         if !self.is_in_front() {
             return Ok(Played::Not("the music app is not in front"));
         }
+        let was_cycling = self.cycle(false)?;
+        let played = self.play_once(notes, bpm);
+        // As the user had it.
+        if was_cycling {
+            let _ = self.cycle(true);
+        }
+        played
+    }
+
+    fn play_once(&self, notes: &[Note], bpm: u32) -> Result<Played> {
         if !self.has_piano() && !(self.choose(PIANO)? && self.until(|| self.has_piano())?) {
             return Ok(Played::Not("the piano on the keys could not be opened"));
         }
@@ -305,7 +339,7 @@ impl Musician<'_> {
         if low >= 12 {
             self.hand.fingers.press(&octave("x")?, low / 12, self.epoch)?;
         }
-        if let Some(button) = self.named(TO_BEGINNING) {
+        if let Some(button) = TO_BEGINNING.iter().find_map(|name| self.named(name)) {
             self.press(&button)?;
         }
         let begin = Instant::now();

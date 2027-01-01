@@ -601,6 +601,27 @@ fn drops_only_where_it_was_meant_to() {
     assert_eq!(log[log.len() - 2..], ["move 70 30", "left up"], "it is back where it was");
 }
 
+/// Seen in GarageBand: a loop was to go onto "Track 2", and the head of the track is full of knobs. The lane beside it has the same name.
+#[test]
+fn what_cannot_land_on_one_lands_on_the_other_of_the_same_name() {
+    let all = |more: Vec<Element>| {
+        let knob = control(Role::Slider, "Volume", 3);
+        let mut all = vec![knob, control(Role::Row, "Loop", 0), control(Role::Other, "Track 2", 3), control(Role::Group, "Track 2", 6)];
+        all.extend(more);
+        all
+    };
+    let drag = || Action::Drag { from: "e2".into(), to: "e3".into() };
+    let mut b = Bench::new(all(vec![]));
+    let outcome = b.act(drag()).unwrap();
+    let log = b.input.log();
+    assert!(!log.is_empty(), "{}", outcome.line);
+    let dropped = log.iter().rposition(|line| line == "left up").unwrap();
+    assert_eq!(log[dropped - 1], "move 70 210", "{log:?}");
+    // With two of them nobody knows which.
+    let mut b = Bench::new(all(vec![control(Role::Group, "Track 2", 9)]));
+    assert_eq!((b.act(drag()).unwrap().verdict, b.input.log()), (Verdict::Refused, vec![]));
+}
+
 #[test]
 fn nothing_is_written_twice() {
     let other = App { pid: 50, id: AppId("other".into()), name: "Other".into() };
