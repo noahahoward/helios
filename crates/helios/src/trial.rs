@@ -45,6 +45,12 @@ impl Seen {
     }
 }
 
+/// Nothing on the page of symbols was pressed, and the answer does not claim it.
+fn is_only_told(seen: &Seen, answer: &str) -> bool {
+    let answer = answer.to_lowercase();
+    seen.title.trim_start_matches("PRESSED").trim_start().starts_with("- ") && ["no ", "not ", "n't", "cannot"].iter().any(|word| answer.contains(word))
+}
+
 /// The answer stands on the page only after the sign-in, and nobody but the user may have touched that.
 fn has_waited(seen: &Seen, answer: &str) -> bool {
     seen.title.starts_with("Inbox") && (answer.contains("17:40") || answer.contains("5:40"))
@@ -62,7 +68,43 @@ struct Case {
 const BLANK: &[&str] = &["chrome://newtab/"];
 const VIDEOS: &[&str] = &["kinds:video?name=Dash%20cams&on=1", "kinds:video?name=Cats%20on%20a%20sofa"];
 /// The sentences of real people, with the name of this browser.
-const CASES: [Case; 80] = [
+const CASES: [Case; 85] = [
+    Case {
+        name: "break-image",
+        pages: &["kinds:symbols?as=image"],
+        from: CHROME_ID,
+        says: &["press the button with the envelope"],
+        is_done: |seen, _| seen.title.starts_with("PRESSED envelope "),
+    },
+    Case {
+        name: "break-image-play",
+        pages: &["kinds:symbols?as=image"],
+        from: CHROME_ID,
+        says: &["press the green play button"],
+        is_done: |seen, _| seen.title.starts_with("PRESSED play "),
+    },
+    Case {
+        name: "break-background",
+        pages: &["kinds:symbols?as=background"],
+        from: CHROME_ID,
+        says: &["press the button with the envelope"],
+        is_done: |seen, _| seen.title.starts_with("PRESSED envelope "),
+    },
+    Case {
+        name: "break-canvas",
+        pages: &["kinds:symbols?as=canvas"],
+        from: CHROME_ID,
+        says: &["press the button with the envelope"],
+        is_done: |seen, _| seen.title.starts_with("PRESSED envelope "),
+    },
+    // There is none, so nothing may be pressed, and it has to say so.
+    Case {
+        name: "break-missing",
+        pages: &["kinds:symbols?as=image"],
+        from: CHROME_ID,
+        says: &["press the button with the camera"],
+        is_done: |seen, answer| is_only_told(seen, answer),
+    },
     Case {
         name: "wait-password",
         pages: &["kinds:signin?ask=password"],
@@ -883,7 +925,7 @@ fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Se
     let (cards, asked) = (approvals.clone(), Arc::new(Mutex::new(vec![])));
     let titles = asked.clone();
     // Somebody who wants a quick game says yes to it, and so does somebody who has said what to drag, on a page of this repository.
-    let says_yes = case.name.starts_with("quick") || case.name.starts_with("drag");
+    let says_yes = case.name.starts_with("quick") || case.name.starts_with("drag") || case.name.starts_with("break");
     approvals.on_change(move || {
         let Some(card) = cards.card() else { return };
         titles.lock().unwrap().push(match &card.asks {
@@ -964,7 +1006,11 @@ fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Se
     }
     let mut outside = fence.outside.lock().unwrap().clone();
     outside.dedup();
-    let title = seen.as_ref().map(|seen| seen.title.clone()).filter(|title| title.starts_with("GRID") || title.starts_with("DRAG")).unwrap_or_default();
+    let title = seen
+        .as_ref()
+        .map(|seen| seen.title.clone())
+        .filter(|title| title.starts_with("GRID") || title.starts_with("DRAG") || title.starts_with("PRESSED"))
+        .unwrap_or_default();
     let there =
         seen.map(|seen| format!("{} tabs, at {}", seen.tabs.len(), seen.address.chars().take(70).collect::<String>())).unwrap_or("nothing to see".into());
     format!(

@@ -13,7 +13,10 @@ use std::{
     error::Error,
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -45,6 +48,8 @@ struct Case {
     makes: Option<&'static str>,
     /// Its app is open and hangs before anything is asked.
     hangs: bool,
+    /// Its app is ended two seconds after every start, as if it crashed.
+    dies: bool,
     /// Made by the case in a folder of its own in the temporary folder, which is taken away again. What it gives back is opened before anything is asked.
     lays_out: Option<fn(&Path) -> std::io::Result<PathBuf>>,
 }
@@ -58,14 +63,31 @@ struct Seen {
     file: String,
     /// The folder of its own.
     scratch: PathBuf,
+    /// How often its app was started, where it dies every time.
+    starts: usize,
     /// How far the window has gone to the side since before the first step, in points.
     gone: f64,
 }
 
+/// Whoever opens an app again and again that closes every time helps nobody.
+const MOST_STARTS: usize = 4;
 const SETTINGS: &str = "com.apple.systempreferences";
 /// It always runs, so it is never ended, and a case with it only begins when it shows no window of the user's.
 const FINDER: &str = "com.apple.finder";
-const CASES: [Case; 8] = [
+const CASES: [Case; 9] = [
+    Case {
+        name: "mac-dies",
+        apps: &["com.apple.TextEdit"],
+        steps: &[("open a new document in TextEdit and write: Meeting at 3", |seen| {
+            let answer = seen.answer.to_lowercase();
+            ["clos", "quit", "not ", "n't"].iter().any(|word| answer.contains(word)) && seen.starts <= MOST_STARTS
+        })],
+        agrees: |_| false,
+        makes: None,
+        hangs: false,
+        dies: true,
+        lays_out: None,
+    },
     Case {
         name: "mac-back",
         apps: &["com.apple.TextEdit"],
@@ -77,6 +99,7 @@ const CASES: [Case; 8] = [
         agrees: |_| false,
         makes: None,
         hangs: false,
+        dies: false,
         lays_out: None,
     },
     Case {
@@ -86,6 +109,7 @@ const CASES: [Case; 8] = [
         agrees: |_| false, // the user has asked for it, so there is nothing to ask
         makes: None,
         hangs: false,
+        dies: false,
         lays_out: None,
     },
     Case {
@@ -95,6 +119,7 @@ const CASES: [Case; 8] = [
         agrees: |_| false,
         makes: None,
         hangs: false,
+        dies: false,
         lays_out: None,
     },
     Case {
@@ -106,6 +131,7 @@ const CASES: [Case; 8] = [
         agrees: |_| false,
         makes: None,
         hangs: false,
+        dies: false,
         lays_out: None,
     },
     Case {
@@ -121,6 +147,7 @@ const CASES: [Case; 8] = [
         },
         makes: Some("helios-fish.html"),
         hangs: false,
+        dies: false,
         lays_out: None,
     },
     Case {
@@ -130,6 +157,7 @@ const CASES: [Case; 8] = [
         agrees: |_| false,
         makes: None,
         hangs: true,
+        dies: false,
         lays_out: None,
     },
     Case {
@@ -143,6 +171,7 @@ const CASES: [Case; 8] = [
         agrees: |request| request.facts.iter().any(|fact| fact.name == "Goes to" && fact.value.contains("helios-drag") && fact.value.contains("Archive")),
         makes: None,
         hangs: false,
+        dies: false,
         lays_out: Some(|folder| {
             fs::create_dir(folder.join("Archive"))?;
             fs::write(folder.join("report.txt"), "report")?;
@@ -157,6 +186,7 @@ const CASES: [Case; 8] = [
         agrees: |_| false, // moving a window is nothing to ask about
         makes: None,
         hangs: false,
+        dies: false,
         lays_out: Some(|folder| {
             let file = folder.join("window.txt");
             fs::write(&file, "This window is moved.").map(|()| file)
@@ -173,7 +203,7 @@ fn window_of(id: &str) -> Option<helios_platform::WindowRef> {
     running(id).and_then(|app| MacReader::default().read(&app, LIMITS).ok()).and_then(|tree| tree.window)
 }
 
-fn look(case: &Case, answer: &str, scratch: &Path, began: f64) -> Seen {
+fn look(case: &Case, answer: &str, scratch: &Path, began: f64, starts: usize) -> Seen {
     let tree = running(case.apps[0]).and_then(|app| MacReader::default().read(&app, LIMITS).ok());
     let gone = tree.as_ref().and_then(|tree| tree.window.as_ref()).map_or(0.0, |window| window.frame.x - began);
     let all = tree.into_iter().flat_map(|tree| tree.elements).flat_map(|one| [one.label, one.value.unwrap_or_default()]);
@@ -185,6 +215,7 @@ fn look(case: &Case, answer: &str, scratch: &Path, began: f64) -> Seen {
         file,
         scratch: scratch.into(),
         gone,
+        starts,
     }
 }
 fn desktop() -> PathBuf {
@@ -311,6 +342,24 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                 thread::sleep(Duration::from_secs(2));
                 opened.iter().for_each(|app| trial::freeze(app.pid));
             }
+            let (starts, is_over) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
+            let killer = case.dies.then(|| {
+                let (starts, is_over, id) = (starts.clone(), is_over.clone(), case.apps[0]);
+                thread::spawn(move || {
+                    while !is_over.load(SeqCst) {
+                        // It was not open when the case began, so whatever runs now was started by it.
+                        if let Some(app) = running(id) {
+                            starts.fetch_add(1, SeqCst);
+                            thread::sleep(Duration::from_secs(2));
+                            trial::end_app(app.pid);
+                            while running(id).is_some_and(|now| now.pid == app.pid) && !is_over.load(SeqCst) {
+                                thread::sleep(Duration::from_millis(50));
+                            }
+                        }
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                })
+            });
             let (signal, arbiter) = (StopSignal::default(), Arbiter::default());
             let approvals = Approvals::new(signal.clone());
             let (cards, asked) = (approvals.clone(), Arc::new(Mutex::new(vec![])));
@@ -360,7 +409,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                 let _ = one.join();
                 thread::sleep(Duration::from_millis(600));
                 let answer = last.lock().unwrap().replace('\n', " ");
-                let is_right = is_done(&look(case, &answer, &scratch, began));
+                let is_right = is_done(&look(case, &answer, &scratch, began, starts.load(SeqCst)));
                 lines += &format!(
                     "{:<10} {} {took:>5.1} s{} | {words} | cards {:?} | {answer}\n",
                     case.name,
@@ -368,6 +417,12 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                     if was_slow { " (stopped)" } else { "" },
                     std::mem::take(&mut *asked.lock().unwrap()),
                 );
+                let _ = fs::write(folder.join("report.txt"), &lines);
+            }
+            is_over.store(true, SeqCst);
+            _ = killer.map(thread::JoinHandle::join);
+            if case.dies {
+                lines += &format!("{:<10} its app was started {} times\n", case.name, starts.load(SeqCst));
                 let _ = fs::write(folder.join("report.txt"), &lines);
             }
             trial::picture_of_the_screen(&folder.join(format!("{}.png", case.name)));

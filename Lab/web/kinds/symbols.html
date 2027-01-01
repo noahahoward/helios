@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>PRESSED</title>
+<!-- Six buttons that are only pictures, without a word, a title or a name anywhere: as images, as backgrounds, or drawn on one canvas. The title lists
+     every one that was really pressed, in order, so a wrong one cannot be hidden by a right one after it. -->
+<style>body { font: 16px sans-serif; margin: 40px } main { display: flex; gap: 28px; margin-top: 30px } main > * { width: 72px; height: 72px; cursor: pointer }</style>
+<p>Your message is ready.</p>
+<main></main>
+<script>
+const kind = new URLSearchParams(location.search).get('as') || 'image', main = document.querySelector('main')
+const shapes = {
+  heart: '<path d="M36 60 C8 40 12 14 26 14 C32 14 36 20 36 24 C36 20 40 14 46 14 C60 14 64 40 36 60Z" fill="#c33"/>',
+  bin: '<path d="M18 22H54M28 22V14H44V22M22 22L26 60H46L50 22M31 30V52M41 30V52" stroke="#333" stroke-width="4" fill="none"/>',
+  envelope: '<path d="M10 18H62V54H10ZM10 18L36 40L62 18" stroke="#236" stroke-width="4" fill="none"/>',
+  play: '<path d="M22 12L58 36L22 60Z" fill="#282"/>',
+  lock: '<path d="M18 34H54V60H18ZM26 34V24A10 10 0 0 1 46 24V34" stroke="#333" stroke-width="5" fill="none"/>',
+  house: '<path d="M10 36L36 12L62 36M18 32V60H54V32" stroke="#730" stroke-width="5" fill="none"/>'
+}
+const picture = shape => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72">${shapes[shape]}</svg>`)
+const pressed = [], press = name => { pressed.push(name); document.title = 'PRESSED ' + pressed.join(',') }
+const names = Object.keys(shapes)
+if (kind === 'canvas') {
+  const canvas = document.createElement('canvas')
+  canvas.width = names.length * 100; canvas.height = 72
+  canvas.style.width = canvas.width + 'px'
+  main.append(canvas)
+  names.forEach((name, at) => { const image = new Image(); image.onload = () => canvas.getContext('2d').drawImage(image, at * 100, 0); image.src = picture(name) })
+  canvas.onclick = event => { const at = Math.floor(event.offsetX / 100); press(event.offsetX % 100 < 72 ? names[at] : 'nothing') }
+} else {
+  for (const name of names) {
+    const one = document.createElement(kind === 'image' ? 'img' : 'div')
+    kind === 'image' ? one.src = picture(name) : one.style.background = `url("${picture(name)}")`
+    one.onclick = () => press(name)
+    main.append(one)
+  }
+}
+</script>
+</html>
