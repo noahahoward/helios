@@ -7,6 +7,8 @@ mod films;
 #[cfg(unix)]
 mod for_guests;
 mod moments;
+#[cfg(unix)]
+mod short_done;
 mod steps_done;
 pub use moments::Cinema;
 
@@ -347,6 +349,8 @@ pub struct Answers {
     plans_ahead: bool,
     /// What the engine has read while the user was still speaking or typing.
     ahead: Mutex<Option<at_once::Ahead>>,
+    /// The short order that "again" and "the other way" are about, see `short`.
+    short: Mutex<Option<short_done::Last>>,
     /// The last change Helios has made to files. It outlasts the talk, and only one is kept.
     changed: Mutex<Option<Done>>,
     journal: Journal,
@@ -380,6 +384,7 @@ impl Answers {
             changed: Mutex::default(),
             plans_ahead: false,
             ahead: Mutex::default(),
+            short: Mutex::default(),
             journal,
             habits: None,
             net: None,
@@ -679,6 +684,10 @@ impl Answers {
         // Who only asks where something is gets nothing done, so nothing acts before the model either.
         let is_asked_where = self.pointing.is_some() && apps.is_some() && task.origin != TaskOrigin::Handoff && looks::only_wants_to_be_shown(&task.request);
         let acts = apps.filter(|_| !is_asked_where);
+        // "Scroll down", "next tab", "again": keys and the wheel, and nothing to think about. Before what opens an app: "go to the top" is none.
+        if let Some(end) = self.short_order(task, acts.filter(|_| is_plain), record, stop)? {
+            return Ok(end);
+        }
         // An app quits as a whole when it is asked to, without a look at its window.
         if is_plain
             && acts.is_some()

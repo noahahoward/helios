@@ -23,6 +23,8 @@ use std::{
 
 pub(crate) mod pointing;
 
+/// As the pages of a scroll: less than one. No model can ask for it, whose pages begin at one.
+pub(crate) const A_BIT: u8 = 0;
 /// Actions before the user is asked whether it should go on.
 const MANY_STEPS: usize = 40;
 /// So often in a row nothing may come of it.
@@ -116,6 +118,8 @@ pub(crate) struct Seat<'a> {
     missed: Vec<String>,
     /// What the menus of an app offered when they were last read, with its process.
     commands: (u32, Vec<MenuCommand>),
+    /// Something held Helios before the last action was done: the hand of the user or their voice. Its verdict says nothing then.
+    pub was_broken_off: bool,
 }
 /// What came of the wish to work in an app.
 pub(crate) struct Sits<'a> {
@@ -704,6 +708,7 @@ impl<'a> Seat<'a> {
             did: None,
             missed: vec![],
             commands: (0, vec![]),
+            was_broken_off: false,
         }
     }
 
@@ -1154,6 +1159,7 @@ impl Seat<'_> {
     pub fn act(&mut self, step: &Step, stop: StopToken, has_doubts: &crate::act::HasDoubts) -> Result<String> {
         let (scene, words, epoch) = self.now.take().ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;
         self.steps += 1;
+        self.was_broken_off = false;
         if self.only_shows && !matches!(step.action, Action::Scroll { .. } | Action::Look(_) | Action::Wait { .. }) {
             self.last = Some(Verdict::Refused);
             return Ok("not done: the user only wants to be shown. Mark it with draw.".into());
@@ -1357,6 +1363,7 @@ impl Seat<'_> {
                 hand.signal.check(stop)?;
                 self.trail.take_over();
                 self.is_own_tab = false;
+                self.was_broken_off = true;
                 self.last = Some(Verdict::NoEffect);
                 Ok("The user has taken over for a while. Your last action may not be finished. Look at the screen as it is now.".into())
             }
@@ -1377,6 +1384,11 @@ impl Seat<'_> {
                 Ok(format!("not done: {}", problem.message()))
             }
         }
+    }
+
+    /// The user has asked once more for what was done before, so it is not done in circles.
+    pub fn forget_tries(&mut self) {
+        self.tried.clear();
     }
 
     /// Whether it may go on. After many steps the user decides.

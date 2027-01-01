@@ -182,6 +182,8 @@ mod own_server;
 mod pictures;
 #[path = "pointing_tests.rs"]
 mod pointing;
+#[path = "short_tests.rs"]
+mod short_orders;
 
 const USE: &str = r#"{"say":"","do":"open_app","name":"TextEdit"}"#;
 const CLICK: &str = r#"{"say":"Making it bold.","do":"click","on":"e1","expect":""}"#;
@@ -945,11 +947,11 @@ fn an_app_is_found_although_nobody_knows_where_the_user_was() {
 #[test]
 fn a_browser_comes_with_its_shortcuts() {
     let b = Bench::new("hint", bold(), &[USE, &says("Yes.")]);
-    b.last("can you open a new tab?");
+    b.last("can you open a new tab with the news?");
     assert!(!b.asked()[1].contains("cmd+t"));
     let b = Bench::new("hint-browser", bold(), &[USE, &says("Yes.")]);
     b.screen.world().tree.app.id = AppId("com.brave.Browser".into());
-    b.last("can you open a new tab?");
+    b.last("can you open a new tab with the news?");
     assert!(b.asked()[1].contains("cmd+t opens a new tab"));
 }
 

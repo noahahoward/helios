@@ -36,6 +36,8 @@ pub mod scene;
 #[cfg(unix)]
 pub mod screen;
 #[cfg(unix)]
+mod short;
+#[cfg(unix)]
 mod sites;
 mod steps;
 pub mod sums;

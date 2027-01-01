@@ -3,9 +3,9 @@ use helios_core::{Point, Result};
 use helios_platform::{Held, Input, UserEvents};
 use std::sync::{Mutex, MutexGuard};
 
-const KEYS: [&str; 27] = [
+const KEYS: [&str; 38] = [
     "cmd", "shift", "opt", "ctrl", "return", "s", "down", "tab", "delete", "a", "t", "b", "w", "e", "d", "f", "g", "y", "h", "u", "j", "k", "o", "l", "p", "x",
-    "z",
+    "z", "r", "left", "right", "up", "equal", "minus", "0", "home", "end", "pageup", "pagedown",
 ];
 
 #[derive(Default)]

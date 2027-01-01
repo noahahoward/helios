@@ -1017,14 +1017,16 @@ impl Hand {
                     helios_actions::Side::Up => Some(Native::ScrollPageUp),
                     _ => None,
                 };
-                if let Some(page) = page.filter(|page| can(element, *page)) {
+                // The system knows only whole pages, so less than one is turned with the wheel.
+                if let Some(page) = page.filter(|page| *pages != crate::screen::A_BIT && can(element, *page)) {
                     return (0..*pages).try_for_each(|_| check().and_then(|()| self.reader.perform(element, page)));
                 }
                 let at = self.place(work, element)?;
                 // A page is what can be seen. The list itself may be a hundred times as long.
                 let seen = element.visible.unwrap_or(element.frame);
                 let size = if matches!(to, helios_actions::Side::Up | helios_actions::Side::Down) { seen.height } else { seen.width };
-                self.fingers.scroll(at, *to, size * 0.8 * f64::from(*pages), self.puts_back(), epoch)
+                let pages = if *pages == crate::screen::A_BIT { 0.3125 } else { f64::from(*pages) };
+                self.fingers.scroll(at, *to, size * 0.8 * pages, self.puts_back(), epoch)
             }
             Action::Drag { .. } => {
                 let (element, end) = (element.ok_or_else(gone)?, end.ok_or_else(gone)?);
