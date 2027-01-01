@@ -73,7 +73,8 @@ Acting:
 - [ ] Hand an order to another agent such as Claude Code or Codex, and answer its questions.
 - [ ] A phone: give orders from it, and use one that is connected.
 
-- [ ] Sign in with a password manager such as 1Password, and have it make a password for a new account, with a yes each time. The password goes from there into the field. No model ever sees it.
+- [ ] Sign in with a password manager such as 1Password, with a yes each time. The manager fills in the password itself. No model ever sees it.
+- [ ] Have the password manager make a password for a new account. None of them has a shortcut for that, so a way has to be found first.
 
 Voice and memory:
 

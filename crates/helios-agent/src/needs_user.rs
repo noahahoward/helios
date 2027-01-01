@@ -24,7 +24,7 @@ impl Need {
 
 const PASSWORD: &str = "password|passcode|passphrase";
 /// These say by themselves that it is a secret, whatever else the field is called.
-const CODE: &str = "one time code|one time password|one time pin|one time key|otp|totp|verification code|authentication code|security code|login code|sms code|2fa code|two factor code|digit code|\
+const CODE: &str = "otp|totp|verification code|authentication code|security code|login code|sms code|2fa code|two factor code|digit code|\
 recovery code|cvc|cvv|card verification";
 const ASKS_IF_HUMAN: &str = "verify you are human|verify that you are human|verify you're human|verifying you are human|confirm you are human|\
 confirm you're human|prove you are human|prove you're human|i'm not a robot|i am not a robot|confirm you are not a robot|prove you are not a robot|\
@@ -39,6 +39,9 @@ fn is_called(element: &Element, list: &str) -> bool {
 /// Codes that are no secret, by the word right before "code". A "gift card code" is not among them: that one is money.
 const HARMLESS: &str = "promo|promotion|coupon|voucher|discount|gift|referral|invite|zip|postal|post|area|country|dialling|dialing|currency|\
 product|item|article|sku|bar|qr|source|colour|color|language|error|status|class|course|dress";
+/// What happens only once and is no secret, by the word right after "one time". Everything else that is called so counts as one.
+const ONCE: &str = "amount|payment|donation|gift|purchase|order|fee|charge|offer|delivery|contribution|event";
+const TELLS_A_SECRET: &str = "token|tokens|key|keys|pin|pins|number|login|verification";
 /// A name that begins like this is about pinning something, and so is one with a pin that is dropped: "Pin this message".
 const PINNING: &str = "this|to|a|the|message|comment|post|tab|chat|location|note|on";
 /// So high, a field holds several lines.
@@ -56,6 +59,13 @@ fn is_pin(name: &str) -> bool {
     let words = words_of(name);
     let is_pinning = words.first().is_some_and(|word| word == "pin") && words.get(1).is_some_and(|next| says(next, PINNING));
     says(name, "pin") && !is_pinning && !says(name, "drop a pin|drop pin")
+}
+
+/// "One-time token", and also "One-time" alone. Not "One-time amount".
+fn is_for_one_time(name: &str) -> bool {
+    let words = words_of(name);
+    let is_harmless = |at: usize| words.get(at + 2).is_some_and(|next| says(next, ONCE)) && !says(name, TELLS_A_SECRET);
+    words.windows(2).enumerate().any(|(at, two)| two[0] == "one" && two[1] == "time" && !is_harmless(at))
 }
 
 fn is_harmless_code(element: &Element) -> bool {
@@ -76,7 +86,7 @@ fn is_for_a_secret(element: &Element) -> bool {
             // "One-time-code" is also what a page writes in `autocomplete`, and then it is one whatever else it is called.
             is_called(element, PASSWORD)
                 || is_called(element, CODE)
-                || names(element).any(|name| is_pin(name))
+                || names(element).any(|name| is_pin(name) || is_for_one_time(name))
                 || is_called(element, "code|codes") && !is_harmless_code(element)
         }
         _ => false,
