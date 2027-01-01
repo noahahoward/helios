@@ -933,6 +933,8 @@ impl Answers {
                     return Ok(Phase::Done(text));
                 }
                 at_once::Came::Part(line) => {
+                    // What it says holds names from the window.
+                    outside = true;
                     say_more(&mut messages, &line);
                     instead = sits.instead(&by_user);
                     seat = Some(sits);

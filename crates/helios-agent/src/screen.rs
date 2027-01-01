@@ -281,6 +281,26 @@ pub(crate) fn hint(app: &App) -> &'static str {
     }
 }
 
+/// Of several controls that go by the same words, the one that must be meant. None if nobody can tell: pressing just one of them may be wrong.
+fn the_one(scene: &Scene, ids: &[&String]) -> Option<String> {
+    let all: Vec<_> = ids.iter().filter_map(|id| Some((*id, scene.element(id)?))).collect();
+    let [(first, one), rest @ ..] = all.as_slice() else { return None };
+    if rest.is_empty() {
+        return Some((*first).clone());
+    }
+    // A page can call something what the app itself calls its own.
+    if rest.iter().any(|(_, other)| other.in_page != one.in_page) {
+        return None;
+    }
+    let seen: Vec<_> = all.iter().filter(|(_, element)| element.visible.is_some()).collect();
+    let is_same_place = !one.leads_to.is_empty() && rest.iter().all(|(_, other)| other.leads_to == one.leads_to);
+    match seen.as_slice() {
+        [(id, _)] => Some((*id).clone()),
+        _ if is_same_place => Some(seen.first().map_or(*first, |(id, _)| *id).clone()),
+        _ => None,
+    }
+}
+
 /// The window and what is in it, as the model reads it.
 fn in_words(scene: &Scene) -> String {
     scene.tree.window.as_ref().map(|window| format!("window \"{}\"\n", clean(&window.title))).unwrap_or_default() + &scene.outline()
@@ -550,13 +570,14 @@ impl Seat<'_> {
             let all: Vec<_> = pressable.iter().filter_map(|id| Some((id, telling(&scene.element(id)?.label)))).collect();
             // First whoever has all the words, and of these the one with the fewest others. "Pause" is "Pause (k)" before "Pause all downloads".
             let fits = all.iter().filter(|(_, words)| !wanted.is_empty() && wanted.iter().all(|word| words.contains(word)));
-            let best = fits.min_by_key(|(_, words)| words.len()).map(|(id, _)| (*id).clone());
+            let fewest = fits.clone().map(|(_, words)| words.len()).min();
+            if let Some(fewest) = fewest {
+                return the_one(scene, &fits.filter(|(_, words)| words.len() == fewest).map(|(id, _)| *id).collect::<Vec<_>>());
+            }
             // Long names, such as those of tabs and videos, are often cut or written a little differently.
-            best.or_else(|| {
-                let shared = |words: &Vec<String>| wanted.iter().filter(|word| words.contains(word)).count();
-                let (id, words) = all.iter().max_by_key(|(_, words)| shared(words))?;
-                (wanted.len() >= 3 && shared(words) * 3 >= wanted.len() * 2).then(|| (*id).clone())
-            })
+            let shared = |words: &Vec<String>| wanted.iter().filter(|word| words.contains(word)).count();
+            let most = all.iter().map(|(_, words)| shared(words)).max().filter(|most| wanted.len() >= 3 && most * 3 >= wanted.len() * 2)?;
+            the_one(scene, &all.iter().filter(|(_, words)| shared(words) == most).map(|(id, _)| *id).collect::<Vec<_>>())
         })
     }
 
@@ -570,9 +591,8 @@ impl Seat<'_> {
         };
         let wanted = bare(label);
         let pressable = scene.choices().pressable;
-        // One that can be seen counts before one further down.
         let fits = pressable.iter().filter(|id| scene.element(id).is_some_and(|element| !wanted.is_empty() && bare(&element.label) == wanted));
-        fits.max_by_key(|id| scene.element(id).is_some_and(|element| element.visible.is_some())).cloned()
+        the_one(scene, &fits.collect::<Vec<_>>())
     }
 
     /// The field that is called this, or the one that has the keyboard, or the only one there is.
@@ -580,9 +600,11 @@ impl Seat<'_> {
         let (scene, ..) = self.now.as_ref()?;
         let editable = scene.choices().editable;
         let wanted = telling(into);
-        let fits = |id: &&String| scene.element(id).is_some_and(|element| wanted.iter().all(|word| telling(&element.label).contains(word)));
         if !wanted.is_empty() {
-            return editable.iter().find(fits).cloned();
+            let all: Vec<_> = editable.iter().filter_map(|id| Some((id, telling(&scene.element(id)?.label)))).collect();
+            let fits = all.iter().filter(|(_, words)| wanted.iter().all(|word| words.contains(word)));
+            let fewest = fits.clone().map(|(_, words)| words.len()).min()?;
+            return the_one(scene, &fits.filter(|(_, words)| words.len() == fewest).map(|(id, _)| *id).collect::<Vec<_>>());
         }
         let has_keyboard = |id: &&String| scene.element(id).is_some_and(|element| element.states.contains(&State::Focused));
         editable.iter().find(has_keyboard).or(editable.first().filter(|_| editable.len() == 1)).cloned()
