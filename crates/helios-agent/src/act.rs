@@ -962,8 +962,11 @@ impl Hand {
         match action {
             Action::Click(_) => {
                 let element = element.ok_or_else(gone)?;
-                if work.wants_mouse.contains(&work.app.id) && self.may_click_instead(scene, action) {
-                    return self.click(work, element, false, 1, epoch);
+                if work.wants_mouse.contains(&work.app.id)
+                    && self.may_click_instead(scene, action)
+                    && let Some(at) = self.stands_free(work, element)
+                {
+                    return self.fingers.click(at, false, 1, self.puts_back(), epoch);
                 }
                 match [Native::Press, Native::Pick].into_iter().find(|wanted| can(element, *wanted)) {
                     Some(native) => self.reader.perform(element, native),
@@ -1134,6 +1137,11 @@ impl Hand {
         })
     }
 
+    /// Where a real click hits just this control, in this very moment. A click goes to a place and not to a name, so what was judged has to be what lies there.
+    fn stands_free(&self, work: &Work, element: &Element) -> Option<Point> {
+        self.place(work, element).ok().filter(|at| self.lands_in(work, element, *at))
+    }
+
     /// Only if the window is still exactly what it was before the press.
     fn clicks_instead(
         &self,
@@ -1148,11 +1156,11 @@ impl Hand {
         let same = moved(scene, &now, action).filter(|_| Seen::of(&now) == *before.0);
         let Some(Action::Click(on)) = &same else { return self.look(work, action, expect, before, stop) };
         let element = now.element(on).ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;
-        // Something may lie over it. Then it stays with the press that has done nothing.
-        if let Err(problem) = self.click(work, element, false, 1, epoch)
-            && problem.code == ErrorCode::Stopped
+        // Something else may lie there by now, or the rules may say something else to it. Then it stays with the press that has done nothing.
+        if self.judge(work, &now, action)?.level == Level::Low
+            && let Some(at) = self.stands_free(work, element)
         {
-            return Err(problem);
+            self.fingers.click(at, false, 1, self.puts_back(), epoch)?;
         }
         let outcome = self.look(work, action, expect, before, stop)?;
         if matches!(outcome.verdict, Verdict::Confirmed | Verdict::Unexpected) {

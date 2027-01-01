@@ -865,6 +865,17 @@ fn a_button_that_ignores_a_press_by_name_is_clicked_for_real() {
     assert_eq!((outcome.verdict, presses(&b), clicks(&b)), (Verdict::Confirmed, 0, 1), "{}", outcome.line);
 }
 
+/// A click goes to a place. If something else of the same app lies over the button, that would get it.
+#[test]
+fn a_real_click_never_hits_what_lies_over_the_button() {
+    let button = control(Role::Button, "Add Tracks", 0);
+    let over = Element { frame: button.frame, visible: button.visible, ..control(Role::Button, "Delete all", 0) };
+    let mut b = Bench::new(vec![over, button]);
+    let outcome = b.act(click("e2")).unwrap();
+    assert!(outcome.verdict == Verdict::NoEffect && !b.input.log().iter().any(|line| line.contains("down")), "{}", outcome.line);
+    assert_eq!(b.screen.log().iter().filter(|line| line.starts_with("press")).count(), 1, "the press by name went to the right one");
+}
+
 /// What may have worked without showing it is not done a second time, and neither is anything that asks.
 #[test]
 fn nothing_that_may_have_worked_is_clicked_once_more() {
