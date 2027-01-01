@@ -49,6 +49,29 @@ fn command_of(words: &[String]) -> Option<Command> {
     COMMANDS.iter().find(|(phrase, _)| is_all(phrase)).map(|(_, command)| *command)
 }
 
+/// How dictation writes the name of Helios. It is a rare word, and a tired or unclear voice makes others of it.
+const NAMES: &[&str] = &["helios", "helio", "helious", "helius", "heelios", "helleos", "hellios", "hilios", "heleos", "helos", "elios", "helioss", "helium"];
+const CALLS: &[&str] = &["hey", "hi", "hello", "ok", "okay", "yo", "so", "and", "please"];
+
+/// What was said to Helios by its name, without the name: "Hey Helios, open my mail" and "open my mail, Helios". Empty if it was only called.
+/// None if nobody has called it. Somewhere in the middle the name does not count: people also talk about it.
+pub(crate) fn called(text: &str) -> Option<String> {
+    let all: Vec<&str> = text.split_whitespace().collect();
+    let bare = |word: &str| plain(word).concat();
+    // "Helio's" and "Helios's" as well.
+    let is_name = |word: &str| NAMES.contains(&bare(word).as_str()) || NAMES.contains(&bare(word).trim_end_matches('s'));
+    let before = all.iter().take_while(|word| is_filler(word) || CALLS.contains(&bare(word).as_str())).count();
+    let trim = |words: &[&str]| words.join(" ").trim_matches(|sign: char| sign.is_whitespace() || ",.!?;:-–".contains(sign)).to_string();
+    if all.get(before).is_some_and(|word| is_name(word)) {
+        // "Helios, Helios!"
+        let names = all[before..].iter().take_while(|word| is_name(word)).count();
+        let rest = all[before + names..].join(" ");
+        return Some(rest.trim_start_matches(|sign: char| sign.is_whitespace() || ",.!?;:-–".contains(sign)).to_string());
+    }
+    let (last, rest) = all.split_last()?;
+    (is_name(last) && !rest.is_empty() && rest.last().is_some_and(|word| word.ends_with(','))).then(|| trim(rest))
+}
+
 /// The words as they sound: no signs, no capitals.
 pub(crate) fn plain(text: &str) -> Vec<String> {
     let text = text.replace(['\'', '’'], "").to_lowercase();
@@ -114,5 +137,25 @@ mod tests {
         }
         assert_eq!(wrong_words("one two three", "one").1, 3);
         assert_eq!(wrong_words("", "one two"), (2, 0));
+    }
+
+    #[test]
+    fn hears_when_it_is_called() {
+        for (said, rest) in [
+            ("Hey Helios, open my mail.", Some("open my mail.")),
+            ("Helios open my mail", Some("open my mail")),
+            ("Um, hey Helio's, what time is it?", Some("what time is it?")),
+            ("Hey Helium. Call Anna.", Some("Call Anna.")),
+            ("Open my mail, Helios.", Some("Open my mail")),
+            ("Helios! Helios!", Some("")),
+            ("Hey Helios.", Some("")),
+            ("Open my mail.", None),
+            ("I told you that Helios can do that.", None),
+            ("We could ask Helios.", None),
+            ("Hello there, how are you?", None),
+            ("", None),
+        ] {
+            assert_eq!(called(said).as_deref(), rest, "{said}");
+        }
     }
 }

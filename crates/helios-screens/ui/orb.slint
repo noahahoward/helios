@@ -1,6 +1,7 @@
 import { Theme, Icon, Label, Keycap } from "theme.slint";
 
-export enum OrbFace { opening, listening, hearing, thinking, speaking, confirm }
+// waiting: it listens for its name only, and keeps out of the way.
+export enum OrbFace { opening, waiting, listening, hearing, thinking, speaking, confirm }
 
 component Disc inherits Rectangle {
     in property <length> size;
@@ -19,12 +20,12 @@ export component Orb inherits Rectangle {
     // Seconds, and how far the petals have turned in degrees.
     in-out property <float> clock;
     in-out property <float> turn;
-    property <bool> is-lit: face != OrbFace.opening;
+    property <bool> is-lit: face != OrbFace.opening && face != OrbFace.waiting;
     property <bool> hears: face == OrbFace.hearing;
     property <bool> thinks: face == OrbFace.thinking;
     property <float> level: hears ? loudness : 0;
     property <float> breath: Theme.still ? 0 : sin(clock * 100deg);
-    property <length> core: (face == OrbFace.confirm ? 44px : thinks ? 34px : 38px) + level * 5px + (face == OrbFace.listening ? breath * 1.4px : 0px);
+    property <length> core: (face == OrbFace.confirm ? 44px : thinks ? 34px : face == OrbFace.waiting ? 16px : 38px) + level * 5px + (face == OrbFace.listening ? breath * 1.4px : 0px);
     // How far the petals reach out from behind the core.
     property <length> reach: hears ? 6px + level * 17px : face == OrbFace.listening ? 4.6px + breath * 1.6px : face == OrbFace.speaking ? 5px : 0px;
     width: 116px;
@@ -86,8 +87,8 @@ export component Orb inherits Rectangle {
     }
     Disc {
         size: root.core;
-        background: root.is-lit ? @linear-gradient(160deg, #ffd891 0%, Theme.glow 28%, Theme.sun 82%) : Theme.floating;
-        border-width: root.is-lit ? 0px : 3px;
+        background: root.is-lit || root.face == OrbFace.waiting ? @linear-gradient(160deg, #ffd891 0%, Theme.glow 28%, Theme.sun 82%) : Theme.floating;
+        border-width: root.is-lit || root.face == OrbFace.waiting ? 0px : 3px;
         border-color: Theme.sun;
         drop-shadow-blur: 9px;
         drop-shadow-offset-y: 2px;

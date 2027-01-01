@@ -98,6 +98,8 @@ pub struct App {
     reader: Option<Arc<dyn ScreenReader>>,
     /// Looks now and then for browsers that were woken and are not used any more.
     resting: Timer,
+    /// Brings the listening for the name back.
+    listening_again: Timer,
     desk: Rc<dyn Desk>,
     apps: Arc<dyn Apps>,
     /// For the camera, whose question is not asked through them.
@@ -283,6 +285,7 @@ impl App {
             desk: system.desk,
             reader: system.reader,
             resting: Timer::default(),
+            listening_again: Timer::default(),
             apps: system.apps,
             permissions: system.permissions.clone(),
             settings,
@@ -385,6 +388,12 @@ impl App {
         self.resting.start(TimerMode::Repeated, tunables::PAGES_CHECK, move || {
             if let Some(app) = me.upgrade() {
                 app.let_browsers_rest();
+            }
+        });
+        let me = self.me.clone();
+        self.listening_again.start(TimerMode::Repeated, tunables::LISTENS_AGAIN, move || {
+            if let Some(app) = me.upgrade() {
+                app.listen_again();
             }
         });
         self.connect_orb();
@@ -2609,6 +2618,9 @@ mod tests {
     fn bottom_left_corner_opens_the_bar() {
         let b = Bench::known("corner");
         assert!(b.desk.take_log().contains(&"watch mouse true".into()));
+        // Off unless somebody wants it.
+        b.app.show_settings();
+        b.app.windows.borrow().settings.as_ref().unwrap().clone_strong().invoke_set_corner(true);
         let throw = |x| {
             for at in [Point::new(500.0, 400.0), Point::new(x, 799.0)] {
                 b.desk.tell(DeskNews::Mouse { at, dragging: false });

@@ -11,7 +11,7 @@ use crate::languages;
 use helios_agent::{Asks, NewTask, Reply, TaskOrigin};
 use helios_core::{
     Arbiter,
-    settings::{BUILT_IN_MICROPHONE, VOICE_CORNER},
+    settings::{BUILT_IN_MICROPHONE, VOICE_CORNER, WAITS_FOR_NAME},
 };
 use helios_platform::{Listener, Sound, Speaker};
 use helios_screens::{LanguageRow, OrbWindow, VoiceSign};
@@ -67,6 +67,8 @@ pub(super) struct Voice {
     began: Cell<Instant>,
     /// The stops that voice knows of. If there are more, it has to end.
     stops: Cell<u64>,
+    /// The user has ended it by hand, so it does not come back by itself.
+    is_resting: Cell<bool>,
     /// The model was asked to load while the user still speaks.
     keeps_model: Cell<bool>,
     /// Why it did not work the last time. The settings say what to do.
@@ -146,6 +148,7 @@ impl Voice {
             clip: Cell::default(),
             computer_speaks: parts.languages,
             stops: Cell::new(arbiter.stops()),
+            is_resting: Cell::default(),
             control: RefCell::new(control),
             news,
             orb: OrbWindow::new()?,
@@ -191,7 +194,11 @@ impl Voice {
 impl App {
     /// The corner, the menu and the button all do this.
     pub fn toggle_voice(&self) {
-        if self.voice.as_ref().is_none_or(|voice| voice.state() == State::Off) { self.start_voice(false) } else { self.end_voice() }
+        let Some(voice) = &self.voice else { return self.start_voice(false) };
+        // Ended by hand it stays off, also if it would wait for its name, until it is begun by hand again.
+        let is_off = voice.state() == State::Off;
+        voice.is_resting.set(!is_off);
+        if is_off { self.start_voice(false) } else { self.end_voice() }
     }
 
     /// The key that opens Helios is held down.
@@ -234,6 +241,7 @@ impl App {
         }
         let started = {
             let mut control = voice.control.borrow_mut();
+            control.set_waits_for_name(self.settings.get(&WAITS_FOR_NAME));
             if for_the_key { control.hold(now) } else { control.start(now) }
         };
         match started {
@@ -363,7 +371,13 @@ impl App {
         match order {
             // First what Helios is doing, and if that is nothing, the talk itself.
             Order::Command(Said::Stop) if self.model.borrow().can_stop() => self.stop_by_voice(voice),
-            Order::Command(Said::Stop) => self.end_voice(),
+            Order::Command(Said::Stop) => {
+                // Who cannot press anything must not end it for good with a word.
+                let waits = voice.control.borrow_mut().doze(Instant::now());
+                if !waits {
+                    self.end_voice();
+                }
+            }
             Order::Command(Said::Pause) => self.model.borrow_mut().pause(),
             Order::Command(Said::Continue) => self.model.borrow_mut().resume(),
             Order::Judge { number, words } => {
@@ -409,6 +423,10 @@ impl App {
                 if !card.is_some_and(|card| self.approvals.reply(card.number, Reply::Words(words))) {
                     note(words::AGAIN);
                 }
+            }
+            Order::Called => {
+                note(words::CALLED);
+                self.say(helios_voice::Reply::Question, words::CALLED, true);
             }
             Order::SayAgain => note(words::AGAIN),
             Order::SomebodyElse => note(words::NOT_YOU),
@@ -656,6 +674,35 @@ impl App {
         }
     }
 
+    /// Switched on in the settings, so it begins right away. Switched off, it ends.
+    fn change_waits_for_name(&self, on: bool) {
+        self.keep(&WAITS_FOR_NAME, on);
+        let Some(voice) = &self.voice else { return };
+        voice.control.borrow_mut().set_waits_for_name(on);
+        voice.is_resting.set(false);
+        if on && voice.state() == State::Off {
+            self.start_voice(false);
+        } else if !on && voice.state() == State::Standby {
+            self.end_voice();
+        }
+        self.refresh_settings();
+    }
+
+    /// Whoever relies on their voice alone cannot begin again by hand. So it comes back by itself: after the start, after a microphone was pulled
+    /// out, after the screen was locked, after somebody has typed. Only if the user has switched this on, and never where a permission is missing:
+    /// that would put a window in front of them every few seconds.
+    pub(super) fn listen_again(&self) {
+        let Some(voice) = &self.voice else { return };
+        let is_wanted = self.settings.get(&WAITS_FOR_NAME) && !voice.is_resting.get() && voice.state() == State::Off;
+        if !is_wanted || self.bar_is_open.get() || self.asks.get() || self.model.borrow().arbiter.is_locked() {
+            return;
+        }
+        self.access.borrow_mut().refresh();
+        if matches!(self.access.borrow().voice, Allowed::All | Allowed::NotNeeded) {
+            self.start_voice(false);
+        }
+    }
+
     pub(super) fn watch_corners(&self) {
         self.desk.watch_mouse(self.settings.get(&HOT_CORNERS) || self.settings.get(&VOICE_CORNER));
     }
@@ -664,6 +711,7 @@ impl App {
         self.connect_mouth(window);
         connect!(self, window,
             on_set_replies => |app, index| app.keep(&SPOKEN_REPLIES, words::REPLIES[index.clamp(0, 3) as usize]);
+            on_set_waits_for_name => |app, on| app.change_waits_for_name(on);
             on_set_voice_corner => |app, on| { app.keep(&VOICE_CORNER, on); app.watch_corners() };
             on_change_dictation => |app| app.change_dictation();
             on_change_known => |app| app.change_known();
@@ -733,6 +781,7 @@ impl App {
         self.refresh_known(window);
         let replies: SpokenReplies = self.settings.get(&SPOKEN_REPLIES);
         window.set_replies(words::REPLIES.iter().position(|one| *one == replies).unwrap_or_default() as i32);
+        window.set_waits_for_name(self.settings.get(&WAITS_FOR_NAME));
         window.set_voice_corner(self.settings.get(&VOICE_CORNER));
         window.set_built_in_microphone(self.settings.get(&BUILT_IN_MICROPHONE));
         if let Some(row) = self.voice.as_ref().and_then(|voice| voice.dictation.as_ref()).and_then(|shelf| shelf.rows().into_iter().next()) {

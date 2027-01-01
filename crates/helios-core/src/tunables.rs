@@ -46,6 +46,8 @@ pub const MODEL_UNUSED: Duration = Duration::from_secs(20);
 pub const PAGES_UNUSED: Duration = Duration::from_secs(600);
 /// How often Helios looks for such browsers.
 pub const PAGES_CHECK: Duration = Duration::from_secs(60);
+/// How often Helios looks whether it has to listen for its name again.
+pub const LISTENS_AGAIN: Duration = Duration::from_secs(5);
 /// So long the key that opens Helios is held down before it means talking. Anything shorter opens it as usual.
 pub const HOLD_TO_TALK: Duration = Duration::from_millis(250);
 /// Voice. How long somebody has to be quiet until the utterance is over, and how long one may be.
@@ -68,6 +70,8 @@ pub const FINAL_WORDS: Duration = Duration::from_secs(2);
 pub const INTERRUPT: Duration = Duration::from_millis(200);
 /// Listening ends after this long without anybody saying anything.
 pub const LISTEN_IDLE: Duration = Duration::from_secs(300);
+/// So long after it was called or has answered, Helios listens without its name.
+pub const STAYS_AWAKE: Duration = Duration::from_secs(20);
 /// The microphone is given up if it stays silent like a dead one for this long.
 pub const SOUND_LOST: Duration = Duration::from_secs(5);
 /// Helios hears itself if this share of the words comes in the same order in what it said within this time.

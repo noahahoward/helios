@@ -1439,3 +1439,74 @@ fn everything_stays_as_loud_as_it_is_only_for_who_is_told_from_others() {
     rig.control.start(rig.now).unwrap();
     assert_eq!(rig.log(), ["keeps levels", "open"]);
 }
+
+fn waiting() -> Rig {
+    let mut rig = Rig::new(true);
+    rig.control.set_waits_for_name(true);
+    rig
+}
+
+/// Somebody who can press nothing begins with the name, and a family that talks all day starts nothing.
+#[test]
+fn it_waits_to_be_called_and_hears_nothing_else() {
+    let mut rig = waiting();
+    assert_eq!(rig.control.state(), State::Standby);
+    assert_eq!(rig.says(1, "Could you open the window please?"), vec![]);
+    assert_eq!(rig.says(2, "Stop."), vec![], "nothing runs that could be stopped");
+    assert_eq!(rig.control.state(), State::Standby);
+    assert_eq!(rig.says(3, "Hey Helios, open my mail."), task("open my mail."));
+    // For a while it goes without the name.
+    assert_eq!(rig.control.state(), State::Listening);
+    assert_eq!(rig.says(4, "And read me the first one."), task("And read me the first one."));
+    rig.sound(QUIET, STAYS_AWAKE.as_millis() as u32 + 200);
+    assert_eq!(rig.control.state(), State::Standby);
+    assert_eq!(rig.says(5, "What is for dinner?"), vec![]);
+}
+
+#[test]
+fn called_without_an_order_it_listens_for_one() {
+    let mut rig = waiting();
+    assert_eq!(rig.says(1, "Helios!"), vec![Order::Called]);
+    assert_eq!(rig.says(2, "Open my mail."), task("Open my mail."));
+}
+
+/// It is there in the evening too, and whatever it overhears shows on nobody's screen.
+#[test]
+fn while_it_waits_it_never_ends_and_shows_no_words() {
+    let mut rig = waiting();
+    rig.sound(QUIET, 400_000);
+    assert_eq!(rig.control.state(), State::Standby);
+    rig.sound(VOICE, 400);
+    rig.words(1, "did you see that", false);
+    assert_eq!(rig.control.state(), State::Standby);
+    rig.words(1, "Helios did you", false);
+    assert_eq!(rig.control.state(), State::Hearing("Helios did you".into()));
+}
+
+/// While it works anybody can stop it, and it stays awake until a while after its answer.
+#[test]
+fn it_stays_awake_while_something_goes_on() {
+    let mut rig = waiting();
+    assert_eq!(rig.says(1, "Helios, play some music"), task("play some music"));
+    rig.control.set_scene(Scene::Working);
+    rig.sound(QUIET, 60_000);
+    assert_eq!(rig.says(2, "Stop."), vec![Order::Command(Command::Stop)]);
+    rig.control.set_scene(Scene::Question);
+    assert_eq!(rig.says(3, "The blue one."), vec![Order::Answer("The blue one.".into())]);
+    rig.control.set_scene(Scene::Idle);
+    rig.sound(QUIET, 10_000);
+    assert_eq!(rig.control.state(), State::Listening);
+    rig.sound(QUIET, 11_000);
+    assert_eq!(rig.control.state(), State::Standby);
+}
+
+/// A stranger who knows the name is still a stranger.
+#[test]
+fn the_name_from_somebody_else_wakes_nobody() {
+    let mut rig = waiting();
+    rig.sound(VOICE, 400);
+    rig.sound(QUIET, 720);
+    rig.words_by(1, "Helios, open my mail", true, By::SomebodyElse);
+    assert_eq!(std::mem::take(&mut rig.orders), vec![Order::SomebodyElse]);
+    assert_eq!(rig.control.state(), State::Standby);
+}

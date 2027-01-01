@@ -84,6 +84,8 @@ pub fn button(phase: &Phase, misses_search: bool) -> Option<(String, ErrorAction
 pub const NOT_YOU: &str = "That was not your voice.";
 pub const LISTENING: &str = "Listening";
 pub const AGAIN: &str = "Please say that again.";
+/// What it says when it was called by its name and nothing else.
+pub const CALLED: &str = "Yes?";
 pub const CONFIRM: &str = "Please confirm on the screen.";
 /// In the order of the settings.
 pub const REPLIES: [SpokenReplies; 4] = [SpokenReplies::Off, SpokenReplies::Automatic, SpokenReplies::ResultsAndQuestions, SpokenReplies::Everything];
@@ -93,6 +95,7 @@ pub const REPLIES: [SpokenReplies; 4] = [SpokenReplies::Off, SpokenReplies::Auto
 pub fn orb(state: &State, asks: Option<bool>, is_paused: bool, note: Option<String>, is_new: bool) -> (OrbFace, String) {
     let (face, words) = match state {
         State::Off | State::Opening => (OrbFace::Opening, "One moment…".into()),
+        State::Standby => (OrbFace::Waiting, note.unwrap_or_default()),
         State::Hearing(words) if words.trim().is_empty() => (OrbFace::Hearing, "…".into()),
         State::Hearing(words) => (OrbFace::Hearing, newest(words)),
         State::Speaking => (OrbFace::Speaking, note.unwrap_or_default()),

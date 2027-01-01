@@ -2,7 +2,7 @@
 //! anything: an approval is given on the screen, never by voice, because nobody knows whose voice it was.
 use crate::{
     Acquaintance, Command, Ear, Echo, command,
-    commands::{is_filler, plain, stop_of},
+    commands::{called, is_filler, plain, stop_of},
     ear::{FAR_TO_BEGIN, FAR_TO_GO_ON},
 };
 mod pending;
@@ -43,6 +43,8 @@ pub enum State {
     Off,
     /// Asked for, but the microphone does not hear yet.
     Opening,
+    /// It waits to be called by its name, and nothing else that is said is for it.
+    Standby,
     Listening,
     /// Somebody speaks. What was understood so far.
     Hearing(String),
@@ -79,6 +81,8 @@ pub enum Order {
     Talk(String),
     /// Stop what runs and do this.
     Instead(String),
+    /// It was called by its name, and nothing more was said yet. Show and say that it listens.
+    Called,
     /// Show "Please say that again." Somebody spoke while Helios did, so nobody knows whose words they are. Helios is silent now.
     SayAgain,
     /// Show that it was heard, and that Helios did not listen, because it was not the voice of the user.
@@ -171,6 +175,10 @@ pub struct VoiceControl {
     holds: bool,
     can_judge: bool,
     learns: bool,
+    /// It only listens to what is said to it by its name, for whoever cannot press anything to begin.
+    waits_for_name: bool,
+    /// Until then it listens without the name.
+    awake_until: Option<Instant>,
     expects_answer: bool,
     judgements: u32,
     pending: Option<Pending>,
@@ -212,6 +220,8 @@ impl VoiceControl {
             holds: false,
             can_judge: false,
             learns: false,
+            waits_for_name: false,
+            awake_until: None,
             expects_answer: false,
             judgements: 0,
             pending: None,
@@ -221,7 +231,8 @@ impl VoiceControl {
     }
 
     pub fn state(&self) -> State {
-        if let Some(utterance) = self.utterances.iter().rev().find(|one| one.is_somebody) {
+        let asleep = matches!(self.microphone, Microphone::Open { .. }) && self.is_asleep();
+        if let Some(utterance) = self.utterances.iter().rev().find(|one| one.is_somebody && (!asleep || called(&one.words).is_some())) {
             State::Hearing(utterance.words.clone())
         } else if self.speech.is_some() {
             State::Speaking
@@ -233,6 +244,8 @@ impl VoiceControl {
             State::Opening
         } else if matches!(self.scene, Scene::Working | Scene::Approval) {
             State::Working
+        } else if asleep {
+            State::Standby
         } else {
             State::Listening
         }
@@ -349,6 +362,31 @@ impl VoiceControl {
     /// Until this is taken back, everything that is said is only read aloud. A stop still stops.
     pub fn set_learns(&mut self, learns: bool) {
         self.learns = learns;
+    }
+
+    /// With this it waits for its name whenever nothing goes on, and never stops listening by itself.
+    pub fn set_waits_for_name(&mut self, waits: bool) {
+        self.waits_for_name = waits;
+    }
+
+    /// "Stop" while nothing runs: it says nothing any more and waits for its name again. False if it does not wait for one, and the talk may end.
+    pub fn doze(&mut self, now: Instant) -> bool {
+        if self.waits_for_name {
+            self.fall_silent(now);
+            self.awake_until = None;
+        }
+        self.waits_for_name
+    }
+
+    /// Nothing goes on, and what is said now is not for Helios unless it is called.
+    fn is_asleep(&self) -> bool {
+        self.waits_for_name
+            && self.scene == Scene::Idle
+            && self.speech.is_none()
+            && self.pending.is_none()
+            && self.held.is_none()
+            && !self.learns
+            && self.awake_until.is_none()
     }
 
     pub fn set_scene(&mut self, scene: Scene) {
@@ -653,6 +691,18 @@ impl VoiceControl {
             self.go_on(now);
             return None;
         }
+        let is_called = called(text);
+        let was_asleep = self.is_asleep() && !one.is_held;
+        if was_asleep && is_called.is_none() {
+            return None; // somebody talks to somebody else. Nothing of it is kept
+        }
+        self.stays_awake(now);
+        let text = match &is_called {
+            Some(rest) if rest.is_empty() => return Some(Order::Called),
+            Some(rest) if self.waits_for_name => rest.as_str(),
+            _ => text,
+        };
+        let stop = stop.or_else(|| stop_of(&plain(text)).filter(|_| is_called.is_some()));
         let cut_off = std::mem::take(&mut self.cut_off);
         let is_person = clear.is_some_and(|clear| clear.saturating_duration_since(one.began) <= VOICE_MIXED);
         self.fall_silent(now);
@@ -676,6 +726,10 @@ impl VoiceControl {
             }
             None => self.sort(text, cut_off, one.is_held, now),
         })
+    }
+
+    fn stays_awake(&mut self, now: Instant) {
+        self.awake_until = self.waits_for_name.then(|| now + STAYS_AWAKE);
     }
 
     /// Helios had fallen silent for its own voice, or for a cough. It says the rest, but not for ever.
@@ -726,6 +780,14 @@ impl VoiceControl {
             || self.utterances.iter().any(|one| !one.words.is_empty());
         if is_busy {
             self.last_use = now;
+            // Counted from the end of its answer, and not from the question. What is merely overheard keeps nobody awake.
+            if self.awake_until.is_some() && (self.speech.is_some() || self.pending.is_some() || self.scene != Scene::Idle) {
+                self.stays_awake(now);
+            }
+        } else if self.waits_for_name {
+            if self.awake_until.is_some_and(|until| now >= until) && self.utterances.is_empty() {
+                self.awake_until = None;
+            }
         } else if self.utterances.is_empty() && now.duration_since(self.last_use) >= LISTEN_IDLE {
             self.end(now);
         }

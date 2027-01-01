@@ -1005,3 +1005,58 @@ fn a_hum_after_a_question_in_words_is_an_answer() {
     b.until("it runs", |b| b.seen().last() == Some(&("run", "Mm-hmm.".into())));
     assert_eq!(judge.asked(), 1);
 }
+
+/// Whoever can press nothing: it is switched on once, and from then on the name begins everything.
+#[test]
+fn called_by_its_name_it_begins_without_a_key_or_a_click() {
+    let b = Bench::known("waits").allowed();
+    b.app.show_settings();
+    let settings = b.app.windows.borrow().settings.as_ref().unwrap().clone_strong();
+    assert!(!settings.get_waits_for_name(), "off until somebody wants it");
+    settings.invoke_set_waits_for_name(true);
+    b.voice.tell(Mic::Open { echo_is_removed: true, device: Default::default() });
+    b.hear();
+    assert_eq!((b.orb(), b.voice.is_open()), ((OrbFace::Waiting, String::new()), true));
+    b.says("Could you pass me the salt?");
+    assert_eq!((b.seen().len(), b.orb()), (0, (OrbFace::Waiting, String::new())), "nobody spoke to it");
+    b.says("Helios!");
+    assert_eq!(b.said(), ["Yes?"]);
+    b.played();
+    sleep(NO_ECHO);
+    b.says("Open my mail.");
+    assert_eq!(b.seen().len(), 1);
+}
+
+/// With nobody there who could press anything, it has to come back by itself. But whoever ends it by hand wants it to be off.
+#[test]
+fn it_listens_for_its_name_again_by_itself() {
+    let b = Bench::known("waits-again").allowed();
+    b.app.settings.set(&helios_core::settings::WAITS_FOR_NAME, &true).unwrap();
+    b.app.listen_again();
+    assert!(b.voice.is_open(), "after the start");
+    // A word ends the talk, and not the listening for good.
+    b.voice.tell(Mic::Open { echo_is_removed: true, device: Default::default() });
+    b.hear();
+    b.says("Helios, stop.");
+    assert_eq!((b.orb().0, b.voice.is_open()), (OrbFace::Waiting, true));
+    b.voice.tell(Mic::Failed(Problem::new(ErrorCode::NoMicrophone)));
+    b.hear();
+    assert!(!b.voice.is_open());
+    b.app.listen_again();
+    assert!(b.voice.is_open(), "the microphone is back");
+    b.app.toggle_voice();
+    b.app.listen_again();
+    assert!(!b.voice.is_open(), "ended by hand");
+    b.app.toggle_voice();
+    assert!(b.voice.is_open());
+}
+
+/// Every few seconds a window about a permission would be worse than silence.
+#[test]
+fn without_the_permission_it_bothers_nobody() {
+    let b = Bench::known("waits-not");
+    b.app.settings.set(&helios_core::settings::WAITS_FOR_NAME, &true).unwrap();
+    b.desk.take_log();
+    b.app.listen_again();
+    assert!(!b.voice.is_open() && b.desk.take_log().is_empty());
+}

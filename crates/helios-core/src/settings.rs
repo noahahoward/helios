@@ -103,9 +103,12 @@ pub const OTHER_AGENTS: Key<bool> = Key { name: "agents.outside", fallback: || f
 pub const OPEN_AT_LOGIN: Key<bool> = Key { name: "general.openAtLogin", fallback: || false };
 pub const KEEP_IN_MENU_BAR: Key<bool> = Key { name: "general.menuBar", fallback: || true };
 pub const SHORTCUT_OPENS: Key<Opens> = Key { name: "general.shortcutOpens", fallback: || Opens::Typing };
-pub const HOT_CORNERS: Key<bool> = Key { name: "general.hotCorners", fallback: || true };
+/// The one at the bottom left, for typing. Off unless somebody wants it: there is a short key for that, and a corner is easily hit by accident.
+pub const HOT_CORNERS: Key<bool> = Key { name: "general.hotCorners", fallback: || false };
 /// The one at the bottom right, for talking. macOS may use it as well.
 pub const VOICE_CORNER: Key<bool> = Key { name: "voice.corner", fallback: || true };
+/// Helios listens all the time and acts only on what is said to it by its name. For whoever cannot press anything to begin.
+pub const WAITS_FOR_NAME: Key<bool> = Key { name: "voice.waitsForName", fallback: || false };
 /// The computer's own microphone hears, whichever the system uses.
 pub const BUILT_IN_MICROPHONE: Key<bool> = Key { name: "voice.builtInMicrophone", fallback: || false };
 /// Holding the key that opens Helios talks to it, and letting go sends.
@@ -248,7 +251,8 @@ mod tests {
             (&OTHER_AGENTS, false),
             (&OPEN_AT_LOGIN, false),
             (&KEEP_IN_MENU_BAR, true),
-            (&HOT_CORNERS, true),
+            (&HOT_CORNERS, false),
+            (&WAITS_FOR_NAME, false),
             (&VOICE_CORNER, true),
             (&BUILT_IN_MICROPHONE, false),
             (&PUSH_TO_TALK, true),

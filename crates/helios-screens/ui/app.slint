@@ -310,6 +310,7 @@ export component SettingsWindow inherits Framed {
     callback record <=> view.record;
     in property <int> replies <=> view.replies;
     in property <bool> voice-corner <=> view.voice-corner;
+    in property <bool> waits-for-name <=> view.waits-for-name;
     in property <string> voice-problem <=> view.voice-problem;
     in property <string> voice-fix <=> view.voice-fix;
     in property <string> dictation <=> view.dictation;
@@ -321,6 +322,7 @@ export component SettingsWindow inherits Framed {
     callback toggle-language <=> view.toggle-language;
     callback set-replies <=> view.set-replies;
     callback set-voice-corner <=> view.set-voice-corner;
+    callback set-waits-for-name <=> view.set-waits-for-name;
     callback change-voice <=> view.change-voice;
     in property <[VoiceRow]> voices <=> view.voices;
     in property <string> voice-line <=> view.voice-line;
