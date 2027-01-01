@@ -83,6 +83,8 @@ pub struct World {
     pub beside: Option<(String, Vec<Element>)>,
     /// A song that runs since then, at so many beats in a minute. "bar" and "beat" show where it is.
     pub song: Option<(Instant, u32)>,
+    /// Values are told as the reader tells them: one line, and cut. Only `whole_text` has all of it.
+    pub cuts: bool,
     pub log: Vec<String>,
     /// What happens when a control with this name is pressed.
     pub on_press: Vec<(String, Change)>,
@@ -176,6 +178,7 @@ impl FakeScreen {
             commands: vec![],
             beside: None,
             song: None,
+            cuts: false,
             log: vec![],
             on_press: vec![],
             before_read: vec![],
@@ -198,6 +201,13 @@ impl FakeScreen {
 }
 
 impl World {
+    /// The one that is meant: of two with one name the very one, if it has not moved.
+    fn very(&mut self, element: &Element) -> Option<Element> {
+        let is_it = |one: &&Element| name(one) == name(element) && one.role == element.role && one.frame == element.frame;
+        let same = self.tree.elements.iter().find(is_it).cloned();
+        same.or_else(|| self.find(name(element)).cloned())
+    }
+
     fn other(&self, pid: u32) -> Option<&Other> {
         self.others.iter().find(|other| other.app.pid == pid)
     }
@@ -234,6 +244,12 @@ fn name(element: &Element) -> &str {
     element.native.as_any().downcast_ref::<Name>().map_or("", |name| &name.0)
 }
 
+fn cut(element: &mut Element) {
+    if let Some(value) = &mut element.value {
+        *value = value.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(160).collect();
+    }
+}
+
 impl ScreenReader for FakeScreen {
     fn read(&self, app: &App, _: Limits) -> Result<Tree> {
         let mut world = self.world();
@@ -261,7 +277,11 @@ impl ScreenReader for FakeScreen {
             if world.vault == Vault::InFront {
                 return Err(Problem::new(ErrorCode::VaultInFront));
             }
-            return Ok(world.tree.clone());
+            let mut tree = world.tree.clone();
+            if world.cuts {
+                tree.elements.iter_mut().for_each(cut);
+            }
+            return Ok(tree);
         }
         let other = world.other(app.pid).ok_or_else(|| Problem::about(ErrorCode::AppNotFound, &app.name))?;
         let (app, window, elements) = (other.app.clone(), other.window.clone(), other.elements.clone());
@@ -287,13 +307,16 @@ impl ScreenReader for FakeScreen {
                 return Some(Element { value: Some(shown.to_string()), ..element.clone() });
             }
         }
-        if world.is_busy {
-            return None;
-        }
-        // Of two with one name the very one, if it has not moved.
-        let is_it = |one: &&Element| name(one) == name(element) && one.role == element.role && one.frame == element.frame;
-        let same = world.tree.elements.iter().find(is_it).cloned();
-        same.or_else(|| world.find(name(element)).cloned())
+        let cuts = world.cuts;
+        let mut found = if world.is_busy { None } else { world.very(element) };
+        found.iter_mut().filter(|_| cuts).for_each(cut);
+        found
+    }
+    fn whole_text(&self, element: &Element) -> Option<String> {
+        let mut world = self.world();
+        let is_field = matches!(element.role, Role::Field | Role::TextArea);
+        let found = world.very(element).filter(|found| is_field && found.role != Role::SecureField);
+        found.map(|found| found.value.clone().unwrap_or_default())
     }
     fn window_named(&self, _: &App, title: &str) -> Option<Vec<Element>> {
         self.world().beside.clone().filter(|(name, _)| name == title).map(|(_, all)| all)

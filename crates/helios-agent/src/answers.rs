@@ -12,6 +12,8 @@ mod research;
 #[cfg(unix)]
 mod short_done;
 mod steps_done;
+#[cfg(unix)]
+mod take_back;
 pub use moments::Cinema;
 
 use crate::{
@@ -388,6 +390,8 @@ pub struct Answers {
     short: Mutex<Option<short_done::Last>>,
     /// The last change Helios has made to files. It outlasts the talk, and only one is kept.
     changed: Mutex<Option<Done>>,
+    /// When that was. A lock of its own: the one above is held while a card is open.
+    changed_at: Mutex<Option<Instant>>,
     journal: Journal,
     habits: Option<Habits>,
     /// Where the user's wishes belong.
@@ -417,6 +421,7 @@ impl Answers {
             added: Mutex::default(),
             talk: Mutex::default(),
             changed: Mutex::default(),
+            changed_at: Mutex::default(),
             plans_ahead: false,
             ahead: Mutex::default(),
             short: Mutex::default(),
@@ -625,6 +630,9 @@ impl Answers {
     ///
     /// `is_here`: it is for the model on this computer, whatever is entered. `is_first`: nothing of the order was done before.
     fn one(&self, task: &NewTask, stop: StopToken, report: &dyn Fn(Phase), (is_here, is_first): (bool, bool)) -> Result<Phase, Problem> {
+        if let Some(screen) = &self.screen {
+            screen.hand.typed_over.next_order();
+        }
         let new = || Record { progress: self.progress.clone(), since: Some(Instant::now()), ..Record::default() };
         let mut record = new();
         self.progress.begin();
@@ -721,6 +729,10 @@ impl Answers {
         // Who only asks where something is gets nothing done, so nothing acts before the model either.
         let is_asked_where = self.pointing.is_some() && apps.is_some() && task.origin != TaskOrigin::Handoff && looks::only_wants_to_be_shown(&task.request);
         let acts = apps.filter(|_| !is_asked_where);
+        // "Undo that" right after Helios has typed over a text. Before the short orders, and before any model.
+        if is_plain && let Some(end) = self.takes_back(task, record, stop)? {
+            return Ok(end);
+        }
         // Research is done step by step by the program, from the words of the user alone. It needs no window.
         let mut has_no_search = false;
         if is_plain && self.hands.tools().contains(&Tool::Search) && crate::research::wanted(&task.request) && sites::find(&task.request, false).is_none() {
@@ -2305,6 +2317,9 @@ impl Answers {
         let music = if let Change::Music { about, .. } = change { composer::compose(engine, about, chance(), (&self.signal, stop))? } else { None };
         let mut last = lock(&self.changed);
         let came = Changer { files: &*files, changes: &*changes, approvals, by_user, music: music.as_ref(), stop }.run(change, &picked, &folders, &mut last)?;
+        if matches!(came.outcome, Outcome::Done(_)) {
+            *lock(&self.changed_at) = Some(Instant::now());
+        }
         let mut talk = lock(&self.talk);
         talk.shelf.moved(&came.moved, &*files);
         if let (Change::Write { .. } | Change::Music { .. }, Outcome::Done(_), Some(Done::Wrote(file))) = (change, &came.outcome, &*last) {
@@ -2639,6 +2654,12 @@ impl Runner for Answers {
 
     fn read_ahead(&self, from: Option<&App>, is_wanted: &dyn Fn() -> bool) {
         self.keep_reading(from, is_wanted);
+    }
+
+    fn forget(&self) {
+        if let Some(screen) = &self.screen {
+            screen.hand.typed_over.forget();
+        }
     }
 
     fn shortcut(&self) {

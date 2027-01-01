@@ -114,6 +114,7 @@ impl Bench {
             signal,
             goes_along: Arc::new(|| true),
             own_pid: 1,
+            typed_over: Default::default(),
             allowance: crate::Allowance { permissions: Arc::new(permissions.clone()), every: Duration::from_millis(10), most: Duration::from_millis(300) },
         };
         let seen = Arc::new(Seen::default());

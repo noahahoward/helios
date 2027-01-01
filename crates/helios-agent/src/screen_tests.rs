@@ -159,6 +159,7 @@ impl Bench {
             signal: signal.clone(),
             goes_along: Arc::new(|| true),
             own_pid: 1,
+            typed_over: Default::default(),
             allowance: allowance(&permissions),
         };
         let eyes = eyes(&arbiter, &signal);
@@ -213,6 +214,8 @@ mod pictures;
 mod pointing;
 #[path = "short_tests.rs"]
 mod short_orders;
+#[path = "typed_over_tests.rs"]
+mod typed_over;
 
 const USE: &str = r#"{"say":"","do":"open_app","name":"TextEdit"}"#;
 const CLICK: &str = r#"{"say":"Making it bold.","do":"click","on":"e1","expect":""}"#;

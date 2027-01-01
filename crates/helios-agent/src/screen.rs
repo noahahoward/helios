@@ -27,6 +27,7 @@ use std::{
 };
 
 pub(crate) mod pointing;
+pub(crate) mod take_back;
 
 /// As the pages of a scroll: less than one. No model can ask for it, whose pages begin at one.
 pub(crate) const A_BIT: u8 = 0;

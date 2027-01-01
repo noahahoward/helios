@@ -307,6 +307,7 @@ fn outside(app: App) -> Work {
     let mut work = Work::new(TaskId::new(), "", app);
     work.has_read_outside = true;
     work.private = Private::unknown();
+    work.is_for_program = true;
     work
 }
 

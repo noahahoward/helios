@@ -646,16 +646,25 @@ impl Model {
         self.requests.retain(|old| !is_it(old));
         // Nobody knows whether the last answer was that task's, and what was deleted must not come back.
         self.forget_said();
+        self.forget_typed();
     }
 
     pub fn forget_requests(&mut self) {
         self.requests.clear();
         self.forget_said();
+        self.forget_typed();
     }
 
     /// "Say that again" has nothing to repeat any more, because what the user has said or heard was deleted.
     pub fn forget_said(&mut self) {
         self.said = None;
+    }
+
+    /// Nor does whoever works on tasks keep what stood in a field before it was typed over.
+    fn forget_typed(&self) {
+        if let Some(runner) = &self.runner {
+            runner.forget();
+        }
     }
 
     /// Helios quits. What is not over now never will be.
@@ -1315,6 +1324,8 @@ mod tests {
         tokens: Mutex<Vec<StopToken>>,
         /// It has said its last word, and the news of that is still on the way.
         is_over: std::sync::atomic::AtomicBool,
+        /// How often it was told to forget what it holds of the user's texts.
+        forgot: std::sync::atomic::AtomicUsize,
     }
     impl Script {
         fn say(&self, phase: Phase) {
@@ -1351,6 +1362,18 @@ mod tests {
             self.added.lock().unwrap().push(addition);
             None
         }
+        fn forget(&self) {
+            self.forgot.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn deleted_history_is_forgotten_by_whoever_works_on_tasks_too() {
+        let mut b = Bench::working();
+        b.model.forget_request(|_| true);
+        b.model.forget_requests();
+        assert_eq!(b.script.forgot.load(std::sync::atomic::Ordering::SeqCst), 2);
+        b.script.finish(None);
     }
 
     struct Bench {

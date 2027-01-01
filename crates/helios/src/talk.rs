@@ -717,6 +717,7 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
             signal: signal.clone(),
             goes_along: Arc::new(|| true),
             own_pid: std::process::id(),
+            typed_over: Default::default(),
             allowance: helios_agent::Allowance::new(helios_mac::permissions()),
         };
         let answers =

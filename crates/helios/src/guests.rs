@@ -117,6 +117,9 @@ impl Runner for GivesWay {
     fn shortcut(&self) {
         self.tasks.shortcut();
     }
+    fn forget(&self) {
+        self.tasks.forget();
+    }
 }
 
 /// The switch and the list of the settings.
@@ -219,6 +222,7 @@ mod tests {
                 signal: signal.clone(),
                 goes_along: Arc::new(|| true),
                 own_pid: 1,
+                typed_over: Default::default(),
                 allowance: helios_agent::Allowance::new(Arc::new(permissions)),
             };
             let bridge = Arc::new(Bridge::default());

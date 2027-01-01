@@ -32,7 +32,7 @@ pub(super) fn is_same_screen(one: &Scene, other: &Scene) -> bool {
 
 /// A title without what changes in it by itself: a clock such as "0:47" or "1:02:33", and a number in brackets at its beginning. Every other number
 /// may say what this is about, such as an amount.
-pub(super) fn without_clock(title: &str) -> String {
+pub(crate) fn without_clock(title: &str) -> String {
     let counted = title.strip_prefix('(').and_then(|rest| rest.split_once(')'));
     let title = counted
         .filter(|(count, _)| (1..=5).contains(&count.len()) && count.bytes().all(|sign| sign.is_ascii_digit() || sign == b'+'))

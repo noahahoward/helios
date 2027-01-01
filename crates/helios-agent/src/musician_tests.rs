@@ -81,6 +81,7 @@ impl Studio {
             signal,
             goes_along: Arc::new(|| true),
             own_pid: 1,
+            typed_over: Default::default(),
             allowance: crate::Allowance::new(Arc::new(permissions)),
         };
         Self { screen, input, hand }

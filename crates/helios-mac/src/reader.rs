@@ -1575,6 +1575,19 @@ impl ScreenReader for MacReader {
         tree::read(&Reading, vec![node.clone()], EVERYWHERE, context(node), alone).0.pop().filter(|now| !vaults::is_vault(&now.page))
     }
 
+    fn whole_text(&self, element: &Element) -> Option<String> {
+        // Also not of a page that has become a vault since.
+        self.look_again(element)?;
+        let [role, subrole, value] = native(element).ok()?.ask(["AXRole", "AXSubrole", "AXValue"]).ok()?;
+        let is_field = matches!(text(&role)?.as_str(), "AXTextField" | "AXTextArea" | "AXComboBox");
+        // The value of what may be a password field is not looked at.
+        if !is_field || is_broken(&subrole) || text(&subrole).as_deref() == Some("AXSecureTextField") || is_broken(&value) {
+            return None;
+        }
+        // Without a value it is empty. One that is no text is not known.
+        if value.is_some() && status(&value).is_none() { text(&value) } else { Some(String::new()) }
+    }
+
     fn vault(&self, app: &App) -> Vault {
         self.ask_for_vault(app, false)
     }

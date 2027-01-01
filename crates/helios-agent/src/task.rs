@@ -139,6 +139,8 @@ pub trait Runner: Send + Sync {
     fn add(&self, addition: NewTask) -> Option<NewTask>;
     /// The user has pressed a shortcut of Helios. That is not taking over.
     fn shortcut(&self) {}
+    /// The user has deleted history. What is held in memory of what they had written goes with it.
+    fn forget(&self) {}
     /// What the user has said so far, in the middle of a sentence that is certainly for Helios. True if something was begun for it already. It has to be
     /// harmless and certain, because the sentence may still end in another way.
     fn begins(&self, _so_far: &str) -> bool {

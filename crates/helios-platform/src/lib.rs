@@ -194,6 +194,11 @@ pub trait ScreenReader: Send + Sync {
     fn recheck(&self, element: &Element) -> Recheck;
     /// How this control is now, with its value and states. None if it is gone.
     fn look_again(&self, element: &Element) -> Option<Element>;
+    /// All that stands in this field, as it is: `Element::value` is one cut line, which nobody may ever write back. None for a password
+    /// field, for what is no field, and whenever it could not be read whole.
+    fn whole_text(&self, _element: &Element) -> Option<String> {
+        None
+    }
     fn perform(&self, element: &Element, action: Action) -> Result<()>;
     fn set(&self, element: &Element, value: Value) -> Result<()>;
     /// Everything the menu bar of this app offers, without opening a menu. That is what the app can do, in its own words.

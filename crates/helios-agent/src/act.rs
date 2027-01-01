@@ -7,6 +7,7 @@ use crate::{
     Answer, Approvals, Fact, Request,
     scene::{Moment, Scene, is_system_part},
     tools::{Private, Spot},
+    typed_over,
 };
 use helios_actions::{Action, Assessment, Category, Combo, Group, Level, Pressed, Role, Step, text::Pieces};
 use helios_core::{Arbiter, Epoch, ErrorCode, Point, Problem, Rect, Result, StopSignal, StopToken, id::TaskId};
@@ -118,6 +119,14 @@ pub struct Work {
     wants_mouse: HashSet<AppId>,
     /// The model thinks that the action it is about to do may be hard to take back. It can add a question by that, and never lift one.
     has_doubts: bool,
+    /// For another program: what it types over is not the user's to take back.
+    pub(crate) is_for_program: bool,
+    /// Set while a text is put back: nothing is written unless the field still holds what Helios had written.
+    pub(crate) restores: Option<typed_over::Step>,
+    /// What is being typed over right now.
+    typing: Option<typed_over::Typing>,
+    /// The action that was just carried out: whether it sends or submits something.
+    acted: Option<bool>,
 }
 
 impl Work {
@@ -137,6 +146,10 @@ impl Work {
             has_asked: false,
             wants_mouse: HashSet::new(),
             has_doubts: false,
+            is_for_program: false,
+            restores: None,
+            typing: None,
+            acted: None,
         }
     }
     /// The user has said no to something that matters, and nothing since then.
@@ -196,6 +209,8 @@ pub struct Hand {
     pub own_pid: u32,
     /// For a permission that is missing in the middle of a task.
     pub allowance: crate::Allowance,
+    /// What was typed over last, so that it can be taken back.
+    pub typed_over: crate::TypedOver,
 }
 
 /// For the symbols of all other apps together, and so many of them at most.
@@ -599,7 +614,27 @@ impl Hand {
         work.has_doubts = false;
         let outcome = self.act_once(work, scene, step, now, has_doubts);
         work.has_doubts = false;
+        let after = outcome.as_ref().ok().map(|outcome| &outcome.scene);
+        self.remember(work, &step.action, after, outcome.is_ok() && self.arbiter.epoch() == now.0);
         outcome
+    }
+
+    /// Keeps what may be taken back. `is_whole`: nothing has broken off, and nobody has come in between.
+    fn remember(&self, work: &mut Work, action: &Action, now: Option<&Scene>, is_whole: bool) {
+        let (typing, acted) = (work.typing.take(), work.acted.take());
+        if work.is_for_program || work.restores.is_some() {
+            return;
+        }
+        if let Some(typing) = typing {
+            self.typed_over.settle(&*self.reader, typing, now, is_whole);
+        }
+        match acted {
+            Some(true) => self.typed_over.sent(work.app.clone()),
+            Some(false) if !matches!(action, Action::Type { .. } | Action::Hover(_) | Action::Scroll { .. } | Action::Look(_) | Action::Wait { .. }) => {
+                self.typed_over.did_something_else()
+            }
+            _ => {}
+        }
     }
 
     fn act_once(&self, work: &mut Work, mut scene: Scene, step: &Step, (epoch, stop): (Epoch, StopToken), has_doubts: &HasDoubts) -> Result<Outcome> {
@@ -714,7 +749,10 @@ impl Hand {
             let front = self.apps.front().map(|front| front.pid);
             work.came_up.set(false);
             match self.carry_out(work, &now, &action, epoch, stop) {
-                Ok(()) => break (now, action, front),
+                Ok(()) => {
+                    work.acted = Some(matches!(first.category, Category::Send | Category::Submit));
+                    break (now, action, front);
+                }
                 Err(_) if work.came_up.get() && !has_come_up => {
                     has_come_up = true;
                     self.show_where(&now, &action, epoch, stop)?; // it was covered before
@@ -1033,7 +1071,12 @@ impl Hand {
                 // Before it, because it may break off in the middle.
                 work.written.add(text);
                 work.typed.insert(work.window(scene));
-                self.write(work, element.ok_or_else(gone)?, text, *replace, epoch, stop)?;
+                let element = element.ok_or_else(gone)?;
+                // A second round, after the app had to be brought to the front, keeps what stood there before the first.
+                if work.typing.is_none() && work.restores.is_none() && !work.is_for_program {
+                    work.typing = Some(self.typed_over.begin(&*self.reader, scene, element, (text, *replace)));
+                }
+                self.write(work, element, text, *replace, epoch, stop)?;
                 Ok(())
             }
             Action::Press { keys, times } => {
@@ -1251,7 +1294,22 @@ impl Hand {
         }
         let old = element.value.clone().unwrap_or_default();
         let whole = if replace { words.to_string() } else { format!("{old}{words}") };
-        let stands_there = || self.fresh(element).is_some_and(|now| now.value.is_some_and(|value| same_text(&value, &whole)));
+        // The user may have written on, or gone to another conversation, while a card was open. Asked right before anything is written over.
+        let is_as_left = || match &work.restores {
+            Some(old)
+                if !(self.read(&work.app).is_ok_and(|scene| old.is_window(&scene) && old.is_place(&scene))
+                    && self.reader.whole_text(element).is_some_and(|holds| old.is_untouched(&holds))) =>
+            {
+                Err(Problem::new(ErrorCode::TargetChanged))
+            }
+            _ => Ok(()),
+        };
+        is_as_left()?;
+        // A value is told as one cut line. What is put back is compared as a whole, or a long text would be typed all over again.
+        let stands_there = || {
+            self.fresh(element).is_some_and(|now| now.value.is_some_and(|value| same_text(&value, &whole)))
+                || work.restores.is_some() && self.reader.whole_text(element).is_some_and(|holds| holds == whole)
+        };
         // Only a short value is known as a whole, and only then can something be put after it.
         let is_known = replace || old.chars().count() < helios_platform::tree::LONGEST_TEXT.min(150);
         let is_put_in = is_known && !words.contains('\n') | is_area && self.reader.set(element, Value::Text(whole.clone())).is_ok();
@@ -1269,11 +1327,21 @@ impl Hand {
             return Err(Problem::new(ErrorCode::TargetChanged)); // nobody can say whether it is there, and typed as well it might be there twice
         }
         if !is_set {
+            // Typed key by key, a line break may be the return key. What is put back never presses that.
+            if work.restores.is_some() && words.contains(['\n', '\r']) {
+                return Err(Problem::new(ErrorCode::Unsupported));
+            }
             self.to_front(work, None)?;
             self.reader.set(element, Value::Flag(true)).or_else(|_| self.click(work, element, false, 1, epoch))?;
             self.gets_keyboard(work, element, stop)?;
             let select = Combo::parse(if replace { "cmd+a" } else { "cmd+down" }).ok_or_else(|| Problem::new(ErrorCode::Unsupported))?;
+            is_as_left()?;
             self.fingers.press(&select, 1, epoch)?;
+            // With nothing to write over it, what is selected stays.
+            if work.restores.is_some() && words.is_empty() {
+                self.still_there(work, element)?;
+                self.fingers.press(&Combo::parse("delete").ok_or_else(|| Problem::new(ErrorCode::Unsupported))?, 1, epoch)?;
+            }
             let letters: Vec<char> = words.chars().collect();
             for piece in letters.chunks(PIECE) {
                 self.signal.check(stop)?;

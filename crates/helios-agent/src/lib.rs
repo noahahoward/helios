@@ -52,6 +52,8 @@ mod thinker;
 pub mod times;
 pub mod tools;
 pub mod trace;
+#[cfg(unix)]
+mod typed_over;
 
 #[cfg(unix)]
 pub use allowance::Allowance;
@@ -68,3 +70,5 @@ pub use research::Page;
 #[cfg(unix)]
 pub use screen::Screen;
 pub use task::{Attachment, AttachmentKind, Brain, CameraPicture, NewTask, Phase, Runner, TaskOrigin};
+#[cfg(unix)]
+pub use typed_over::TypedOver;

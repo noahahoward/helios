@@ -44,6 +44,7 @@ impl Bench {
             signal,
             goes_along: Arc::new(|| true),
             own_pid: 1,
+            typed_over: Default::default(),
             allowance: {
                 let permissions = helios_test::FakePermissions::default();
                 permissions.set(|granted| granted.all = true);
