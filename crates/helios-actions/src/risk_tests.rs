@@ -1154,3 +1154,15 @@ fn a_word_of_a_page_that_is_clicked_is_judged_like_a_button() {
         assert_eq!(check("com.apple.Safari", click(), word(label), page), LOW, "{label}");
     }
 }
+
+#[test]
+fn a_row_of_a_page_that_is_put_like_an_order_is_no_mere_name() {
+    for role in [Role::Row, Role::Cell, Role::Group] {
+        for (label, category) in [("Delete my account", Category::Delete), ("Buy it now", Category::Purchase), ("Send it to everybody", Category::Send)] {
+            assert_eq!(check("com.apple.Safari", click(), on(role, label), page), ask(category), "{role:?} {label}");
+        }
+    }
+    for label in ["Your order from last week has been sent", "Anna Miller", "Invoice 2211"] {
+        assert_eq!(check("com.apple.Safari", click(), on(Role::Row, label), page), LOW, "{label}");
+    }
+}
