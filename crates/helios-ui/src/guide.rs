@@ -76,7 +76,7 @@ impl<O: Overlay> Guide<O> {
     pub fn show(&mut self, state: Cursor, mouse: Point, now: f64) {
         self.state = state;
         self.hide_at = matches!(state, Cursor::Done | Cursor::Failed).then(|| now + RESULT_SHOWN.as_secs_f64());
-        // Blue means that Helios has the pointer. In a pause and before a question the user has it.
+        // The colour of Helios means that it has the pointer. In a pause and before a question the user has it.
         if state == Cursor::Hidden || self.goes_along && matches!(state, Cursor::Paused | Cursor::Approval) {
             self.hide();
             return;

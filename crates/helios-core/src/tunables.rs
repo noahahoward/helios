@@ -17,8 +17,8 @@ pub const GLIDE_START: f64 = 0.12;
 pub const GLIDE_SPEED: f64 = 3200.0;
 pub const GLIDE_SHORTEST: f64 = 0.15;
 pub const GLIDE_LONGEST: f64 = 0.45;
-/// Points. The strips along the edges of the display Helios is using.
-pub const EDGE_STRIP: f64 = 3.0;
+/// Points. How far the light along the edges of the display Helios is using reaches inwards.
+pub const EDGE_STRIP: f64 = 64.0;
 /// How long the tick or cross stays beside the cursor.
 pub const RESULT_SHOWN: Duration = Duration::from_millis(1200);
 /// Hot corners. Points around the corner that count as being in it.

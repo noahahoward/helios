@@ -46,7 +46,7 @@ pub fn from_bottom_left(at: Point, main_height: f64, displays: &Displays) -> Poi
     inside.into_iter().find(|p| displays.containing(*p).is_some()).unwrap_or(here)
 }
 
-/// Four thin lines along the edges. Small windows on purpose: a clear window over the whole display is mixed into every
+/// Four strips along the edges. Small windows on purpose: a clear window over the whole display is mixed into every
 /// frame, which slows the model down.
 pub fn edge_strips(display: &Rect) -> [Rect; 4] {
     let Rect { x, y, width, height } = *display;
@@ -110,12 +110,12 @@ mod tests {
         for display in three().0 {
             let (b, strips) = (display.bounds, edge_strips(&display.bounds));
             for strip in &strips {
-                assert_eq!(strip.width.min(strip.height), 3.0);
+                assert_eq!(strip.width.min(strip.height), tunables::EDGE_STRIP);
                 assert_eq!(strip.overlap(&b).as_ref(), Some(strip), "nothing sticks out onto the neighbour");
             }
             let wide = |y: f64| strips.iter().any(|s| s.y == y && s.width == b.width);
             let tall = |x: f64| strips.iter().any(|s| s.x == x && s.height == b.height);
-            assert!(wide(b.y) && wide(b.y + b.height - 3.0) && tall(b.x) && tall(b.x + b.width - 3.0));
+            assert!(wide(b.y) && wide(b.y + b.height - tunables::EDGE_STRIP) && tall(b.x) && tall(b.x + b.width - tunables::EDGE_STRIP));
         }
     }
 }

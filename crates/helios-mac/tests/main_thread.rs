@@ -133,11 +133,11 @@ fn overlay(main: objc2::MainThreadMarker, displays: &helios_platform::Displays) 
         overlay.show(state);
         let (side, pixels) = overlay.picture();
         assert!(pixels.chunks(4).any(|p| p[3] == 255), "{state:?} shows nothing");
-        // Around the real pointer nothing may cover what it points at.
+        // Under the real pointer nothing may cover what it points at: that lies above and to the left of its tip.
         let alpha = |x: usize, y: usize| pixels[(y * side + x) * 4 + 3];
         let (middle, inside) = (side / 2, 12);
-        let is_clear = (middle - inside..middle + inside).all(|y| (middle - inside..middle + inside).all(|x| alpha(x, y) < 40));
-        assert_eq!(is_clear, with_pointer, "{state:?}");
+        let is_clear = (middle - inside..middle - 2).all(|y| (middle - inside..middle - 2).all(|x| alpha(x, y) < 130));
+        assert!(is_clear, "{state:?}");
         assert!(pixels[3] == 0, "clear around the cursor");
         assert!(
             !seen.contains(&pixels) || matches!(state, Cursor::Moving | Cursor::Clicking | Cursor::Observing | Cursor::Receiving),
@@ -147,6 +147,19 @@ fn overlay(main: objc2::MainThreadMarker, displays: &helios_platform::Displays) 
         file.extend(&pixels);
         fs::write(folder.join(format!("cursor-{state:?}{}.pam", if with_pointer { "-real" } else { "" }).to_lowercase()), file).unwrap();
         seen.push(pixels);
+    }
+    // The light is strongest at the edge, gone before its strip ends, and nowhere near the middle of the display.
+    for state in [Cursor::Thinking, Cursor::Approval, Cursor::Paused] {
+        let (width, height) = (1280, 800);
+        let light = MacOverlay::light(state, width, height);
+        let alpha = |x: usize, y: usize| light[(y * width + x) * 4 + 3];
+        for (edge, inner) in [((640, 0), (640, 63)), ((640, 799), (640, 736)), ((0, 400), (63, 400)), ((1279, 400), (1216, 400))] {
+            assert!(alpha(edge.0, edge.1) > 150 && alpha(inner.0, inner.1) < 12, "{state:?}: {} {}", alpha(edge.0, edge.1), alpha(inner.0, inner.1));
+        }
+        assert!((70..730).all(|y| alpha(640, y) == 0), "only strips");
+        let mut file = format!("P7\nWIDTH {width}\nHEIGHT {height}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n").into_bytes();
+        file.extend(&light);
+        fs::write(folder.join(format!("light-{state:?}.pam").to_lowercase()), file).unwrap();
     }
     overlay.show(Cursor::Hidden);
     assert!(overlay.picture().1.iter().all(|byte| *byte == 0), "hidden is hidden");

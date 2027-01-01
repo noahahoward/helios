@@ -829,7 +829,7 @@ export component SettingsView inherits Rectangle {
                 VerticalLayout {
                     Setting { name: "Cursor movement"; Segments { name: "Cursor movement"; choices: ["Natural", "Fast", "Instant"]; chosen: root.cursor; choose(i) => { root.set-cursor(i); } } }
                     Rule { }
-                    Setting { name: "Your pointer goes along"; detail: "It moves to where Helios acts, in a blue ring. Move the mouse and it is yours again."; Toggle { name: "Your pointer goes along"; on: root.goes-along; toggled(on) => { root.set-goes-along(on); } } }
+                    Setting { name: "Your pointer goes along"; detail: "It moves to where Helios acts, in the colour of Helios. Move the mouse and it is yours again."; Toggle { name: "Your pointer goes along"; on: root.goes-along; toggled(on) => { root.set-goes-along(on); } } }
                     Rule { }
                     Setting {
                         name: "Autonomy";
