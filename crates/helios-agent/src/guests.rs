@@ -1,0 +1,706 @@
+//! Other programs, such as Claude Code or Codex, that use Helios' tools. Each connection has its own seat on the same screen as
+//! the tasks, without a model: what to do comes from outside, and whether it is done is decided by the same rules and cards.
+//!
+//! **Nothing that comes from outside is a word of the user.** Such a seat begins every action with no words of the user, and
+//! with everything counted as read from outside. Its cards say who asks, are never answered by doing everything by itself, and a
+//! yes on one is for that one action.
+use crate::{
+    Approvals, Fact, Question, Reply, Request,
+    act::{Hand, Verdict, Work},
+    approval::Answer,
+    files,
+    screen::{DONE_YET, Kept, Screen, Seat},
+    tools::Private,
+    trace::{End, Kind, Step as Traced},
+};
+use helios_actions::{Assessment, Category, Choices, Combo, Group, Level, text::clean, vaults::is_vault};
+use helios_core::{Arbiter, Hold, Json, StopSignal, StopToken, id::TaskId};
+use helios_platform::{
+    Allowed, App, AppId, Permission, Vault,
+    files::{Files, Place, Sort},
+    window::is_own,
+};
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    thread,
+    time::{Duration, Instant, SystemTime},
+};
+
+/// The player whose open film can be searched without naming a file.
+const PLAYER: &str = "com.apple.QuickTimePlayerX";
+/// Letters of a name that a program or an app has chosen, where Helios shows it.
+const LONGEST_NAME: usize = 30;
+const ENDED: &str = "The user ended this call.";
+const LOCKED: &str = "The screen is locked, so nothing runs.";
+const NOT_ALLOWED: &str = "The user did not allow this.";
+const NEVER_SHOWN: &str = "Helios never shows or uses this app: passwords may be in it.";
+const ITSELF: &str = "Helios does not look at or use itself for other programs.";
+const LOOK_FIRST: &str = "Look at the app first: there is no look to act on.";
+
+type Told = Result<Vec<Out>, String>;
+
+/// What a call gives back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Out {
+    Text(String),
+    Jpeg(Vec<u8>),
+}
+
+/// What the user sees of it.
+pub trait Shows: Send + Sync {
+    /// What another program is doing right now, in words for the user. None when it has done it.
+    fn acting(&self, line: Option<String>);
+    /// A connection has ended in which something was done.
+    fn visited(&self, visit: Visit);
+}
+
+/// Finding a moment in a film needs the model that sees, which lives with the tasks.
+pub trait Moments: Send + Sync {
+    /// In words for the program that asked. The film is not moved and no talk is touched.
+    fn find(&self, film: &Path, what: &str, stop: (&StopSignal, StopToken)) -> Result<String, String>;
+}
+
+/// One connection, for the history. It holds no word of what the program sent.
+#[derive(Debug, Clone)]
+pub struct Visit {
+    /// What the program calls itself, cleaned and cut.
+    pub name: String,
+    pub began: SystemTime,
+    pub took: Duration,
+    pub steps: Vec<Traced>,
+}
+
+pub struct Parts {
+    pub screen: Screen,
+    pub files: Option<Arc<dyn Files>>,
+    pub moments: Option<Arc<dyn Moments>>,
+    pub shows: Arc<dyn Shows>,
+    /// Whether this is one of Helios' own shortcuts, which no other program may press.
+    pub is_ours: Arc<dyn Fn(&Combo) -> bool + Send + Sync>,
+}
+
+struct Inner {
+    kept: Kept,
+    shelf: files::Shelf,
+    steps: Vec<Traced>,
+}
+
+/// A program that the user has let in.
+struct Seated {
+    /// What every card says about it.
+    from: String,
+    name: String,
+    /// Ends its calls, and nothing else.
+    signal: StopSignal,
+    inner: Mutex<Inner>,
+    began: (SystemTime, Instant),
+    shows: Arc<dyn Shows>,
+}
+
+impl Drop for Seated {
+    /// Written when the connection is gone and its last call has ended, whichever is later.
+    fn drop(&mut self) {
+        let steps = std::mem::take(&mut self.inner.get_mut().unwrap_or_else(PoisonError::into_inner).steps);
+        if !steps.is_empty() {
+            self.shows.visited(Visit { name: self.name.clone(), began: self.began.0, took: self.began.1.elapsed(), steps });
+        }
+    }
+}
+
+type Seats = Mutex<HashMap<u64, Arc<Seated>>>;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub struct Guests {
+    parts: Parts,
+    seats: Arc<Seats>,
+}
+
+impl Guests {
+    pub fn new(parts: Parts) -> Arc<Self> {
+        let seats = Arc::new(Seats::default());
+        let ends = Arc::downgrade(&seats);
+        parts.screen.hand.arbiter.on_change(move |hold| {
+            if hold == Some(Hold::Locked)
+                && let Some(seats) = ends.upgrade()
+            {
+                lock(&seats).values().for_each(|seated| seated.signal.trip(helios_core::StopReason::SessionLocked));
+            }
+        });
+        Arc::new(Self { parts, seats })
+    }
+
+    /// Asks the user whether this program may use Helios. `from` is what the card says about it, `name` what it calls itself.
+    pub fn admit(&self, connection: u64, from: &str, name: &str, (ends, stop): (&StopSignal, StopToken)) -> bool {
+        let hand = &self.parts.screen.hand;
+        if is_locked(&hand.arbiter) {
+            return false;
+        }
+        let name = short(name);
+        let signal = StopSignal::default();
+        let token = signal.token();
+        let forward = signal.clone();
+        let _forward = ends.on_trip(move |reason| forward.trip(reason));
+        if ends.is_tripped(stop) {
+            return false;
+        }
+        self.parts.shows.acting(Some(format!("{name} asks to use Helios")));
+        let is_in = hand.approvals.for_guest(from.into(), signal.clone()).door(token) && !ends.is_tripped(stop);
+        self.parts.shows.acting(None);
+        if is_in {
+            let nowhere = App { pid: 0, id: AppId(String::new()), name: String::new() };
+            let inner = Inner {
+                // The first id of every connection is another one, so that the id of one never names a control in another.
+                kept: Kept::new(outside(nowhere), usize::try_from(connection % 1000 + 1).unwrap_or(1) * 1000),
+                shelf: files::Shelf::default(),
+                steps: vec![],
+            };
+            let seated = Seated {
+                from: from.into(),
+                name,
+                signal,
+                inner: Mutex::new(inner),
+                began: (SystemTime::now(), Instant::now()),
+                shows: self.parts.shows.clone(),
+            };
+            lock(&self.seats).insert(connection, Arc::new(seated));
+        }
+        is_in
+    }
+
+    /// The connection is over. Its yes goes with it.
+    pub fn gone(&self, connection: u64) {
+        let gone = lock(&self.seats).remove(&connection);
+        if let Some(seated) = &gone {
+            seated.signal.trip(helios_core::StopReason::Button);
+        }
+    }
+
+    /// One call. Every argument is checked here, and a refusal is one plain sentence.
+    pub fn call(&self, connection: u64, tool: &str, arguments: &Json, (ends, stop): (&StopSignal, StopToken)) -> Told {
+        let seated = lock(&self.seats).get(&connection).cloned().ok_or("The user has not let this program use Helios.")?;
+        let arbiter = &self.parts.screen.hand.arbiter;
+        if is_locked(arbiter) {
+            return Err(LOCKED.into());
+        }
+        let mut inner = lock(&seated.inner);
+        let token = seated.signal.token();
+        let forward = seated.signal.clone();
+        let _forward = ends.on_trip(move |reason| forward.trip(reason));
+        if ends.is_tripped(stop) {
+            return Err(ENDED.into());
+        }
+        let args = Args { tool, arguments };
+        let mut call = Call { guests: self, seated: &seated, inner: &mut inner, token };
+        let told = match tool {
+            "look" => call.look(&args),
+            "act" => call.act(&args),
+            "open_app" => call.open_app(&args),
+            "open_page" => call.open_page(&args),
+            "find_files" => call.find_files(&args),
+            "find_moment" => call.find_moment(&args),
+            "wait_for" => call.wait_for(&args),
+            "ask_user" => call.ask_user(&args),
+            _ => Err("There is no such tool.".into()),
+        };
+        // Whatever was written on a card belongs to that card alone.
+        inner.kept.work.by_user.clear();
+        self.parts.shows.acting(None);
+        if seated.signal.is_tripped(token) {
+            return Err(if is_locked(arbiter) { LOCKED } else { ENDED }.into());
+        }
+        told
+    }
+}
+
+fn is_locked(arbiter: &Arbiter) -> bool {
+    arbiter.is_locked() || arbiter.current() == Some(Hold::Locked)
+}
+
+/// A name that another program or an app has chosen, as one short line.
+fn short(name: &str) -> String {
+    let name: String = clean(name).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(LONGEST_NAME).collect();
+    if name.is_empty() { "Another program".into() } else { name }
+}
+
+/// Work for a program: no words of the user, and nothing it says or sees is trusted.
+fn outside(app: App) -> Work {
+    let mut work = Work::new(TaskId::new(), "", app);
+    work.has_read_outside = true;
+    work.private = Private::unknown();
+    work
+}
+
+/// The arguments of one call. They were written by another program.
+struct Args<'a> {
+    tool: &'a str,
+    arguments: &'a Json,
+}
+
+impl<'a> Args<'a> {
+    fn misfit(&self) -> String {
+        format!("These arguments do not fit {}.", self.tool)
+    }
+
+    /// No other member than these.
+    fn only(&self, names: &[&str]) -> Result<(), String> {
+        match self.arguments {
+            Json::Object(members) if members.iter().all(|(name, _)| names.contains(&name.as_str())) => Ok(()),
+            _ => Err(self.misfit()),
+        }
+    }
+
+    /// A text of at most this many letters, without control signs, and not empty.
+    fn text(&self, name: &str, most: usize) -> Result<Option<&'a str>, String> {
+        let Some(value) = self.arguments.get(name) else { return Ok(None) };
+        let fits = |text: &&str| !text.trim().is_empty() && text.chars().count() <= most && !text.chars().any(|sign| sign.is_control() && sign != '\n');
+        value.as_str().filter(fits).map(Some).ok_or_else(|| self.misfit())
+    }
+
+    fn needed(&self, name: &str, most: usize) -> Result<&'a str, String> {
+        self.text(name, most)?.ok_or_else(|| self.misfit())
+    }
+}
+
+struct Call<'a> {
+    guests: &'a Guests,
+    seated: &'a Seated,
+    inner: &'a mut Inner,
+    token: StopToken,
+}
+
+impl Call<'_> {
+    fn parts(&self) -> &Parts {
+        &self.guests.parts
+    }
+
+    /// The same screen as for the tasks, with this connection's stop and its cards.
+    fn screen(&self) -> Screen {
+        let mut screen = self.parts().screen.clone();
+        screen.hand.approvals = self.approvals();
+        screen.hand.signal = self.seated.signal.clone();
+        screen
+    }
+
+    fn approvals(&self) -> Approvals {
+        self.parts().screen.hand.approvals.for_guest(self.seated.from.clone(), self.seated.signal.clone())
+    }
+
+    fn hand(&self) -> &Hand {
+        &self.parts().screen.hand
+    }
+
+    fn says(&self, what: &str) {
+        self.parts().shows.acting(Some(format!("{} is using Helios: {what}", self.seated.name)));
+    }
+
+    fn stopped(&self) -> Result<(), String> {
+        if self.seated.signal.is_tripped(self.token) { Err(ENDED.into()) } else { Ok(()) }
+    }
+
+    /// Until nothing holds Helios any more.
+    fn wait_clear(&self) -> Result<(), String> {
+        while self.hand().arbiter.current().is_some_and(|hold| hold != Hold::Stopped) {
+            self.stopped()?;
+            thread::sleep(Duration::from_millis(20));
+        }
+        self.hand().arbiter.wait_until_clear().map_err(|problem| problem.message())
+    }
+
+    fn did(&mut self, kind: Kind, app: Option<String>, end: End, began: Instant) {
+        self.inner.steps.push(Traced { kind, app, end, took: began.elapsed() });
+    }
+
+    fn is_itself(&self, app: &App) -> bool {
+        app.pid == self.hand().own_pid || is_own(app.pid)
+    }
+
+    /// An app that is open and may be looked at. Without a name, the one in front.
+    fn running(&self, name: Option<&str>) -> Result<App, String> {
+        let hand = self.hand();
+        let app = match name {
+            None => {
+                let front = hand.apps.front().ok_or("Say which app to look at.")?;
+                if self.is_itself(&front) {
+                    return Err(ITSELF.into());
+                }
+                front
+            }
+            Some(name) => {
+                let is_meant = |app: &App| app.name.eq_ignore_ascii_case(name.trim());
+                let mut meant = hand.apps.running().into_iter().filter(is_meant);
+                let app = meant.next().ok_or_else(|| {
+                    if name.trim().eq_ignore_ascii_case("helios") {
+                        ITSELF.to_string()
+                    } else {
+                        format!("{} is not open. Open it with open_app first.", short(name))
+                    }
+                })?;
+                if self.is_itself(&app) {
+                    return Err(ITSELF.into());
+                }
+                app
+            }
+        };
+        if hand.is_closed(&app) {
+            return Err(NEVER_SHOWN.into());
+        }
+        // Nothing that comes from outside may make macOS ask the user for a permission.
+        if !hand.allowance.permissions.may_control(&app.id) {
+            return Err(format!("Helios has no permission to use {}. The user can give it in Helios.", short(&app.name)));
+        }
+        Ok(app)
+    }
+
+    /// Mail, messages, the settings, terminals and the like: Helios' own model asks before it turns to one that the user has not
+    /// mentioned, and here the user mentions nothing. Acting there is asked about by the rules.
+    fn may_see(&self, app: &App) -> Result<(), String> {
+        let group = Group::of(&app.id.0);
+        if !matches!(group, Some(Group::Settings | Group::Mail | Group::Messaging | Group::RunsCommands | Group::Remote | Group::Installer)) {
+            return Ok(());
+        }
+        self.says(&format!("asking to look at {}", short(&app.name)));
+        let card = Request {
+            task: self.inner.kept.work.task.clone(),
+            assessment: Assessment { level: Level::Ask, category: Category::NewApp, rule: "a new app", always_asks: true },
+            app: app.id.clone(),
+            app_name: app.name.clone(),
+            in_web_page: false,
+            host: None,
+            facts: vec![],
+            typed: None,
+        };
+        if self.approvals().ask(card, self.token) == Answer::Once { Ok(()) } else { Err(NOT_ALLOWED.into()) }
+    }
+
+    fn look(&mut self, args: &Args) -> Told {
+        args.only(&["app"])?;
+        let app = self.running(args.text("app", 100)?)?;
+        self.may_see(&app)?;
+        self.wait_clear()?;
+        let name = short(&app.name);
+        self.says(&format!("looking at {name}"));
+        let began = Instant::now();
+        self.inner.kept.turn_to(app.clone());
+        let screen = self.screen();
+        let mut seat = Seat::new(&screen, outside(app.clone()));
+        seat.swap(&mut self.inner.kept);
+        // A picture only if the permission is there already.
+        seat.see_from_now(screen.hand.allowance.permissions.state(Permission::Screen) == Allowed::All);
+        seat.watch_window();
+        let looked = seat.look(&|_| (), self.token);
+        let (jpeg, about) = seat.picture();
+        seat.see_from_now(false);
+        seat.swap(&mut self.inner.kept);
+        drop(seat);
+        self.did(Kind::Read, Some(name), if looked.is_ok() { End::Worked } else { End::Failed }, began);
+        let words = looked.map_err(|problem| problem.message())?;
+        let words = words.replace(" and click_at.", ".");
+        let mut told = vec![Out::Text(format!("app: {}\n{words}{}", clean(&app.name), if jpeg.is_none() { about } else { "" }))];
+        told.extend(jpeg.map(Out::Jpeg));
+        Ok(told)
+    }
+
+    fn act(&mut self, args: &Args) -> Told {
+        args.only(&["app", "action", "on", "label", "onto", "text", "replace", "keys", "times", "to", "pages", "path"])?;
+        let (name, action) = (args.needed("app", 100)?, args.needed("action", 20)?);
+        let takes: &[&str] = match action {
+            "click" | "double_click" | "right_click" => &["on", "label"],
+            "type" => &["on", "text", "replace"],
+            "press" => &["keys", "times"],
+            "scroll" => &["on", "to", "pages"],
+            "drag" => &["on", "onto"],
+            "hover" => &["on"],
+            "menu" => &["path"],
+            _ => return Err(args.misfit()),
+        };
+        args.only(&[&["app", "action"], takes].concat())?;
+        let label = args.text("label", 60)?;
+        if takes.contains(&"label") && label.is_none() {
+            return Err(args.misfit());
+        }
+        let app = self.running(Some(name))?;
+        if self.inner.kept.work.app.pid != app.pid {
+            return Err(LOOK_FIRST.into());
+        }
+        for id in ["on", "onto"] {
+            if let Some(id) = args.text(id, 8)?
+                && !self.inner.kept.seen(id).ok_or(LOOK_FIRST)?
+            {
+                return Err("That id is not from your last look. Look again.".into());
+            }
+        }
+        // The same form in which Helios' own model answers, so that the same check reads it.
+        let mut members = vec![("do".to_string(), Json::text(action)), ("expect".into(), Json::text(""))];
+        let mut add = |name: &str, value: Option<&Json>, otherwise: Option<Json>| {
+            members.extend(value.cloned().or(otherwise).map(|value| (name.to_string(), value)));
+        };
+        let given = |name: &str| args.arguments.get(name);
+        match action {
+            "drag" => {
+                add("from", given("on"), None);
+                add("to", given("onto"), None);
+            }
+            _ => {
+                for name in takes.iter().filter(|name| **name != "label") {
+                    let otherwise = match *name {
+                        "replace" => Some(Json::Bool(false)),
+                        "times" | "pages" => Some(Json::Int(1)),
+                        _ => None,
+                    };
+                    add(name, given(name), otherwise);
+                }
+            }
+        }
+        let screen = self.screen();
+        let mut seat = Seat::new(&screen, outside(app.clone()));
+        seat.swap(&mut self.inner.kept);
+        let choices = seat.choices().map(|choices| Choices { can_point: false, can_drag_at: false, can_open_path: false, ..choices });
+        let step = choices.and_then(|choices| choices.read(&Json::Object(members)));
+        let told = match step {
+            None => Err(LOOK_FIRST.to_string()),
+            Some(Err(_)) => Err("That is not possible here: the control must fit the action, and its id must be from your last look.".into()),
+            Some(Ok(step)) => {
+                if let helios_actions::Action::Press { keys, .. } = &step.action
+                    && (self.guests.parts.is_ours)(keys)
+                {
+                    Err("That shortcut belongs to Helios itself.".into())
+                } else {
+                    Ok(step)
+                }
+            }
+        };
+        let done = told.map(|step| {
+            self.guests.parts.shows.acting(Some(format!("{} is using Helios: {}", self.seated.name, seat.describe(&step.action))));
+            // Nothing is expected because of what was done before: the rules about a new app count each time.
+            seat.work.forget_used();
+            seat.meant = label.map(String::from);
+            if let Some(takeover) = &screen.takeover {
+                takeover.start();
+            }
+            let began = Instant::now();
+            // Whatever the rules know nothing bad of, but that may do much, is asked about.
+            let line = seat.act(&step, self.token, &|_, _, _| true).map_err(|problem| problem.message());
+            (step.action, line, seat.verdict().cloned(), began)
+        });
+        seat.swap(&mut self.inner.kept);
+        drop(seat);
+        let (action, line, verdict, began) = done?;
+        let kind = match action {
+            helios_actions::Action::Click(_) | helios_actions::Action::DoubleClick(_) | helios_actions::Action::RightClick(_) => Kind::Click,
+            helios_actions::Action::Type { .. } => Kind::Write,
+            helios_actions::Action::Press { .. } => Kind::Press,
+            helios_actions::Action::Scroll { .. } => Kind::Scroll,
+            helios_actions::Action::Drag { .. } => Kind::Drag,
+            helios_actions::Action::Hover(_) => Kind::Point,
+            _ => Kind::Choose,
+        };
+        self.did(kind, Some(short(&app.name)), end_of(verdict.as_ref()), began);
+        let line = line?.replace(DONE_YET, "").replace(" If you see it in the picture only, use click_at.", "");
+        match verdict {
+            Some(Verdict::Refused | Verdict::Declined) => Err(line),
+            _ => Ok(vec![Out::Text(line)]),
+        }
+    }
+
+    fn open_app(&mut self, args: &Args) -> Told {
+        args.only(&["name"])?;
+        let name = args.needed("name", 100)?.trim();
+        if name.eq_ignore_ascii_case("helios") {
+            return Err(ITSELF.into());
+        }
+        let hand = self.hand();
+        let running = hand.apps.running();
+        let installed = hand.apps.installed().into_iter().find(|(_, app, _)| app.eq_ignore_ascii_case(name));
+        let (id, real) = installed
+            .map(|(id, real, _)| (id, real))
+            .or_else(|| running.iter().find(|app| app.name.eq_ignore_ascii_case(name)).map(|app| (app.id.clone(), app.name.clone())))
+            .ok_or("There is no app of that name.")?;
+        let there = running.iter().find(|app| app.id == id);
+        if there.is_some_and(|app| self.is_itself(app)) {
+            return Err(ITSELF.into());
+        }
+        if hand.is_closed(&there.cloned().unwrap_or_else(|| App { pid: 0, id: id.clone(), name: real.clone() })) {
+            return Err(NEVER_SHOWN.into());
+        }
+        let start = hand.apps.front().filter(|app| !self.is_itself(app)).or_else(|| running.iter().find(|app| !self.is_itself(app)).cloned());
+        let start = start.ok_or("No app is open to begin from.")?;
+        let shown = short(&real);
+        self.says(&format!("opening {shown}"));
+        let began = Instant::now();
+        self.inner.kept.turn_to(start.clone());
+        let screen = self.screen();
+        let mut seat = Seat::new(&screen, outside(start));
+        seat.swap(&mut self.inner.kept);
+        seat.work.forget_used();
+        let went = seat.go_to(&real, &|_| Some(real.clone()), self.token);
+        seat.swap(&mut self.inner.kept);
+        drop(seat);
+        self.inner.kept.forget_look();
+        let (line, verdict) = went.map_err(|problem| problem.message())?;
+        // Without a verdict nothing had to be done: it was in front.
+        let is_there = matches!(verdict, None | Some(Verdict::Confirmed));
+        let end = if verdict.is_none() { End::Worked } else { end_of(verdict.as_ref()) };
+        self.did(Kind::Open, Some(shown.clone()), end, began);
+        if is_there { Ok(vec![Out::Text(format!("{shown} is in front. Use look to see it."))]) } else { Err(line.replace(DONE_YET, "")) }
+    }
+
+    fn open_page(&mut self, args: &Args) -> Told {
+        args.only(&["url"])?;
+        let address = args.needed("url", 1000)?;
+        let host = host_of(address).ok_or("Only a plain address that begins with https:// can be opened.")?;
+        if is_vault(address) {
+            return Err(NEVER_SHOWN.into());
+        }
+        self.says("asking to open a page");
+        let began = Instant::now();
+        let card = Request {
+            task: self.inner.kept.work.task.clone(),
+            assessment: Assessment { level: Level::Ask, category: Category::Files, rule: "Open this page", always_asks: true },
+            app: AppId(String::new()),
+            app_name: "your browser".into(),
+            in_web_page: false,
+            host: Some(host),
+            facts: vec![Fact { name: "Address", value: address.into() }],
+            typed: None,
+        };
+        if self.approvals().ask(card, self.token) != Answer::Once {
+            self.did(Kind::Page, None, End::Declined, began);
+            return Err(NOT_ALLOWED.into());
+        }
+        self.wait_clear()?;
+        self.stopped()?;
+        let opened = self.hand().apps.open_page(address).map_err(|problem| problem.message());
+        self.did(Kind::Page, None, if opened.is_ok() { End::Worked } else { End::Failed }, began);
+        opened?;
+        self.inner.kept.forget_look();
+        Ok(vec![Out::Text("The page is opened in the user's browser. Use look to see it.".into())])
+    }
+
+    fn find_files(&mut self, args: &Args) -> Told {
+        args.only(&["kind", "place", "name"])?;
+        let kind = args.needed("kind", 40)?;
+        let sort = Sort::ALL.into_iter().find(|sort| sort.word() == kind).ok_or_else(|| args.misfit())?;
+        let place = match args.text("place", 40)? {
+            Some(word) => Place::ALL.into_iter().find(|place| place.word() == word).ok_or_else(|| args.misfit())?,
+            None => Place::Anywhere,
+        };
+        let name = args.text("name", 100)?.unwrap_or_default();
+        let files = self.parts().files.clone().ok_or("Finding files is not possible here.")?;
+        self.says("looking for files");
+        let began = Instant::now();
+        let found = files::find(files.as_ref(), &files::wanted(sort, place, name), &mut self.inner.shelf);
+        self.did(Kind::Find, None, if found.is_ok() { End::Worked } else { End::Failed }, began);
+        let (lines, _) = found.map_err(|problem| problem.message())?;
+        // What Helios' own model is told to do next is nothing this program can do.
+        let lines: Vec<_> = lines.lines().filter(|line| !line.starts_with("If the user has said to open")).collect();
+        Ok(vec![Out::Text(lines.join("\n"))])
+    }
+
+    fn find_moment(&mut self, args: &Args) -> Told {
+        args.only(&["file", "what"])?;
+        let what = args.needed("what", 200)?;
+        let film = match args.text("file", 8)? {
+            // Only a number that Helios has given: a path that a program writes is never used.
+            Some(file) => {
+                let number = file.strip_prefix('f').and_then(|number| number.parse().ok()).ok_or_else(|| args.misfit())?;
+                self.inner.shelf.get(number).ok_or("There is no file with that number. Use find_files first.")?.path.clone()
+            }
+            None => {
+                let hand = self.hand();
+                let player = hand.apps.running().into_iter().find(|app| app.id.0 == PLAYER);
+                player.and_then(|app| hand.film_in(&app)).ok_or("No film is open in QuickTime Player. Find one with find_files and give its number.")?
+            }
+        };
+        let moments = self.parts().moments.clone().ok_or("Finding a moment in a film is not possible here.")?;
+        self.says("looking through a film");
+        let began = Instant::now();
+        let found = moments.find(&film, what, (&self.seated.signal, self.token));
+        self.did(Kind::Watch, None, if found.is_ok() { End::Worked } else { End::Failed }, began);
+        Ok(vec![Out::Text(found?)])
+    }
+
+    fn wait_for(&mut self, args: &Args) -> Told {
+        args.only(&["app", "text", "seconds"])?;
+        let text = args.needed("text", 200)?.trim().to_lowercase();
+        let seconds = args.arguments.get("seconds").and_then(Json::as_int).filter(|seconds| (1..=30).contains(seconds));
+        let seconds = u64::try_from(seconds.ok_or_else(|| args.misfit())?).map_err(|_| args.misfit())?;
+        let app = self.running(args.text("app", 100)?)?;
+        self.may_see(&app)?;
+        let name = short(&app.name);
+        self.says(&format!("waiting for a text in {name}"));
+        let began = Instant::now();
+        let end = began + Duration::from_secs(seconds);
+        let found = loop {
+            self.stopped()?;
+            let hand = self.hand();
+            if is_locked(&hand.arbiter) {
+                return Err(LOCKED.into());
+            }
+            // While the user is busy nothing is read.
+            if hand.arbiter.current().is_none_or(|hold| hold == Hold::Voice) {
+                if hand.vault(&app) == Vault::InFront {
+                    return Err(NEVER_SHOWN.into());
+                }
+                let scene = hand.read(&app).map_err(|problem| problem.message())?;
+                if scene.tree.has_vault {
+                    return Err(NEVER_SHOWN.into());
+                }
+                let has = |words: &str| clean(words).to_lowercase().contains(&text);
+                let in_title = scene.tree.window.as_ref().is_some_and(|window| has(&window.title));
+                if in_title || scene.tree.elements.iter().any(|element| has(&element.label) || element.value.as_deref().is_some_and(has)) {
+                    break true;
+                }
+            }
+            if Instant::now() >= end {
+                break false;
+            }
+            thread::sleep(Duration::from_millis(100));
+        };
+        self.did(Kind::Watch, Some(name), if found { End::Worked } else { End::Failed }, began);
+        let line = if found { "The text is there.".into() } else { format!("The text did not appear within {seconds} seconds.") };
+        Ok(vec![Out::Text(line)])
+    }
+
+    fn ask_user(&mut self, args: &Args) -> Told {
+        args.only(&["question"])?;
+        let question = args.needed("question", 500)?;
+        self.says("asking you something");
+        let began = Instant::now();
+        let reply = self.approvals().question(Question { text: question.into(), options: vec![] }, self.token);
+        let Reply::Words(words) = reply else {
+            self.did(Kind::Ask, None, End::Failed, began);
+            return Err("The user did not answer.".into());
+        };
+        self.did(Kind::Ask, None, End::Worked, began);
+        Ok(vec![Out::Text(format!("The user answered: {words}"))])
+    }
+}
+
+fn end_of(verdict: Option<&Verdict>) -> End {
+    match verdict {
+        Some(Verdict::Confirmed | Verdict::Unexpected) => End::Worked,
+        Some(Verdict::Declined) => End::Declined,
+        _ => End::Failed,
+    }
+}
+
+/// The host of an address that can be shown on a card as it is and opened as it is shown. None for every other.
+fn host_of(address: &str) -> Option<String> {
+    // Letters of other alphabets can look like these. In an address they can be written with %.
+    if !address.chars().all(|sign| sign.is_ascii_graphic()) || clean(address) != address {
+        return None;
+    }
+    let rest = address.strip_prefix("https://")?;
+    let host = rest.split(['/', '?', '#']).next()?;
+    let is_plain = !host.is_empty() && host.bytes().all(|sign| sign.is_ascii_alphanumeric() || b"-.:[]".contains(&sign));
+    is_plain.then(|| host.into())
+}
+
+#[cfg(test)]
+#[path = "guests_tests.rs"]
+mod tests;

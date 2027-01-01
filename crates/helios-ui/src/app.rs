@@ -132,6 +132,7 @@ pub struct App {
     /// None where nobody can talk to Helios.
     voice: Option<Voice>,
     lines: lines::Lines,
+    guests: guests::Guests,
     camera: Option<Cameras>,
     beside: OnceCell<Beside>,
     update: Update,
@@ -193,6 +194,7 @@ mod actions;
 mod aside;
 mod camera;
 mod card;
+mod guests;
 mod history;
 mod know;
 mod leave;
@@ -203,6 +205,7 @@ mod outside;
 mod update;
 mod voice;
 
+pub use guests::OtherAgents;
 pub use know::Knows;
 pub use leave::Leaver;
 pub use mouth::tone;
@@ -303,6 +306,7 @@ impl App {
             card_front: RefCell::default(),
             voice,
             lines: lines::Lines::default(),
+            guests: guests::Guests::default(),
             camera,
             beside: OnceCell::new(),
             update,
@@ -1329,6 +1333,7 @@ impl App {
             self.connect_voice_settings(&window);
             self.connect_leaving(&window);
             self.connect_camera_settings(&window);
+            self.connect_agent_settings(&window);
             self.connect_advanced(window.global::<Advanced>());
             self.windows.borrow_mut().settings = Some(window);
         }
@@ -1337,6 +1342,7 @@ impl App {
         self.refresh_settings();
         self.refresh_search();
         self.refresh_outside();
+        self.refresh_agents();
         self.list_cameras();
         let window = self.windows.borrow().settings.as_ref().map(ComponentHandle::clone_strong);
         if let Some(window) = window {

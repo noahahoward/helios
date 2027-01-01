@@ -17,6 +17,8 @@ export struct LanguageRow { name: string, on: bool }
 // A voice Helios can speak with. The button is empty if there is nothing to do with it but to choose it.
 export struct VoiceRow { name: string, detail: string, chosen: bool, warns: bool, button: string, has-clip: bool, plays: bool }
 export struct KeyRow { name: string, keys: string, problem: string, listening: bool }
+// Another agent that is connected.
+export struct Connected { number: int, name: string }
 
 component Title inherits Label { font-size: 26px; font-weight: 700; letter-spacing: -0.3px; }
 component Heading inherits Label { font-size: 15px; font-weight: 600; }
@@ -752,6 +754,18 @@ export component SettingsView inherits Rectangle {
     callback install-search;
     callback cancel-search;
     callback remove-search;
+    // The section for other agents. False where there can be none.
+    in property <bool> agents-possible;
+    in property <bool> agents-on;
+    in property <string> agents-claude;
+    in property <string> agents-codex;
+    in property <bool> agents-blocked;
+    in property <string> agents-problem;
+    in property <[Connected]> agents-connected;
+    callback set-agents(bool);
+    callback copy-agent-line(int);
+    callback end-agent(int);
+    callback allow-agents;
     background: Theme.floor;
     in property <int> replies;
     in property <bool> voice-corner;
@@ -948,6 +962,32 @@ export component SettingsView inherits Rectangle {
                 show-report => { root.show-report(); }
                 save-report => { root.save-report(); }
                 close-report => { root.close-report(); }
+            }
+            if root.agents-possible: VerticalLayout {
+                padding-top: 26px;
+                spacing: 10px;
+                Heading { text: "Other agents"; }
+                Group {
+                    VerticalLayout {
+                        Setting {
+                            name: "Let other agents use Helios";
+                            detail: "Programs such as Claude Code or Codex can then look at your apps and use them through Helios. You are asked first, and again for everything risky. What they see goes to them, and usually to the internet. No port is opened.";
+                            Toggle { name: "Let other agents use Helios"; on: root.agents-on; toggled(on) => { root.set-agents(on); } }
+                        }
+                        if root.agents-on && root.agents-blocked: Rule { }
+                        if root.agents-on && root.agents-blocked: Setting { name: "Something was refused or stopped"; detail: "Until you allow it again, it stays that way."; Push { text: "Allow again"; clicked => { root.allow-agents(); } } }
+                        if root.agents-on: Rule { }
+                        if root.agents-on: Setting { name: "For Claude Code"; detail: "Paste into a terminal."; Push { text: "Copy"; accessible-label: "Copy the line for Claude Code"; clicked => { root.copy-agent-line(0); } } }
+                        if root.agents-on: Setting { name: "For Codex"; detail: "Paste into the file ~/.codex/config.toml."; Push { text: "Copy"; accessible-label: "Copy the lines for Codex"; clicked => { root.copy-agent-line(1); } } }
+                        for agent in root.agents-on ? root.agents-connected : []: VerticalLayout {
+                            Rule { }
+                            Setting { name: "Connected"; detail: agent.name; Push { text: "End"; accessible-label: "End " + agent.name; clicked => { root.end-agent(agent.number); } } }
+                        }
+                    }
+                }
+                if root.agents-on: Quiet { text: root.agents-claude; font-size: 12px; }
+                if root.agents-problem != "": Quiet { text: root.agents-problem; color: Theme.bad; }
+                if root.agents-on: Quiet { text: "For programs that speak MCP."; font-size: 12px; }
             }
             Rectangle { height: 26px; }
             advanced := AdvancedView { unfolded => { scroll.show(advanced.y); } }

@@ -275,6 +275,9 @@ pub enum Reply {
 pub enum Asks {
     Approval(Request),
     Question(Question),
+    /// Whether the program that `Card::from` names may use Helios. Answered like an approval, so that no key that is typed
+    /// elsewhere lets a program in.
+    Door,
 }
 
 /// What is on the screen. Its texts are cleaned already, except what would be typed: see `Request::typed_parts`.
@@ -282,6 +285,8 @@ pub enum Asks {
 pub struct Card {
     /// Goes with every answer, so that a click on one card never answers the next.
     pub number: u64,
+    /// Who wants it, if that is another program and not a task of Helios: what `Program::shown` says about it.
+    pub from: Option<String>,
     pub asks: Asks,
 }
 
@@ -355,8 +360,15 @@ impl Shared {
     }
 }
 
+/// Another program that asks, through `helios_agent::guests`.
+struct Guest {
+    from: String,
+    /// Ends its calls. It is not the one that ends tasks.
+    signal: StopSignal,
+}
+
 #[derive(Clone)]
-pub struct Approvals(Arc<Shared>);
+pub struct Approvals(Arc<Shared>, Option<Arc<Guest>>);
 
 impl Approvals {
     pub fn new(signal: StopSignal) -> Self {
@@ -365,7 +377,7 @@ impl Approvals {
 
     fn with_times(signal: StopSignal, expires: Duration, allow_waits: Duration) -> Self {
         let tell = Mutex::new(Arc::new(|| {}) as Tell);
-        Self(Arc::new(Shared {
+        let shared = Shared {
             signal,
             expires,
             allow_waits,
@@ -374,7 +386,19 @@ impl Approvals {
             tell,
             is_free: OnceLock::new(),
             asks_always: OnceLock::new(),
-        }))
+        };
+        Self(Arc::new(shared), None)
+    }
+
+    /// The same cards for another program, with stricter rules, because nothing it sends is a word of the user: every card says
+    /// who asks, doing everything by itself counts for nothing, a yes is for one action only, and words written on a card or no
+    /// answer at all are a no. Its stop tokens are those of `signal`.
+    pub fn for_guest(&self, from: String, signal: StopSignal) -> Self {
+        Self(self.0.clone(), Some(Arc::new(Guest { from, signal })))
+    }
+
+    fn signal(&self) -> &StopSignal {
+        self.1.as_ref().map_or(&self.0.signal, |guest| &guest.signal)
     }
 
     /// Asked before every card, so that a change in the settings counts at once.
@@ -383,7 +407,7 @@ impl Approvals {
     }
     /// Whoever wants to be asked always is asked, whatever else is switched on.
     pub fn is_free(&self) -> bool {
-        !self.asks_always() && self.0.is_free.get().is_some_and(|is_free| is_free())
+        self.1.is_none() && !self.asks_always() && self.0.is_free.get().is_some_and(|is_free| is_free())
     }
     pub fn ask_always_if(&self, asks: impl Fn() -> bool + Send + Sync + 'static) {
         let _ = self.0.asks_always.set(Box::new(asks));
@@ -406,12 +430,19 @@ impl Approvals {
         if self.is_free() && !request.assessment.always_asks && request.category() != Category::Delete {
             return if self.0.signal.check(stop).is_ok() { Answer::Once } else { Answer::No };
         }
+        let is_guest = self.1.is_some();
         match self.wait(Asks::Approval(request.cleaned()), stop) {
-            Verdict::Answer(Answer::Instead(words)) if is_a_no(&words) => Answer::No,
+            Verdict::Answer(Answer::Instead(words)) if is_guest || is_a_no(&words) => Answer::No,
+            Verdict::Expired if is_guest => Answer::No,
             Verdict::Answer(answer) => answer,
             Verdict::Expired => Answer::Expired,
             Verdict::Closed | Verdict::Reply(_) => Answer::No,
         }
+    }
+
+    /// Whether the program may use Helios. Only a yes on the card says so. No answer in time is a no.
+    pub fn door(&self, stop: StopToken) -> bool {
+        self.1.is_some() && matches!(self.wait(Asks::Door, stop), Verdict::Answer(Answer::Once))
     }
 
     pub fn question(&self, question: Question, stop: StopToken) -> Reply {
@@ -438,11 +469,11 @@ impl Approvals {
         let shared = &self.0;
         let woken = shared.clone();
         // The lock makes sure that the thread below either sees the stop or already sleeps and is woken.
-        let _woken_by_a_stop = shared.signal.on_trip(move |_| {
+        let _woken_by_a_stop = self.signal().on_trip(move |_| {
             drop(woken.state());
             woken.changed.notify_all();
         });
-        let is_stopped = || shared.signal.is_tripped(stop);
+        let is_stopped = || self.signal().is_tripped(stop);
         let mut state = shared.state();
         while state.open.is_some() && !is_stopped() {
             state = shared.changed.wait(state).unwrap_or_else(|broken| broken.into_inner());
@@ -450,11 +481,12 @@ impl Approvals {
         if is_stopped() {
             return Verdict::Closed;
         }
-        if state.is_granted(&asks) {
+        if self.1.is_none() && state.is_granted(&asks) {
             return Verdict::Answer(Answer::ForTask);
         }
         state.last += 1;
-        let card = Arc::new(Card { number: state.last, asks });
+        let from = self.1.as_ref().map(|guest| line(&guest.from));
+        let card = Arc::new(Card { number: state.last, from, asks });
         let until = Instant::now() + shared.expires;
         state.open = Some(Open { card: card.clone(), until, was_seen: false, shown: None, verdict: None });
         drop(state);
@@ -526,11 +558,15 @@ impl Approvals {
     /// False if this does not count: too early, for another card, or more than this card offers. The card then stays.
     pub fn answer(&self, number: u64, answer: Answer) -> bool {
         self.decide(number, |open, waits| {
-            let Asks::Approval(request) = &open.card.asks else { return None };
+            let request = match &open.card.asks {
+                Asks::Approval(request) => Some(request),
+                Asks::Door => None,
+                Asks::Question(_) => return None,
+            };
             let is_ready = open.shown.is_some_and(|shown| shown.elapsed() >= waits);
             let counts = match &answer {
                 Answer::Once => is_ready,
-                Answer::ForTask => is_ready && request.scope().is_some(),
+                Answer::ForTask => is_ready && open.card.from.is_none() && request.is_some_and(|request| request.scope().is_some()),
                 Answer::Instead(words) => !words.trim().is_empty(),
                 Answer::No => true,
                 Answer::Expired => false,
@@ -561,6 +597,15 @@ impl Approvals {
         is_decided
     }
 
+    /// The same for a card of a task of Helios that is over. The card of another program stays: it did not end, and a no that
+    /// nobody has said would lock it out.
+    pub fn close_own(&self) {
+        if let Some(open) = self.0.state().open.as_mut().filter(|open| open.card.from.is_none()) {
+            open.verdict = Some(Verdict::Closed);
+        }
+        self.0.changed.notify_all();
+    }
+
     /// No to whatever is open, even if somebody has just allowed it.
     pub fn close(&self) {
         if let Some(open) = &mut self.0.state().open {
@@ -574,6 +619,83 @@ impl Approvals {
 mod tests {
     use super::*;
     use helios_core::StopReason;
+
+    /// Answers the card after `last` once it is there.
+    fn answer_card(approvals: &Approvals, answer: Answer) -> (Card, bool) {
+        let end = Instant::now() + Duration::from_secs(5);
+        let card = loop {
+            if let Some(card) = approvals.card() {
+                break card;
+            }
+            assert!(Instant::now() < end, "no card");
+            thread::sleep(Duration::from_millis(1));
+        };
+        approvals.shown(card.number);
+        let counted = approvals.answer(card.number, answer);
+        (Card::clone(&card), counted)
+    }
+
+    #[test]
+    fn another_program_is_asked_each_time_also_with_full_autonomy_and_says_who_it_is() {
+        let bench = Bench::new();
+        bench.approvals.free_if(|| true);
+        let signal = StopSignal::default();
+        let guest = bench.approvals.for_guest("says it is \"x\"".into(), signal.clone());
+        assert!(!guest.is_free() && bench.approvals.is_free());
+        let request = bench.request(Category::Submit, "Mail");
+        for _ in 0..2 {
+            let (asks, request, stop) = (guest.clone(), request.clone(), signal.token());
+            let asked = thread::spawn(move || asks.ask(request, stop));
+            while bench.approvals.card().is_none() {
+                thread::sleep(Duration::from_millis(1));
+            }
+            let number = bench.approvals.card().unwrap().number;
+            bench.approvals.shown(number);
+            assert!(!bench.approvals.answer(number, Answer::ForTask), "never for the whole task");
+            let (card, counted) = answer_card(&bench.approvals, Answer::Once);
+            assert!(counted);
+            assert_eq!(card.from.as_deref(), Some("says it is \"x\""));
+            assert_eq!(asked.join().unwrap(), Answer::Once);
+        }
+    }
+
+    #[test]
+    fn words_on_the_card_of_another_program_and_no_answer_are_a_no() {
+        let signal = StopSignal::default();
+        let bench = Bench::with_times(Duration::from_millis(60), Duration::ZERO);
+        let guest = bench.approvals.for_guest("x".into(), signal.clone());
+        let (asks, request, stop) = (guest.clone(), bench.request(Category::Send, "Mail"), signal.token());
+        let asked = thread::spawn(move || asks.ask(request, stop));
+        let (_, counted) = answer_card(&bench.approvals, Answer::Instead("send it to Bob instead".into()));
+        assert!(counted);
+        assert_eq!(asked.join().unwrap(), Answer::No);
+        assert_eq!(guest.ask(bench.request(Category::Send, "Mail"), signal.token()), Answer::No, "nobody answered");
+    }
+
+    #[test]
+    fn only_a_yes_on_its_own_card_lets_a_program_in_and_its_stop_takes_the_card_away() {
+        let bench = Bench::new();
+        let signal = StopSignal::default();
+        let guest = bench.approvals.for_guest("x".into(), signal.clone());
+        assert!(!bench.approvals.door(signal.token()), "a task of Helios has no door");
+        for (answer, is_in) in [(Answer::Once, true), (Answer::No, false)] {
+            let (asks, stop) = (guest.clone(), signal.token());
+            let asked = thread::spawn(move || asks.door(stop));
+            let (card, _) = answer_card(&bench.approvals, answer);
+            assert_eq!((card.asks, asked.join().unwrap()), (Asks::Door, is_in));
+        }
+        let (asks, stop) = (guest.clone(), signal.token());
+        let asked = thread::spawn(move || asks.door(stop));
+        while bench.approvals.card().is_none() {
+            thread::sleep(Duration::from_millis(1));
+        }
+        bench.approvals.close_own();
+        thread::sleep(Duration::from_millis(20));
+        assert!(bench.approvals.is_open(), "the end of a task of Helios leaves it there");
+        signal.trip(StopReason::Button);
+        assert!(!asked.join().unwrap());
+        assert!(!bench.approvals.is_open());
+    }
     use std::thread::{self, JoinHandle};
 
     const EARLY: Duration = Duration::from_millis(30);
@@ -1015,7 +1137,7 @@ mod tests {
         let b = Bench::new();
         let seen = Arc::new(Mutex::new(vec![]));
         let (list, approvals) = (seen.clone(), Arc::downgrade(&b.approvals.0));
-        b.approvals.on_change(move || list.lock().unwrap().push(approvals.upgrade().is_some_and(|shared| Approvals(shared).is_open())));
+        b.approvals.on_change(move || list.lock().unwrap().push(approvals.upgrade().is_some_and(|shared| Approvals(shared, None).is_open())));
         b.decide(b.request(Category::Send, "mail"), Answer::No);
         assert_eq!(*seen.lock().unwrap(), [true, false]);
     }

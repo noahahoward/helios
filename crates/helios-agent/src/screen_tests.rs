@@ -125,7 +125,7 @@ impl Bench {
         let settings = Settings::open(&folder.join("settings.json"));
         let habits = crate::habits::Habits::open(&folder.join("actions.json"));
         let answers = Answers::new(keeper, hands.clone(), signal.clone(), settings)
-            .with_screen(Screen { hand, takeover: None, eyes })
+            .with_screen(Screen { hand, takeover: None, eyes: eyes.map(Arc::new) })
             .with_habits(habits)
             .with_net(crate::Net::open(&folder.join("net.json")));
         let answers = Arc::new(answers);

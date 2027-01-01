@@ -63,7 +63,7 @@ component FactLine inherits HorizontalLayout {
     in property <Fact> fact;
     spacing: 12px;
     Quiet { text: root.fact.name; width: 64px; font-size: 14px; accessible-role: none; }
-    Label { text: root.fact.value; horizontal-stretch: 1; wrap: word-wrap; accessible-label: root.fact.name + ": " + root.fact.value; }
+    Label { text: root.fact.value; horizontal-stretch: 1; wrap: root.fact.name == "Address" ? char-wrap : word-wrap; accessible-label: root.fact.name + ": " + root.fact.value; }
 }
 
 // Drawn like a key, because letters in the text could say anything.
@@ -139,6 +139,9 @@ component Choice inherits Rectangle {
 // Asks for a yes to one action, or shows a question of the model. One at a time.
 export component CardView inherits Rectangle {
     in property <bool> is-question;
+    // Another program wants it. Nothing written here would reach it, and "Stop" ends that.
+    in property <bool> from-outside;
+    in property <string> yes: "Allow once";
     in property <string> title;
     in property <string> reason;
     // What the action is about, from the screen. The names are ours.
@@ -155,7 +158,7 @@ export component CardView inherits Rectangle {
     in property <string> question;
     in property <[string]> options;
     in-out property <int> chosen: -1;
-    in-out property <string> words <=> field.text;
+    in-out property <string> words;
     callback allow(bool);
     callback refuse;
     callback instead(string);
@@ -253,9 +256,10 @@ export component CardView inherits Rectangle {
                     }
                 }
             }
-            HorizontalLayout {
+            if !root.from-outside || root.is-question: HorizontalLayout {
                 spacing: 8px;
-                field := Field {
+                Field {
+                    text <=> root.words;
                     horizontal-stretch: 1;
                     name: root.is-question ? "Another answer" : "Tell Helios what to do instead";
                     example: root.is-question ? (root.options.length > 0 ? "Something else…" : "Your answer") : "Tell Helios what to do instead…";
@@ -267,11 +271,11 @@ export component CardView inherits Rectangle {
                 spacing: 8px;
                 HorizontalLayout {
                     spacing: 8px;
-                    Push { text: "Stop task"; clicked => { root.stop(); } }
+                    Push { text: root.from-outside ? "Stop" : "Stop task"; clicked => { root.stop(); } }
                     Rectangle { }
                     if root.is-question: Push { text: "Answer"; main: true; enabled: root.has-answer; clicked => { root.answer(); } }
                     if !root.is-question: Push { text: "Don't allow"; clicked => { root.refuse(); } }
-                    if !root.is-question: Push { text: "Allow once"; main: true; on-purpose: true; has-keys: true; enabled: root.ready && !root.writes; clicked => { root.allow(false); } }
+                    if !root.is-question: Push { text: root.yes; main: true; on-purpose: true; has-keys: true; enabled: root.ready && !root.writes; clicked => { root.allow(false); } }
                 }
                 if !root.is-question && root.for-task != "": Push { text: root.for-task; on-purpose: true; enabled: root.ready && !root.writes; clicked => { root.allow(true); } }
             }

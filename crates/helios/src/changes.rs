@@ -152,6 +152,7 @@ pub fn run() -> std::result::Result<(), Box<dyn Error>> {
                     format!("{} [{}] {:?}", request.title(), facts.join("; "), request.typed)
                 }
                 Asks::Question(question) => question.text.clone(),
+                Asks::Door => "door".into(),
             });
             let cards = cards.clone();
             thread::spawn(move || {

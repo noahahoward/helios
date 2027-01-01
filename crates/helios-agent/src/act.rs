@@ -147,6 +147,10 @@ impl Work {
     pub fn expects(&mut self, app: &App) {
         self.used.insert(app.id.clone());
     }
+    /// No app counts as one the task has worked in.
+    pub(crate) fn forget_used(&mut self) {
+        self.used.clear();
+    }
     fn window(&self, scene: &Scene) -> (AppId, String) {
         (scene.tree.app.id.clone(), scene.tree.window.as_ref().map(|window| window.title.clone()).unwrap_or_default())
     }

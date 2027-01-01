@@ -101,6 +101,10 @@ impl App {
     fn fill_card(&self, card: &Card) {
         let window = &self.card_window;
         window.set_is_question(matches!(card.asks, Asks::Question(_)));
+        // Every card of another program says who wants it, before anything else.
+        let asked_by = card.from.iter().map(|from| Fact { name: "Asked by".into(), value: from.as_str().into() });
+        window.set_from_outside(card.from.is_some());
+        window.set_yes(if card.asks == Asks::Door { "Allow" } else { "Allow once" }.into());
         match &card.asks {
             Asks::Approval(request) => {
                 let app = Fact { name: "App".into(), value: request.app_name.as_str().into() };
@@ -108,7 +112,7 @@ impl App {
                 let facts = request.facts.iter().map(|fact| Fact { name: fact.name.into(), value: fact.value.as_str().into() });
                 window.set_headline(request.title().into());
                 window.set_reason(request.reason().into());
-                window.set_facts(list(std::iter::once(app).chain(site).chain(facts)));
+                window.set_facts(list(asked_by.chain(std::iter::once(app)).chain(site).chain(facts)));
                 window.set_typed(list(request.typed_parts().into_iter().map(|part| {
                     let (sign, count) = part.then.map_or((KeySign::Nothing, 0), |(sign, count)| (key_sign(sign), count as i32));
                     TypedPart { text: part.text.into(), sign, count }
@@ -118,10 +122,20 @@ impl App {
                 window.set_for_task(request.for_task().unwrap_or_default().into());
             }
             Asks::Question(question) => {
-                window.set_headline("Helios has a question".into());
-                window.set_reason("".into());
+                let from = card.from.as_deref();
+                window.set_headline(if from.is_some() { "Another program has a question" } else { "Helios has a question" }.into());
+                window.set_reason(from.map(|from| format!("Asked by: {from}")).unwrap_or_default().into());
                 window.set_question(question.text.as_str().into());
                 window.set_options(list(question.options.iter().map(|option| option.as_str().into())));
+            }
+            Asks::Door => {
+                window.set_headline("Let another program use Helios?".into());
+                window.set_reason("What Helios sees then goes to that program and, with most of them, to the internet.".into());
+                window.set_facts(list(asked_by));
+                window.set_typed(list([]));
+                window.set_is_command(false);
+                window.set_is_file(false);
+                window.set_for_task("".into());
             }
         }
     }

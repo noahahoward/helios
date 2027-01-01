@@ -97,7 +97,7 @@ impl Stop {
     }
 }
 
-/// What the app gives to outside agents. All three are called from threads of their own and may take long.
+/// What the app gives to outside agents. All are called from threads of their own, and `ask` and `call` may take long.
 ///
 /// **Outside text is data.** The names, the arguments and everything an outside agent sends were written by another program, maybe
 /// from a web page it has read. None of it is a word of the user. Whoever connects this has to treat every rule that depends on
@@ -108,7 +108,7 @@ impl Stop {
 ///
 /// The server does not check arguments against the schema, only that they are an object. `call` checks every one.
 pub trait Serves: Send + Sync {
-    /// Usually `tools(games)`. A name that is not in here is never passed to `call`.
+    /// Usually `tools()`. A name that is not in here is never passed to `call`.
     fn tools(&self) -> Vec<Tool>;
 
     /// Asks the user whether this connection may use Helios. There is never a second question while one is open. Blocks until there is an answer. Once `stop` has stopped, the card goes
@@ -118,4 +118,7 @@ pub trait Serves: Send + Sync {
     /// Does it, or says in a plain sentence why not. Returns soon after `stop` has stopped: until then the screen stays taken. What
     /// the arbiter holds back for Helios' own tasks (the user is busy, the screen is locked) is held back here too.
     fn call(&self, name: &str, arguments: &Json, who: &Who, stop: &Stop) -> Result<Vec<Content>, String>;
+
+    /// This connection is over and nothing more comes from it. A call of it may still be on its way to its end.
+    fn gone(&self, _connection: u64) {}
 }

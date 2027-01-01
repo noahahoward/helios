@@ -52,6 +52,8 @@ enum Store {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Goes {
     Task(i32),
+    /// Another program that uses Helios right now.
+    Guest,
     Waiting(i32),
     Reminder(u64),
     Download(Store, String),
@@ -223,6 +225,7 @@ impl App {
                 };
                 all.push(item(Goes::Task(task.id), format!("{what}: {}", brief(&task.request))));
             }
+            all.extend(model.guest().map(|line| item(Goes::Guest, brief(line))));
             all.extend(model.waiting_tasks().map(|task| item(Goes::Waiting(task.id), format!("Waiting: {}", brief(&task.request)))));
         }
         let now = Instant::now();
@@ -316,6 +319,7 @@ impl App {
         match goes {
             // As the stop button does, which also ends those that wait for their turn.
             Some(Goes::Task(id)) if self.model.borrow().current_task().is_some_and(|(task, ..)| task.id == id) => self.command(Command::Stop),
+            Some(Goes::Guest) => self.command(Command::Stop),
             Some(Goes::Waiting(id)) => self.model.borrow_mut().drop_waiting_task(id),
             Some(Goes::Reminder(number)) => _ = self.lines.reminders.get().is_some_and(|reminders| reminders.cancel(number)),
             Some(Goes::Download(store, name)) => {

@@ -16,6 +16,7 @@ use helios_platform::{Allowed, App, Element, Permission, Permissions, Role, Stat
 use std::{
     collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
+    sync::Arc,
     time::Instant,
 };
 
@@ -47,12 +48,13 @@ const NOT_ALLOWED_THEN: &str = "not done, or not all of it: the permission to us
 const AGAIN: &str = "not done: you have tried exactly this on exactly this screen. Do something else, or ask the user.";
 
 /// What it takes to work in apps.
+#[derive(Clone)]
 pub struct Screen {
     pub hand: Hand,
     /// Notices when the user takes the mouse or the keyboard. Runs only while Helios works in an app.
-    pub takeover: Option<Takeover>,
+    pub takeover: Option<Arc<Takeover>>,
     /// For models that see. Without them every model works from the list of controls alone.
-    pub eyes: Option<Eyes>,
+    pub eyes: Option<Arc<Eyes>>,
 }
 
 /// One task that works in an app. While it exists, the user's hands are watched.
@@ -169,36 +171,8 @@ impl Screen {
         if let Some(app) = &task.starting_app {
             work.expects(app); // the user has asked from there
         }
-        let mut seat = Seat {
-            screen: self,
-            work,
-            now: None,
-            steps: 0,
-            limit: MANY_STEPS,
-            failures: 0,
-            last: None,
-            tried: HashMap::new(),
-            is_challenged: false,
-            sight: self.eyes.as_ref().filter(|_| sees).map(Eyes::open),
-            about_picture: "",
-            pressed: None,
-            numbers: Numbers::default(),
-            meant: None,
-            last_wrong: None,
-            in_vain: HashMap::new(),
-            is_own_tab: false,
-            own_place: None,
-            sat_by_itself: false,
-            only_shows: false,
-            looked_at: None,
-            trail: Trail::default(),
-            closer: None,
-            has_looked: false,
-            is_watching: false,
-            is_brief: false,
-            drawn: None,
-            in_a_row: (String::new(), 0),
-        };
+        let mut seat = Seat::new(self, work);
+        seat.sight = self.eyes.as_deref().filter(|_| sees).map(Eyes::open);
         if let Some(takeover) = &self.takeover {
             takeover.start();
         }
@@ -503,6 +477,124 @@ fn seat_name(app: &Option<App>) -> String {
     app.as_ref().map(|app| app.name.clone()).unwrap_or_default()
 }
 
+/// What a seat knows between two actions, for whoever cannot keep the seat itself: another program calls again whenever it likes,
+/// and nothing that borrows the screen may wait for that.
+pub(crate) struct Kept {
+    pub work: Work,
+    now: Option<(Scene, String, Epoch)>,
+    steps: usize,
+    failures: usize,
+    tried: HashMap<u64, (usize, bool)>,
+    pressed: Option<(Element, usize)>,
+    in_vain: HashMap<String, (usize, usize)>,
+    is_own_tab: bool,
+    own_place: Option<TabPlace>,
+    numbers: Numbers,
+    last_wrong: Option<String>,
+    looked_at: Option<u32>,
+    drawn: Option<String>,
+    has_looked: bool,
+    in_a_row: (String, usize),
+}
+
+impl Kept {
+    /// `first` is the number before that of the first control.
+    pub fn new(work: Work, first: usize) -> Self {
+        Self {
+            work,
+            now: None,
+            steps: 0,
+            failures: 0,
+            tried: HashMap::new(),
+            pressed: None,
+            in_vain: HashMap::new(),
+            is_own_tab: false,
+            own_place: None,
+            numbers: Numbers { last: first, ..Numbers::default() },
+            last_wrong: None,
+            looked_at: None,
+            drawn: None,
+            has_looked: false,
+            in_a_row: (String::new(), 0),
+        }
+    }
+
+    /// The control with this number in the window as it was last seen, if nothing was done there since.
+    pub fn seen(&self, id: &str) -> Option<bool> {
+        self.now.as_ref().map(|(scene, ..)| scene.element(id).is_some())
+    }
+
+    /// To this app. What was seen or pressed in another one says nothing about it.
+    pub fn turn_to(&mut self, app: App) {
+        if self.work.app.pid != app.pid {
+            (self.now, self.pressed, self.is_own_tab) = (None, None, false);
+            self.in_vain.clear();
+        }
+        self.work.app = app;
+    }
+
+    /// What was seen no longer counts.
+    pub fn forget_look(&mut self) {
+        self.now = None;
+    }
+}
+
+impl<'a> Seat<'a> {
+    /// One that has not looked at anything yet.
+    pub fn new(screen: &'a Screen, work: Work) -> Self {
+        Self {
+            screen,
+            work,
+            now: None,
+            steps: 0,
+            limit: MANY_STEPS,
+            failures: 0,
+            last: None,
+            tried: HashMap::new(),
+            is_challenged: false,
+            sight: None,
+            about_picture: "",
+            pressed: None,
+            numbers: Numbers::default(),
+            meant: None,
+            last_wrong: None,
+            in_vain: HashMap::new(),
+            is_own_tab: false,
+            own_place: None,
+            sat_by_itself: false,
+            only_shows: false,
+            looked_at: None,
+            trail: Trail::default(),
+            closer: None,
+            has_looked: false,
+            is_watching: false,
+            is_brief: false,
+            drawn: None,
+            in_a_row: (String::new(), 0),
+        }
+    }
+
+    /// Takes up what was kept, and a second time puts it away again.
+    pub fn swap(&mut self, kept: &mut Kept) {
+        use std::mem::swap;
+        swap(&mut self.work, &mut kept.work);
+        swap(&mut self.now, &mut kept.now);
+        swap(&mut self.steps, &mut kept.steps);
+        swap(&mut self.failures, &mut kept.failures);
+        swap(&mut self.tried, &mut kept.tried);
+        swap(&mut self.pressed, &mut kept.pressed);
+        swap(&mut self.in_vain, &mut kept.in_vain);
+        swap(&mut self.is_own_tab, &mut kept.is_own_tab);
+        swap(&mut self.own_place, &mut kept.own_place);
+        swap(&mut self.numbers, &mut kept.numbers);
+        swap(&mut self.last_wrong, &mut kept.last_wrong);
+        swap(&mut self.looked_at, &mut kept.looked_at);
+        swap(&mut self.drawn, &mut kept.drawn);
+        swap(&mut self.has_looked, &mut kept.has_looked);
+        swap(&mut self.in_a_row, &mut kept.in_a_row);
+    }
+}
+
 impl Seat<'_> {
     /// To another app, by the same way and the same rules as every action. With what came of it, if it was tried.
     pub fn go_to(&mut self, name: &str, find: &dyn Fn(&str) -> Option<String>, stop: StopToken) -> Result<(String, Option<Verdict>)> {
@@ -518,7 +610,7 @@ impl Seat<'_> {
             return Ok((line, None));
         }
         let real = find(name).ok_or_else(|| Problem::about(ErrorCode::AppNotFound, name))?;
-        self.wait(&|_| ())?;
+        self.wait(&|_| (), stop)?;
         let app = self.work.app.clone();
         let empty = Tree {
             app,
@@ -536,11 +628,15 @@ impl Seat<'_> {
         Ok((line, self.last.clone()))
     }
 
-    /// Until nothing holds Helios any more.
-    fn wait(&self, report: &dyn Fn(Phase)) -> Result<()> {
+    /// Until nothing holds Helios any more, or this work was stopped meanwhile: a stop of it alone is nothing the arbiter knows of.
+    fn wait(&self, report: &dyn Fn(Phase), stop: StopToken) -> Result<()> {
         let arbiter = &self.screen.hand.arbiter;
         if arbiter.current().is_some_and(|hold| hold != Hold::Voice) {
             report(Phase::Paused);
+        }
+        while arbiter.current().is_some_and(|hold| hold != Hold::Stopped) {
+            self.screen.hand.signal.check(stop)?;
+            std::thread::sleep(std::time::Duration::from_millis(20));
         }
         arbiter.wait_until_clear()
     }
@@ -571,7 +667,7 @@ impl Seat<'_> {
         if self.screen.hand.arbiter.current().is_some_and(|hold| hold != Hold::Voice) {
             self.trail.take_over();
         }
-        self.wait(report)?;
+        self.wait(report, stop)?;
         // Before reading: whatever happens from here on makes the picture old.
         let epoch = self.screen.hand.arbiter.epoch();
         if self.steps == 0 {
@@ -703,7 +799,7 @@ impl Seat<'_> {
 
     /// From the next look on with pictures, for a model that sees.
     pub fn see_from_now(&mut self, sees: bool) {
-        self.sight = self.screen.eyes.as_ref().filter(|_| sees).map(Eyes::open);
+        self.sight = self.screen.eyes.as_deref().filter(|_| sees).map(Eyes::open);
     }
 
     /// The picture that belongs to it, as a JPEG, and a line about it. Both are empty if the model cannot see.

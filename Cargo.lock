@@ -1739,6 +1739,7 @@ dependencies = [
  "helios-mcp",
  "helios-models",
  "helios-platform",
+ "helios-test",
  "helios-ui",
  "helios-voice",
  "objc2 0.6.5",

@@ -4,7 +4,7 @@ import { BarView, FileChip } from "bar.slint";
 import { StatusView, Line } from "status.slint";
 import { CardView, Fact, TypedPart, KeySign } from "card.slint";
 import { ActionRow } from "actions.slint";
-import { MainView, SettingsView, WelcomeView, AppRow, PermissionRow, KeyRow, LanguageRow, VoiceRow, Sign, ModelRow, Standing, SearchState } from "pages.slint";
+import { MainView, SettingsView, WelcomeView, AppRow, PermissionRow, KeyRow, LanguageRow, VoiceRow, Sign, ModelRow, Standing, SearchState, Connected } from "pages.slint";
 import { OrbView, OrbFace } from "orb.slint";
 import { Theme } from "theme.slint";
 import { UpdateView } from "update.slint";
@@ -13,7 +13,7 @@ import { Glow } from "sun.slint";
 import { HistoryRow } from "history.slint";
 import { CameraState } from "camera.slint";
 import { Doings, Running, StepRow, RunningRow, MenuLine } from "activity.slint";
-export { ActionRow, Palette, Theme, Advanced, Source, SourceState, Trial, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, LanguageRow, VoiceRow, SearchState, Fact, TypedPart, KeySign, OrbFace, HistoryRow, CameraState, Leaving, Doings, Running, StepRow, RunningRow, MenuLine }
+export { Connected, ActionRow, Palette, Theme, Advanced, Source, SourceState, Trial, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, LanguageRow, VoiceRow, SearchState, Fact, TypedPart, KeySign, OrbFace, HistoryRow, CameraState, Leaving, Doings, Running, StepRow, RunningRow, MenuLine }
 
 export enum Command { ask, talk, open, settings, about, licences, updates, project, pause, resume, stop, quit }
 
@@ -175,6 +175,8 @@ export component CardWindow inherits Window {
     background: transparent;
     width: 520px;
     in property <bool> is-question <=> view.is-question;
+    in property <bool> from-outside <=> view.from-outside;
+    in property <string> yes <=> view.yes;
     in property <string> headline <=> view.title;
     in property <string> reason <=> view.reason;
     in property <[Fact]> facts <=> view.facts;
@@ -347,6 +349,17 @@ export component SettingsWindow inherits Framed {
     callback install-search <=> view.install-search;
     callback cancel-search <=> view.cancel-search;
     callback remove-search <=> view.remove-search;
+    in property <bool> agents-possible <=> view.agents-possible;
+    in property <bool> agents-on <=> view.agents-on;
+    in property <string> agents-claude <=> view.agents-claude;
+    in property <string> agents-codex <=> view.agents-codex;
+    in property <bool> agents-blocked <=> view.agents-blocked;
+    in property <string> agents-problem <=> view.agents-problem;
+    in property <[Connected]> agents-connected <=> view.agents-connected;
+    callback set-agents <=> view.set-agents;
+    callback copy-agent-line <=> view.copy-agent-line;
+    callback end-agent <=> view.end-agent;
+    callback allow-agents <=> view.allow-agents;
     view := SettingsView { }
 }
 

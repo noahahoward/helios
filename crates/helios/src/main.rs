@@ -9,6 +9,8 @@ mod draw;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod files;
 #[cfg(all(debug_assertions, target_os = "macos"))]
+mod guest_trial;
+#[cfg(all(debug_assertions, target_os = "macos"))]
 mod hands;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod heard;
@@ -27,6 +29,8 @@ mod trial;
 #[cfg(all(target_os = "macos", debug_assertions))]
 mod voices;
 
+#[cfg(target_os = "macos")]
+mod guests;
 #[cfg(target_os = "macos")]
 mod parts;
 
@@ -75,6 +79,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return trial::run();
     }
     #[cfg(debug_assertions)]
+    if std::env::args().nth(1).as_deref() == Some("--guest-trial") {
+        return guest_trial::run();
+    }
+    #[cfg(debug_assertions)]
     if std::env::args().nth(1).as_deref() == Some("--hear-both") {
         return heard::run();
     }
@@ -117,7 +125,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // What another agent starts to use the tools of Helios. It only passes messages on to the Helios that runs.
     if std::env::args().nth(1).as_deref() == Some("--mcp") {
-        helios_mcp::relay_stdio(&helios_mcp::socket(&paths::run()), &helios_mcp::tools(&helios_fast::games::names()));
+        helios_mcp::relay_stdio(&helios_mcp::socket(&paths::run()), &helios_mcp::tools());
         return Ok(());
     }
     if std::env::args().nth(1).as_deref() == Some("--leave-login") {
@@ -155,9 +163,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let system = parts::system(&settings)?;
     // A film is written down by the model of dictation, the same one, so that the user's choice counts for both.
     let ear = system.voice.as_ref().and_then(|voice| voice.dictation.as_ref()).map(|shelf| shelf.keeper().clone());
-    let answers = move |given: helios_ui::Given| {
+    // For other agents. It listens only while the switch of the settings is on.
+    let bridge = std::sync::Arc::new(guests::Bridge::default());
+    let server = guests::server(bridge.clone(), &paths::run());
+    let others = server.clone();
+    let mut stops_others = None;
+    let answers = |given: helios_ui::Given| {
         let arbiter = given.arbiter.clone();
         let screen = parts::screen(&kept, screen, &given.signal, given.approvals, given.arbiter, Some(given.cursor));
+        // Escape and every other stop end what other agents do, until the user allows them again.
+        let (signal, ends) = (given.signal.clone(), others.clone());
+        stops_others = Some(given.signal.on_trip(move |_| ends.stop()));
+        let (files, keys) = (helios_agent::answers::Hands::files(hands.as_ref()), kept.clone());
+        let lends = screen.clone();
         let mut answers = helios_agent::Answers::new(engines, hands, given.signal, kept)
             .with_screen(screen)
             .with_journal(paths::logs())
@@ -173,10 +191,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(thinker) = thinker {
             answers = answers.with_thinker(thinker);
         }
-        Some(std::sync::Arc::new(answers) as _)
+        let answers = std::sync::Arc::new(answers);
+        bridge.open(helios_agent::guests::Guests::new(helios_agent::guests::Parts {
+            screen: lends,
+            files,
+            moments: Some(answers.clone()),
+            shows: given.guests,
+            is_ours: std::sync::Arc::new(move |combo| guests::is_ours(&keys, combo)),
+        }));
+        Some(std::sync::Arc::new(guests::GivesWay { tasks: answers, server: others, signal }) as _)
     };
     let beside = helios_agent::aside::Aside::new(shelf.keeper().clone(), settings.clone()).with_journal(paths::logs()).with_progress(progress);
     let app = helios_ui::App::new(system, settings, Some(shelf), Some(search), answers)?;
+    app.connect_agents(std::rc::Rc::new(guests::Switch(server.clone())));
     app.set_aside(beside);
     app.follow_steps(traced);
     app.follow_reminders(reminders);
@@ -186,6 +213,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     app.connect_outside(known, outside_search);
     app.start(is_quiet);
     slint::run_event_loop_until_quit()?;
+    // Takes the socket away and ends whatever another agent still has open.
+    let _ = server.switch(false);
+    drop(stops_others);
     Ok(())
 }
 

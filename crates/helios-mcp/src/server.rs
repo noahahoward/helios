@@ -137,14 +137,17 @@ impl Server {
             return Ok(());
         }
         let ended = state.running();
-        for link in std::mem::take(&mut state.links).into_values() {
+        let mut gone = vec![];
+        for (connection, link) in std::mem::take(&mut state.links) {
             let _ = link.stream.shutdown(Shutdown::Both);
+            gone.push(connection);
         }
         // Wakes the thread that waits for the next one, which then ends.
         let _ = UnixStream::connect(&self.socket);
         let _ = fs::remove_file(&self.socket);
         drop(state);
         ended.iter().for_each(Stop::trip);
+        gone.into_iter().for_each(|connection| self.shared.serves.gone(connection));
         Ok(())
     }
 
@@ -191,13 +194,29 @@ impl Server {
         self.shared.state().links.values().map(|link| link.who.clone()).collect()
     }
 
-    /// Before a task of Helios uses the screen. False while an outside call has it: `stop` ends that one.
+    /// Before a task of Helios uses the screen. The user's own request wins: the outside call that has it, or that has a
+    /// question open, is ended, and none gets in until `give_screen`. Nothing else of that program is taken back. False as long as
+    /// that call has not returned; ask again in a moment.
     pub fn take_screen(&self) -> bool {
-        self.shared.state().gate.take_screen(Holder::Helios)
+        let (is_ours, ended) = {
+            let mut state = self.shared.state();
+            if state.gate.claim() {
+                (true, vec![])
+            } else {
+                let holder = match state.gate.screen() {
+                    Some(Holder::Outside(connection)) => Some(connection),
+                    _ => None,
+                };
+                let both = [holder, state.gate.asking()];
+                (false, both.into_iter().flatten().filter_map(|connection| state.calls.get(&connection).cloned()).collect())
+            }
+        };
+        ended.iter().for_each(Stop::trip);
+        is_ours
     }
 
     pub fn give_screen(&self) {
-        self.shared.state().gate.give_screen(Holder::Helios);
+        self.shared.state().gate.unclaim();
     }
 }
 
@@ -326,9 +345,11 @@ impl Shared {
             state.gate.close(connection);
             state.links.remove(&connection)
         };
-        if let Some(running) = gone.and_then(|link| link.running) {
+        let Some(link) = gone else { return }; // the switch has told it already
+        if let Some(running) = link.running {
             running.stop.trip();
         }
+        self.serves.gone(connection);
     }
 
     /// Keeps what the other side calls itself, cut short and without signs that could disguise it.
