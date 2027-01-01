@@ -691,6 +691,12 @@ impl Hand {
         if self.approvals.is_open() {
             return Err(Problem::new(ErrorCode::Stopped)); // nothing moves while the user is being asked
         }
+        if scene.is_name_out_of_sight(action) {
+            return Ok(refused(
+                scene,
+                "the name of that file or folder is out of sight, and only by its name it can be dragged or dropped on. Scroll to it first.",
+            ));
+        }
         if scene.is_closed && !matches!(action, Action::OpenApp(_)) {
             return Ok(closed(scene));
         }
@@ -825,6 +831,7 @@ impl Hand {
             let _ = cursor.lead(at, around); // the pointer is there already
         }
         let before = Seen::of(&now);
+        let would_lie = now.would_lie(&action);
         work.used.insert(work.app.id.clone());
         let leaves_menu = now.tree.menu_is_open && now.targets(&action).is_ok_and(|(element, _)| element.is_some_and(|element| element.role == Role::MenuItem));
         let home = work.app.clone();
@@ -834,8 +841,14 @@ impl Hand {
         let link = if let Action::Click(on) = &action { now.element(on) } else { None };
         work.leaves = link.filter(|link| leads_away(link)).map(|_| now.whereabouts());
         let mut outcome = self.look(work, &action, &step.expect, (&before, front, leaves_menu), stop);
-        if let (Ok(outcome), Action::DragAt { .. }) = (&mut outcome, &action) {
-            self.weigh_drag(work, &now, outcome);
+        if let (Ok(outcome), Action::DragAt { .. } | Action::Drag { .. }) = (&mut outcome, &action) {
+            // The disk knows better than any window whether a file has arrived.
+            if self.have_arrived(&would_lie, stop)? {
+                let folder = would_lie[0].parent().and_then(std::path::Path::file_name).map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                (outcome.verdict, outcome.line) = (Verdict::Confirmed, format!("confirmed: it lies in \"{}\" now", helios_actions::text::clean(&folder)));
+            } else if matches!(action, Action::DragAt { .. }) {
+                self.weigh_drag(work, &now, outcome, stop)?;
+            }
         }
         // Some apps, such as GarageBand, say yes to a press by name and do nothing. Then it is clicked like a person would do it.
         if first.level == Level::Low

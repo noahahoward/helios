@@ -571,7 +571,8 @@ fn judge(facts: &Facts, effect: &Effect) -> Vec<Found> {
             // Perhaps a file, perhaps only a card on a board. A slider that stays on itself is neither.
             _ if (facts.in_web_page || group.is_some()) && !is_finder(facts) && !stays_on_slider(facts) => ask("a file goes out", Share),
             None if is_finder(facts) => ask("lands somewhere", Install),
-            _ if facts.end.is_none() => ask("lands somewhere", Category::Unknown),
+            // In a picture an unknown end is asked about already, and after whatever worse is known about it.
+            _ if facts.end.is_none() || facts.is_end_unknown && matches!(facts.action, Action::Drag { .. }) => ask("lands somewhere", Category::Unknown),
             _ => vec![],
         },
         Effect::Save(name) => match facts.place {

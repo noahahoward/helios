@@ -6,15 +6,23 @@ use crate::{
     scene::{Scene, Spot, as_target},
 };
 use helios_actions::{Action, Role, Step, is_known_control};
-use helios_core::{Epoch, ErrorCode, Point, Problem, Rect, Result};
+use helios_core::{Epoch, ErrorCode, Point, Problem, Rect, Result, StopToken};
 use helios_platform::{Element, State};
-use std::{cell::Cell, time::Instant};
+use std::{
+    cell::Cell,
+    path::PathBuf,
+    thread,
+    time::{Duration, Instant},
+};
 
 /// So far apart the two ends are at least. Less is a click, which is judged otherwise.
 const LEAST_WAY: f64 = 5.0;
 /// So far down a window its title bar surely reaches.
 const TITLE_BAR: f64 = 28.0;
 const SAME_PLACE: f64 = 2.0;
+/// So long an app may take to show what a drag has done, and a file to arrive.
+const SHOWS_A_DRAG: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 1500 });
+const ARRIVES: Duration = Duration::from_millis(if cfg!(test) { 900 } else { 3000 });
 
 /// A thing that only holds others. Asked what lies there, a Mac does not name it.
 fn is_box(element: &Element) -> bool {
@@ -220,7 +228,7 @@ impl Hand {
 
     /// A drag counts only if something has moved: the window, the thing that was taken, something in the list, or the picture at both ends. That a thing is
     /// chosen now says nothing, because the press alone does that.
-    pub(super) fn weigh_drag(&self, work: &mut Work, before: &Scene, outcome: &mut Outcome) {
+    pub(super) fn weigh_drag(&self, work: &mut Work, before: &Scene, outcome: &mut Outcome, stop: StopToken) -> Result<()> {
         let frame = |scene: &Scene| scene.tree.window.as_ref().map(|window| window.frame);
         if before.moves_window {
             let has_moved = frame(before).zip(frame(&outcome.scene)).is_some_and(|(old, now)| (now.x - old.x).hypot(now.y - old.y) > SAME_PLACE);
@@ -229,9 +237,9 @@ impl Hand {
             } else {
                 (Verdict::NoEffect, "nothing has moved: the window is where it was".into())
             };
-            return;
+            return Ok(());
         }
-        let (Some(spot), Some(view)) = (&before.spot, &before.view) else { return };
+        let (Some(spot), Some(view)) = (&before.spot, &before.view) else { return Ok(()) };
         let taken = spot.hit.as_ref().filter(|hit| !is_box(hit));
         // Only what touches an end or lies between the two counts: a clock that runs elsewhere in the window says nothing.
         let end = before.landing.as_ref().map_or(spot.at, |landing| landing.at);
@@ -244,9 +252,18 @@ impl Hand {
             };
             scene.tree.elements.iter().filter(|element| element.frame.overlap(&way).is_some()).map(line).collect::<Vec<_>>()
         };
-        let has_left = taken.and_then(|taken| Some((taken, self.fresh(taken)?))).is_some_and(|(old, now)| !is_at(old, &now));
+        let has_left = || taken.and_then(|taken| Some((taken, self.fresh(taken)?))).is_some_and(|(old, now)| !is_at(old, &now));
+        // Some apps show a good while later what has become of it.
+        let (was, until) = (shape(before), Instant::now() + SHOWS_A_DRAG);
+        while !has_left() && shape(&outcome.scene) == was && Instant::now() < until {
+            self.signal.check(stop)?;
+            thread::sleep(Duration::from_millis(50));
+            if let Ok(now) = self.read(&work.app) {
+                outcome.scene = now;
+            }
+        }
         let is_pictured = || view.shows_another(spot.at) && before.landing.as_ref().is_some_and(|landing| view.shows_another(landing.at));
-        if has_left || shape(before) != shape(&outcome.scene) {
+        if has_left() || was != shape(&outcome.scene) {
             if outcome.verdict == Verdict::NoEffect {
                 (outcome.verdict, outcome.line) = (Verdict::Unexpected, "something has moved. Look at it: is this what you wanted?".into());
             }
@@ -256,6 +273,22 @@ impl Hand {
         } else {
             work.wants_hold.insert(work.app.id.clone());
             (outcome.verdict, outcome.line) = (Verdict::NoEffect, "nothing has moved. Do not say that it is done".into());
+        }
+        Ok(())
+    }
+
+    /// Whether all of these files are there, given a moment for it. None at all is no.
+    pub(super) fn have_arrived(&self, files: &[PathBuf], stop: StopToken) -> Result<bool> {
+        let until = Instant::now() + ARRIVES;
+        loop {
+            self.signal.check(stop)?;
+            if files.is_empty() || files.iter().all(|file| file.exists()) {
+                return Ok(!files.is_empty());
+            }
+            if Instant::now() >= until {
+                return Ok(false);
+            }
+            thread::sleep(Duration::from_millis(30));
         }
     }
 }

@@ -69,24 +69,34 @@ fn mentioned(what: &str, labels: impl Iterator<Item = String>) -> Option<String>
         let bare = text.split_whitespace().map(|word| word.trim_matches(|sign: char| !sign.is_alphanumeric()).to_string());
         bare.filter(|word| !word.is_empty()).collect::<Vec<_>>()
     };
-    let said: Vec<String> = words(what)
-        .into_iter()
-        .take_while(|word| !BESIDE.contains(&word.as_str()) && !["in", "on", "of", "at", "for", "with", "that", "like", "as"].contains(&word.as_str()))
-        .collect();
-    if said.iter().any(|word| ["empty", "space", "gap", "area"].contains(&word.as_str())) {
+    let said = words(what);
+    // Here the thing itself ends and what is said about it begins.
+    let is_turn =
+        |word: &String| BESIDE.contains(&word.as_str()) || ["in", "on", "of", "at", "for", "with", "that", "like", "as", "to"].contains(&word.as_str());
+    let subject = said.iter().position(is_turn).unwrap_or(said.len());
+    if said[..subject].iter().any(|word| ["empty", "space", "gap", "area"].contains(&word.as_str())) {
         return None;
     }
-    let mut found: Vec<(String, Vec<String>)> = vec![];
-    for label in labels {
-        let parts = words(&label);
+    let labels: Vec<(String, Vec<String>)> = labels.map(|label| (label.clone(), words(&label))).filter(|(_, parts)| !parts.is_empty()).collect();
+    let mut found: Vec<(&String, &Vec<String>, usize)> = vec![];
+    for (label, parts) in &labels {
         let is_kind = parts.iter().all(|part| KINDS.contains(&part.as_str()) || part.chars().count() < 3);
-        if !is_kind && said.windows(parts.len()).any(|run| run == parts) && !found.iter().any(|(other, _)| *other == label) {
-            found.push((label, parts));
+        // It begins before the turn. A name may have such a small word in it: "Notes for Bob".
+        let at = said.windows(parts.len()).position(|run| run == parts).filter(|at| *at < subject);
+        if let Some(at) = at.filter(|_| !is_kind && !found.iter().any(|(other, ..)| *other == label)) {
+            found.push((label, parts, at));
         }
     }
     // "Bread" stands in "Bread and milk": the longer name is meant. Two that have nothing to do with each other leave it open.
-    let (longest, parts) = found.iter().max_by_key(|(_, parts)| parts.len())?;
-    found.iter().all(|(_, other)| parts.windows(other.len()).any(|run| run == other)).then(|| longest.clone())
+    let (longest, parts, at) = *found.iter().max_by_key(|(_, parts, _)| parts.len())?;
+    let is_one = found.iter().all(|(_, other, _)| parts.windows(other.len()).any(|run| run == *other));
+    // Around it only words for kinds of things may stand. Any other would be a part of a name that is not in the list: "Archive old".
+    let is_plain = |word: &String| KINDS.contains(&word.as_str()) || ["this", "my", "a", "an", "called", "named"].contains(&word.as_str());
+    let end = at + parts.len();
+    let is_whole = said[..at].iter().all(is_plain) && said[end..].iter().take_while(|word| !is_turn(word)).all(is_plain);
+    // "Notes for Carl", and the list has "Notes" and "Notes for Bob": such names go on with a small word here, so this one may do so too.
+    let goes_on = |next: &String| labels.iter().any(|(_, other)| other.len() > parts.len() && other[..parts.len()] == parts[..] && other[parts.len()] == *next);
+    (is_one && is_whole && !said.get(end).is_some_and(goes_on)).then(|| longest.clone())
 }
 
 /// Where the one thing with the quoted name is, in thousandths of the picture. None if nothing is quoted, if the name only says where something else is, or
@@ -189,7 +199,7 @@ mod tests {
 
     #[test]
     fn what_is_mentioned_without_quotes() {
-        let labels = ["report.txt", "Archive", "Bread", "Bread and milk", "list", "Done", "To do", "x"];
+        let labels = ["report.txt", "Archive", "Bread", "Bread and milk", "list", "Done", "To do", "x", "Notes", "Notes for Bob"];
         for (what, name) in [
             ("the row report.txt at the bottom of the list view", Some("report.txt")),
             ("the row Archive above it in the list view", Some("archive")),
@@ -202,6 +212,13 @@ mod tests {
             ("the list", None),
             ("the red circle", None),
             ("fat letter D for done", None),
+            // The longer name, also with one of the small words in it, and no name that only begins like the one that is said.
+            ("the file Notes for Bob", Some("notes for bob")),
+            ("the file Notes", Some("notes")),
+            ("the file Notes for Carl", None),
+            ("the folder Archive old", None),
+            ("old Archive", None),
+            ("the Archive folder in the sidebar", Some("archive")),
             ("the row x", None),
             ("", None),
         ] {

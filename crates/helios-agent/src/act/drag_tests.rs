@@ -839,7 +839,7 @@ fn a_row_nobody_knows_is_not_taken_for_the_list_around_it() {
     assert!(unknown.starts_with("lands somewhere") && !unknown.contains(&folder.0.display().to_string()), "{unknown}");
 }
 
-/// By number the same holds as in the picture: a row nobody knows is not taken for the folder that is shown. And a file whose name is out of sight is known.
+/// By number the same holds as in the picture: a row nobody knows is not taken for the folder that is shown.
 #[test]
 fn by_number_a_row_nobody_knows_is_asked_about_as_well() {
     let folder = Folder::new("number-unknown");
@@ -856,9 +856,6 @@ fn by_number_a_row_nobody_knows_is_asked_about_as_well() {
     };
     let row = || lies(Role::Row, "Team", (20.0, 190.0, 300.0, 20.0));
     assert!(run(vec![row()]).starts_with("lands somewhere"), "{}", run(vec![row()]));
-    let hidden = Element { depth: 1, visible: None, ..kept(Role::Field, "Archive", (900.0, 192.0, 60.0, 16.0), &folder.0.join("Archive")) };
-    let known = run(vec![row(), hidden]);
-    assert!(known.contains("Archive"), "{known}");
 }
 
 /// Another window lies over the row. The place is refused as it was given, and not moved to a name that lies free.
@@ -873,4 +870,87 @@ fn an_end_under_another_window_is_not_moved_to_a_name() {
     s.b.screen.world().covers = Some(Rect::new(WINDOW.x + 350.0, WINDOW.y + 180.0, 200.0, 40.0));
     let outcome = s.click(drag((90.0, 70.0), (400.0, 200.0)));
     nothing_dropped(&s, (90.0, 70.0), &outcome.line);
+}
+
+/// The Finder had moved the file and showed it a moment later. It was told that nothing had moved, and the next step was to look for a file that was gone.
+#[test]
+fn a_file_that_has_arrived_is_known_by_the_disk() {
+    let folder = Folder::new("arrives");
+    for by_number in [false, true] {
+        let row = |label: &str, y: f64| kept(Role::Row, label, (20.0, y, 200.0, 20.0), &folder.0.join(label));
+        let mut s = sees(FINDER, vec![row("report.txt", 60.0), row("Archive", 190.0)]);
+        s.cards(Answer::Once, |_, _| ());
+        let (from, to) = (folder.0.join("report.txt"), folder.0.join("Archive/report.txt"));
+        let (late_from, late_to) = (from.clone(), to.clone());
+        // The window shows nothing of it at all.
+        s.b.input.on_drag(move |_, _, is_released| {
+            if is_released {
+                let (from, to) = (late_from.clone(), late_to.clone());
+                thread::spawn(move || {
+                    thread::sleep(Duration::from_millis(300));
+                    std::fs::rename(from, to).unwrap();
+                });
+            }
+        });
+        let outcome = s.click(if by_number { Action::Drag { from: "e1".into(), to: "e2".into() } } else { drag(FILE, ONTO) });
+        assert_eq!((outcome.verdict, outcome.line.as_str()), (Verdict::Confirmed, "confirmed: it lies in \"Archive\" now"));
+        std::fs::rename(to, from).unwrap();
+    }
+}
+
+/// An app that shows a little later what a drag has done.
+#[test]
+fn a_change_that_shows_a_moment_later_is_waited_for() {
+    let mut s = sees(TEXTEDIT, vec![lies(Role::Row, "One", (20.0, 100.0, 200.0, 20.0)), lies(Role::Row, "Two", (20.0, 130.0, 200.0, 20.0))]);
+    let screen = s.b.screen.clone();
+    s.b.input.on_drag(move |_, _, is_released| {
+        if is_released {
+            let screen = screen.clone();
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(250));
+                moves_to(&mut screen.world(), "One", (20.0, 150.0));
+            });
+        }
+    });
+    let outcome = s.click(drag((60.0, 110.0), (60.0, 140.0)));
+    assert_ne!(outcome.verdict, Verdict::NoEffect, "{}", outcome.line);
+}
+
+/// A row nobody knows, in every app that lists files, and whatever part of the row is named. The list around it lies where others see it.
+#[test]
+fn an_unknown_row_is_asked_about_in_every_app_and_by_every_part_of_it() {
+    let folder = Folder::new("parts");
+    for app in [FINDER, "com.example.files"] {
+        for (part, by_number) in [(Role::Row, true), (Role::Cell, true), (Role::Text, true), (Role::Image, true), (Role::Cell, false)] {
+            let window = vec![
+                kept(Role::Row, "report.txt", (20.0, 60.0, 200.0, 20.0), &folder.0.join("report.txt")),
+                lies(Role::Row, "Team", (20.0, 190.0, 300.0, 20.0)),
+                Element { depth: 1, ..lies(if part == Role::Row { Role::Text } else { part }, "Team", (50.0, 192.0, 60.0, 16.0)) },
+                kept(Role::List, "Files", (0.0, 40.0, 400.0, 500.0), &folder.0),
+            ];
+            let mut s = sees(app, window);
+            let count = s.cards(Answer::No, |_, _| ());
+            let onto = if part == Role::Row { "e2" } else { "e3" };
+            let outcome = s.click(if by_number { Action::Drag { from: "e1".into(), to: onto.into() } } else { drag(FILE, (70.0, 200.0)) });
+            assert_eq!((count.load(SeqCst), outcome.verdict), (1, Verdict::Declined), "{app} {part:?} {by_number}: {}", outcome.line);
+        }
+    }
+}
+
+/// The name of the folder is scrolled out of sight. Let go on the rest of its row, the file would land beside it, and not where the card says.
+#[test]
+fn a_folder_whose_name_is_out_of_sight_takes_nothing() {
+    let folder = Folder::new("out-of-sight");
+    for action in [drag(FILE, (300.0, 200.0)), Action::Drag { from: "e1".into(), to: "e2".into() }] {
+        let window = vec![
+            kept(Role::Row, "report.txt", (20.0, 60.0, 200.0, 20.0), &folder.0.join("report.txt")),
+            lies(Role::Row, "Archive", (20.0, 190.0, 400.0, 20.0)),
+            Element { depth: 1, visible: None, ..kept(Role::Field, "Archive", (-200.0, 192.0, 60.0, 16.0), &folder.0.join("Archive")) },
+        ];
+        let mut s = sees(FINDER, window);
+        s.cards(Answer::Once, |_, _| ());
+        let outcome = s.click(action.clone());
+        assert!(outcome.verdict == Verdict::Refused && outcome.line.contains("out of sight"), "{action:?}: {}", outcome.line);
+        nothing_dropped(&s, FILE, &outcome.line);
+    }
 }

@@ -416,8 +416,9 @@ impl Scene {
             is_english: moment.is_english,
             moves_window: self.moves_window,
             stays_on_target: element.zip(end_element).is_some_and(|(one, other)| is_the_same(one, other) && is_at(one, other)),
-            is_end_unknown: matches!(action, Action::DragAt { .. })
-                && self.landing.as_ref().is_none_or(|spot| spot.is_unread || spot.hit.as_ref().is_none_or(|hit| is_unnamed(hit) && !spot.was_read)),
+            is_end_unknown: self.ends_at(action, end_element).is_some_and(|at| self.is_riddle(at, end_element))
+                || matches!(action, Action::DragAt { .. })
+                    && self.landing.as_ref().is_none_or(|spot| spot.is_unread || spot.hit.as_ref().is_none_or(|hit| is_unnamed(hit) && !spot.was_read)),
         };
         Ok(judge(&facts))
     }
@@ -461,6 +462,44 @@ impl Scene {
         }
     }
 
+    /// The place where a drag lets go.
+    fn ends_at(&self, action: &Action, end: Option<&Element>) -> Option<Point> {
+        match action {
+            Action::DragAt { .. } => self.landing.as_ref().map(|landing| landing.at),
+            Action::Drag { .. } => end?.visible.map(|part| part.center()),
+            _ => None,
+        }
+    }
+
+    /// Where files are listed: whether a row lies there of which nobody can tell which file it is. It may be a folder itself, so the folder around it is no
+    /// answer. Every way of dragging asks here, whatever part of the row was named.
+    fn is_riddle(&self, at: Point, end: Option<&Element>) -> bool {
+        let has_files = || self.tree.elements.iter().any(|one| one.file.is_some() && !one.in_page);
+        let lies_there = |one: &Element| one.visible.is_some_and(|part| part.contains(at));
+        let is_unknown = |one: &Element| one.role == Role::Row && !one.in_page && lies_there(one) && self.file_of(one).is_none();
+        end.is_none_or(|end| end.file.is_none()) && self.tree.elements.iter().chain(end).any(is_unknown) && has_files()
+    }
+
+    /// Whether one end of this drag lies in the row of a file whose name is scrolled out of sight. Only by its name it is taken, and takes something in.
+    pub(crate) fn is_name_out_of_sight(&self, action: &Action) -> bool {
+        let hides = |at: Point| {
+            let row = self.tree.elements.iter().find(|one| one.visible.is_some_and(|part| part.contains(at)) && self.name_in_row(one).is_some());
+            row.and_then(|row| self.name_in_row(row)).is_some_and(|name| name.visible.is_none())
+        };
+        let Ok((element, end)) = self.targets(action) else { return false };
+        let start = match (action, &self.view) {
+            (Action::DragAt { from, .. }, Some(view)) => Some(view.place(from.0, from.1)),
+            (Action::Drag { .. }, _) => element.and_then(|element| element.visible).map(|part| part.center()),
+            _ => None,
+        };
+        let stop = match (action, &self.view) {
+            (Action::DragAt { to, .. }, Some(view)) => Some(view.place(to.0, to.1)),
+            (Action::Drag { .. }, _) => end.and_then(|end| end.visible).map(|part| part.center()),
+            _ => None,
+        };
+        start.into_iter().chain(stop).any(hides)
+    }
+
     /// Whether something in the window itself, and not in a page, stands for a file there.
     pub(crate) fn is_file_at(&self, at: Point) -> bool {
         self.tree.elements.iter().any(|one| !one.in_page && one.file.is_some() && one.visible.is_some_and(|part| part.contains(at)))
@@ -485,6 +524,14 @@ impl Scene {
         named.all(|other| other.file == first.file).then_some(first)
     }
 
+    /// Where each file that is dragged would lie afterwards, if all of them and the folder are known. Empty if not, and if something is there already.
+    pub(crate) fn would_lie(&self, action: &Action) -> Vec<PathBuf> {
+        let Some(folder) = self.goes_to(action) else { return vec![] };
+        let element = self.targets(action).ok().and_then(|(element, _)| element);
+        let there = self.files(action, element).into_iter().map(|file| Some(Path::new(&folder).join(Path::new(&file.path).file_name()?)));
+        there.collect::<Option<Vec<_>>>().filter(|all| all.iter().all(|file| !file.exists())).unwrap_or_default()
+    }
+
     /// The folder in which something lands, as the rules judge it. For the card.
     pub(crate) fn goes_to(&self, action: &Action) -> Option<String> {
         let (_, end) = self.targets(action).ok()?;
@@ -502,7 +549,7 @@ impl Scene {
         if matches!(action, Action::DragAt { .. }) {
             return self.lies_in(end);
         }
-        if end.is_some_and(|end| end.role == Role::Row && self.file_of(end).is_none()) {
+        if self.ends_at(action, end).is_some_and(|at| self.is_riddle(at, end)) {
             return None; // it may be a folder itself
         }
         let shown = || self.tree.elements.iter().find(|element| matches!(element.role, Role::List | Role::Table | Role::Area) && element.file.is_some());
@@ -523,9 +570,7 @@ impl Scene {
         if self.tree.truncated || landing.is_unread {
             return None;
         }
-        // A row that nobody can tell may be a folder itself, so the folder around it is no answer.
-        let is_riddle = |one: &Element| one.role == Role::Row && one.visible.is_some_and(|part| part.contains(at)) && self.file_of(one).is_none();
-        if self.tree.elements.iter().chain(end).any(is_riddle) {
+        if self.is_riddle(at, end) {
             return None;
         }
         let area = |one: &Element| one.visible.map_or(f64::MAX, |part| part.width * part.height);
