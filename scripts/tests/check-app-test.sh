@@ -14,6 +14,11 @@ fresh() {
 }
 run() { scripts/check-app.sh "$work/Helios.app" > "$work/said" 2>&1; echo $?; }
 fresh; check "a proper app passes" "$(run)" 0
+fresh; echo key > "$work/Helios.app/Contents/Resources/update-signers"; check "the keys for updates belong to it" "$(run)" 0
+# In a copy of the project that has such a file, an app without it is refused.
+mkdir -p "$work/project/scripts" "$work/project/App"; cp scripts/check-app.sh "$work/project/scripts/"; echo key > "$work/project/App/update-signers"
+fresh; check "an app without the keys is refused" "$("$work/project/scripts/check-app.sh" "$work/Helios.app" 2>&1 | grep -c update-signers)" 1
+echo key > "$work/Helios.app/Contents/Resources/update-signers"; check "and with them it passes" "$("$work/project/scripts/check-app.sh" "$work/Helios.app" > /dev/null 2>&1; echo $?)" 0
 for file in Resources/symbols.html Resources/Lab/drag.html Helpers/helios-fixture MacOS/trial Resources/Play/other.html Resources/ThirdParty/notes.md; do
   fresh; mkdir -p "$(dirname "$work/Helios.app/Contents/$file")"; echo x > "$work/Helios.app/Contents/$file"
   check "$file is refused" "$(run) $(grep -c "$file" "$work/said")" "1 1"

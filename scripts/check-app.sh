@@ -10,10 +10,14 @@ app=${1:-}
 [ -d "$app/Contents" ] || { sed -n '2,7s/^# \{0,1\}//p' "$0" >&2; exit 64; }
 bad=0
 # The app, its helpers, its pictures, the texts of licences, the game it plays by itself, and what installs, updates and removes it.
-allowed='^Contents/(Info\.plist|PkgInfo|_CodeSignature/CodeResources|MacOS/Helios|Helpers/(helios-download|helios-connect|helios-guard|llama-server)|Resources/(AppIcon\.icns|Assets\.car|engine-support\.json|(uninstall|update|sign-here|make-signing-identity)\.sh|Play/2048\.html|ThirdParty/[A-Za-z0-9._-]+\.txt))$'
+allowed='^Contents/(Info\.plist|PkgInfo|_CodeSignature/CodeResources|MacOS/Helios|Helpers/(helios-download|helios-connect|helios-guard|llama-server)|Resources/(AppIcon\.icns|Assets\.car|engine-support\.json|update-signers|(uninstall|update|sign-here|make-signing-identity)\.sh|Play/2048\.html|ThirdParty/[A-Za-z0-9._-]+\.txt))$'
 while IFS= read -r file; do
   [[ "$file" =~ $allowed ]] || { echo "It holds a file that no user needs: $file" >&2; bad=1; }
 done < <(cd "$app" && find Contents ! -type d | sort)
+# Without it, every later update would be taken without a signature.
+if [ -f "$(dirname "$0")/../App/update-signers" ] && [ ! -f "$app/Contents/Resources/update-signers" ]; then
+  echo "App/update-signers is not in it, so its updates would not be checked." >&2; bad=1
+fi
 # Only debug builds have these.
 tests='HELIOS_LAB|HELIOS_REPLAY|HELIOS_KEPT_PAGES|HELIOS_TRIAL_SECONDS|helios-trial-|helios --trial|helios --mac|helios-fixture|safe-password|kinds:'
 for program in "$app/Contents/MacOS/"* "$app/Contents/Helpers/"*; do
