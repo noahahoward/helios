@@ -58,6 +58,19 @@ fn a_number_that_stands_nowhere_is_not_typed_and_the_second_time_the_user_decide
     }
 }
 
+/// A no is a no: no second card for the same wish, and the task ends with it.
+#[test]
+fn a_no_to_such_a_number_holds_for_the_whole_wish() {
+    let again = [in_one_go("Opened it.", &OPENS, "look"), total("150.00"), total("150.00")];
+    let typed = |text: &str| format!(r#"{{"say":"","do":"type","on":"e4","text":"{text}","replace":true,"expect":""}}"#);
+    let (one, other) = (typed("151.00"), claims("I could not find the amount.", "not done"));
+    let b = mail("work-holds", &[&again[0], &again[1], &again[2], &one, &one, &other, &other]);
+    let seen = agrees(&b, crate::Answer::No);
+    from_here(&b, "enter the invoice into the expense form");
+    let cards = lock(&seen).iter().filter(|card| card.assessment.rule == crate::screen::UNSEEN_NUMBER).count();
+    assert_eq!((cards, holds(&b).as_str()), (1, ""));
+}
+
 /// What the user says, what follows from two numbers that stand there, small counts, and words of any kind are fine, and so is a text of several lines.
 #[test]
 fn numbers_with_a_source_are_typed_at_once() {
@@ -125,4 +138,107 @@ fn agrees(b: &Bench, answer: crate::Answer) -> Arc<Mutex<Vec<crate::Request>>> {
         });
     });
     seen
+}
+
+/// "But do not order it" is no second thing to do. It went on, and put another lamp into the basket.
+#[test]
+fn what_is_not_to_be_done_is_no_step_that_is_missing() {
+    let lamps = on("https://shop.example/", vec![control(Role::Button, "Add Cone", 0), control(Role::Button, "Order", 1)]);
+    let plan = in_one_go("Added it.", &[r#"{"do":"click","label":"Add Cone"}"#], "done");
+    let b = plans("work-not", lamps, &[&plan]);
+    b.screen.on_press("Add Cone", |world| world.tree.window.as_mut().unwrap().title = "Basket: Cone".into());
+    agrees(&b, crate::Answer::Once);
+    assert_eq!(from_here(&b, "put the cone lamp into the basket, but do not order it"), done("Added it."));
+    assert_eq!(b.asked().len(), 1);
+}
+
+/// What was worked out is the answer, and not what was done on the way to it.
+#[test]
+fn a_sum_that_was_worked_out_is_said() {
+    let sum = r#"{"kind":"use","work":"310.00 + 254.50 = 564.50","say":"Together they are $564.50.","steps":[],"then":"done"}"#;
+    let opens =
+        r#"{"kind":"use","work":"Open it to see the amount.","say":"I will open it.","steps":[{"do":"click","label":"Your invoice 2304"}],"then":"look"}"#;
+    let b = mail("work-sum", &[opens, sum]);
+    agrees(&b, crate::Answer::Once);
+    assert_eq!(from_here(&b, "how much are both invoices together?"), done("Together they are $564.50."));
+}
+
+/// Thirty days times five is no amount.
+#[test]
+fn a_number_is_not_worked_out_where_nobody_has_asked_for_that() {
+    let mut read = crate::checks::Read::default();
+    read.page("Total: $254.50. Please pay within 30 days. Lamp $49, delivery $12");
+    for (text, said, is_missing) in [
+        ("150.00", "enter the invoice", true),
+        ("61", "enter the invoice", true),
+        ("61", "enter what the lamp costs together with delivery", false),
+        ("509", "enter twice the amount", false),
+        ("254.5", "enter the invoice", false),
+    ] {
+        assert_eq!(read.unseen(text, said).is_some(), is_missing, "{text}: {said}");
+    }
+}
+
+/// A list with more pages is not all there is, and the model is told so in plain words.
+#[test]
+fn a_list_with_more_pages_is_said_to_be_only_a_part() {
+    for (more, is_part) in [
+        (control(Role::Text, "Page 1 of 4", 3), true),
+        (control(Role::Button, "Next page", 3), true),
+        (control(Role::Link, "Show more", 3), true),
+        (control(Role::Text, "Page 4 of 4", 3), false),
+        (Element { states: vec![Is::Disabled], ..control(Role::Button, "Next page", 3) }, false),
+        (control(Role::Text, "Read more about us", 3), false),
+    ] {
+        let label = more.label.clone();
+        let b = plans("work-pages", on("https://shop.example/", vec![control(Role::Button, "Mark Fox", 0), more]), &[&in_one_go("Did it.", &[], "done")]);
+        from_here(&b, "mark the customer who owes the most");
+        assert_eq!(b.asked()[0].contains("shows only a part"), is_part, "{label}");
+    }
+}
+
+/// The street was written into the field for the name, because that one was the only field on this page.
+#[test]
+fn what_is_to_be_changed_goes_into_the_field_that_is_called_so() {
+    let named = |value: &str| Element { value: Some(value.into()), ..control(Role::Field, "Name", 0) };
+    let types = |into: &str| in_one_go("Changed it.", &[&format!(r#"{{"do":"type","into":"{into}","text":"12 Hill Road"}}"#)], "done");
+    let b = plans("work-street", on(FORM, vec![named("Jo Park"), control(Role::Button, "Continue", 1)]), &[&types("Name"), &claims("No.", "not done")]);
+    agrees(&b, crate::Answer::Once);
+    from_here(&b, "change the street to 12 Hill Road");
+    assert_eq!(b.screen.world().find("Name").unwrap().value.as_deref(), Some("Jo Park"));
+    assert!(b.asked()[1].contains("speaks of \\\"the street\\\"") || b.asked()[1].contains("the street"), "{}", b.asked()[1]);
+    // By its very name, or an empty one, or the second time.
+    for (wish, script) in [("change the name to 12 Hill Road", vec![types("Name")]), ("change the street to 12 Hill Road", vec![types("Name"), types("Name")])]
+    {
+        let script: Vec<&str> = script.iter().map(String::as_str).collect();
+        let b = plans("work-street-ok", on(FORM, vec![named("Jo Park")]), &script);
+        agrees(&b, crate::Answer::Once);
+        from_here(&b, wish);
+        assert_eq!(b.screen.world().find("Name").unwrap().value.as_deref(), Some("12 Hill Road"), "{wish}");
+    }
+}
+
+/// "Go on to the page where I can check it": whether that page is there has to be looked at, and is not known from the plan.
+#[test]
+fn a_place_that_is_described_is_looked_at_before_it_is_done() {
+    let steps = || on("https://shop.example/", vec![control(Role::Button, "Continue", 0)]);
+    let go = in_one_go("Went on.", &[r#"{"do":"click","label":"Continue"}"#], "done");
+    let b = plans("work-place", steps(), &[&go, &go, &in_one_go("It is there.", &[], "done")]);
+    b.screen.on_press("Continue", |world| {
+        let window = world.tree.window.as_mut().unwrap();
+        window.title += " on";
+    });
+    agrees(&b, crate::Answer::Once);
+    from_here(&b, "go on to the page where I can check the order");
+    assert_eq!((b.asked().len(), b.screen.log().iter().filter(|line| line.contains("press")).count()), (3, 2));
+}
+
+/// What is not here but stood on another page is said to be there.
+#[test]
+fn a_name_from_another_page_is_told_with_its_page() {
+    let wrong = in_one_go("Opened it.", &[r#"{"do":"click","label":"Your invoice 2304"}"#], "look");
+    let b = mail("work-where", &[&in_one_go("Went there.", &[OPENS[1]], "look"), &wrong, &claims("No.", "not done")]);
+    agrees(&b, crate::Answer::Once);
+    from_here(&b, "enter the invoice into the expense form");
+    assert!(b.asked()[2].contains("It stood on") && b.asked()[2].contains("mail.example/inbox"), "{}", b.asked()[2]);
 }

@@ -206,6 +206,8 @@ impl Read {
     pub fn unseen(&self, text: &str, said: &str) -> Option<String> {
         /// With more numbers than this nearly everything is the sum of two of them.
         const MANY: usize = 40;
+        const CALCULATES: [&str; 14] =
+            ["twice", "double", "triple", "half", "times", "each", "per", "plus", "minus", "percent", "add", "subtract", "multiply", "divide"];
         let mut known: HashSet<String> = figures(said).into_iter().flat_map(|figure| figure.readings).collect();
         known.extend(self.known.iter().cloned());
         let values: Vec<f64> = known.iter().filter_map(|known| known.parse().ok()).collect();
@@ -213,10 +215,15 @@ impl Read {
             let is_it = |other: f64| (other - value).abs() < 0.005;
             let of_two = |one: &f64| values.iter().any(|other| is_it(one + other) || is_it(one - other));
             let multiple = |one: &f64| (2..=12).any(|times| is_it(one * f64::from(times)) || is_it(one / f64::from(times)));
-            values.len() <= MANY && values.iter().any(|one| of_two(one) || multiple(one)) || self.sums.iter().any(|sum| is_it(*sum))
+            values.len() <= MANY && values.iter().any(|one| of_two(one) || multiple(one))
         };
+        let is_sum = |value: f64| self.sums.iter().any(|sum| (sum - value).abs() < 0.005);
+        // Only where the user wants something worked out. Thirty days times five would be the amount of an invoice otherwise.
+        let calculates = crate::looks::weighs(said) || crate::looks::words(&said.to_lowercase()).any(|word| CALCULATES.contains(&word));
         let has_source = |figure: &Figure| {
-            figure.is_small || figure.readings.iter().any(|reading| known.contains(reading)) || figure.value.is_some_and(|(value, _)| follows(value))
+            figure.is_small
+                || figure.readings.iter().any(|reading| known.contains(reading))
+                || figure.value.is_some_and(|(value, _)| calculates && follows(value) || is_sum(value))
         };
         figures(text).into_iter().find(|figure| !has_source(figure)).map(|figure| figure.written)
     }

@@ -4,7 +4,7 @@ use crate::checks::Read;
 
 /// So many pages are kept, so many lines of each, and so long a line. What is on the screen now is told anyway.
 const PAGES: usize = 4;
-const LINES: usize = 40;
+const LINES: usize = 80;
 const LONGEST_LINE: usize = 240;
 
 #[derive(Default)]
@@ -14,13 +14,18 @@ pub(super) struct Memory {
     read: Read,
     /// What was typed in vain because of a number in it that stands nowhere.
     refused: Option<String>,
+    /// The same for a text that would have gone into a field of another name than the user has said.
+    misplaced: Option<String>,
 }
 
 impl Memory {
     /// A window was looked at. Nothing of a closed one gets here: it has no texts.
     pub(super) fn see(&mut self, scene: &Scene, words: &str) {
         self.read.page(words);
-        let tells = |element: &&Element| matches!(element.role, Role::Text | Role::Heading | Role::Row) && !element.label.trim().is_empty();
+        let tells = |element: &&Element| {
+            (matches!(element.role, Role::Text | Role::Heading | Role::Row) || element.in_page && matches!(element.role, Role::Button | Role::Link))
+                && !element.label.trim().is_empty()
+        };
         let lines = scene.tree.elements.iter().filter(tells).map(|element| clean(&element.label).chars().take(LONGEST_LINE).collect::<String>());
         let page = scene.page_in_front();
         let name = if page.is_empty() { scene.whereabouts().0 } else { page.to_string() };
@@ -46,6 +51,14 @@ impl Memory {
         self.pages.iter().filter_map(of).collect()
     }
 
+    /// The page or window on which something called this stood, if it is not among the words that are shown now.
+    pub(super) fn where_stood(&self, label: &str) -> Option<String> {
+        let label = label.trim().to_lowercase();
+        let holds = |(_, lines): &&(String, Vec<String>)| lines.iter().any(|line| line.to_lowercase() == label);
+        let (at, (name, _)) = self.pages.iter().enumerate().rev().find(|(_, page)| !label.is_empty() && holds(page))?;
+        (at + 1 < self.pages.len()).then(|| clean(name))
+    }
+
     /// The first number of this text that stands nowhere, neither in what was read nor in what the user has said, and does not follow from two that do.
     pub(super) fn unseen(&self, text: &str, by_user: &str) -> Option<String> {
         self.read.unseen(text, by_user)
@@ -54,6 +67,10 @@ impl Memory {
     /// Whether this was tried a moment ago and sent back.
     pub(super) fn is_tried_again(&mut self, text: &str) -> bool {
         self.refused.replace(text.to_string()).is_some_and(|before| before == text)
+    }
+
+    pub(super) fn is_misplaced_again(&mut self, text: &str) -> bool {
+        self.misplaced.replace(text.to_string()).is_some_and(|before| before == text)
     }
 
     pub(super) fn sum(&mut self, result: &str) {

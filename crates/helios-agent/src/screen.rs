@@ -407,9 +407,22 @@ impl Numbers {
 pub(crate) const UNSEEN_NUMBER: &str = "a number nobody has seen";
 
 const NOWHERE: &str = "stands nowhere";
-/// Whether a step was sent back because of a number in it.
-pub(crate) fn is_about_a_number(line: &str) -> bool {
-    line.starts_with("not done: ") && line.contains(NOWHERE)
+/// Whether a step was sent back because of what it would have typed. Nothing was done, and a new plan may know better.
+pub(crate) fn is_about_a_text(line: &str) -> bool {
+    line.starts_with("not done: ") && (line.contains(NOWHERE) || line.starts_with("not done: the user speaks of "))
+}
+
+fn is_browser(scene: &Scene) -> bool {
+    Group::of(&scene.tree.app.id.0) == Some(Group::Browser)
+}
+
+/// "Page 1 of 4", "1–20 of 312": more than what stands here.
+fn is_page_of_more(words: &str) -> bool {
+    let Some((before, after)) = words.split_once(" of ") else { return false };
+    let number = |text: &str| text.split(|sign: char| !sign.is_ascii_digit()).rfind(|part| !part.is_empty()).and_then(|part| part.parse::<u64>().ok());
+    let is_short = words.chars().count() <= 30;
+    let counts = before.starts_with("page ") || before.contains(['-', '–']) || before.starts_with("showing ");
+    is_short && counts && number(before).zip(number(after.split_whitespace().next().unwrap_or_default())).is_some_and(|(here, all)| here < all)
 }
 
 pub(crate) enum Aim {
@@ -1147,6 +1160,43 @@ impl Seat<'_> {
         self.memory.beside(shown)
     }
 
+    /// Where something of this name stood, if that is not in front now.
+    pub(crate) fn where_stood(&self, label: &str) -> Option<String> {
+        self.memory.where_stood(label)
+    }
+
+    /// Whether the window says itself that it shows only a part of a list: another page, or more to load.
+    pub(crate) fn shows_a_part(&self) -> Option<String> {
+        const MORE: [&str; 9] = ["next page", "next", "show more", "load more", "more results", "view more", "see more", "show all", "view all"];
+        let scene = self.scene()?;
+        let is_open =
+            |element: &&Element| !element.states.contains(&State::Disabled) && element.visible.is_some() && (element.in_page || element.role == Role::Text);
+        scene.tree.elements.iter().filter(is_open).map(|element| (element, clean(&element.label))).find_map(|(element, label)| {
+            let plain = label.trim().to_lowercase();
+            let is_button = matches!(element.role, Role::Button | Role::Link) && MORE.contains(&plain.trim_end_matches(['›', '»', '→', '>', ' ', '.', '…']));
+            (is_button || is_page_of_more(&plain)).then_some(label)
+        })
+    }
+
+    /// "Change the street", and the text would go over what stands in the field "Name". Sent back once: the right one may be on another page.
+    fn sends_back_a_field(&mut self, scene: &Scene, action: &Action) -> Option<String> {
+        let Action::Type { on, text, replace: true } = action else { return None };
+        let field = scene.element(on).filter(|field| field.role == Role::Field && !field.is_search && (field.in_page || !is_browser(scene)))?;
+        let holds = field.value.as_deref().is_some_and(|value| !value.trim().is_empty() && value.trim() != text.trim());
+        let what = crate::looks::to_change(self.work.by_user.lines().last()?)?;
+        let names: Vec<String> = std::iter::once(&field.label).chain(&field.names).chain(&field.identifier).flat_map(|name| telling(name)).collect();
+        let is_it = telling(&what).iter().any(|word| names.iter().any(|name| name.contains(word.as_str()) || word.contains(name.as_str())));
+        if self.work.is_for_program || !holds || is_it || self.memory.is_misplaced_again(text) {
+            return None;
+        }
+        Some(format!(
+            "not done: the user speaks of \"{}\", and this field is called \"{}\" and holds something already. Look for the right field. It may be on a page that comes later: then \
+             leave this one as it is and go on. Only if this really is the one, do the same again.",
+            clean(&what),
+            clean(&field.label)
+        ))
+    }
+
     /// What the calculator has found may be typed.
     pub(crate) fn knows_sum(&mut self, result: &str) {
         self.memory.sum(result);
@@ -1154,7 +1204,7 @@ impl Seat<'_> {
 
     /// A number for a form that stands nowhere is not typed: a model that has not found it makes one up. The line for the model, if it is sent back. The second
     /// time the user is asked, who may know better.
-    fn sends_back_a_number(&mut self, scene: &Scene, action: &Action, stop: StopToken) -> Option<String> {
+    fn sends_back_a_number(&mut self, scene: &Scene, action: &Action, stop: StopToken) -> Option<(String, Verdict)> {
         let Action::Type { on, text, .. } = action else { return None };
         let field = scene.element(on).filter(|field| field.role == Role::Field && !field.is_search)?;
         // What another program sends is not made up by a model of ours, and its cards show the text.
@@ -1167,9 +1217,12 @@ impl Seat<'_> {
         }
         let figure = self.memory.unseen(text, &self.work.by_user)?;
         if !self.memory.is_tried_again(text) {
-            return Some(format!(
-                "not done: {figure} {NOWHERE} in what you have seen, and the user has not said it. Never make up a number. Look where it stands, go back to that page if need \
+            return Some((
+                format!(
+                    "not done: {figure} {NOWHERE} in what you have seen, and the user has not said it. Never make up a number. Look where it stands, go back to that page if need \
                  be, and type it then. If it is nowhere, ask the user."
+                ),
+                Verdict::Refused,
             ));
         }
         let assessment = helios_actions::Assessment {
@@ -1179,16 +1232,10 @@ impl Seat<'_> {
             always_asks: true,
             takes_a_hand: false,
         };
-        let hand = &self.screen.hand;
-        let answer = hand.approvals.ask(hand.request(&self.work, scene, action, assessment), stop);
-        match answer {
-            answer if answer.is_yes() => None,
-            crate::Answer::Instead(words) => {
-                self.work.heard(&words);
-                Some("not done: the user wants something else instead.".into())
-            }
-            _ => Some(format!("not done: the user did not want {figure} there.")),
-        }
+        // Like every other card: a no holds, and so does no answer at all.
+        let hand = self.screen.hand.clone();
+        let request = hand.request(&self.work, scene, action, assessment);
+        hand.agreed_to(&mut self.work, request, stop).err().map(|why| (format!("not done: {why}."), Verdict::Declined))
     }
 
     /// The page that has come up after a search, if one was typed.
@@ -1588,9 +1635,14 @@ impl Seat<'_> {
             }
         };
         let step = named.as_ref().unwrap_or(step);
-        if let Some(why) = self.sends_back_a_number(&scene, &step.action, stop) {
+        if let Some(why) = self.sends_back_a_field(&scene, &step.action) {
             self.failures += 1;
             self.last = Some(Verdict::Refused);
+            return Ok(why);
+        }
+        if let Some((why, verdict)) = self.sends_back_a_number(&scene, &step.action, stop) {
+            self.failures += 1;
+            self.last = Some(verdict);
             return Ok(why);
         }
         // By the name that stands in the menu, not by what the model has made of it.

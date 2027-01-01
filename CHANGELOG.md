@@ -13,6 +13,9 @@ feature or a visible change in how something works, the first only for a rewrite
   stop ends the wait at once. Not tried with a real question of macOS yet.
 - **Helios waits while you sign in.** If a page or an app wants a password, a code or proof that you are no robot, Helios says so, gives you mouse and keyboard and goes on by itself when you are
   done. You can also say "go on" or "never mind". What you type there is never read, and a window with a secret in it is closed to every model. Tried on pages made for it, and not on a real sign-in yet.
+- **Helios makes up no numbers in forms.** In a trial two large models went from an invoice to a form, had forgotten the amount, wrote another one and said that it was done. Now a number
+  that stands nowhere and that you have not said is not typed. If the model insists, you are asked. And what stood on the pages before stays known for the whole task.
+- **"The cheapest", "who owes the most", "when both are free"**: Helios now writes down the numbers and compares them before it chooses, and looks at all pages of a list. That takes a second or two longer.
 - **1Password can fill in your logins.** Off until you switch it on under Settings, Signing in. When a page wants your password, Helios asks you, every time, and after your yes presses the
   shortcut of 1Password. No model sees the password or knows of it, and nothing else can press that shortcut. If Helios knows your voice, a yes in your voice counts, and in no other.
   Tried with a pretended 1Password only so far.
@@ -28,6 +31,9 @@ feature or a visible change in how something works, the first only for a rewrite
 - Fixed: right after a window had closed, Helios could say that the app is not on this computer. It looks again now.
 - Fixed: Helios could press "Spotlight" when it meant "Light", because the one word stands inside the other.
 - Fixed: after a search on a well-known site Helios said that the results are there without having looked. Now it looks, waits for a slow site, and says so if a page wants you first.
+- Fixed: if two cells of a table said the same, Helios read only the first. "Ana is free, Ben is free" looked as if nobody knew about Ben. Rows with more than six columns are read in full.
+- Fixed: "put it into the basket, but do not order it" was taken for two things to do, and something was added once more.
+- Fixed: what you want changed, such as the street, is no longer written into another field that happens to be there, such as the name.
 - Fixed: "turn off dark mode" asked whether it may, although you had just said so. And right after a page has changed, Helios looks once more for what it wants to press, so that it
   no longer misses it.
 - Fixed: asked what is in an open app, such as "my TextEdit document", Helios could look for a file of that name and tell of other files.

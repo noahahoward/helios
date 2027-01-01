@@ -62,7 +62,7 @@ const LONGEST_LABEL: usize = 80;
 const LONGEST_VALUE: usize = 160;
 pub const LONGEST_TEXT: usize = helios_actions::words::LONGEST_TEXT;
 /// How many texts make up the name of a row, and how many things are looked at to find them.
-const ROW_TEXTS: usize = 6;
+const ROW_TEXTS: usize = 12;
 /// Of a button or a link all of them count. One with more is a whole page of its own, and nobody knows what it does.
 const COMMAND_TEXTS: usize = 20;
 const ROW_LOOKS: u32 = 30;
@@ -478,7 +478,20 @@ impl<S: Source> Walk<'_, S> {
                 continue;
             };
             self.is_blurred |= thing.is_broken;
-            let is_word = matches!(thing.role, Role::Text | Role::Heading | Role::Image | Role::Field | Role::Link | Role::Cell);
+            // Each cell of a table says something of its own, also the same as the one beside it. Within one cell a picture and its name say one thing.
+            if thing.role == Role::Cell {
+                let own = thing.value.iter().chain(&thing.names).map(|text| cut(text, usize::MAX)).find(|text| !text.is_empty());
+                let mut cell: Vec<String> = own.into_iter().collect();
+                if cell.is_empty() {
+                    match self.source.inside(node, &thing, ROW_LOOKS) {
+                        Some((inside, _)) => self.texts(&inside, &mut cell, looks, most - texts.len()),
+                        None => self.is_blurred = true,
+                    }
+                }
+                texts.append(&mut cell);
+                continue;
+            }
+            let is_word = matches!(thing.role, Role::Text | Role::Heading | Role::Image | Role::Field | Role::Link);
             let own =
                 thing.value.iter().filter(|_| thing.role != Role::Image).chain(&thing.names).map(|text| cut(text, usize::MAX)).find(|text| !text.is_empty());
             match own.filter(|_| is_word) {
@@ -783,6 +796,18 @@ mod tests {
         assert!(has_vault("about:logins") && !has_vault("https://example.com/"));
         let unread = with(page(""), |area| area.is_broken = true);
         assert_eq!(lines(&fake(Role::Group, "", vec![unread])), "", "its address could not be read");
+    }
+
+    /// Two people who are both free at two: the second "free" was left out, and it read as if nobody knew about the other one.
+    #[test]
+    fn equal_cells_of_a_row_all_count() {
+        let cell = |words: &str| fake(Role::Cell, "", vec![text(words)]);
+        let table = |cells: &[&str]| lines(&fake(Role::Row, "", cells.iter().map(|words| cell(words)).collect()));
+        assert_eq!(table(&["2 pm", "free", "free"]), "e1 row \"2 pm · free · free\"\n");
+        assert_eq!(table(&["a", "1", "1", "1", "2", "1", "3", "1"]), "e1 row \"a · 1 · 1 · 1 · 2 · 1 · 3 · 1\"\n");
+        // Inside one cell the picture of a file and its name say the same.
+        let file = fake(Role::Cell, "", vec![fake(Role::Image, "report.pdf", vec![]), text("report.pdf")]);
+        assert_eq!(lines(&fake(Role::Row, "", vec![file, cell("2 MB")])), "e1 row \"report.pdf · 2 MB\"\n");
     }
 
     #[test]

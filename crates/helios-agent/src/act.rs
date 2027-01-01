@@ -1000,7 +1000,7 @@ impl Hand {
     }
 
     /// Asks the user, and remembers what they have said. Whether the yes is for the whole task, or why not.
-    fn agreed_to(&self, work: &mut Work, request: Request, stop: StopToken) -> std::result::Result<bool, &'static str> {
+    pub(crate) fn agreed_to(&self, work: &mut Work, request: Request, stop: StopToken) -> std::result::Result<bool, &'static str> {
         let category = request.category();
         let refusal = (work.app.id.clone(), category, work.by_user.len());
         if work.refused.contains(&refusal) {

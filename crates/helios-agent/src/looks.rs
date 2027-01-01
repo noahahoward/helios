@@ -92,6 +92,38 @@ pub(crate) fn orders(wish: &str) -> Vec<String> {
     wish.split(". ").filter_map(first).collect()
 }
 
+/// How many things are to be done. "But do not order it" is none.
+pub(crate) fn to_do(wish: &str) -> usize {
+    let wish =
+        wish.to_lowercase().replace('’', "'").replace(" but ", ". ").replace(" then ", ". ").replace(" and ", ". ").replace(['!', '?', ',', ';', '\n'], ". ");
+    let is_order = |part: &&str| {
+        let said: Vec<&str> = words(part).skip_while(|word| matches!(*word, "please" | "but" | "just" | "then")).take(2).collect();
+        let is_forbidden = matches!(said[..], ["do", "not"] | ["don't" | "dont" | "never" | "without" | "not", ..] | ["don", "t"]);
+        !is_forbidden && !orders(part).is_empty()
+    };
+    wish.split(". ").filter(is_order).count()
+}
+
+/// "Change the street to 12 Hill Road": what is to be changed, in the words of the user. None if it is no such wish.
+pub(crate) fn to_change(wish: &str) -> Option<String> {
+    let wish = wish.to_lowercase();
+    let from = ["change", "set", "update", "correct", "switch", "replace"].iter().filter_map(|verb| {
+        let at = wish.find(&format!("{verb} "))?;
+        (at == 0 || wish.as_bytes()[at - 1] == b' ').then_some(at + verb.len() + 1)
+    });
+    let rest = &wish[from.min()?..];
+    let what = rest.split_once(" to ").or_else(|| rest.split_once(" with "))?.0.trim();
+    (!what.is_empty() && words(what).count() <= 5 && !what.contains(['.', ','])).then(|| what.to_string())
+}
+
+/// "Go on to the page where I can check it", "until you see the total": where this ends is described, and only a look can tell whether it is there.
+pub(crate) fn describes_its_end(wish: &str) -> bool {
+    let wish = format!(" {} ", words(&wish.to_lowercase()).collect::<Vec<_>>().join(" "));
+    [" until ", " till ", " page where ", " page that ", " page with ", " step where ", " place where ", " screen where ", " to the last page ", " to the end "]
+        .iter()
+        .any(|end| wish.contains(end))
+}
+
 /// "The cheapest one with delivery", "who owes the most", "the first hour when both are free": several things have to be compared, or more than one
 /// condition has to hold. Nobody sees that at a glance.
 pub(crate) fn weighs(wish: &str) -> bool {
