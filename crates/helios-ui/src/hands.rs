@@ -353,6 +353,11 @@ impl Hands for AppHands {
         Ok(found(&self.search.search(query, is_stopped)?))
     }
 
+    fn look_up(&self, query: &str, is_stopped: &dyn Fn() -> bool) -> Result<Vec<helios_agent::Page>> {
+        let page = |hit: Hit| helios_agent::Page { title: hit.title, address: hit.address, snippet: hit.snippet, text: hit.text };
+        Ok(self.search.search(query, is_stopped)?.into_iter().map(page).collect())
+    }
+
     fn now(&self) -> String {
         self.computer.now().to_string()
     }
@@ -402,6 +407,7 @@ mod tests {
         let (hands, ..) = hands("search");
         assert!(hands.tools().contains(&Tool::Search), "otherwise no model ever searches");
         assert_eq!(hands.search("sun", &|| false).unwrap_err().code, ErrorCode::SearchNotInstalled);
+        assert_eq!(hands.look_up("sun", &|| false).unwrap_err().code, ErrorCode::SearchNotInstalled);
         assert_eq!(hands.now(), "Sunday, 1 March 2026, 09:05");
     }
 

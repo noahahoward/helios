@@ -266,6 +266,10 @@ impl Hands for Invented {
         self.note(format!("search {query}"));
         Ok("Nothing was found.".into())
     }
+    fn look_up(&self, query: &str, _: &dyn Fn() -> bool) -> Result<Vec<helios_agent::Page>> {
+        self.note(format!("search {query}"));
+        Ok(vec![])
+    }
     fn now(&self) -> String {
         "Thursday, 31 December 2026, 11:45".into()
     }

@@ -308,6 +308,13 @@ impl helios_agent::answers::Hands for DryHands {
         println!("  tool: search {query} -> {what}, {} ms", start.elapsed().as_millis());
         found
     }
+    fn look_up(&self, query: &str, is_stopped: &dyn Fn() -> bool) -> helios_core::Result<Vec<helios_agent::Page>> {
+        let start = Instant::now();
+        let found = self.0.look_up(query, is_stopped);
+        let what = found.as_ref().map_or_else(|problem| problem.message(), |found| format!("{} pages", found.len()));
+        println!("  tool: search {query} -> {what}, {} ms", start.elapsed().as_millis());
+        found
+    }
     fn now(&self) -> String {
         self.0.now()
     }

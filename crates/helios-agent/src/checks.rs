@@ -202,7 +202,7 @@ impl Read {
             .filter(|_| self.has_page)
     }
 
-    fn missing(&self, answer: &str, has_timer: bool) -> Option<String> {
+    pub fn missing(&self, answer: &str, has_timer: bool) -> Option<String> {
         if !self.has_page {
             return None;
         }

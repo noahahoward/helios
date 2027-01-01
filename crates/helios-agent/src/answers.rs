@@ -8,6 +8,7 @@ mod films;
 mod for_guests;
 mod moments;
 mod reminding;
+mod research;
 #[cfg(unix)]
 mod short_done;
 mod steps_done;
@@ -303,6 +304,8 @@ pub trait Hands: Send + Sync {
     }
     /// Ends as soon as `is_stopped` says so.
     fn search(&self, query: &str, is_stopped: &dyn Fn() -> bool) -> Result<String, Problem>;
+    /// The same search, page by page, for research over several sources.
+    fn look_up(&self, query: &str, is_stopped: &dyn Fn() -> bool) -> Result<Vec<crate::Page>, Problem>;
     /// The day and the time, in words.
     fn now(&self) -> String;
 }
@@ -555,6 +558,8 @@ impl Answers {
     /// One order after the other, if the user has given several of which Helios can do some by itself.
     fn in_turn(&self, task: &NewTask, stop: StopToken, report: &dyn Fn(Phase)) -> Result<Phase, Problem> {
         let is_plain = task.origin != TaskOrigin::Handoff && !task.brings_more() && !(self.pointing.is_some() && looks::only_wants_to_be_shown(&task.request));
+        // "Research heat pumps and gas boilers" is one wish, however many parts it seems to have.
+        let is_plain = is_plain && !crate::research::wanted(&task.request);
         let engine = self.engines.choose().ok().filter(|engine| is_plain && engine.works());
         let Some((screen, engine)) = self.screen.as_ref().zip(engine) else { return self.one(task, stop, report, (false, true)) };
         let parts = steps::parts(&task.request, &|name| self.hands.find_app(name));
@@ -716,6 +721,14 @@ impl Answers {
         // Who only asks where something is gets nothing done, so nothing acts before the model either.
         let is_asked_where = self.pointing.is_some() && apps.is_some() && task.origin != TaskOrigin::Handoff && looks::only_wants_to_be_shown(&task.request);
         let acts = apps.filter(|_| !is_asked_where);
+        // Research is done step by step by the program, from the words of the user alone. It needs no window.
+        let mut has_no_search = false;
+        if is_plain && self.hands.tools().contains(&Tool::Search) && crate::research::wanted(&task.request) && sites::find(&task.request, false).is_none() {
+            match self.research(task, &engine, record, stop, report)? {
+                research::Came::Ended(end) => return Ok(end),
+                research::Came::NoSearch => has_no_search = true,
+            }
+        }
         // "Scroll down", "next tab", "again": keys and the wheel, and nothing to think about. Before what opens an app: "go to the top" is none.
         if let Some(end) = self.short_order(task, acts.filter(|_| is_plain), record, stop)? {
             return Ok(end);
@@ -939,10 +952,14 @@ impl Answers {
             (talk.by_user.clone(), is_outside, Deeds::of_all(talk.turns.iter().map(|turn| &turn.deeds)))
         };
         messages.push(question.clone());
+        if has_no_search {
+            say_more(&mut messages, NO_SEARCH);
+        }
         // Where the words of this task begin in everything the user has said.
         let said_before = by_user.len() - task.request.len() - 1;
         let bad = || Problem::about(ErrorCode::BadReply, &name);
-        let (mut steps, mut failures, mut searches, mut circles, mut questions) = (0, 0, 0, 0, 0);
+        let (mut steps, mut failures, mut circles, mut questions) = (0, 0, 0, 0);
+        let mut searches = if has_no_search { MOST_SEARCHES } else { 0 };
         let mut did: Vec<(Call, bool)> = vec![];
         let (mut returns, mut may) = (0, May::Act);
         // It has announced the same thing twice and done nothing. Now it can only choose a tool.
@@ -1037,6 +1054,7 @@ impl Answers {
         // whole and does without thinking in between. Everything else goes on below as if it had not looked.
         if self.plans_ahead
             && is_plain
+            && !has_no_search
             && !(is_about_files || wants_to_see || changes.any() || was_replayed || results.is_some())
             && let (Some(screen), Some(app)) = (acts, &task.starting_app)
             && let Some(mut sits) = self.sit_here(screen, app, task, &by_user, sees, stop)?
@@ -2804,6 +2822,10 @@ mod tests {
         }
         fn remember(&self, text: &str) -> Result<String, Problem> {
             self.note(format!("remember {text}"))
+        }
+        fn look_up(&self, query: &str, _: &dyn Fn() -> bool) -> Result<Vec<crate::Page>, Problem> {
+            self.note(format!("look up {query}"))?;
+            Err(Problem::new(ErrorCode::SearchNotInstalled))
         }
         fn search(&self, query: &str, _: &dyn Fn() -> bool) -> Result<String, Problem> {
             self.note(format!("search {query}"))?;

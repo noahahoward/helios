@@ -36,6 +36,7 @@ mod pages;
 pub mod progress;
 #[cfg(unix)]
 pub mod reminders;
+mod research;
 pub mod scene;
 #[cfg(unix)]
 pub mod screen;
@@ -63,6 +64,7 @@ pub use eyes::Eyes;
 pub use habits::{Habits, Saved};
 #[cfg(unix)]
 pub use net::Net;
+pub use research::Page;
 #[cfg(unix)]
 pub use screen::Screen;
 pub use task::{Attachment, AttachmentKind, Brain, CameraPicture, NewTask, Phase, Runner, TaskOrigin};

@@ -85,6 +85,10 @@ impl Hands for Log {
     fn remember(&self, text: &str) -> Result<String, Problem> {
         self.note(format!("remember {text}"))
     }
+    fn look_up(&self, query: &str, _: &dyn Fn() -> bool) -> Result<Vec<crate::Page>, Problem> {
+        self.note(format!("look up {query}"))?;
+        Ok(vec![crate::Page { title: "Kettles".into(), address: "https://a.example.com/k".into(), snippet: "Quiet kettles.".into(), text: String::new() }])
+    }
     fn search(&self, query: &str, _: &dyn Fn() -> bool) -> Result<String, Problem> {
         self.note(format!("search {query}"))
     }
@@ -218,6 +222,28 @@ fn says(text: &str) -> String {
 fn done(text: &str) -> Phase {
     Phase::Done(text.into())
 }
+/// Whoever is asked before every step is asked before each search of a research as well, and a no ends it.
+#[test]
+fn a_search_of_a_research_is_asked_about_like_any_step() {
+    let questions = r#"{"questions": ["quiet kettles", "kettle noise tests"]}"#;
+    let b = Bench::new("research-asked", bold(), &[questions]);
+    b.approvals.ask_always_if(|| true);
+    let (approvals, cards) = (b.approvals.clone(), Arc::new(Mutex::new(0)));
+    let seen = cards.clone();
+    b.approvals.on_change(move || {
+        let Some(card) = approvals.card() else { return };
+        *lock(&seen) += 1;
+        let approvals = approvals.clone();
+        std::thread::spawn(move || {
+            approvals.shown(card.number);
+            std::thread::sleep(helios_core::tunables::ALLOW_WAITS + Duration::from_millis(20));
+            approvals.answer(card.number, crate::Answer::No);
+        });
+    });
+    assert_eq!(b.last("research quiet kettles"), Phase::NotDone("You did not want that search, so I stopped the research.".into()));
+    assert!(*lock(&cards) > 0 && b.did().is_empty() && b.asked().len() == 1, "nothing was searched, and no answer written");
+}
+
 /// A button that ticks a box.
 fn bold() -> Vec<Element> {
     vec![control(Role::Button, "Bold", 0), control(Role::Checkbox, "Wrap", 1)]
