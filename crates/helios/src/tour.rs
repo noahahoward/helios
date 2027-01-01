@@ -179,6 +179,7 @@ fn with(folder: &Path, steps: fn(&Rc<Tour>) -> Vec<Step>) -> Result<(), Box<dyn 
         voice: None, // nobody has asked for the microphone here
         updater: None,
         leaver: None,
+        marks: None,
     };
     let shelf = crate::parts::shelf(&settings);
     let app = App::new(system, settings, Some(shelf), None, |_| Some(Arc::new(Actor)))?;

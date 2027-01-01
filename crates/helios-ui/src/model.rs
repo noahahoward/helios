@@ -10,7 +10,10 @@ use helios_agent::{
     trace::{Cause, Doing, Step},
 };
 use helios_core::{Arbiter, EmergencyStop, ErrorCode, Hold, Point, Problem, Rect, StopPart, StopReason, StopSignal, tunables};
-use helios_platform::{Cursor, Shortcut};
+use helios_platform::{
+    Cursor, Shortcut,
+    marks::{Pointed, Pointing},
+};
 use helios_voice::Reply;
 use std::{
     collections::VecDeque,
@@ -74,6 +77,8 @@ enum News {
     /// The stop key was pressed while there was only voice to end.
     VoiceEnds,
     SummonReleased,
+    /// There are marks to put up or to take down.
+    Marks,
 }
 
 /// Where the cursor of Helios goes, and what it shows.
@@ -97,6 +102,62 @@ impl Leads for Leader {
     }
 }
 
+/// Where a task leaves the marks it wants shown, for the thread of the windows. Only the latest word counts.
+struct Board {
+    slot: Mutex<Slot>,
+    mailbox: Mailbox,
+}
+
+#[derive(Default)]
+struct Slot {
+    /// Not taken yet. Empty: take down what is up.
+    next: Option<Vec<Pointed>>,
+    /// Goes up with every word, so that marks that are over do not speak for newer ones.
+    number: u64,
+    is_up: bool,
+}
+
+impl Board {
+    fn slot(&self) -> std::sync::MutexGuard<'_, Slot> {
+        self.slot.lock().unwrap_or_else(|broken| broken.into_inner())
+    }
+
+    fn put(&self, mut slot: std::sync::MutexGuard<'_, Slot>, marks: Vec<Pointed>) {
+        slot.number += 1;
+        slot.is_up = !marks.is_empty();
+        slot.next = Some(marks);
+        drop(slot);
+        self.mailbox.leave(News::Marks);
+    }
+
+    fn take(&self) -> Option<(u64, Vec<Pointed>)> {
+        let mut slot = self.slot();
+        let next = slot.next.take()?;
+        Some((slot.number, next))
+    }
+
+    /// The marks of this number are not on the screen any more.
+    fn over(&self, number: u64) {
+        let mut slot = self.slot();
+        slot.is_up &= slot.number != number;
+    }
+}
+
+impl Pointing for Board {
+    fn show(&self, marks: Vec<Pointed>) {
+        self.put(self.slot(), marks);
+    }
+    fn clear(&self) {
+        let slot = self.slot();
+        if slot.is_up {
+            self.put(slot, vec![]);
+        }
+    }
+    fn is_up(&self) -> bool {
+        self.slot().is_up
+    }
+}
+
 /// What whoever works on the tasks gets from the interface.
 pub struct Given {
     /// Every stop.
@@ -106,6 +167,8 @@ pub struct Given {
     /// The user's yes.
     pub approvals: Approvals,
     pub cursor: Arc<dyn Leads>,
+    /// For showing the user where something is.
+    pub marks: Arc<dyn Pointing>,
 }
 
 /// For other threads: leaves news and wakes the main thread.
@@ -113,7 +176,8 @@ pub struct Given {
 pub struct Mailbox {
     news: mpsc::Sender<News>,
     wake: Arc<Mutex<Box<dyn Fn() + Send>>>,
-    /// Nothing works, but voice is on: the stop key ends only that. False in any doubt, because a stop has to be a stop.
+    /// Nothing works, but voice is on or marks are up: the stop key ends only those. False in any doubt, because a stop has to
+    /// be a stop.
     ends_only_voice: Arc<AtomicBool>,
 }
 
@@ -166,6 +230,9 @@ pub struct Model {
     runner: Option<Arc<dyn Runner>>,
     mailbox: Mailbox,
     news: mpsc::Receiver<News>,
+    marks: Arc<Board>,
+    /// Marks are to be seen and nothing of Helios needs the stop key, so it takes them down.
+    marks_take_stop_key: bool,
     leads: Vec<Lead>,
     waiting: VecDeque<(NewTask, Entry)>,
     /// What the history will say about the task that runs, and since when it runs.
@@ -223,17 +290,23 @@ impl Model {
         let (arbiter, signal) = (Arbiter::default(), StopSignal::default());
         let tell = mailbox.clone();
         let approvals = Approvals::new(signal.clone());
-        let locked = approvals.clone();
+        let marks = Arc::new(Board { slot: Mutex::default(), mailbox: mailbox.clone() });
+        let (locked, unmarked) = (approvals.clone(), marks.clone());
         arbiter.on_change(move |hold| {
             if hold == Some(Hold::Locked) {
                 locked.close(); // nobody sits in front of it any more
+                unmarked.clear();
             }
             tell.leave(News::Holds)
         });
         let (tell, prompts) = (mailbox.clone(), approvals.clone());
         approvals.on_change(move || tell.leave(News::Card));
         let emergency = EmergencyStop::new(signal.clone(), arbiter.clone());
-        emergency.register(StopPart::Prompts, move || prompts.close());
+        let unmarked = marks.clone();
+        emergency.register(StopPart::Prompts, move || {
+            prompts.close();
+            unmarked.clear();
+        });
         Self {
             activity: Activity::default(),
             requests: vec![],
@@ -247,6 +320,8 @@ impl Model {
             runner,
             mailbox,
             news,
+            marks,
+            marks_take_stop_key: false,
             leads: vec![],
             waiting: VecDeque::new(),
             current: None,
@@ -276,7 +351,32 @@ impl Model {
 
     pub fn given(&self) -> Given {
         let (signal, arbiter, approvals) = (self.signal.clone(), self.arbiter.clone(), self.approvals.clone());
-        Given { signal, arbiter, approvals, cursor: Arc::new(Leader(self.mailbox.clone())) }
+        Given { signal, arbiter, approvals, cursor: Arc::new(Leader(self.mailbox.clone())), marks: self.marks.clone() }
+    }
+
+    /// The marks a task wants now, if it has said something new. None of them on a screen that is locked, or after a stop.
+    pub fn take_marks(&mut self) -> Option<(u64, Vec<Pointed>)> {
+        let (number, mut marks) = self.marks.take()?;
+        if matches!(self.arbiter.current(), Some(Hold::Locked | Hold::Stopped)) {
+            marks.clear();
+        }
+        Some((number, marks))
+    }
+
+    /// Those of this number are gone from the screen.
+    pub fn marks_over(&mut self, number: u64) {
+        self.marks.over(number);
+    }
+
+    pub fn clear_marks(&mut self) {
+        self.marks.clear();
+    }
+
+    /// While marks are to be seen and no task works, the stop key takes them down.
+    pub fn set_marks_take_stop_key(&mut self, on: bool) {
+        if std::mem::replace(&mut self.marks_take_stop_key, on) != on && !self.works() && self.stopping.is_none() {
+            self.free_stop_key();
+        }
     }
 
     pub fn take_leads(&mut self) -> Vec<Lead> {
@@ -371,7 +471,11 @@ impl Model {
                         self.show(Phase::Failed(Problem::new(ErrorCode::StopIncomplete)));
                     }
                 }
-                News::VoiceEnds => self.voice_ends = true,
+                News::VoiceEnds => {
+                    self.marks.clear();
+                    self.voice_ends |= self.voice_is_on;
+                }
+                News::Marks => {}
                 News::Report(..) | News::Ended(_) => {}
             }
         }
@@ -578,6 +682,9 @@ impl Model {
 
     fn ended(&mut self) {
         self.running = None;
+        if self.stopping.is_some() || self.was_stopped() {
+            self.marks.clear(); // what it still wanted shown while it was being stopped
+        }
         self.approvals.close(); // nobody waits for the answer any more
         self.card = None;
         let ending = match &self.stopping {
@@ -790,10 +897,12 @@ impl Model {
     /// Nothing works, so the key is not needed for a stop.
     fn free_stop_key(&mut self) {
         let Some(keys) = &mut self.keys else { return };
-        // If another app has the key, voice still ends with the corner and the menu.
-        let is_for_voice = self.voice_is_on && keys.arm_stop().is_ok();
-        self.mailbox.ends_only_voice.store(is_for_voice, SeqCst);
-        if !is_for_voice {
+        // A task that is paused is still there to be stopped, so for it the marks do not count.
+        let is_for_marks = self.marks_take_stop_key && self.running.is_none();
+        // If another app has the key, voice still ends with the corner and the menu, and marks by themselves.
+        let is_for_less = (self.voice_is_on || is_for_marks) && keys.arm_stop().is_ok();
+        self.mailbox.ends_only_voice.store(is_for_less, SeqCst);
+        if !is_for_less {
             keys.disarm_stop();
         }
     }

@@ -23,7 +23,9 @@ use helios_core::{
 use helios_models::{Fit, Progress, Search, search};
 use helios_platform::{
     Allowed, App as OtherApp, AppId, Apps, Camera, Choice, Cursor, Desk, DeskNews, Overlay, Permission, Permissions, ScreenReader, SessionNews, Shortcut,
-    Shortcuts, window::is_own,
+    Shortcuts,
+    marks::{Measure, Slate},
+    window::is_own,
 };
 use helios_screens::{
     Advanced, AppRow, BarWindow, CardWindow, Command, FileChip, KeyRow, MainWindow, ModelRow, SearchState, SettingsWindow, StatusWindow, Theme, Tray,
@@ -75,6 +77,8 @@ pub struct System {
     pub updater: Option<crate::update::Updater>,
     /// None if this copy cannot take itself off this computer.
     pub leaver: Option<Leaver>,
+    /// The windows that show marks, and how wide words are on them. None where nothing can be drawn on the screen.
+    pub marks: Option<(Box<dyn Slate>, Measure)>,
 }
 
 #[derive(Default)]
@@ -127,6 +131,7 @@ pub struct App {
     beside: OnceCell<Beside>,
     update: Update,
     leaver: Option<Leaver>,
+    pointers: Option<Pointers>,
     tray: RefCell<Option<Tray>>,
     windows: RefCell<Windows>,
     bar_is_open: Cell<bool>,
@@ -187,6 +192,7 @@ mod history;
 mod know;
 mod leave;
 mod lines;
+mod marks;
 mod mouth;
 mod outside;
 mod update;
@@ -198,6 +204,7 @@ pub use mouth::tone;
 
 use aside::Beside;
 use camera::Cameras;
+use marks::Pointers;
 use update::Update;
 use voice::Voice;
 pub use voice::VoiceParts;
@@ -255,6 +262,7 @@ impl App {
         );
         let (bar_window, status, card_window) = (BarWindow::new()?, StatusWindow::new()?, CardWindow::new()?);
         let update = Update::new(system.updater)?;
+        let pointers = system.marks.map(|(slate, measure)| Pointers::new(slate, measure));
         let app = Rc::new_cyclic(|me| Self {
             me: me.clone(),
             desk: system.desk,
@@ -310,6 +318,7 @@ impl App {
             allowing: Timer::default(),
             gliding: Timer::default(),
             began: Instant::now(),
+            pointers,
         });
         APP.with(|current| *current.borrow_mut() = app.me.clone());
         app.connect();
@@ -480,6 +489,7 @@ impl App {
             }
             DeskNews::DisplaysChanged => {
                 self.guide.borrow_mut().displays_changed(self.desk.displays());
+                self.move_marks_to(self.desk.displays());
                 self.place_status();
                 if let Some(voice) = &self.voice {
                     self.place_orb(voice);
@@ -591,6 +601,7 @@ impl App {
     fn let_go_of_everything(&self) {
         self.end_voice();
         self.camera_off();
+        self.drop_marks();
         if let Some(reader) = &self.reader {
             reader.rest(Duration::ZERO);
         }
@@ -621,6 +632,7 @@ impl App {
             self.refresh();
         }
         self.asks.set(true);
+        self.hold_marks();
         if self.card_shown.get().is_some() {
             self.desk.sink(&self.card_window.window().window_handle()); // it would stand in front of the dialog
             self.cover_card();
@@ -971,6 +983,7 @@ impl App {
             self.phase_changed(before.as_ref(), &phase);
         }
         self.refresh_card();
+        self.update_marks();
         self.say_replies();
         self.refresh_lines();
     }
@@ -1888,6 +1901,7 @@ mod tests {
     mod know;
     mod leave;
     mod lines;
+    mod marks;
     mod mouth;
     mod outside;
     mod update;
@@ -1979,6 +1993,7 @@ mod tests {
         shortcuts: FakeShortcuts,
         permissions: FakePermissions,
         voice: FakeVoice,
+        slate: marks::FakeSlate,
         worker: Arc<Worker>,
         end: mpsc::Sender<Phase>,
         folder: std::path::PathBuf,
@@ -2012,6 +2027,7 @@ mod tests {
             let worker = Arc::new(Worker { ends: Mutex::new(ends), seen: Mutex::default() });
             let (desk, shortcuts, permissions) = (Rc::new(FakeDesk::default()), FakeShortcuts::default(), FakePermissions::default());
             let voice = FakeVoice::default();
+            let slate = marks::FakeSlate::default();
             let front = Arc::new(FakeApps(Mutex::new(other("Safari", 7))));
             let knows = KNOWS.take();
             // As it is in the real app.
@@ -2040,6 +2056,7 @@ mod tests {
                 reader: PAGES.take(),
                 updater: UPDATER.take(),
                 leaver: LEAVER.take(),
+                marks: Some((Box::new(slate.clone()), Arc::new(|words: &str, size: f64| words.chars().count() as f64 * size * 0.5))),
             };
             let (shelf, runner) = make(&folder, &settings);
             let app = App::new(system, settings, shelf, Some(crate::no_search(&folder)), |given: Given| match runner {
@@ -2048,7 +2065,7 @@ mod tests {
             })
             .unwrap();
             app.start(false);
-            Self { app, desk, front, shortcuts, permissions, voice, worker, end, folder }
+            Self { app, desk, front, shortcuts, permissions, voice, slate, worker, end, folder }
         }
         fn known(name: &str) -> Self {
             Self::new(name, true, true)

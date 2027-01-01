@@ -58,6 +58,7 @@ impl App {
     /// Shows the card that is open now, or none. A new one waits until the bar and dialogs are gone: a window that appears takes
     /// the keyboard, in the middle of a word.
     pub(super) fn refresh_card(&self) {
+        self.hold_marks(); // before the card is there
         let before = self.card_shown.get();
         let is_busy = self.bar_is_open.get() || self.asks.get();
         let card = self.model.borrow().card().filter(|card| !is_busy || before == Some(card.number)).cloned();

@@ -8,7 +8,7 @@ use helios_core::{Arbiter, Settings, StopSignal, paths};
 use helios_engine::{Dictation, Engines, Keeper, Speech};
 use helios_fast::{Fingers, Takeover};
 use helios_mac::{
-    Keychain, MacApps, MacCages, MacCamera, MacComputer, MacDesk, MacFeed, MacInput, MacListener, MacOverlay, MacPermissions, MacReader, MacSession,
+    Keychain, MacApps, MacCages, MacCamera, MacComputer, MacDesk, MacFeed, MacInput, MacListener, MacMarks, MacOverlay, MacPermissions, MacReader, MacSession,
     MacShortcuts, MacSound, MacSpeaker, MacSurroundings,
 };
 use helios_models::{CagedFetch, Library, Outside, Search, outside::Job};
@@ -107,6 +107,7 @@ pub fn system(settings: &Settings) -> Result<System, &'static str> {
         camera: Some(Arc::new(MacCamera::default())),
         updater: updater(),
         leaver: leaver(),
+        marks: Some((Box::new(MacMarks::new(main)), Arc::new(helios_mac::marks_width))),
     })
 }
 
