@@ -4,7 +4,7 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
-## 0.29.0 — 2026-12-31
+## 0.29.0 — 2027-01-01
 - **Much faster with several things at once.** "Pause this, switch tabs and play" is planned as a whole and done in one go. In our tests such an order takes one
   and a half seconds after your last word. Before, Helios stopped to think before every single step, which took ten seconds and more.
 - **Helios looks at the window while you are still speaking or typing**, so it does not have to begin with that when you are done.
