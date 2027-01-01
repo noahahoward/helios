@@ -18,6 +18,10 @@ pub trait OtherAgents {
     /// Those that are connected, by number and by what is shown about them.
     fn connected(&self) -> Vec<(u64, String)>;
     fn end(&self, connection: u64);
+    /// Those the user has let in for every time, by what was shown about them.
+    fn always(&self) -> Vec<String>;
+    /// Takes that back for the one at this place of `always`, and ends what it has open.
+    fn forget(&self, place: usize);
     /// What is to be pasted into Claude Code, and into Codex.
     fn lines(&self) -> (String, String);
 }
@@ -53,6 +57,7 @@ impl App {
             on_set_agents => |app, on| app.set_other_agents(on);
             on_copy_agent_line => |app, which| app.copy_agent_line(which);
             on_end_agent => |app, connection| { if let Some(agents) = app.guests.agents.get() { agents.end(connection as u64) } app.refresh_agents() };
+            on_forget_agent => |app, place| { if let Some(agents) = app.guests.agents.get() { agents.forget(place as usize) } app.refresh_agents() };
             on_allow_agents => |app| { if let Some(agents) = app.guests.agents.get() { agents.allow_again() } app.refresh_agents() };
         );
     }
@@ -80,6 +85,11 @@ impl App {
         // The same list again would make its rows anew, under the pointer of somebody who wants to press "End".
         if window.get_agents_connected().iter().collect::<Vec<_>>() != connected {
             window.set_agents_connected(list(connected));
+        }
+        let always = agents.always().into_iter().enumerate().map(|(place, name)| Connected { number: place as i32, name: name.into() });
+        let always: Vec<_> = always.collect();
+        if window.get_agents_always().iter().collect::<Vec<_>>() != always {
+            window.set_agents_always(list(always));
         }
         if !self.guests.looking.running() {
             let me = self.me.clone();

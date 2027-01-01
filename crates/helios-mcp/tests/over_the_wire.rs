@@ -115,7 +115,7 @@ fn helios(folder: &Folder, limits: Limits) -> (Arc<Pretended>, Server) {
 }
 
 fn claude() -> Program {
-    Program { name: "claude".into(), path: "/x/claude".into(), signature: Some("X:claude".into()) }
+    Program { name: "claude".into(), path: "/x/claude".into(), signature: Some("X:claude".into()), hash: None }
 }
 
 /// The program that started `helios --mcp`.

@@ -68,7 +68,20 @@ impl Shows for Seen {
     }
 }
 
+/// What the user has said "always" to, and what was shown about it.
+#[derive(Default)]
+struct Memory(Mutex<Vec<(String, String)>>);
+impl Remembers for Memory {
+    fn holds(&self, program: &str) -> bool {
+        self.0.lock().unwrap().iter().any(|(one, _)| one == program)
+    }
+    fn keep(&self, program: &str, shown: &str) {
+        self.0.lock().unwrap().push((program.into(), shown.into()));
+    }
+}
+
 struct Bench {
+    memory: Arc<Memory>,
     guests: Arc<Guests>,
     screen: Arc<FakeScreen>,
     approvals: Approvals,
@@ -124,14 +137,17 @@ impl Bench {
             allowance: crate::Allowance { permissions: Arc::new(permissions.clone()), every: Duration::from_millis(10), most: Duration::from_millis(300) },
         };
         let seen = Arc::new(Seen::default());
+        let memory = Arc::new(Memory::default());
         let guests = Guests::new(Parts {
             screen: Screen { hand, takeover: None, eyes: None, finder: None },
             files: Some(Arc::new(Films)),
             moments: Some(Arc::new(Films)),
             shows: seen.clone(),
             is_ours: Arc::new(|keys| keys.cmd && keys.key == "f13"),
+            remembers: memory.clone(),
         });
         let bench = Self {
+            memory,
             guests,
             screen,
             approvals,
@@ -166,7 +182,7 @@ impl Bench {
                     }
                     let answer = answers.lock().unwrap().clone();
                     match (&card.asks, answer) {
-                        (Asks::Door, _) => _ = approvals.answer(card.number, door.lock().unwrap().clone()),
+                        (Asks::Door { .. }, _) => _ = approvals.answer(card.number, door.lock().unwrap().clone()),
                         (Asks::Approval(request), _) if is_of_a_look(request) => _ = approvals.answer(card.number, looks.lock().unwrap().clone()),
                         (Asks::Question(_), _) => {
                             let words = words.lock().unwrap().clone();
@@ -184,8 +200,12 @@ impl Bench {
     }
 
     fn enter(&self, connection: u64) {
+        assert_ne!(self.admit(connection, None), Admitted::No, "the door");
+    }
+
+    fn admit(&self, connection: u64, lasting: Option<&str>) -> Admitted {
         let stop = StopSignal::default();
-        assert!(self.guests.admit(connection, WHO, "tool", (&stop, stop.token())), "the door");
+        self.guests.admit(connection, WHO, "tool", lasting, (&stop, stop.token()))
     }
 
     fn call(&self, connection: u64, tool: &str, arguments: &str) -> std::result::Result<String, String> {
@@ -222,7 +242,7 @@ impl Bench {
     }
 
     fn every_card(&self) -> Vec<Card> {
-        self.cards.lock().unwrap().iter().filter(|card| card.asks != Asks::Door).cloned().collect()
+        self.cards.lock().unwrap().iter().filter(|card| !matches!(card.asks, Asks::Door { .. })).cloned().collect()
     }
 }
 
@@ -243,7 +263,7 @@ fn the_door_card_says_who_asks_and_nothing_runs_without_a_yes_there() {
     assert!(bench.call(1, "look", "{}").is_err(), "not let in yet");
     bench.enter(1);
     let cards = bench.cards.lock().unwrap().clone();
-    assert_eq!((cards.len(), &cards[0].asks, cards[0].from.as_deref()), (1, &Asks::Door, Some(WHO)));
+    assert_eq!((cards.len(), &cards[0].asks, cards[0].from.as_deref()), (1, &Asks::Door { always: false }, Some(WHO)));
 }
 
 #[test]
@@ -574,7 +594,7 @@ impl Bench {
 }
 
 fn doors(bench: &Bench) -> usize {
-    bench.cards.lock().unwrap().iter().filter(|card| card.asks == Asks::Door).count()
+    bench.cards.lock().unwrap().iter().filter(|card| matches!(card.asks, Asks::Door { .. })).count()
 }
 
 /// A card takes the keyboard, in the middle of whatever is being typed.
@@ -587,12 +607,12 @@ fn nobody_is_asked_to_come_in_while_another_connection_is_on_the_screen() {
     let guests = bench.guests.clone();
     let second = thread::spawn(move || {
         let stop = StopSignal::default();
-        guests.admit(2, WHO, "tool", (&stop, stop.token()))
+        guests.admit(2, WHO, "tool", None, (&stop, stop.token()))
     });
     thread::sleep(Duration::from_millis(700));
     assert_eq!(doors(&bench), 1, "only the first door so far");
     waits.join().unwrap();
-    assert!(second.join().unwrap());
+    assert_eq!(second.join().unwrap(), Admitted::Asked);
     assert_eq!(doors(&bench), 2);
 }
 
@@ -642,7 +662,7 @@ fn one_that_is_not_let_in_has_left_at_once() {
     let bench = Bench::new(buttons());
     let stop = StopSignal::default();
     *bench.door.lock().unwrap() = Answer::No;
-    assert!(!bench.guests.admit(3, WHO, "tool", (&stop, stop.token())));
+    assert_eq!(bench.guests.admit(3, WHO, "tool", None, (&stop, stop.token())), Admitted::No);
     assert_eq!(*bench.seen.left.lock().unwrap(), [3]);
 }
 
@@ -770,4 +790,41 @@ fn a_window_with_a_filled_code_is_closed_to_a_guest() {
         let found = bench.call(1, "wait_for", &format!(r#"{{"app":"TextEdit","text":"{text}","seconds":1}}"#)).unwrap();
         assert!(found.contains("not appear"), "{text}: {found}");
     }
+}
+
+fn doors_of(bench: &Bench) -> Vec<Asks> {
+    bench.cards.lock().unwrap().iter().filter(|card| matches!(card.asks, Asks::Door { .. })).map(|card| card.asks.clone()).collect()
+}
+
+#[test]
+fn always_lets_that_very_program_in_again_and_nobody_else() {
+    let bench = Bench::new(buttons());
+    *bench.door.lock().unwrap() = Answer::Always;
+    assert_eq!(bench.admit(1, Some("code aaaa")), Admitted::Asked);
+    assert_eq!(bench.memory.0.lock().unwrap().clone(), [("code aaaa".to_string(), WHO.to_string())]);
+    assert_eq!(bench.admit(2, Some("code aaaa")), Admitted::Known);
+    assert_eq!(doors_of(&bench).len(), 1, "no second card");
+    bench.call(2, "look", "{}").expect("it has its seat");
+    // The same name and another program, or the same program after it has changed: asked again.
+    *bench.door.lock().unwrap() = Answer::No;
+    assert_eq!(bench.admit(3, Some("code bbbb")), Admitted::No);
+    assert_eq!(doors_of(&bench).len(), 2);
+    assert!(bench.call(3, "look", "{}").is_err());
+}
+
+/// A shell, an interpreter or a program nobody can tell from another has no "always", and nothing is kept.
+#[test]
+fn a_program_that_cannot_be_told_from_others_is_only_let_in_once() {
+    let bench = Bench::new(buttons());
+    assert_eq!(bench.admit(1, None), Admitted::Asked);
+    assert_eq!(doors_of(&bench), [Asks::Door { always: false }]);
+    assert!(bench.memory.0.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_locked_screen_lets_nobody_in_not_even_one_of_always() {
+    let bench = Bench::new(buttons());
+    bench.memory.0.lock().unwrap().push(("code aaaa".into(), WHO.into()));
+    bench.arbiter.session(true);
+    assert_eq!(bench.admit(1, Some("code aaaa")), Admitted::No);
 }

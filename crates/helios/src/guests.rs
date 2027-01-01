@@ -3,9 +3,12 @@
 use helios_actions::Combo;
 use helios_agent::{
     NewTask, Phase, Runner,
-    guests::{Guests, Out},
+    guests::{Admitted, Guests, Out, Remembers},
 };
-use helios_core::{ErrorCode, Json, Problem, Settings, StopSignal, StopToken, paths, settings::Keys};
+use helios_core::{
+    ErrorCode, Json, Problem, Settings, StopSignal, StopToken, paths,
+    settings::{ALWAYS_AGENTS, Keys},
+};
 use helios_mcp::{Allow, Content, Limits, Server, Serves, Stop, Tool, Who};
 use helios_ui::{OtherAgents, keys};
 use std::{
@@ -17,6 +20,52 @@ use std::{
 
 /// So long a task of Helios waits for a call of another program to end. A call ends soon after it is told to.
 const GIVES_WAY_IN: Duration = Duration::from_secs(10);
+
+/// The programs that may always use Helios, in the settings: one on each line, what macOS knows of it, a tab, what is shown.
+pub struct Remembered(pub Settings);
+
+impl Remembered {
+    fn all(&self) -> Vec<(String, String)> {
+        let list = self.0.get(&ALWAYS_AGENTS);
+        list.lines().filter_map(|line| line.split_once('\t')).map(|(program, shown)| (program.into(), shown.into())).collect()
+    }
+
+    fn save(&self, all: &[(String, String)]) {
+        let lines: Vec<_> = all.iter().map(|(program, shown)| format!("{program}\t{shown}")).collect();
+        if self.0.set(&ALWAYS_AGENTS, &lines.join("\n")).is_err() {
+            helios_core::log::event("agents_list_not_saved", &[]);
+        }
+    }
+
+    pub fn shown(&self) -> Vec<String> {
+        self.all().into_iter().map(|(_, shown)| shown).collect()
+    }
+
+    /// Takes back the one at this place of `shown`, and says which it was.
+    pub fn forget(&self, place: usize) -> Option<String> {
+        let mut all = self.all();
+        if place >= all.len() {
+            return None;
+        }
+        let (program, _) = all.remove(place);
+        self.save(&all);
+        Some(program)
+    }
+}
+
+impl Remembers for Remembered {
+    fn holds(&self, program: &str) -> bool {
+        self.all().iter().any(|(one, _)| one == program)
+    }
+
+    fn keep(&self, program: &str, shown: &str) {
+        let one_line = |text: &str| text.replace(['\t', '\n', '\r'], " ");
+        let mut all = self.all();
+        all.retain(|(one, _)| one != program);
+        all.push((one_line(program), one_line(shown)));
+        self.save(&all);
+    }
+}
 
 /// What the server asks for. The seats are made a little after the server, with the screen.
 #[derive(Default)]
@@ -35,8 +84,13 @@ impl Serves for Bridge {
 
     fn ask(&self, who: &Who, stop: &Stop) -> Allow {
         let name = who.claims.as_deref().unwrap_or(&who.program.name);
-        let is_in = self.0.get().is_some_and(|guests| guests.admit(who.connection, &who.program.shown(), name, stop.parts()));
-        if is_in { Allow::Yes } else { Allow::No }
+        let Some(guests) = self.0.get() else { return Allow::No };
+        let lasting = who.program.lasting();
+        match guests.admit(who.connection, &who.program.shown(), name, lasting.as_deref(), stop.parts()) {
+            Admitted::No => Allow::No,
+            Admitted::Asked => Allow::Yes,
+            Admitted::Known => Allow::Known,
+        }
     }
 
     fn call(&self, name: &str, arguments: &Json, who: &Who, stop: &Stop) -> Result<Vec<Content>, String> {
@@ -126,7 +180,7 @@ impl Runner for GivesWay {
 }
 
 /// The switch and the list of the settings.
-pub struct Switch(pub Arc<Server>);
+pub struct Switch(pub Arc<Server>, pub Remembered);
 
 /// This very program, which `--mcp` is said to.
 fn own() -> PathBuf {
@@ -151,6 +205,15 @@ impl OtherAgents for Switch {
     }
     fn end(&self, connection: u64) {
         self.0.end(connection);
+    }
+    fn always(&self) -> Vec<String> {
+        self.1.shown()
+    }
+    fn forget(&self, place: usize) {
+        let Some(program) = self.1.forget(place) else { return };
+        // Taking it back is a no to what it has open, too.
+        let open = self.0.connected().into_iter().filter(|who| who.program.lasting().as_deref() == Some(program.as_str()));
+        open.for_each(|who| self.0.end(who.connection));
     }
     fn lines(&self) -> (String, String) {
         (helios_mcp::claude_code(&own()), helios_mcp::codex(&own()))
@@ -236,6 +299,7 @@ mod tests {
                 files: None,
                 moments: None,
                 shows: Arc::new(Quiet),
+                remembers: Arc::new(Remembered(Settings::open(&folder.join("settings.json")))),
                 is_ours: Arc::new(|_| false),
             }));
             let callers = Box::new(|_: &std::os::unix::net::UnixStream| Some(helios_mcp::Program::unknown()));
@@ -321,6 +385,21 @@ mod tests {
         assert_eq!(told, "The user ended this call.");
         assert_eq!(*task.1.lock().unwrap(), helios_mcp::Refusal::Busy.sentence());
         assert!(client.call("look", "{}").contains("\"Next\""), "afterwards it may go on");
+    }
+
+    #[test]
+    fn a_program_of_always_is_kept_over_a_restart_and_can_be_taken_back() {
+        let folder = std::env::temp_dir().join(format!("hg-kept-{}", std::process::id()));
+        let file = folder.join("settings.json");
+        let first = Remembered(Settings::open(&file));
+        first.keep("signed T:one", "signed T:one; says it is \"one\"");
+        first.keep("code 22", "a line\twith a tab\nand a break");
+        let later = Remembered(Settings::open(&file));
+        assert!(later.holds("signed T:one") && later.holds("code 22") && !later.holds("code 2") && !later.holds("one"));
+        assert_eq!(later.shown(), ["signed T:one; says it is \"one\"", "a line with a tab and a break"]);
+        assert_eq!(later.forget(0).as_deref(), Some("signed T:one"));
+        assert!(!later.holds("signed T:one") && later.holds("code 22") && later.forget(5).is_none());
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]

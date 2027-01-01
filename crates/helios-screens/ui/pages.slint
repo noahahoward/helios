@@ -819,9 +819,12 @@ export component SettingsView inherits Rectangle {
     in property <bool> agents-blocked;
     in property <string> agents-problem;
     in property <[Connected]> agents-connected;
+    // Those that may always use Helios, by their place in the list.
+    in property <[Connected]> agents-always;
     callback set-agents(bool);
     callback copy-agent-line(int);
     callback end-agent(int);
+    callback forget-agent(int);
     callback allow-agents;
     background: Theme.floor;
     in property <int> replies;
@@ -1109,7 +1112,7 @@ export component SettingsView inherits Rectangle {
                     VerticalLayout {
                         Setting {
                             name: "Let other agents use Helios";
-                            detail: "Programs such as Claude Code or Codex can then look at your apps and use them through Helios. You are asked first, again before they look at an app other than a browser, and for everything risky. What they see goes to them, and usually to the internet. No port is opened.";
+                            detail: "Programs such as Claude Code or Codex can then look at your apps and use them through Helios. You are asked first, once before they look at your mail, messages, settings or a command window, and for everything risky. What they see goes to them, and usually to the internet. No port is opened.";
                             Toggle { name: "Let other agents use Helios"; on: root.agents-on; toggled(on) => { root.set-agents(on); } }
                         }
                         if root.agents-on && root.agents-blocked: Rule { }
@@ -1123,6 +1126,10 @@ export component SettingsView inherits Rectangle {
                         for agent in root.agents-on ? root.agents-connected : []: VerticalLayout {
                             Rule { }
                             Setting { name: "Connected"; detail: agent.name; Push { text: "End"; accessible-label: "End " + agent.name; clicked => { root.end-agent(agent.number); } } }
+                        }
+                        for agent in root.agents-always: VerticalLayout {
+                            Rule { }
+                            Setting { name: "May always use Helios"; detail: agent.name; Push { text: "Remove"; accessible-label: "Remove " + agent.name; clicked => { root.forget-agent(agent.number); } } }
                         }
                     }
                 }

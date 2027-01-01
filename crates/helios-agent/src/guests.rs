@@ -7,7 +7,7 @@
 use crate::{
     Approvals, Fact, Question, Reply, Request,
     act::{Hand, Verdict, Work},
-    approval::Answer,
+    approval::{Answer, Entry},
     files,
     screen::{DONE_YET, Kept, Screen, Seat},
     tools::Private,
@@ -65,6 +65,23 @@ pub trait Moments: Send + Sync {
     fn find(&self, film: &Path, what: &str, stop: (&StopSignal, StopToken)) -> Result<String, String>;
 }
 
+/// The programs the user has let in for every time, each by what macOS knows of it and never by its name.
+pub trait Remembers: Send + Sync {
+    fn holds(&self, program: &str) -> bool;
+    /// With what is shown about it in the settings, where it can be taken back.
+    fn keep(&self, program: &str, shown: &str);
+}
+
+/// Whether a program got in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Admitted {
+    No,
+    /// The user has said yes just now.
+    Asked,
+    /// The user had said "always" before, so nobody was asked.
+    Known,
+}
+
 /// One connection, for the history. It holds no word of what the program sent.
 #[derive(Debug, Clone)]
 pub struct Visit {
@@ -80,6 +97,7 @@ pub struct Parts {
     pub files: Option<Arc<dyn Files>>,
     pub moments: Option<Arc<dyn Moments>>,
     pub shows: Arc<dyn Shows>,
+    pub remembers: Arc<dyn Remembers>,
     /// Whether this is one of Helios' own shortcuts, which no other program may press.
     pub is_ours: Arc<dyn Fn(&Combo) -> bool + Send + Sync>,
 }
@@ -154,47 +172,59 @@ impl Guests {
         None
     }
 
-    /// Asks the user whether this program may use Helios. `from` is what the card says about it, `name` what it calls itself.
-    pub fn admit(&self, connection: u64, from: &str, name: &str, (ends, stop): (&StopSignal, StopToken)) -> bool {
-        let hand = &self.parts.screen.hand;
-        if hand.arbiter.is_locked() {
-            return false;
+    /// Asks the user whether this program may use Helios, unless the user has said "always" for it before. `from` is what the
+    /// card says about it, `name` what it calls itself, `lasting` what macOS knows of it (`Program::lasting`).
+    pub fn admit(&self, connection: u64, from: &str, name: &str, lasting: Option<&str>, (ends, stop): (&StopSignal, StopToken)) -> Admitted {
+        if self.parts.screen.hand.arbiter.is_locked() {
+            return Admitted::No;
         }
         let name = short(name);
+        if lasting.is_some_and(|program| self.parts.remembers.holds(program)) {
+            self.seat(connection, from, name);
+            return Admitted::Known;
+        }
         let signal = StopSignal::default();
         let token = signal.token();
         let forward = signal.clone();
         let _forward = ends.on_trip(move |reason| forward.trip(reason));
-        let Some(_turn) = self.turn(ends, stop) else { return false };
+        let Some(_turn) = self.turn(ends, stop) else { return Admitted::No };
         if ends.is_tripped(stop) {
-            return false;
+            return Admitted::No;
         }
         let shown = Shown { shows: &*self.parts.shows, connection };
         shown.says(format!("{name} asks to use Helios"));
-        let is_in = hand.approvals.for_guest(from.into(), signal.clone()).door(token) && !ends.is_tripped(stop);
+        let approvals = self.parts.screen.hand.approvals.for_guest(from.into(), signal.clone());
+        let entry = approvals.door(lasting.is_some(), token);
         drop(shown);
-        if is_in {
-            let nowhere = App { pid: 0, id: AppId(String::new()), name: String::new() };
-            let inner = Inner {
-                // The first id of every connection is another one, so that the id of one never names a control in another.
-                kept: Kept::new(outside(nowhere), usize::try_from(connection % 1000 + 1).unwrap_or(1) * 1000),
-                shelf: files::Shelf::default(),
-                steps: vec![],
-            };
-            let seated = Seated {
-                connection,
-                from: from.into(),
-                name,
-                signal,
-                inner: Mutex::new(inner),
-                began: (SystemTime::now(), Instant::now()),
-                shows: self.parts.shows.clone(),
-            };
-            lock(&self.seats).insert(connection, Arc::new(seated));
-        } else {
+        if entry == Entry::No || ends.is_tripped(stop) {
             self.parts.shows.left(connection);
+            return Admitted::No;
         }
-        is_in
+        if let (Entry::Always, Some(program)) = (entry, lasting) {
+            self.parts.remembers.keep(program, from);
+        }
+        self.seat(connection, from, name);
+        Admitted::Asked
+    }
+
+    fn seat(&self, connection: u64, from: &str, name: String) {
+        let nowhere = App { pid: 0, id: AppId(String::new()), name: String::new() };
+        let inner = Inner {
+            // The first id of every connection is another one, so that the id of one never names a control in another.
+            kept: Kept::new(outside(nowhere), usize::try_from(connection % 1000 + 1).unwrap_or(1) * 1000),
+            shelf: files::Shelf::default(),
+            steps: vec![],
+        };
+        let seated = Seated {
+            connection,
+            from: from.into(),
+            name,
+            signal: StopSignal::default(),
+            inner: Mutex::new(inner),
+            began: (SystemTime::now(), Instant::now()),
+            shows: self.parts.shows.clone(),
+        };
+        lock(&self.seats).insert(connection, Arc::new(seated));
     }
 
     /// The connection is over. Its yes goes with it.

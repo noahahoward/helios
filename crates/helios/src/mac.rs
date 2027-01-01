@@ -281,7 +281,7 @@ pub fn wish() -> Result<(), Box<dyn Error>> {
                 (format!("{} ({}) {}", request.title(), request.assessment.rule, facts.join("; ")), !request.takes_a_hand() && !request.assessment.always_asks)
             }
             Asks::Question(question) => (question.text.clone(), false),
-            Asks::Door => ("another program".into(), false),
+            Asks::Door { .. } => ("another program".into(), false),
         };
         let before = fs::read_to_string(&told).unwrap_or_default();
         let _ = fs::write(&told, format!("{before}{} {line}\n", if is_fine { "yes" } else { "no " }));
@@ -418,7 +418,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                     }
                     Asks::Question(question) => (question.text.clone(), false),
                     // No other program takes part in this.
-                    Asks::Door => ("another program".into(), false),
+                    Asks::Door { .. } => ("another program".into(), false),
                 };
                 titles.lock().unwrap().push(title);
                 let cards = cards.clone();

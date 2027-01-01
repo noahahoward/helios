@@ -291,6 +291,8 @@ impl Hand {
                 self.signal.check(stop)?;
                 return Ok(None);
             }
+            // Only a door can be answered so, and `ask` is never one.
+            Answer::Always => declined(nothing, "the user said no to this"),
             Answer::No if assessment.category == Category::Nothing => declined(nothing, "the user said no to this step. Try another way, or answer"),
             Answer::No => {
                 work.refused.push(no);

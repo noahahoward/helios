@@ -141,7 +141,7 @@ fn answer_cards(approvals: &Approvals, report: &Report) {
         }
         let from = card.from.clone().unwrap_or_else(|| "Helios itself".into());
         let (what, answer) = match &card.asks {
-            Asks::Door => ("Let another program use Helios?".to_string(), Answer::Once),
+            Asks::Door { .. } => ("Let another program use Helios?".to_string(), Answer::Once),
             Asks::Approval(request) => {
                 let facts: Vec<_> = request.facts.iter().map(|fact| format!("{}: {}", fact.name, fact.value)).collect();
                 (format!("{} [{}]", request.title(), facts.join("; ")), Answer::No)
@@ -194,6 +194,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         files: None,
         moments: None,
         shows: Arc::new(report.clone()),
+        remembers: Arc::new(guests::Remembered(settings.clone())),
         is_ours: Arc::new(move |combo| guests::is_ours(&keys, combo)),
     }));
     server.switch(true)?;

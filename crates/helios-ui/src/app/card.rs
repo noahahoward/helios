@@ -29,7 +29,7 @@ pub(super) enum Takes {
 impl App {
     pub(super) fn connect_card(&self) {
         connect!(self, self.card_window,
-            on_allow => |app, for_task| app.answer_card(if for_task { Answer::ForTask } else { Answer::Once });
+            on_allow => |app, for_task| app.allow_card(for_task);
             on_refuse => |app| app.answer_card(Answer::No);
             on_instead => |app, words| app.write_to_card(words.trim());
             on_pick => |app, option| app.reply_to_card(Reply::Option(option as usize));
@@ -39,6 +39,16 @@ impl App {
     }
 
     // Whether an answer counts is decided in `Approvals`. The number says which card the user saw.
+
+    /// The second button. On the door of a program it means every later time, everywhere else until the task ends.
+    fn allow_card(&self, is_second: bool) {
+        let is_door = self.approvals.card().is_some_and(|card| matches!(card.asks, Asks::Door { .. }));
+        self.answer_card(match is_second {
+            false => Answer::Once,
+            true if is_door => Answer::Always,
+            true => Answer::ForTask,
+        });
+    }
 
     fn answer_card(&self, answer: Answer) {
         // Whoever has begun to write something else does not mean yes.
@@ -125,7 +135,7 @@ impl App {
         // Every card of another program says who wants it, before anything else.
         let asked_by = card.from.iter().map(|from| Fact { name: "Asked by".into(), value: from.as_str().into() });
         window.set_from_outside(card.from.is_some());
-        window.set_yes(if card.asks == Asks::Door { "Allow" } else { "Allow once" }.into());
+        window.set_yes(if matches!(card.asks, Asks::Door { .. }) { "This time" } else { "Allow once" }.into());
         match &card.asks {
             Asks::Approval(request) => {
                 let app = Fact { name: "App".into(), value: request.app_name.as_str().into() };
@@ -150,14 +160,15 @@ impl App {
                 window.set_question(question.text.as_str().into());
                 window.set_options(list(question.options.iter().map(|option| option.as_str().into())));
             }
-            Asks::Door => {
+            Asks::Door { always } => {
                 window.set_headline("Let another program use Helios?".into());
-                window.set_reason("What Helios sees then goes to that program and, with most of them, to the internet.".into());
+                window.set_reason("It then sees your apps and can use them. What it sees usually goes over the internet.".into());
                 window.set_facts(list(asked_by));
                 window.set_typed(list([]));
                 window.set_is_command(false);
                 window.set_is_file(false);
-                window.set_for_task("".into());
+                window.set_takes_a_hand(false);
+                window.set_for_task(if *always { "Always for this program" } else { "" }.into());
             }
         }
     }
