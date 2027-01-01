@@ -112,6 +112,8 @@ pub(crate) struct Seat<'a> {
     /// The user only wants to be shown something.
     only_shows: bool,
     /// The app it has looked at last.
+    /// The app that lists nothing one could press, and was waited for.
+    lists_nothing: Option<u32>,
     looked_at: Option<u32>,
     /// What it has done, for saving it.
     pub trail: Trail,
@@ -668,6 +670,7 @@ pub(crate) struct Kept {
     own_place: Option<TabPlace>,
     numbers: Numbers,
     last_wrong: Option<String>,
+    lists_nothing: Option<u32>,
     looked_at: Option<u32>,
     drawn: Option<String>,
     has_looked: bool,
@@ -689,6 +692,7 @@ impl Kept {
             own_place: None,
             numbers: Numbers { last: first, ..Numbers::default() },
             last_wrong: None,
+            lists_nothing: None,
             looked_at: None,
             drawn: None,
             has_looked: false,
@@ -741,6 +745,7 @@ impl<'a> Seat<'a> {
             own_place: None,
             sat_by_itself: false,
             only_shows: false,
+            lists_nothing: None,
             looked_at: None,
             trail: Trail::default(),
             searched: None,
@@ -773,6 +778,7 @@ impl<'a> Seat<'a> {
         swap(&mut self.numbers, &mut kept.numbers);
         swap(&mut self.last_wrong, &mut kept.last_wrong);
         swap(&mut self.looked_at, &mut kept.looked_at);
+        swap(&mut self.lists_nothing, &mut kept.lists_nothing);
         swap(&mut self.drawn, &mut kept.drawn);
         swap(&mut self.has_looked, &mut kept.has_looked);
         swap(&mut self.in_a_row, &mut kept.in_a_row);
@@ -1034,6 +1040,12 @@ impl Seat<'_> {
         if !self.is_watching && (self.steps == 0 && !self.is_brief || scene.is_loading() && !is_known_drawing(&scene, &self.drawn)) {
             scene = self.screen.hand.calm(&self.work.app, scene, stop)?;
             self.drawn = scene.is_only_drawn().then(|| scene.whereabouts().1);
+        }
+        let has_nothing = |scene: &Scene| !scene.is_closed && !scene.is_loading() && scene.choices().pressable.is_empty();
+        let pid = Some(self.work.app.pid);
+        if !self.is_watching && self.lists_nothing != pid && has_nothing(&scene) {
+            scene = self.screen.hand.fills(&self.work.app, scene, &has_nothing, stop)?;
+            self.lists_nothing = pid.filter(|_| has_nothing(&scene));
         }
         let since = if self.steps == 0 && !self.is_watching { Instant::now() } else { since };
         let closer = self.closer.take();

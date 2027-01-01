@@ -82,6 +82,8 @@ const BETWEEN_LOOKS: Duration = Duration::from_millis(150);
 const ASKS_AGAIN: usize = 4;
 /// So long Helios waits for it.
 const COMES_BACK: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 15 });
+/// So long an app that has just started may take until it lists anything.
+const LISTS_LATE: Duration = Duration::from_millis(if cfg!(test) { 500 } else { 2500 });
 /// So long a page may take to come up.
 pub(crate) const PAGE_COMES: Duration = Duration::from_secs(4);
 /// Small models type into the address of a browser, read "confirmed", and forget the rest.
@@ -508,6 +510,21 @@ impl Hand {
         let text = text.ok_or_else(|| Problem::new(ErrorCode::TargetGone).because("no text in the page"))?;
         // A code may have been typed while the page was read.
         Ok(if self.read(app)?.is_closed { crate::sign_ins::CLOSED.into() } else { text })
+    }
+
+    /// An app that has just started shows its window before it tells what is in it. Waits until it does, and until that stays the same for a moment.
+    pub(crate) fn fills(&self, app: &App, mut scene: Scene, has_nothing: &dyn Fn(&Scene) -> bool, stop: StopToken) -> Result<Scene> {
+        let start = Instant::now();
+        while start.elapsed() < LISTS_LATE {
+            self.signal.check(stop)?;
+            thread::sleep(Duration::from_millis(60));
+            let before = scene.tree.elements.len();
+            scene = self.read(app)?;
+            if !has_nothing(&scene) && scene.tree.elements.len() == before {
+                break;
+            }
+        }
+        Ok(scene)
     }
 
     /// The first change is not the end of it: a page comes up piece by piece. Whoever judges it too early takes it for empty, and

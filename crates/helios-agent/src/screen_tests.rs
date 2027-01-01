@@ -2117,6 +2117,33 @@ fn the_second_look_is_at_what_is_really_pressed() {
     assert!(b.screen.log().is_empty() && lock(&looked).iter().all(|names| names.contains("Partition Disk")), "{:?}", lock(&looked));
 }
 
+/// An app that has just started shows its window before it tells of anything in it, and a model that is asked then guesses from the picture. One that never
+/// tells of anything, such as a game, is waited for only once.
+#[test]
+fn an_app_that_has_just_started_is_waited_for_until_it_lists_something() {
+    let b = Bench::new("starting", vec![], &[]);
+    let task = NewTask { starting_app: Some(b.screen.world().tree.app.clone()), ..NewTask::new("x") };
+    let screen = b.answers.screen.as_ref().unwrap();
+    let sit = || screen.sit("TextEdit", &|_| None, &task, "x", false, b.signal.token()).unwrap().seat.unwrap();
+    let (late, mut seat) = (b.screen.clone(), sit());
+    thread::spawn(move || {
+        thread::sleep(Duration::from_millis(250));
+        late.world().tree.elements = vec![control(Role::Button, "Appearance", 0)];
+    });
+    let words = seat.look(&|_| (), b.signal.token()).unwrap();
+    assert!(words.contains("Appearance"), "{words}");
+
+    b.screen.world().tree.elements = vec![control(Role::Text, "Loading", 0)];
+    let mut seat = sit();
+    let took = |seat: &mut Seat| {
+        let since = Instant::now();
+        seat.look(&|_| (), b.signal.token()).unwrap();
+        since.elapsed()
+    };
+    let (first, second) = (took(&mut seat), took(&mut seat));
+    assert!(first >= Duration::from_millis(400) && second < Duration::from_millis(250), "{first:?} {second:?}");
+}
+
 /// Right after a page has changed, the picture shows the new one and the list is still that of the old. The model names what it has seen, with a number
 /// from the list. So it is looked for once more, before the model is asked again.
 #[test]
