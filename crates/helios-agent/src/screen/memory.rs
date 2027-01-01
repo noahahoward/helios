@@ -9,13 +9,33 @@ const LONGEST_LINE: usize = 240;
 
 #[derive(Default)]
 pub(super) struct Memory {
-    /// By the address of the page or the title of the window, the last one that was looked at at the end.
-    pages: Vec<(String, Vec<String>)>,
+    /// The last one that was looked at at the end.
+    pages: Vec<Page>,
     read: Read,
     /// What was typed in vain because of a number in it that stands nowhere.
     refused: Option<String>,
     /// The same for a text that would have gone into a field of another name than the user has said.
     misplaced: Option<String>,
+    /// The user's form has fields that are still empty, and this was said.
+    pub(super) has_told_empty: bool,
+}
+
+struct Page {
+    /// Its address, or the title of a window without one.
+    place: String,
+    title: String,
+    lines: Vec<String>,
+    /// Those that are there now.
+    shown: Vec<String>,
+}
+
+/// Where something is that is not in front.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Stood {
+    /// On another page or in another window, by its title.
+    Elsewhere(String),
+    /// Here, before the list was turned over or sorted.
+    Here,
 }
 
 impl Memory {
@@ -29,34 +49,39 @@ impl Memory {
         let lines = scene.tree.elements.iter().filter(tells).map(|element| clean(&element.label).chars().take(LONGEST_LINE).collect::<String>());
         let page = scene.page_in_front();
         let name = if page.is_empty() { scene.whereabouts().0 } else { page.to_string() };
-        let (mut kept, others) = std::mem::take(&mut self.pages).into_iter().partition::<Vec<_>, _>(|(known, _)| *known == name);
-        let mut all = kept.pop().map(|(_, lines)| lines).unwrap_or_default();
-        for line in lines {
-            all.retain(|known| *known != line);
-            all.push(line);
-        }
+        let (mut kept, others) = std::mem::take(&mut self.pages).into_iter().partition::<Vec<_>, _>(|page| page.place == name);
+        let mut all = kept.pop().map(|page| page.lines).unwrap_or_default();
+        let shown: Vec<String> = lines.collect();
+        all.retain(|known| !shown.contains(known));
+        all.extend(shown.iter().cloned());
         let from = all.len().saturating_sub(LINES);
         self.pages = others;
-        self.pages.push((name, all.split_off(from)));
+        // "Inbox - Google Chrome - Trial" is "Inbox" on its tab.
+        let title = scene.whereabouts().0;
+        let title = title.split(" - ").next().unwrap_or_default().to_string();
+        self.pages.push(Page { place: name, title, lines: all.split_off(from), shown });
         let from = self.pages.len().saturating_sub(PAGES);
         self.pages.drain(..from);
     }
 
     /// The lines that stood somewhere on the way and are not in these words, which are what the model is shown now. Empty if there are none.
     pub(super) fn beside(&self, shown: &str) -> String {
-        let of = |(name, lines): &(String, Vec<String>)| {
-            let lines: Vec<_> = lines.iter().filter(|line| !shown.contains(line.as_str())).map(String::as_str).collect();
-            (!lines.is_empty()).then(|| format!("{}:\n{}\n", clean(name), lines.join("\n")))
+        let of = |page: &Page| {
+            let lines: Vec<_> = page.lines.iter().filter(|line| !shown.contains(line.as_str())).map(String::as_str).collect();
+            (!lines.is_empty()).then(|| format!("\"{}\" ({}):\n{}\n", clean(&page.title), clean(&page.place), lines.join("\n")))
         };
         self.pages.iter().filter_map(of).collect()
     }
 
     /// The page or window on which something called this stood, if it is not among the words that are shown now.
-    pub(super) fn where_stood(&self, label: &str) -> Option<String> {
+    pub(super) fn where_stood(&self, label: &str) -> Option<Stood> {
         let label = label.trim().to_lowercase();
-        let holds = |(_, lines): &&(String, Vec<String>)| lines.iter().any(|line| line.to_lowercase() == label);
-        let (at, (name, _)) = self.pages.iter().enumerate().rev().find(|(_, page)| !label.is_empty() && holds(page))?;
-        (at + 1 < self.pages.len()).then(|| clean(name))
+        let holds = |lines: &[String]| !label.is_empty() && lines.iter().any(|line| line.to_lowercase() == label);
+        let (at, page) = self.pages.iter().enumerate().rev().find(|(_, page)| holds(&page.lines))?;
+        match at + 1 < self.pages.len() {
+            true => Some(Stood::Elsewhere(clean(&page.title))),
+            false => (!holds(&page.shown)).then_some(Stood::Here),
+        }
     }
 
     /// The first number of this text that stands nowhere, neither in what was read nor in what the user has said, and does not follow from two that do.

@@ -242,3 +242,83 @@ fn a_name_from_another_page_is_told_with_its_page() {
     from_here(&b, "enter the invoice into the expense form");
     assert!(b.asked()[2].contains("It stood on") && b.asked()[2].contains("mail.example/inbox"), "{}", b.asked()[2]);
 }
+
+fn customers(page: u16, names: [&str; 2]) -> Vec<Element> {
+    let rows = names.iter().enumerate().flat_map(|(at, name)| {
+        let at = u16::try_from(at).unwrap() * 2;
+        [control(Role::Row, &format!("{name} · ${page}0{at}"), at), control(Role::Button, &format!("Mark {name}"), at + 1)]
+    });
+    let more = [control(Role::Text, &format!("Page {page} of 2"), 6), control(Role::Button, "Previous page", 7), control(Role::Button, "Next page", 8)];
+    on("https://books.example/customers", rows.chain(more).collect())
+}
+
+/// It knew that Silva owes the most, on a page before this one, and then marked somebody who stood in front.
+#[test]
+fn what_stood_on_an_earlier_page_of_the_same_list_is_gone_back_to() {
+    let click = |label: &str| format!(r#"{{"do":"click","label":"{label}"}}"#);
+    let (next, mark, back) = (click("Next page"), click("Mark Silva"), click("Previous page"));
+    let script =
+        [in_one_go("Looked further.", &[&next], "look"), in_one_go("Marked Silva.", &[&mark], "done"), in_one_go("Marked Silva.", &[&back, &mark], "done")];
+    let script: Vec<&str> = script.iter().map(String::as_str).collect();
+    let b = plans("work-back", customers(1, ["Silva", "Tran"]), &script);
+    b.screen.on_press("Next page", |world| world.tree.elements = customers(2, ["Wong", "Young"]));
+    b.screen.on_press("Previous page", |world| world.tree.elements = customers(1, ["Silva", "Tran"]));
+    b.screen.on_press("Mark Silva", |world| world.tree.window.as_mut().unwrap().title = "Called Silva".into());
+    agrees(&b, crate::Answer::Once);
+    from_here(&b, "mark the customer who owes the most");
+    let asked = b.asked();
+    assert!(asked[1].contains("Silva · $100"), "what stood there before is still told: {}", asked[1]);
+    assert!(asked[2].contains("stood in this list before"), "{}", asked[2]);
+    assert_eq!(b.screen.world().tree.window.as_ref().unwrap().title, "Called Silva");
+}
+
+/// The slower way, with a picture, goes on where the plan has ended, and has to know the same.
+#[test]
+fn the_slower_way_knows_what_was_seen_on_the_way() {
+    let b = mail("work-slower", &[&in_one_go("Opened it.", &OPENS, "look"), r#"{"kind":"talk"}"#, &claims("It is $254.50.", "nothing")]);
+    agrees(&b, crate::Answer::Once);
+    from_here(&b, "enter the invoice into the expense form");
+    assert!(b.asked()[2].contains("Total: $254.50"), "{}", b.asked()[2]);
+}
+
+/// The amount was not known, so its field was left empty, and the draft was saved and said to be done.
+#[test]
+fn a_form_is_not_handed_in_with_a_field_forgotten() {
+    let number = r#"{"do":"type","into":"Number","text":"2304"}"#;
+    let keep = r#"{"do":"click","label":"Keep"}"#;
+    let b = mail("work-empty", &[&in_one_go("Opened it.", &OPENS, "look"), &in_one_go("Kept it.", &[number, keep], "done"), &claims("No.", "not done")]);
+    agrees(&b, crate::Answer::Once);
+    from_here(&b, "enter invoice 2304 into the expense form and keep it");
+    let asked = b.asked();
+    assert!(asked[2].contains("still empty: Total, Notes"), "{}", asked[2]);
+    assert!(!b.screen.log().iter().any(|line| line.contains("keep")), "{:?}", b.screen.log());
+    // Said once. Whoever wants them empty presses it again.
+    let b = mail(
+        "work-empty-fine",
+        &[&in_one_go("Opened it.", &OPENS, "look"), &in_one_go("Kept it.", &[number, keep], "done"), &in_one_go("Kept it.", &[keep], "done")],
+    );
+    b.screen.on_press("Keep", |world| world.tree.window.as_mut().unwrap().title = "Kept".into());
+    agrees(&b, crate::Answer::Once);
+    from_here(&b, "enter invoice 2304 into the expense form and keep it");
+    assert_eq!(b.screen.world().tree.window.as_ref().unwrap().title, "Kept");
+}
+
+/// "Continue" on each page of an order does something each time. The third was forbidden, as pressed twice in vain.
+#[test]
+fn a_button_that_leads_on_each_time_was_not_pressed_in_vain() {
+    let go = r#"{"say":"","do":"click","on":"e1","label":"Proceed","expect":"the last page"}"#;
+    let b = browser(
+        "work-proceed",
+        "Step 1",
+        on("https://shop.example/", vec![control(Role::Button, "Proceed", 0)]),
+        &[go, go, go, &claims("Here it is.", "nothing")],
+    );
+    let mut step = 1;
+    b.screen.on_press("Proceed", move |world| {
+        step += 1;
+        world.tree.window.as_mut().unwrap().title = format!("Step {step}");
+    });
+    agrees(&b, crate::Answer::Once);
+    from_here(&b, "go to the last page of this order");
+    assert_eq!(b.screen.world().tree.window.as_ref().unwrap().title, "Step 4");
+}

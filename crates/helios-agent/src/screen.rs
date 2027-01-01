@@ -29,7 +29,7 @@ use std::{
 };
 
 pub(crate) mod folders;
-mod memory;
+pub(crate) mod memory;
 pub(crate) mod pointing;
 mod quoted;
 pub(crate) mod submit;
@@ -1161,7 +1161,7 @@ impl Seat<'_> {
     }
 
     /// Where something of this name stood, if that is not in front now.
-    pub(crate) fn where_stood(&self, label: &str) -> Option<String> {
+    pub(crate) fn where_stood(&self, label: &str) -> Option<memory::Stood> {
         self.memory.where_stood(label)
     }
 
@@ -1195,6 +1195,24 @@ impl Seat<'_> {
             clean(&what),
             clean(&field.label)
         ))
+    }
+
+    /// The fields of the form in front that hold nothing, by their names, if this would press a button there. Said once in a task: whoever wants them empty
+    /// presses it again.
+    pub(crate) fn leaves_empty(&mut self, button: &str) -> Option<String> {
+        let scene = self.scene()?;
+        let pressed = scene.element(&self.named(button)?).filter(|one| one.role == Role::Button)?;
+        let is_empty = |element: &&Element| {
+            element.role == Role::Field
+                && !element.is_search
+                && element.in_page == pressed.in_page
+                && element.visible.is_some()
+                && !element.states.contains(&State::Disabled)
+                && !element.label.trim().is_empty()
+                && element.value.as_deref().is_none_or(|value| value.trim().is_empty())
+        };
+        let names: Vec<String> = scene.tree.elements.iter().filter(is_empty).map(|field| clean(&field.label)).take(8).collect();
+        (!names.is_empty() && !std::mem::replace(&mut self.memory.has_told_empty, true)).then(|| names.join(", "))
     }
 
     /// What the calculator has found may be typed.
@@ -1773,6 +1791,7 @@ impl Seat<'_> {
                 _ => presses.as_ref().is_some_and(|element| !element.in_page && element.role == Role::Tab),
             };
         let place_before = tab_place(&scene);
+        let at_before = scene.whereabouts();
         let label = presses.as_ref().map(|element| element.label.clone()).unwrap_or_default();
         self.pressed = None;
         let target = presses.as_ref().or_else(|| scene.targets(&step.action).ok().and_then(|(element, _)| element));
@@ -1820,6 +1839,8 @@ impl Seat<'_> {
                     let now = self.work.by_user.len();
                     let was = self.in_vain.get(&name).filter(|(_, then)| *then == said).map_or(0, |(times, _)| *times);
                     match outcome.verdict {
+                        // "Continue" brings up another page each time, whatever the model has expected of it.
+                        Verdict::Unexpected if outcome.scene.whereabouts() != at_before => {}
                         Verdict::Unexpected | Verdict::NoEffect => _ = self.in_vain.insert(name, (was + 1, now)),
                         // "Don't go into more actions". A remark about something else forbids nothing.
                         Verdict::Declined if self.work.by_user.get(said..).is_some_and(|more| speaks_of(more, &label)) => {
