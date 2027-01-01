@@ -9,6 +9,7 @@ set -euo pipefail
 app=${1:-}; out=${2:-}
 [ -d "$app/Contents" ] && [ -n "$out" ] || { sed -n '2,7s/^# \{0,1\}//p' "$0" >&2; exit 64; }
 root=$(cd "$(dirname "$0")/.." && pwd)
+"$root/scripts/check-app.sh" "$app" > /dev/null || { echo "So it is not packed." >&2; exit 1; }   # no tests and no tools of ours
 work=$(mktemp -d "${TMPDIR:-/tmp}/helios-pack.XXXXXX"); trap 'rm -rf "$work"' EXIT
 ditto "$app" "$work/Helios.app"
 plist="$work/Helios.app/Contents/Info.plist"

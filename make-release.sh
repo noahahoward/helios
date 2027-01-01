@@ -67,6 +67,7 @@ signed_well() {                              # signed_well <app>
   [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$1/Contents/Info.plist")" = "$version" ] || die "$1 is not version $version."
 }
 signed_well "$app"
+scripts/check-app.sh "$app" > /dev/null || die "This app holds more than a user needs, see above."
 [ -f App/update-signers ] ||
   echo "Note: there is no App/update-signers, so this release takes updates without a signature. See docs/release-checklist.md." >&2
 

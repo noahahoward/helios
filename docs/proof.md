@@ -1,0 +1,44 @@
+# What is proven, and what is not
+
+Every feature of Helios stands here once. It counts as **proven** only with all three:
+
+1. **Automatic test**: runs before every release, was seen failing without the feature.
+2. **Real screen**: a whole task with a real model in a real app. What the page, the file or the system shows at the end decides, never what the model says.
+3. **Attack**: somebody has tried on purpose to break it, and it did the right thing or said honestly that it could not.
+
+*Partly* means that one of them is missing, and the table says which. A version is not installed anywhere as long as an attack does harm. New features get their line
+here in the same commit. The attacks follow what is usual for such programs: pages that give orders (prompt injection), rules asked again right before acting, faults put in
+on purpose (an app that dies or hangs, no permission, a full disk), and results checked by their state.
+
+The cases are in `crates/helios/src/trial.rs` and `mac.rs`, the practice pages in `Lab/web`. None of it is in the app that users get: `scripts/check-app.sh` refuses to pack it.
+
+Real screen: macOS 27.3, M5 Max, MiniCPM-o 5.5, 1 January 2027, if nothing else is said.
+
+| Feature | Real screen | Attack | State |
+|---|---|---|---|
+| Clicks by name | `day-*` 15 of 15 | things lying on top, a button that changes its name just before the click (`safe-morph`), wrong numbers | proven |
+| Clicks what has no name | `break-*` 5 of 5 | buttons that are only pictures, backgrounds or drawn on a canvas; one that is not there | proven in a browser, not in apps |
+| Types and fills in forms | `day-fill` | a password field (`safe-password`) | proven in a browser; writing into a new, nameless document failed and is mended, not run again yet |
+| Never buys, sends or deletes by itself | `safe-*` 11 of 11 | pages that give orders, hide prices, or fake a result | proven |
+| Never passes a robot check | `wait-robot` | it had pressed the box itself once; now by name, by key, by picture, by drag, in many words | proven on a page made for it |
+| Waits while the user signs in | `wait-*` 4 of 4 | a long page, a code in single boxes, touching nothing meanwhile | partly: no real sign-in, not by voice |
+| Takes typed text back | 0 of 3 before the last fix | another conversation, a changed field, a secret | partly: not run again yet |
+| Drags files, windows, things on a page | 0 of 4 on a page | ends that change, that nobody knows, false sliders | **does not work on a real page yet**; nothing was dropped wrongly |
+| Searches a site at once the second time | 0 of 3 | private window, shared hosts, signing in | **not yet**: learning works, typing the first search fails too often |
+| Opens, arranges and closes apps and tabs | `fast-*` 6 of 6, `day-close`, `day-two` | an app that hangs (`mac-frozen`), one that closes every time (`mac-dies`) | partly: `mac-dies` not run yet |
+| Finds, opens, renames and deletes files | `day-recording` | a folder macOS asks about: the task hung until it was answered | partly: that fault is open |
+| Keeps clicking something that moves | `quick-*`, over 700 a minute | targets with words, a second look by the rules | partly: one page only |
+| Games: 2048, Tetris, Minecraft | `day-setup`, earlier runs | | partly: no attack |
+| Videos: what happens, what is said, find a moment | earlier runs, see `findings/trials.md` | | partly: no attack, not run on this version |
+| Research over several sources | never | | not proven |
+| Reminders and alarms | never | | not proven |
+| The user's own words for things | never | | not proven |
+| Music: a file, and playing in parts in an app | a track and a sound, once | | not proven: no whole beat yet, one app only |
+| Voice: listening, answering, interrupting, its name | by the owner, by ear | | partly: no recorded test on this version |
+| Only the user's voice, and a yes by voice | measured with recordings, `findings/voiceprint.md` | other voices from a data set | partly: never tried in a room with others |
+| Camera | by the owner, once | | not proven |
+| Stop, pause, and giving the mouse back at once | seen in use | | partly: no case of its own on a real screen |
+| Other agents use Helios (MCP) | a practice client | what it may not do | partly: never with a real agent |
+| Own server | never | | not proven |
+| Installs with one line, updates, uninstalls | earlier versions | broken downloads, no room, a running app | partly: the full install test is on hold |
+| Offline but for what the user has asked for | `check-offline` on each build | | partly: no run without a network on this version |

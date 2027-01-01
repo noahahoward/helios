@@ -99,6 +99,7 @@ described picture, checking facts beside a video.
 
 ## Smaller faults
 
+- [ ] Prove everything in `docs/proof.md` that is not proven yet, the attacks first: for each feature one case that tries to break it.
 - [ ] While macOS asks whether Helios may read a folder, the task hangs, and a stop does not end it. It should say what it waits for, and let go at once when it is stopped.
 - [ ] A text field without a name, such as the page of a new document, cannot be named by a model. It tried to press "New" in it instead and gave up.
 - [ ] The card of a drag names only the file that is held, also where all chosen ones go along. The same for a drag between two things in the list.

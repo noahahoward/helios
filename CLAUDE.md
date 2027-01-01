@@ -54,5 +54,8 @@ When several kinds are in one push, the biggest wins. Then, in the same push:
 - No private system interfaces. Few crates, each with a reason in `THIRD_PARTY.md`.
 - No text from the screen, files or the user in logs.
 - A feature is called supported only after its named test passed on that system.
+- Every feature, old and new, has its line in `docs/proof.md`: an automatic test that was seen failing, a run on a real screen, and an attempt to break it. What is missing
+  is written there as missing. Nothing is called working without all three.
+- Tests, practice pages and tools of ours never reach a user: `scripts/check-app.sh` has to pass before anything is packed.
 - No fix is made for the one app or site where a fault was found. The general fault is named and fixed, without the names of that app, and it counts as done only
   after it was tested in at least two other apps or kinds of task that need the same thing, with the pretended screen and on a real one.
