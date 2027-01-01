@@ -6,7 +6,7 @@ use crate::{
     words,
 };
 use helios_actions::Group;
-use helios_agent::{Approvals, Phase, Runner};
+use helios_agent::{Approvals, OwnPage, Phase, Runner};
 use helios_core::{
     ErrorCode, Hold, Point, Problem, Rect, Settings, StopReason,
     emergency::StopPart,
@@ -259,6 +259,11 @@ impl App {
         let freezer = guide.freezer();
         emergency.register(StopPart::Cursor, move || freezer.freeze());
         let voice = system.voice.map(|parts| Voice::new(parts, model.arbiter.clone(), &emergency)).transpose()?;
+        if let Some(voice) = &voice
+            && settings.get(&helios_core::settings::BUILT_IN_MICROPHONE)
+        {
+            voice.sound.use_built_in(true);
+        }
         let camera = system.camera.map(|camera| Cameras::new(camera, &emergency));
         let watchdog = Watchdog::new(
             tunables::WATCHDOG_LIMIT,
@@ -575,6 +580,11 @@ impl App {
                 }
             }
             Some(ErrorAction::SetUpVoice) => self.show_voice_settings(),
+            Some(ErrorAction::UseBuiltInMicrophone) => {
+                self.use_built_in_microphone(true);
+                self.model.borrow_mut().clear();
+                self.refresh();
+            }
             Some(ErrorAction::ChooseDevice) if self.misses_camera() => self.show_settings(),
             Some(_) => self.show_main(Some(2)),
             None => {}
@@ -1552,6 +1562,17 @@ impl App {
             window.set_search_problem(search.problem().map(|problem| problem.message()).unwrap_or_default().into());
         }
         self.refresh(); // the button that offers it goes, and the list of what runs follows
+    }
+
+    /// A window of Helios the user has asked for. From any thread.
+    pub fn show_own(page: OwnPage) {
+        later(move |app| match page {
+            OwnPage::Settings | OwnPage::Voice => app.show_settings(),
+            OwnPage::Tasks => app.show_main(Some(0)),
+            OwnPage::Models => app.show_main(Some(1)),
+            OwnPage::Permissions => app.show_main(Some(2)),
+            OwnPage::Actions => app.show_main(Some(4)),
+        });
     }
 
     /// A timer is over. From any thread.

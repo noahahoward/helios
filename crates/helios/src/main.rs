@@ -3,6 +3,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(all(debug_assertions, target_os = "macos"))]
+mod apart;
+#[cfg(all(debug_assertions, target_os = "macos"))]
 mod changes;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod draw;
@@ -14,6 +16,8 @@ mod guest_trial;
 mod hands;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod heard;
+#[cfg(all(debug_assertions, target_os = "macos"))]
+mod mac;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod marks;
 #[cfg(all(debug_assertions, target_os = "macos"))]
@@ -67,6 +71,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return moment::run();
     }
     #[cfg(debug_assertions)]
+    if std::env::args().nth(1).as_deref() == Some("--mac") {
+        return mac::run();
+    }
+    #[cfg(debug_assertions)]
     if std::env::args().nth(1).as_deref() == Some("--draw") {
         return draw::run();
     }
@@ -85,6 +93,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(debug_assertions)]
     if std::env::args().nth(1).as_deref() == Some("--hear-both") {
         return heard::run();
+    }
+    #[cfg(debug_assertions)]
+    if std::env::args().nth(1).as_deref() == Some("--tell-apart") {
+        return apart::run();
     }
     #[cfg(debug_assertions)]
     if std::env::args().nth(1).as_deref() == Some("--voices") {

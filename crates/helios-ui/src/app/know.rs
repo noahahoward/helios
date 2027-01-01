@@ -2,7 +2,7 @@
 //! until the user asks for it. What it keeps is a list of numbers that says how a voice sounds. No sound is kept, and no words.
 use super::*;
 use helios_voice::{Acquaintance, State, wrong_words};
-use helios_voiceprint::{Net, Voiceprint};
+use helios_voiceprint::{Known, Net, Voiceprint};
 use std::{fs, io, path::PathBuf};
 
 /// Long enough to tell a voice by, and with nothing in them that anybody would want done.
@@ -33,7 +33,9 @@ pub struct Knows {
 #[derive(Default)]
 struct Reading {
     step: usize,
-    prints: Vec<Voiceprint>,
+    prints: Vec<[Voiceprint; 3]>,
+    /// On which microphone each of them was read, and how loud.
+    loudness: Vec<(String, f32, bool)>,
     /// What was wrong with the last one.
     again: &'static str,
 }
@@ -46,10 +48,20 @@ pub(super) struct Know {
     problem: Cell<&'static str>,
 }
 
-fn read_print(file: &std::path::Path) -> Option<Voiceprint> {
-    Voiceprint::new(fs::read_to_string(file).ok()?.split_whitespace().map(|value| value.parse().ok()).collect::<Option<_>>()?)
+/// How the user sounds, a line for each voiceprint, and what is known of each microphone, a line for each that says "microphone". A
+/// profile of before has one voiceprint and nothing else. A line that makes no sense costs only itself.
+fn read_profile(file: &std::path::Path) -> (Option<Known>, String) {
+    let (mut prints, mut places) = (vec![], String::new());
+    for line in fs::read_to_string(file).unwrap_or_default().lines() {
+        if line.starts_with("microphone ") {
+            places = places + line + "\n";
+        } else if let Some(print) = line.split_whitespace().map(|value| value.parse().ok()).collect::<Option<_>>().and_then(Voiceprint::new) {
+            prints.push(print);
+        }
+    }
+    (Known::new(prints), places)
 }
-fn write_print(file: &std::path::Path, print: &Voiceprint) -> io::Result<()> {
+fn write_profile(file: &std::path::Path, known: &Known, places: &str) -> io::Result<()> {
     helios_core::paths::private_folder(file.parent().unwrap_or(file))?;
     let fresh = file.with_extension("new");
     let _ = fs::remove_file(&fresh);
@@ -57,19 +69,29 @@ fn write_print(file: &std::path::Path, print: &Voiceprint) -> io::Result<()> {
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let words: Vec<_> = print.values().iter().map(|value| format!("{value:.6}")).collect();
-    io::Write::write_all(&mut options.open(&fresh)?, words.join(" ").as_bytes())?;
+    let mut all = String::new();
+    for print in known.prints() {
+        let words: Vec<_> = print.values().iter().map(|value| format!("{value:.6}")).collect();
+        all = all + &words.join(" ") + "\n";
+    }
+    all += places;
+    io::Write::write_all(&mut options.open(&fresh)?, all.as_bytes())?;
     fs::rename(fresh, file)
 }
 
-/// Those that sound like the others, as one. None if too few do: then it was not one person, or there was too much noise.
-fn together(prints: &[Voiceprint]) -> Option<Voiceprint> {
+/// Those sentences that sound like the others, as one voiceprint for each way of hearing them. None if too few do: then it was not one
+/// person, or there was too much noise. Which sentences those are is decided by how they sounded, not by the worsened copies.
+fn together(prints: &[[Voiceprint; 3]]) -> Option<Known> {
     let fits = |place: &usize| {
-        let others: Vec<_> = prints.iter().enumerate().filter(|(other, _)| other != place).map(|(_, print)| print.clone()).collect();
-        Voiceprint::of_all(&others).is_some_and(|others| others.likeness(&prints[*place]) >= ALIKE)
+        let others: Vec<_> = prints.iter().enumerate().filter(|(other, _)| other != place).map(|(_, one)| one[0].clone()).collect();
+        Voiceprint::of_all(&others).is_some_and(|others| others.likeness(&prints[*place][0]) >= ALIKE)
     };
-    let good: Vec<_> = (0..prints.len()).filter(fits).map(|place| prints[place].clone()).collect();
-    if good.len() < LEAST { None } else { Voiceprint::of_all(&good) }
+    let good: Vec<_> = (0..prints.len()).filter(fits).collect();
+    if good.len() < LEAST {
+        return None;
+    }
+    let of = |way: usize| Voiceprint::of_all(&good.iter().map(|place| prints[*place][way].clone()).collect::<Vec<_>>());
+    Known::new(vec![of(0)?, of(1)?, of(2)?])
 }
 
 impl Know {
@@ -79,9 +101,10 @@ impl Know {
     }
 
     pub(super) fn new(knows: Knows) -> Self {
-        let user = read_print(&knows.file);
+        let (user, places) = read_profile(&knows.file);
         let know = Self { is_known: Cell::new(user.is_some()), knows, reading: RefCell::default(), problem: Cell::default() };
         know.knows.who.set_user(user);
+        know.knows.who.set_microphones(&places);
         if know.is_known.get() {
             know.load();
         }
@@ -90,10 +113,10 @@ impl Know {
 
     /// False if the network is not here or is broken.
     fn load(&self) -> bool {
-        if !self.knows.who.has_net()
-            && let Some(model) = self.knows.shelf.keeper().model()
-        {
-            self.knows.who.set_net(fs::read(model.weights).ok().and_then(|file| Net::read(&file)));
+        if !self.knows.who.has_net() {
+            let model = self.knows.shelf.keeper().model();
+            // Without it Helios listens to everybody, however faint.
+            self.knows.who.set_net(model.and_then(|model| fs::read(model.weights).ok()).and_then(|file| Net::read(&file)));
         }
         self.knows.who.has_net()
     }
@@ -102,10 +125,26 @@ impl Know {
         self.knows.shelf.end();
     }
 
+    /// What is known of the user's voice, for whoever decides what is listened to.
+    pub(super) fn who(&self) -> Acquaintance {
+        self.knows.who.clone()
+    }
+
     /// The sentence the user has to read now, for the orb.
     pub(super) fn sentence(&self) -> Option<String> {
         let reading = self.reading.borrow();
         reading.as_ref().and_then(|reading| Some(format!("{}Read aloud: “{}”", reading.again, SENTENCES.get(reading.step)?)))
+    }
+
+    /// Keeps what has been learned of a microphone meanwhile.
+    pub(super) fn keep_learned(&self) {
+        if self.knows.who.take_changed()
+            && self.is_known.get()
+            && let (Some(known), _) = read_profile(&self.knows.file)
+        {
+            // Nobody has to hear of it if this fails: then it is learned again.
+            let _ = write_profile(&self.knows.file, &known, &self.knows.who.microphones());
+        }
     }
 
     fn stop_reading(&self) {
@@ -190,7 +229,7 @@ impl App {
     /// Something was read aloud. Whether it was the sentence decides whether it counts.
     pub(super) fn was_read(&self, words: &str) {
         let Some(know) = self.know() else { return };
-        let print = know.knows.who.take_heard();
+        let (print, loudness) = (know.knows.who.take_heard(), know.knows.who.take_read());
         let all = {
             let mut reading = know.reading.borrow_mut();
             let Some(reading) = reading.as_mut() else { return };
@@ -198,23 +237,29 @@ impl App {
             reading.again = match print {
                 _ if wrong * 5 > meant * 2 => "Not quite. ",
                 None => "A little slower. ",
-                Some(print) => {
-                    reading.prints.push(print);
+                Some(prints) => {
+                    reading.prints.push(prints);
+                    reading.loudness.extend(loudness);
                     reading.step += 1;
                     ""
                 }
             };
-            (reading.step == SENTENCES.len()).then(|| std::mem::take(&mut reading.prints))
+            (reading.step == SENTENCES.len()).then(|| (std::mem::take(&mut reading.prints), std::mem::take(&mut reading.loudness)))
         };
-        if let Some(prints) = all {
+        if let Some((prints, loudness)) = all {
             match together(&prints) {
-                Some(print) => match write_print(&know.knows.file, &print) {
-                    Ok(()) => {
-                        know.knows.who.set_user(Some(print));
-                        know.is_known.set(true);
+                Some(known) => {
+                    // The user is set first: nothing is learned of a microphone without one.
+                    know.knows.who.set_user(Some(known.clone()));
+                    know.knows.who.learned(&loudness);
+                    match write_profile(&know.knows.file, &known, &know.knows.who.microphones()) {
+                        Ok(()) => know.is_known.set(true),
+                        Err(_) => {
+                            know.knows.who.set_user(None);
+                            know.problem.set("Your voice could not be saved. Is the disk full?");
+                        }
                     }
-                    Err(_) => know.problem.set("Your voice could not be saved. Is the disk full?"),
-                },
+                }
                 None => know.problem.set("The sentences did not sound like one person. Try again where it is quiet."),
             }
             self.end_voice();
@@ -230,7 +275,8 @@ impl App {
         let (detail, button) = match (&row.standing, reading) {
             (_, Some(step)) => (format!("Sentence {} of {}. It stands beside the orb.", step + 1, SENTENCES.len()), "Cancel"),
             _ if know.is_known.get() && know.knows.who.has_net() => (
-                "Helios knows your voice and leaves out what others say. From very short sentences it cannot tell, so those count from anybody.".into(),
+                "Helios knows how you sound and how loud you usually are, and leaves out what others say. No recording is kept. From very short sentences it cannot tell who spoke."
+                    .into(),
                 "Forget it",
             ),
             (Standing::Coming(_), _) => words::knowing(row),
@@ -266,28 +312,51 @@ mod tests {
         .unwrap()
     }
 
+    fn thrice(place: usize, noise: usize) -> [Voiceprint; 3] {
+        [like(place, noise), like(place + 1, noise), like(place + 2, noise)]
+    }
+
     #[test]
     fn one_person_is_enough_and_two_are_too_many() {
-        let same: Vec<_> = (0..8).map(|noise| like(100, noise)).collect();
-        let print = together(&same).unwrap();
-        assert!(print.likeness(&like(100, 50)) > 0.8);
-        // A cough, or somebody who called in between, falls out.
+        let same: Vec<_> = (0..8).map(|noise| thrice(100, noise)).collect();
+        let known = together(&same).unwrap();
+        assert_eq!(known.prints().len(), 3);
+        // The worsened copies count as much as the good one.
+        assert!([100, 101, 102].iter().all(|place| known.likeness(&like(*place, 50)) > 0.8));
+        // A cough, or somebody who called in between, falls out, with all that was made of it.
         let mut mixed = same.clone();
-        mixed[3] = like(200, 9);
-        assert!(together(&mixed).unwrap().likeness(&like(200, 9)) < 0.1);
-        let strangers: Vec<_> = (0..8).map(|who| like(who * 20, 255)).collect();
-        assert!(together(&strangers).is_none_or(|print| print.likeness(&strangers[0]) < 0.9) && together(&same[..4]).is_none());
+        mixed[3] = thrice(200, 9);
+        assert!(together(&mixed).unwrap().likeness(&like(201, 9)) < 0.1);
+        let strangers: Vec<_> = (0..8).map(|who| thrice(who * 20, 255)).collect();
+        assert!(together(&strangers).is_none_or(|known| known.likeness(&strangers[0][0]) < 0.9) && together(&same[..4]).is_none());
+    }
+
+    #[test]
+    fn a_profile_of_before_with_one_print_still_loads() {
+        let file = std::env::temp_dir().join(format!("helios-old-{}", std::process::id())).join("voiceprint.txt");
+        let numbers: Vec<_> = like(3, 4).values().iter().map(|value| format!("{value:.6}")).collect();
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, numbers.join(" ")).unwrap();
+        let (known, places) = read_profile(&file);
+        assert_eq!((known.unwrap().prints().len(), places.as_str()), (1, ""));
+        // A line that is broken costs only itself.
+        fs::write(&file, format!("{}\nmicrophone what\n1 2 three\n", numbers.join(" "))).unwrap();
+        let (known, places) = read_profile(&file);
+        assert_eq!((known.unwrap().prints().len(), places.as_str()), (1, "microphone what\n"));
+        fs::remove_dir_all(file.parent().unwrap()).unwrap();
     }
 
     #[test]
     fn a_voiceprint_is_kept_for_the_user_alone() {
         let file = std::env::temp_dir().join(format!("helios-print-{}", std::process::id())).join("voiceprint.txt");
-        write_print(&file, &like(3, 4)).unwrap();
-        assert!(read_print(&file).unwrap().likeness(&like(3, 4)) > 0.9999);
+        let known = Known::new(vec![like(3, 4), like(5, 6), like(7, 8)]).unwrap();
+        write_profile(&file, &known, "microphone -20.00 3 0 0 desk\n").unwrap();
+        let (read, places) = read_profile(&file);
+        assert!(read.unwrap().likeness(&like(5, 6)) > 0.9999 && places == "microphone -20.00 3 0 0 desk\n");
         #[cfg(unix)]
         assert_eq!(std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&file).unwrap().permissions()) & 0o777, 0o600);
         fs::write(&file, "1 2 three").unwrap();
-        assert!(read_print(&file).is_none());
+        assert!(read_profile(&file).0.is_none());
         fs::remove_dir_all(file.parent().unwrap()).unwrap();
     }
 

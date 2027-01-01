@@ -1,5 +1,7 @@
 use super::*;
 use crate::ear::tests::tone;
+use helios_platform::Device;
+use helios_voiceprint::{Known, Voiceprint};
 use std::sync::Mutex;
 
 type TellMic = Arc<dyn Fn(Mic) + Send + Sync>;
@@ -25,6 +27,11 @@ impl World {
 }
 struct Part(Arc<World>);
 impl Sound for Part {
+    fn keeps_levels(&self, on: bool) {
+        if on {
+            self.0.note("keeps levels");
+        }
+    }
     fn open(&self, tell: TellMic) -> Result<()> {
         self.0.note("open");
         *self.0.mic.lock().unwrap() = Some(tell);
@@ -78,6 +85,10 @@ struct Rig {
     orders: Vec<Order>,
 }
 
+fn device(id: &str) -> Device {
+    Device { id: id.into(), offers_built_in: true }
+}
+
 const QUIET: f32 = -60.0;
 const VOICE: f32 = -20.0;
 
@@ -85,7 +96,7 @@ impl Rig {
     fn new(echo_is_removed: bool) -> Self {
         let mut rig = Self::off();
         rig.control.start(rig.now).unwrap();
-        rig.mic(Mic::Open { echo_is_removed });
+        rig.mic(Mic::Open { echo_is_removed, device: device("desk") });
         rig
     }
     fn off() -> Self {
@@ -166,7 +177,7 @@ fn a_request_from_beginning_to_end() {
     assert_eq!(rig.control.state(), State::Off);
     rig.control.start(rig.now).unwrap();
     assert_eq!(rig.control.state(), State::Opening, "nobody should speak into a deaf microphone");
-    rig.mic(Mic::Open { echo_is_removed: true });
+    rig.mic(Mic::Open { echo_is_removed: true, device: device("desk") });
     assert_eq!(rig.control.state(), State::Listening);
     rig.sound(QUIET, 1_000);
     assert_eq!(rig.log(), ["open"], "nothing is recognised while nobody speaks");
@@ -654,7 +665,7 @@ fn late_news_of_an_earlier_time_change_nothing() {
     rig.control.end(rig.now);
     rig.control.start(rig.now).unwrap();
     old(Mic::Failed(Problem::new(ErrorCode::AudioFailed)));
-    old(Mic::Open { echo_is_removed: false });
+    old(Mic::Open { echo_is_removed: false, device: device("desk") });
     rig.pump();
     assert_eq!((rig.control.state(), rig.orders.len()), (State::Opening, 0));
 }
@@ -940,7 +951,7 @@ impl Rig {
         let was_open = self.control.is_open();
         self.control.hold(self.now).unwrap();
         if !was_open {
-            self.mic(Mic::Open { echo_is_removed: true });
+            self.mic(Mic::Open { echo_is_removed: true, device: device("desk") });
         }
     }
     fn let_go_of_the_key(&mut self) {
@@ -1106,4 +1117,325 @@ fn people_who_talk_do_not_stop_the_work() {
     rig.judged(9, Judged::Ignore);
     rig.rest();
     assert_eq!(rig.hold(), None);
+}
+
+/// Much quieter than the user, but far louder than the room.
+const FAINT: f32 = VOICE - 16.0;
+
+/// "Only my voice" is on, and the user has read the sentences on these microphones.
+fn only_mine(known: &[&str]) -> (Rig, Acquaintance) {
+    let knows = Acquaintance::default();
+    knows.set_user(Known::new(vec![Voiceprint::new(vec![1.0; 256]).unwrap()]));
+    for microphone in known {
+        knows.learned(&vec![(microphone.to_string(), VOICE, false); 3]);
+    }
+    let mut rig = Rig::new(true);
+    rig.control.set_acquaintance(knows.clone());
+    rig.log();
+    (rig, knows)
+}
+
+impl Rig {
+    fn open_on(&mut self, microphone: &str) {
+        self.mic(Mic::Open { echo_is_removed: true, device: device(microphone) });
+        self.sound(QUIET, 800);
+    }
+    /// Somebody says this, so loud, and then it is quiet. True if it was written down at all.
+    fn speaks_at(&mut self, level: f32, text: &str, by: By) -> bool {
+        self.log();
+        self.sound(level, 400);
+        self.sound(QUIET, 800);
+        let begun = self.log().iter().find_map(|line| line.strip_prefix("begin ").map(|number| number.parse().unwrap()));
+        if let Some(number) = begun {
+            self.words_by(number, text, true, by);
+        }
+        begun.is_some()
+    }
+}
+
+#[test]
+fn a_faint_voice_is_not_heard_on_a_known_microphone() {
+    let (mut rig, _) = only_mine(&["desk"]);
+    assert!(!rig.speaks_at(FAINT, "open the report", By::Unknown), "not even written down");
+    assert!(rig.speaks_at(VOICE - 8.0, "open the report", By::User), "the user, a bit more quietly");
+    assert_eq!(std::mem::take(&mut rig.orders), [Order::NewTask("open the report".into())]);
+}
+
+#[test]
+fn an_unknown_microphone_hears_everybody_until_three_sure_sentences() {
+    let (mut rig, knows) = only_mine(&["desk"]);
+    rig.open_on("headset");
+    for (number, level) in [VOICE, VOICE - 1.0, VOICE + 1.0].into_iter().enumerate() {
+        assert!(rig.speaks_at(FAINT, "somebody", By::SomebodyElse), "nobody knows how loud the user is here");
+        assert!(knows.usual("headset").is_none(), "{number}");
+        rig.speaks_at(level, "open the report", By::CertainlyUser);
+    }
+    assert!((knows.usual("headset").unwrap() - VOICE).abs() < 0.5);
+    assert!(!rig.speaks_at(FAINT, "somebody", By::Unknown));
+    // Back and forth: each microphone has its own.
+    rig.open_on("desk");
+    assert!(!rig.speaks_at(FAINT, "somebody", By::Unknown));
+    rig.open_on("webcam");
+    assert!(rig.speaks_at(FAINT, "somebody", By::Unknown));
+    rig.open_on("headset");
+    assert!(!rig.speaks_at(FAINT, "somebody", By::Unknown));
+}
+
+#[test]
+fn a_loud_neighbour_and_a_voice_that_may_be_the_users_shift_nothing() {
+    let (mut rig, knows) = only_mine(&["desk"]);
+    for _ in 0..5 {
+        rig.speaks_at(VOICE + 12.0, "turn it up", By::SomebodyElse);
+        rig.speaks_at(VOICE + 12.0, "turn it up", By::User);
+        rig.speaks_at(VOICE + 12.0, "turn it up", By::Unknown);
+    }
+    assert!((knows.usual("desk").unwrap() - VOICE).abs() < 0.01, "{:?}", knows.usual("desk"));
+}
+
+#[test]
+fn without_only_my_voice_loudness_counts_for_nothing() {
+    let (mut rig, knows) = only_mine(&["desk"]);
+    knows.set_user(None);
+    assert!(rig.speaks_at(FAINT, "open the report", By::Unknown));
+}
+
+/// Anybody may stop Helios, however faint, on whatever microphone, while it works and while it speaks.
+#[test]
+fn a_faint_stop_from_a_stranger_always_stops() {
+    for microphone in ["desk", "headset"] {
+        let (mut rig, _) = only_mine(&["desk"]);
+        rig.open_on(microphone);
+        rig.control.set_scene(Scene::Working);
+        assert!(rig.speaks_at(FAINT, "stop", By::SomebodyElse), "{microphone}: written down while it works");
+        assert_eq!(std::mem::take(&mut rig.orders), [Order::Command(Command::Stop)], "{microphone}");
+
+        let (mut rig, _) = only_mine(&["desk"]);
+        rig.open_on(microphone);
+        rig.say("This is a long answer.");
+        rig.log();
+        rig.sound(FAINT, 400);
+        let number = rig.log().iter().find_map(|line| line.strip_prefix("begin ").map(|number| number.parse().unwrap()));
+        let number = number.expect("written down while it speaks");
+        rig.sound(QUIET, 800);
+        rig.words_by(number, "stop", true, By::SomebodyElse);
+        assert_eq!(std::mem::take(&mut rig.orders), [Order::Command(Command::Stop)], "{microphone}");
+    }
+}
+
+#[test]
+fn what_is_faint_and_no_stop_is_dropped_without_a_word() {
+    let (mut rig, _) = only_mine(&["desk"]);
+    rig.control.set_scene(Scene::Working);
+    assert!(rig.speaks_at(FAINT, "open the window", By::SomebodyElse));
+    assert_eq!((std::mem::take(&mut rig.orders), rig.hold(), rig.control.state()), (vec![], None, State::Working));
+    // It does not silence Helios either, whether the sound lasts or the words arrive.
+    let (mut rig, _) = only_mine(&["desk"]);
+    rig.say("This is a long answer.");
+    rig.log();
+    rig.sound(QUIET, 800);
+    rig.log();
+    // The echo removal can make the user quieter while Helios speaks, so it takes a fainter voice to be dropped then.
+    rig.sound(VOICE - 24.0, 600);
+    assert!(rig.log().contains(&"begin 2".to_string()), "it is written down");
+    rig.words(2, "what is for dinner tonight", false);
+    assert!(!rig.log().contains(&"silence".to_string()));
+    assert_eq!(rig.control.state(), State::Speaking);
+}
+
+#[test]
+fn whoever_holds_the_key_or_is_recognized_is_not_too_faint() {
+    let (mut rig, knows) = only_mine(&["desk"]);
+    rig.control.set_scene(Scene::Working);
+    rig.speaks_at(FAINT, "open the report", By::CertainlyUser);
+    assert_eq!(std::mem::take(&mut rig.orders), [Order::AddToTask("open the report".into())]);
+    assert!(knows.usual("desk").unwrap() < VOICE - 2.0, "and Helios gets used to it");
+    rig.control.set_scene(Scene::Idle);
+    rig.control.hold(rig.now).unwrap();
+    rig.log();
+    rig.sound(FAINT - 5.0, 400);
+    rig.control.release(rig.now);
+    assert!(rig.log().contains(&"finish".to_string()));
+}
+
+/// A microphone with a noise of its own, and the sound of it has been heard for a while.
+fn through_noise() -> (Rig, Acquaintance) {
+    let (mut rig, knows) = only_mine(&["desk"]);
+    rig.sound(NOISE, 6_000);
+    (rig, knows)
+}
+/// So loud the noise is, and the voice barely stands out from it.
+const NOISE: f32 = VOICE - 12.0;
+
+impl Rig {
+    /// Somebody says this through the noise.
+    fn through_noise(&mut self, text: &str, by: By) -> Vec<Order> {
+        self.log();
+        self.sound(VOICE, 400);
+        self.sound(NOISE, 800);
+        let begun = self.log().iter().find_map(|line| line.strip_prefix("begin ").map(|number| number.parse().unwrap()));
+        self.words_by(begun.expect("heard"), text, true, by);
+        std::mem::take(&mut self.orders)
+    }
+    /// The same with the key held from before the first word until after the last.
+    fn holds_and_says(&mut self, text: &str, by: By) {
+        self.control.hold(self.now).unwrap();
+        self.mic(Mic::Open { echo_is_removed: true, device: device("desk") });
+        self.log();
+        self.sound(NOISE, 400);
+        self.sound(VOICE, 600);
+        self.sound(NOISE, 100);
+        self.control.release(self.now);
+        let begun = self.log().iter().find_map(|line| line.strip_prefix("begin ").map(|number| number.parse().unwrap()));
+        self.words_by(begun.expect("heard"), text, true, by);
+        self.orders.clear();
+    }
+}
+
+#[test]
+fn a_noisy_stranger_cannot_switch_the_filter_off() {
+    let (mut rig, knows) = through_noise();
+    for _ in 0..20 {
+        assert_eq!(rig.through_noise("open the window", By::SomebodyElse), [Order::SomebodyElse]);
+    }
+    // Neither does what the sound says nothing clear about.
+    for by in [By::User, By::Unknown].into_iter().cycle().take(8) {
+        rig.through_noise("open the window", by);
+        rig.control.forget();
+    }
+    assert!(!knows.is_poor("desk"));
+    assert_eq!(rig.control.take_poor_note(), None);
+    assert!((knows.usual("desk").unwrap() - VOICE).abs() < 0.01);
+}
+
+#[test]
+fn the_users_own_noisy_sentences_find_a_poor_microphone() {
+    let (mut rig, knows) = through_noise();
+    for number in 0..3 {
+        assert!(!knows.is_poor("desk"), "{number}");
+        rig.through_noise("open the report", By::CertainlyUser);
+    }
+    assert!(knows.is_poor("desk") && knows.usual("desk").is_none());
+    assert_eq!((rig.control.take_poor_note(), rig.control.take_poor_note()), (Some(true), None));
+    // A clear stranger stays unheard there, and a stop stops.
+    assert_eq!(rig.through_noise("open the window", By::SomebodyElse), [Order::SomebodyElse]);
+    assert_eq!(rig.through_noise("stop", By::SomebodyElse), [Order::Command(Command::Stop)]);
+    // What the sound says nothing clear about is listened to, however faint.
+    rig.control.set_scene(Scene::Working);
+    rig.sound(QUIET, 4_000); // the noise pauses, or nothing so faint could stand out
+    assert!(rig.speaks_at(FAINT, "open the report", By::Unknown));
+    assert_eq!(std::mem::take(&mut rig.orders), [Order::AddToTask("open the report".into())]);
+    // A faint stop from a stranger stops there too.
+    assert!(rig.speaks_at(FAINT, "stop", By::SomebodyElse));
+    assert_eq!(std::mem::take(&mut rig.orders), [Order::Command(Command::Stop)]);
+    // A good run lifts it, and it is not told of twice.
+    rig.control.set_scene(Scene::Idle);
+    rig.sound(QUIET, 4_000);
+    for _ in 0..3 {
+        assert!(knows.is_poor("desk"));
+        assert!(rig.speaks_at(VOICE, "open the report", By::CertainlyUser));
+    }
+    assert!(!knows.is_poor("desk"));
+    rig.sound(NOISE, 6_000);
+    for _ in 0..3 {
+        rig.through_noise("open the report", By::CertainlyUser);
+    }
+    assert!(knows.is_poor("desk"));
+    assert_eq!(rig.control.take_poor_note(), None);
+}
+
+/// A microphone so bad that not even the user is recognized: while the key is held it is certainly them. Also when the key opens
+/// the microphone, so that the ear has heard nothing before.
+#[test]
+fn what_is_said_with_the_key_held_counts_too() {
+    for is_open in [true, false] {
+        let (mut rig, knows) = through_noise();
+        if !is_open {
+            rig.control.end(rig.now);
+        }
+        for _ in 0..3 {
+            rig.holds_and_says("open the report", By::SomebodyElse);
+        }
+        assert!(knows.is_poor("desk"), "{is_open}");
+    }
+}
+
+#[test]
+fn reading_through_noise_says_so() {
+    let (mut rig, knows) = through_noise();
+    rig.control.set_learns(true);
+    rig.through_noise("the old lighthouse", By::Unknown);
+    assert!(knows.take_read().expect("read").2, "drowned");
+}
+
+#[test]
+fn a_narrow_microphone_is_poor_at_once() {
+    let (mut rig, knows) = only_mine(&["desk"]);
+    rig.mic(Mic::Clip(Clip { rate: 8_000, samples: vec![0.0; 160] }));
+    assert!(knows.is_poor("desk"));
+    assert_eq!(rig.control.take_poor_note(), Some(true));
+}
+
+#[test]
+fn reading_says_where_and_how_loud() {
+    let (mut rig, knows) = only_mine(&[]);
+    rig.control.set_learns(true);
+    rig.speaks_at(VOICE - 7.0, "the old lighthouse", By::Unknown);
+    assert_eq!(std::mem::take(&mut rig.orders), [Order::Read("the old lighthouse".into())]);
+    let (microphone, level, drowned) = knows.take_read().expect("read");
+    assert!(microphone == "desk" && (level - VOICE + 7.0).abs() < 0.5 && !drowned, "{level}");
+}
+
+/// A television or somebody in the next room is faint, but that is no noise: it says nothing about the microphone.
+#[test]
+fn a_far_voice_in_a_quiet_room_makes_no_microphone_poor() {
+    let (mut rig, knows) = only_mine(&["desk"]);
+    rig.open_on("headset");
+    rig.sound(QUIET, 3_000);
+    for _ in 0..4 {
+        assert!(rig.speaks_at(QUIET + 12.0, "and now the weather", By::SomebodyElse));
+        assert_eq!(std::mem::take(&mut rig.orders), [Order::SomebodyElse]);
+    }
+    assert!(!knows.is_poor("headset"));
+    assert_eq!(rig.control.take_poor_note(), None);
+}
+
+/// Far fainter than anything that counts, and while Helios speaks, with and without words before the last ones.
+#[test]
+fn the_faintest_stop_silences_helios() {
+    for microphone in ["desk", "headset"] {
+        for partial in [false, true] {
+            let (mut rig, _) = only_mine(&["desk"]);
+            rig.open_on(microphone);
+            rig.say("This is a long answer.");
+            rig.log();
+            rig.sound(VOICE - 24.0, 400);
+            let number = rig.log().iter().find_map(|line| line.strip_prefix("begin ").map(|number| number.parse().unwrap()));
+            let number = number.expect("written down while it speaks");
+            if partial {
+                rig.words(number, "stop", false);
+                assert_ne!(rig.control.state(), State::Speaking, "{microphone}: silent at once");
+            }
+            rig.sound(QUIET, 800);
+            rig.words_by(number, "stop", true, By::SomebodyElse);
+            assert_eq!(std::mem::take(&mut rig.orders), [Order::Command(Command::Stop)], "{microphone} {partial}");
+            assert_ne!(rig.control.state(), State::Speaking, "{microphone} {partial}");
+        }
+    }
+}
+
+/// macOS makes faint voices louder, which helps to understand them. Only who wants to be told from others does without.
+#[test]
+fn everything_stays_as_loud_as_it_is_only_for_who_is_told_from_others() {
+    let mut rig = Rig::new(true);
+    assert_eq!(rig.log(), ["open"]);
+    rig.control.end(rig.now);
+    rig.log();
+    rig.control.set_learns(true);
+    rig.control.start(rig.now).unwrap();
+    assert_eq!(rig.log(), ["keeps levels", "open"]);
+    let (mut rig, _) = only_mine(&["desk"]);
+    rig.control.end(rig.now);
+    rig.log();
+    rig.control.start(rig.now).unwrap();
+    assert_eq!(rig.log(), ["keeps levels", "open"]);
 }

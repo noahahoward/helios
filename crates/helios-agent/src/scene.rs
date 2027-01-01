@@ -75,6 +75,8 @@ pub struct Moment {
     pub is_english: bool,
     /// The user has named the app, or the task has worked in it already.
     pub is_expected_app: bool,
+    /// The user has asked for dark mode or light mode.
+    pub wants_look: bool,
     pub has_typed_here: bool,
     /// The address in the action is one the user wrote, or nothing from outside was read yet.
     pub is_known_address: bool,
@@ -346,6 +348,7 @@ impl Scene {
             drawn_around: self.spot.as_ref().map_or(&[], |spot| &spot.beside),
             // Only if all of the window is known, and nothing in it was left out.
             is_only_drawn: self.is_only_drawn() && !self.tree.truncated && !self.tree.has_vault && !self.tree.is_unsure,
+            wants_look: moment.wants_look,
             is_drawing_read: self.spot.as_ref().is_some_and(|spot| spot.was_read),
             is_half_read,
             is_unsure: self.tree.is_unsure || [element, end_element].into_iter().flatten().any(|element| !element.is_sure),

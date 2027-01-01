@@ -2,6 +2,7 @@
 use super::*;
 use helios_engine::Keeper;
 use helios_models::{Library, catalog};
+use helios_platform::{Clip, Device, Mic};
 use helios_voice::Acquaintance;
 
 /// A field of a file of this kind: what it is, how long it is, and what is in it.
@@ -95,6 +96,24 @@ impl Room {
             (self.sentence(), self.window().get_knows()) != before
         });
     }
+    /// Reads all eight sentences on this microphone.
+    fn reads_all(&self, microphone: &str) {
+        self.window().invoke_change_known();
+        self.0.check();
+        self.opens(microphone);
+        for _ in 0..8 {
+            self.reads(&quoted(&self.sentence()), 2500);
+        }
+    }
+    /// The microphone opens, or another one takes over.
+    fn opens(&self, id: &str) {
+        let device = Device { id: id.into(), offers_built_in: true };
+        self.0.voice.tell(Mic::Open { echo_is_removed: true, device });
+        self.0.turn();
+    }
+    fn file(&self) -> String {
+        std::fs::read_to_string(self.2.join("voiceprint.txt")).unwrap_or_default()
+    }
     fn kept(&self) -> bool {
         self.2.join("voiceprint.txt").exists()
     }
@@ -164,4 +183,46 @@ fn a_broken_network_is_fetched_again() {
     r.0.turn();
     r.0.app.refresh_settings();
     assert_eq!(r.button(), "Set up…", "{}", r.window().get_knows());
+}
+
+/// Three voiceprints and how loud the user was on the microphone they read on, and "forget" takes all of it.
+#[test]
+fn how_loud_the_user_is_is_kept_with_the_voice_and_forgotten_with_it() {
+    let r = Room::new("loud", network);
+    r.reads_all("desk");
+    let file = r.file();
+    let lines: Vec<_> = file.lines().collect();
+    assert_eq!(lines.len(), 4, "three voiceprints and one microphone");
+    assert!(lines[..3].iter().all(|line| line.split_whitespace().count() == 256));
+    assert!(lines[3].starts_with("microphone -20.00 8 ") && lines[3].ends_with(" desk"), "{}", lines[3]);
+    assert!(r.window().get_knows().contains("how loud you usually are"), "{}", r.window().get_knows());
+    r.window().invoke_change_known();
+    assert!(!r.kept() && r.1.microphones().is_empty());
+}
+
+#[test]
+fn a_poor_microphone_is_told_of_once_with_a_way_out() {
+    let r = Room::new("poor", network);
+    r.reads_all("desk");
+    r.0.app.toggle_voice();
+    r.0.check();
+    r.opens("phone");
+    // It gives too few samples to tell voices apart.
+    r.0.voice.tell(Mic::Clip(Clip { rate: 8_000, samples: vec![0.0; 160] }));
+    r.0.turn();
+    assert_eq!(r.0.status(), "I can't tell voices apart well on this microphone.");
+    assert_eq!(r.0.app.status.get_button(), "Use the Mac's microphone");
+    assert!(r.file().lines().any(|line| line.ends_with(" 1 0 1 phone")), "{}", r.file());
+    r.0.voice.take_log();
+    r.0.app.status.invoke_act();
+    r.0.turn();
+    assert!(r.0.voice.take_log().contains(&"built-in true".to_string()));
+    assert!(r.0.app.settings.get(&helios_core::settings::BUILT_IN_MICROPHONE) && r.window().get_built_in_microphone());
+    assert_ne!(r.0.status(), "I can't tell voices apart well on this microphone.");
+    r.window().invoke_use_usual_microphone();
+    assert!(r.0.voice.take_log().contains(&"built-in false".to_string()) && !r.window().get_built_in_microphone());
+    // Not a second time.
+    r.0.voice.tell(Mic::Clip(Clip { rate: 8_000, samples: vec![0.0; 160] }));
+    r.0.turn();
+    assert_ne!(r.0.status(), "I can't tell voices apart well on this microphone.");
 }

@@ -640,3 +640,44 @@ fn what_another_program_may_see_is_decided_for_every_kind_of_app() {
         }
     }
 }
+
+#[test]
+fn an_app_that_hangs_is_told_in_one_sentence() {
+    for (tool, arguments) in [("look", "{}"), ("wait_for", r#"{"text":"Next","seconds":5}"#)] {
+        let bench = Bench::new(buttons());
+        bench.enter(1);
+        bench.screen.world().hangs = usize::MAX;
+        assert_eq!(bench.call(1, tool, arguments).unwrap_err(), "TextEdit is not responding, so nothing was done.", "{tool}");
+    }
+}
+
+/// Only the user's own words make Dark and Light go without a card.
+#[test]
+fn a_program_that_speaks_of_dark_mode_is_asked_about_a_setting_like_any_other() {
+    let bench = Bench::of("com.apple.systempreferences", "System Settings", vec![control(Role::Radio, "Dark", 0)]);
+    bench.screen.world().tree.window.as_mut().unwrap().title = "Appearance".into();
+    bench.enter(1);
+    *bench.words.lock().unwrap() = "switch on dark mode".into();
+    bench.call(1, "ask_user", r#"{"question":"Dark mode?"}"#).unwrap();
+    let seen = bench.call(1, "look", "{}").unwrap();
+    let id = Bench::id(&seen, "Dark");
+    let act = format!(r#"{{"app":"System Settings","action":"click","on":"{id}","label":"Dark"}}"#);
+    assert!(bench.call(1, "act", &act).is_err());
+    let last = bench.asked().pop().unwrap();
+    let Asks::Approval(request) = &last.asks else { panic!("{:?}", last.asks) };
+    assert_eq!((request.assessment.category, request.assessment.rule), (Category::Security, "a setting"));
+    assert!(bench.pressed().is_empty());
+}
+
+/// Helios quits apps and opens its own windows only for the user. Another program has the ordinary ways, with their cards.
+#[test]
+fn quitting_an_app_from_outside_is_an_action_like_any_other() {
+    let bench = Bench::new(buttons());
+    bench.enter(1);
+    bench.call(1, "look", "{}").unwrap();
+    for arguments in [r#"{"app":"TextEdit","action":"press","keys":"cmd+q"}"#, r#"{"app":"TextEdit","action":"menu","path":["TextEdit","Quit TextEdit"]}"#] {
+        assert!(bench.call(1, "act", arguments).is_err(), "{arguments}");
+    }
+    assert!(bench.pressed().is_empty(), "{:?}", bench.screen.log());
+    assert_eq!(bench.call(1, "open_app", r#"{"name":"Helios"}"#).unwrap_err(), ITSELF);
+}

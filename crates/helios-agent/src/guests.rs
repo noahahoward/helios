@@ -14,7 +14,7 @@ use crate::{
     trace::{End, Kind, Step as Traced},
 };
 use helios_actions::{Assessment, Category, Choices, Combo, Group, Level, text::clean, vaults::is_vault};
-use helios_core::{Hold, Json, StopSignal, StopToken, id::TaskId};
+use helios_core::{ErrorCode, Hold, Json, Problem, StopSignal, StopToken, id::TaskId};
 use helios_platform::{
     Allowed, App, AppId, Permission, Vault,
     files::{Files, Place, Sort},
@@ -245,6 +245,14 @@ impl Guests {
     }
 }
 
+/// A problem in words for the program that asked.
+fn said(problem: Problem) -> String {
+    match (problem.code, &problem.subject) {
+        (ErrorCode::AppFrozen, Some(app)) => format!("{} is not responding, so nothing was done.", short(app)),
+        _ => problem.message(),
+    }
+}
+
 /// Whether another program may see or use an app of this kind.
 enum Sight {
     Free,
@@ -465,7 +473,7 @@ impl Call<'_> {
         seat.swap(&mut self.inner.kept);
         drop(seat);
         self.did(Kind::Read, Some(name), if looked.is_ok() { End::Worked } else { End::Failed }, began);
-        let words = looked.map_err(|problem| problem.message())?;
+        let words = looked.map_err(said)?;
         let words = words.replace(" and click_at.", ".");
         let mut told = vec![Out::Text(format!("app: {}\n{words}{}", clean(&app.name), if jpeg.is_none() { about } else { "" }))];
         told.extend(jpeg.map(Out::Jpeg));
@@ -551,7 +559,7 @@ impl Call<'_> {
             }
             let began = Instant::now();
             // Whatever the rules know nothing bad of, but that may do much, is asked about.
-            let line = seat.act(&step, self.token, &|_, _, _| true).map_err(|problem| problem.message());
+            let line = seat.act(&step, self.token, &|_, _, _| true).map_err(said);
             (step.action, line, seat.verdict().cloned(), began)
         });
         seat.swap(&mut self.inner.kept);
@@ -611,7 +619,7 @@ impl Call<'_> {
         seat.swap(&mut self.inner.kept);
         drop(seat);
         self.inner.kept.forget_look();
-        let (line, verdict) = went.map_err(|problem| problem.message())?;
+        let (line, verdict) = went.map_err(said)?;
         // Without a verdict nothing had to be done: it was in front.
         let is_there = matches!(verdict, None | Some(Verdict::Confirmed));
         let end = if verdict.is_none() { End::Worked } else { end_of(verdict.as_ref()) };
@@ -716,7 +724,7 @@ impl Call<'_> {
                 if hand.vault(&app) == Vault::InFront {
                     return Err(NEVER_SHOWN.into());
                 }
-                let scene = hand.read(&app).map_err(|problem| problem.message())?;
+                let scene = hand.read(&app).map_err(said)?;
                 if scene.tree.has_vault {
                     return Err(NEVER_SHOWN.into());
                 }

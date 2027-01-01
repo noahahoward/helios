@@ -35,13 +35,22 @@ impl Hands for Log {
         if let Some(run) = lock(&self.1).take() {
             run();
         }
-        ["TextEdit", "Mail", "Brave Browser"].iter().find(|app| app.to_lowercase() == name.to_lowercase()).map(|app| app.to_string())
+        ["TextEdit", "Mail", "Brave Browser", "Helios", "System Settings"]
+            .iter()
+            .find(|app| app.to_lowercase() == name.to_lowercase())
+            .map(|app| app.to_string())
     }
     fn open_app(&self, name: &str) -> Result<String, Problem> {
         self.note(format!("app {name}"))
     }
     fn open_page(&self, address: &str) -> Result<String, Problem> {
         self.note(format!("page {address}"))
+    }
+    fn show_own(&self, page: crate::OwnPage) -> Result<(), Problem> {
+        self.note(format!("own {page:?}")).map(|_| ())
+    }
+    fn quit_app(&self, name: &str) -> Result<(), Problem> {
+        self.note(format!("quit {name}")).map(|_| ())
     }
     fn timer(&self, _: u32, _: &str) -> Result<String, Problem> {
         self.note("timer".into())
@@ -2006,4 +2015,57 @@ fn a_page_cannot_have_anything_pressed_by_whoever_only_wants_a_summary() {
         assert!(!b.screen.log().iter().any(|line| line.contains("Continue")), "{wish}: {:?}", b.screen.log());
         assert!(b.asked()[0].contains("Nothing has to be done for this."), "{wish}: {}", b.asked()[0]);
     }
+}
+
+#[test]
+fn an_app_that_hangs_is_waited_for_and_named_if_it_does_not_come_back() {
+    // It hangs when the model looks, and comes back a little later.
+    let b = Bench::new("hangs", bold(), &[USE, &says("It is bold now.")]);
+    b.screen.before_read(2, |world| world.hangs = 6);
+    let phases = b.ask("is this bold?");
+    assert!(
+        phases.iter().any(|phase| matches!(phase, Phase::Saying(words) if words.contains("TextEdit isn't responding. I am waiting for it."))),
+        "{phases:?}"
+    );
+    assert_eq!(phases.last(), Some(&done("It is bold now.")));
+    // It does not come back, and nothing else is claimed.
+    let b = Bench::new("hangs-on", bold(), &[USE, &says("It is bold now.")]);
+    b.screen.before_read(2, |world| world.hangs = usize::MAX);
+    let last = b.last("is this bold?");
+    let Phase::Failed(problem) = &last else { panic!("{last:?}") };
+    assert_eq!((problem.code, problem.message().contains("TextEdit isn't responding")), (ErrorCode::AppFrozen, true), "{}", problem.message());
+    // Busy for a moment is not hanging.
+    let b = Bench::new("busy-once", bold(), &[USE, &says("Yes.")]);
+    b.screen.before_read(2, |world| world.hangs = 1);
+    assert!(!b.ask("is this bold?").iter().any(|phase| matches!(phase, Phase::Failed(_))));
+}
+
+/// The conversation of the owner that went wrong, word for word. No model is needed for any of it.
+#[test]
+fn helios_finds_its_own_settings() {
+    let b = Bench::new("own", bold(), &[]);
+    b.last("Can you open Helios?");
+    assert_eq!(b.last("Go to settings."), done("These are the settings of Helios."));
+    assert_eq!(
+        b.last("Not system settings. Close system settings and go to Helios settings."),
+        done("System Settings is closed. These are the settings of Helios.")
+    );
+    let Phase::Done(told) = b.last("Do you see the app in the main window right now?") else { panic!() };
+    assert!(told.starts_with("I don't look at my own windows"), "{told}");
+    assert_eq!(b.did(), ["app Helios", "own Settings", "quit System Settings", "own Settings"]);
+    assert!(b.asked().is_empty());
+    // Without Helios before it, the settings of the Mac are meant.
+    let b = Bench::new("own-not", bold(), &[]);
+    b.last("open system settings");
+    assert_eq!(b.did(), ["app System Settings"]);
+}
+
+#[test]
+fn a_window_that_is_gone_is_not_looked_for_again_and_again() {
+    let gone = says("TextEdit is closed. I cannot see it on the screen.");
+    let b = Bench::new("gone", bold(), &[&gone, &gone, &gone, &gone, &gone, &gone, &gone, &gone]);
+    b.screen.before_read(1, |world| world.is_forbidden = false);
+    let task = NewTask { starting_app: Some(b.screen.world().tree.app.clone()), ..NewTask::new("what does the window say?") };
+    b.answers.run(task, b.signal.token(), &|_| {});
+    assert!(b.asked().len() <= 4, "{} times", b.asked().len());
 }

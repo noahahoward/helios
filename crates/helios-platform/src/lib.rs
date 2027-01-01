@@ -32,7 +32,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-pub use voice::{By, Clip, Listener, Mic, Sound, Speaker, Words};
+pub use voice::{By, Clip, Device, Listener, Mic, Sound, Speaker, Words};
 /// Bundle identifier on the Mac, program path or package name on Windows.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AppId(pub String);
@@ -170,6 +170,11 @@ pub trait ScreenReader: Send + Sync {
     fn document(&self, _app: &App) -> Option<std::path::PathBuf> {
         None
     }
+    /// Whether the app answers questions at all. One that hangs does not, and takes no clicks and keys either. The system has a sign of its own for that, but
+    /// tells it to nobody. Takes a quarter of a second at most.
+    fn answers(&self, _app: &App) -> bool {
+        true
+    }
     /// All the text of the web page that is shown in front in this app, also what is not in sight: a line for each line, headlines with "#" before
     /// them, and the cells of a table with " | " between them. None if there is no page.
     fn page_text(&self, _app: &App) -> Result<Option<String>> {
@@ -286,6 +291,10 @@ pub trait Apps: Send + Sync {
     fn running(&self) -> Vec<App>;
     fn installed(&self) -> Vec<(AppId, String, PathBuf)>;
     fn activate(&self, app: &App) -> Result<()>;
+    /// Asks it to quit, as its own menu does. It may ask the user first.
+    fn quit(&self, _app: &App) -> Result<()> {
+        Err(Problem::new(helios_core::ErrorCode::Unsupported))
+    }
     fn open(&self, id: &AppId) -> Result<App>;
     /// Puts the front window of the app there. False if it has not become as large or as small as that.
     fn arrange(&self, app: &App, _: window::Area) -> Result<bool> {

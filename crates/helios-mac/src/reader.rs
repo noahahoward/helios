@@ -109,6 +109,13 @@ fn pair<T: Default>(value: &Answer, kind: u32) -> Option<T> {
     unsafe { CFGetTypeID(raw(value)) == AXValueGetTypeID() && AXValueGetValue(raw(value), kind, (&raw mut pair).cast()) }.then_some(pair)
 }
 
+/// A text area of AppKit without an identifier or a description says that something failed. That is how it says no, and only there and only for
+/// these two: a new document in TextEdit has no description. `is_of_a_page`: browsers and apps made of web pages answer by themselves, and there a failure may
+/// hide what the field is for.
+fn is_no_by_appkit(kind: &str, name: &str, status: Option<i32>, is_of_a_page: impl FnOnce() -> bool) -> bool {
+    kind == "AXTextArea" && matches!(name, "AXIdentifier" | "AXDescription") && status == Some(kAXErrorFailure) && !is_of_a_page()
+}
+
 /// There should be an answer, but something went wrong. Not the same as an attribute the thing does not have.
 fn is_broken(value: &Answer) -> bool {
     status(value).is_some_and(|status| !matches!(status, kAXErrorNoValue | kAXErrorAttributeUnsupported))
@@ -613,13 +620,13 @@ impl Source for Reading {
             names.iter_mut().for_each(|name| *name = tree::steady_name(name).to_string());
         }
         // Everything that says what it is and what it is called. An answer that failed is not the same as no answer.
-        let mut is_unread = ["AXSubrole", "AXTitleUIElement", "AXPosition", "AXSize"].iter().chain(&NAMES).any(|name| is_broken(get(name)));
+        // Everything in a page knows its classes, also if it has none. Whoever does not say clearly that it knows nothing of that counts as one.
+        let is_of_a_page = || !node.ask(["AXDOMClassList"]).is_ok_and(|[classes]| status(&classes) == Some(kAXErrorAttributeUnsupported));
+        let fails = |name: &str| is_broken(get(name)) && !is_no_by_appkit(&kind, name, status(get(name)), is_of_a_page);
+        let mut is_unread = ["AXSubrole", "AXTitleUIElement", "AXPosition", "AXSize", "AXIdentifier"].iter().chain(&NAMES).any(|name| fails(name));
         is_unread |= role == Role::Text && is_broken(value);
         // A page without its address may be anybody's.
         is_unread |= kind == "AXWebArea" && is_broken(get("AXURL"));
-        // A text area without an identifier says that something failed. That is how AppKit says no, and only there.
-        let is_usual = kind == "AXTextArea" && status(get("AXIdentifier")) == Some(kAXErrorFailure);
-        is_unread |= is_broken(get("AXIdentifier")) && !is_usual;
         if names.is_empty()
             && let Some(title) = ax(get("AXTitleUIElement"))
         {
@@ -1420,6 +1427,10 @@ impl ScreenReader for MacReader {
         let address = text(&document).filter(|address| address.starts_with("file://"))?;
         CFURL::from_string(None, &CFString::from_str(&address), None)?.to_file_path()
     }
+    fn answers(&self, app: &App) -> bool {
+        // Any answer will do, also "no".
+        Ax::app(app.pid).is_some_and(|root| !matches!(root.ask(["AXRole"]), Err(kAXErrorCannotComplete)))
+    }
     fn page_text(&self, app: &App) -> Result<Option<String>> {
         let Some(page) = page_shown(app.pid) else { return Err(Problem::new(ErrorCode::TargetGone).because("no page found in the window")) };
         let known = Reading.look(&page).filter(|thing| !thing.is_broken && !thing.leads_to.is_empty() && !vaults::is_vault(&thing.leads_to));
@@ -1718,6 +1729,17 @@ impl ScreenReader for MacReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Seen with TextEdit: a new document was never sure, so Helios asked before it wrote a word into it.
+    #[test]
+    fn a_text_area_says_no_in_its_own_way_and_nothing_else_does() {
+        let is_no = |kind, name, status, is_of_a_page| is_no_by_appkit(kind, name, Some(status), || is_of_a_page);
+        assert!(is_no("AXTextArea", "AXDescription", kAXErrorFailure, false) && is_no("AXTextArea", "AXIdentifier", kAXErrorFailure, false));
+        assert!(!is_no("AXTextArea", "AXDescription", kAXErrorFailure, true), "a field of a page");
+        assert!(!is_no("AXButton", "AXDescription", kAXErrorFailure, false), "a button may hide what it does");
+        assert!(!is_no("AXTextArea", "AXSubrole", kAXErrorFailure, false), "it may be for a password");
+        assert!(!is_no("AXTextArea", "AXDescription", kAXErrorCannotComplete, false), "it has not answered");
+    }
 
     #[test]
     fn all_apps_together_get_one_time_for_their_symbols() {

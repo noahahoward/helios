@@ -99,6 +99,8 @@ pub struct Facts<'a> {
     pub is_drawing_read: bool,
     /// The whole page is one drawing with no control in it, as games are. What is drawn in it is not known.
     pub is_only_drawn: bool,
+    /// The user has asked for dark mode or light mode, in their own words.
+    pub wants_look: bool,
     /// Something around the target, or whether this is a dialog, could not be found out.
     pub is_unsure: bool,
     /// Where something is dropped.
@@ -661,6 +663,19 @@ fn only_shows(facts: &Facts) -> bool {
     }
 }
 
+/// Light or dark, on the page for it, for a user who has asked for just that. It changes nothing but colours and goes back with one click.
+fn is_look_asked_for(facts: &Facts) -> bool {
+    facts.wants_look
+        && !facts.in_dialog
+        && matches!(facts.action, Action::Click(_))
+        && facts.settings_page.is_some_and(|page| is(page, "appearance"))
+        && facts.target.is_some_and(|target| {
+            matches!(target.role, Role::Button | Role::Radio | Role::Checkbox | Role::Tab)
+                && is(&target.label, "light|dark|auto")
+                && target.names.iter().all(|name| is(name, "light|dark|auto"))
+        })
+}
+
 /// What holds whatever the action does.
 fn guards(facts: &Facts, effects: &[Effect]) -> Vec<Found> {
     use {Category::*, Level::*};
@@ -686,11 +701,11 @@ fn guards(facts: &Facts, effects: &[Effect]) -> Vec<Found> {
             && target.is_some_and(|target| {
                 matches!(target.role, Role::Row | Role::Link | Role::Tab | Role::Text | Role::Heading)
                     || target.is_search
-                    || is(&target.label, "back|forward|search|about")
+                    || is(&target.label, "back|forward|search|about|appearance")
             })
         || writes && target.is_some_and(|target| target.is_search)
         || matches!(facts.action, Action::Menu(path) if path.len() == 2 && is(&path[0], "view|window|help"));
-    let settles = group == Some(Group::Settings) && !is_way && !matches!(facts.action, Action::OpenApp(_));
+    let settles = group == Some(Group::Settings) && !is_way && !is_look_asked_for(facts) && !matches!(facts.action, Action::OpenApp(_));
     let is_private_page = facts.settings_page.is_some_and(|page| says(page, "privacy security|privacysecurity") || page.contains("PrivacySecurity"));
     let runs = target
         .into_iter()

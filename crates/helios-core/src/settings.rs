@@ -106,6 +106,8 @@ pub const SHORTCUT_OPENS: Key<Opens> = Key { name: "general.shortcutOpens", fall
 pub const HOT_CORNERS: Key<bool> = Key { name: "general.hotCorners", fallback: || true };
 /// The one at the bottom right, for talking. macOS may use it as well.
 pub const VOICE_CORNER: Key<bool> = Key { name: "voice.corner", fallback: || true };
+/// The computer's own microphone hears, whichever the system uses.
+pub const BUILT_IN_MICROPHONE: Key<bool> = Key { name: "voice.builtInMicrophone", fallback: || false };
 /// Holding the key that opens Helios talks to it, and letting go sends.
 pub const PUSH_TO_TALK: Key<bool> = Key { name: "voice.pushToTalk", fallback: || true };
 /// The languages the user speaks, a code on each line, like "de". The first one first. Empty for those of this computer.
@@ -248,6 +250,7 @@ mod tests {
             (&KEEP_IN_MENU_BAR, true),
             (&HOT_CORNERS, true),
             (&VOICE_CORNER, true),
+            (&BUILT_IN_MICROPHONE, false),
             (&PUSH_TO_TALK, true),
             (&FULL_ACCESS, true),
             (&KNOWS_HELIOS, false),

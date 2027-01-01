@@ -596,6 +596,10 @@ impl<'a> Seat<'a> {
 }
 
 impl Seat<'_> {
+    pub(crate) fn hand(&self) -> &Hand {
+        &self.screen.hand
+    }
+
     /// To another app, by the same way and the same rules as every action. With what came of it, if it was tried.
     pub fn go_to(&mut self, name: &str, find: &dyn Fn(&str) -> Option<String>, stop: StopToken) -> Result<(String, Option<Verdict>)> {
         let is_front = self.screen.hand.apps.front().is_some_and(|front| front.pid == self.work.app.pid);

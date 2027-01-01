@@ -1,8 +1,9 @@
 //! Microphone and loudspeaker in one engine, because macOS takes Helios' own voice out of what it hears only if both run there.
 //! Sound is handed on in memory. It is never written to a file or a log.
+use crate::volume;
 use block2::RcBlock;
 use helios_core::{ErrorCode, Problem, Result};
-use helios_platform::{Clip, Mic, Sound};
+use helios_platform::{Clip, Device, Mic, Sound};
 use objc2::{
     AnyThread,
     rc::{Retained, autoreleasepool},
@@ -183,7 +184,7 @@ impl Machine {
 
     /// Opens the microphone. Only after the permission was looked at, because this would make macOS ask.
     /// With `microphone`, that one hears and not the one macOS uses. It is chosen for this engine alone.
-    fn listen(removes_echo: bool, microphone: Option<u32>, tell: Tell) -> Result<Self> {
+    fn listen((removes_echo, keeps_levels): (bool, bool), microphone: Option<u32>, tell: Tell) -> Result<Self> {
         // SAFETY: the order Apple's headers ask for: echo removal, then the format, then the tap, then the start.
         unsafe {
             let engine = AVAudioEngine::new();
@@ -193,6 +194,8 @@ impl Machine {
             }
             if removes_echo {
                 input.setVoiceProcessingEnabled_error(true).map_err(failed)?;
+                // It makes faint voices as loud as the user: people in the next room, a television. Only who wants to tell them apart does without.
+                input.setVoiceProcessingAGCEnabled(!keeps_levels);
             }
             let format = input.outputFormatForBus(0);
             usable(format.channelCount(), format.sampleRate())?;
@@ -266,6 +269,8 @@ enum Job {
     Close,
     Play(Clip, Done, Sender<Job>),
     Silence,
+    UseBuiltIn(bool),
+    KeepsLevels(bool),
     /// The devices of the machine with this number are not what they were.
     Changed(u32),
 }
@@ -301,6 +306,17 @@ impl Sound for MacSound {
     fn silence(&self) {
         let _ = self.0.send(Job::Silence);
     }
+    fn use_built_in(&self, on: bool) {
+        let _ = self.0.send(Job::UseBuiltIn(on));
+    }
+    fn keeps_levels(&self, on: bool) {
+        let _ = self.0.send(Job::KeepsLevels(on));
+    }
+}
+
+/// Which microphone to name to the engine, if not the one macOS uses. `wanted` if the user wants the Mac's own.
+fn to_choose(wanted: bool, built_in: Option<u32>, usual: Option<u32>, better: Option<u32>) -> Option<u32> {
+    if wanted && built_in.is_some() { built_in.filter(|device| Some(*device) != usual) } else { better }
 }
 
 /// A device that comes and goes all the time is given up.
@@ -314,6 +330,9 @@ struct Worker {
     listens: Option<(Tell, Sender<Job>)>,
     number: u32,
     repairs: Vec<Instant>,
+    /// The user wants the Mac's own microphone.
+    built_in: bool,
+    keeps_levels: bool,
 }
 
 impl Worker {
@@ -350,6 +369,12 @@ impl Worker {
             // Without the microphone nothing needs the devices any more.
             Job::Silence if self.listens.is_none() => self.machine = None,
             Job::Silence => self.machine.iter().for_each(Machine::silence),
+            Job::UseBuiltIn(on) => {
+                if std::mem::replace(&mut self.built_in, on) != on && self.listens.is_some() {
+                    self.listen();
+                }
+            }
+            Job::KeepsLevels(on) => self.keeps_levels = on,
             Job::Changed(number) => {
                 // SAFETY: only asks.
                 let is_broken = number == self.number && self.machine.as_ref().is_some_and(|machine| !unsafe { machine.engine.isRunning() });
@@ -372,15 +397,19 @@ impl Worker {
     fn listen(&mut self) {
         self.machine = None;
         let Some((tell, back)) = self.listens.clone() else { return };
-        let open = |removes_echo| guarded(|| Machine::listen(removes_echo, None, tell.clone())).map(|machine| (machine, removes_echo));
+        let (is_open, keeps) = (crate::displays::is_lid_open(), self.keeps_levels);
+        let (usual, built_in) = (volume::usual_microphone(), volume::built_in_microphone().filter(|_| is_open));
+        let open = |removes_echo| guarded(|| Machine::listen((removes_echo, keeps), None, tell.clone())).map(|machine| (machine, removes_echo, usual));
         // The headphones keep their good sound. Echo removal would couple both devices again.
-        let spares = |microphone| guarded(|| Machine::listen(false, Some(microphone), tell.clone())).map(|machine| (machine, false));
-        let better = if crate::displays::is_lid_open() { crate::volume::better_microphone() } else { None };
+        let spares = |microphone| guarded(|| Machine::listen((false, keeps), Some(microphone), tell.clone())).map(|machine| (machine, false, Some(microphone)));
+        let chosen = to_choose(self.built_in, built_in, usual, if is_open { volume::better_microphone() } else { None });
         // Looked at again, because this also runs when a device has changed.
-        match may_listen().and_then(|()| better.map_or_else(|| open(true), spares).or_else(|_| open(true)).or_else(|_| open(false))) {
-            Ok((machine, echo_is_removed)) => {
+        match may_listen().and_then(|()| chosen.map_or_else(|| open(true), spares).or_else(|_| open(true)).or_else(|_| open(false))) {
+            Ok((machine, echo_is_removed, used)) => {
                 self.keep(machine, back);
-                tell(Mic::Open { echo_is_removed });
+                let offers_built_in = built_in.is_some() && built_in != used;
+                let id = used.map(volume::lasting_id).unwrap_or_default();
+                tell(Mic::Open { echo_is_removed, device: Device { id, offers_built_in } });
             }
             Err(problem) => {
                 self.listens = None;
@@ -402,6 +431,24 @@ impl Worker {
     }
 }
 
+/// The sound in a file, for measuring with recordings of others. Helios itself never keeps sound.
+#[cfg(debug_assertions)]
+pub fn read_sound(file: &std::path::Path) -> Result<Clip> {
+    let path = objc2_foundation::NSString::from_str(file.to_str().ok_or_else(|| Problem::new(ErrorCode::AudioFailed))?);
+    guarded(|| {
+        // SAFETY: the buffer has the format that the file hands its sound over in, and room for all of it.
+        unsafe {
+            let url = objc2_foundation::NSURL::fileURLWithPath(&path);
+            let file = AVAudioFile::initForReading_error(AVAudioFile::alloc(), &url).map_err(failed)?;
+            let length = u32::try_from(file.length()).map_err(|_| Problem::new(ErrorCode::AudioFailed))?;
+            let buffer = AVAudioPCMBuffer::initWithPCMFormat_frameCapacity(AVAudioPCMBuffer::alloc(), &file.processingFormat(), length)
+                .ok_or_else(|| Problem::new(ErrorCode::AudioFailed))?;
+            file.readIntoBuffer_error(&buffer).map_err(failed)?;
+            Ok(clip(&buffer))
+        }
+    })
+}
+
 /// The same moment twice: as the microphone gives it, and after the echo removal of macOS. For comparing the two.
 #[cfg(debug_assertions)]
 pub fn heard_twice(lasts: std::time::Duration) -> Result<[Clip; 2]> {
@@ -416,7 +463,7 @@ pub fn heard_twice(lasts: std::time::Duration) -> Result<[Clip; 2]> {
                 all.samples.extend(clip.samples);
             }
         });
-        Ok((guarded(|| Machine::listen(removes_echo, None, tell))?, all))
+        Ok((guarded(|| Machine::listen((removes_echo, false), None, tell))?, all))
     };
     let (plain, without) = open(false)?;
     let (removed, with) = open(true)?;
@@ -466,11 +513,43 @@ mod tests {
     }
 
     #[test]
+    fn the_macs_own_microphone_is_taken_if_the_user_wants_it() {
+        // 1 is the Mac's own, 2 the one macOS uses.
+        assert_eq!(to_choose(true, Some(1), Some(2), None), Some(1));
+        assert_eq!(to_choose(true, Some(1), Some(1), None), None, "it is the usual one, so the echo removal stays");
+        assert_eq!(to_choose(true, None, Some(2), Some(3)), Some(3), "closed, or a Mac without one");
+        assert_eq!(to_choose(false, Some(1), Some(2), None), None);
+        assert_eq!(to_choose(false, Some(1), Some(2), Some(1)), Some(1), "spares headphones");
+    }
+
+    #[test]
     fn a_microphone_without_channels_is_none() {
         for (channels, rate) in [(0, 48_000.0), (1, 0.0), (0, 0.0), (1, f64::NAN)] {
             assert_eq!(usable(channels, rate).unwrap_err().code, ErrorCode::NoMicrophone);
         }
         assert_eq!(usable(3, 44_100.0), Ok(()));
+    }
+
+    /// A file with a few samples of 16 bits, written here byte by byte.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn reads_a_recording() {
+        let samples: Vec<u8> = [0i16, 16_384, -32_768, 8_192].iter().flat_map(|sample| sample.to_le_bytes()).collect();
+        let mut wave = b"RIFF".to_vec();
+        wave.extend((36 + samples.len() as u32).to_le_bytes());
+        wave.extend(b"WAVEfmt ");
+        for (value, bytes) in [(16u32, 4), (1, 2), (1, 2), (16_000, 4), (32_000, 4), (2, 2), (16, 2)] {
+            wave.extend(&value.to_le_bytes()[..bytes]);
+        }
+        wave.extend(b"data");
+        wave.extend((samples.len() as u32).to_le_bytes());
+        wave.extend(samples);
+        let file = std::env::temp_dir().join(format!("helios-sound-{}.wav", std::process::id()));
+        std::fs::write(&file, wave).unwrap();
+        let read = read_sound(&file);
+        std::fs::remove_file(&file).unwrap();
+        assert!(read.unwrap() == Clip { rate: 16_000, samples: vec![0.0, 0.5, -1.0, 0.25] });
+        assert!(read_sound(&file).is_err());
     }
 
     #[test]

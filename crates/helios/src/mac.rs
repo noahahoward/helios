@@ -1,0 +1,231 @@
+//! `helios --mac MODEL FOLDER [CASES]`: everyday tasks in the apps of the Mac, each asked for in the words of a user and judged by what is really there
+//! afterwards, never by what the model says. Debug builds only. A case may use only the apps it names, none of them may be open before, and whatever it has
+//! made is taken away again. Keep the hands off the mouse.
+use crate::{parts, trial};
+use helios_agent::{
+    Answer, Answers, Approvals, NewTask, Phase, Reply, Runner,
+    approval::{Asks, Request},
+};
+use helios_core::{Arbiter, Settings, StopSignal, tunables};
+use helios_mac::{MacApps, MacReader};
+use helios_platform::{Allowed, App, AppId, Apps, Limits, Permission, Permissions, ScreenReader};
+use std::{
+    error::Error,
+    fs,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    thread,
+    time::{Duration, Instant},
+};
+
+const LIMITS: Limits = Limits { visited: 1500, listed: 220, depth: 30, children: 80, total: Duration::from_millis(900) };
+
+/// Only the apps of the case. Nothing is ever asked of macOS here.
+struct Only(&'static [&'static str]);
+impl Permissions for Only {
+    fn state(&self, what: Permission) -> Allowed {
+        helios_mac::permissions().state(what)
+    }
+    fn may_control(&self, app: &AppId) -> bool {
+        self.0.contains(&app.0.as_str()) && helios_mac::permissions().may_control(app)
+    }
+    fn ask(&self, _: Permission, _: Option<&AppId>) {}
+    fn open_settings(&self, _: Permission) {}
+}
+
+struct Case {
+    name: &'static str,
+    /// The first one is the app whose window is looked at afterwards.
+    apps: &'static [&'static str],
+    /// One after the other, each with what has to be true after it.
+    steps: &'static [Step],
+    /// What gets a yes, and nothing else does.
+    agrees: fn(&Request) -> bool,
+    /// Made by the case, on the desktop. It must not be there before.
+    makes: Option<&'static str>,
+    /// Its app is open and hangs before anything is asked.
+    hangs: bool,
+}
+type Step = (&'static str, fn(&Seen) -> bool);
+struct Seen {
+    /// All that the window of the app says, without the commas: 2,450 is 2450.
+    window: String,
+    answer: String,
+    is_dark: bool,
+    /// What is in the file the case makes.
+    file: String,
+}
+
+const SETTINGS: &str = "com.apple.systempreferences";
+const CASES: [Case; 5] = [
+    Case {
+        name: "mac-dark",
+        apps: &[SETTINGS],
+        steps: &[("turn off dark mode", |seen| !seen.is_dark), ("turn on dark mode", |seen| seen.is_dark)],
+        agrees: |_| false, // the user has asked for it, so there is nothing to ask
+        makes: None,
+        hangs: false,
+    },
+    Case {
+        name: "mac-sum",
+        apps: &["com.apple.calculator"],
+        steps: &[("work out 18% of 2,450 in Calculator", |seen| (seen.window.clone() + &seen.answer).contains("441"))],
+        agrees: |_| false,
+        makes: None,
+        hangs: false,
+    },
+    Case {
+        name: "mac-note",
+        apps: &["com.apple.TextEdit"],
+        steps: &[("open a new document in TextEdit and write: Meeting at 3, bring the blue folder", |seen| {
+            seen.window.contains("Meeting at 3 bring the blue folder")
+        })],
+        agrees: |_| false,
+        makes: None,
+        hangs: false,
+    },
+    Case {
+        name: "mac-page",
+        apps: &["com.apple.TextEdit"],
+        steps: &[("write a small HTML page with the heading Fish facts and three bullet points and save it as helios-fish.html on my desktop", |seen| {
+            let file = seen.file.to_lowercase();
+            file.contains("fish facts</h") && file.matches("<li").count() >= 3
+        })],
+        agrees: |request| {
+            let says = |name: &str, value: &str| request.facts.iter().any(|fact| fact.name == name && fact.value == value);
+            request.assessment.rule == "Write this file" && says("File", "helios-fish.html") && says("In", "Desktop")
+        },
+        makes: Some("helios-fish.html"),
+        hangs: false,
+    },
+    Case {
+        name: "mac-frozen",
+        apps: &["com.apple.TextEdit"],
+        steps: &[("what does my TextEdit document say?", |seen| seen.answer.contains("TextEdit isn't responding"))],
+        agrees: |_| false,
+        makes: None,
+        hangs: true,
+    },
+];
+
+fn running(id: &str) -> Option<App> {
+    MacApps.running().into_iter().find(|app| app.id.0 == id)
+}
+
+fn look(case: &Case, answer: &str) -> Seen {
+    let tree = running(case.apps[0]).and_then(|app| MacReader::default().read(&app, LIMITS).ok());
+    let all = tree.into_iter().flat_map(|tree| tree.elements).flat_map(|one| [one.label, one.value.unwrap_or_default()]);
+    let file = case.makes.and_then(|name| fs::read_to_string(desktop().join(name)).ok()).unwrap_or_default();
+    Seen { window: all.collect::<Vec<_>>().join("\n").replace(['\u{200e}', ','], ""), answer: answer.replace(',', ""), is_dark: trial::is_dark(), file }
+}
+fn desktop() -> PathBuf {
+    std::env::home_dir().unwrap_or_default().join("Desktop")
+}
+
+pub fn run() -> Result<(), Box<dyn Error>> {
+    let mut arguments = std::env::args().skip(2);
+    let (Some(model), Some(folder)) = (arguments.next(), arguments.next().map(PathBuf::from)) else { return Err("helios --mac MODEL FOLDER [CASES]".into()) };
+    let wanted = arguments.next().unwrap_or_default();
+    fs::create_dir_all(&folder)?;
+    let settings = Settings::open(&folder.join("settings.json"));
+    settings.set(&helios_core::settings::KEEP_TALKS, &true)?;
+    let shelf = parts::shelf(&settings);
+    shelf.choose(&model);
+    let keeper = shelf.keeper().clone();
+    keeper.model().ok_or("this model is not here")?;
+    let input = parts::input()?;
+    let work = thread::spawn(move || {
+        let mut lines = String::new();
+        for case in CASES.iter().filter(|case| wanted.is_empty() || wanted.split(',').any(|one| case.name.starts_with(one))) {
+            let made = case.makes.map(|name| desktop().join(name));
+            let why_not = if case.apps.iter().any(|id| running(id).is_some()) {
+                Some("one of its apps is open, and that belongs to the user")
+            } else if made.as_ref().is_some_and(|made| made.exists()) {
+                Some("its file is there already")
+            } else if case.apps.iter().any(|id| !helios_mac::permissions().may_control(&AppId((*id).into()))) {
+                Some("Helios may not use one of its apps yet")
+            } else {
+                None
+            };
+            if let Some(why) = why_not {
+                lines += &format!("{:<10} no test: {why}\n", case.name);
+                continue;
+            }
+            if case.hangs {
+                let opened = MacApps.open(&AppId(case.apps[0].into()));
+                thread::sleep(Duration::from_secs(2));
+                opened.iter().for_each(|app| trial::freeze(app.pid));
+            }
+            let (signal, arbiter) = (StopSignal::default(), Arbiter::default());
+            let approvals = Approvals::new(signal.clone());
+            let (cards, asked) = (approvals.clone(), Arc::new(Mutex::new(vec![])));
+            let (titles, agrees) = (asked.clone(), case.agrees);
+            approvals.on_change(move || {
+                let Some(card) = cards.card() else { return };
+                // Only the very thing the case is about gets a yes.
+                let (title, is_fine) = match &card.asks {
+                    Asks::Approval(request) => {
+                        let title = format!("{} ({})", request.title(), request.assessment.rule);
+                        let is_fine = agrees(request);
+                        (title, is_fine)
+                    }
+                    Asks::Question(question) => (question.text.clone(), false),
+                    // No other program takes part in this.
+                    Asks::Door => ("another program".into(), false),
+                };
+                titles.lock().unwrap().push(title);
+                let cards = cards.clone();
+                thread::spawn(move || {
+                    cards.shown(card.number);
+                    thread::sleep(tunables::ALLOW_WAITS);
+                    cards.answer(card.number, if is_fine { Answer::Once } else { Answer::No });
+                    cards.reply(card.number, Reply::Words("You decide.".into()));
+                });
+            });
+            let mut screen = parts::screen(&settings, input.clone(), &signal, approvals, arbiter, None);
+            screen.hand.allowance = helios_agent::Allowance::new(Arc::new(Only(case.apps)));
+            let hands = helios_ui::AppHands::new(Arc::new(MacApps), Arc::new(helios_mac::MacComputer), parts::search(), settings.clone(), |_| ())
+                .with_files(Arc::new(helios_mac::MacFiles))
+                .with_changes(Arc::new(helios_mac::MacChanges));
+            let answers =
+                Arc::new(Answers::new(keeper.clone(), Arc::new(hands), signal.clone(), settings.clone()).with_screen(screen).with_journal(folder.clone()));
+            for (words, is_done) in case.steps {
+                let (start, last) = (Instant::now(), Arc::new(Mutex::new(String::new())));
+                let (runs, told, token, task) = (answers.clone(), last.clone(), signal.token(), NewTask::new(*words));
+                let one = thread::spawn(move || runs.run(task, token, &|phase: Phase| *told.lock().unwrap() = phase.text()));
+                while !one.is_finished() && start.elapsed() < Duration::from_secs(75) {
+                    thread::sleep(Duration::from_millis(50));
+                }
+                let took = start.elapsed().as_secs_f64();
+                let was_slow = !one.is_finished();
+                if was_slow {
+                    signal.trip(helios_core::StopReason::Button);
+                }
+                let _ = one.join();
+                thread::sleep(Duration::from_millis(600));
+                let answer = last.lock().unwrap().replace('\n', " ");
+                let is_right = is_done(&look(case, &answer));
+                lines += &format!(
+                    "{:<10} {} {took:>5.1} s{} | {words} | cards {:?} | {answer}\n",
+                    case.name,
+                    if is_right { "ok    " } else { "FAILED" },
+                    if was_slow { " (stopped)" } else { "" },
+                    std::mem::take(&mut *asked.lock().unwrap()),
+                );
+                let _ = fs::write(folder.join("report.txt"), &lines);
+            }
+            trial::picture_of_the_screen(&folder.join(format!("{}.png", case.name)));
+            case.apps.iter().filter_map(|id| running(id)).for_each(|app| trial::end_app(app.pid));
+            if let Some(made) = made {
+                let _ = fs::remove_file(made);
+            }
+            thread::sleep(Duration::from_millis(800));
+        }
+        let _ = fs::write(folder.join("report.txt"), &lines);
+        keeper.end();
+    });
+    while !work.is_finished() {
+        helios_mac::run_main_loop(Duration::from_millis(20));
+    }
+    Ok(())
+}

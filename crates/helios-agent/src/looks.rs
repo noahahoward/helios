@@ -158,9 +158,29 @@ pub(crate) fn apps_for(wish: &str) -> &'static [&'static str] {
         () if does(&["facetime", "call"]) => &["FaceTime"],
         () if does(&["add", "create", "make", "schedule", "put"]) && has(&["appointment", "meeting", "calendar", "event"]) => &["Calendar"],
         () if does(&["play"]) && has(&["song", "music", "album", "playlist"]) => &["Spotify", "Music"],
+        () if sets_the_look(&wish, &orders) => &["System Settings"],
         () if wish.contains("directions to") || wish.contains("how do i get to") || does(&["navigate"]) => &["Maps"],
         () => &[],
     }
+}
+
+/// "Turn on dark mode": said by the user as something to be done, and not "what is dark mode".
+pub(crate) fn wants_dark_or_light(by_user: &str) -> bool {
+    by_user.lines().any(|line| {
+        let line = line.to_lowercase();
+        ["dark mode", "light mode"].iter().any(|look| line.contains(look))
+            && sets_the_look(&line, &orders(&line))
+            && !line.contains("don't")
+            && !line.contains("not ")
+    })
+}
+
+/// "Turn on dark mode", "change my wallpaper": only the settings of the system do that, so the user has as good as named them.
+fn sets_the_look(wish: &str, orders: &[String]) -> bool {
+    let sets = orders
+        .iter()
+        .any(|order| matches!(order.as_str(), "turn" | "switch" | "enable" | "disable" | "activate" | "deactivate" | "set" | "change" | "use" | "go" | "make"));
+    sets && ["dark mode", "light mode", "night shift", "wallpaper", "screen saver", "accent color", "accent colour"].iter().any(|what| wish.contains(what))
 }
 
 /// "Find the newest screen recording", "delete that screenshot": about files, wherever it is asked. Not about what stands in front.
@@ -287,8 +307,8 @@ fn asks_for_a_new_file(wish: &str, all: &[&str], is_placed: bool) -> bool {
         if !is_verb || is_denied || after(at, 2).any(|word| matches!(*word, "email" | "mail" | "message")) {
             return false;
         }
-        // "Create shopping.txt".
-        if matches!(verb, "create" | "make") && [".txt", ".md", ".csv"].iter().any(|ending| wish.contains(ending)) {
+        // "Create shopping.txt", "write a small page and save it as fish.html".
+        if matches!(verb, "create" | "make" | "write") && [".txt", ".md", ".csv", ".html"].iter().any(|ending| wish.contains(ending)) {
             return true;
         }
         // The new thing comes right after the verb, as in "make me a new text file".
@@ -310,7 +330,6 @@ fn asks_for_a_new_file(wish: &str, all: &[&str], is_placed: bool) -> bool {
 
 /// The app the words name for a change to files. "On my desktop" names none, whatever apps are called like that.
 pub(crate) fn app_for_a_change(wish: &str, find: &dyn Fn(&str) -> Option<String>) -> Option<String> {
-    const PLACES: [&str; 7] = ["desktop", "documents", "downloads", "pictures", "movies", "folder", "file"];
     let find = |name: &str| if words(&name.to_lowercase()).next().is_some_and(|first| PLACES.contains(&first)) { None } else { find(name) };
     named_for_it(wish, &find).filter(|app| app != "Finder")
 }
@@ -474,6 +493,83 @@ pub(crate) fn wants_the_marks_gone(wish: &str) -> bool {
     )
 }
 
+/// A window of Helios itself. No model can see or use one, so Helios opens it on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnPage {
+    Settings,
+    /// The part of the settings where it learns the voice of the user.
+    Voice,
+    Models,
+    Permissions,
+    Actions,
+    Tasks,
+}
+impl OwnPage {
+    /// What the user hears.
+    pub fn told(self) -> &'static str {
+        match self {
+            Self::Settings => "These are the settings of Helios.",
+            Self::Voice => "These are the settings of Helios. Under \"Only my voice\" you can have it learn yours.",
+            Self::Models => "These are the models of Helios.",
+            Self::Permissions => "These are the permissions of Helios.",
+            Self::Actions => "These are the actions Helios has saved.",
+            Self::Tasks => "This is what Helios has done for you.",
+        }
+    }
+}
+
+/// "Go to Helios settings", "open your settings", "learn my voice". `was_own`: a window of Helios was opened just before, so that "go to settings" means those.
+pub(crate) fn own_page(wish: &str, was_own: bool) -> Option<OwnPage> {
+    let wish = wish.to_lowercase().replace('’', "'");
+    let opens = orders(&wish).iter().any(|order| matches!(order.as_str(), "open" | "go" | "show" | "take" | "bring" | "get" | "pull" | "switch"));
+    if ["learn my voice", "calibrate my voice", "calibrate your voice", "set up my voice", "teach you my voice", "recognize my voice", "recognise my voice"]
+        .iter()
+        .any(|words| wish.contains(words))
+    {
+        return Some(OwnPage::Voice);
+    }
+    const PAGES: [(&str, OwnPage); 9] = [
+        ("voice settings", OwnPage::Voice),
+        ("settings", OwnPage::Settings),
+        ("preferences", OwnPage::Settings),
+        ("models", OwnPage::Models),
+        ("permissions", OwnPage::Permissions),
+        ("saved actions", OwnPage::Actions),
+        ("history", OwnPage::Tasks),
+        ("tasks", OwnPage::Tasks),
+        ("main window", OwnPage::Tasks),
+    ];
+    let all: Vec<_> = words(&wish).collect();
+    PAGES.iter().find_map(|(name, page)| {
+        let named = ["helios ", "helios's ", "helios' ", "helios own ", "your ", "your own "].iter().any(|whose| wish.contains(&format!("{whose}{name}")))
+            || ["of", "in", "for"].iter().any(|link| wish.contains(&format!("{name} {link} helios")));
+        // "Go to settings", and not "go to the settings of Chrome" or "system settings".
+        let rest = all.iter().filter(|word| {
+            !matches!(**word, "can" | "could" | "you" | "please" | "now" | "ok" | "and" | "then" | "the" | "to" | "me" | "up" | "open" | "go" | "show" | "take")
+        });
+        let is_bare = was_own && rest.copied().collect::<Vec<_>>().join(" ") == *name;
+        (named && (opens || all.len() <= 3) || opens && is_bare).then_some(*page)
+    })
+}
+
+/// "Quit Spotify", and "close System Settings", which has one window only. Closing any other app may mean only a window of it.
+pub(crate) fn quits(wish: &str, find: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    let wish = wish.to_lowercase().replace(" and ", ". ").replace(" then ", ". ").replace([',', ';', '!', '?', '\n'], ". ");
+    wish.split('.').find_map(|part| {
+        let all: Vec<_> = part.split_whitespace().skip_while(|word| matches!(*word, "please" | "can" | "could" | "you" | "now" | "then" | "ok")).collect();
+        let (verb, name) = all.split_first()?;
+        let name = name.iter().filter(|word| !matches!(**word, "the" | "app" | "please")).copied().collect::<Vec<_>>().join(" ");
+        let app = find(&name).filter(|_| matches!(*verb, "quit" | "exit" | "close"))?;
+        (*verb != "close" || app == "System Settings").then_some(app)
+    })
+}
+
+/// "Do you see the window now?", right after one of Helios' own was opened.
+pub(crate) fn asks_what_it_sees(wish: &str) -> bool {
+    let wish = wish.to_lowercase();
+    ["do you see", "can you see", "are you seeing", "what do you see"].iter().any(|start| wish.contains(start))
+}
+
 /// "Could you get Mail up": whoever has opened the app has done all of it.
 pub(crate) fn only_opens(wish: &str) -> bool {
     let orders = orders(wish);
@@ -500,6 +596,9 @@ pub(crate) fn means_here(wish: &str) -> bool {
     words(&wish).any(|word| matches!(word, "this" | "here" | "these"))
 }
 
+/// What stands after "on" and "in" and is no app.
+const PLACES: [&str; 7] = ["desktop", "documents", "downloads", "pictures", "movies", "folder", "file"];
+
 /// The app the user has named for it, as in "in WhatsApp" or "with Spotify".
 pub(crate) fn named_for_it(wish: &str, find: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     let all: Vec<_> = words(wish).collect();
@@ -508,7 +607,8 @@ pub(crate) fn named_for_it(wish: &str, find: &dyn Fn(&str) -> Option<String>) ->
         // "In that new Brave app".
         let fills = |word: &str| matches!(word.to_lowercase().as_str(), "the" | "that" | "this" | "my" | "a" | "an" | "new" | "same" | "open" | "other");
         let at = at + all[at + 1..].iter().take_while(|word| fills(word)).count();
-        let one = all.get(at + 1).filter(|next| is_link && next.chars().count() > 2)?;
+        // "On my desktop" is a place, also where GitHub Desktop is installed.
+        let one = all.get(at + 1).filter(|next| is_link && next.chars().count() > 2 && !PLACES.contains(&next.to_lowercase().as_str()))?;
         all.get(at + 2)
             .and_then(|two| find(&format!("{one} {two}")))
             .or_else(|| find(one).filter(|app| app.to_lowercase().split(' ').any(|part| part == one.to_lowercase())))
@@ -768,12 +868,60 @@ mod tests {
         }
     }
 
+    /// A real conversation: "can you open Helios", "go to settings", and it opened those of the Mac. Then it said that there was no app called Helios settings.
+    #[test]
+    fn knows_when_its_own_windows_are_meant() {
+        for (wish, was_own, page) in [
+            ("Go to settings.", true, Some(OwnPage::Settings)),
+            ("Go to settings.", false, None),
+            ("Not system settings. Close system settings and go to Helios settings.", false, Some(OwnPage::Settings)),
+            ("open your settings", false, Some(OwnPage::Settings)),
+            ("Helios settings", false, Some(OwnPage::Settings)),
+            ("show me the models in Helios", false, Some(OwnPage::Models)),
+            ("open the permissions of Helios", false, Some(OwnPage::Permissions)),
+            ("can you learn my voice?", false, Some(OwnPage::Voice)),
+            ("open system settings", true, None),
+            ("go to the settings of Chrome", true, None),
+            ("what are your settings?", false, None),
+            ("show me my browser history", true, None),
+            ("open your mail", false, None),
+        ] {
+            assert_eq!(own_page(wish, was_own), page, "{wish}");
+        }
+    }
+
+    #[test]
+    fn quitting_needs_a_whole_app_and_closing_may_mean_a_window() {
+        let find = |name: &str| ["System Settings", "Spotify"].iter().find(|app| app.to_lowercase() == name).map(|app| app.to_string());
+        assert_eq!(quits("Not system settings. Close system settings and go to Helios settings.", &find).as_deref(), Some("System Settings"));
+        assert_eq!(quits("please quit Spotify", &find).as_deref(), Some("Spotify"));
+        for wish in ["close Spotify", "close the window", "quit complaining", "don't quit Spotify"] {
+            assert_eq!(quits(wish, &find), None, "{wish}");
+        }
+    }
+
+    #[test]
+    fn who_wants_dark_mode_has_named_the_settings() {
+        for wish in ["turn on dark mode", "can you switch to light mode", "change my wallpaper", "please turn off night shift"] {
+            assert_eq!(apps_for(wish), ["System Settings"], "{wish}");
+        }
+        assert!(wants_dark_or_light("find my notes\nturn on dark mode") && wants_dark_or_light("switch to light mode, please"));
+        assert!(!["what is dark mode?", "don't turn on dark mode", "change my wallpaper"].iter().any(|wish| wants_dark_or_light(wish)));
+        for wish in ["what is dark mode?", "turn on the lamp", "is dark mode better for my eyes?"] {
+            assert!(apps_for(wish).is_empty(), "{wish}");
+        }
+    }
+
     #[test]
     fn a_folder_of_the_user_is_no_app() {
         let find = |name: &str| {
             ["Docker Desktop", "TextEdit"].iter().find(|app| app.to_lowercase().split(' ').any(|part| part == name.to_lowercase())).map(|app| app.to_string())
         };
         assert_eq!(app_for_a_change("write a file on my desktop", &find), None);
+        // Seen on the real screen: it went to GitHub Desktop.
+        assert_eq!(named_for_it("write a page and save it as fish.html on my desktop", &find), None);
+        assert!(changes_meant("write a small HTML page with a heading and save it as fish.html on my desktop", false).write);
+        assert!(!changes_meant("open fish.html on my desktop", false).write);
         assert_eq!(app_for_a_change("move the pdfs on desktop into a folder", &find), None);
         assert_eq!(app_for_a_change("write a new file in TextEdit", &find).as_deref(), Some("TextEdit"));
     }

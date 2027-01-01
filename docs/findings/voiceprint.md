@@ -19,11 +19,12 @@ How many strangers it finds if it may turn away the right person once in 100 tim
 
 So with less than 1.5 seconds of speech Helios says nothing about who it was, and listens as before.
 
-It uses a lower threshold than that, because not being heard is worse than one stranger more, who is still judged by what they say:
+Helios uses a lower threshold than that, because not being heard is worse than one stranger more, who is still judged by what they say.
+With one voiceprint it was 0.20:
 
 | Threshold | Right person turned away | Strangers found |
 |---|---|---|
-| **0.20** (used) | 0 to 0.34 % | 84 to 89 % |
+| 0.20 | 0 to 0.34 % | 84 to 89 % |
 | 0.25 | 0 to 1.0 % | 92 to 95 % |
 | 0.30 | 0 to 1.7 % | 96 to 98 % |
 
@@ -49,3 +50,19 @@ So the sound of a voice survives most bad microphones, and only a really bad one
 sentences are read, mend that, without a profile for each microphone. They let more strangers through at the same threshold, so with them it can be higher:
 losing 1 in 100 of the user's sentences they find 93 to 99 % of strangers through a cheap one or Bluetooth, and 84 to 94 % through an awful one. How loud somebody is does
 depend on the microphone and has to be learned for each.
+
+Since then the eight sentences give three voiceprints (as recorded, and two worsened copies made by Helios' own filters, which are not the ones
+this table was made with), and the threshold is **0.25**. Measured with Helios' own code on 2026-12-31, two sentences of each person, turned away and strangers
+found, with three voiceprints:
+
+| Threshold | Quiet, 3 s | Cheap, 3 s | Bluetooth, 3 s | Awful, 3 s | Awful, 1.5 s |
+|---|---|---|---|---|---|
+| **0.25** (used) | 0 %, 93 % | 0 %, 87 % | 0 %, 86 % | 9 %, 92 % | 10 %, 94 % |
+| 0.30 | 0 %, 97 % | 0 %, 93 % | 0 %, 93 % | 10 %, 96 % | 31 %, 97 % |
+| 0.35 | 0 %, 99 % | 0 %, 97 % | 0 %, 97 % | 28 %, 99 % | 47 %, 99 % |
+
+With one voiceprint the awful microphone loses 17 % (3 s) and 35 % (1.5 s) at 0.25. These are 58 sentences for each condition, so one of them is 1.7 %. The
+measurement takes three and a half minutes, with LibriSpeech test-clean and the network file of the model:
+
+    cargo build -p helios
+    target/debug/helios --tell-apart FOLDER NETWORK
