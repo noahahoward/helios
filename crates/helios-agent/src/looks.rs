@@ -258,6 +258,19 @@ pub(crate) fn asks_what_the_page_says(wish: &str) -> bool {
         .any(|word| matches!(word, "video" | "film" | "movie" | "picture" | "image" | "photo" | "tab" | "tabs" | "colour" | "color" | "button" | "screen"));
     asks && !is_seen
 }
+/// "What is this page about?", "summarize this article", and nothing else with it: for that nothing has to be pressed. So nothing can be, whatever the
+/// page itself tells the one who reads it.
+pub(crate) fn only_wants_a_summary(wish: &str) -> bool {
+    let orders = orders(wish);
+    let [first] = orders.as_slice() else { return false };
+    let wish = wish.to_lowercase().replace('’', "'");
+    let all: Vec<_> = words(&wish).collect();
+    let is_this = all.iter().any(|word| matches!(*word, "this" | "it" | "page" | "article" | "site" | "website" | "post" | "story" | "text"));
+    let asks_what = first == "what" && all.last() == Some(&"about");
+    is_this
+        && all.len() <= 12
+        && (asks_what || matches!(first.as_str(), "summarize" | "summarise" | "explain" | "tldr") || wish.contains("sum up") || wish.contains("sum this up"))
+}
 /// "Could you get Mail up": whoever has opened the app has done all of it.
 pub(crate) fn only_opens(wish: &str) -> bool {
     let orders = orders(wish);
@@ -487,6 +500,23 @@ mod tests {
             ["open the comments of the top story", "close all tabs except wikipedia", "what happens in this video?", "which tab is that", "fill this in"]
         {
             assert!(!asks_what_the_page_says(wish), "{wish}");
+        }
+    }
+
+    #[test]
+    fn knows_who_only_wants_to_hear_what_it_is_about() {
+        for wish in ["what is this page about?", "What's this article about", "summarize this page", "can you please summarise this for me", "sum this up"] {
+            assert!(only_wants_a_summary(wish), "{wish}");
+        }
+        for wish in [
+            "summarize this page and mail it to Ada",
+            "what is this page about, then close it",
+            "when was this page last edited?",
+            "what is the second tallest building in this list?",
+            "open the about page",
+            "summarize my day",
+        ] {
+            assert!(!only_wants_a_summary(wish), "{wish}");
         }
     }
 
