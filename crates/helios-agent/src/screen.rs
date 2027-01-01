@@ -73,6 +73,8 @@ pub(crate) struct Seat<'a> {
     about_picture: &'static str,
     /// The control it has just pressed with success, as it was before, and how much the user had said by then.
     pressed: Option<(Element, usize)>,
+    /// What kind of control the last click was for.
+    pressed_role: Option<Role>,
     /// How often a control was pressed without what was expected, by its name, and how much the user had said by then.
     in_vain: HashMap<String, (usize, usize)>,
     /// The tab in front is one that this task has opened, so nothing of the user's is lost when it goes elsewhere.
@@ -182,6 +184,7 @@ impl Screen {
             sight: self.eyes.as_ref().filter(|_| sees).map(Eyes::open),
             about_picture: "",
             pressed: None,
+            pressed_role: None,
             numbers: Numbers::default(),
             meant: None,
             last_wrong: None,
@@ -595,6 +598,18 @@ impl Seat<'_> {
         find(name).is_some_and(|name| name.eq_ignore_ascii_case(&self.work.app.name))
     }
 
+    /// Whether the last thing it pressed was a control that opens a menu of choices.
+    pub(crate) fn pressed_a_choice(&self) -> bool {
+        self.pressed_role == Some(Role::Popup)
+    }
+
+    /// What the control of this name shows as chosen.
+    pub(crate) fn shown_choice(&self, name: &str) -> Option<String> {
+        let (scene, ..) = self.now.as_ref()?;
+        let wanted = telling(name);
+        scene.tree.elements.iter().find(|element| element.role == Role::Popup && telling(&element.label) == wanted).and_then(|popup| popup.value.clone())
+    }
+
     /// The other apps that are open, by name.
     pub(crate) fn others(&self) -> Vec<String> {
         others(&self.screen.hand, self.work.app.pid)
@@ -886,6 +901,7 @@ impl Seat<'_> {
             }
         };
         let step = named.as_ref().unwrap_or(step);
+        self.pressed_role = if let Action::Click(on) = &step.action { scene.element(on).map(|element| element.role) } else { None };
         // The search field on the page of a new tab is only a picture of the one above.
         let is_new_tab = scene.tree.window.as_ref().is_some_and(|window| window.title.starts_with("New Tab"));
         let bar = || {

@@ -2113,16 +2113,19 @@ fn several_steps_are_done_with_one_decision_also_in_another_tab() {
     assert_eq!(pressed, ["press pause (k)", "press cats on a sofa - youtube", "press play"]);
 }
 
-/// Whatever is not as planned goes back to looking and deciding step by step, and nothing is said to be done that is not.
+/// Something that is not there leads to another look and another plan, and nothing is said to be done that is not.
 #[test]
-fn a_plan_that_does_not_fit_ends_where_it_stops_fitting() {
+fn a_plan_that_does_not_fit_is_made_anew_where_it_stops_fitting() {
     let plan = in_one_go("Opened the settings.", &[r#"{"do":"click","label":"Bold"}"#, r#"{"do":"click","label":"Nothing like it"}"#], "done");
-    let b = plans("at-once-not", bold(), &[&plan, &says("I made it bold, and found no settings.")]);
+    let none = r#"{"kind":"use","say":"There are no settings.","steps":[],"then":"look"}"#;
+    let b = plans("at-once-not", bold(), &[&plan, none, &says("I made it bold, and found no settings.")]);
     ticks(&b);
     assert_eq!(from_here(&b, "click bold and open the settings"), done("I made it bold, and found no settings."));
     let asked = b.asked();
-    assert_eq!(asked.len(), 2);
-    assert!(asked[1].contains("What you have done for this already") && asked[1].contains("it is not on the screen"), "{}", asked[1]);
+    assert_eq!(asked.len(), 3);
+    for again in &asked[1..] {
+        assert!(again.contains("nothing on the screen is called that"), "{again}");
+    }
 }
 
 /// The same rules and cards hold for every step of a plan.
@@ -2203,4 +2206,44 @@ fn no_key_is_pressed_blind_in_an_app_that_was_just_opened() {
     from_here(&b, "pause the thing in mail");
     assert!(b.asked().len() >= 2, "it looks before it goes on");
     assert!(!b.input.log().join(" ").contains("space"), "no key went out");
+}
+
+/// A menu that has just opened may not listen yet. It closes all the same, and the field keeps what it had.
+#[test]
+fn a_choice_counts_only_if_the_field_shows_it() {
+    let form = |name: &str, script: &[&str], listens: bool| {
+        let field = Element { value: Some("1".into()), actions: vec![helios_platform::Action::Press], ..control(Role::Popup, "How many", 0) };
+        let b = plans(name, vec![field], script);
+        b.screen.on_press("How many", |world| {
+            world.tree.elements.push(Element { actions: vec![helios_platform::Action::Press], ..control(Role::MenuItem, "2", 1) })
+        });
+        b.screen.on_press("2", move |world| {
+            world.tree.elements.retain(|element| element.label != "2");
+            if listens {
+                world.find("How many").unwrap().value = Some("2".into());
+            }
+        });
+        b
+    };
+    let plan = in_one_go("Chose two.", &[r#"{"do":"click","label":"How many"}"#, r#"{"do":"click","label":"2"}"#], "done");
+    let b = form("choice", &[&plan], true);
+    let end = from_here(&b, "choose two there");
+    let told: Vec<_> = b.asked().iter().map(|body| body.split("The user says").last().unwrap_or_default().chars().take(700).collect::<String>()).collect();
+    assert_eq!(end, done("Chose two."), "{:?} {told:?}", b.screen.log());
+    let gives_up = r#"{"kind":"use","say":"","steps":[],"then":"look"}"#;
+    let b = form("choice-not", &[&plan, gives_up, &says("It still says 1.")], false);
+    assert_ne!(from_here(&b, "choose two there"), done("Chose two."));
+    assert!(b.asked()[1].contains("still says \\\"1\\\""), "{}", b.asked()[1]);
+}
+
+/// Nothing is called done while a part of the order has no step.
+#[test]
+fn a_forgotten_part_of_an_order_is_looked_for_once_more() {
+    let half = in_one_go("Made it bold.", &[r#"{"do":"click","label":"Bold"}"#], "done");
+    let rest = r#"{"kind":"use","say":"That was all.","steps":[],"then":"done"}"#;
+    let b = plans("half", bold(), &[&half, rest]);
+    ticks(&b);
+    from_here(&b, "click bold and then close the menu");
+    assert_eq!(b.asked().len(), 2);
+    assert!(b.asked()[1].contains("Plan only what is still missing"));
 }
