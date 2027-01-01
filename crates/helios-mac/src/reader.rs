@@ -3,7 +3,8 @@
 use crate::{capture::asks_to_be_left_alone, ffi::*};
 use helios_core::{ErrorCode, Point, Problem, Rect, Result};
 use helios_platform::{
-    Action, App, Element, Limits, MenuCommand, NativeElement, Recheck, Role, ScreenReader, State, Tree, Value, Vault, WindowMark, WindowRef, WindowThere,
+    Action, App, Beside, Element, Limits, MenuCommand, NativeElement, Recheck, Role, ScreenReader, Shown, State, Tree, Value, Vault, WindowMark, WindowRef,
+    WindowThere,
     tree::{self, Context, EVERYWHERE, Source, Thing},
     vaults,
     window::Area,
@@ -218,6 +219,15 @@ impl Ax {
 
     /// None if it could not be read. Nothing is an empty list.
     fn try_all(&self, attribute: &str, most: u32) -> Option<Vec<Ax>> {
+        match self.list_of(attribute, most) {
+            Ok(list) => Some(list),
+            // The last one is what macOS says about an empty list.
+            Err(kAXErrorNoValue | kAXErrorAttributeUnsupported | kAXErrorIllegalArgument) => Some(vec![]),
+            Err(_) => None,
+        }
+    }
+
+    fn list_of(&self, attribute: &str, most: u32) -> std::result::Result<Vec<Ax>, i32> {
         let mut values = std::ptr::null();
         // SAFETY: valid objects, and the list that comes back belongs to us.
         let (status, values) = unsafe {
@@ -225,10 +235,8 @@ impl Ax {
             (status, own(values))
         };
         match status {
-            kAXErrorSuccess => Some(values.map(list).unwrap_or_default().into_iter().filter_map(|value| ax(&Some(value))).collect()),
-            // The last one is what macOS says about an empty list.
-            kAXErrorNoValue | kAXErrorAttributeUnsupported | kAXErrorIllegalArgument => Some(vec![]),
-            _ => None,
+            kAXErrorSuccess => Ok(values.map(list).unwrap_or_default().into_iter().filter_map(|value| ax(&Some(value))).collect()),
+            status => Err(status),
         }
     }
 
@@ -919,6 +927,60 @@ struct Known {
     skipped: Vec<u32>,
 }
 
+/// So long all other windows of an app may take together. An app with one window only pays the question for its windows.
+const BESIDE_TIME: Duration = Duration::from_millis(150);
+/// So many other windows are looked into at all. The rest are told as not read.
+const WINDOWS_TOLD: usize = 12;
+
+/// The windows of a list, and whether they are surely all: it was read, it did not run up to the limit, and it holds the window in front, which has
+/// just been read. Here no reason for a list that did not come means that there is nothing in it.
+fn all_of<T: PartialEq>(list: std::result::Result<Vec<T>, i32>, front: Option<&T>, most: u32) -> (Vec<T>, bool) {
+    let is_all = list.as_ref().is_ok_and(|list| list.len() < most as usize && front.is_none_or(|front| list.contains(front)));
+    (list.unwrap_or_default(), is_all)
+}
+
+/// Whether a window has closed. Only a list that holds all of them can say so.
+fn is_gone<T: PartialEq>(list: std::result::Result<Vec<T>, i32>, window: &T, front: Option<&T>, most: u32) -> bool {
+    let (list, is_all) = all_of(list, front, most);
+    is_all && !list.contains(window)
+}
+
+/// Stands for the windows of which nothing is known, not even how many. It may lie anywhere, so no picture is allowed.
+fn nobody_knows() -> Beside {
+    Beside {
+        mark: WindowMark::UNLISTED,
+        window: WindowRef { number: 0, title: String::new(), frame: Rect::default(), is_dialog: false },
+        shown: Shown::Unread,
+        elements: vec![],
+        default_button: None,
+        truncated: false,
+        skipped: false,
+        is_unsure: false,
+        has_vault: false,
+    }
+}
+
+/// What may be known of a window beside the active one. `is_put_away`: None if the app does not say.
+fn shown_as(is_left_alone: bool, holds: Holds, is_put_away: Option<bool>) -> Shown {
+    match (holds, is_put_away) {
+        _ if is_left_alone || holds != Holds::No => Shown::Closed,
+        (_, Some(true)) => Shown::PutAway,
+        (_, Some(false)) => Shown::Read,
+        (_, None) => Shown::Unread,
+    }
+}
+
+/// Whether this belongs to this window, or to a sheet of it. One that names no window counts: the menus, and what is drawn over a page.
+fn lies_in(node: &Ax, window: &Ax) -> bool {
+    let named = node.ask(["AXWindow"]).ok().and_then(|[of]| ax(&of));
+    is_within(named, window, |node| node.ask(["AXParent"]).ok().and_then(|[parent]| ax(&parent)))
+}
+
+/// A sheet hangs in the window it belongs to, so the way up from it leads there.
+fn is_within<T: PartialEq>(of: Option<T>, window: &T, parent: impl Fn(&T) -> Option<T>) -> bool {
+    of.is_none_or(|of| std::iter::successors(Some(of), parent).take(8).any(|one| one == *window))
+}
+
 /// A window with the sheet that is open in it.
 struct Opened {
     sheet: Option<Ax>,
@@ -1213,7 +1275,7 @@ const LOOKS_ON_TOP: std::time::Duration = std::time::Duration::from_millis(450);
 const MOST_ON_TOP: usize = 90;
 /// What can be seen of a long page and was not reached by going through it: a menu that has opened over it, or what stands beside the text. It asks
 /// at many places what lies on top there, where nothing is known yet.
-fn on_top(pid: u32, window: Rect, known: &[Element]) -> (Vec<Element>, bool) {
+fn on_top(pid: u32, of: &Ax, window: Rect, known: &[Element]) -> (Vec<Element>, bool) {
     let Some(app) = Ax::app(pid) else { return (vec![], false) };
     let end = std::time::Instant::now() + LOOKS_ON_TOP;
     let (mut found, mut seen, mut has_vault): (Vec<Element>, Vec<Ax>, bool) = (vec![], vec![], false);
@@ -1240,7 +1302,8 @@ fn on_top(pid: u32, window: Rect, known: &[Element]) -> (Vec<Element>, bool) {
                 AXUIElementCopyElementAtPosition(raw(&app.0), at.x as f32, at.y as f32, &raw mut hit);
                 own(hit)
             };
-            let Some(hit) = ax(&hit).filter(|hit| !seen.contains(hit)) else { continue };
+            // Another window of the app may lie there, and that one is read by itself or not at all.
+            let Some(hit) = ax(&hit).filter(|hit| !seen.contains(hit) && lies_in(hit, of)) else { continue };
             // Before anything of it is read.
             if matches!(kind(&hit).as_deref(), None | Some("AXWebArea" | "AXWindow" | "AXApplication")) {
                 seen.push(hit);
@@ -1425,6 +1488,7 @@ impl MacReader {
             truncated: false,
             skipped: false,
             has_vault: false,
+            beside: vec![],
             is_unsure: is_broken(&bar) || is_broken(&focused),
         };
         // A menu that is open lies above everything else and takes every key.
@@ -1444,7 +1508,11 @@ impl MacReader {
         let own = self.open_menu();
         tree.menu_is_open = !roots.is_empty() || own.is_some();
         let above = own.map(|menu| tree::read(&Reading, vec![menu.clone()], EVERYWHERE, context(&menu), limits)).unwrap_or_default();
-        let Some(window) = ax(&focused).or(ax(&main)).or_else(|| root.all("AXWindows", 1).pop()) else {
+        let listed = root.list_of("AXWindows", 1);
+        // Without a window in front, whoever looks takes the whole display. So it has to be known that there is none.
+        let is_unknown = listed.is_err() || is_broken(&focused) || is_broken(&main);
+        let Some(window) = ax(&focused).or(ax(&main)).or_else(|| listed.ok().and_then(|mut all| all.pop())) else {
+            tree.beside.extend(is_unknown.then(nobody_knows));
             let (below, is_cut) = tree::read(&Reading, roots, EVERYWHERE, Context::window(), limits);
             (tree.elements, tree.truncated) = ([above.0, below].concat(), above.1 || is_cut);
             return Ok(tree);
@@ -1493,8 +1561,8 @@ impl MacReader {
         windows.read = Some((app.pid, mark));
         drop(windows);
         // Behind a sheet nothing can be pressed.
-        let (root, is_in_place) = read_instead(sheet, window);
-        roots.push(root);
+        let (front, is_in_place) = read_instead(sheet, window.clone());
+        roots.push(front);
         let (below, is_cut, has_vault, skipped) = tree::read_noting_vaults(&Reading, roots, frame, Context::window(), limits);
         // Whoever reads a sheet has not seen the window behind it.
         tree.skipped = skipped || is_in_place;
@@ -1510,7 +1578,7 @@ impl MacReader {
         (tree.elements, tree.truncated) = ([above.0, below].concat(), above.1 || is_cut);
         // A question over it, a sheet, takes everything there, and then nothing of the page can be pressed.
         if tree.truncated && !is_dialog && vaults::shows_pages(&app.id.0) {
-            let (found, has_vault) = on_top(app.pid, frame, &tree.elements);
+            let (found, has_vault) = on_top(app.pid, &window, frame, &tree.elements);
             tree.elements.extend(found);
             if has_vault {
                 let mut known = self.known();
@@ -1521,14 +1589,16 @@ impl MacReader {
         }
         // What has the keyboard is needed for the rules, even if there was no room for it.
         if !tree.elements.iter().any(|element| element.states.contains(&State::Focused))
-            && let Some(keyboard) = ax(&keyboard)
+            && let Some(keyboard) = ax(&keyboard).filter(|keyboard| lies_in(keyboard, &window))
         {
             // The walk has left out a vault that lies in a page. This way leads into its middle, so whoever is in one is not read either.
             if vaults::shows_pages(&app.id.0) && is_in_vault(&keyboard) != Some(false) {
                 let mut known = self.known();
                 known.skipped.push(app.pid);
                 known.whole = None;
+                drop(known);
                 tree.has_vault = true;
+                tree.beside = self.beside(app, &root, &window, limits, tree.elements.len());
                 return Ok(tree);
             }
             // A menu or a question that a long page has just opened often stands at its very end, where nobody has got to. Whoever opens it
@@ -1559,7 +1629,90 @@ impl MacReader {
                 tree.elements.extend(found);
             }
         }
+        tree.beside = self.beside(app, &root, &window, limits, tree.elements.len());
         Ok(tree)
+    }
+
+    /// The other windows of the app, within a short time for all of them together. The active one has been read first and in full, and these share the
+    /// room that is left. Each is asked by itself whether it may be looked at, before even its title is read.
+    fn beside(&self, app: &App, root: &Ax, front: &Ax, limits: Limits, listed: usize) -> Vec<Beside> {
+        let end = Instant::now() + BESIDE_TIME;
+        let mut room = limits.listed.saturating_sub(u32::try_from(listed).unwrap_or(u32::MAX));
+        let mut all: Vec<Beside> = vec![];
+        let (windows, is_all) = all_of(root.list_of("AXWindows", MOST_WINDOWS_ASKED), Some(front), MOST_WINDOWS_ASKED);
+        for window in windows.into_iter().filter(|window| window != front) {
+            // One that does not say where it is may be anywhere, and is told as one that was not read.
+            let frame = frame(&window);
+            // Helpers that no one can see.
+            if frame.is_some_and(|frame| frame.width < 2.0 || frame.height < 2.0) || kind(&window).is_some_and(|kind| kind != "AXWindow") {
+                continue;
+            }
+            let (frame, is_placed) = (frame.unwrap_or_default(), frame.is_some());
+            let mut one = Beside { mark: self.windows().mark(&window.0), ..nobody_knows() };
+            one.window.frame = frame;
+            if Instant::now() < end && is_placed && all.len() < WINDOWS_TOLD {
+                let left = end.saturating_duration_since(Instant::now());
+                // A window that hangs does not hold up the read for longer than the others.
+                window.wait_at_most(left.max(Duration::from_millis(1)));
+                let read = self.read_beside(app, &window, &mut one, Limits { listed: room, total: left, ..limits });
+                window.wait_at_most(Duration::ZERO);
+                match read {
+                    Some(()) => room = room.saturating_sub(u32::try_from(one.elements.len()).unwrap_or(u32::MAX)),
+                    // It gave no answer. One that has closed meanwhile is no fault of the app, and one that is still there has not been read.
+                    None if is_gone(root.list_of("AXWindows", MOST_WINDOWS_ASKED), &window, Some(front), MOST_WINDOWS_ASKED) => continue,
+                    None => (one.shown, one.window.title, one.default_button) = (Shown::Unread, String::new(), None),
+                }
+            }
+            all.push(one);
+        }
+        if !is_all {
+            all.push(nobody_knows());
+        }
+        all
+    }
+
+    /// None if it gave no answer.
+    fn read_beside(&self, app: &App, window: &Ax, one: &mut Beside, limits: Limits) -> Option<()> {
+        let end = Instant::now() + limits.total;
+        let holds = if vaults::shows_pages(&app.id.0) {
+            around_pages(window.clone(), |node| (Instant::now() < end).then(|| part(node, false)).flatten()).0
+        } else {
+            Holds::No
+        };
+        let is_left_alone = asks_to_be_left_alone(app.pid, Some(one.window.frame));
+        let is_put_away = window.ask(["AXMinimized"]).ok().and_then(|[minimised]| flag(&minimised));
+        one.shown = shown_as(is_left_alone, holds, is_put_away);
+        if one.shown == Shown::Closed {
+            return Some(());
+        }
+        let thing = Reading.look(window)?;
+        one.window.title = thing.names.first().cloned().unwrap_or_default();
+        if one.shown != Shown::Read || limits.listed == 0 || Instant::now() >= end {
+            one.shown = if one.shown == Shown::Read { Shown::Unread } else { one.shown };
+            return Some(());
+        }
+        let Opened { sheet, is_dialog, is_unsure } = opened(window, limits.children).ok()?;
+        if sheet.as_ref().is_some_and(|sheet| asks_to_be_left_alone(app.pid, frame(sheet))) {
+            (one.shown, one.window.title) = (Shown::Closed, String::new());
+            return Some(());
+        }
+        (one.window.is_dialog, one.is_unsure) = (is_dialog, is_unsure);
+        let [default] = sheet.as_ref().unwrap_or(window).ask(["AXDefaultButton"]).ok()?;
+        one.default_button = match (ax(&default), is_broken(&default)) {
+            (None, false) => None,
+            (button, _) => Some(button.and_then(|button| tree::again(&Reading, &button)).map(|(_, label)| label).unwrap_or_default()),
+        };
+        // Behind a sheet nothing can be pressed.
+        let (root, is_in_place) = read_instead(sheet, window.clone());
+        let limits = Limits { visited: limits.visited / 2, total: end.saturating_duration_since(Instant::now()), ..limits };
+        let (elements, truncated, has_vault, skipped) = tree::read_noting_vaults(&Reading, vec![root], one.window.frame, Context::window(), limits);
+        (one.elements, one.truncated, one.skipped, one.has_vault) = (elements, truncated, skipped || is_in_place, has_vault);
+        if has_vault {
+            let mut known = self.known();
+            known.skipped.push(app.pid);
+            known.whole = None;
+        }
+        Some(())
     }
 }
 
@@ -1799,6 +1952,25 @@ impl ScreenReader for MacReader {
         is_there
     }
 
+    fn knows_window(&self, mark: WindowMark) -> bool {
+        self.windows().met.iter().any(|(_, met)| *met == mark)
+    }
+
+    fn raise_window(&self, app: &App, mark: WindowMark) -> bool {
+        let window = self.windows().met.iter().find(|(_, met)| *met == mark).map(|(window, _)| Ax(window.clone()));
+        let mut pid = 0;
+        // SAFETY: a valid element, and `pid` receives one number.
+        let Some(window) = window.filter(|window| unsafe { AXUIElementGetPid(raw(&window.0), &raw mut pid) } == kAXErrorSuccess) else { return false };
+        if u32::try_from(pid) != Ok(app.pid) {
+            return false;
+        }
+        // SAFETY: valid objects.
+        let is_raised = unsafe { AXUIElementPerformAction(raw(&window.0), (&raw const *name("AXRaise")).cast()) } == kAXErrorSuccess;
+        // With this it becomes the window that the app calls its own. A panel takes no such thing, and whoever asks looks for that.
+        let _ = window.set("AXMain", CFBoolean::new(true));
+        is_raised
+    }
+
     fn raise(&self, app: &App, point: Point) -> bool {
         let Some(root) = Ax::app(app.pid) else { return false };
         let mut found = std::ptr::null();
@@ -1948,6 +2120,55 @@ mod tests {
             );
             assert_eq!((told.unwrap_err().code, tries), (code, 1));
         }
+    }
+
+    /// A sheet is a window of its own for some questions, and belongs to the window it hangs on.
+    #[test]
+    fn what_has_the_keyboard_in_a_sheet_of_the_window_belongs_to_it() {
+        // 1 is a sheet of 2, and 3 is another window. 0 is the app.
+        let parent = |node: &u8| match node {
+            1 => Some(2),
+            2 | 3 => Some(0),
+            _ => None,
+        };
+        assert!(is_within(Some(2), &2, parent));
+        assert!(is_within(Some(1), &2, parent));
+        assert!(is_within(None, &2, parent), "what names no window is drawn over one");
+        assert!(!is_within(Some(3), &2, parent));
+        assert!(!is_within(Some(2), &1, parent), "behind the sheet is not in it");
+    }
+
+    /// A list that was not read, that may go on, or that lacks the window that was just read says nothing about what else there is.
+    #[test]
+    fn a_list_of_windows_that_is_not_sure_to_be_all_of_them_is_told() {
+        let front = Some(&1);
+        assert_eq!(all_of(Ok(vec![1, 2]), front, 3), (vec![1, 2], true));
+        assert_eq!(all_of(Ok(vec![1, 2, 3]), front, 3), (vec![1, 2, 3], false));
+        assert_eq!(all_of(Ok(vec![2]), front, 3), (vec![2], false));
+        assert_eq!(all_of(Ok(vec![]), None::<&u8>, 3), (vec![], true), "an app without a window");
+        for status in [kAXErrorNoValue, kAXErrorAttributeUnsupported, kAXErrorIllegalArgument, kAXErrorCannotComplete] {
+            assert_eq!(all_of(Err(status), None::<&u8>, 3), (vec![], false), "{status}");
+        }
+        assert!(is_gone(Ok(vec![1]), &2, front, 3));
+        for list in [Err(kAXErrorCannotComplete), Ok(vec![1, 2]), Ok(vec![1, 3, 4]), Ok(vec![3])] {
+            assert!(!is_gone(list.clone(), &2, front, 3), "{list:?}");
+        }
+        let one = nobody_knows();
+        assert_eq!((one.mark, one.shown, one.window.frame), (WindowMark::UNLISTED, Shown::Unread, Rect::default()));
+    }
+
+    /// Whoever cannot tell keeps it closed, and closed counts before everything else: not even the title of such a window is told.
+    #[test]
+    fn a_window_beside_is_closed_unless_it_is_surely_open() {
+        for holds in [Holds::Yes, Holds::Unknown, Holds::TooLong] {
+            for is_put_away in [false, true] {
+                assert_eq!(shown_as(false, holds, Some(is_put_away)), Shown::Closed, "{holds:?}");
+            }
+        }
+        assert_eq!(shown_as(true, Holds::No, Some(false)), Shown::Closed, "it asks to be left alone");
+        assert_eq!(shown_as(false, Holds::No, Some(true)), Shown::PutAway);
+        assert_eq!(shown_as(false, Holds::No, None), Shown::Unread, "nobody knows whether it can be seen");
+        assert_eq!(shown_as(false, Holds::No, Some(false)), Shown::Read);
     }
 
     #[test]

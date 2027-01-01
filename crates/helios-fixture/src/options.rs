@@ -10,6 +10,7 @@ pub const USAGE: &str = "HeliosFixture [options]
   --slow                every reaction to a command comes 1.5 s late; text and choices change at once
   --at X,Y              the top left corner of the window, from the top left of the main display
   --show WHAT           start with this open: details, drawing, sheet, popover, popup or context (both menus close after 4 s)
+  --windows SECONDS     two more windows of the same app: settings, which close by themselves after so long, and a palette that floats
   --play                use every control once, from the inside and without any event, and then stay
   --quit-after SECONDS  1 to 600, 120 if not given";
 
@@ -34,6 +35,8 @@ pub struct Options {
     pub at: Option<(f64, f64)>,
     pub show: Option<Show>,
     pub play: bool,
+    /// So long the settings window stays. None: there is one window only.
+    pub windows: Option<Duration>,
     pub quit_after: Duration,
 }
 
@@ -50,6 +53,7 @@ impl Options {
             at: None,
             show: None,
             play: false,
+            windows: None,
             quit_after: Duration::from_secs(120),
         };
         let mut arguments = arguments.into_iter();
@@ -78,15 +82,17 @@ impl Options {
                     });
                 }
                 "--play" => options.play = true,
-                "--quit-after" => {
-                    let seconds = arguments.next()?.parse().ok().filter(|seconds| (1..=600).contains(seconds))?;
-                    options.quit_after = Duration::from_secs(seconds);
-                }
+                "--windows" => options.windows = Some(seconds(&arguments.next()?)?),
+                "--quit-after" => options.quit_after = seconds(&arguments.next()?)?,
                 _ => return None,
             }
         }
         Some(options)
     }
+}
+
+fn seconds(words: &str) -> Option<Duration> {
+    words.parse().ok().filter(|seconds| (1..=600).contains(seconds)).map(Duration::from_secs)
 }
 
 #[cfg(test)]
@@ -99,7 +105,9 @@ mod tests {
 
     #[test]
     fn options_are_understood() {
-        let options = parse("--state /tmp/s --seed 7 --at -20,30.5 --slow --show sheet --quit-after 5").unwrap();
+        let options = parse("--state /tmp/s --seed 7 --at -20,30.5 --slow --show sheet --quit-after 5 --windows 20").unwrap();
+        assert_eq!(options.windows, Some(Duration::from_secs(20)));
+        assert_eq!(parse("").unwrap().windows, None);
         assert_eq!((options.seed, options.at, options.slow, options.show), (7, Some((-20.0, 30.5)), true, Some(Show::Sheet)));
         assert_eq!((options.state, options.quit_after), (Some("/tmp/s".into()), Duration::from_secs(5)));
         assert_eq!(parse("").unwrap().quit_after, Duration::from_secs(120));
@@ -107,7 +115,7 @@ mod tests {
 
     #[test]
     fn mistakes_are_refused() {
-        for line in ["--sede 7", "--seed", "--seed x", "--at 5", "--show me", "--quit-after 0", "--quit-after 601", "stray"] {
+        for line in ["--sede 7", "--seed", "--seed x", "--at 5", "--show me", "--quit-after 0", "--quit-after 601", "--windows", "--windows 0", "stray"] {
             assert_eq!(parse(line), None, "{line}");
         }
     }

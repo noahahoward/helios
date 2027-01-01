@@ -8,7 +8,7 @@ use helios_actions::{
     words::{self, is_price},
 };
 use helios_core::{ErrorCode, Point, Problem, Rect, Result};
-use helios_platform::{App, AppId, Element, State, Tree, WindowMark, tree};
+use helios_platform::{App, AppId, Element, Shown, State, Tree, WindowMark, tree};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -22,6 +22,8 @@ pub(crate) fn is_system_part(app: &App) -> bool {
 
 /// Letters of the outline a model gets.
 const OUTLINE: usize = 12_000;
+/// Of the other windows together at least, however long the active one is.
+const OUTLINE_BESIDE: usize = 4000;
 /// How far from a control a text still belongs to it, in points.
 const NEAR: f64 = 120.0;
 /// A question on a page may be this far from its buttons.
@@ -45,9 +47,11 @@ pub struct Scene {
     pub moves_window: bool,
     /// What the Dock and the menu bar show, if the model has asked for it: the app of each, and the control. Numbered after the window.
     pub others: Vec<(App, Element)>,
-    /// The number each control is called by, first those of the window and then the others. In a task a control keeps its number,
-    /// and no other one ever gets it.
+    /// The number each control is called by: first those of the window, then the others, then those of the windows beside. In a task
+    /// a control keeps its number, and no other one ever gets it.
     pub(crate) ids: Vec<usize>,
+    /// The active window of the app, while `tree` is about another one. See `turn`.
+    pub(crate) home: Option<WindowMark>,
 }
 
 /// A place on the screen, and the control the app says lies there. None if nobody knows.
@@ -130,8 +134,88 @@ fn gap(one: Rect, other: Rect) -> f64 {
 
 impl Scene {
     pub fn new(tree: Tree) -> Self {
-        let ids = (1..=tree.elements.len()).collect();
-        Self { ids, tree, is_closed: false, window: None, view: None, spot: None, landing: None, moves_window: false, others: vec![] }
+        Self { ids: vec![], tree, is_closed: false, window: None, view: None, spot: None, landing: None, moves_window: false, others: vec![], home: None }
+    }
+
+    /// All controls there are, in the order of their numbers.
+    fn all(&self) -> impl Iterator<Item = &Element> {
+        let others = self.others.iter().map(|(_, element)| element);
+        self.tree.elements.iter().chain(others).chain(self.tree.beside.iter().flat_map(|window| &window.elements))
+    }
+
+    /// The window beside the one of `tree` in which this control is. None for those of that window itself and of the bars.
+    pub(crate) fn window_of(&self, id: &str) -> Option<WindowMark> {
+        let mut place = self.place_of(id)?.checked_sub(self.tree.elements.len() + self.others.len())?;
+        for window in &self.tree.beside {
+            if place < window.elements.len() {
+                return Some(window.mark);
+            }
+            place -= window.elements.len();
+        }
+        None
+    }
+
+    /// Whether a picture of this area could show something of a window beside the active one that no model may see: one that is closed, or one that
+    /// lies there and was not read for certain, also not in part. One of which nobody knows where it is may lie anywhere.
+    pub(crate) fn hides_a_window(&self, covered: Rect) -> bool {
+        self.tree.beside.iter().any(|one| {
+            let frame = one.window.frame;
+            let lies_there = || frame.width <= 0.0 || frame.height <= 0.0 || covered.overlap(&frame).is_some();
+            one.has_vault
+                || match one.shown {
+                    Shown::Closed => true,
+                    Shown::Unread => lies_there(),
+                    Shown::Read => (one.truncated || one.skipped || one.is_unsure) && lies_there(),
+                    Shown::PutAway => false,
+                }
+        })
+    }
+
+    /// `tree` is about a window that is not the active one.
+    pub(crate) fn is_turned(&self) -> bool {
+        self.home.is_some()
+    }
+
+    /// Makes the window with this mark the one that `tree` is about, and the one that was there one of those beside it. So whatever judges a control,
+    /// and whatever looks around it, means the window the control is in, and never the active one. Every control keeps its number. False if that window
+    /// is not there to be read.
+    pub(crate) fn turn(&mut self, to: WindowMark) -> bool {
+        if self.window == Some(to) {
+            return true;
+        }
+        let place = self.tree.beside.iter().position(|one| one.mark == to && one.shown == Shown::Read);
+        let (Some(from), Some(place), true) = (self.window, place, self.tree.window.is_some()) else { return false };
+        let (front, bars) = (self.tree.elements.len(), self.others.len());
+        let start = front + bars + self.tree.beside[..place].iter().map(|one| one.elements.len()).sum::<usize>();
+        let end = start + self.tree.beside[place].elements.len();
+        let ids: Vec<_> = (0..self.all().count()).map(|place| self.number_at(place)).collect();
+        self.ids = [&ids[start..end], &ids[front..front + bars], &ids[front + bars..start], &ids[..front], &ids[end..]].concat();
+        let tree = &mut self.tree;
+        let (other, mut window) = (&mut tree.beside[place], tree.window.take().unwrap_or_else(|| unreachable!("asked above")));
+        std::mem::swap(&mut window, &mut other.window);
+        tree.window = Some(window);
+        std::mem::swap(&mut tree.elements, &mut other.elements);
+        std::mem::swap(&mut tree.default_button, &mut other.default_button);
+        std::mem::swap(&mut tree.truncated, &mut other.truncated);
+        std::mem::swap(&mut tree.skipped, &mut other.skipped);
+        std::mem::swap(&mut tree.is_unsure, &mut other.is_unsure);
+        std::mem::swap(&mut tree.has_vault, &mut other.has_vault);
+        other.mark = from;
+        self.window = Some(to);
+        self.home = match self.home {
+            Some(home) if home == to => None,
+            home => home.or(Some(from)),
+        };
+        // A picture shows the active window.
+        (self.view, self.spot, self.landing, self.moves_window) = (None, None, None, false);
+        true
+    }
+
+    /// Back to the active window.
+    pub(crate) fn turn_home(&mut self) {
+        if let Some(home) = self.home {
+            self.turn(home);
+        }
     }
 
     /// Whoever adds `others` or numbers of its own keeps `ids` as long as both lists together. Without it they are counted.
@@ -143,7 +227,7 @@ impl Scene {
     }
     fn place_of(&self, id: &str) -> Option<usize> {
         let number: usize = id.strip_prefix('e')?.parse().ok()?;
-        (0..self.tree.elements.len() + self.others.len()).find(|place| self.number_at(*place) == number)
+        (0..self.all().count()).find(|place| self.number_at(*place) == number)
     }
 
     /// Which page it is: the title of the window and what stands in the address.
@@ -228,12 +312,10 @@ impl Scene {
     }
 
     fn numbered(&self) -> impl Iterator<Item = (String, &Element)> {
-        let all = self.tree.elements.iter().chain(self.others.iter().map(|(_, element)| element));
-        all.enumerate().map(|(place, element)| (self.id_at(place), element))
+        self.all().enumerate().map(|(place, element)| (self.id_at(place), element))
     }
     pub fn element(&self, id: &str) -> Option<&Element> {
-        let place = self.place_of(id)?;
-        self.tree.elements.get(place).or_else(|| Some(&self.others.get(place - self.tree.elements.len())?.1))
+        self.all().nth(self.place_of(id)?)
     }
     /// The app and the control, if the id is one of the Dock or the menu bar.
     pub fn other(&self, id: &str) -> Option<&(App, Element)> {
@@ -276,7 +358,33 @@ impl Scene {
                 outline += &format!("{title}: {}\n", names.join(", "));
             }
         }
+        self.outline_beside(&mut outline);
         outline
+    }
+
+    /// The other windows of the app by name, with what is in them.
+    fn outline_beside(&self, outline: &mut String) {
+        if self.tree.beside.is_empty() {
+            return;
+        }
+        let share = OUTLINE.saturating_sub(outline.len()).max(OUTLINE_BESIDE) / self.tree.beside.len();
+        let mut first = self.tree.elements.len() + self.others.len();
+        *outline += "Other windows of this app, beside the active one above. Their controls are used like all others:\n";
+        for other in &self.tree.beside {
+            // No quotation mark of its own, or a title could pretend to be something else.
+            let title: String = clean(&other.window.title).replace('"', "'").chars().take(80).collect();
+            let asks = if other.window.is_dialog { ", which asks something" } else { "" };
+            *outline += &match other.shown {
+                Shown::Read => format!("Window \"{title}\"{asks}:\n"),
+                Shown::Unread => format!("Window \"{title}\": not read\n"),
+                Shown::PutAway => format!("Window \"{title}\": minimised\n"),
+                Shown::Closed => "A window that is closed to you.\n".into(),
+            };
+            if other.shown == Shown::Read {
+                *outline += &tree::outline_by(&[], &other.elements, share, &|place| self.number_at(first + place), &clean);
+            }
+            first += other.elements.len();
+        }
     }
 
     pub fn choices(&self) -> Choices {
@@ -814,6 +922,7 @@ mod tests {
             truncated: false,
             skipped: false,
             has_vault: false,
+            beside: vec![],
             is_unsure: false,
         })
     }

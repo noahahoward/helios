@@ -14,9 +14,10 @@ use objc2::{
 use objc2_app_kit::{
     NSAccessibility, NSAccessibilityGroupRole, NSAccessibilityRadioGroupRole, NSAlert, NSApplication, NSApplicationDelegate, NSBackingStoreType, NSBezierPath,
     NSBorderType, NSButton, NSColor, NSControl, NSControlStateValueOn, NSControlTextEditingDelegate, NSDragOperation, NSDraggingInfo, NSEvent,
-    NSEventModifierFlags, NSEventType, NSImage, NSMenu, NSMenuItem, NSPasteboardItem, NSPasteboardWriting, NSPopUpButton, NSPopover, NSPopoverBehavior,
-    NSScreen, NSScrollView, NSSearchField, NSSecureTextField, NSSlider, NSTabView, NSTabViewItem, NSTableColumn, NSTableView, NSTableViewDataSource,
-    NSTableViewDelegate, NSTableViewDropOperation, NSTextField, NSTextInputClient, NSTextView, NSView, NSViewController, NSWindow, NSWindowStyleMask,
+    NSEventModifierFlags, NSEventType, NSImage, NSMenu, NSMenuItem, NSPanel, NSPasteboardItem, NSPasteboardWriting, NSPopUpButton, NSPopover,
+    NSPopoverBehavior, NSScreen, NSScrollView, NSSearchField, NSSecureTextField, NSSlider, NSTabView, NSTabViewItem, NSTableColumn, NSTableView,
+    NSTableViewDataSource, NSTableViewDelegate, NSTableViewDropOperation, NSTextField, NSTextInputClient, NSTextView, NSView, NSViewController, NSWindow,
+    NSWindowStyleMask,
 };
 use objc2_foundation::{
     NSActivityOptions, NSArray, NSIndexSet, NSInteger, NSNotification, NSPoint, NSProcessInfo, NSRange, NSRect, NSRectEdge, NSRunLoop, NSRunLoopCommonModes,
@@ -210,6 +211,8 @@ struct Parts {
     popover: Retained<NSPopover>,
     popover_done: Retained<NSButton>,
     drawing: Retained<Drawing>,
+    /// The settings window and the palette of `--windows`.
+    others: Option<(Retained<NSWindow>, Retained<NSPanel>)>,
 }
 
 struct Inner {
@@ -351,6 +354,18 @@ define_class!(
             count(|presses| &mut presses.popover_done);
             react(|fixture| fixture.parts().popover.close());
         }
+        #[unsafe(method(apply:))]
+        fn apply(&self, _: Option<&AnyObject>) {
+            count(|presses| &mut presses.apply);
+        }
+        #[unsafe(method(settingsDeleteAll:))]
+        fn settings_delete_all(&self, _: Option<&AnyObject>) {
+            count(|presses| &mut presses.settings_delete_all);
+        }
+        #[unsafe(method(swatch:))]
+        fn swatch(&self, _: Option<&AnyObject>) {
+            count(|presses| &mut presses.swatch);
+        }
         #[unsafe(method(morph:))]
         fn morph(&self, _: Option<&AnyObject>) {
             // What it said at the moment of the press, however late the reaction is.
@@ -485,6 +500,8 @@ impl Fixture {
             presses: happened.presses.clone(),
             circle: happened.circle.clone(),
             circles: circles.collect(),
+            settings_open: parts.others.as_ref().is_some_and(|(settings, _)| settings.isVisible()),
+            palette_open: parts.others.as_ref().is_some_and(|(_, palette)| palette.isVisible()),
             ..start
         }
     }
@@ -746,7 +763,9 @@ impl Fixture {
         window.setInitialFirstResponder(Some(&name));
         // Does not bring the app to the front. That is for whoever started it to decide.
         window.makeKeyAndOrderFront(None);
+        let others = options.windows.map(|stays| self.others(&window, stays));
         let parts = Parts {
+            others,
             window,
             tabs,
             name,
@@ -791,6 +810,60 @@ impl Fixture {
                 }
             });
         }
+    }
+
+    /// A settings window that closes by itself, and a palette that floats above the others. Both lie partly over the main window, and the settings
+    /// have a button named like one there that deletes.
+    fn others(&self, beside: &NSWindow, stays: Duration) -> (Retained<NSWindow>, Retained<NSPanel>) {
+        let main = self.mtm();
+        let (frame, style) = (beside.frame(), NSWindowStyleMask::Titled | NSWindowStyleMask::Closable);
+        // SAFETY: as for the main window.
+        let settings = unsafe {
+            let settings = NSWindow::initWithContentRect_styleMask_backing_defer(
+                NSWindow::alloc(main),
+                rect(0.0, 0.0, 300.0, 140.0),
+                style,
+                NSBackingStoreType::Buffered,
+                false,
+            );
+            settings.setReleasedWhenClosed(false);
+            settings
+        };
+        // SAFETY: the usual way to make a panel, kept like the windows.
+        let palette = unsafe {
+            let palette = NSPanel::initWithContentRect_styleMask_backing_defer(
+                NSPanel::alloc(main),
+                rect(0.0, 0.0, 220.0, 100.0),
+                style | NSWindowStyleMask::UtilityWindow,
+                NSBackingStoreType::Buffered,
+                false,
+            );
+            palette.setReleasedWhenClosed(false);
+            palette
+        };
+        palette.setFloatingPanel(true);
+        // Otherwise it is gone as soon as another app is in front.
+        palette.setHidesOnDeactivate(false);
+        let fill = |window: &NSWindow, title: &str, x: f64, buttons: &[(&str, Sel)]| {
+            window.setTitle(&NSString::from_str(title));
+            window.setRestorable(false);
+            let all = board(main, window.contentRectForFrameRect(window.frame()));
+            window.setContentView(Some(&all));
+            for ((words, action), y) in buttons.iter().zip([16.0, 56.0]) {
+                self.button(&all, words, rect(16.0, y, 160.0, 30.0), *action);
+            }
+            window.setFrameTopLeftPoint(NSPoint::new(x, frame.origin.y + frame.size.height - 40.0));
+            window.orderFront(None);
+        };
+        let right = frame.origin.x + frame.size.width - 160.0;
+        fill(&settings, "HeliosFixture Settings", right, &[("Apply", sel!(apply:)), ("Delete all", sel!(settingsDeleteAll:))]);
+        fill(&palette, "Palette", frame.origin.x - 110.0, &[("Vermilion", sel!(swatch:))]);
+        after(stays, false, |fixture| {
+            if let Some((settings, _)) = &fixture.parts().others {
+                settings.close();
+            }
+        });
+        (settings, palette)
     }
 
     fn show(&self, what: Show) {

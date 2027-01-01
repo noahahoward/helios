@@ -31,6 +31,11 @@ impl Place {
         let is_same_window = self.window.is_none() || other.window.is_none() || self.window == other.window;
         self.app.pid == other.app.pid && if self.page.is_empty() || other.page.is_empty() { is_same_window } else { self.page == other.page }
     }
+
+    /// The reader has let go of its mark, so it may be any window of that app.
+    fn is_lost(&self, app: &App, knows: &impl Fn(WindowMark) -> bool) -> bool {
+        self.app.pid == app.pid && self.window.is_some_and(|mark| !knows(mark))
+    }
 }
 
 /// Kept as long as Helios runs: which windows and pages, and nothing of what stands in them.
@@ -101,6 +106,13 @@ impl SignIns {
         all.push(place);
     }
 
+    /// Whether this window, of which nothing has been read, may be one that was closed. Nobody knows its page, so the window itself has to do. And once
+    /// the reader has let go of the mark of one that was closed, it may be any window of that app.
+    pub(crate) fn remembers(&self, app: &App, window: WindowMark, knows: impl Fn(WindowMark) -> bool) -> bool {
+        let here = Place { app: app.clone(), window: Some(window), page: String::new() };
+        self.all().iter().any(|one| one.is(&here) || one.is_lost(app, &knows))
+    }
+
     /// The user is to sign in here.
     pub(crate) fn waited(&self, app: &App, scene: &Scene) {
         self.note(Place::of(app, scene));
@@ -108,7 +120,7 @@ impl SignIns {
 
     /// Closes the window that was just read, if it is one to close. Once it was closed, or waited at, not seeing the field is no
     /// proof that it is gone: it opens only on another page, or when all of it has been read and there is no such field.
-    pub(crate) fn judge(&self, app: &App, scene: &mut Scene) {
+    pub(crate) fn judge(&self, app: &App, scene: &mut Scene, knows: impl Fn(WindowMark) -> bool) {
         let here = Place::of(app, scene);
         let secrets = needs_user::secrets(&scene.tree.elements);
         let is_filled = scene.tree.elements.iter().zip(secrets).any(|(element, is_secret)| is_secret && holds_a_secret(element));
@@ -119,7 +131,8 @@ impl SignIns {
             if is_all && !has_field {
                 all.retain(|one| !one.is(&here));
             }
-            all.iter().any(|one| one.is(&here))
+            // One whose mark is gone may be this one, and a reading in part does not tell.
+            all.iter().any(|one| one.is(&here) || !is_all && one.is_lost(app, &knows) && (one.page.is_empty() || here.page.is_empty()))
         };
         if is_filled || was {
             self.note(here);

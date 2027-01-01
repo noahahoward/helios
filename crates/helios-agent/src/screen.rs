@@ -4,7 +4,7 @@
 use crate::{
     NewTask, Phase, Question, Reply,
     act::{
-        Hand, Verdict, Work,
+        Hand, Seen, Verdict, Work,
         follow::{self, Followed},
         point,
     },
@@ -20,7 +20,7 @@ use crate::{needs_user, sign_ins::CLOSED};
 use helios_actions::{Action, Choices, Group, Step, text::clean};
 use helios_core::{Epoch, ErrorCode, Hold, Problem, Result, StopToken, id::TaskId};
 use helios_fast::Takeover;
-use helios_platform::{Allowed, App, Element, MenuCommand, Permission, Permissions, Role, State, Tree, Vault, window::is_own};
+use helios_platform::{Allowed, App, Element, MenuCommand, Permission, Permissions, Role, State, Tree, Vault, WindowMark, window::is_own};
 use std::{
     collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
@@ -60,6 +60,7 @@ of the page, choose that one. To look something up, press cmd+t first and write 
 const TAB_IS_THERE: &str = "not done: this is a new tab already. Write where to go, or what to search for, into its address field, and press return.";
 const VAULT_OPEN: &str = "There is no picture: a password vault is open in this browser, or may be. You have only the list. If something is not in it, say that \
 you cannot see it and why.\n";
+const WINDOW_CLOSED: &str = "There is no picture: it could show a window of this app that is closed to you or was not read. You have only the list.\n";
 const NOT_ALLOWED_THEN: &str = "not done, or not all of it: the permission to use this app was missing for a moment. Look at the screen as it is now.";
 const SENT_ALREADY: &str = "done already: Helios has pressed return with the text, so the search is on its way. Nothing was pressed.";
 const AGAIN: &str = "not done: you have tried exactly this on exactly this screen. Do something else, or ask the user.";
@@ -112,11 +113,13 @@ pub(crate) struct Seat<'a> {
     pub sat_by_itself: bool,
     /// The user only wants to be shown something.
     only_shows: bool,
-    /// The app it has looked at last.
     memory: memory::Memory,
     /// The app that lists nothing one could press, and was waited for.
     lists_nothing: Option<u32>,
+    /// The app it has looked at last.
     looked_at: Option<u32>,
+    /// The windows there were at the last look.
+    windows: Option<Seen>,
     /// What it has done, for saving it.
     pub trail: Trail,
     /// What was typed into the search field of a page, for learning how that site is searched.
@@ -258,6 +261,7 @@ impl Screen {
             skipped: false,
             is_unsure: false,
             has_vault: false,
+            beside: vec![],
         };
         let step = Step { action: Action::OpenPath(path.to_string_lossy().into_owned()), expect: String::new() };
         let outcome = hand.act(&mut work, Scene::new(empty), &step, hand.arbiter.epoch(), stop)?;
@@ -372,12 +376,17 @@ pub(crate) struct Numbers {
     last: usize,
 }
 impl Numbers {
-    fn of(&mut self, scene: &Scene) -> Vec<usize> {
-        let name = |pid: u32, element: &Element| {
-            format!("{pid} {:?} {} {} {}", element.role, element.in_page, element.label, element.identifier.as_deref().unwrap_or_default())
+    pub(crate) fn of(&mut self, scene: &Scene) -> Vec<usize> {
+        // With the window, or "OK" of one would be "OK" of another one once the first has closed.
+        let name = |pid: u32, window: Option<WindowMark>, element: &Element| {
+            let window = window.map_or(0, |mark| mark.0);
+            format!("{pid} {window} {:?} {} {} {}", element.role, element.in_page, element.label, element.identifier.as_deref().unwrap_or_default())
         };
-        let own = scene.tree.elements.iter().map(|element| (name(scene.tree.app.pid, element), element));
-        let all: Vec<_> = own.chain(scene.others.iter().map(|(app, element)| (name(app.pid, element), element))).collect();
+        let pid = scene.tree.app.pid;
+        let own = scene.tree.elements.iter().map(|element| (name(pid, scene.window, element), element));
+        let bars = scene.others.iter().map(|(app, element)| (name(app.pid, None, element), element));
+        let beside = scene.tree.beside.iter().flat_map(|other| other.elements.iter().map(move |element| (name(pid, Some(other.mark), element), element)));
+        let all: Vec<_> = own.chain(bars).chain(beside).collect();
         let mut count: HashMap<&str, usize> = HashMap::new();
         for (name, _) in &all {
             *count.entry(name).or_default() += 1;
@@ -573,14 +582,24 @@ fn on_top(scene: &Scene, word: String) -> String {
         let known: Vec<_> = std::iter::once(&one.label).chain(&one.names).flat_map(|name| telling(name)).collect();
         wanted.iter().all(|word| known.contains(word))
     };
-    let covers =
-        |id: &&String| scene.element(id).is_some_and(|one| !one.role.is_content() && one.visible.is_some_and(|part| part.contains(at)) && is_called(one));
+    // Only in the window of the word: at the same place another window may have anything.
+    let covers = |id: &&String| {
+        scene.window_of(id) == scene.window_of(&word)
+            && scene.element(id).is_some_and(|one| !one.role.is_content() && one.visible.is_some_and(|part| part.contains(at)) && is_called(one))
+    };
     let pressable = scene.choices().pressable;
     let least = pressable.iter().filter(covers).min_by(|one, other| {
         let of = |id: &String| scene.element(id).map_or(f64::MAX, area);
         of(one).total_cmp(&of(other))
     });
     least.cloned().unwrap_or(word)
+}
+
+/// What is meant if nothing is named: the largest in the active window.
+pub(crate) fn largest_to_scroll(scene: &Scene) -> Option<String> {
+    let size = |id: &String| scene.element(id).map_or(0.0, |element| element.frame.width * element.frame.height);
+    let front = scene.choices().scrollable.into_iter().filter(|id| scene.window_of(id).is_none());
+    front.max_by(|one, other| size(one).total_cmp(&size(other)))
 }
 
 /// The middle of this control as a place in the picture.
@@ -706,6 +725,7 @@ pub(crate) struct Kept {
     last_wrong: Option<String>,
     lists_nothing: Option<u32>,
     looked_at: Option<u32>,
+    windows: Option<Seen>,
     drawn: Option<String>,
     has_looked: bool,
     in_a_row: (String, usize),
@@ -728,6 +748,7 @@ impl Kept {
             last_wrong: None,
             lists_nothing: None,
             looked_at: None,
+            windows: None,
             drawn: None,
             has_looked: false,
             in_a_row: (String::new(), 0),
@@ -782,6 +803,7 @@ impl<'a> Seat<'a> {
             memory: Default::default(),
             lists_nothing: None,
             looked_at: None,
+            windows: None,
             trail: Trail::default(),
             searched: None,
             typed: None,
@@ -814,6 +836,7 @@ impl<'a> Seat<'a> {
         swap(&mut self.last_wrong, &mut kept.last_wrong);
         swap(&mut self.looked_at, &mut kept.looked_at);
         swap(&mut self.lists_nothing, &mut kept.lists_nothing);
+        swap(&mut self.windows, &mut kept.windows);
         swap(&mut self.drawn, &mut kept.drawn);
         swap(&mut self.has_looked, &mut kept.has_looked);
         swap(&mut self.in_a_row, &mut kept.in_a_row);
@@ -880,12 +903,14 @@ impl Seat<'_> {
     pub(crate) fn part_beside(&self, label: &str, part: &str) -> Option<String> {
         const CLOSE: f64 = 90.0;
         let (scene, ..) = self.now.as_ref()?;
-        let of = scene.element(&self.named(label)?).filter(|one| one.in_page)?.visible?.center();
+        let named = self.named(label)?;
+        let of = scene.element(&named).filter(|one| one.in_page)?.visible?.center();
         let far = |element: &Element| element.visible.map(|part| (part.center().y - of.y).abs());
         let mut all: Vec<_> = scene
             .choices()
             .pressable
             .iter()
+            .filter(|id| scene.window_of(id) == scene.window_of(&named))
             .filter_map(|id| scene.element(id))
             .filter(|one| one.in_page && one.label.chars().count() <= 40 && crate::looks::names_part(&one.label, part))
             .filter_map(|one| Some((far(one)?, one.label.clone())))
@@ -946,7 +971,7 @@ impl Seat<'_> {
             let fewest = fits.clone().map(|(_, words)| words.len()).min()?;
             return the_one(scene, &fits.filter(|(_, words)| words.len() == fewest).map(|(id, _)| *id).collect::<Vec<_>>());
         }
-        let has_keyboard = |id: &&String| scene.element(id).is_some_and(|element| element.states.contains(&State::Focused));
+        let has_keyboard = |id: &&String| scene.window_of(id).is_none() && scene.element(id).is_some_and(|element| element.states.contains(&State::Focused));
         editable.iter().find(has_keyboard).or(editable.first().filter(|_| editable.len() == 1)).cloned()
     }
 
@@ -984,9 +1009,7 @@ impl Seat<'_> {
 
     /// What can be scrolled: the largest of them.
     pub(crate) fn scrollable(&self) -> Option<String> {
-        let (scene, ..) = self.now.as_ref()?;
-        let size = |id: &String| scene.element(id).map_or(0.0, |element| element.frame.width * element.frame.height);
-        scene.choices().scrollable.into_iter().max_by(|one, other| size(one).total_cmp(&size(other)))
+        largest_to_scroll(&self.now.as_ref()?.0)
     }
 
     /// To another app, by the same way and the same rules as every action. With what came of it, if it was tried.
@@ -1016,6 +1039,7 @@ impl Seat<'_> {
             skipped: false,
             is_unsure: false,
             has_vault: false,
+            beside: vec![],
         };
         self.now = Some((Scene::new(empty), String::new(), self.screen.hand.arbiter.epoch()));
         let line = self.act(&Step { action: Action::OpenApp(real), expect: String::new() }, stop, &|_, _, _| false)?;
@@ -1111,7 +1135,11 @@ impl Seat<'_> {
         {
             // The display the window is on, or else the one with the pointer.
             let at = scene.tree.window.as_ref().map_or_else(|| hand.fingers.pointer(), |window| window.frame.center());
-            let display = hand.around.display_at(at).filter(|_| closer.as_deref() != Some("window") && !hand.signed_in.is_narrow(&hand.apps.running()));
+            // A picture of the display would show every window there. If one of this app may not be seen, the active one is pictured alone.
+            let display = hand
+                .around
+                .display_at(at)
+                .filter(|display| closer.as_deref() != Some("window") && !scene.hides_a_window(*display) && !hand.signed_in.is_narrow(&hand.apps.running()));
             (scene.view, self.about_picture) = match display {
                 Some(display) => {
                     beside = hand.shown_browsers(display, self.work.app.pid);
@@ -1120,11 +1148,17 @@ impl Seat<'_> {
                 None => sight.see(&scene, since, &hand.arbiter),
             };
         }
-        // A code may have been typed while the picture was made. Then the window is closed, and nothing is kept of what was read before.
-        if scene.view.is_some() && needs_user::lingers(&scene.tree.elements) {
+        // A code may have been typed while the picture was made, into any window that was read. Then what the window is now counts, and nothing is kept
+        // of what was read before.
+        let has_secret_field = |tree: &Tree| needs_user::lingers(&tree.elements) || tree.beside.iter().any(|window| needs_user::lingers(&window.elements));
+        if let Some(covered) = scene.view.as_ref().map(|view| view.picture.captured).filter(|_| has_secret_field(&scene.tree)) {
             let mut now = hand.read(&self.work.app)?;
-            if now.is_closed {
+            if now.is_closed || now.tree.has_vault || now.hides_a_window(covered) {
+                if !now.is_closed {
+                    now.others = std::mem::take(&mut scene.others);
+                }
                 now.ids = self.numbers.of(&now);
+                now.view = scene.view.take();
                 (scene, self.about_picture) = (now, "");
             }
         }
@@ -1133,6 +1167,12 @@ impl Seat<'_> {
                 sight.close();
             }
             (scene.view, self.about_picture) = (None, "");
+        }
+        if scene.view.as_ref().is_some_and(|view| scene.hides_a_window(view.picture.captured)) {
+            if let Some(sight) = &mut self.sight {
+                sight.close();
+            }
+            (scene.view, self.about_picture) = (None, WINDOW_CLOSED);
         }
         // Also after the picture: a tab may have been changed while it was made.
         let vault = if scene.view.is_some() { hand.vault_now(&self.work.app) } else { hand.vault(&self.work.app) };
@@ -1151,6 +1191,7 @@ impl Seat<'_> {
         if closer.as_deref() == Some("screen") && scene.others.is_empty() {
             words += "The Dock and the menu bar could not be read.\n";
         }
+        words += &self.windows_since(&scene);
         if is_known_drawing(&scene, &self.drawn) {
             words += "This page is one drawing, so nothing of it is in the list. Use the picture, keys and click_at.\n";
         } else if scene.is_loading() {
@@ -1270,6 +1311,17 @@ impl Seat<'_> {
         let hand = self.screen.hand.clone();
         let request = hand.request(&self.work, scene, action, assessment);
         hand.agreed_to(&mut self.work, request, stop).err().map(|why| (format!("not done: {why}."), Verdict::Declined))
+    }
+
+    /// Which windows have opened or closed since the last look.
+    fn windows_since(&mut self, scene: &Scene) -> String {
+        // Of a closed app its other windows are not told, so nobody knows which there are.
+        if scene.is_closed {
+            return String::new();
+        }
+        let now = Seen::of(scene);
+        let news = self.windows.replace(now.clone()).map(|before| before.news(&now)).unwrap_or_default();
+        if news.is_empty() { news } else { format!("Since the last look: {news}.\n") }
     }
 
     /// The page that has come up after a search, if one was typed.
