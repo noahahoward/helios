@@ -11,10 +11,10 @@ use std::{
     time::Duration,
 };
 
-/// Below this it is somebody else. It stands here and nowhere else. With one voiceprint it was 0.2; with the three that are learned now more
-/// strangers would get through at that (docs/findings/voiceprint.md), so it is higher. `helios --tell-apart` measures the table to choose it by.
-/// Not being heard is worse than one stranger more, who is still judged by what they say.
-pub const SOMEBODY_ELSE: f32 = 0.3;
+/// Less alike than this is somebody else. Measured with `helios --tell-apart` and three prints of each person, see docs/findings/voiceprint.md: it turns
+/// nobody away on good, cheap and Bluetooth microphones, and one short sentence in ten on an awful one, where 0.30 would lose three. Not being heard is worse
+/// than one stranger more.
+pub const SOMEBODY_ELSE: f32 = 0.25;
 /// From this on it is the user beyond doubt: strangers who sound alike reach about 0.35. Only such sentences teach how loud the user is.
 const SURE: f32 = 0.45;
 /// So many of them until Helios knows how loud the user is on a microphone it does not know.
@@ -76,6 +76,12 @@ impl Acquaintance {
         state.lost = net.is_none();
         state.net = net.map(Arc::new);
     }
+    /// Whether the user wants to be told from others: there is a voice to compare with.
+    pub fn tells_apart(&self) -> bool {
+        let state = self.state();
+        state.user.is_some() && !state.lost
+    }
+
     pub fn has_net(&self) -> bool {
         self.state().net.is_some()
     }
@@ -354,7 +360,7 @@ mod tests {
 
     #[test]
     fn only_a_clear_likeness_is_certain() {
-        assert_eq!([verdict(0.29), verdict(0.3), verdict(0.44), verdict(0.45)], [By::SomebodyElse, By::User, By::User, By::CertainlyUser]);
+        assert_eq!([verdict(0.24), verdict(0.25), verdict(0.44), verdict(0.45)], [By::SomebodyElse, By::User, By::User, By::CertainlyUser]);
     }
 
     #[test]

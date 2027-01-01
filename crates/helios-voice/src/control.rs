@@ -257,6 +257,8 @@ impl VoiceControl {
         self.fall_silent(now);
         self.session += 1;
         let (tell, session) = (self.tell.clone(), self.session);
+        // Whoever wants to tell near from far needs everything as loud as it is.
+        self.sound.keeps_levels(self.learns || self.knows.tells_apart());
         self.sound.open(Arc::new(move |mic| tell(News(Inner::Mic(session, mic)))))?;
         self.microphone = Microphone::Opening;
         self.ear = Ear::default();

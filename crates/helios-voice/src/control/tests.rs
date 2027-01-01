@@ -27,6 +27,11 @@ impl World {
 }
 struct Part(Arc<World>);
 impl Sound for Part {
+    fn keeps_levels(&self, on: bool) {
+        if on {
+            self.0.note("keeps levels");
+        }
+    }
     fn open(&self, tell: TellMic) -> Result<()> {
         self.0.note("open");
         *self.0.mic.lock().unwrap() = Some(tell);
@@ -1416,4 +1421,21 @@ fn the_faintest_stop_silences_helios() {
             assert_ne!(rig.control.state(), State::Speaking, "{microphone} {partial}");
         }
     }
+}
+
+/// macOS makes faint voices louder, which helps to understand them. Only who wants to be told from others does without.
+#[test]
+fn everything_stays_as_loud_as_it_is_only_for_who_is_told_from_others() {
+    let mut rig = Rig::new(true);
+    assert_eq!(rig.log(), ["open"]);
+    rig.control.end(rig.now);
+    rig.log();
+    rig.control.set_learns(true);
+    rig.control.start(rig.now).unwrap();
+    assert_eq!(rig.log(), ["keeps levels", "open"]);
+    let (mut rig, _) = only_mine(&["desk"]);
+    rig.control.end(rig.now);
+    rig.log();
+    rig.control.start(rig.now).unwrap();
+    assert_eq!(rig.log(), ["keeps levels", "open"]);
 }

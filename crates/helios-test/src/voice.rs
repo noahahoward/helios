@@ -104,6 +104,11 @@ impl Sound for FakeVoice {
     fn use_built_in(&self, on: bool) {
         self.note(format!("built-in {on}"));
     }
+    fn keeps_levels(&self, on: bool) {
+        if on {
+            self.note("keeps levels");
+        }
+    }
     /// Like the real one it says of everything that it has ended.
     fn silence(&self) {
         self.note("silence");

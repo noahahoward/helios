@@ -184,7 +184,7 @@ impl Machine {
 
     /// Opens the microphone. Only after the permission was looked at, because this would make macOS ask.
     /// With `microphone`, that one hears and not the one macOS uses. It is chosen for this engine alone.
-    fn listen(removes_echo: bool, microphone: Option<u32>, tell: Tell) -> Result<Self> {
+    fn listen((removes_echo, keeps_levels): (bool, bool), microphone: Option<u32>, tell: Tell) -> Result<Self> {
         // SAFETY: the order Apple's headers ask for: echo removal, then the format, then the tap, then the start.
         unsafe {
             let engine = AVAudioEngine::new();
@@ -194,8 +194,8 @@ impl Machine {
             }
             if removes_echo {
                 input.setVoiceProcessingEnabled_error(true).map_err(failed)?;
-                // It would make faint voices as loud as the user: people in the next room, a television.
-                input.setVoiceProcessingAGCEnabled(false);
+                // It makes faint voices as loud as the user: people in the next room, a television. Only who wants to tell them apart does without.
+                input.setVoiceProcessingAGCEnabled(!keeps_levels);
             }
             let format = input.outputFormatForBus(0);
             usable(format.channelCount(), format.sampleRate())?;
@@ -270,6 +270,7 @@ enum Job {
     Play(Clip, Done, Sender<Job>),
     Silence,
     UseBuiltIn(bool),
+    KeepsLevels(bool),
     /// The devices of the machine with this number are not what they were.
     Changed(u32),
 }
@@ -308,6 +309,9 @@ impl Sound for MacSound {
     fn use_built_in(&self, on: bool) {
         let _ = self.0.send(Job::UseBuiltIn(on));
     }
+    fn keeps_levels(&self, on: bool) {
+        let _ = self.0.send(Job::KeepsLevels(on));
+    }
 }
 
 /// Which microphone to name to the engine, if not the one macOS uses. `wanted` if the user wants the Mac's own.
@@ -328,6 +332,7 @@ struct Worker {
     repairs: Vec<Instant>,
     /// The user wants the Mac's own microphone.
     built_in: bool,
+    keeps_levels: bool,
 }
 
 impl Worker {
@@ -369,6 +374,7 @@ impl Worker {
                     self.listen();
                 }
             }
+            Job::KeepsLevels(on) => self.keeps_levels = on,
             Job::Changed(number) => {
                 // SAFETY: only asks.
                 let is_broken = number == self.number && self.machine.as_ref().is_some_and(|machine| !unsafe { machine.engine.isRunning() });
@@ -391,11 +397,11 @@ impl Worker {
     fn listen(&mut self) {
         self.machine = None;
         let Some((tell, back)) = self.listens.clone() else { return };
-        let is_open = crate::displays::is_lid_open();
+        let (is_open, keeps) = (crate::displays::is_lid_open(), self.keeps_levels);
         let (usual, built_in) = (volume::usual_microphone(), volume::built_in_microphone().filter(|_| is_open));
-        let open = |removes_echo| guarded(|| Machine::listen(removes_echo, None, tell.clone())).map(|machine| (machine, removes_echo, usual));
+        let open = |removes_echo| guarded(|| Machine::listen((removes_echo, keeps), None, tell.clone())).map(|machine| (machine, removes_echo, usual));
         // The headphones keep their good sound. Echo removal would couple both devices again.
-        let spares = |microphone| guarded(|| Machine::listen(false, Some(microphone), tell.clone())).map(|machine| (machine, false, Some(microphone)));
+        let spares = |microphone| guarded(|| Machine::listen((false, keeps), Some(microphone), tell.clone())).map(|machine| (machine, false, Some(microphone)));
         let chosen = to_choose(self.built_in, built_in, usual, if is_open { volume::better_microphone() } else { None });
         // Looked at again, because this also runs when a device has changed.
         match may_listen().and_then(|()| chosen.map_or_else(|| open(true), spares).or_else(|_| open(true)).or_else(|_| open(false))) {
@@ -457,7 +463,7 @@ pub fn heard_twice(lasts: std::time::Duration) -> Result<[Clip; 2]> {
                 all.samples.extend(clip.samples);
             }
         });
-        Ok((guarded(|| Machine::listen(removes_echo, None, tell))?, all))
+        Ok((guarded(|| Machine::listen((removes_echo, false), None, tell))?, all))
     };
     let (plain, without) = open(false)?;
     let (removed, with) = open(true)?;

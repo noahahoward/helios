@@ -52,8 +52,17 @@ losing 1 in 100 of the user's sentences they find 93 to 99 % of strangers throug
 depend on the microphone and has to be learned for each.
 
 Since then the eight sentences give three voiceprints (as recorded, and two worsened copies made by Helios' own filters, which are not the ones
-this table was made with), and the threshold is 0.30 until it has been measured with them. The measurement, which takes a while and belongs in
-`scripts/heavy.sh`, with LibriSpeech test-clean and the network file of the model:
+this table was made with), and the threshold is **0.25**. Measured with Helios' own code on 2026-12-31, two sentences of each person, turned away and strangers
+found, with three voiceprints:
+
+| Threshold | Quiet, 3 s | Cheap, 3 s | Bluetooth, 3 s | Awful, 3 s | Awful, 1.5 s |
+|---|---|---|---|---|---|
+| **0.25** (used) | 0 %, 93 % | 0 %, 87 % | 0 %, 86 % | 9 %, 92 % | 10 %, 94 % |
+| 0.30 | 0 %, 97 % | 0 %, 93 % | 0 %, 93 % | 10 %, 96 % | 31 %, 97 % |
+| 0.35 | 0 %, 99 % | 0 %, 97 % | 0 %, 97 % | 28 %, 99 % | 47 %, 99 % |
+
+With one voiceprint the awful microphone loses 17 % (3 s) and 35 % (1.5 s) at 0.25. These are 58 sentences for each condition, so one of them is 1.7 %. The
+measurement takes three and a half minutes, with LibriSpeech test-clean and the network file of the model:
 
     cargo build -p helios
     target/debug/helios --tell-apart FOLDER NETWORK

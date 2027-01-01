@@ -47,6 +47,9 @@ pub trait Sound: Send + Sync {
     fn silence(&self);
     /// From now on the microphone of the computer itself hears, whichever the system uses, or that of the system again.
     fn use_built_in(&self, _on: bool) {}
+    /// Whether the system has to leave everything as loud as it is, from the next time the microphone opens. Otherwise it may make faint voices louder, which
+    /// helps to understand them and hides how far away somebody is.
+    fn keeps_levels(&self, _on: bool) {}
 }
 
 /// Whose voice it was.

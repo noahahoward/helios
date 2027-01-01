@@ -4,6 +4,17 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.28.0 — 2026-12-31
+Still in progress, and still no app to download.
+- **"Only my voice" works with worse microphones too.** You read the eight sentences once, and Helios also learns how you sound through cheap headphones and in a
+  Bluetooth call, and how loud you usually are, for each microphone. Faint voices from the next room are not listened to then. "Stop" always works, from anybody
+  and however quiet. If a microphone is too poor, Helios says so once and offers the one of your Mac. Tested with recordings only, not with a real microphone yet.
+  Who has read the sentences before should read them again.
+- "Turn on dark mode" goes straight to the settings and switches it, without a question. Every other setting still asks.
+- An app that hangs is told by name: Helios waits for it a little, and then tells you how to force quit it.
+- Fixed: "on my desktop" could open GitHub Desktop, a new document in TextEdit needed a yes before the first word, and a small web page was not written
+  as a file.
+
 ## 0.27.0 — 2026-12-31
 Still in progress, and still no app to download.
 - **Helios shows you where.** Ask "where do I click to share this?", "circle the total" or "show me how to print this, step by step", and it draws boxes, rings, arrows
