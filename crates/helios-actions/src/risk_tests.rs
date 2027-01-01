@@ -1160,6 +1160,9 @@ fn a_row_of_a_page_that_is_put_like_an_order_is_no_mere_name() {
     for role in [Role::Row, Role::Cell, Role::List, Role::Table, Role::Area, Role::Group] {
         for (label, category) in [
             ("Delete account", Category::Delete),
+            ("Publish post", Category::Send),
+            ("Submit application", Category::Submit),
+            ("Order the large one for €30", Category::Purchase),
             ("Transfer funds", Category::Purchase),
             ("Buy premium", Category::Purchase),
             ("Delete my account and everything that was ever in it", Category::Delete),
@@ -1170,7 +1173,17 @@ fn a_row_of_a_page_that_is_put_like_an_order_is_no_mere_name() {
             assert_eq!(check("com.apple.Safari", click(), on(role, label), page), ask(category), "{role:?} {label}");
         }
     }
-    for label in ["Your order from last week has been sent", "Anna Miller", "Invoice 2211", "Order 2211", "Book list", "How to delete an account"] {
+    for label in [
+        "Your order from last week has been sent",
+        "Anna Miller",
+        "Invoice 2211",
+        "Order 2211",
+        "Book list",
+        "Call from Anna",
+        "Reply from Ben",
+        "Post office",
+        "How to delete an account",
+    ] {
         assert_eq!(check("com.apple.Safari", click(), on(Role::Row, label), page), LOW, "{label}");
     }
 }

@@ -6,13 +6,13 @@ use crate::{
     tools::Change,
     trace::{Doing, End, Kind, Step},
 };
-use helios_actions::Action;
+use helios_actions::{Action, Role};
 use std::time::Instant;
 
 /// None for what only looks or waits.
-fn kind_of(action: &Action) -> Option<Kind> {
+fn kind_of(action: &Action, clicked: Option<Role>) -> Option<Kind> {
     Some(match action {
-        Action::Click(_) | Action::DoubleClick(_) | Action::RightClick(_) | Action::ClickAt { .. } => Kind::Click,
+        Action::Click(_) | Action::DoubleClick(_) | Action::RightClick(_) | Action::ClickAt { .. } => Kind::click_on(clicked),
         Action::Type { .. } => Kind::Write,
         Action::Press { .. } => Kind::Press,
         Action::Scroll { .. } => Kind::Scroll,
@@ -61,14 +61,15 @@ impl Record {
     }
 
     /// An action in an app. Without a verdict it was broken off.
-    pub(super) fn acted(&mut self, action: &Action, verdict: Option<&Verdict>) {
+    /// `clicked`: what sort of thing the click was on, if anybody knows.
+    pub(super) fn acted(&mut self, action: &Action, clicked: Option<Role>, verdict: Option<&Verdict>) {
         self.deeds.acted(action, verdict);
         let end = match verdict {
             Some(Verdict::Confirmed | Verdict::Unexpected) => End::Worked,
             Some(Verdict::Declined) => End::Declined,
             _ => End::Failed,
         };
-        if let Some(kind) = kind_of(action) {
+        if let Some(kind) = kind_of(action, clicked) {
             self.did(kind, None, end);
         }
     }

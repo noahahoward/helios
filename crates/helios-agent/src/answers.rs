@@ -773,7 +773,7 @@ impl Answers {
             let mut tried = vec![];
             let ran = habits.replay(screen, task, &by_user, Around { find: &find, report, seen: &seen, stop }, &mut tried);
             for (action, verdict, line) in &tried {
-                record.acted(action, verdict.as_ref());
+                record.acted(action, None, verdict.as_ref());
                 record.note(line);
                 self.journal.note("helios", || format!("(saved action, without the model) {line}"));
             }
@@ -1349,7 +1349,7 @@ impl Answers {
                     let what = sits.describe(&step.action);
                     let line = sits.act(step, stop, &has_doubts);
                     self.journal.note("helios", || format!("{what}: {}", line.as_ref().map_or_else(Problem::message, String::clone)));
-                    record.acted(&step.action, sits.verdict().filter(|_| line.is_ok()));
+                    record.acted(&step.action, sits.pressed_role(), sits.verdict().filter(|_| line.is_ok()));
                     record.note(&format!("You {what}: {}", line.as_deref().unwrap_or("it was broken off")));
                     line.map(|line| (what, line))
                 };

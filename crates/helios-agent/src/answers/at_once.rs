@@ -807,7 +807,7 @@ impl Answers {
             told = seat.describe(&action);
             seat.meant = meant;
             let came = seat.act(&Step { action: action.clone(), expect: String::new() }, stop, has_doubts);
-            record.acted(&action, seat.verdict().filter(|_| came.is_ok()));
+            record.acted(&action, seat.pressed_role(), seat.verdict().filter(|_| came.is_ok()));
             line = came?;
             if seat.work.was_told_no() || line.starts_with("not done") || line.starts_with("You have tried") {
                 return Ok((told, line, false));

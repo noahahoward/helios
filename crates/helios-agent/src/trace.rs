@@ -1,7 +1,7 @@
 //! What a task has done, as kinds, counts and names of apps, and the one line that says it. There is no place here for a word
 //! from the screen, from a file or of what was typed. Whoever works on a task says each step with `Progress::did`, and nothing
 //! is ever guessed from a sentence.
-use helios_actions::text::hidden;
+use helios_actions::{Role, text::hidden};
 use helios_core::Json;
 use std::time::Duration;
 
@@ -32,10 +32,22 @@ macro_rules! kinds {
 }
 
 kinds! {
-    Read "read", Click "click", Write "write", Press "press", Scroll "scroll", Drag "drag", Choose "choose", Point "point",
+    Read "read", Click "click", Button "button", Link "link", Tab "tab", Write "write", Press "press", Scroll "scroll", Drag "drag", Choose "choose", Point "point",
     Open "open", Use "use", Page "page", Search "search", Calculate "calculate", Reminder "reminder", Note "note", Volume "volume",
     Window "window", Watch "watch", Play "play", Find "find", OpenFile "open-file", ShowFile "show-file", Trash "trash",
     Rename "rename", Move "move", NewFile "new-file", Undo "undo", Ask "ask", Plan "plan", Show "show",
+}
+
+impl Kind {
+    /// What sort of thing a click was on, and never what stood on it.
+    pub(crate) fn click_on(role: Option<Role>) -> Self {
+        match role {
+            Some(Role::Button) => Self::Button,
+            Some(Role::Link) => Self::Link,
+            Some(Role::Tab) => Self::Tab,
+            _ => Self::Click,
+        }
+    }
 }
 
 /// How a step ended. A step whose result nobody knows did not work.
@@ -182,6 +194,9 @@ fn phrase(kind: Kind, name: &str, count: usize, tense: Tense) -> String {
         Kind::Read if is_browser(name) => format!("{} {}", verb("read", "reading"), things(if now { "the page" } else { "a page" }, "pages")),
         Kind::Read => format!("{} {}", verb("read", "reading"), things(if now { "the window" } else { "a window" }, "windows")),
         Kind::Click => format!("{} {}", verb("clicked", "clicking"), things("a thing", "things")),
+        Kind::Button => format!("{} {}", verb("clicked", "clicking"), things("a button", "buttons")),
+        Kind::Link => format!("{} {}", verb("clicked", "clicking"), things("a link", "links")),
+        Kind::Tab => format!("{} {}", verb("chose", "choosing"), things("a tab", "tabs")),
         Kind::Write => format!("{} {}", verb("wrote", "writing"), things("a text", "texts")),
         Kind::Press => format!("{} {}", verb("pressed", "pressing"), things("a key", "keys")),
         Kind::Scroll => format!("{}{often}", verb("scrolled", "scrolling")),

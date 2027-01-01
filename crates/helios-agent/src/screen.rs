@@ -752,6 +752,11 @@ impl Seat<'_> {
         find(name).is_some_and(|name| name.eq_ignore_ascii_case(&self.work.app.name))
     }
 
+    /// What sort of thing the last click was on.
+    pub(crate) fn pressed_role(&self) -> Option<Role> {
+        self.pressed_role
+    }
+
     /// Whether the last thing it pressed was a control that opens a menu of choices.
     pub(crate) fn pressed_a_choice(&self) -> bool {
         self.pressed_role == Some(Role::Popup)

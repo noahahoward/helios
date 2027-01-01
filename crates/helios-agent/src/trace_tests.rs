@@ -20,6 +20,8 @@ fn says_in_one_line_what_was_done() {
         (vec![step(Kind::Play, "2048")], "Played 2048"),
         (vec![step(Kind::Search, "")], "Searched the web"),
         (vec![step(Kind::Use, "Mail"), step(Kind::Read, "Mail"), click()], "Used Mail, clicked a thing"),
+        (vec![step(Kind::Button, ""), step(Kind::Tab, ""), step(Kind::Button, "")], "Clicked 2 buttons, chose a tab"),
+        (vec![step(Kind::click_on(Some(helios_actions::Role::Link)), "")], "Clicked a link"),
         (vec![step(Kind::Open, "Mail"), step(Kind::Use, "Mail")], "Opened Mail"),
         (vec![step(Kind::Read, "Brave Browser"), step(Kind::Read, "Safari")], "Read 2 pages"),
         (vec![step(Kind::Read, "Notes")], "Read a window"),
