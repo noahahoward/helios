@@ -485,6 +485,7 @@ pub(crate) fn aim_among(scene: &Scene, action: &Action, meant: Option<&str>, lis
     let is_called = match scene.symbol_of(on) {
         _ if !label.trim().is_empty() => format!("is called \"{}\"", label.chars().take(60).collect::<String>()),
         Some(app) => format!("is the symbol of {app}"),
+        None if matches!(element.role, Role::Field | Role::TextArea) => "is a text field without a name, and type writes into it".to_string(),
         None => "has no name".to_string(),
     };
     let name = |(id, other): &(&String, &Element)| {
@@ -1385,6 +1386,15 @@ impl Seat<'_> {
         let named = match aim(&scene, &step.action, meant.as_deref()) {
             Aim::Right => None,
             Aim::At(action) => Some(Step { action, expect: step.expect.clone() }),
+            // Nothing in the window is called that, but one command of the app is. Not in a browser: its menus are about itself, and the name was one on
+            // the page. The rules judge it like every other command.
+            Aim::Wrong(_)
+                if matches!(step.action, Action::Click(_))
+                    && Group::of(&self.work.app.id.0) != Some(Group::Browser)
+                    && let Some(path) = meant.as_deref().and_then(|name| self.command(name)) =>
+            {
+                Some(Step { action: Action::Menu(path), expect: step.expect.clone() })
+            }
             Aim::Wrong(why) => {
                 self.failures += if self.last_wrong.as_ref() == Some(&why) { SAME_AGAIN } else { 1 };
                 self.last_wrong = Some(why.clone());

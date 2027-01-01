@@ -5,7 +5,7 @@ use helios_actions::Role;
 use helios_core::{Arbiter, Hold, Point, StopReason};
 use helios_engine::{Keeper, Model};
 use helios_fast::Fingers;
-use helios_platform::{App, AppId, Element, Input as _, Moment, State as Is};
+use helios_platform::{App, AppId, Element, Input as _, MenuCommand, Moment, State as Is};
 use helios_test::{FakeInput, FakePermissions, FakeScreen, ScriptedEngine, control};
 use std::{
     path::PathBuf,
@@ -2899,4 +2899,32 @@ fn a_plan_that_breaks_in_the_middle_tells_what_was_done() {
     assert!(log.contains(&"press bold".into()) && !b.screen.log().contains(&"press italic".into()));
     let asked = b.asked();
     assert!(asked.len() > 1 && asked[1].contains("You clicked"), "what was done is told to whoever goes on");
+}
+
+/// "New" stands in the menu and not in the window. Told only that e1 has no name, a model said the same three times and gave up.
+#[test]
+fn what_stands_only_in_the_menu_is_chosen_there() {
+    let command = |path: &str, is_enabled| MenuCommand { path: path.split(" > ").map(String::from).collect(), keys: String::new(), is_enabled, is_on: false };
+    let run = |app: &str, what: &str, commands: Vec<MenuCommand>| {
+        let click = format!(r#"{{"say":"","do":"click","label":"{what}","on":"e1","expect":""}}"#);
+        let b = Bench::new("in-the-menu", vec![control(Role::TextArea, "", 0), control(Role::Button, "Bold", 1)], &[USE, &click, &says("Yes.")]);
+        {
+            let mut world = b.screen.world();
+            world.commands = commands;
+            world.tree.app.id = AppId(app.into());
+            world.front = world.tree.app.clone();
+        }
+        b.last("make a new one");
+        (b.screen.log(), b.asked()[2].clone())
+    };
+    let all = || vec![command("File > New", true), command("File > Save", false), command("Edit > Find", true), command("View > Find", true)];
+    let (log, asked) = run("com.apple.TextEdit", "New", all());
+    assert!(log.iter().any(|did| did.to_lowercase().contains("new")), "{log:?} {asked}");
+    // One that cannot be chosen now, two with one name, and nothing of the kind: then it is told what e1 is.
+    for what in ["Save", "Find", "Export"] {
+        let (log, asked) = run("com.apple.TextEdit", what, all());
+        assert!(log.is_empty() && asked.contains("e1 is a text field without a name"), "{what}: {log:?} {asked}");
+    }
+    // The menus of a browser are about the browser, and the name was one on the page.
+    assert!(run("com.brave.Browser", "New", all()).0.is_empty());
 }
