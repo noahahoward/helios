@@ -723,10 +723,15 @@ fn a_row_is_the_one_file_that_is_named_in_it() {
         s.answers(Answer::No, move |request| *seen.lock().unwrap() = request.facts.iter().map(|fact| format!("{}: {}", fact.name, fact.value)).collect());
         s.click(drag(from, to));
         let facts = facts.lock().unwrap().join("\n");
-        (facts.contains("report.txt"), facts.contains(&format!("({})", folder.0.join("Archive").display())), facts)
+        (facts.contains("report.txt"), facts.contains(&format!("({})", folder.0.join("Archive").canonicalize().unwrap().display())), facts)
     };
     let (is_file, is_folder, facts) = run(window());
     assert!(is_file && is_folder, "{facts}");
+    // What lies under the pointer may be a mere picture in the row. The card names the folder that the rules have judged.
+    let mut icons = window();
+    icons.insert(2, lies(Role::Image, "", (390.0, 192.0, 16.0, 16.0)));
+    let (_, is_folder, facts) = run(icons);
+    assert!(is_folder, "{facts}");
     let mut two = window();
     two.push(kept(Role::Field, "other", (200.0, 192.0, 60.0, 16.0), &folder.0.join("report.txt")));
     let mut none = window();

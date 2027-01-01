@@ -473,6 +473,12 @@ impl Scene {
         named.all(|other| other == first).then_some(first)
     }
 
+    /// The folder in which something lands, as the rules judge it. For the card.
+    pub(crate) fn goes_to(&self, action: &Action) -> Option<String> {
+        let (_, end) = self.targets(action).ok()?;
+        matches!(action, Action::Drag { .. } | Action::DragAt { .. }).then(|| self.place(action, end)).flatten().map(|found| found.path)
+    }
+
     /// Where something lands: the folder it is dropped on, or the one that is shown in front.
     fn place(&self, action: &Action, end: Option<&Element>) -> Option<Found> {
         if matches!(action, Action::DragAt { .. }) {
