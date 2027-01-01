@@ -1664,7 +1664,9 @@ impl ScreenReader for MacReader {
     }
 
     fn window_named(&self, app: &App, title: &str) -> Option<Vec<Element>> {
-        let is_it = |window: &Ax| window.ask(["AXTitle"]).is_ok_and(|[name]| text(&name).as_deref() == Some(title));
+        // "Musical Typing - Classic Electric Piano": after the name comes what it is for.
+        let fits = |name: &str| name.strip_prefix(title).is_some_and(|rest| rest.is_empty() || rest.starts_with(" - "));
+        let is_it = |window: &Ax| window.ask(["AXTitle"]).is_ok_and(|[name]| text(&name).as_deref().is_some_and(fits));
         let window = Ax::app(app.pid)?.all("AXWindows", 60).into_iter().find(is_it)?;
         if asks_to_be_left_alone(app.pid, frame(&window)) {
             return None;

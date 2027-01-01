@@ -39,6 +39,58 @@ And:
 - [ ] Try talking into an answer, and answers with loudspeakers, with a real microphone. So far only tested with a pretended one.
 - [ ] Grabbing the mouse while Helios moves it: try it with a real hand.
 
+## What others have and Helios does not
+
+From reading the fastest and fullest open projects of this kind (localdive, open-skydive and Dexter of Steelman Labs, opendive of S. Mahendrakar, SkydiveLight, Freefall, openSkydive of
+ThinkFlowLab, OpenSkydive of Mars, Linger-Skydive). Only ideas are taken, each built our own way.
+
+Speed:
+
+- [ ] Carry out every step of a plan as soon as it is written. Today only clicks, apps and scrolling before the first typed word.
+- [ ] Plan the next round while the last step of this one still runs.
+- [ ] Act in the middle of a sentence, with "not yet" as one of the choices, and never with anything that cannot be undone.
+- [ ] Choose one of several things without writing an answer: the chance of the first word decides, and if two are close, Helios asks.
+- [ ] A small model only for pointing beside the one that thinks. Measure Deixis-4B and Holo-3.1-4B on a Mac against the model there is, and take one only if it is better.
+- [ ] More orders without a model: tabs, zoom, "keep scrolling", "a bit more", "again".
+- [ ] Wait for what the system reports instead of for a fixed time.
+- [ ] Measure the time of each part, from the end of the sentence to the first click.
+
+Watching and games:
+
+- [ ] Hold keys for an exact time, several at once and across steps, and drag along a path.
+- [ ] Press or let go when something on the screen reaches a place, and click a target that moves, both without asking the model each time.
+- [ ] Say or do something by itself when the screen changes, if the user has asked for that.
+
+Acting:
+
+- [ ] Work in an app that is not in front, while the user goes on. With public means that is pressing and filling in by name.
+- [ ] Several tasks at once, never two in one app, with a list of them.
+- [ ] Show what it would do without doing it. Keep to one app if the user says so.
+- [ ] Take back what was typed over.
+- [ ] Wait for the user at a sign-in, a code or a robot test, and go on by itself afterwards.
+- [ ] Type a whole table in one step.
+- [ ] Hand an order to another agent such as Claude Code or Codex, and answer its questions.
+- [ ] A phone: give orders from it, and use one that is connected.
+
+Voice and memory:
+
+- [ ] Own words and names, and "you heard this, I mean that". Ask once if a name may have been misheard, and read numbers back before money is involved.
+- [ ] "Say that again", and dictation that appears while speaking.
+- [ ] Change the settings of Helios by voice.
+- [ ] Notes of the user for one app, which they can read and change.
+- [ ] Several orders from one pasted list, each checked at its end.
+
+Drawing and the Mac itself:
+
+- [ ] Marks that snap to printed words and cover no text. Charts and small diagrams.
+- [ ] Point at something and say "this".
+- [ ] An alarm at a time of day that survives a restart. Next song, choosing the loudspeaker, Wi-Fi and sleep by voice.
+- [ ] The drift of an assistive pointer is not the hand of the user taking over.
+- [ ] Practice tasks at the first start, and a check that says what is not set up.
+
+None of them has these either, so they have to be found out: reacting to the camera or a snap, live subtitles, overlays that stick to somebody in a video, pausing a running video at a
+described picture, checking facts beside a video, comparing several sources.
+
 ## Smaller faults
 
 - [ ] Force quitting an app that hangs: try it with a real one.

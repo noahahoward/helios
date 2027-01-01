@@ -1,6 +1,9 @@
 //! `helios --music REPORT PROJECT`: finds out how the piano on the computer's keys behaves in GarageBand: whether its window can be seen, how exactly the
 //! beat can be read, and whether a bar that is played stands there afterwards. Only in the project with this name, which has to be a new one for
 //! this. Debug builds only; start it with `open`, and keep the hands off.
+//!
+//! `helios --music REPORT do STEP…` only does these steps in GarageBand, one after the other: `press:Save`, `menu:File > Save`, `key:cmd+s`, `read`. It never
+//! presses what throws work away.
 use helios_core::{Arbiter, Point};
 use helios_fast::{
     Fingers,
@@ -96,7 +99,13 @@ impl Trial {
             if now != last
                 && let Some(beat) = now
             {
-                seen.push(Seen { before, there: begin.elapsed(), beat });
+                // Bar and beat change one after the other, so for a moment "4.1" is "3.1". The next look puts it right.
+                if seen.last().is_some_and(|last: &Seen| begin.elapsed().saturating_sub(last.there) < Duration::from_millis(40)) {
+                    let wrong = seen.pop().map_or(before, |wrong: Seen| wrong.before);
+                    seen.push(Seen { before: wrong, there: begin.elapsed(), beat });
+                } else {
+                    seen.push(Seen { before, there: begin.elapsed(), beat });
+                }
             }
             (last, before) = (now.or(last), asked);
         }
@@ -109,6 +118,58 @@ impl Trial {
         let first = first_beat(seen, BPM);
         self.say(&format!("  beat 0 at {first:?}"));
         first.map(|(at, _)| at)
+    }
+
+    /// Steps that somebody has written down, in the app and nowhere else.
+    fn follow(&mut self, steps: &[String]) -> Went {
+        for step in steps {
+            if MacApps.front().is_none_or(|front| front.pid != self.app.pid) {
+                return Err("GarageBand is not in front".into());
+            }
+            let (kind, what) = step.split_once(':').unwrap_or((step, ""));
+            if what.to_lowercase().replace('’', "'").contains("don't") || what.to_lowercase().contains("delete") {
+                return Err(format!("\"{what}\" is never pressed here"));
+            }
+            match kind {
+                "press" => {
+                    let end = Instant::now() + Duration::from_secs(6);
+                    let found = loop {
+                        match self.named(what) {
+                            Err(why) if Instant::now() > end => return Err(why),
+                            Err(_) => thread::sleep(Duration::from_millis(100)),
+                            Ok(found) => break found,
+                        }
+                    };
+                    let before = self.all().len();
+                    _ = self.reader.perform(&found, Action::Press);
+                    thread::sleep(Duration::from_millis(900));
+                    // Some of its buttons say yes to a press by name and do nothing.
+                    if self.all().len() == before && self.reader.look_again(&found).is_some() {
+                        let part = found.visible.ok_or("it is not visible")?;
+                        let middle = Point { x: part.x + part.width / 2.0, y: part.y + part.height / 2.0 };
+                        self.fingers.click(middle, false, 1, true, self.arbiter.epoch()).map_err(|problem| problem.detail)?;
+                    }
+                }
+                "menu" => {
+                    let path: Vec<String> = what.split(" > ").map(String::from).collect();
+                    let item = self.reader.menu_item(&self.app, &path).ok().flatten().ok_or_else(|| format!("no menu \"{what}\""))?;
+                    self.reader.perform(&item, Action::Press).map_err(|problem| problem.detail)?;
+                }
+                "key" => {
+                    let keys = helios_actions::Combo::parse(what).ok_or("no such key")?;
+                    self.fingers.press(&keys, 1, self.arbiter.epoch()).map_err(|problem| problem.detail)?;
+                }
+                _ => {}
+            }
+            thread::sleep(Duration::from_millis(1500));
+            let tree = self.reader.read(&self.app, LIMITS).ok();
+            let title = tree.as_ref().and_then(|tree| tree.window.as_ref()).map(|window| window.title.clone()).unwrap_or_default();
+            let names: Vec<String> = tree
+                .map(|tree| tree.elements.iter().filter(|one| !one.label.is_empty()).take(40).map(|one| format!("{:?} {}", one.role, one.label)).collect())
+                .unwrap_or_default();
+            self.say(&format!("{step}: now \"{title}\": {}", names.join("; ")));
+        }
+        Ok(())
     }
 
     fn run(&mut self) -> Went {
@@ -177,12 +238,22 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     let (Some(file), Some(project)) = (arguments.next(), arguments.next()) else { return Err("helios --music REPORT PROJECT".into()) };
     let app = MacApps.running().into_iter().find(|app| app.id.0.starts_with("com.apple.garageband")).ok_or("GarageBand does not run")?;
     let (input, arbiter) = (crate::parts::input()?, Arbiter::default());
+    let steps: Option<Vec<String>> = (project == "do").then(|| arguments.collect());
     let work = thread::spawn(move || {
         _ = MacApps.activate(&app);
         thread::sleep(Duration::from_millis(900));
         let fingers = Fingers::new(input.clone(), arbiter.clone());
         let mut trial = Trial { reader: MacReader::default(), app, project, input, fingers, arbiter, file, said: String::new() };
-        let went = trial.run();
+        let went = if let Some(steps) = steps {
+            trial.follow(&steps)
+        } else {
+            let went = trial.run();
+            // However it ended, nothing goes on playing or recording.
+            if trial.named("Play").is_ok_and(|play| play.states.contains(&State::On)) {
+                _ = trial.press("Play");
+            }
+            went
+        };
         trial.fingers.let_go();
         trial.say(&format!("end: {went:?}"));
     });

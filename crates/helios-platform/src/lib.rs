@@ -200,7 +200,7 @@ pub trait ScreenReader: Send + Sync {
     fn menu_list(&self, _app: &App) -> Result<Vec<MenuCommand>> {
         Ok(vec![])
     }
-    /// What is in the window of this app with this title, also if it is a small one beside the others. None if there is none, or if it wants to be left
+    /// What is in the window of this app with this title, or one that begins with it and a dash, also if it is a small one beside the others. None if there is none, or if it wants to be left
     /// alone.
     fn window_named(&self, _app: &App, _title: &str) -> Option<Vec<Element>> {
         None
