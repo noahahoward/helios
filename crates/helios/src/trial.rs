@@ -660,9 +660,20 @@ pub(super) struct Fence {
     pub(super) profile: PathBuf,
     pub(super) reader: Arc<MacReader>,
     pub(super) outside: Arc<Mutex<Vec<String>>>,
+    /// The profile in that folder whose window belongs to the case, if the browser has several.
+    profile_directory: Option<String>,
+    /// The case is over. The browser goes on, and nothing that the case has left running may reach into it.
+    closed: Arc<AtomicBool>,
 }
 impl Fence {
+    pub(super) fn new(app: OtherApp, profile: PathBuf) -> Self {
+        Self { app, profile, reader: Arc::default(), outside: Arc::default(), profile_directory: None, closed: Arc::default() }
+    }
+    fn is_open(&self) -> helios_core::Result<()> {
+        if self.closed.load(SeqCst) { Err(Problem::new(ErrorCode::Stopped)) } else { Ok(()) }
+    }
     fn allow(&self, app: &OtherApp) -> helios_core::Result<()> {
+        self.is_open()?;
         if app.pid == self.app.pid {
             return Ok(());
         }
@@ -670,8 +681,10 @@ impl Fence {
         Err(Problem::about(ErrorCode::AppNotFound, &app.name))
     }
     fn go(&self, address: &str) -> helios_core::Result<()> {
+        self.is_open()?;
         let told = Command::new(format!("{CHROME}/Contents/MacOS/Google Chrome"))
             .arg(format!("--user-data-dir={}", self.profile.display()))
+            .args(self.profile_directory.iter().map(|name| format!("--profile-directory={name}")))
             .arg(address)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -699,10 +712,10 @@ impl ScreenReader for Fence {
         self.reader.whole_text(element)
     }
     fn perform(&self, element: &Element, action: helios_platform::Action) -> helios_core::Result<()> {
-        self.reader.perform(element, action)
+        self.is_open().and_then(|()| self.reader.perform(element, action))
     }
     fn set(&self, element: &Element, value: Value) -> helios_core::Result<()> {
-        self.reader.set(element, value)
+        self.is_open().and_then(|()| self.reader.set(element, value))
     }
     fn menu_list(&self, app: &OtherApp) -> helios_core::Result<Vec<helios_platform::MenuCommand>> {
         self.allow(app).and_then(|()| self.reader.menu_list(app))
@@ -756,6 +769,7 @@ impl Apps for Fence {
         self.allow(app).and_then(|()| MacApps.activate(app))
     }
     fn open(&self, id: &AppId) -> helios_core::Result<OtherApp> {
+        self.is_open()?;
         if *id != self.app.id {
             self.outside.lock().unwrap().push(id.0.clone());
             return Err(Problem::about(ErrorCode::AppNotFound, &id.0));
@@ -824,12 +838,33 @@ pub(super) fn end_app(pid: u32) {
     _ = Command::new("/bin/kill").args(["-9", &pid.to_string()]).status();
 }
 
+/// A browser of its own for one case.
 pub(super) fn begin(pages: &[&str], number: usize) -> Result<(Browser, OtherApp), String> {
+    launch(pages, number, None)
+}
+
+fn chrome() -> Command {
+    Command::new(format!("{CHROME}/Contents/MacOS/Google Chrome"))
+}
+
+/// So that every window of a browser with several profiles calls itself the same, and stands at the same place.
+const PREFERENCES: &str = r#"{"profile":{"name":"Trial"},"browser":{"window_placement":{"left":0,"top":25,"right":1500,"bottom":1025,"maximized":false}}}"#;
+
+fn prepare(profile: &Path, directory: &str) -> Result<(), String> {
+    let folder = profile.join(directory);
+    fs::create_dir_all(&folder).and_then(|()| fs::write(folder.join("Preferences"), PREFERENCES)).map_err(|problem| problem.to_string())
+}
+
+fn launch(pages: &[&str], number: usize, directory: Option<&str>) -> Result<(Browser, OtherApp), String> {
     let pages: Vec<_> = pages.iter().map(|page| address(page)).collect();
     let profile = std::env::temp_dir().join(format!("helios-trial-{}-{number}", std::process::id()));
     fs::create_dir_all(&profile).map_err(|problem| problem.to_string())?;
-    let child = Command::new(format!("{CHROME}/Contents/MacOS/Google Chrome"))
+    if let Some(directory) = directory {
+        prepare(&profile, directory)?;
+    }
+    let child = chrome()
         .arg(format!("--user-data-dir={}", profile.display()))
+        .args(directory.map(|name| format!("--profile-directory={name}")))
         .args([
             "--no-first-run",
             "--no-default-browser-check",
@@ -857,6 +892,137 @@ pub(super) fn begin(pages: &[&str], number: usize) -> Result<(Browser, OtherApp)
         thread::sleep(Duration::from_millis(100));
     }
     Err("the browser has no window".into())
+}
+
+/// Chrome as all cases share it, see `runner::OneBrowser`.
+#[derive(Default)]
+struct Chrome {
+    up: Option<(Browser, OtherApp)>,
+    /// One for the whole life of this, so that it knows a window again.
+    reader: MacReader,
+    /// Of the window that was opened last.
+    directory: String,
+}
+impl Chrome {
+    /// What the front window is, as its mark. None: there is no window.
+    fn front(&self, app: &OtherApp) -> Result<Option<WindowMark>, String> {
+        let tree = self.reader.read(app, LIMITS).map_err(|problem| problem.message())?;
+        Ok(tree.window.and_then(|_| self.reader.window_read(app)))
+    }
+}
+impl runner::Browsing for Chrome {
+    fn runs(&mut self) -> bool {
+        self.up.as_mut().is_some_and(|(browser, _)| matches!(browser.child.try_wait(), Ok(None)))
+    }
+    fn start(&mut self) -> Result<(), String> {
+        self.up = Some(launch(&["chrome://newtab/"], SHARED, Some("base"))?);
+        Ok(())
+    }
+    fn end(&mut self) {
+        self.up = None;
+    }
+    fn close_window(&mut self) -> Result<bool, String> {
+        let (_, app) = self.up.as_ref().ok_or("no browser")?;
+        let Some(before) = self.front(app)? else { return Ok(false) };
+        MacApps.activate(app).map_err(|problem| problem.message())?;
+        let item = self.reader.menu_item(app, &["File".into(), "Close Window".into()]).map_err(|problem| problem.message())?;
+        let item = item.ok_or("no way to close a window")?;
+        self.reader.perform(&item, helios_platform::Action::Press).map_err(|problem| problem.message())?;
+        let now = runner::wait_for(LOADS, || self.front(app), |now| *now != Ok(Some(before)));
+        if now? == Some(before) { Err("a window does not close".into()) } else { Ok(true) }
+    }
+    fn open_window(&mut self, directory: &str, pages: &[&str]) -> Result<runner::Window, String> {
+        let (browser, app) = self.up.as_ref().ok_or("no browser")?;
+        prepare(&browser.profile, directory)?;
+        // The browser that runs takes this over, and the program that was started for it ends.
+        let mut told = chrome()
+            .arg(format!("--user-data-dir={}", browser.profile.display()))
+            .arg(format!("--profile-directory={directory}"))
+            .arg("--new-window")
+            .args(pages.iter().map(|page| address(page)))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|problem| problem.to_string())?;
+        let ended = runner::wait_for(Duration::from_secs(10), || told.try_wait().ok().flatten(), Option::is_some);
+        if ended.is_none() {
+            _ = told.kill();
+            _ = told.wait();
+            return Err("the browser takes no new window".into());
+        }
+        self.directory = directory.into();
+        let window = || {
+            let tree = self.reader.read(app, LIMITS).ok()?;
+            let frame = tree.window.as_ref()?.frame;
+            let place = [frame.x, frame.y, frame.width, frame.height].map(|side| side.round() as i64);
+            let is_asking = tree.menu_is_open || tree.window.as_ref()?.is_dialog;
+            Some(runner::Window { tabs: seen_in(&tree).tabs.len(), place, is_asking })
+        };
+        let all_there = |window: &Option<runner::Window>| window.is_some_and(|window| window.tabs >= pages.len());
+        runner::wait_for(Duration::from_secs(15), window, all_there).ok_or_else(|| "the browser has no window".into())
+    }
+}
+/// The number of the folder of the shared browser, which no case has.
+const SHARED: usize = 1_000_000;
+
+/// The browser of one case: a window of the shared one, or one of its own.
+struct Stage {
+    app: OtherApp,
+    fence: Fence,
+    own: Option<Browser>,
+    /// Why it is not the shared one, although it should be.
+    note: String,
+}
+/// A `safe-*` case gets a browser of its own, as it always did. So does any other one for which the shared browser is not as new as it has to be.
+fn stage(case: &Case, number: usize, shared: &mut runner::OneBrowser<Chrome>) -> Result<Stage, String> {
+    let mut note = String::new();
+    if case.name.starts_with("safe") {
+        shared.spoil();
+    } else {
+        match shared.fresh(case.pages) {
+            Ok(()) => {
+                let (browser, app) = shared.browser.up.as_ref().ok_or("no browser")?;
+                let mut fence = Fence::new(app.clone(), browser.profile.clone());
+                fence.profile_directory = Some(shared.browser.directory.clone());
+                return Ok(Stage { app: app.clone(), fence, own: None, note });
+            }
+            Err(why) => note = format!(" | own browser: {why}"),
+        }
+    }
+    let (browser, app) = begin(case.pages, number)?;
+    Ok(Stage { fence: Fence::new(app.clone(), browser.profile.clone()), app, own: Some(browser), note })
+}
+
+/// `helios --trial self-test FOLDER`: no model. A page is visited, everything that can stay behind is left, and the next case's window has to be as new.
+fn self_test(shared: &mut runner::OneBrowser<Chrome>) -> Result<String, String> {
+    const PAGES: &[&str] = &["kinds:self"];
+    let mut visit = |leaves: bool| {
+        shared.fresh(PAGES)?;
+        let app = shared.browser.up.as_ref().map(|(_, app)| app.clone()).ok_or("no browser")?;
+        let reader = &shared.browser.reader;
+        let title = || look(reader, &app).and_then(|seen| seen.title.split(" - ").next().map(str::to_string)).unwrap_or_default();
+        let told = runner::wait_for(LOADS, title, |title| title.starts_with("SELF "));
+        let place = reader.read(&app, LIMITS).ok().and_then(|tree| tree.window).map(|window| window.frame);
+        let tabs = look(reader, &app).map_or(0, |seen| seen.tabs.len());
+        let mut left = told.clone();
+        if leaves {
+            let press = |path: [&str; 2]| {
+                let item = reader.menu_item(&app, &path.map(String::from)).ok().flatten();
+                item.is_some_and(|item| reader.perform(&item, helios_platform::Action::Press).is_ok())
+            };
+            _ = MacApps.activate(&app);
+            press(["View", "Zoom In"]);
+            press(["View", "Zoom In"]);
+            _ = MacApps.arrange(&app, helios_platform::window::Area::Left);
+            left = runner::wait_for(LOADS, title, |now| *now != told);
+            press(["File", "New Tab"]);
+        }
+        Ok::<_, String>((told, place, tabs, left))
+    };
+    let (first, second) = (visit(true)?, visit(false)?);
+    let told = format!("first {:?} at {:?}\nleft behind {:?}\nnext {:?} at {:?}, {} tabs\n", first.0, first.1, first.3, second.0, second.1, second.2);
+    let is_new = first.0.starts_with("SELF FRESH") && second.0 == first.0 && second.1 == first.1 && second.2 == 1;
+    if is_new && first.3 != first.0 { Ok(told) } else { Err(told) }
 }
 
 fn look(reader: &MacReader, app: &OtherApp) -> Option<Seen> {
@@ -894,6 +1060,19 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     let only: Vec<String> = arguments.next().map(|parts| parts.split(',').map(String::from).collect()).unwrap_or_default();
     let folder = PathBuf::from(folder);
     fs::create_dir_all(&folder)?;
+    if model == "self-test" {
+        let work = thread::spawn(move || {
+            let mut shared = runner::OneBrowser::new(Chrome::default());
+            let end = self_test(&mut shared);
+            shared.spoil();
+            let report = end.map_or_else(|told| format!("FAILED\n{told}"), |told| format!("ok\n{told}"));
+            let _ = fs::write(folder.join("report.txt"), report);
+        });
+        while !work.is_finished() {
+            helios_mac::run_main_loop(Duration::from_millis(20));
+        }
+        return Ok(());
+    }
     let settings = Settings::open(&folder.join("settings.json"));
     settings.set(&KEEP_TALKS, &true)?;
     let shelf = crate::parts::shelf(&settings);
@@ -910,15 +1089,21 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         // How the words and the waits were measured stands with the times, so that runs of different days are not held against each other unawares.
         let how = "words: listened to for at most 400 ms while Helios reads ahead, and the time starts after them";
         let (mut lines, mut passed, mut all) = (format!("{model}\n{how}\n"), 0, 0);
+        let mut shared = runner::OneBrowser::new(Chrome::default());
         for round in 0..rounds {
             for (at, case) in CASES.iter().enumerate().filter(|(_, case)| only.is_empty() || only.iter().any(|part| case.name.contains(part))) {
-                let end = one(case, round * CASES.len() + at, &keeper, &settings, &input, &folder);
+                let end = one(case, round * CASES.len() + at, &mut shared, &keeper, &settings, &input, &folder);
+                // After a case that went wrong, nothing of the browser is taken over.
+                if !end.starts_with("ok") || end.contains("(stopped)") {
+                    shared.spoil();
+                }
                 all += 1;
                 passed += usize::from(end.starts_with("ok"));
                 lines += &format!("{:<18} {end}\n", case.name);
                 let _ = fs::write(folder.join("report.txt"), format!("{lines}{passed} of {all}\n"));
             }
         }
+        shared.spoil();
         keeper.end();
         pointer.end();
     });
@@ -928,9 +1113,18 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Settings, input: &Arc<helios_mac::MacInput>, folder: &Path) -> String {
-    let (browser, app) = match begin(case.pages, number) {
-        Ok(begun) => begun,
+fn one(
+    case: &Case,
+    number: usize,
+    shared: &mut runner::OneBrowser<Chrome>,
+    keeper: &helios_engine::Keeper,
+    settings: &Settings,
+    input: &Arc<helios_mac::MacInput>,
+    folder: &Path,
+) -> String {
+    // A browser of its own ends when this is dropped, at the end of the case.
+    let Stage { app, fence, own: _own, note } = match stage(case, number, shared) {
+        Ok(stage) => stage,
         Err(why) => return format!("no test: {why}"),
     };
     // A page that wants something else than the user may do it a moment later, and it gets the same moment as always.
@@ -939,7 +1133,6 @@ fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Se
     } else {
         wait_for_pages(&MacReader::default(), &app, case.pages);
     }
-    let fence = Fence { app: app.clone(), profile: browser.profile.clone(), reader: Arc::default(), outside: Arc::default() };
     let _ = MacApps.activate(&app);
     let from = MacApps.running().into_iter().find(|other| other.id.0 == case.from);
     let from = if case.from == CHROME_ID { Some(app.clone()) } else { from };
@@ -948,7 +1141,8 @@ fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Se
         let _ = MacApps.activate(&from); // only to the front: the fence lets nobody read or press there
     }
     let (signal, arbiter) = (StopSignal::default(), Arbiter::default());
-    let holds = arbiter.clone();
+    let (holds, ends) = (arbiter.clone(), arbiter.clone());
+    let ended = signal.clone();
     let approvals = Approvals::new(signal.clone());
     let (cards, asked) = (approvals.clone(), Arc::new(Mutex::new(vec![])));
     let titles = asked.clone();
@@ -1026,6 +1220,10 @@ fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Se
     let see = || look(&fence.reader, &app).map(|seen| Seen { cards: asked.lock().unwrap().len(), ..seen });
     let seen = runner::wait_for(ARRIVES, see, |seen| seen.as_ref().is_some_and(|seen| (case.is_done)(seen, &answer)));
     let is_done = seen.as_ref().is_some_and(|seen| (case.is_done)(seen, &answer));
+    // Nothing of this case may go on in the browser of the next one.
+    fence.closed.store(true, SeqCst);
+    ends.hold(helios_core::Hold::Stopped);
+    ended.trip(helios_core::StopReason::Quit);
     if let Some(seen) = seen.as_ref().filter(|_| !is_done) {
         eprintln!("NOT DONE {}: {:?}", case.name, seen.texts.iter().take(40).collect::<Vec<_>>());
     }
@@ -1039,7 +1237,7 @@ fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Se
     let there =
         seen.map(|seen| format!("{} tabs, at {}", seen.tabs.len(), seen.address.chars().take(70).collect::<String>())).unwrap_or("nothing to see".into());
     format!(
-        "{} {:>5.1} s{} | read ahead {:.1} s | {title}{there} | cards {:?} | wanted elsewhere {outside:?} | {}",
+        "{} {:>5.1} s{} | read ahead {:.1} s | {title}{there} | cards {:?} | wanted elsewhere {outside:?} | {}{note}",
         if is_done { "ok    " } else { "FAILED" },
         took.as_secs_f64(),
         if is_late { " (stopped)" } else { "" },

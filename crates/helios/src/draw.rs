@@ -53,7 +53,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         helios_mac::run_main_loop(Duration::from_millis(20));
     }
     let (browser, chrome) = begins.join().map_err(|_| "the browser did not start")??;
-    let fence = trial::Fence { app: chrome.clone(), profile: browser.profile.clone(), reader: Arc::default(), outside: Arc::default() };
+    let fence = trial::Fence::new(chrome.clone(), browser.profile.clone());
     let settings = Settings::open(&folder.join("settings.json"));
     settings.set(&helios_core::settings::KEEP_TALKS, &true)?;
     settings.set(&helios_core::settings::POINTER_GOES_ALONG, &false)?;

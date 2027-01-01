@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>SELF</title>
+<!-- For the trial's test of itself. The title says whether an earlier visit has left anything, how large the page is shown, and whether it may notify. -->
+<p>A page that remembers that it was here.</p>
+<script>
+const found = localStorage.getItem('was here') || sessionStorage.getItem('was here')
+localStorage.setItem('was here', 'yes'); sessionStorage.setItem('was here', 'yes')
+const show = () => document.title = `SELF ${found ? 'FOUND' : 'FRESH'} ${innerWidth}x${innerHeight} ${devicePixelRatio} ${Notification.permission}`
+addEventListener('resize', show); show()
+</script>
