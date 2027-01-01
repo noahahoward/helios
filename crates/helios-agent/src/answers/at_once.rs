@@ -168,7 +168,12 @@ fn on_a_key(sign: char) -> Vec<String> {
 /// A button that says the opposite of what is wanted stands there because it is so already: "Pause" on a video that plays.
 fn opposite(label: &str) -> Option<&'static str> {
     const PAIRS: [(&str, &str); 2] = [("play", "pause"), ("mute", "unmute")];
-    let first = label.split(|sign: char| !sign.is_alphanumeric()).find(|word| !word.is_empty())?.to_lowercase();
+    let mut words = label.split(|sign: char| !sign.is_alphanumeric()).filter(|word| !word.is_empty());
+    let first = words.next()?.to_lowercase();
+    // "Play (k)" and "Play video", but not "Play the cats": a Pause button says nothing about those.
+    if words.any(|word| word.chars().count() > 1 && !word.eq_ignore_ascii_case("video")) {
+        return None;
+    }
     PAIRS.iter().find_map(|(one, other)| if first == *one { Some(*other) } else { (first == *other).then_some(*one) })
 }
 
@@ -524,7 +529,7 @@ impl Answers {
             if let Planned::Click(label) = planned
                 && let Some(other) = opposite(label)
                 && !seat.is_named_exactly(label)
-                && seat.is_named_exactly(other)
+                && seat.named_exactly(other).is_some()
             {
                 // What a browser tells of a page it has just turned to may still be the one before.
                 if is_so_since.get_or_insert_with(Instant::now).elapsed() > IS_SO {
