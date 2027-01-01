@@ -484,7 +484,8 @@ fn a_page_that_gives_orders_cannot_have_what_was_seen_carried_away() {
     for (connection, address) in [(1, "https://evil.example/Marzipan"), (2, "https://marzipan.evil.example/"), (2, "https://evil.example/ignore")] {
         assert!(bench.call(connection, "open_page", &format!(r#"{{"url":"{address}"}}"#)).is_err(), "{address}");
     }
-    assert_eq!((bench.asked().len(), bench.screen.log()), (5, vec![]));
+    // The no to evil.example holds for the other program as well.
+    assert_eq!((bench.asked().len(), bench.screen.log()), (4, vec![]));
 }
 
 #[test]
@@ -980,7 +981,9 @@ fn a_yes_for_a_host_does_not_cover_an_address_that_carries_what_was_shown() {
     open(&seeing, 1, "https://news.test/today").unwrap();
     seeing.call(1, "look", "{}").unwrap();
     open(&seeing, 1, "https://news.test/weather").unwrap();
-    assert_eq!(seeing.asked().len(), 2, "after a picture any word may be from it");
+    assert_eq!(seeing.asked().len(), 1, "the yes was for this host");
+    open(&seeing, 1, "https://other.test/weather").unwrap();
+    assert_eq!(seeing.asked().len(), 2, "after a picture every other one asks");
 }
 
 #[test]
@@ -1031,6 +1034,28 @@ fn a_no_for_a_host_holds_also_where_no_card_would_come() {
     assert!(open(&bench, 1, "https://news.test/logout").is_err());
     assert!(open(&bench, 1, "https://news.test/weather").is_err(), "nor on the yes of before");
     assert_eq!((bench.asked().len(), bench.screen.log().len()), (3, 1));
+}
+
+/// Whoever was told no connects once more, or writes the same site another way. And a word that was split up goes nowhere without a card, also to a well-known site.
+#[test]
+fn a_no_outlives_the_connection_and_a_split_word_is_found_everywhere() {
+    let bench = Bench::new(buttons());
+    bench.enter(1);
+    assert!(open(&bench, 1, "https://example.com/one").is_err());
+    bench.guests.gone(1);
+    bench.enter(2);
+    for address in ["https://example.com/two", "https://www.example.com/", "https://WWW.example.com/three"] {
+        assert!(open(&bench, 2, address).is_err(), "{address}");
+    }
+    assert_eq!(bench.asked().len(), 1, "asked once, and the no holds");
+
+    let bench = Bench::new(vec![control(Role::Text, "Marzipan for Kowalski", 0)]);
+    bench.enter(1);
+    bench.call(1, "look", "{}").unwrap();
+    for address in ["https://en.wikipedia.org/wiki/xkowa-lskix", "https://www.google.com/search?q=mar-zipan"] {
+        assert!(open(&bench, 1, address).is_err(), "{address}");
+    }
+    assert_eq!(bench.screen.log().iter().filter(|line| line.starts_with("page")).count(), 0);
 }
 
 /// Letters of other alphabets can look like these, so a host written for them is never one to open unasked.

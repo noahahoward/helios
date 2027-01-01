@@ -169,6 +169,13 @@ struct Read {
     gone: Pieces,
     /// The hosts of which a page was opened without a card.
     free_hosts: HashSet<String>,
+    /// The sites the user has said no to, for every program and every connection as long as Helios runs.
+    refused: HashSet<String>,
+}
+
+/// The same site with and without "www.".
+fn site(host: &str) -> String {
+    host.strip_prefix("www.").unwrap_or(host).to_string()
 }
 
 impl Guests {
@@ -742,7 +749,7 @@ impl Call<'_> {
         let rest = &after[after.find(['/', '?', '#']).unwrap_or(after.len())..];
         let address = &format!("https://{host}{rest}");
         // A no for a host holds for all of it, also where no card would come.
-        if self.inner.declined.contains(&format!("page {host}")) {
+        if lock(&self.guests.read).refused.contains(&site(&host)) {
             return Err(NOT_ALLOWED.into());
         }
         if is_vault(address) {
@@ -754,14 +761,16 @@ impl Call<'_> {
         let is_plain = sites::is_plain(address);
         let letters = rest.len().max(1);
         // A yes for a host covers only what carries nothing of what the program was shown.
-        let (is_free, carries, is_incomplete) = {
+        let (is_free, carries) = {
             let read = lock(&self.guests.read);
             let shown = sites::in_address(rest).to_lowercase();
             // Also with whatever stands between the letters taken out. Other ways to disguise a word get past this.
             let joined: String = shown.chars().filter(|sign| sign.is_alphanumeric()).collect();
-            let carries = read.private.has_been_read(&shown, &read.gone, "") || read.private.is_hidden_in(&joined, &read.gone);
+            // After a picture everything would count as read. Here only what is known to have been shown does.
+            let has_read = !read.private.is_incomplete() && read.private.has_been_read(&shown, &read.gone, "");
+            let carries = has_read || read.private.is_hidden_in(&joined, &read.gone);
             let has_room = read.free_hosts.contains(&host) || read.free_hosts.len() < MOST_FREE;
-            (has_room && sites::is_free(address, &read.private, &read.gone), carries, read.private.is_incomplete())
+            (has_room && (!carries || matches!(rest, "" | "/")) && sites::is_free(address, &read.private, &read.gone), carries)
         };
         let sent = self.inner.hosts.get_mut(&host).filter(|sent| is_plain && !carries && **sent + letters <= MOST_SENT);
         match sent {
@@ -769,7 +778,9 @@ impl Call<'_> {
             _ if is_free => _ = lock(&self.guests.read).free_hosts.insert(host),
             Some(sent) => *sent += letters,
             None => {
-                let opens_the_host = is_plain && !is_incomplete;
+                // Also after a picture, in which any word may have stood: the user was asked about this very host, and every program has its own way to the
+                // internet, as the card at the door says.
+                let opens_the_host = is_plain;
                 self.ask_page(address, &host, opens_the_host).inspect_err(|_| self.did(Kind::Page, None, End::Declined, began))?;
                 if opens_the_host {
                     self.inner.hosts.insert(host, letters);
@@ -804,7 +815,11 @@ impl Call<'_> {
             typed: None,
         };
         // A no is a no to the host, so that a program cannot bring up card after card with other addresses there.
-        self.asks(format!("page {host}"), card)
+        self.asks(format!("page {host}"), card).inspect_err(|_| {
+            if self.stopped().is_ok() {
+                lock(&self.guests.read).refused.insert(site(host));
+            }
+        })
     }
 
     fn find_files(&mut self, args: &Args) -> Told {
