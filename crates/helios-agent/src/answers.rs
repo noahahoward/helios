@@ -587,7 +587,7 @@ impl Answers {
             return self.play((screen, arcade, &engine), wish, task, stop, report, record);
         }
         // "Find the frame where he jumps": in a film file that is open in a player.
-        if let (Some(screen), Some(wanted)) = (apps, moments::wanted(&task.request))
+        if let (Some(screen), Some(wanted)) = (apps, moments::wanted(&task.request, task.starting_app.as_ref().is_some_and(films::plays)))
             && task.origin != TaskOrigin::Handoff
             && !task.brings_more()
             && let Some(end) = self.find_moment(&wanted, (screen, &engine), task, report, record, stop)?

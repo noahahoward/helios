@@ -1,0 +1,228 @@
+//! Puts a film player at the very frame that was found, the way a person does it: by its time line, and from there frame by frame with the arrow
+//! keys. Its own frame counter says where it stands. The time line alone only goes to a place nearby.
+use super::{BETWEEN_LOOKS, Hand, seconds_in};
+use helios_actions::Combo;
+use helios_core::{Epoch, ErrorCode, Problem, Result, StopToken};
+use helios_platform::{Action as Native, App, Element, Role, State, Value};
+use std::{
+    path::Path,
+    thread,
+    time::{Duration, Instant},
+};
+
+/// Where the player stands after all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stands {
+    /// At the very frame.
+    There,
+    /// Somewhere close to it.
+    Near,
+    /// Nobody knows: it has no time line, or the user has taken over.
+    No,
+}
+
+/// So long a player may take to go to another place.
+const GOES_THERE: Duration = Duration::from_millis(2000);
+/// So many frames are gone one by one at most. Ten seconds of a usual film.
+const MOST_STEPS: u64 = 600;
+/// So many key presses at a time. In between it is looked whether the user has taken over.
+const AT_ONCE: u64 = 20;
+/// So often the way is corrected.
+const CORRECTIONS: usize = 4;
+
+/// The widest slider that is not for the volume.
+fn time_line(elements: &[Element]) -> Option<&Element> {
+    let sliders = elements.iter().filter(|element| element.role == Role::Slider && !element.label.to_lowercase().contains("volume"));
+    sliders.max_by(|one, other| one.frame.width.total_cmp(&other.frame.width))
+}
+/// "23448 F", left of the time line. At its right the player writes how many there are.
+fn frame_shown(elements: &[Element]) -> Option<u64> {
+    let line = time_line(elements)?;
+    let number = |element: &Element| element.label.trim().strip_suffix(" F")?.parse().ok();
+    elements.iter().filter(|element| element.role == Role::Text && element.frame.x < line.frame.x).find_map(number)
+}
+/// What changes the time into the number of the frame and back.
+fn counter(elements: &[Element]) -> Option<&Element> {
+    elements.iter().find(|element| element.role == Role::Checkbox && element.label.to_lowercase().contains("framecount"))
+}
+/// What has to be pressed so that the film stands still.
+fn what_plays(elements: &[Element]) -> Option<&Element> {
+    elements.iter().find(|element| {
+        let label = element.label.to_lowercase();
+        element.role == Role::Button && label.starts_with("pause")
+            || element.role == Role::Checkbox && label == "play/pause" && element.states.contains(&State::On)
+    })
+}
+
+/// Goes from the frame that is shown to this one. `shown` waits until the player stands still. `press` is told whether to go forward and how often, and
+/// says false if it may not.
+fn steps_to(wanted: u64, shown: &dyn Fn() -> Result<Option<u64>>, press: &dyn Fn(bool, u8) -> Result<bool>) -> Result<Stands> {
+    for _ in 0..CORRECTIONS {
+        let Some(now) = shown()? else { return Ok(Stands::Near) };
+        if now == wanted {
+            return Ok(Stands::There);
+        }
+        let mut left = now.abs_diff(wanted);
+        if left > MOST_STEPS {
+            return Ok(Stands::Near);
+        }
+        while left > 0 {
+            let some = left.min(AT_ONCE);
+            if !press(wanted > now, some as u8)? {
+                return Ok(Stands::No);
+            }
+            left -= some;
+        }
+    }
+    Ok(if shown()? == Some(wanted) { Stands::There } else { Stands::Near })
+}
+
+impl Hand {
+    /// Stops the player and puts it at this second, and then at the very frame, if it says which one it shows. `film` and `epoch` are from the moment the
+    /// user asked: if they have taken over since then, or another film is open, nothing is touched.
+    pub fn show_moment(&self, (app, film): (&App, &Path), (at, frame): (f64, Option<u64>), epoch: Epoch, stop: StopToken) -> Result<Stands> {
+        let may_go_on = || {
+            self.signal.check(stop)?;
+            let is_free = self.arbiter.epoch() == epoch && self.arbiter.current().is_none() && !self.approvals.is_open();
+            Ok::<_, Problem>(is_free && self.film_in(app).as_deref() == Some(film))
+        };
+        let all = || Ok::<_, Problem>(self.read(app)?.tree.elements);
+        if !may_go_on()? {
+            return Ok(Stands::No);
+        }
+        let _ = self.apps.activate(app);
+        self.reader.wake(app);
+        let mut elements = all()?;
+        if let Some(playing) = what_plays(&elements) {
+            if !may_go_on()? {
+                return Ok(Stands::No);
+            }
+            self.reader.perform(playing, Native::Press)?;
+        }
+        let Some(line) = time_line(&elements).cloned() else { return Ok(Stands::No) };
+        // It shows the time, and for a moment it shows the number of the frame instead.
+        let switch = counter(&elements).filter(|_| frame.is_some() && frame_shown(&elements).is_none()).cloned();
+        if let Some(switch) = &switch {
+            if !may_go_on()? {
+                return Ok(Stands::No);
+            }
+            self.reader.perform(switch, Native::Press)?;
+        }
+        if !may_go_on()? {
+            return Ok(Stands::No);
+        }
+        self.reader.set(&line, Value::Number(at))?;
+        let end = Instant::now() + GOES_THERE;
+        let is_near =
+            || self.reader.look_again(&line).and_then(|line| line.value).and_then(|value| seconds_in(&value)).is_some_and(|now| (now - at).abs() < 1.1);
+        let mut stands = Stands::No;
+        while stands == Stands::No && Instant::now() < end {
+            self.signal.check(stop)?;
+            thread::sleep(Duration::from_millis(40));
+            stands = if is_near() { Stands::Near } else { Stands::No };
+        }
+        if let Some(wanted) = frame.filter(|_| stands == Stands::Near) {
+            let shown = || {
+                // The number follows the picture a little later. Twice the same one counts.
+                let (end, mut last) = (Instant::now() + GOES_THERE, None);
+                while Instant::now() < end {
+                    self.signal.check(stop)?;
+                    thread::sleep(BETWEEN_LOOKS / 2);
+                    let now = frame_shown(&all()?);
+                    if now.is_some() && now == last {
+                        return Ok(now);
+                    }
+                    last = now;
+                }
+                Ok(None)
+            };
+            let press = |forward: bool, times: u8| {
+                // The keys go to whatever is in front.
+                if !may_go_on()? || self.apps.front().map(|front| front.pid) != Some(app.pid) {
+                    return Ok(false);
+                }
+                let key = Combo::parse(if forward { "right" } else { "left" }).ok_or_else(|| Problem::new(ErrorCode::Unsupported))?;
+                self.fingers.press(&key, times, epoch).map(|()| true)
+            };
+            stands = steps_to(wanted, &shown, &press)?;
+        }
+        // As the user had it.
+        if switch.is_some() && may_go_on()? {
+            elements = all()?;
+            if let Some(switch) = counter(&elements).filter(|_| frame_shown(&elements).is_some()) {
+                self.reader.perform(switch, Native::Press)?;
+            }
+        }
+        Ok(stands)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use helios_core::Rect;
+    use helios_test::control;
+    use std::cell::{Cell, RefCell};
+
+    fn at(element: Element, x: f64, width: f64) -> Element {
+        Element { frame: Rect { x, width, ..element.frame }, ..element }
+    }
+    /// As QuickTime lists them.
+    fn bar(time: &str) -> Vec<Element> {
+        vec![
+            control(Role::Checkbox, "play/pause", 0),
+            at(control(Role::Slider, "Volume", 1), 10.0, 60.0),
+            at(control(Role::Text, time, 2), 825.0, 50.0),
+            at(control(Role::Checkbox, "toggle elapsed time, timecode, and framecount", 2), 825.0, 50.0),
+            at(control(Role::Slider, "timeline", 2), 884.0, 310.0),
+            at(control(Role::Text, "36000 F", 2), 1202.0, 50.0),
+        ]
+    }
+
+    #[test]
+    fn reads_the_frame_from_the_bar_of_the_player() {
+        assert_eq!(frame_shown(&bar("23448 F")), Some(23448));
+        assert_eq!(frame_shown(&bar("06:31")), None, "the number at the right is how many there are");
+        assert_eq!(time_line(&bar("")).unwrap().label, "timeline");
+        assert!(counter(&bar("")).is_some());
+        let mut playing = bar("06:31");
+        assert!(what_plays(&playing).is_none());
+        playing[0].states.push(State::On);
+        assert_eq!(what_plays(&playing).unwrap().label, "play/pause");
+    }
+
+    /// A player that stands at this frame and loses every so many-th press.
+    fn goes(from: u64, to: u64, loses: u64) -> (Stands, u64, usize) {
+        let (stands, presses, batches) = (Cell::new(from), Cell::new(0), RefCell::new(0));
+        let press = |forward: bool, times: u8| {
+            *batches.borrow_mut() += 1;
+            for _ in 0..times {
+                presses.set(presses.get() + 1);
+                if loses == 0 || presses.get() % loses != 0 {
+                    stands.set(if forward { stands.get() + 1 } else { stands.get().saturating_sub(1) });
+                }
+            }
+            Ok(true)
+        };
+        let result = steps_to(to, &|| Ok(Some(stands.get())), &press).unwrap();
+        (result, stands.get(), batches.into_inner())
+    }
+
+    #[test]
+    fn goes_to_the_very_frame_one_by_one() {
+        assert_eq!(goes(23448, 23456, 0), (Stands::There, 23456, 1));
+        assert_eq!(goes(23460, 23456, 0), (Stands::There, 23456, 1));
+        assert_eq!(goes(100, 100, 0), (Stands::There, 100, 0));
+        assert_eq!(goes(0, 250, 0), (Stands::There, 250, 13));
+        let (stands, frame, _) = goes(0, 100, 10);
+        assert_eq!((stands, frame), (Stands::There, 100), "lost presses are made up for");
+        assert_eq!(goes(0, 5000, 0), (Stands::Near, 0, 0), "that would take too long");
+    }
+
+    #[test]
+    fn never_says_there_if_it_does_not_know() {
+        assert_eq!(steps_to(5, &|| Ok(None), &|_, _| panic!("nothing is pressed")).unwrap(), Stands::Near);
+        assert_eq!(steps_to(5, &|| Ok(Some(1)), &|_, _| Ok(false)).unwrap(), Stands::No, "the user has taken over");
+        assert_eq!(steps_to(5, &|| Ok(Some(1)), &|_, _| Ok(true)).unwrap(), Stands::Near, "it does not react to the keys");
+    }
+}

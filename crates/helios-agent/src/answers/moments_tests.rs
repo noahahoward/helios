@@ -85,7 +85,7 @@ fn understands_which_moment_is_meant() {
         ("In QuickTime, go to the frame where the screen turns red.", Some(Wanted::Colour(Colour::Red))),
         ("find the frame that is blue", happens("is blue", false)),
     ] {
-        assert_eq!(wanted(wish), meant, "{wish}");
+        assert_eq!(wanted(wish, false), meant, "{wish}");
     }
     for wish in [
         "find a film about dogs",
@@ -95,7 +95,14 @@ fn understands_which_moment_is_meant() {
         "show me my downloads",
         "go to the kitchen",
     ] {
-        assert_eq!(wanted(wish), None, "{wish}");
+        assert_eq!(wanted(wish, false), None, "{wish}");
+    }
+    // In front of a player "where" is a place in the film.
+    assert_eq!(wanted("show me where the old man sits up", true), happens("the old man sits up", false));
+    assert_eq!(wanted("go to where he falls", true), happens("he falls", true));
+    for (wish, in_player) in [("show me where the old man sits up", false), ("show me where I can find the settings", true), ("where is the file saved?", true)]
+    {
+        assert_eq!(wanted(wish, in_player), None, "{wish}");
     }
 }
 
@@ -124,8 +131,8 @@ fn goes_on_if_the_frame_does_not_show_it() {
     let none = [r#"{"seen":"?","numbers":[10]}"#, r#"{"seen":"?","numbers":[10.2]}"#, r#"{"seen":"a chair","fits":false}"#];
     assert_eq!(finds(&reel(), ("he waves", false), &none).0.map(|found| found.is_sure), Some(false), "then it says that it is not sure");
     assert_eq!(finds(&reel(), ("he waves", false), &[r#"{"seen":"nothing","numbers":[]}"#]).0, None);
-    let mad = [r#"{"seen":"?","numbers":[900,-3,20]}"#, r#"{"seen":"?","numbers":[77]}"#];
-    assert_eq!(finds(&reel(), ("he waves", false), &mad).0, None, "a number that was on no picture counts for nothing");
+    let mad = [r#"{"seen":"?","numbers":[900,-3,20]}"#, r#"{"seen":"?","numbers":[77]}"#, r#"{"seen":"a chair","fits":false}"#];
+    assert_eq!(finds(&reel(), ("he waves", false), &mad).0.map(|found| found.at), Some(20.0), "a number that was on no picture counts for nothing");
 }
 
 /// The model says "about there", and the frame is the one in which the movement ends.
@@ -146,4 +153,22 @@ fn a_single_red_frame_is_found_without_a_model() {
     assert!(at.is_some_and(|at| (at - 777.0 / FPS).abs() < 1e-6), "{at:?}");
     assert_eq!(of_colour(&film, Colour::Green, (&signal, signal.token())).unwrap(), None);
     assert_eq!((clock(214.64), clock(3.0), clock(59.96)), ("3:34.6".into(), "0:03.0".into(), "1:00.0".into()));
+}
+
+/// Seen in the first try with a real player: the right seconds were named, and close up the model saw it nowhere. All of it was thrown away.
+#[test]
+fn what_was_named_first_is_not_lost_in_the_second_look() {
+    let answers = [r#"{"seen":"?","numbers":[20]}"#, r#"{"seen":"?","numbers":[]}"#, r#"{"seen":"he waves","fits":true}"#];
+    let (found, asked) = finds(&reel(), ("he waves", false), &answers);
+    assert_eq!(found.map(|found| (found.at, found.is_sure)), Some((20.0, true)));
+    assert!(asked.iter().all(|asked| asked.contains(r#"{"seen":""#)), "each question shows what an answer looks like: {asked:?}");
+}
+
+#[test]
+fn a_frame_is_counted_as_players_count() {
+    let signal = StopSignal::default();
+    let stop = (&signal, signal.token());
+    for (at, frame) in [(0.0, 0), (1.0 / FPS, 1), (31.4, 628), (31.43, 628), (31.45 - 1e-9, 629), (59.99, 1199), (900.0, 1199)] {
+        assert_eq!(frame_at(&reel(), at, stop), Some(frame), "{at}");
+    }
 }

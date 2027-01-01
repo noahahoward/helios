@@ -27,7 +27,9 @@ use std::{
 };
 
 mod elsewhere;
+mod player;
 pub(crate) mod point;
+pub use player::Stands;
 
 const LIMITS: Limits = Limits { visited: 1500, listed: 220, depth: 30, children: 80, total: Duration::from_millis(600) };
 /// When Helios looks whether something has happened, in milliseconds after the action.
@@ -333,48 +335,6 @@ impl Hand {
     pub fn film_in(&self, app: &App) -> Option<PathBuf> {
         let may_look = self.allowance.permissions.may_control(&app.id) && Group::of(&app.id.0) != Some(Group::Browser) && !self.is_closed(app);
         self.reader.document(app).filter(|_| may_look).filter(|path| path.is_file())
-    }
-
-    /// Stops the player and puts it at this second, by its time line. False if it has none, or did not go there. `film` and `epoch` are from the moment
-    /// the user asked: if they have taken over since then, or another film is open, nothing is touched.
-    pub fn show_moment(&self, (app, film): (&App, &std::path::Path), at: f64, epoch: Epoch, stop: StopToken) -> Result<bool> {
-        let may_go_on = || {
-            self.signal.check(stop)?;
-            let is_free = self.arbiter.epoch() == epoch && self.arbiter.current().is_none() && !self.approvals.is_open();
-            Ok(is_free && self.film_in(app).as_deref() == Some(film))
-        };
-        if !may_go_on()? {
-            return Ok(false);
-        }
-        let _ = self.apps.activate(app);
-        self.reader.wake(app);
-        let line = |scene: &Scene| {
-            let sliders = scene.tree.elements.iter().filter(|element| element.role == Role::Slider && !element.label.to_lowercase().contains("volume"));
-            sliders.max_by(|one, other| one.frame.width.total_cmp(&other.frame.width)).cloned()
-        };
-        let scene = self.read(app)?;
-        let pause = scene.tree.elements.iter().find(|element| element.role == Role::Button && element.label.to_lowercase().starts_with("pause"));
-        if let Some(pause) = pause {
-            if !may_go_on()? {
-                return Ok(false);
-            }
-            self.reader.perform(pause, Native::Press)?;
-        }
-        let Some(slider) = line(&scene) else { return Ok(false) };
-        if !may_go_on()? {
-            return Ok(false);
-        }
-        self.reader.set(&slider, Value::Number(at))?;
-        let end = Instant::now() + GOES_THERE;
-        while Instant::now() < end {
-            self.signal.check(stop)?;
-            thread::sleep(Duration::from_millis(40));
-            let now = self.reader.look_again(&slider).and_then(|slider| slider.value).and_then(|value| seconds_in(&value));
-            if now.is_some_and(|now| (now - at).abs() < 0.6) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
     }
 
     /// All that the page in front says. With the permission for this app, and never next to a password vault.
@@ -1387,8 +1347,6 @@ impl Seen {
     }
 }
 
-/// How long a player may take to go to another second.
-const GOES_THERE: Duration = Duration::from_millis(1500);
 /// "214.6", "3:34" or "3 minutes 34 seconds".
 fn seconds_in(value: &str) -> Option<f64> {
     let value = value.trim().to_lowercase();
