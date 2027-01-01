@@ -7,7 +7,7 @@ use helios_agent::{
     act::Leads,
     history::{Entry, Outcome, When},
     progress::Progress,
-    trace::{Cause, Step},
+    trace::{Cause, Doing, Step},
 };
 use helios_core::{Arbiter, EmergencyStop, ErrorCode, Hold, Point, Problem, Rect, StopPart, StopReason, StopSignal, tunables};
 use helios_platform::{Cursor, Shortcut};
@@ -22,15 +22,6 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-
-/// What the task that runs is at, as far as it is more than work on a request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Doing {
-    #[default]
-    Task,
-    Film,
-    Game,
-}
 
 /// What is said about a task beside its answer.
 #[derive(Debug, Clone, Default)]
@@ -189,7 +180,6 @@ pub struct Model {
     opened: i32,
     /// How the last task ended, and what is said about it.
     last: Option<(Phase, About)>,
-    doing: Doing,
     clock: Box<dyn Fn() -> When>,
     reminders: VecDeque<String>,
     /// The number of the task that runs. News from an earlier one do not count.
@@ -265,7 +255,6 @@ impl Model {
             progress: Progress::default(),
             opened: 0,
             last: None,
-            doing: Doing::Task,
             clock: Box::new(When::default),
             reminders: VecDeque::new(),
             running: None,
@@ -406,7 +395,7 @@ impl Model {
 
     /// The task that runs, since when, and what it is at.
     pub fn current_task(&self) -> Option<(&Entry, Instant, Doing)> {
-        self.current.as_ref().map(|(entry, began)| (entry, *began, self.doing))
+        self.current.as_ref().map(|(entry, began)| (entry, *began, self.progress.doing()))
     }
 
     pub fn waiting_tasks(&self) -> impl Iterator<Item = &Entry> {
@@ -572,7 +561,6 @@ impl Model {
             return; // there is no stop key
         }
         self.progress.start_trace();
-        self.doing = Doing::Task;
         self.current = Some((entry, Instant::now()));
         self.tasks_version += 1;
         self.started += 1;
@@ -898,15 +886,6 @@ impl Model {
             self.reported = phase.clone();
             if let (Phase::Reading(app), Some((entry, _))) = (&phase, &mut self.current) {
                 entry.app.clone_from(app);
-                self.progress.read(app);
-            }
-            // Watching and playing go on for long, and the list of what is going on says so.
-            if let Phase::Saying(words) = &phase {
-                if words.starts_with("I am watching") {
-                    self.doing = Doing::Film;
-                } else if words.starts_with("I am playing") {
-                    self.doing = Doing::Game;
-                }
             }
             // How it ended is shown when it really has. Until then it can be stopped.
             if !phase.is_over() {

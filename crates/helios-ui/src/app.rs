@@ -1366,7 +1366,7 @@ impl App {
             let Ok(tray) = Tray::new() else { return };
             connect!(self, tray,
                 on_command => |app, command| app.command(command);
-                on_stop_running => |app, index| app.stop_menu_line(index);
+                on_stop_running => |app, number| app.stop_running(number);
             );
             let _ = tray.show();
             *self.tray.borrow_mut() = Some(tray);

@@ -1,18 +1,20 @@
 //! The small grey lines: what was done for an answer and why a task began, beside the answer, and what is still going on, at the
 //! bottom of the main window and in the menu of the menu bar symbol.
 use super::*;
-use crate::{Reminders, model::Doing};
+use crate::Reminders;
 use helios_agent::{
     history::Entry,
     progress::Progress as Trace,
-    trace::{self, Cause, End, Step, Tense},
+    trace::{self, Cause, Doing, End, Step, Tense},
 };
 use helios_screens::{Doings, HistoryRow, MenuLine, Running, RunningRow, StepRow};
 use slint::Model as _;
 use std::collections::{HashMap, HashSet};
 
-/// So often the times in the list of what runs move on, while something runs.
+/// So often the times in the list of what runs move on while somebody can see it, and otherwise, for the menu. A reminder may be
+/// hours away, and Helios should not wake up every second for that long.
 const TICK: Duration = Duration::from_secs(1);
+const SLOW_TICK: Duration = Duration::from_secs(60);
 /// In letters. More of a request does not fit into a line or a menu.
 const LONGEST_WORDS: usize = 60;
 
@@ -33,8 +35,9 @@ pub(super) struct Lines {
     numbered: Cell<i32>,
     rows: Rc<VecModel<RunningRow>>,
     /// What the menu of the symbol says.
-    menu: RefCell<Vec<(String, bool)>>,
+    menu: RefCell<Vec<(i32, String, bool)>>,
     ticking: Timer,
+    every: Cell<Duration>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -103,7 +106,7 @@ fn menu_words(row: &RunningRow) -> String {
 }
 
 fn step_row(step: &Step) -> StepRow {
-    let seconds = step.took_ms / 1000;
+    let seconds = step.took.as_secs();
     StepRow {
         words: trace::one(step).into(),
         sign: match step.end {
@@ -132,7 +135,10 @@ impl App {
 
     pub(super) fn connect_lines(&self, main: &MainWindow) {
         connect!(self, main.global::<Doings>(), on_toggle_steps => |app, id| app.toggle_steps(id););
-        connect!(self, main.global::<Running>(), on_stop => |app, id| app.stop_running(id););
+        connect!(self, main.global::<Running>(),
+            on_stop => |app, id| app.stop_running(id);
+            on_toggled => |app| app.refresh_running();
+        );
     }
 
     /// Fills in why a task of the history began and what was done. `running` are its steps while it goes on.
@@ -151,6 +157,12 @@ impl App {
             *list = (steps.to_vec(), step_rows(steps));
         }
         row.steps = list.1.clone();
+    }
+
+    /// Tasks that are gone take their open lists along, because a later one may get the same number.
+    pub(super) fn keep_lines_of(&self, is_there: impl Fn(i32) -> bool) {
+        self.lines.opened.borrow_mut().retain(|id| is_there(*id));
+        self.lines.lists.borrow_mut().retain(|id, _| is_there(*id));
     }
 
     fn toggle_steps(&self, id: i32) {
@@ -272,19 +284,25 @@ impl App {
             }
         }
         if let Some(tray) = &*self.tray.borrow() {
-            let menu: Vec<_> = rows.iter().map(|row| (menu_words(row), row.can_stop)).collect();
+            let menu: Vec<_> = rows.iter().map(|row| (row.id, menu_words(row), row.can_stop)).collect();
             // A menu that is rebuilt every second cannot be used.
             if *self.lines.menu.borrow() != menu || tray.get_running_title() != title.as_str() {
                 tray.set_running_title(title.as_str().into());
-                tray.set_running_tasks(list(menu.iter().map(|(words, can_stop)| MenuLine { words: words.as_str().into(), can_stop: *can_stop })));
+                tray.set_running_tasks(list(menu.iter().map(|(id, words, can_stop)| MenuLine { id: *id, words: words.as_str().into(), can_stop: *can_stop })));
                 *self.lines.menu.borrow_mut() = menu;
             }
         }
+        let is_seen = {
+            let windows = self.windows.borrow();
+            windows.open.contains("main") && windows.main.as_ref().is_some_and(|main| main.global::<Running>().get_open())
+        };
+        let every = if is_seen { TICK } else { SLOW_TICK };
         if rows.is_empty() {
             self.lines.ticking.stop();
-        } else if !self.lines.ticking.running() {
+        } else if !self.lines.ticking.running() || self.lines.every.get() != every {
+            self.lines.every.set(every);
             let me = self.me.clone();
-            self.lines.ticking.start(TimerMode::Repeated, TICK, move || {
+            self.lines.ticking.start(TimerMode::Repeated, every, move || {
                 if let Some(app) = me.upgrade() {
                     app.refresh_running();
                 }
@@ -292,14 +310,8 @@ impl App {
         }
     }
 
-    /// The line of the menu that was chosen.
-    pub(super) fn stop_menu_line(&self, index: i32) {
-        if let Some(row) = self.lines.rows.row_data(index.max(0) as usize) {
-            self.stop_running(row.id);
-        }
-    }
-
-    fn stop_running(&self, number: i32) {
+    /// From the list or from the menu, by the number of the line.
+    pub(super) fn stop_running(&self, number: i32) {
         let goes = self.lines.seen.borrow().iter().find(|(_, (one, _))| *one == number).map(|(goes, _)| goes.clone());
         match goes {
             // As the stop button does, which also ends those that wait for their turn.

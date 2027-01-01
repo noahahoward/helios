@@ -1,6 +1,6 @@
 //! What has come of the steps of the task that runs, for the answer beside it. Whoever works on the task writes it down here. It
 //! is kept only as long as the task runs, and much of it was read from the screen.
-use crate::trace::{self, End, Kind, Step};
+use crate::trace::{Doing, Step};
 use helios_actions::text::clean;
 use std::{
     collections::VecDeque,
@@ -27,19 +27,7 @@ struct Now {
     /// Every step of the task, for the line that says what was done. Unlike `steps` it lasts over all parts of a task and holds
     /// none of its words.
     trace: Vec<Step>,
-    /// When the last step was over, or the task began.
-    since: Option<Instant>,
-    /// The last line was a step, so `ended` may say how that one went.
-    was_step: bool,
-}
-
-impl Now {
-    fn traced(&mut self, kind: Kind, name: String, end: End) {
-        let took_ms = self.since.replace(Instant::now()).map_or(0, |since| since.elapsed().as_millis().try_into().unwrap_or(u64::MAX));
-        if self.trace.len() < MOST_TRACED {
-            self.trace.push(Step { kind, name, end, took_ms });
-        }
-    }
+    doing: Doing,
 }
 
 /// All clones are the same.
@@ -54,48 +42,32 @@ impl Progress {
     pub(crate) fn begin(&self) {
         let mut now = self.now();
         (now.task, now.steps) = (now.task + 1, VecDeque::new());
-        (now.since, now.was_step) = (Some(Instant::now()), false);
     }
-    /// A line about what has just been done, as whoever works on the task puts it.
-    pub fn step(&self, line: &str) {
+    pub(crate) fn step(&self, line: &str) {
         let mut now = self.now();
-        let heard = trace::heard(line);
-        now.was_step = heard.is_some();
-        if let Some((kind, name, end)) = heard {
-            now.traced(kind, name, end);
-        }
         if now.steps.len() == MOST_STEPS {
             now.steps.pop_front();
         }
         now.steps.push_back(clean(line).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(LONGEST_STEP).collect());
     }
-    /// How the step of the last line really went. To be called right after that line.
-    pub fn ended(&self, end: End) {
+    /// A step of the task, typed, with how it really ended. This alone is where the lines about a task come from.
+    pub fn did(&self, step: Step) {
         let mut now = self.now();
-        if now.was_step
-            && let Some(step) = now.trace.last_mut()
-        {
-            step.end = end;
+        if now.trace.len() < MOST_TRACED {
+            now.trace.push(step.kept());
         }
     }
-    /// A step the user said no to before anything was tried. `words` are those of the tool call.
-    pub fn refused(&self, words: &str) {
-        if let Some((kind, ..)) = trace::heard(&format!("{words}: ")) {
-            self.now().traced(kind, String::new(), End::Declined);
-        }
+    /// The task watches a film or plays a game, or is an ordinary one again.
+    pub fn goes(&self, doing: Doing) {
+        self.now().doing = doing;
     }
-    /// The window of this app is being read. Once for each app of a task.
-    pub fn read(&self, app: &str) {
-        let mut now = self.now();
-        if !now.trace.iter().any(|step| step.kind == Kind::Read && step.name == app) {
-            now.was_step = false;
-            now.traced(Kind::Read, app.into(), End::Worked);
-        }
+    pub fn doing(&self) -> Doing {
+        self.now().doing
     }
     /// A task of the user begins: what was traced before belongs to another one.
     pub fn start_trace(&self) {
         let mut now = self.now();
-        (now.trace, now.since, now.was_step) = (vec![], Some(Instant::now()), false);
+        (now.trace, now.doing) = (vec![], Doing::Task);
     }
     /// The steps of the task so far.
     pub fn trace(&self) -> Vec<Step> {

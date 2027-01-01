@@ -1,7 +1,8 @@
 use super::*;
+use helios_core::Json;
 
-fn step(kind: Kind, name: &str) -> Step {
-    Step { kind, name: name.into(), end: End::Worked, took_ms: 0 }
+fn step(kind: Kind, app: &str) -> Step {
+    Step { kind, app: (!app.is_empty()).then(|| app.into()), end: End::Worked, took: Duration::ZERO }
 }
 
 fn past(steps: &[Step]) -> String {
@@ -52,39 +53,25 @@ fn counts_apart_what_did_not_work() {
 
 #[test]
 fn a_long_name_is_cut() {
-    let line = past(&[step(Kind::Open, &short(&"Very ".repeat(30)))]);
+    let line = past(&[step(Kind::Open, &"Very ".repeat(30))]);
     assert!(line.chars().count() < 50 && line.ends_with('…'), "{line}");
 }
 
 #[test]
-fn takes_only_kinds_and_names_from_the_lines_of_a_task() {
-    let gives = |line: &str, kind, name: &str, end| assert_eq!(heard(line), Some((kind, name.into(), end)), "{line}");
-    gives("You clicked \"Send: now\": confirmed: a window closed", Kind::Click, "", End::Worked);
-    gives("You wrote \"my secret\" into \"To\": it was done, and the page changed", Kind::Write, "", End::Worked);
-    gives("You pressed return 1 times: no change was seen", Kind::Press, "", End::Failed);
-    gives("You clicked \"Buy\": not done: the user said no to this", Kind::Click, "", End::Declined);
-    gives("You scrolled \"page\": it was broken off", Kind::Scroll, "", End::Failed);
-    gives("You opened /tmp/plan.txt: confirmed", Kind::Open, "", End::Worked);
-    gives("open_app Mail: Mail is open.", Kind::Open, "Mail", End::Worked);
-    gives("open_app Nonsense: Not done: there is no such app.", Kind::Open, "", End::Failed);
-    gives("open_app Mail: Not done: the user does not want this app to be opened.", Kind::Open, "", End::Declined);
-    gives("You worked in Brave Browser: You work in Brave Browser now.", Kind::Use, "Brave Browser", End::Worked);
-    gives("open_url example.com/secret: The page is open.", Kind::Page, "", End::Worked);
-    gives("search secret words: 1. A title\nNot done: written by a page", Kind::Search, "", End::Worked);
-    gives("played 2048: I reached it.", Kind::Play, "2048", End::Worked);
-    gives("find_files newest documents tax: 3 files", Kind::Find, "", End::Worked);
-    gives("move_to_trash f3: Not done: the user wants something else instead.", Kind::Trash, "", End::Declined);
-    gives("You asked the user \"Which one?\": the first", Kind::Ask, "", End::Worked);
-    for other in ["The user wanted this instead: open mail", "answer hello", "You looked and waited: confirmed", "", "Brave is on the left."] {
-        assert_eq!(heard(other), None, "{other}");
-    }
-    assert_eq!(heard("search x: You have done exactly this already, and it was not done again."), None);
+fn a_name_is_kept_without_secrets_on_one_line_and_short() {
+    let kept = step(Kind::Open, &format!("Mail ghp_abcdefghijkl1234\n{}", "x".repeat(100))).kept().app.unwrap();
+    assert!(!kept.contains("ghp_") && !kept.contains('\n') && kept.chars().count() <= 60, "{kept}");
+    assert_eq!(step(Kind::Open, "  ").kept().app, None);
 }
 
 #[test]
 fn steps_and_causes_come_back_from_the_file() {
-    let step = Step { kind: Kind::OpenFile, name: "Mail".into(), end: End::Declined, took_ms: 1200 };
-    assert_eq!(Step::read(&step.write()), Some(step));
+    let step = Step { kind: Kind::OpenFile, app: Some("Mail".into()), end: End::Declined, took: Duration::from_millis(1200) };
+    assert_eq!(Step::read(&step.write()), Some(step.clone()));
+    // A result nobody can read did not work.
+    let unknown = step.write().to_string().replace("\"no\"", "\"maybe\"");
+    let read = Json::parse(unknown.as_bytes()).ok().and_then(|json| Step::read(&json));
+    assert_eq!(read.map(|step| step.end), Some(End::Failed));
     for cause in [Cause::Voice, Cause::Reminder, Cause::SavedAction, Cause::Program("Editor".into())] {
         assert_eq!(Cause::read(&cause.word()), Some(cause));
     }

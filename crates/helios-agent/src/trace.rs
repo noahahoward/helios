@@ -1,11 +1,16 @@
 //! What a task has done, as kinds, counts and names of apps, and the one line that says it. There is no place here for a word
-//! from the screen, from a file or of what was typed.
+//! from the screen, from a file or of what was typed. Whoever works on a task says each step with `Progress::did`, and nothing
+//! is ever guessed from a sentence.
+use helios_actions::text::hidden;
 use helios_core::Json;
+use std::time::Duration;
 
 /// So many kinds stand in a line before "and more".
 const MOST_KINDS: usize = 3;
 /// In letters. A longer name is cut.
 const LONGEST_NAME: usize = 40;
+/// So many are kept of a name.
+const LONGEST_KEPT: usize = 60;
 /// Reading a window of one of these is reading a page.
 const BROWSERS: [&str; 8] = ["safari", "chrome", "brave", "firefox", "edge", "arc", "opera", "vivaldi"];
 
@@ -29,14 +34,14 @@ macro_rules! kinds {
 kinds! {
     Read "read", Click "click", Write "write", Press "press", Scroll "scroll", Drag "drag", Choose "choose", Point "point",
     Open "open", Use "use", Page "page", Search "search", Calculate "calculate", Reminder "reminder", Note "note", Volume "volume",
-    Window "window", Play "play", Find "find", OpenFile "open-file", ShowFile "show-file", Trash "trash", Ask "ask", Plan "plan",
+    Window "window", Watch "watch", Play "play", Find "find", OpenFile "open-file", ShowFile "show-file", Trash "trash", Ask "ask", Plan "plan",
 }
 
-/// How a step ended.
+/// How a step ended. A step whose result nobody knows did not work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum End {
-    #[default]
     Worked,
+    #[default]
     Failed,
     /// The user said no.
     Declined,
@@ -56,19 +61,31 @@ impl End {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
     pub kind: Kind,
-    /// The app or the game. Empty for everything else.
-    pub name: String,
+    /// The app or the game, if it is one that really is there: resolved to an installed app, and the step worked.
+    pub app: Option<String>,
     pub end: End,
-    pub took_ms: u64,
+    pub took: Duration,
+}
+
+/// A name as it is kept: without secrets, on one line and not long.
+pub(crate) fn kept(name: &str) -> String {
+    let name = hidden(name).split_whitespace().collect::<Vec<_>>().join(" ");
+    name.chars().take(LONGEST_KEPT).collect()
 }
 
 impl Step {
+    /// The same with its name as it is kept.
+    pub(crate) fn kept(mut self) -> Self {
+        self.app = self.app.map(|name| kept(&name)).filter(|name| !name.is_empty());
+        self
+    }
+
     pub(crate) fn write(&self) -> Json {
         let members = [
             ("kind", Json::text(self.kind.word())),
-            ("name", Json::text(&self.name)),
+            ("app", Json::text(self.app.as_deref().unwrap_or_default())),
             ("end", Json::text(self.end.word())),
-            ("tookMs", Json::Int(self.took_ms.try_into().unwrap_or(i64::MAX))),
+            ("tookMs", Json::Int(self.took.as_millis().try_into().unwrap_or(i64::MAX))),
         ];
         Json::Object(members.map(|(name, value)| (name.to_string(), value)).into())
     }
@@ -78,11 +95,20 @@ impl Step {
         let text = |name| json.get(name)?.as_str();
         Some(Self {
             kind: Kind::read(text("kind")?)?,
-            name: text("name")?.into(),
-            end: [End::Worked, End::Failed, End::Declined].into_iter().find(|end| Some(end.word()) == text("end"))?,
-            took_ms: json.get("tookMs")?.as_int()?.try_into().ok()?,
+            app: text("app").filter(|name| !name.is_empty()).map(Into::into),
+            end: [End::Worked, End::Declined].into_iter().find(|end| Some(end.word()) == text("end")).unwrap_or_default(),
+            took: Duration::from_millis(json.get("tookMs")?.as_int()?.try_into().ok()?),
         })
     }
+}
+
+/// What a task is at, as far as it is more than work on a request. Both go on for long.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Doing {
+    #[default]
+    Task,
+    Film,
+    Game,
 }
 
 /// Why a task began, if the user did not just type it. More ways to begin are added here.
@@ -101,7 +127,7 @@ impl Cause {
             Self::Voice => "Started by your voice".into(),
             Self::Reminder => "Started by a reminder".into(),
             Self::SavedAction => "Started by a saved action".into(),
-            Self::Program(name) => format!("Started by {}", short(name)),
+            Self::Program(name) => format!("Started by {}", short(&kept(name))),
         }
     }
 
@@ -122,86 +148,6 @@ impl Cause {
             _ => Some(Self::Program(word.strip_prefix("program:")?.into())),
         }
     }
-}
-
-/// What a line about a step says, which whoever works on a task writes down for itself. Only the kind, how it ended and the name
-/// of an app or a game are taken from it. Lines of other forms give nothing. The marks are those the tools and the screen use, so
-/// how it ended is a good guess and no more. `Progress::ended` says it for sure.
-pub(crate) fn heard(line: &str) -> Option<(Kind, String, End)> {
-    let line = line.lines().next()?.trim();
-    let small = line.to_ascii_lowercase(); // letter for letter as long as the line
-    if small.contains(": you have done exactly this") {
-        return None;
-    }
-    let after = |start: &str| line.strip_prefix(start);
-    let screen = after("You ").filter(|_| after("You worked in ").is_none() && after("You asked the user ").is_none());
-    let kind = match screen {
-        Some(what) => {
-            [
-                ("clicked ", Kind::Click),
-                ("wrote ", Kind::Write),
-                ("pressed ", Kind::Press),
-                ("scrolled ", Kind::Scroll),
-                ("dragged ", Kind::Drag),
-                ("chose ", Kind::Choose),
-                ("moved the pointer", Kind::Point),
-                ("opened ", Kind::Open),
-            ]
-            .into_iter()
-            .find(|(start, _)| what.starts_with(start))?
-            .1
-        }
-        None => {
-            [
-                ("You worked in ", Kind::Use),
-                ("You asked the user ", Kind::Ask),
-                ("open_app ", Kind::Open),
-                ("open_url ", Kind::Page),
-                ("set_reminder ", Kind::Reminder),
-                ("remember ", Kind::Note),
-                ("search ", Kind::Search),
-                ("calculate ", Kind::Calculate),
-                ("move_pointer ", Kind::Point),
-                ("set_volume ", Kind::Volume),
-                ("move_window ", Kind::Window),
-                ("play ", Kind::Play),
-                ("played ", Kind::Play),
-                ("find_files ", Kind::Find),
-                ("open_file ", Kind::OpenFile),
-                ("show_file ", Kind::ShowFile),
-                ("move_to_trash ", Kind::Trash),
-                ("A plan was asked for", Kind::Plan),
-            ]
-            .into_iter()
-            .find(|(start, _)| line.starts_with(start))?
-            .1
-        }
-    };
-    let has = |mark: &str| small.contains(mark);
-    let end = if has(": not done: the user") {
-        End::Declined
-    } else if screen.is_some() {
-        if has(": confirmed") || has(": it was done") || has(": it is opened") { End::Worked } else { End::Failed }
-    } else if has(": not done") || has(": it did not work") || has(": you have tried exactly this") {
-        End::Failed
-    } else {
-        End::Worked
-    };
-    // A name is only taken from a step that worked: otherwise it is whatever a model has made up.
-    let named = |start: &str| after(start)?.split_once(": ").map(|(name, _)| name);
-    let name = match kind {
-        _ if screen.is_some() || end != End::Worked => None,
-        Kind::Use => named("You worked in "),
-        Kind::Open => named("open_app "),
-        Kind::Play => named("play ").or_else(|| named("played ")),
-        _ => None,
-    };
-    Some((kind, name.filter(|name| is_name(name)).map(short).unwrap_or_default(), end))
-}
-
-/// Not an address and not a path.
-fn is_name(name: &str) -> bool {
-    !name.trim().is_empty() && !name.contains(['/', '\\']) && name.chars().count() <= 80
 }
 
 fn short(name: &str) -> String {
@@ -250,6 +196,7 @@ fn phrase(kind: Kind, name: &str, count: usize, tense: Tense) -> String {
         Kind::Note => format!("{} {}", verb("took", "taking"), things("a note", "notes")),
         Kind::Volume => format!("{} the volume", verb("changed", "changing")),
         Kind::Window => format!("{} {}", verb("moved", "moving"), things("a window", "windows")),
+        Kind::Watch => format!("{} {}{often}", verb("watched", "watching"), if name.is_empty() { "the screen" } else { name }),
         Kind::Play => format!("{} {}{often}", verb("played", "playing"), if name.is_empty() { "a game" } else { name }),
         Kind::Find => format!("{} for files", verb("looked", "looking")),
         Kind::OpenFile => format!("{} {}", verb("opened", "opening"), things("a file", "files")),
@@ -267,7 +214,7 @@ fn capital(text: &str) -> String {
 
 /// The line of one step, for the list.
 pub fn one(step: &Step) -> String {
-    capital(&phrase(step.kind, &step.name, 1, Tense::Past))
+    capital(&phrase(step.kind, &short(step.app.as_deref().unwrap_or_default()), 1, Tense::Past))
 }
 
 /// The line of a task, in two parts, so that the second is never cut off.
@@ -285,31 +232,36 @@ impl Summary {
     }
 }
 
+fn name_of(step: &Step) -> &str {
+    step.app.as_deref().unwrap_or_default()
+}
+
 /// What worked, grouped and counted in the order in which it first came, and then how much did not.
 pub fn summary(steps: &[Step], tense: Tense) -> Summary {
     let worked = || steps.iter().filter(|step| step.end == End::Worked);
-    let in_app = |name: &str| worked().any(|step| matches!(step.kind, Kind::Open | Kind::Use) && step.name == name);
+    let in_app = |name: &str| worked().any(|step| matches!(step.kind, Kind::Open | Kind::Use) && name_of(step) == name);
     let mut kinds: Vec<(Kind, &str, usize)> = vec![];
     for step in worked() {
+        let app = name_of(step);
         // "Used Mail, read a window" says the same thing twice.
-        if step.kind == Kind::Read && !is_browser(&step.name) && in_app(&step.name) {
+        if step.kind == Kind::Read && !is_browser(app) && in_app(app) {
             continue;
         }
         // An app that was opened and then used is named once.
         let is_app = |kind| matches!(kind, Kind::Open | Kind::Use);
         let same = kinds.iter_mut().find(|(kind, name, _)| match step.kind {
-            Kind::Open | Kind::Use => is_app(*kind) && *name == step.name,
-            Kind::Play => *kind == Kind::Play && *name == step.name,
+            Kind::Open | Kind::Use => is_app(*kind) && *name == app,
+            Kind::Play | Kind::Watch => *kind == step.kind && *name == app,
             // Pages of all browsers count together, and so do the other windows.
-            Kind::Read => *kind == Kind::Read && is_browser(name) == is_browser(&step.name),
+            Kind::Read => *kind == Kind::Read && is_browser(name) == is_browser(app),
             other => *kind == other,
         });
         match same {
             Some((.., count)) => *count += 1,
-            None => kinds.push((step.kind, &step.name, 1)),
+            None => kinds.push((step.kind, app, 1)),
         }
     }
-    let mut did: Vec<String> = kinds.iter().take(MOST_KINDS).map(|(kind, name, count)| phrase(*kind, name, *count, tense)).collect();
+    let mut did: Vec<String> = kinds.iter().take(MOST_KINDS).map(|(kind, name, count)| phrase(*kind, &short(name), *count, tense)).collect();
     if kinds.len() > MOST_KINDS {
         did.push("and more".into());
     }

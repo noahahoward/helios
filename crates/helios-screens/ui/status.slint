@@ -88,7 +88,7 @@ export component StatusView inherits Rectangle {
         }
         if Doings.did != "" || Doings.missed != "": HorizontalLayout {
             padding-left: 38px;
-            StepsView { did: Doings.did; missed: Doings.missed; steps: Doings.steps; open: root.open; toggle => { root.open = !root.open; } }
+            StepsView { did: Doings.did; missed: Doings.missed; steps: Doings.steps; open: root.open; most: 188px; follows: root.running; toggle => { root.open = !root.open; } }
         }
         if root.open && root.recent.length > 0 && Doings.did == "" && Doings.missed == "": VerticalLayout {
             padding-left: 43px;

@@ -8,7 +8,7 @@ export struct StepRow { words: string, sign: int, took: string }
 export struct RunningRow { id: int, words: string, time: string, can-stop: bool }
 
 // A line of the menu of the symbol.
-export struct MenuLine { words: string, can-stop: bool }
+export struct MenuLine { id: int, words: string, can-stop: bool }
 
 // What stands in the status display, and what the lines of the history call.
 export global Doings {
@@ -24,6 +24,8 @@ export global Running {
     in property <string> title;
     in property <[RunningRow]> rows;
     in-out property <bool> open;
+    // It was opened or closed. Its times move only while somebody can see them.
+    callback toggled;
     callback stop(int);
 }
 
@@ -97,6 +99,14 @@ component StepLine inherits HorizontalLayout {
     Rectangle { horizontal-stretch: 1; }
 }
 
+component StepList inherits VerticalLayout {
+    in property <[StepRow]> steps;
+    padding-left: 5px;
+    padding-top: 2px;
+    padding-bottom: 3px;
+    for step in root.steps: StepLine { step: step; }
+}
+
 // Why it began and what was done, with the steps under it when opened. Stands left, as wide as its words need.
 export component StepsView inherits VerticalLayout {
     in property <string> cause;
@@ -104,6 +114,10 @@ export component StepsView inherits VerticalLayout {
     in property <string> missed;
     in property <[StepRow]> steps;
     in property <bool> open;
+    // In a window that is only as high as what is in it, a long list scrolls from this height on. 0 where the page scrolls.
+    in property <length> most;
+    // While it grows, the newest step stays in sight.
+    in property <bool> follows;
     callback toggle;
     spacing: 1px;
     if root.cause != "": HorizontalLayout {
@@ -116,11 +130,12 @@ export component StepsView inherits VerticalLayout {
     }
     if root.did != "" || root.missed != "": Folding {
         open: root.open;
-        VerticalLayout {
-            padding-left: 5px;
-            padding-top: 2px;
-            padding-bottom: 3px;
-            for step in root.steps: StepLine { step: step; }
+        if root.most == 0px: StepList { steps: root.steps; }
+        if root.most > 0px: Flickable {
+            height: min(root.most, long.preferred-height);
+            content-height: long.preferred-height;
+            content-y: root.follows ? min(0px, self.height - long.preferred-height) : 0px;
+            long := StepList { steps: root.steps; }
         }
     }
 }
@@ -136,7 +151,7 @@ export component RunningView inherits VerticalLayout {
         spacing: 4px;
         HorizontalLayout {
             alignment: start;
-            Disclosure { text: Running.title; open: Running.open; clicked => { Running.open = !Running.open; } }
+            Disclosure { text: Running.title; open: Running.open; clicked => { Running.open = !Running.open; Running.toggled(); } }
         }
         Folding {
             open: Running.open;

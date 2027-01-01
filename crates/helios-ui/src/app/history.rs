@@ -192,6 +192,10 @@ impl App {
     }
 
     pub(super) fn refresh_history(&self) {
+        if let Ok(model) = self.model.try_borrow() {
+            let history = self.past.history.borrow();
+            self.keep_lines_of(|id| history.find(id).is_some() || model.open_tasks().any(|task| task.id == id));
+        }
         let windows = self.windows.borrow();
         let Some(main) = &windows.main else { return };
         let model = self.model.borrow();

@@ -56,6 +56,7 @@ export component Tray inherits SystemTrayIcon {
     // What is still going on: "2 running tasks", and a line for each that stops it.
     in property <string> running-title;
     in property <[MenuLine]> running-tasks;
+    // With the number of the line, which may have moved meanwhile.
     callback stop-running(int);
     // The menu bar may be dark while the windows are light.
     property <bool> dark: Palette.color-scheme == ColorScheme.dark;
@@ -67,7 +68,7 @@ export component Tray inherits SystemTrayIcon {
         MenuSeparator { }
         if root.running-title != "": Menu {
             title: root.running-title;
-            for task[i] in root.running-tasks: MenuItem { title: task.words; enabled: task.can-stop; activated => { root.stop-running(i); } }
+            for task in root.running-tasks: MenuItem { title: task.words; enabled: task.can-stop; activated => { root.stop-running(task.id); } }
         }
         if root.running-title != "": MenuSeparator { }
         if root.running && !root.paused: MenuItem { title: "Pause   " + root.pause-keys; activated => { root.command(Command.pause); } }

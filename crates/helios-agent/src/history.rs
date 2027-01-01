@@ -213,6 +213,7 @@ impl History {
         entry.id = self.entries.iter().map(|one| one.id).max().unwrap_or(0).saturating_add(1);
         entry.request = shortened(&hidden(&entry.request), LONGEST_REQUEST);
         entry.answer = shortened(&hidden(&entry.answer), LONGEST_ANSWER);
+        entry.steps = std::mem::take(&mut entry.steps).into_iter().map(Step::kept).collect();
         entry.kept = keep != KeepHistory::Never;
         let is_kept = entry.kept;
         self.entries.push(entry);

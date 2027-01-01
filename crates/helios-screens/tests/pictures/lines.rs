@@ -69,10 +69,12 @@ pub fn history(dark: bool, scheme: slint::language::ColorScheme) {
 }
 
 pub fn status(dark: bool, scheme: slint::language::ColorScheme) {
+    let forty: Vec<StepRow> = (0..6).flat_map(|_| many()).collect();
     for (name, height, words, did, missed, steps, open, running) in [
         ("lines-status-reading", 113, "Reading Safari", "Reading the page", "", vec![step("Read a page", 0, "2 s")], false, true),
         ("lines-status-working", 113, "Thinking…", "Reading the page, clicking 2 things", "", many(), false, true),
         ("lines-status-open", 263, "Thinking…", "Reading the page, clicking 2 things", "1 did not work", many(), true, true),
+        ("lines-status-forty", 301, "Thinking…", "Reading the page, clicking 2 things", "", forty, true, true),
         ("lines-status-long-name", 113, "It is done.", LONG, "3 did not work, you said no once", many(), false, false),
     ] {
         let status = StatusWindow::new().unwrap();

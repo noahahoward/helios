@@ -1,7 +1,10 @@
 //! The grey lines, in the whole app.
 use super::*;
 use crate::Reminders;
-use helios_agent::progress::Progress;
+use helios_agent::{
+    progress::Progress,
+    trace::{End, Kind, Step},
+};
 use helios_screens::{Doings, Running};
 
 #[test]
@@ -13,8 +16,10 @@ fn says_what_was_done_and_keeps_it_with_the_task() {
     b.app.show_main(None);
     b.ask("Write to Anna", false);
     b.until("it runs", |b| b.seen().len() == 1);
-    // As whoever works on a task writes it down.
-    trace.step("You wrote \"a secret\" into \"Subject\": confirmed: the text stands there now");
+    // As whoever works on a task says it.
+    let did = |kind, app: Option<&str>| trace.did(Step { kind, app: app.map(Into::into), end: End::Worked, took: Duration::from_secs(2) });
+    did(Kind::Write, None);
+    did(Kind::Read, Some("Mail"));
     b.end.send(Phase::Reading("Mail".into())).unwrap();
     let line = |b: &Bench| b.app.status.global::<Doings>().get_did().to_string();
     b.until("the line in the present", |b| line(b) == "Writing a text, reading the window");
@@ -55,7 +60,7 @@ fn lists_what_runs_and_stops_one_thing_at_a_time() {
     assert_eq!(rows().len(), 2);
     running.invoke_stop(rows()[1].0);
     assert!(reminders.list().is_empty(), "it will not ring");
-    b.app.stop_menu_line(0);
+    b.app.stop_running(running.get_rows().row_data(0).unwrap().id);
     b.end.send(Phase::Stopped).unwrap(); // this worker only ends when it is told to
     b.until("nothing runs", |b| {
         b.app.refresh_running();
