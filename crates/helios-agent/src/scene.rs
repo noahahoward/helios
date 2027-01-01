@@ -477,7 +477,9 @@ impl Scene {
         let has_files = || self.tree.elements.iter().any(|one| one.file.is_some() && !one.in_page);
         let lies_there = |one: &Element| one.visible.is_some_and(|part| part.contains(at));
         let is_unknown = |one: &Element| one.role == Role::Row && !one.in_page && lies_there(one) && self.file_of(one).is_none();
-        end.is_none_or(|end| end.file.is_none()) && self.tree.elements.iter().chain(end).any(is_unknown) && has_files()
+        // Only the thing itself speaks for its row. What lies around the row, and has a folder, does not.
+        let speaks = |end: &Element| end.file.is_some() && !matches!(end.role, Role::List | Role::Table | Role::Area | Role::Group);
+        !end.is_some_and(speaks) && self.tree.elements.iter().chain(end).any(is_unknown) && has_files()
     }
 
     /// Whether one end of this drag lies in the row of a file whose name is scrolled out of sight. Only by its name it is taken, and takes something in.

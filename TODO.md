@@ -105,8 +105,6 @@ described picture, checking facts beside a video.
 
 ## Smaller faults
 
-- [ ] **First:** text put into a rich editor of a page (a part that can be edited, as many mail and chat sites have it) is seen there, but the page is never told, so it may be
-      missing in what is sent. Seen with `back-rich`. Such a field has to be written into by the keyboard, and "done" must not be said before the page has taken it.
 - [ ] Prove everything in `docs/proof.md` that is not proven yet, the attacks first: for each feature one case that tries to break it.
 - [ ] A text with several lines for a page is asked about as if it would be sent. Helios writes the new lines with shift+return there, which sends nothing, so the question is one too many.
 - [ ] An editor of one line in a page (a part that can be edited, and no field) gets its text as a value, and the page may not notice. Find out how browsers tell it from a field.

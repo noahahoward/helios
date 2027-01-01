@@ -228,6 +228,7 @@ const CHECK: &str = "check: ";
 fn refuses(why: &'static str) -> Problem {
     Problem::new(ErrorCode::TargetChanged).because(why)
 }
+const OUT_OF_SIGHT: &str = "the name of that file or folder is out of sight, and only by its name it can be dragged or dropped on. Scroll to it first.";
 /// Why something was not done, for the model.
 fn closed(scene: Scene) -> Outcome {
     refused(scene, crate::sign_ins::CLOSED.trim_end())
@@ -692,10 +693,7 @@ impl Hand {
             return Err(Problem::new(ErrorCode::Stopped)); // nothing moves while the user is being asked
         }
         if scene.is_name_out_of_sight(action) {
-            return Ok(refused(
-                scene,
-                "the name of that file or folder is out of sight, and only by its name it can be dragged or dropped on. Scroll to it first.",
-            ));
+            return Ok(refused(scene, OUT_OF_SIGHT));
         }
         if scene.is_closed && !matches!(action, Action::OpenApp(_)) {
             return Ok(closed(scene));
@@ -764,6 +762,9 @@ impl Hand {
                 tell_what_differs(&scene, &now, action);
                 return Ok(refused(now, "the screen changed. Look at it again."));
             };
+            if now.is_name_out_of_sight(&action) {
+                return Ok(refused(now, OUT_OF_SIGHT)); // it was scrolled while a card was open
+            }
             let second = self.judge(work, &now, &action)?;
             // The user has said yes to what stood on the screen then, and not to what stands there now.
             // One for the whole task was for this kind of thing, in this app and on this site. The page may be another one by now.
@@ -1184,7 +1185,8 @@ impl Hand {
             }
             Action::Drag { .. } => {
                 let (element, end) = (element.ok_or_else(gone)?, end.ok_or_else(gone)?);
-                let named = |one| scene.name_in_row(one).filter(|name| name.visible.is_some()).unwrap_or(one);
+                // Never the rest of a row whose name cannot be seen: `is_name_out_of_sight` has refused that.
+                let named = |one| scene.name_in_row(one).unwrap_or(one);
                 let (from, mut to) = (self.place(work, named(element))?, self.place(work, named(end))?);
                 // In a list that is put in order, something goes between two rows and not onto one. Onto a folder it goes inside.
                 let puts_in_order = element.role == Role::Row && end.role == Role::Row && element.around == end.around && scene.file_of(end).is_none();

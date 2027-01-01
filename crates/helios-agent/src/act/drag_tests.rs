@@ -970,3 +970,42 @@ fn a_change_beside_words_that_stay_is_a_change_where_nothing_is_written() {
         assert!(outcome.line.contains("looks different") || outcome.line.contains("check:"), "{}", outcome.line);
     }
 }
+
+/// The app names nothing at the place, so the list around it stands in for it, and that one has a folder. The row under the pointer is still one nobody knows.
+#[test]
+fn a_list_with_a_folder_does_not_speak_for_an_unknown_row_in_it() {
+    let folder = Folder::new("list-speaks");
+    let window = vec![
+        kept(Role::Row, "report.txt", (20.0, 60.0, 200.0, 20.0), &folder.0.join("report.txt")),
+        lies(Role::Row, "Team", (20.0, 190.0, 300.0, 20.0)),
+        kept(Role::List, "Files", (0.0, 40.0, 400.0, 500.0), &folder.0),
+    ];
+    let mut s = sees(FINDER, window);
+    let end = on_screen(ONTO);
+    s.b.screen.world().silent_at = Some(Rect::new(end.x - 5.0, end.y - 5.0, 10.0, 10.0));
+    let rule = Arc::new(std::sync::Mutex::new(String::new()));
+    let seen = rule.clone();
+    s.b.is_answered.store(true, SeqCst);
+    s.answers(Answer::No, move |request| *seen.lock().unwrap() = format!("{} {:?}", request.assessment.rule, request.facts));
+    s.click(drag(FILE, ONTO));
+    let rule = rule.lock().unwrap();
+    assert!(rule.starts_with("lands somewhere") && !rule.contains(&folder.0.display().to_string()), "{rule}");
+}
+
+/// The list is scrolled while the card is up, and the name of the folder goes out of sight.
+#[test]
+fn a_name_that_goes_out_of_sight_while_the_card_is_up_stops_it() {
+    let folder = Folder::new("scrolled");
+    for action in [drag(FILE, ONTO), Action::Drag { from: "e1".into(), to: "e2".into() }] {
+        let window = vec![
+            kept(Role::Row, "report.txt", (20.0, 60.0, 200.0, 20.0), &folder.0.join("report.txt")),
+            lies(Role::Row, "Archive", (20.0, 190.0, 400.0, 20.0)),
+            Element { depth: 1, ..kept(Role::Field, "Archive name", (30.0, 192.0, 60.0, 16.0), &folder.0.join("Archive")) },
+        ];
+        let mut s = sees(FINDER, window);
+        s.cards(Answer::Once, |screen, _| screen.world().find("Archive name").unwrap().visible = None);
+        let outcome = s.click(action.clone());
+        assert_eq!(outcome.verdict, Verdict::Refused, "{action:?}: {}", outcome.line);
+        nothing_dropped(&s, FILE, &outcome.line);
+    }
+}
