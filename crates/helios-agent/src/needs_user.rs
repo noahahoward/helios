@@ -1,6 +1,6 @@
 //! Whether a window holds something that only the user may do: a password, a code from a phone or an email, a check that they are
 //! no robot. Only what the program itself sees counts, and an ordinary page must not: a wait for it would be for nothing.
-use helios_actions::words::{ASKS_IF_HUMAN, ROBOT_CHECKS, is, plain, says};
+use helios_actions::words::{ROBOT_CHECKS, asks_if_human, claims_to_be_human, is, plain, says};
 use helios_platform::{Element, Role, State};
 
 /// What the user is needed for.
@@ -122,15 +122,15 @@ fn of(element: &Element, is_secret: bool) -> Option<Need> {
 }
 
 pub(crate) fn of_kind(element: &Element, is_secret: bool) -> Option<Need> {
-    let asks = |list| element.in_page && is_called(element, list);
+    let is_asked = || element.in_page && names(element).any(|name| claims_to_be_human(name) || asks_if_human(name));
     match element.role {
         Role::SecureField => Some(Need::Password),
         Role::Field | Role::TextArea if !is_secret => None,
         Role::Field | Role::TextArea if is_called(element, PASSWORD) => Some(Need::Password),
         Role::Field | Role::TextArea => Some(Need::Code),
-        Role::Checkbox if !element.states.contains(&State::On) && asks(ASKS_IF_HUMAN) => Some(Need::Robot),
-        Role::Heading if asks(ASKS_IF_HUMAN) => Some(Need::Robot),
-        Role::Area | Role::Group if asks(ROBOT_CHECKS) => Some(Need::Robot),
+        Role::Checkbox if !element.states.contains(&State::On) && is_asked() => Some(Need::Robot),
+        Role::Heading if is_asked() => Some(Need::Robot),
+        Role::Area | Role::Group if element.in_page && is_called(element, ROBOT_CHECKS) => Some(Need::Robot),
         _ => None,
     }
 }

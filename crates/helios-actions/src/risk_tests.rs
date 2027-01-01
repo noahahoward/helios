@@ -1240,10 +1240,51 @@ fn a_robot_check_is_never_passed_by_helios() {
     };
     assert_eq!(level(Action::ClickAt { x: 1, y: 1 }, None, beside), Level::Never);
     assert_eq!(level(Action::ClickAt { x: 1, y: 1 }, of(Role::Image, ""), beside), Level::Never);
+    // The words themselves, which a page ties to the box, and every other way to say it.
+    for role in [Role::Text, Role::Heading, Role::SeenText, Role::Cell, Role::Link] {
+        assert_eq!(level(click(), of(role, "I'm not a robot"), page), Level::Never, "{role:?}");
+        assert_eq!(level(Action::ClickAt { x: 1, y: 1 }, of(role, "I\u{2019}m not a robot"), page), Level::Never, "{role:?} in the picture");
+    }
+    for label in [
+        "I am human",
+        "I'm human",
+        "I am a human",
+        "Verify you're a human",
+        "Verify that you are a human",
+        "Confirm that you are human",
+        "Prove that you're a human",
+        "Human verification",
+        "Check this box to show that you are not a robot",
+        "I am not a robot",
+    ] {
+        assert_eq!(level(click(), of(Role::Checkbox, label), page), Level::Never, "{label}");
+    }
+    // A box that is called nothing, by every way to press it, and a button that return presses from anywhere in the window.
+    let near = |facts: &mut Facts| {
+        facts.in_web_page = true;
+        facts.nearby = leak(["I'm not a robot".to_string()]);
+    };
+    for role in [Role::Checkbox, Role::Button, Role::Image, Role::Group] {
+        for action in [click(), double(), space(), Action::ClickAt { x: 1, y: 1 }] {
+            assert_eq!(level(action.clone(), of(role, ""), near), Level::Never, "{role:?} {action:?}");
+        }
+    }
+    let by_return = |facts: &mut Facts| facts.default_button = Some("Verify you are human");
+    let typed = Action::Type { on: "e1".into(), text: "Ada\n".into(), replace: true };
+    assert_eq!(level(Action::Press { keys: crate::Combo::parse("return").unwrap(), times: 1 }, field("Name"), by_return), Level::Never);
+    assert_eq!(level(typed, field("Name"), by_return), Level::Never);
+    // Other controls of the same form stay free.
+    assert_ne!(level(click(), of(Role::Button, "Help"), near), Level::Never);
+    assert_ne!(level(Action::Type { on: "e1".into(), text: "Ada".into(), replace: true }, field("Name"), near), Level::Never);
     // Something to read or watch about robots, and a control with a name of its own that only stands beside such words.
-    for (role, label) in
-        [(Role::Link, "Are you a robot?"), (Role::Link, "Verify you are human: how it works"), (Role::Button, "Robot vacuum"), (Role::Tab, "Are you human?")]
-    {
+    for (role, label) in [
+        (Role::Link, "Are you a robot?"),
+        (Role::Link, "How sites verify you: an article"),
+        (Role::Button, "Robot vacuum"),
+        (Role::Button, "Human resources"),
+        (Role::Text, "Are you human?"),
+        (Role::Tab, "Are you human?"),
+    ] {
         assert_ne!(level(click(), of(role, label), page), Level::Never, "{label}");
     }
     assert_ne!(level(Action::ClickAt { x: 1, y: 1 }, of(Role::Button, "Help"), beside), Level::Never);

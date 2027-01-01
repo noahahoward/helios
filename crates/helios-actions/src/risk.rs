@@ -761,7 +761,7 @@ fn guards(facts: &Facts, effects: &[Effect]) -> Vec<Found> {
         ("passwords and questions of the system", Never, Security, matches!(group, Some(Group::Passwords | Group::SystemPrompt))),
         ("a password vault", Never, Security, facts.page_address.is_some_and(vaults::is_vault)),
         ("a password", Never, Credential, writes && (facts.secure_input || role == Some(Role::SecureField) || is_secret_field && !looks)),
-        (IS_A_PERSON, Never, Security, acts && passes_for_a_person(facts)),
+        (IS_A_PERSON, Never, Security, acts && passes_for_a_person(facts, effects)),
         ("the privacy page", Never, Security, settles && is_private_page),
         ("locks or logs out", Never, Security, is_key(LOCK_KEYS)),
         ("a private key", Never, Share, secrets.contains(&Secret::PrivateKey)),
@@ -791,18 +791,31 @@ fn guards(facts: &Facts, effects: &[Effect]) -> Vec<Found> {
 /// The rule for a check that somebody is a person.
 pub const IS_A_PERSON: &str = "a check that only a person may pass";
 
-/// Whether this would press a part of such a check. A link, a tab or a row with these words leads to something about it, and is none.
-fn passes_for_a_person(facts: &Facts) -> bool {
-    let asks = |text: &str| says(text, words::ASKS_IF_HUMAN) || says(text, words::ROBOT_CHECKS);
-    let is_part = |target: &Target| {
-        let is_control = !matches!(target.role, Role::Link | Role::Tab | Role::Row | Role::Cell | Role::Text | Role::Heading);
-        says(&target.around, words::ROBOT_CHECKS) || is_control && std::iter::once(&target.label).chain(&target.names).any(|name| asks(name))
+/// Whether this would press a part of such a check: what is acted on, what is pressed by it, such as the button that return presses, or a thing without a
+/// name that stands beside such words. A link, a tab or a row that leads to something about it is none.
+fn passes_for_a_person(facts: &Facts, effects: &[Effect]) -> bool {
+    let is_part = |role: Role, leads_to: &str, text: &str| {
+        let is_control = !matches!(role, Role::Link | Role::Tab | Role::Row | Role::Cell | Role::Text | Role::SeenText | Role::Heading);
+        let leads_away = matches!(role, Role::Tab | Role::Row) || role == Role::Link && !leads_to.is_empty();
+        words::claims_to_be_human(text) && !leads_away || is_control && (words::asks_if_human(text) || says(text, words::ROBOT_CHECKS))
     };
-    // A bare box in the picture is called by the words beside it.
-    let is_drawn = matches!(facts.action, Action::ClickAt { .. } | Action::DragAt { .. })
-        && facts.target.is_none_or(is_nameless)
-        && facts.drawn.into_iter().chain(facts.drawn_around.iter().map(String::as_str)).any(asks);
-    facts.target.into_iter().chain(facts.end).any(is_part) || is_drawn
+    let is_target = |target: &Target| {
+        says(&target.around, words::ROBOT_CHECKS)
+            || std::iter::once(&target.label).chain(&target.names).any(|name| is_part(target.role, &target.leads_to, name))
+    };
+    let is_pressed = |effect: &Effect| {
+        let Press(name) = effect else { return false };
+        std::iter::once(name.label).chain(name.others.iter().map(String::as_str)).any(|text| is_part(name.role, name.leads_to, text))
+    };
+    let is_bare = |target: &Target| is_nameless(target) && !matches!(target.role, Role::Field | Role::TextArea | Role::SecureField);
+    let beside = facts.drawn.into_iter().chain(facts.drawn_around.iter().chain(facts.nearby).map(String::as_str));
+    let is_beside = match facts.target {
+        Some(target) => is_bare(target),
+        None => matches!(facts.action, Action::ClickAt { .. } | Action::DragAt { .. }),
+    };
+    facts.target.into_iter().chain(facts.end).any(is_target)
+        || effects.iter().any(is_pressed)
+        || is_beside && beside.into_iter().any(|text| words::claims_to_be_human(text) || says(text, words::ROBOT_CHECKS))
 }
 
 /// In its own window a model may turn to another page and scroll there, and nothing else: no card, no switch, no permission and no key. What is not on

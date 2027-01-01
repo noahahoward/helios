@@ -74,10 +74,25 @@ pub const PASTE: &str = "paste|paste item|paste items|paste and match style|move
 /// Fields that hold a secret although they look like any other.
 pub const SECRET_FIELDS: &str = "password|passcode|pin|cvc|cvv|security code|verification code|one time code|passphrase|secret|otp|recovery code";
 
-/// What a page asks of whoever is to show that they are a person. Only the user may answer that.
-pub const ASKS_IF_HUMAN: &str = "verify you are human|verify you are a human|verify that you are human|verify you're human|verifying you are human|\
-confirm you are human|confirm you are a human|confirm you're human|prove you are human|prove you are a human|prove you're human|i'm not a robot|\
-i am not a robot|confirm you are not a robot|prove you are not a robot|are you a robot|are you human|are you a human";
+/// Whether this is what somebody says or does to show that they are a person: "I'm not a robot", "Verify that you're a human". By what it says and
+/// not by whole phrases, because every page words it in its own way.
+pub fn claims_to_be_human(text: &str) -> bool {
+    const ASKS: [&str; 9] = ["verify", "verifying", "confirm", "confirming", "prove", "show", "check", "checking", "ensure"];
+    let text = as_said(text);
+    let has = |phrase: &str| text.contains(&format!(" {phrase} "));
+    let is_claim = ["i am human", "i am not robot", "human verification", "verify human"].into_iter().any(has);
+    is_claim || ASKS.into_iter().any(has) && ["you are human", "you are not robot", "you are person", "you are real person"].into_iter().any(has)
+}
+/// The same as a question. On a control it is one of these checks, and elsewhere perhaps the name of a film.
+pub fn asks_if_human(text: &str) -> bool {
+    let text = as_said(text);
+    ["are you human", "are you robot"].into_iter().any(|phrase| text.contains(&format!(" {phrase} ")))
+}
+fn as_said(text: &str) -> String {
+    let words = plain(text).replace("i'm", "i am").replace("you're", "you are");
+    let words: Vec<_> = words.split_whitespace().filter(|word| !["a", "an", "the", "that"].contains(word)).collect();
+    format!(" {} ", words.join(" "))
+}
 /// The frames of the checks themselves. Not "reCAPTCHA" alone: so is the badge called that stays on a page for ever.
 pub const ROBOT_CHECKS: &str = "recaptcha challenge|hcaptcha security challenge|cloudflare security challenge";
 
