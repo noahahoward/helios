@@ -97,6 +97,7 @@ described picture, checking facts beside a video.
 
 ## Smaller faults
 
+- [ ] A built-in search whose results are all the user wants says so without looking at the page, also if a robot check stands there.
 - [ ] The wait for a sign-in on real pages: one with a password, one with a code in single boxes, one with a robot check, and a long page on which nothing changes afterwards. And by voice.
 - [ ] "Undo that" for typed text in real apps: a mail, a form on a web page, and two conversations of one messaging app that look alike.
 - [ ] "Make me a beat" on a real screen: a new track and a fitting sound work. Reading the beat failed once; it listens on now instead of giving up, and that has to be tried. The names of the

@@ -27,7 +27,10 @@ pub(super) enum Reached {
 
 enum Came {
     There(App, Box<Scene>),
-    Not,
+    /// With whether that was in a private window. Where nothing can be told about it, it counts as one.
+    Not {
+        is_private: bool,
+    },
     Unseen,
 }
 
@@ -70,6 +73,7 @@ impl Answers {
         let last = lock(&self.talk).last_way.take().filter(|(_, when)| when.elapsed() < GOES_ON);
         let says_so = looks::corrects(request) || request.to_lowercase().split(|sign: char| !sign.is_alphanumeric()).any(|word| word == "wrong");
         if let Some((way, _)) = last.filter(|_| says_so) {
+            // Not private: a way that was taken in a private window is never the last one.
             self.did_not_work(&way, false);
             self.journal.note("helios", || "a learned shortcut was wrong".into());
         }
@@ -113,13 +117,13 @@ impl Answers {
         let came = match told {
             Ok(told) if told.is_done => self.results_come(screen, way, &find.what, stop)?,
             Err(problem) if problem.code == ErrorCode::Stopped => return Err(problem),
-            _ => Came::Not,
+            _ => Came::Not { is_private: true },
         };
         let (browser, scene) = match came {
             Came::There(browser, scene) => (browser, scene),
-            Came::Not => {
+            Came::Not { is_private } => {
                 self.journal.note("helios", || "a learned shortcut did not work, so the ordinary way".into());
-                self.did_not_work(way, false);
+                self.did_not_work(way, is_private);
                 return Ok(Reached::Not);
             }
             // Nobody can see the page, so nothing is said about the way.
@@ -170,7 +174,7 @@ impl Answers {
             if Instant::now() >= end {
                 return Ok(match last {
                     Some((app, scene)) if needs_user::needed(&scene.tree.elements).is_some() => Came::There(app, Box::new(scene)),
-                    Some(_) => Came::Not,
+                    Some((_, scene)) => Came::Not { is_private: shortcuts::is_secretive(&scene.tree) },
                     None => Came::Unseen,
                 });
             }

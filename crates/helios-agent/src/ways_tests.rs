@@ -256,6 +256,31 @@ fn a_failure_where_nothing_may_be_kept_writes_nothing() {
     }
 }
 
+/// The results never come, and what is there instead is in a private window.
+#[test]
+fn another_page_in_a_private_window_writes_nothing() {
+    let b = learned("way-shy-elsewhere");
+    b.screen.world().tree.window.as_mut().unwrap().title = "Allrecipes (Incognito)".into();
+    let before = file(&b);
+    opens(&b, HOME, "Allrecipes");
+    from_here(&b, "find pasta on allrecipes");
+    assert_eq!((b.did(), file(&b)), (vec![PASTA.to_string()], before.clone()));
+    from_here(&b, "find pasta on allrecipes");
+    assert_eq!((b.did(), file(&b)), (vec![], before), "it is not tried again");
+}
+
+/// A way taken in a private window is not kept in mind, so what is said about it afterwards writes nothing either.
+#[test]
+fn what_is_called_wrong_in_a_private_window_writes_nothing() {
+    let b = learned("way-shy-wrong");
+    b.screen.world().tree.window.as_mut().unwrap().title = "Pasta (Incognito)".into();
+    let before = file(&b);
+    opens(&b, AGAIN, "Pasta");
+    from_here(&b, "find pasta on allrecipes");
+    from_here(&b, "no, that was wrong");
+    assert_eq!(file(&b), before);
+}
+
 /// What is left alone in memory is not written out with the next thing that is saved.
 #[test]
 fn what_is_only_left_alone_is_not_saved_later() {
