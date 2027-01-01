@@ -17,6 +17,8 @@ use std::{
 const AWAY: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 30_000 });
 /// How long the server may be silent. A small one at home reads a long request for a while.
 const SILENCE: Duration = Duration::from_secs(300);
+/// The same for a server of the user's own while a model here could do it. Whoever depends on Helios must not sit before a dead one for minutes.
+const OWN_SILENCE: Duration = Duration::from_millis(if cfg!(test) { 150 } else { 20_000 });
 /// Bytes of one line and of a whole answer. An honest one has a hundredth of it.
 const LONGEST_LINE: usize = 4_000_000;
 const LONGEST_ANSWER: usize = 64_000_000;
@@ -67,6 +69,9 @@ impl Engines {
         match distant.take() {
             Some(mut distant) => {
                 distant.own = distant.works.then(|| self.own.clone());
+                if distant.works && is_here {
+                    distant.patience = OWN_SILENCE;
+                }
                 Ok(Engine::Outside(distant))
             }
             None => self.here(),
@@ -176,7 +181,8 @@ impl Engine {
     }
 
     pub fn ask(&self, messages: &[Message], limit: u32, form: &Form, stop: (&StopSignal, StopToken), tell: &mut dyn FnMut(&str)) -> Result<Answer> {
-        self.ask_within(SILENCE, messages, limit, form, stop, tell)
+        let patience = if let Self::Outside(distant) = self { distant.patience } else { SILENCE };
+        self.ask_within(patience, messages, limit, form, stop, tell)
     }
 
     /// The same, but a server outside may be silent no longer than `quiet`.
@@ -199,7 +205,7 @@ impl Engine {
                     match &answer {
                         Ok(_) => (own.gone, own.is_told, own.replies) = (None, false, own.replies + 1),
                         // Who was given only a short while for one small thing may just be busy.
-                        Err(problem) if problem.code == ErrorCode::OutsideUnreachable && quiet >= SILENCE => {
+                        Err(problem) if problem.code == ErrorCode::OutsideUnreachable && quiet >= distant.patience => {
                             let who = distant.recipient();
                             // Another one than before is news to the user again.
                             own.is_told &= own.gone.as_ref().is_some_and(|(before, _)| *before == who);
@@ -224,6 +230,8 @@ pub struct Distant {
     notice: String,
     /// Where it is noted whether a server of the user's own answers.
     own: Option<Arc<Mutex<Own>>>,
+    /// How long it may be silent.
+    patience: Duration,
 }
 
 impl Distant {
@@ -238,6 +246,7 @@ impl Distant {
             name: outside.name(),
             sees: outside.sees(),
             works: outside.works(),
+            patience: SILENCE,
             notice: outside.notice()?,
             outside: outside.clone(),
             own: None,
@@ -582,6 +591,19 @@ mod tests {
         let (engine, stop) = (b.engines.choose().unwrap(), (&b.signal, b.signal.token()));
         let slow = engine.ask_within(Duration::from_millis(30), &[Message::new(Speaker::User, "x")], 10, &form, stop, &mut |_| ());
         assert_eq!((slow.unwrap_err().code, b.engines.stands_in()), (ErrorCode::OutsideUnreachable, false));
+    }
+
+    /// It takes the question and says nothing, like a machine that has hung itself up.
+    #[test]
+    fn a_server_of_ones_own_that_says_nothing_is_given_up_on_soon() {
+        let b = Bench::own("own-silent", &[]);
+        let began = Instant::now();
+        assert_eq!(b.hello().unwrap_err().code, ErrorCode::OutsideUnreachable);
+        assert!(began.elapsed() < Duration::from_secs(5) && b.engines.stands_in());
+        // With nobody here who could do it, waiting is better than nothing.
+        b.engines.keeper.choose(None);
+        let Engine::Outside(distant) = b.engines.choose().unwrap() else { panic!() };
+        assert_eq!(distant.patience, SILENCE);
     }
 
     #[test]

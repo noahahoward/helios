@@ -1,2 +1,2 @@
 // The version About shows. Bump it with every push, see CLAUDE.md. The build number is the commit count.
-MARKETING_VERSION = 0.29.1
+MARKETING_VERSION = 0.30.0

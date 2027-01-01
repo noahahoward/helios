@@ -1728,7 +1728,7 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "helios"
-version = "0.29.1"
+version = "0.30.0"
 dependencies = [
  "helios-actions",
  "helios-agent",
@@ -1748,14 +1748,14 @@ dependencies = [
 
 [[package]]
 name = "helios-actions"
-version = "0.29.1"
+version = "0.30.0"
 dependencies = [
  "helios-core",
 ]
 
 [[package]]
 name = "helios-agent"
-version = "0.29.1"
+version = "0.30.0"
 dependencies = [
  "helios-actions",
  "helios-core",
@@ -1768,7 +1768,7 @@ dependencies = [
 
 [[package]]
 name = "helios-connect"
-version = "0.29.1"
+version = "0.30.0"
 dependencies = [
  "helios-core",
  "helios-engine",
@@ -1781,7 +1781,7 @@ dependencies = [
 
 [[package]]
 name = "helios-controller"
-version = "0.29.1"
+version = "0.30.0"
 dependencies = [
  "helios-actions",
  "helios-core",
@@ -1795,21 +1795,21 @@ dependencies = [
 
 [[package]]
 name = "helios-core"
-version = "0.29.1"
+version = "0.30.0"
 dependencies = [
  "getrandom 0.3.4",
 ]
 
 [[package]]
 name = "helios-download"
-version = "0.29.1"
+version = "0.30.0"
 dependencies = [
  "ureq",
 ]
 
 [[package]]
 name = "helios-engine"
-version = "0.29.1"
+version = "0.30.0"
 dependencies = [
  "getrandom 0.3.4",
  "helios-core",
@@ -1820,7 +1820,7 @@ dependencies = [
 
 [[package]]
 name = "helios-fast"
-version = "0.29.1"
+version = "0.30.0"
 dependencies = [
  "helios-actions",
  "helios-core",
@@ -1830,7 +1830,7 @@ dependencies = [
 
 [[package]]
 name = "helios-fixture"
-version = "0.29.1"
+version = "0.30.0"
 dependencies = [
  "block2 0.6.2",
  "helios-core",
@@ -1842,11 +1842,11 @@ dependencies = [
 
 [[package]]
 name = "helios-guard"
-version = "0.29.1"
+version = "0.30.0"
 
 [[package]]
 name = "helios-mac"
-version = "0.29.1"
+version = "0.30.0"
 dependencies = [
  "block2 0.6.2",
  "dispatch2",
@@ -1872,7 +1872,7 @@ dependencies = [
 
 [[package]]
 name = "helios-mcp"
-version = "0.29.1"
+version = "0.30.0"
 dependencies = [
  "helios-core",
  "helios-platform",
@@ -1880,7 +1880,7 @@ dependencies = [
 
 [[package]]
 name = "helios-models"
-version = "0.29.1"
+version = "0.30.0"
 dependencies = [
  "helios-core",
  "helios-platform",
@@ -1890,7 +1890,7 @@ dependencies = [
 
 [[package]]
 name = "helios-platform"
-version = "0.29.1"
+version = "0.30.0"
 dependencies = [
  "helios-actions",
  "helios-core",
@@ -1899,7 +1899,7 @@ dependencies = [
 
 [[package]]
 name = "helios-screens"
-version = "0.29.1"
+version = "0.30.0"
 dependencies = [
  "slint",
  "slint-build",
@@ -1907,7 +1907,7 @@ dependencies = [
 
 [[package]]
 name = "helios-test"
-version = "0.29.1"
+version = "0.30.0"
 dependencies = [
  "helios-core",
  "helios-platform",
@@ -1916,7 +1916,7 @@ dependencies = [
 
 [[package]]
 name = "helios-ui"
-version = "0.29.1"
+version = "0.30.0"
 dependencies = [
  "helios-actions",
  "helios-agent",
@@ -1933,7 +1933,7 @@ dependencies = [
 
 [[package]]
 name = "helios-voice"
-version = "0.29.1"
+version = "0.30.0"
 dependencies = [
  "helios-core",
  "helios-platform",
@@ -1943,7 +1943,7 @@ dependencies = [
 
 [[package]]
 name = "helios-voiceprint"
-version = "0.29.1"
+version = "0.30.0"
 
 [[package]]
 name = "hermit-abi"
@@ -6314,7 +6314,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.29.1"
+version = "0.30.0"
 dependencies = [
  "helios-core",
 ]

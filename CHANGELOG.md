@@ -4,9 +4,15 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
-## 0.29.1 — 2027-01-01
-- Fixed: with autonomy on **Low**, where Helios asks before every step, a web page could still open without a question when it was part of a longer order. With
-  Medium and High nothing changes.
+## 0.30.0 — 2027-01-01
+- **Helios can wait for its name.** With "Always listen for Helios" under Settings → Voice you say "Helios, open my mail" without pressing anything. What is said
+  without its name is not kept and not acted on. It is off until you switch it on, a small light shows that it listens, and the stop key ends it.
+- **Time to speak.** Whoever needs longer between words can have Helios wait for one and a half or three seconds before a sentence counts as finished. "Stop" works at once
+  all the same.
+- **Your own server.** A model on a server of yours can now work in your apps, and not only talk. You say under Advanced that the server is your own, read what is sent
+  there, and agree. If it cannot be reached or says nothing, the model on your Mac does it, and Helios tells you.
+- The bottom left corner no longer opens Helios unless you switch that on. It was easily hit by accident.
+- Fixed: with autonomy on **Low**, where Helios asks before every step, a web page could still open without a question when it was part of a longer order.
 
 ## 0.29.0 — 2027-01-01
 - **Much faster with several things at once.** "Pause this, switch tabs and play" is planned as a whole and done in one go. In our tests such an order takes one

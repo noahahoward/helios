@@ -1,3 +1,3 @@
 <!-- Two plain sentences saying what THIS update is. They open the release notes on GitHub.
      Rewrite them on every push. Say what changed for the person using the app, not how it was done. -->
-If you have Helios ask before every step, it now also asks before it opens a web page within a longer order. Nothing else changes.
+Helios can now wait for its name, so you can start without pressing anything, and it gives you more time to speak if you want it. A model on your own server can do the work in your apps.
