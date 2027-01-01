@@ -118,8 +118,12 @@ fn check(root: &Path) -> Vec<String> {
     }
     let packages = read(&Json::parse(&output.stdout).expect("cargo writes JSON"));
     let mut problems = rules(&packages);
-    if !forbids_unsafe(&fs::read_to_string(root.join("Cargo.toml")).unwrap_or_default()) {
+    let workspace = fs::read_to_string(root.join("Cargo.toml")).unwrap_or_default();
+    if !forbids_unsafe(&workspace) {
         problems.push("the workspace does not forbid unsafe code".into());
+    }
+    if turns_on_debug_in_release(&workspace) {
+        problems.push("a profile of the workspace switches debug assertions".into());
     }
     for package in packages.values().filter(|p| p.ours) {
         problems.extend(sources(&package.name, &package.folder));
@@ -250,6 +254,7 @@ fn sources(name: &str, folder: &Path) -> Vec<String> {
     }
     for file in files(folder) {
         let text = fs::read_to_string(&file).unwrap_or_default();
+        problems.extend(replay_rules(name, &file, &text));
         // The tests of the cages open a door on this computer, to prove that nobody in a cage gets through it.
         let tests_cages = MAY_USE_UNSAFE.contains(&name) && file.ends_with("tests/cages.rs");
         if name != "xtask" && !MAY_GO_ONLINE.contains(&name) && !tests_cages {
@@ -275,6 +280,24 @@ fn sources(name: &str, folder: &Path) -> Vec<String> {
     problems
 }
 
+/// Kept answers of a model are for trials. They must not be in a finished build: there, nothing that lies in a folder may speak for the model.
+fn replay_rules(name: &str, file: &Path, text: &str) -> Vec<String> {
+    let is_engine = |end: &str| name == "helios-engine" && file.ends_with(end);
+    let mut problems = vec![];
+    if is_engine("src/lib.rs") && text.contains("mod replay;") && !text.contains("#[cfg(all(unix, debug_assertions))]\npub mod replay;") {
+        problems.push(format!("{} builds the kept answers into a finished build", file.display()));
+    }
+    if name != "xtask" && !is_engine("src/replay.rs") && text.contains("HELIOS_REPLAY") {
+        problems.push(format!("{} listens to HELIOS_REPLAY itself", file.display()));
+    }
+    problems
+}
+
+/// No profile may switch on what only debug builds have.
+fn turns_on_debug_in_release(workspace: &str) -> bool {
+    workspace.lines().any(|line| line.trim_start().starts_with("debug-assertions"))
+}
+
 /// The lint itself, once for all.
 fn forbids_unsafe(workspace: &str) -> bool {
     let lints = workspace.split("[workspace.lints.rust]").nth(1).unwrap_or_default().split("\n[").next().unwrap_or_default();
@@ -284,6 +307,21 @@ fn forbids_unsafe(workspace: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kept_answers_are_in_no_finished_build() {
+        let wrong = |name: &str, file: &str, text: &str| !replay_rules(name, Path::new(file), text).is_empty();
+        let gated = "#[cfg(all(unix, debug_assertions))]\npub mod replay;\n";
+        assert!(!wrong("helios-engine", "crates/helios-engine/src/lib.rs", gated));
+        assert!(wrong("helios-engine", "crates/helios-engine/src/lib.rs", "pub mod replay;\n"));
+        assert!(wrong("helios-engine", "crates/helios-engine/src/lib.rs", "#[cfg(unix)]\npub mod replay;\n"));
+        assert!(!wrong("helios-engine", "crates/helios-engine/src/replay.rs", "var_os(\"HELIOS_REPLAY\")"));
+        assert!(wrong("helios-engine", "crates/helios-engine/src/keeper.rs", "var_os(\"HELIOS_REPLAY\")"));
+        assert!(wrong("helios-ui", "crates/helios-ui/src/replay.rs", "var_os(\"HELIOS_REPLAY\")"));
+        // Nothing may switch the checks of a debug build on in a finished one.
+        assert!(turns_on_debug_in_release("[profile.release]\ndebug-assertions = true\n"));
+        assert!(!turns_on_debug_in_release("[profile.release]\nlto = true\n"));
+    }
 
     fn world(entries: &[(&str, bool, &str, &[&str])]) -> BTreeMap<String, Package> {
         let package = |(name, ours, licence, uses): &(&str, bool, &str, &[&str])| {

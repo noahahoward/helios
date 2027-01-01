@@ -1,5 +1,7 @@
 //! Loads the model when somebody needs it and lets it go soon afterwards. While the user just uses the computer, nothing is
 //! loaded.
+#[cfg(debug_assertions)]
+use crate::replay::Replay;
 use crate::{
     chat::{self, Answer, Form, Message, Speaker, Way},
     http,
@@ -68,6 +70,9 @@ struct Inner {
     rooms: u32,
     /// The run whose engine has ended by itself.
     fell: Option<u64>,
+    /// A request was not among the kept answers, so from now on the model is loaded as always.
+    #[cfg(debug_assertions)]
+    is_missed: bool,
 }
 
 type Fits = Box<dyn Fn(&Model) -> Result<u64> + Send + Sync>;
@@ -80,6 +85,8 @@ struct Shared {
     fits: Fits,
     /// The engine gets a second slot.
     beside: bool,
+    #[cfg(debug_assertions)]
+    replay: Option<Arc<Replay>>,
     inner: Mutex<Inner>,
     changed: Condvar,
 }
@@ -96,8 +103,30 @@ fn secret() -> String {
 impl Keeper {
     /// `folder` is for the socket, the key and the log; `engine` is the program.
     pub fn new(cages: Arc<dyn Cages>, engine: PathBuf, folder: PathBuf, fits: impl Fn(&Model) -> Result<u64> + Send + Sync + 'static) -> Self {
-        let inner = Inner { model: None, state: State::Off, run: 0, child: None, users: 0, until: Instant::now(), way: None, rooms: 0, fell: None };
-        Self(Arc::new(Shared { cages, engine, folder, fits: Box::new(fits), beside: false, inner: Mutex::new(inner), changed: Condvar::new() }))
+        let inner = Inner {
+            model: None,
+            state: State::Off,
+            run: 0,
+            child: None,
+            users: 0,
+            until: Instant::now(),
+            way: None,
+            rooms: 0,
+            fell: None,
+            #[cfg(debug_assertions)]
+            is_missed: false,
+        };
+        Self(Arc::new(Shared {
+            cages,
+            engine,
+            folder,
+            fits: Box::new(fits),
+            beside: false,
+            #[cfg(debug_assertions)]
+            replay: Replay::from_env(),
+            inner: Mutex::new(inner),
+            changed: Condvar::new(),
+        }))
     }
 
     /// With a second slot, `ask_beside` is answered while `ask` still writes. Set it before the keeper is handed to anybody.
@@ -110,8 +139,26 @@ impl Keeper {
         self.0.inner.lock().unwrap_or_else(|broken| broken.into_inner())
     }
 
+    /// Answers from this folder instead of the model where it can, see `replay`.
+    #[cfg(debug_assertions)]
+    pub fn with_replay(mut self, replay: Arc<Replay>) -> Self {
+        Arc::get_mut(&mut self.0).expect("nobody else has it yet").replay = Some(replay);
+        self
+    }
+
     pub fn state(&self) -> State {
-        self.inner().state.clone()
+        let inner = self.inner();
+        if self.pretends(&inner) { State::Ready } else { inner.state.clone() }
+    }
+
+    /// Whether answers may still all come from the kept ones, so that a model that is not loaded counts as ready.
+    #[cfg(debug_assertions)]
+    fn pretends(&self, inner: &Inner) -> bool {
+        self.0.replay.is_some() && !inner.is_missed && inner.rooms == 0 && inner.model.is_some() && inner.state == State::Off
+    }
+    #[cfg(not(debug_assertions))]
+    fn pretends(&self, _: &Inner) -> bool {
+        false
     }
     pub fn model(&self) -> Option<Model> {
         self.inner().model.clone()
@@ -127,6 +174,10 @@ impl Keeper {
         if inner.model != model {
             inner.model = model;
             inner.way = None;
+            #[cfg(debug_assertions)]
+            {
+                inner.is_missed = false;
+            }
             self.let_go(inner);
         }
     }
@@ -168,7 +219,7 @@ impl Keeper {
     }
 
     fn begin(&self, mut inner: MutexGuard<'_, Inner>) {
-        if inner.rooms > 0 || matches!(inner.state, State::Loading | State::Ready) {
+        if inner.rooms > 0 || matches!(inner.state, State::Loading | State::Ready) || self.pretends(&inner) {
             return;
         }
         let Some(model) = inner.model.clone() else { return };
@@ -311,7 +362,7 @@ impl Keeper {
     /// Something else than words, such as speech: the whole reply to one request, at most so many bytes.
     pub(crate) fn fetch(&self, path: &str, body: &str, most: u64, stop: (&StopSignal, StopToken)) -> Result<Vec<u8>> {
         self.open();
-        let reply = self.ready(stop).and_then(|()| {
+        let reply = self.really_ready(stop).and_then(|()| {
             let key = fs::read_to_string(self.key_file()).map_err(|problem| Problem::new(ErrorCode::EngineMissing).because(problem.kind()))?;
             let reply = http::send(http::connect(&self.socket(), SILENCE)?, &key, path, Some(body))?;
             if reply.status == 200 { crate::speech::read_all(reply, most) } else { Err(Problem::new(ErrorCode::EngineRefused).because(reply.status)) }
@@ -338,7 +389,7 @@ impl Keeper {
     pub fn ask_beside(&self, messages: &[Message], limit: u32, form: &Form, stop: (&StopSignal, StopToken), tell: &mut dyn FnMut(&str)) -> Result<Answer> {
         let run = {
             let mut inner = self.inner();
-            if inner.state != State::Ready {
+            if inner.state != State::Ready && !self.pretends(&inner) {
                 return Err(Problem::new(ErrorCode::NoModel));
             }
             inner.users += 1;
@@ -390,6 +441,9 @@ impl Keeper {
         }
         loop {
             signal.check(token)?;
+            if self.pretends(&inner) {
+                return Ok(());
+            }
             match &inner.state {
                 State::Ready => return Ok(()),
                 State::Failed(problem) => return Err(problem.clone()),
@@ -399,6 +453,27 @@ impl Keeper {
             let waited = self.0.changed.wait_timeout(inner, Duration::from_millis(50));
             inner = waited.unwrap_or_else(|broken| broken.into_inner()).0;
         }
+    }
+
+    /// Loads the model also where kept answers have made it look ready, and waits for it.
+    fn really_ready(&self, stop: (&StopSignal, StopToken)) -> Result<()> {
+        #[cfg(debug_assertions)]
+        if self.0.replay.is_some() {
+            let mut inner = self.inner();
+            inner.is_missed = true;
+            self.begin(inner);
+        }
+        self.ready(stop)
+    }
+
+    /// What tells one model's kept answers from another's: the request does not say which model it is for.
+    #[cfg(debug_assertions)]
+    fn identity(&self) -> String {
+        let size = |file: &Path| fs::metadata(file).map_or(0, |file| file.len());
+        let Some(model) = self.model() else { return String::new() };
+        let weights: u64 = parts(&model.weights).iter().map(|part| size(part)).sum();
+        let vision = model.vision.as_ref().map(|file| (file.file_name(), size(file)));
+        format!("{} {:?} {weights} {vision:?} {:?} engine {}", model.name, model.weights.file_name(), model.repairs, size(&self.0.engine))
     }
 
     /// Tries out once how this model takes a form.
@@ -437,6 +512,19 @@ impl Keeper {
         (signal, token): (&StopSignal, StopToken),
         tell: &mut dyn FnMut(&str),
     ) -> Result<Answer> {
+        #[cfg(debug_assertions)]
+        if let Some(replay) = &self.0.replay {
+            signal.check(token)?;
+            if let Some(answer) = replay.find(&self.identity(), &body) {
+                tell(&answer.text);
+                return Ok(answer);
+            }
+            // One word is only ever asked for to read ahead, and it is thrown away: no reason to load anything.
+            if limit == 1 && self.pretends(&self.inner()) {
+                return Ok(Answer::default());
+            }
+            self.really_ready((signal, token))?;
+        }
         let key = fs::read_to_string(self.key_file()).map_err(|problem| Problem::new(ErrorCode::EngineMissing).because(problem.kind()))?;
         let stream = http::connect(&self.socket(), SILENCE)?;
         // Before anything is sent: the engine reads for a while before it says its first word, and a stop must not wait for that.
@@ -460,7 +548,12 @@ impl Keeper {
             Ok(true)
         })?;
         #[cfg(debug_assertions)]
-        keep_turn(&body, &answer.text);
+        {
+            keep_turn(&body, &answer.text);
+            if let Some(replay) = self.0.replay.as_ref().filter(|_| limit > 1) {
+                replay.keep(&self.identity(), &body, &answer);
+            }
+        }
         Ok(answer)
     }
 }

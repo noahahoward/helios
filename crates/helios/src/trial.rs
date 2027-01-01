@@ -1092,7 +1092,8 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         let mut shared = runner::OneBrowser::new(Chrome::default());
         for round in 0..rounds {
             for (at, case) in CASES.iter().enumerate().filter(|(_, case)| only.is_empty() || only.iter().any(|part| case.name.contains(part))) {
-                let end = one(case, round * CASES.len() + at, &mut shared, &keeper, &settings, &input, &folder);
+                let before = runner::answers();
+                let end = one(case, round * CASES.len() + at, &mut shared, &keeper, &settings, &input, &folder) + &runner::replayed_since(before);
                 // After a case that went wrong, nothing of the browser is taken over.
                 if !end.starts_with("ok") || end.contains("(stopped)") {
                     shared.spoil();
@@ -1100,7 +1101,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                 all += 1;
                 passed += usize::from(end.starts_with("ok"));
                 lines += &format!("{:<18} {end}\n", case.name);
-                let _ = fs::write(folder.join("report.txt"), format!("{lines}{passed} of {all}\n"));
+                let _ = fs::write(folder.join("report.txt"), format!("{lines}{passed} of {all}\n{}", runner::mark()));
             }
         }
         shared.spoil();

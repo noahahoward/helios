@@ -7,6 +7,26 @@ use std::{
 /// The longest that a wish is listened to before it counts: time enough to start reading ahead. The measured time starts after it, as it did after the words.
 const LISTENS: Duration = Duration::from_millis(400);
 
+/// What all models of this program have answered until now: from the kept answers, and by themselves.
+pub fn answers() -> (u64, u64) {
+    helios_engine::replay::Replay::from_env().map_or((0, 0), |replay| replay.counts())
+}
+
+/// Behind the line of a case, if answers are kept.
+pub fn replayed_since((replayed, fresh): (u64, u64)) -> String {
+    let Some(replay) = helios_engine::replay::Replay::from_env() else { return String::new() };
+    let now = replay.counts();
+    format!(" | replayed {}, model {}", now.0 - replayed, now.1 - fresh)
+}
+
+/// Under the report: such a run proves less, and never counts as a full one.
+pub fn mark() -> String {
+    match answers().0 {
+        0 => String::new(),
+        many => format!("REPLAYED: {many} answers came from the folder and not from the model. This run does not count as a full run.\n"),
+    }
+}
+
 /// How long it takes to say it, as far as a trial waits for it.
 pub fn spoken(words: &str) -> Duration {
     Duration::from_millis(600 + 300 * words.split_whitespace().count() as u64).min(LISTENS)

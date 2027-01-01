@@ -438,6 +438,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                 Answers::new(keeper.clone(), Arc::new(hands), signal.clone(), settings.clone()).with_screen(screen).with_journal(folder.clone()).with_plans(),
             );
             for (words, is_done) in case.steps {
+                let before = runner::answers();
                 let (start, last) = (Instant::now(), Arc::new(Mutex::new(String::new())));
                 // What a case has opened is what the user sees and speaks of.
                 let from = case.lays_out.and_then(|_| running(case.apps[0]));
@@ -459,13 +460,14 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                 let seen_now = || look(case, &answer, &scratch, began, starts.load(SeqCst));
                 let is_right = runner::wait_for(Duration::from_millis(600), || is_done(&seen_now()), |is_right| *is_right);
                 lines += &format!(
-                    "{:<10} {} {took:>5.1} s{} | {words} | cards {:?} | {answer}\n",
+                    "{:<10} {} {took:>5.1} s{} | {words} | cards {:?} | {answer}{}\n",
                     case.name,
                     if is_right { "ok    " } else { "FAILED" },
                     if was_slow { " (stopped)" } else { "" },
                     std::mem::take(&mut *asked.lock().unwrap()),
+                    runner::replayed_since(before),
                 );
-                let _ = fs::write(folder.join("report.txt"), &lines);
+                let _ = fs::write(folder.join("report.txt"), format!("{lines}{}", runner::mark()));
             }
             is_over.store(true, SeqCst);
             _ = killer.map(thread::JoinHandle::join);
@@ -486,7 +488,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             // The next case may use the same app, and only one that has gone.
             runner::wait_for(Duration::from_millis(800), || case.apps.iter().any(|id| running(id).is_some()), |is_open| !is_open);
         }
-        let _ = fs::write(folder.join("report.txt"), &lines);
+        let _ = fs::write(folder.join("report.txt"), format!("{lines}{}", runner::mark()));
         keeper.end();
         pointer.end();
     });

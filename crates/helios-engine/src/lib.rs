@@ -10,6 +10,8 @@ pub mod keeper;
 pub mod launch;
 #[cfg(unix)]
 pub mod outside;
+#[cfg(all(unix, debug_assertions))]
+pub mod replay;
 pub mod speech;
 
 pub use chat::{Answer, Form, Message, Part, Speaker, Way};
