@@ -1319,6 +1319,9 @@ fn the_users_own_noisy_sentences_find_a_poor_microphone() {
     rig.sound(QUIET, 4_000); // the noise pauses, or nothing so faint could stand out
     assert!(rig.speaks_at(FAINT, "open the report", By::Unknown));
     assert_eq!(std::mem::take(&mut rig.orders), [Order::AddToTask("open the report".into())]);
+    // A faint stop from a stranger stops there too.
+    assert!(rig.speaks_at(FAINT, "stop", By::SomebodyElse));
+    assert_eq!(std::mem::take(&mut rig.orders), [Order::Command(Command::Stop)]);
     // A good run lifts it, and it is not told of twice.
     rig.control.set_scene(Scene::Idle);
     rig.sound(QUIET, 4_000);
