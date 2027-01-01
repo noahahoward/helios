@@ -263,7 +263,7 @@ impl Hand {
     fn not_agreed(&self, work: &mut Work, scene: &Scene, action: &Action, assessment: Assessment, stop: StopToken) -> Result<Option<Outcome>> {
         let nothing = Scene::new(scene.tree.clone());
         if assessment.level == Level::Never {
-            return Ok(Some(refused(nothing, never(assessment.category))));
+            return Ok(Some(refused(nothing, never(&assessment))));
         }
         let no = (scene.tree.app.id.clone(), assessment.category, work.by_user.len());
         if work.refused.contains(&no) {

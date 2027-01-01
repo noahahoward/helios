@@ -88,7 +88,7 @@ impl Hand {
         let doubted = std::mem::take(&mut work.has_doubts);
         let (assessment, _) = assessed?;
         if assessment.level == Level::Never {
-            return not(never(assessment.category));
+            return not(never(&assessment));
         }
         let rule = if assessment.level == Level::Low { EVERY_ONE } else { assessment.rule };
         let mut request = self.request(work, &scene, first, Assessment { level: Level::Ask, rule, ..assessment });

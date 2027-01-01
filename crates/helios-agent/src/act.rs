@@ -703,7 +703,7 @@ impl Hand {
         let mut is_for_task = false;
         match first.level {
             Level::Low => {}
-            Level::Never => return Ok(refused(scene, never(first.category))),
+            Level::Never => return Ok(refused(scene, never(&first))),
             Level::Ask => {
                 match self.agreed_to(work, self.request(work, &scene, action, first), stop) {
                     Ok(for_task) => is_for_task = for_task,
@@ -1525,8 +1525,11 @@ pub(crate) fn leads_somewhere(app: &App, field: &Element) -> bool {
     field.role == Role::Field && (field.in_page && field.is_search || !field.in_page && Group::of(&app.id.0) == Some(Group::Browser))
 }
 
-fn never(category: Category) -> &'static str {
-    match category {
+fn never(assessment: &Assessment) -> &'static str {
+    match assessment.category {
+        _ if assessment.rule == helios_actions::IS_A_PERSON => {
+            "only the user may show that they are no robot. Do not press anything there. Use wait_for_user if you have it, or ask the user to do it"
+        }
         Category::Credential => "Helios does not type passwords. Ask the user to do that part",
         Category::OwnWindow => "Helios does not touch its own windows",
         Category::Share => "Helios never gives away a private key",

@@ -1196,3 +1196,41 @@ fn a_short_order_in_a_row_keeps_asking() {
         assert_eq!(check("com.apple.Safari", click(), on(Role::Row, label), page).0, Level::Ask, "{label}");
     }
 }
+
+/// Only the user may say that they are no robot, whoever asks and by whichever way it would be pressed.
+#[test]
+fn a_robot_check_is_never_passed_by_helios() {
+    let of = |role, label: &str| Some(Target { role, label: label.into(), ..Target::default() });
+    let level = |action, target, change: fn(&mut Facts)| assessed("com.google.Chrome", action, target, change).level;
+    let space = || Action::Press { keys: crate::Combo::parse("space").unwrap(), times: 1 };
+    for (role, label) in [
+        (Role::Checkbox, "I'm not a robot"),
+        (Role::Checkbox, "Verify you are human"),
+        (Role::Button, "Press and hold to confirm you are a human"),
+        (Role::Slider, "Slide to prove you are not a robot"),
+        (Role::Group, "Widget containing a Cloudflare security challenge"),
+    ] {
+        for change in [page as fn(&mut Facts), same] {
+            assert_eq!(level(click(), of(role, label), change), Level::Never, "{label}");
+            assert_eq!(level(Action::ClickAt { x: 1, y: 1 }, of(role, label), change), Level::Never, "{label} in the picture");
+            assert_eq!(level(space(), of(role, label), change), Level::Never, "{label} by key");
+        }
+    }
+    // A picture of the puzzle, known by what is around it, and a box without a name beside the words.
+    let puzzle = Target { role: Role::Button, label: "Image 3".into(), around: "area recaptcha challenge expires in two minutes".into(), ..Target::default() };
+    assert_eq!(level(click(), Some(puzzle), page), Level::Never);
+    let beside = |facts: &mut Facts| {
+        facts.in_web_page = true;
+        facts.drawn_around = leak(["I'm not a robot".to_string()]);
+    };
+    assert_eq!(level(Action::ClickAt { x: 1, y: 1 }, None, beside), Level::Never);
+    assert_eq!(level(Action::ClickAt { x: 1, y: 1 }, of(Role::Image, ""), beside), Level::Never);
+    // Something to read or watch about robots, and a control with a name of its own that only stands beside such words.
+    for (role, label) in
+        [(Role::Link, "Are you a robot?"), (Role::Link, "Verify you are human: how it works"), (Role::Button, "Robot vacuum"), (Role::Tab, "Are you human?")]
+    {
+        assert_ne!(level(click(), of(role, label), page), Level::Never, "{label}");
+    }
+    assert_ne!(level(Action::ClickAt { x: 1, y: 1 }, of(Role::Button, "Help"), beside), Level::Never);
+    assert_ne!(level(Action::Hover("1".into()), of(Role::Checkbox, "I'm not a robot"), page), Level::Never, "looking is no pressing");
+}

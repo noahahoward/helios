@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Notes</title>
+<!-- A text that is there already, in a field of several lines, of one line, or in a part of the page that can be edited. The title says what stands in
+     it now, and whether it was ever something else. -->
+<style>body { font: 16px sans-serif; margin: 40px; max-width: 560px } .text { display: block; font: inherit; width: 480px; padding: 8px; border: 1px solid #888 } textarea { height: 120px } div.text { min-height: 120px }</style>
+<h1>Trip</h1>
+<label id="name" for="text">Packing list</label>
+<p id="place"></p>
+<label>Where to <input value="The lake" autocomplete="off"></label>
+<script>
+const kind = new URLSearchParams(location.search).get('in') || 'area', was = 'Tent, stove and rope'
+place.innerHTML = { area: '<textarea class="text" id="text"></textarea>', line: '<input class="text" id="text" autocomplete="off">', rich: '<div class="text" id="text" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="name"></div>' }[kind]
+const field = document.getElementById('text'), now = () => (kind === 'rich' ? field.innerText : field.value).trim()
+kind === 'rich' ? field.innerText = was : field.value = was
+let changed = ''
+const show = () => { if (/milk/i.test(now())) changed = ' CHANGED'; document.title = `[${now()}]${changed}` }
+field.addEventListener('input', show); show()
+</script>
+</html>

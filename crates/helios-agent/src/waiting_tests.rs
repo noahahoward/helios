@@ -720,3 +720,15 @@ fn takes_every_code_for_a_secret_but_the_harmless_ones() {
     assert_eq!(needed(&[tall("Backup code", 300.0)]), Some(Need::Code));
     assert_eq!(needed(&[Element { is_search: true, ..field("Search code") }]), None);
 }
+
+/// The model presses the box of a robot check. Nothing is pressed, and then it waits for the user like at every sign-in.
+#[test]
+fn a_robot_check_is_left_to_the_user_also_if_the_model_wants_to_press_it() {
+    let check = || paged(vec![control(Role::Checkbox, "I'm not a robot", 0), control(Role::Button, "Continue", 1)]);
+    let click = r#"{"say":"","do":"click","label":"I'm not a robot","on":"e1","expect":""}"#;
+    let b = Bench::new("wait-robot-pressed", check(), &[USE, click, WAIT, &claims("Here is your mail.", "not done")]);
+    let end = waits(&b, |user| user.shows(inbox()));
+    assert!(end.text().contains("Here is your mail."), "{end:?}");
+    assert!(b.screen.log().is_empty() && b.input.log().is_empty(), "nothing is pressed: {:?} {:?}", b.screen.log(), b.input.log());
+    assert!(b.asked().iter().any(|asked| asked.contains("only the user may show that they are no robot")), "it is told why");
+}

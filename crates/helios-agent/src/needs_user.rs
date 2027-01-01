@@ -1,6 +1,6 @@
 //! Whether a window holds something that only the user may do: a password, a code from a phone or an email, a check that they are
 //! no robot. Only what the program itself sees counts, and an ordinary page must not: a wait for it would be for nothing.
-use helios_actions::words::{is, plain, says};
+use helios_actions::words::{ASKS_IF_HUMAN, ROBOT_CHECKS, is, plain, says};
 use helios_platform::{Element, Role, State};
 
 /// What the user is needed for.
@@ -26,12 +26,6 @@ const PASSWORD: &str = "password|passcode|passphrase";
 /// These say by themselves that it is a secret, whatever else the field is called.
 const CODE: &str = "otp|totp|verification code|authentication code|security code|login code|sms code|2fa code|two factor code|digit code|\
 recovery code|cvc|cvv|card verification";
-const ASKS_IF_HUMAN: &str = "verify you are human|verify that you are human|verify you're human|verifying you are human|confirm you are human|\
-confirm you're human|prove you are human|prove you're human|i'm not a robot|i am not a robot|confirm you are not a robot|prove you are not a robot|\
-are you a robot|are you human|are you a human";
-/// The frames of the checks themselves. Not "reCAPTCHA" alone: so is the badge called that stays on a page for ever.
-const CHECKS: &str = "recaptcha challenge|hcaptcha security challenge|cloudflare security challenge";
-
 fn is_called(element: &Element, list: &str) -> bool {
     names(element).any(|name| says(name, list))
 }
@@ -136,7 +130,7 @@ pub(crate) fn of_kind(element: &Element, is_secret: bool) -> Option<Need> {
         Role::Field | Role::TextArea => Some(Need::Code),
         Role::Checkbox if !element.states.contains(&State::On) && asks(ASKS_IF_HUMAN) => Some(Need::Robot),
         Role::Heading if asks(ASKS_IF_HUMAN) => Some(Need::Robot),
-        Role::Area | Role::Group if asks(CHECKS) => Some(Need::Robot),
+        Role::Area | Role::Group if asks(ROBOT_CHECKS) => Some(Need::Robot),
         _ => None,
     }
 }

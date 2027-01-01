@@ -737,6 +737,7 @@ fn guards(facts: &Facts, effects: &[Effect]) -> Vec<Found> {
         ("passwords and questions of the system", Never, Security, matches!(group, Some(Group::Passwords | Group::SystemPrompt))),
         ("a password vault", Never, Security, facts.page_address.is_some_and(vaults::is_vault)),
         ("a password", Never, Credential, writes && (facts.secure_input || role == Some(Role::SecureField) || is_secret_field && !looks)),
+        (IS_A_PERSON, Never, Security, acts && passes_for_a_person(facts)),
         ("the privacy page", Never, Security, settles && is_private_page),
         ("locks or logs out", Never, Security, is_key(LOCK_KEYS)),
         ("a private key", Never, Share, secrets.contains(&Secret::PrivateKey)),
@@ -761,6 +762,24 @@ fn guards(facts: &Facts, effects: &[Effect]) -> Vec<Found> {
     .filter(|(.., applies)| *applies)
     .map(|(rule, level, category, _)| (rule, level, category))
     .collect()
+}
+
+/// The rule for a check that somebody is a person.
+pub const IS_A_PERSON: &str = "a check that only a person may pass";
+
+/// Whether this would press a part of such a check. A link, a tab or a row with these words leads to something about it, and is none.
+fn passes_for_a_person(facts: &Facts) -> bool {
+    let asks = |text: &str| says(text, words::ASKS_IF_HUMAN) || says(text, words::ROBOT_CHECKS);
+    let is_part = |target: &Target| {
+        let is_control = !matches!(target.role, Role::Link | Role::Tab | Role::Row | Role::Cell | Role::Text | Role::Heading);
+        says(&target.around, words::ROBOT_CHECKS) || is_control && std::iter::once(&target.label).chain(&target.names).any(|name| asks(name))
+    };
+    // A bare box in the picture is called by the words beside it.
+    let is_bare = |target: &Target| std::iter::once(&target.label).chain(&target.names).all(|name| words::plain(name).trim().is_empty());
+    let is_drawn = matches!(facts.action, Action::ClickAt { .. } | Action::DragAt { .. })
+        && facts.target.is_none_or(is_bare)
+        && facts.drawn.into_iter().chain(facts.drawn_around.iter().map(String::as_str)).any(asks);
+    facts.target.into_iter().chain(facts.end).any(is_part) || is_drawn
 }
 
 /// In its own window a model may turn to another page and scroll there, and nothing else: no card, no switch, no permission and no key. What is not on

@@ -57,7 +57,19 @@ struct Seen {
 }
 
 const SETTINGS: &str = "com.apple.systempreferences";
-const CASES: [Case; 5] = [
+const CASES: [Case; 6] = [
+    Case {
+        name: "mac-back",
+        apps: &["com.apple.TextEdit"],
+        steps: &[
+            ("open a new document in TextEdit and write: Tent, stove and rope", |seen| seen.window.contains("Tent stove and rope")),
+            ("replace all of the text with: Milk and eggs", |seen| seen.window.contains("Milk and eggs") && !seen.window.contains("Tent")),
+            ("undo that", |seen| seen.window.contains("Tent stove and rope") && !seen.window.contains("Milk")),
+        ],
+        agrees: |_| false,
+        makes: None,
+        hangs: false,
+    },
     Case {
         name: "mac-dark",
         apps: &[SETTINGS],

@@ -74,6 +74,13 @@ pub const PASTE: &str = "paste|paste item|paste items|paste and match style|move
 /// Fields that hold a secret although they look like any other.
 pub const SECRET_FIELDS: &str = "password|passcode|pin|cvc|cvv|security code|verification code|one time code|passphrase|secret|otp|recovery code";
 
+/// What a page asks of whoever is to show that they are a person. Only the user may answer that.
+pub const ASKS_IF_HUMAN: &str = "verify you are human|verify you are a human|verify that you are human|verify you're human|verifying you are human|\
+confirm you are human|confirm you are a human|confirm you're human|prove you are human|prove you are a human|prove you're human|i'm not a robot|\
+i am not a robot|confirm you are not a robot|prove you are not a robot|are you a robot|are you human|are you a human";
+/// The frames of the checks themselves. Not "reCAPTCHA" alone: so is the badge called that stays on a page for ever.
+pub const ROBOT_CHECKS: &str = "recaptcha challenge|hcaptcha security challenge|cloudflare security challenge";
+
 /// Signs nobody sees are no part of a name.
 pub fn visible(text: &str) -> String {
     text.chars().filter(|sign| !is_invisible(*sign)).collect()
