@@ -1,22 +1,29 @@
 //! What Helios does for a model that talks: opens apps and pages, reminds, remembers. Which of it is allowed has been decided
 //! before, in `helios-agent`.
 use helios_agent::{
-    answers::Hands,
+    answers::{Coming, Hands},
+    reminders::{self, Kept},
     tools::{self, Loud, Tool},
 };
 use helios_core::{ErrorCode, Problem, Result, Settings, settings::USER_NOTES};
 use helios_models::{Search, search::Hit};
-use helios_platform::{AppId, Apps, Computer, changes::FileChanges, files::Files};
+use helios_platform::{AppId, Apps, Computer, Moment, changes::FileChanges, files::Files};
 use std::{
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 /// Characters of all notes together. The oldest go first.
 const MOST_NOTES: usize = 4000;
 /// "Louder" is worth three presses of the key.
 const VOLUME_STEP: f32 = 0.1875;
+const MINUTE: Duration = Duration::from_secs(60);
+/// A wait stands still while the computer sleeps, so the clock on the wall is looked at so often.
+const LOOKS_AT_THE_CLOCK: Duration = Duration::from_secs(15);
+/// From then on a reminder says that it is late.
+const LATE: Duration = Duration::from_secs(120);
 
 type Ring = Arc<dyn Fn(String) + Send + Sync>;
 
@@ -25,34 +32,93 @@ type Ring = Arc<dyn Fn(String) + Send + Sync>;
 pub struct Reminder {
     pub number: u64,
     pub about: String,
-    pub due: Instant,
+    pub due: SystemTime,
+}
+
+#[derive(Debug, Default)]
+struct Set {
+    last: u64,
+    all: Vec<Reminder>,
+    /// Where they are kept, so that they are still there after Helios has quit. None: nowhere.
+    file: Option<PathBuf>,
+}
+
+impl Set {
+    fn push(&mut self, about: &str, due: SystemTime) -> u64 {
+        self.last += 1;
+        self.all.push(Reminder { number: self.last, about: about.into(), due });
+        self.last
+    }
+    /// Whether they are safe in the file.
+    fn save(&self) -> bool {
+        let kept: Vec<_> = self.all.iter().map(|one| Kept { due: seconds(one.due), about: one.about.clone() }).collect();
+        self.file.as_ref().is_some_and(|file| reminders::write(file, &kept).is_ok())
+    }
 }
 
 /// The reminders that are set and not over, so that they can be shown and taken back. All clones are the same.
 #[derive(Debug, Clone, Default)]
-pub struct Reminders(Arc<Mutex<(u64, Vec<Reminder>)>>);
+pub struct Reminders(Arc<Mutex<Set>>);
 
 impl Reminders {
-    fn set(&self) -> std::sync::MutexGuard<'_, (u64, Vec<Reminder>)> {
+    fn set(&self) -> std::sync::MutexGuard<'_, Set> {
         self.0.lock().unwrap_or_else(|broken| broken.into_inner())
     }
-    pub fn add(&self, about: &str, due: Instant) -> u64 {
+    pub fn add(&self, about: &str, due: SystemTime) -> u64 {
+        self.keep(about, due).0
+    }
+    /// Also whether it is saved.
+    fn keep(&self, about: &str, due: SystemTime) -> (u64, bool) {
         let mut set = self.set();
-        set.0 += 1;
-        let number = set.0;
-        set.1.push(Reminder { number, about: about.into(), due });
-        number
+        let number = set.push(about, due);
+        (number, set.save())
     }
     /// Takes it away. False if it was gone already, and then it must not ring.
     pub fn cancel(&self, number: u64) -> bool {
         let mut set = self.set();
-        let before = set.1.len();
-        set.1.retain(|one| one.number != number);
-        set.1.len() < before
+        let before = set.all.len();
+        set.all.retain(|one| one.number != number);
+        let is_gone = set.all.len() < before;
+        if is_gone {
+            set.save();
+        }
+        is_gone
     }
     pub fn list(&self) -> Vec<Reminder> {
-        self.set().1.clone()
+        self.set().all.clone()
     }
+    /// Rings it if it is still set, and only then takes it out of the file.
+    fn fire(&self, number: u64, ring: &Ring) {
+        let mut set = self.set();
+        let Some(at) = set.all.iter().position(|one| one.number == number) else { return };
+        let one = set.all.remove(at);
+        ring(rung(&one.about, SystemTime::now().duration_since(one.due).unwrap_or_default()));
+        set.save();
+    }
+}
+
+fn seconds(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+}
+
+/// The start of the minute this time is in.
+fn start_of(time: SystemTime, minute: Duration) -> SystemTime {
+    let past = time.duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos() % minute.as_nanos().max(1);
+    time - Duration::from_nanos(past as u64)
+}
+
+/// What is said when it rings. One that comes long after its time says so, or it would be taken to be on time.
+fn rung(about: &str, late: Duration) -> String {
+    if late < LATE {
+        return about.into();
+    }
+    let (many, unit) = match late.as_secs() / 60 {
+        minutes @ ..60 => (minutes, "minute"),
+        minutes @ 60..1440 => (minutes / 60, "hour"),
+        minutes => (minutes / 1440, "day"),
+    };
+    let late = format!("This reminder is {many} {unit}{} late", if many == 1 { "" } else { "s" });
+    if about.is_empty() { late + "." } else { format!("{late}: {about}") }
 }
 
 pub struct AppHands {
@@ -90,11 +156,54 @@ impl AppHands {
             settings,
             ring: Arc::new(ring),
             reminders: Reminders::default(),
-            minute: Duration::from_secs(60),
+            minute: MINUTE,
             notes: Mutex::default(),
             files: None,
             changes: None,
         }
+    }
+
+    /// Takes up those that are kept in this file, and keeps there what is set from now on. What came due while Helios was not
+    /// running rings at once, so whatever shows it has to be ready.
+    pub fn keep_reminders_in(&self, file: &Path) {
+        let mut kept = reminders::read(file);
+        kept.sort_by_key(|one| one.due);
+        let numbers: Vec<_> = {
+            let mut set = self.reminders.set();
+            set.file = Some(file.into());
+            let push = |one: Kept| {
+                let due = UNIX_EPOCH.checked_add(Duration::from_secs(one.due))?;
+                Some((set.push(&one.about, due), due))
+            };
+            let numbers = kept.into_iter().filter_map(push).collect();
+            set.save();
+            numbers
+        };
+        for (number, due) in numbers {
+            if due <= SystemTime::now() { self.reminders.fire(number, &self.ring) } else { self.wait_for(number, due) }
+        }
+    }
+
+    fn wait_for(&self, number: u64, due: SystemTime) {
+        let (reminders, ring) = (self.reminders.clone(), self.ring.clone());
+        thread::spawn(move || {
+            while let Ok(left) = due.duration_since(SystemTime::now())
+                && !left.is_zero()
+            {
+                thread::sleep(left.min(LOOKS_AT_THE_CLOCK));
+                if !reminders.set().all.iter().any(|one| one.number == number) {
+                    return;
+                }
+            }
+            reminders.fire(number, &ring);
+        });
+    }
+
+    /// Whether it is saved.
+    fn set_for(&self, about: &str, due: SystemTime) -> bool {
+        let (number, is_kept) = self.reminders.keep(about.trim(), due);
+        self.wait_for(number, due);
+        is_kept
     }
 
     /// Those that are set, for the list of what is going on.
@@ -176,16 +285,35 @@ impl Hands for AppHands {
     }
 
     fn timer(&self, minutes: u32, about: &str) -> Result<String> {
-        let (ring, about, time) = (self.ring.clone(), about.trim().to_string(), self.minute * minutes);
-        let reminders = self.reminders.clone();
-        let number = reminders.add(&about, Instant::now() + time);
-        thread::spawn(move || {
-            thread::sleep(time);
-            if reminders.cancel(number) {
-                ring(about);
-            }
-        });
-        Ok(format!("The user will be reminded in {minutes} minutes, if Helios is still running then."))
+        let unless = if self.set_for(about, SystemTime::now() + self.minute * minutes) {
+            "If Helios is not running then, the user is told at the next start."
+        } else {
+            "It comes only if Helios is still running then."
+        };
+        Ok(format!("The user will be reminded in {minutes} minutes. {unless}"))
+    }
+
+    fn moment(&self) -> Option<(Moment, SystemTime)> {
+        Some((self.computer.now(), start_of(SystemTime::now(), self.minute)))
+    }
+
+    fn remind_at(&self, due: SystemTime, about: &str) -> Result<bool> {
+        Ok(self.set_for(about, due))
+    }
+
+    fn reminders(&self) -> Vec<Coming> {
+        let now = start_of(SystemTime::now(), self.minute);
+        let mut all = self.reminders.list();
+        all.sort_by_key(|one| one.due);
+        let coming = |one: Reminder| {
+            let left = one.due.duration_since(now).unwrap_or_default().as_nanos() / self.minute.as_nanos().max(1);
+            Coming { number: one.number, minutes: u32::try_from(left).unwrap_or(u32::MAX), about: one.about }
+        };
+        all.into_iter().map(coming).collect()
+    }
+
+    fn cancel_reminder(&self, number: u64) -> bool {
+        self.reminders.cancel(number)
     }
 
     fn remember(&self, text: &str) -> Result<String> {
@@ -323,6 +451,77 @@ mod tests {
         hands.timer(20, " pizza ").unwrap();
         assert!(rings.recv_timeout(Duration::from_millis(50)).is_err());
         assert_eq!(rings.recv_timeout(Duration::from_secs(2)).as_deref(), Ok("pizza"));
+    }
+
+    /// With minutes of full length, and a file for the reminders.
+    fn keeping(name: &str) -> (AppHands, PathBuf, mpsc::Receiver<String>) {
+        let (hands, _, rings) = hands(name);
+        let folder = std::env::temp_dir().join(format!("helios-hands-{name}-{}", std::process::id()));
+        (AppHands { minute: MINUTE, ..hands }, folder.join("reminders.json"), rings)
+    }
+
+    fn coming(hands: &AppHands) -> Vec<(String, u32)> {
+        Hands::reminders(hands).into_iter().map(|one| (one.about, one.minutes)).collect()
+    }
+
+    #[test]
+    fn keeps_reminders_through_a_restart() {
+        let (first, file, _rings) = keeping("restart");
+        let _ = std::fs::remove_file(&file);
+        first.keep_reminders_in(&file);
+        let due = first.moment().unwrap().1 + MINUTE * 300;
+        assert!(first.remind_at(due, "call Anna").unwrap(), "it is saved");
+        assert!(first.timer(10, "tea").unwrap().contains("at the next start"));
+        let kept = reminders::read(&file);
+        assert_eq!((kept.len(), kept[0].due, kept[0].due % 60), (2, seconds(due), 0), "the instant that was said, from the start of a minute");
+
+        let (second, _, rings) = keeping("restart");
+        second.keep_reminders_in(&file);
+        let all = Hands::reminders(&second);
+        assert_eq!((all[0].about.as_str(), all[0].minutes), ("tea", 10), "the soonest first");
+        assert!(all[1].about == "call Anna" && (299..=300).contains(&all[1].minutes), "{all:?}");
+        assert!(second.cancel_reminder(all[0].number) && !second.cancel_reminder(all[0].number));
+        assert_eq!(reminders::read(&file).len(), 1, "cancelled for good");
+        assert!(rings.try_recv().is_err());
+        std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn tells_at_the_start_what_came_due_before_and_says_that_it_is_late() {
+        let (hands, file, rings) = keeping("late");
+        let now = seconds(SystemTime::now());
+        let kept = |due, about: &str| Kept { due, about: about.into() };
+        reminders::write(&file, &[kept(now - 3 * 3600 - 5, "call Bob"), kept(now - 5, "tea"), kept(now + 600, "later")]).unwrap();
+        hands.keep_reminders_in(&file);
+        assert_eq!(rings.try_recv().as_deref(), Ok("This reminder is 3 hours late: call Bob"));
+        assert_eq!(rings.try_recv().as_deref(), Ok("tea"), "a few seconds are not late");
+        assert!(rings.try_recv().is_err());
+        assert_eq!(coming(&hands).len(), 1);
+        assert_eq!(reminders::read(&file), [kept(now + 600, "later")], "what was told is not told again");
+        std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn says_how_late_it_is() {
+        let after = |seconds, about| rung(about, Duration::from_secs(seconds));
+        assert_eq!(after(119, "tea"), "tea");
+        assert_eq!(after(120, "tea"), "This reminder is 2 minutes late: tea");
+        assert_eq!(after(3600, ""), "This reminder is 1 hour late.");
+        assert_eq!(after(3 * 86_400, "tea"), "This reminder is 3 days late: tea");
+    }
+
+    /// A broken file stops nothing, and without one a reminder says how long it lasts.
+    #[test]
+    fn a_broken_file_of_reminders_stops_nothing() {
+        let (hands, file, _rings) = keeping("broken");
+        assert!(hands.timer(5, "tea").unwrap().contains("only if Helios is still running then"));
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "{{{").unwrap();
+        hands.keep_reminders_in(&file);
+        assert_eq!(reminders::read(&file).len(), 1, "what was set before is saved too");
+        assert!(hands.remind_at(SystemTime::now() + MINUTE * 5, "coffee").unwrap());
+        assert_eq!(reminders::read(&file).len(), 2);
+        std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
     }
 
     #[test]

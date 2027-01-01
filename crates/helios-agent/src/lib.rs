@@ -32,6 +32,8 @@ pub mod net;
 mod offers;
 mod pages;
 pub mod progress;
+#[cfg(unix)]
+pub mod reminders;
 pub mod scene;
 #[cfg(unix)]
 pub mod screen;
@@ -44,13 +46,14 @@ pub mod sums;
 pub mod task;
 #[cfg(unix)]
 mod thinker;
+pub mod times;
 pub mod tools;
 pub mod trace;
 
 #[cfg(unix)]
 pub use allowance::Allowance;
 #[cfg(unix)]
-pub use answers::{Answers, Cinema, Hands};
+pub use answers::{Answers, Cinema, Coming, Hands};
 pub use approval::{Answer, Approvals, Asks, Card, Fact, Question, Reply, Request, Sign, Typed};
 #[cfg(unix)]
 pub use eyes::Eyes;

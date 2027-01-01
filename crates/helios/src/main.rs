@@ -168,6 +168,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let known = engines.clone();
     let hands = parts::hands(&settings, search.clone(), helios_ui::App::remind);
     let reminders = hands.reminders();
+    let keeps = hands.clone();
     let screen = parts::input()?;
     let arcade = parts::arcade(screen.clone());
     let habits = helios_agent::Habits::open(&paths::support().join("actions.json"));
@@ -230,6 +231,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     app.keep_actions(habits, net);
     app.keep_history(parts::history(), parts::computer(), parts::about(), paths::logs());
     app.connect_outside(known, outside_search);
+    // Those of before. One whose time is over is told now, so the app has to be there.
+    keeps.keep_reminders_in(&paths::support().join("reminders.json"));
     app.start(is_quiet);
     slint::run_event_loop_until_quit()?;
     // Takes the socket away and ends whatever another agent still has open.

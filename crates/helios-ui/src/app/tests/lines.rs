@@ -48,7 +48,7 @@ fn lists_what_runs_and_stops_one_thing_at_a_time() {
     assert_eq!(running.get_title(), "");
     b.ask("first", false);
     b.ask("second", true);
-    reminders.add("tea", Instant::now() + Duration::from_secs(600));
+    reminders.add("tea", std::time::SystemTime::now() + Duration::from_secs(600));
     b.until("all three", |b| {
         b.app.refresh_running();
         running.get_title() == "3 running tasks"

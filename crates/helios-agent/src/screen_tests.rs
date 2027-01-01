@@ -5,13 +5,18 @@ use helios_actions::Role;
 use helios_core::{Arbiter, Hold, Point, StopReason};
 use helios_engine::{Keeper, Model};
 use helios_fast::Fingers;
-use helios_platform::{App, AppId, Element, Input as _, State as Is};
+use helios_platform::{App, AppId, Element, Input as _, Moment, State as Is};
 use helios_test::{FakeInput, FakePermissions, FakeScreen, ScriptedEngine, control};
 use std::{
     path::PathBuf,
-    sync::atomic::{AtomicBool, Ordering::SeqCst},
+    sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst},
     thread,
+    time::SystemTime,
 };
+
+fn minute_of(now: Moment) -> u32 {
+    u32::from(now.hour) * 60 + u32::from(now.minute)
+}
 
 /// Knows two apps and notes everything it is told to do.
 #[derive(Default)]
@@ -22,6 +27,10 @@ struct Log(
     Mutex<Option<Arc<dyn helios_platform::changes::FileChanges>>>,
     /// What happens when a page is opened.
     Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// With a clock, so that times of day are understood, and the reminders that are still to come. The clock goes on by a minute
+    /// at every look, as if the user took their time.
+    Mutex<Option<(Moment, Vec<Coming>)>>,
+    AtomicU32,
 );
 impl Log {
     fn note(&self, what: String) -> Result<String, Problem> {
@@ -31,7 +40,23 @@ impl Log {
 }
 impl Hands for Log {
     fn tools(&self) -> Vec<Tool> {
-        vec![Tool::OpenApp, Tool::OpenPage, Tool::Remember, Tool::Search]
+        let timer = lock(&self.5).is_some().then_some(Tool::Timer);
+        [Tool::OpenApp, Tool::OpenPage, Tool::Remember, Tool::Search].into_iter().chain(timer).collect()
+    }
+    fn moment(&self) -> Option<(Moment, SystemTime)> {
+        let now = lock(&self.5).as_ref()?.0;
+        let later = self.6.fetch_add(1, SeqCst);
+        Some((crate::times::later(now, later), SystemTime::UNIX_EPOCH + Duration::from_secs(u64::from(minute_of(now) + later) * 60)))
+    }
+    fn remind_at(&self, due: SystemTime, about: &str) -> Result<bool, Problem> {
+        let minute = due.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs() / 60;
+        self.note(format!("at {:02}:{:02} {about}", minute / 60, minute % 60)).map(|_| true)
+    }
+    fn reminders(&self) -> Vec<Coming> {
+        lock(&self.5).as_ref().map(|clock| clock.1.clone()).unwrap_or_default()
+    }
+    fn cancel_reminder(&self, number: u64) -> bool {
+        self.note(format!("cancel {number}")).is_ok()
     }
     fn find_app(&self, name: &str) -> Option<String> {
         if let Some(run) = lock(&self.1).take() {
@@ -1872,6 +1897,40 @@ fn asks_before_every_step_if_the_user_wants_that() {
     ticks(&b);
     let seen = all_cards(&b, vec![]);
     assert_eq!((b.last("make it bold"), lock(&seen).len()), (done("It is bold."), 0));
+}
+
+/// The card shows the time that is set, and no other: the program works it out before the user is asked.
+#[test]
+fn a_reminder_is_asked_about_with_the_time_that_is_set() {
+    let timer = r#"{"say":"","do":"set_reminder","minutes":3,"message":"tea"}"#;
+    let now = Moment { year: 2026, month: 3, day: 1, weekday: 0, hour: 9, minute: 5 };
+    let coming = vec![Coming { number: 1, minutes: 475, about: "call Anna".into() }];
+    let clocked = |name, script: &[&str], answer| {
+        let b = Bench::new(name, bold(), script);
+        *lock(&b.hands.5) = Some((now, coming.clone()));
+        b.approvals.ask_always_if(|| true);
+        let seen = all_cards(&b, vec![answer]);
+        (b, seen)
+    };
+    // Also an order that needs no model otherwise: whoever wants to be asked before every step is asked.
+    for (name, request) in [("card-model", "tea at 5 pm, you know what to do"), ("card-order", "remind me at 5 pm of tea")] {
+        let (b, seen) = clocked(name, &[timer, &claims("I will remind you.", "done")], crate::Answer::Once);
+        b.last(request);
+        assert_eq!(*lock(&seen), ["Do this? remind you today at 17:00 of \"tea\""], "{request}");
+        assert_eq!(b.did(), ["at 17:00 tea"], "{request}");
+    }
+    // A model that says it twice, a minute later, sets it once.
+    let (b, _) = clocked("card-twice", &[timer, timer, &claims("I will remind you.", "done")], crate::Answer::Once);
+    b.last("tea at 5 pm, you know what to do");
+    assert_eq!(b.did(), ["at 17:00 tea"]);
+
+    let (b, seen) = clocked("card-cancel", &[], crate::Answer::No);
+    assert_eq!(b.last("cancel my reminder"), done("I did not cancel anything."));
+    assert_eq!(*lock(&seen), ["Do this? cancel the reminder today at 17:00, call Anna"]);
+    assert!(b.did().is_empty() && b.asked().is_empty());
+    let (b, _) = clocked("card-cancel-yes", &[], crate::Answer::Once);
+    b.last("cancel my reminder");
+    assert_eq!(b.did(), ["cancel 1"]);
 }
 
 /// A no to one click is no no to all clicks in this app.

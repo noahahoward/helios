@@ -228,10 +228,9 @@ impl App {
             all.extend(model.guest().map(|line| item(Goes::Guest, brief(line))));
             all.extend(model.waiting_tasks().map(|task| item(Goes::Waiting(task.id), format!("Waiting: {}", brief(&task.request)))));
         }
-        let now = Instant::now();
         all.extend(self.lines.reminders.get().map(Reminders::list).unwrap_or_default().into_iter().map(|one| {
             let words = if one.about.is_empty() { "Reminder".into() } else { format!("Reminder: {}", brief(&one.about)) };
-            Item { goes: Goes::Reminder(one.number), words, time: Some(due_in(one.due.saturating_duration_since(now))) }
+            Item { goes: Goes::Reminder(one.number), words, time: Some(due_in(one.due.duration_since(std::time::SystemTime::now()).unwrap_or_default())) }
         }));
         for (store, shelf) in self.downloads() {
             all.extend(shelf.downloading().into_iter().map(|name| item(Goes::Download(store, name.clone()), format!("Downloading {name}"))));
