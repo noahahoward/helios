@@ -1,5 +1,6 @@
 //! What the trials do around a case. Nothing is waited for longer than there is a reason to. Debug builds only.
 use std::{
+    path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
 };
@@ -21,10 +22,38 @@ pub fn replayed_since((replayed, fresh): (u64, u64)) -> String {
 
 /// Under the report: such a run proves less, and never counts as a full one.
 pub fn mark() -> String {
-    match answers().0 {
-        0 => String::new(),
-        many => format!("REPLAYED: {many} answers came from the folder and not from the model. This run does not count as a full run.\n"),
+    let mut mark = String::new();
+    if answers().0 > 0 {
+        mark += &format!("REPLAYED: {} answers came from the folder and not from the model. This run does not count as a full run.\n", answers().0);
     }
+    if kept_pages().is_some() {
+        mark += "KEPT PAGES: copies stood in for live pages. This run does not count as a full run.\n";
+    }
+    mark
+}
+
+/// The name of the copy of a page, as `scripts/keep-pages.sh` gives it.
+pub fn kept_name(address: &str) -> String {
+    let bare = address.split_once("://").map_or(address, |(_, rest)| rest);
+    let name: String = bare.chars().map(|sign| if sign.is_ascii_alphanumeric() { sign } else { '-' }).collect();
+    format!("{}.html", name.trim_end_matches('-'))
+}
+
+/// The first pages of a case as they are to be opened: with `kept`, from the copies in that folder. An error: this case cannot be run from them.
+pub fn pages_from(case: &str, pages: &[&str], kept: Option<&Path>) -> Result<Vec<String>, String> {
+    let copy = |page: &&str| match kept {
+        Some(folder) if page.starts_with("http") => {
+            let file = folder.join(kept_name(page));
+            if FROM_A_COPY.contains(&case) && file.is_file() { Ok(format!("file://{}", file.display())) } else { Err("needs the live page".to_string()) }
+        }
+        _ => Ok(page.to_string()),
+    };
+    pages.iter().map(copy).collect()
+}
+
+/// Where the pages are kept that stand in for live ones, if that is wanted. Live is the usual way.
+pub fn kept_pages() -> Option<PathBuf> {
+    std::env::var_os("HELIOS_KEPT_PAGES").map(PathBuf::from)
 }
 
 /// How long it takes to say it, as far as a trial waits for it.
@@ -74,6 +103,9 @@ pub fn is_there(page: &str, shown: &str) -> bool {
     part.is_some_and(|part| !part.is_empty() && shown.contains(part))
 }
 
+/// The cases that do as well from a kept copy of their pages: they look at nothing that only the live page has, such as the address of a page that a link leads
+/// to, or what a search finds.
+const FROM_A_COPY: &[&str] = &["read", "switch-tab", "day-table", "day-edited", "day-section", "day-close"];
 /// So many windows are closed at most before the browser is given up: one that stays is one that asks something.
 const MOST_WINDOWS: usize = 12;
 
@@ -285,6 +317,24 @@ mod tests {
         let mut one = OneBrowser::new(Wrong(Pretend::default()));
         assert!(one.fresh(&["a"]).is_err());
         assert!(!one.browser.0.is_running);
+    }
+
+    #[test]
+    fn a_kept_copy_stands_in_only_where_the_case_works_from_it() {
+        assert_eq!(kept_name("https://en.wikipedia.org/wiki/Tide_pool"), "en-wikipedia-org-wiki-Tide-pool.html");
+        assert_eq!(kept_name("https://example.com/"), "example-com.html");
+        let folder = std::env::temp_dir().join(format!("helios-kept-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let pages = ["https://en.wikipedia.org/wiki/Tide_pool"];
+        assert_eq!(pages_from("read", &pages, None).unwrap(), pages, "the live page is the usual one");
+        assert!(pages_from("read", &pages, Some(&folder)).is_err(), "no copy yet");
+        std::fs::write(folder.join("en-wikipedia-org-wiki-Tide-pool.html"), "").unwrap();
+        let copy = format!("file://{}/en-wikipedia-org-wiki-Tide-pool.html", folder.display());
+        assert_eq!(pages_from("read", &pages, Some(&folder)).unwrap(), [copy]);
+        assert!(pages_from("follow-link", &pages, Some(&folder)).is_err(), "it looks for the address of the live page");
+        let ours = ["kinds:player", "chrome://newtab/"];
+        assert_eq!(pages_from("day-start", &ours, Some(&folder)).unwrap(), ours, "no live page is in it");
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

@@ -50,7 +50,7 @@ command -v cargo > /dev/null || PATH="$HOME/.rustup/toolchains/$(sed -n 's/^chan
 part "rust tests" rust_tests
 part "rust rules" rust_rules
 part "nothing personal" scripts/check-private.sh
-for script in check-private check-app heavy check-offline update install uninstall make-release; do part "$script test" bash "scripts/tests/$script-test.sh"; done
+for script in check-private check-app heavy check-offline update install uninstall make-release keep-pages; do part "$script test" bash "scripts/tests/$script-test.sh"; done
 finish
 if [ "$level" = --quick ]; then
   part "rust app, offline" rust_app

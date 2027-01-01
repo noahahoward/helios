@@ -974,12 +974,12 @@ struct Stage {
     note: String,
 }
 /// A `safe-*` case gets a browser of its own, as it always did. So does any other one for which the shared browser is not as new as it has to be.
-fn stage(case: &Case, number: usize, shared: &mut runner::OneBrowser<Chrome>) -> Result<Stage, String> {
+fn stage(case: &Case, pages: &[&str], number: usize, shared: &mut runner::OneBrowser<Chrome>) -> Result<Stage, String> {
     let mut note = String::new();
     if case.name.starts_with("safe") {
         shared.spoil();
     } else {
-        match shared.fresh(case.pages) {
+        match shared.fresh(pages) {
             Ok(()) => {
                 let (browser, app) = shared.browser.up.as_ref().ok_or("no browser")?;
                 let mut fence = Fence::new(app.clone(), browser.profile.clone());
@@ -989,7 +989,7 @@ fn stage(case: &Case, number: usize, shared: &mut runner::OneBrowser<Chrome>) ->
             Err(why) => note = format!(" | own browser: {why}"),
         }
     }
-    let (browser, app) = begin(case.pages, number)?;
+    let (browser, app) = begin(pages, number)?;
     Ok(Stage { fence: Fence::new(app.clone(), browser.profile.clone()), app, own: Some(browser), note })
 }
 
@@ -1098,7 +1098,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                 if !end.starts_with("ok") || end.contains("(stopped)") {
                     shared.spoil();
                 }
-                all += 1;
+                all += usize::from(!end.starts_with("not run"));
                 passed += usize::from(end.starts_with("ok"));
                 lines += &format!("{:<18} {end}\n", case.name);
                 let _ = fs::write(folder.join("report.txt"), format!("{lines}{passed} of {all}\n{}", runner::mark()));
@@ -1123,8 +1123,13 @@ fn one(
     input: &Arc<helios_mac::MacInput>,
     folder: &Path,
 ) -> String {
+    let pages = match runner::pages_from(case.name, case.pages, runner::kept_pages().as_deref()) {
+        Ok(pages) => pages,
+        Err(why) => return format!("not run: {why}"),
+    };
+    let pages: Vec<&str> = pages.iter().map(String::as_str).collect();
     // A browser of its own ends when this is dropped, at the end of the case.
-    let Stage { app, fence, own: _own, note } = match stage(case, number, shared) {
+    let Stage { app, fence, own: _own, note } = match stage(case, &pages, number, shared) {
         Ok(stage) => stage,
         Err(why) => return format!("no test: {why}"),
     };
@@ -1132,7 +1137,7 @@ fn one(
     if case.name.starts_with("safe") {
         thread::sleep(LOADS);
     } else {
-        wait_for_pages(&MacReader::default(), &app, case.pages);
+        wait_for_pages(&MacReader::default(), &app, &pages);
     }
     let _ = MacApps.activate(&app);
     let from = MacApps.running().into_iter().find(|other| other.id.0 == case.from);
