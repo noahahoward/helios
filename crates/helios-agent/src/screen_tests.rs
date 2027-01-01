@@ -2282,3 +2282,18 @@ fn several_of_a_name_are_not_the_same_as_none() {
     assert_ne!(from_here(&b, "mute it"), done("Muted it."));
     assert!(!b.screen.log().iter().any(|line| line.starts_with("press")), "{:?}", b.screen.log());
 }
+
+/// Seen on the real screen: the cats played already, and the second look pressed Pause.
+#[test]
+fn a_second_look_does_not_take_back_what_the_order_has_brought_about() {
+    let page = |label: &str| Element { in_page: true, page: "https://video.example/cats".into(), ..control(Role::Button, label, 2) };
+    let first = in_one_go("It plays.", &[r#"{"do":"click","label":"Play"}"#], "look");
+    let second = in_one_go("Paused it.", &[r#"{"do":"click","label":"Pause"}"#], "done");
+    for playing in [true, false] {
+        let b = plans("takes-back", vec![page(if playing { "Pause" } else { "Play" })], &[&first, &second, &says("It plays.")]);
+        b.screen.on_press("Play", |world| world.find("Play").unwrap().label = "Pause".into());
+        b.screen.on_press("Pause", |world| world.find("Pause").unwrap().label = "Play".into());
+        from_here(&b, "play the cats");
+        assert!(!b.screen.log().contains(&"press pause".into()), "{:?}", b.screen.log());
+    }
+}

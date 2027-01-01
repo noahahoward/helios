@@ -22,8 +22,7 @@ pub const SUBMIT: &str = "submit|reply|comment|confirm|continue|agree|accept|app
 pub const YES: &str = "ok|yes|done|get|confirm|continue";
 /// Buttons on a web page that only show something else. Every other button there may do anything.
 pub const PAGE_HARMLESS: &str = "next|previous|back|forward|close|cancel|menu|more|show more|load more|see more|read more|show less|search|add to cart|add to basket|\
-                                 add to bag|filter|filters|apply filters|sort|sort order|sort by|play|pause|expand|collapse|zoom in|zoom out|accept all|reject all|\
-                                 accept cookies|continue shopping|continue reading|reset filters|clear filters|details|next page|previous page|dismiss|not now|skip|\
+                                 add to bag|filter|filters|apply filters|sort|sort order|sort by|play|pause|expand|collapse|zoom in|zoom out|continue shopping|continue reading|reset filters|clear filters|details|next page|previous page|dismiss|not now|skip|\
                                  mute|unmute|more actions|more options|action menu|full screen|exit full screen|theater mode|default view|captions|subtitles|replay|play video|pause video|miniplayer|play now|play game|play again|new game|restart game|resume game\
     |sort by date|newest first|oldest first|expand all|collapse all|dark mode|light mode|next question|previous question\
     |next slide|previous slide|next image|previous image|reviews|view details|description|specifications|back to top\
