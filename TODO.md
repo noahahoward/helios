@@ -66,6 +66,10 @@ Watching and games:
 
 Acting:
 
+- [ ] Apps with several windows: today only the active window of an app is read, so a window of settings, a palette or the window of a plug-in beside it is not seen in the list. Show
+      all windows of the app by name with what is in them, the active one in full, let a step name a control in any of them, bring that window forward only where the mouse is needed, judge
+      it by the window it is in, and see a window that opens or closes meanwhile. Adjusting something in one window while another one plays or changes. Tried with a practice app with
+      three windows, one that closes by itself, and two real apps of different kinds.
 - [ ] Work in an app that is not in front, while the user goes on. With public means that is pressing and filling in by name.
 - [ ] Several tasks at once, never two in one app, with a list of them.
 - [ ] Show what it would do without doing it. Keep to one app if the user says so.
