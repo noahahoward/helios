@@ -20,6 +20,7 @@ feature or a visible change in how something works, the first only for a rewrite
   Who has read the sentences before should read them again.
 - "Turn on dark mode" goes straight to the settings and switches it, without a question. Every other setting still asks.
 - An app that hangs is told by name: Helios waits for it a little, and then tells you how to force quit it.
+- **Safety:** "Accept all" in a question about cookies was always pressed without a card, also when a subscription stood beside it. Now it asks then.
 - Fixed: "what is on my screen?" opened Screen Sharing. One word of a name now stands for an app only if it really says which one.
 - "Quit Spotify" asks that app to quit, and "close System Settings" closes it.
 - Fixed: when a window was gone, Helios looked for it up to five times before it said a word.
