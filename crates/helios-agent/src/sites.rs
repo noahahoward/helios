@@ -207,16 +207,15 @@ pub(crate) fn is_own_list(address: &str) -> bool {
 }
 
 /// The words that go out with an address, as they are read there.
-/// Two addresses of one site, such as the English and the German Wikipedia.
-pub(crate) fn is_same_site(one: &str, other: &str) -> bool {
-    let site = |address: &str| {
-        let host = address.split("://").nth(1).unwrap_or_default().split(['/', '?', '#', ':']).next().unwrap_or_default().to_lowercase();
-        let parts: Vec<String> = host.rsplit('.').map(String::from).collect();
-        // "co.uk" and the like belong to everybody.
-        let many = if parts.len() > 2 && parts[0].len() == 2 && parts[1].len() <= 3 { 3 } else { 2 };
-        (parts.len() >= many).then(|| parts[..many].join("."))
+/// Two web addresses with the same host, or two languages of Wikipedia. Only plain ones: what stands before an "@" is there to deceive.
+pub(crate) fn is_same_host(one: &str, other: &str) -> bool {
+    let host = |address: &str| {
+        let rest = address.strip_prefix("https://").or_else(|| address.strip_prefix("http://"))?;
+        let host = rest.split(['/', '?', '#']).next()?.to_lowercase();
+        (!host.is_empty() && host.bytes().all(|sign| sign.is_ascii_alphanumeric() || matches!(sign, b'.' | b'-' | b':'))).then_some(host)
     };
-    site(one).is_some_and(|one| site(other).as_ref() == Some(&one))
+    let (Some(one), Some(other)) = (host(one), host(other)) else { return false };
+    one == other || [&one, &other].iter().all(|host| lies_at("*.wikipedia.org", host, ""))
 }
 
 /// Whether the page that was asked for is the one that is there. Sites lead on to another address of their own: another owner of a project, a longer way
@@ -340,16 +339,21 @@ mod tests {
 
     /// "Find a copyright free version of All Points East" names no site, and the search for it was refused.
     #[test]
-    fn knows_what_belongs_to_one_site() {
+    fn knows_what_has_the_same_host() {
+        let page = "https://en.wikipedia.org/wiki/Mars";
         for (one, other, is) in [
-            ("https://de.wikipedia.org/wiki/Mars", "https://en.wikipedia.org/wiki/Mars", true),
-            ("https://wikipedia.org.evil.com/a", "https://en.wikipedia.org/wiki/Mars", false),
-            ("https://shop.co.uk/a", "https://bank.co.uk/a", false),
-            ("https://a.shop.co.uk/a", "https://shop.co.uk", true),
-            ("javascript:go()", "https://en.wikipedia.org", false),
+            ("https://de.wikipedia.org/wiki/Mars", page, true),
+            ("https://en.wikipedia.org/wiki/Venus", page, true),
+            ("https://wikipedia.org.evil.com/a", page, false),
+            ("https://en.wikipedia.org:x@evil.com/", page, false),
+            ("https://en.wikipedia.org\\@evil.com/", page, false),
+            ("javascript:x//://en.wikipedia.org/", page, false),
+            ("https://a.github.io/x", "https://b.github.io/x", false),
+            ("https://a.example.com/x", "https://b.example.com/x", false),
+            ("https://example.com/x", "http://example.com", true),
             ("", "", false),
         ] {
-            assert_eq!(is_same_site(one, other), is, "{one} {other}");
+            assert_eq!(is_same_host(one, other), is, "{one} {other}");
         }
     }
 

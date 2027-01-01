@@ -1350,13 +1350,17 @@ impl Hand {
     }
 }
 
-/// Whether what lies at the place of a word is the word itself, or something around it that says just the same and stays on this site. A mere box around
-/// it listens to nothing.
+/// Whether what lies at the place of a word is surely the word itself, or a link that is called just that and stays on this very site. Anything else has
+/// not been judged: a box or a row may listen to a click as well.
 fn is_this_word(word: &Element, found: &Element) -> bool {
-    let stays = found.leads_to.is_empty() || crate::sites::is_same_site(&found.leads_to, &word.page);
-    let is_box = matches!(found.role, Role::Group | Role::List | Role::Cell | Role::Row) && found.label.trim().is_empty() && found.leads_to.is_empty();
-    let encloses = found.frame.contains(word.visible.unwrap_or(word.frame).center());
-    encloses && (is_box || found.label.trim() == word.label.trim() && stays)
+    let name = word.label.trim();
+    let is_named_so = found.is_sure && found.label.trim() == name && found.names.iter().all(|one| one.trim() == name);
+    let is_one = match found.role {
+        Role::Text | Role::Heading => found.leads_to.is_empty() || crate::sites::is_same_host(&found.leads_to, &word.page),
+        Role::Link => crate::sites::is_same_host(&found.leads_to, &word.page),
+        _ => false,
+    };
+    is_named_so && is_one && found.file.is_none() && found.frame.contains(word.visible.unwrap_or(word.frame).center())
 }
 
 /// What people add to what they search for.

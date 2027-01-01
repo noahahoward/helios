@@ -346,7 +346,7 @@ fn what_lies_on_a_word_is_judged_and_not_the_word() {
 fn a_word_is_only_clicked_if_it_is_known_to_lie_there() {
     let word = |role: Role, label: &str, leads_to: &str| Element {
         in_page: true,
-        page: "https://code.example.org/a".into(),
+        page: "https://en.wikipedia.org/wiki/Mars".into(),
         actions: vec![],
         leads_to: leads_to.into(),
         ..control(role, label, 1)
@@ -355,9 +355,13 @@ fn a_word_is_only_clicked_if_it_is_known_to_lie_there() {
     for (name, over, is_mute, clicks) in [
         ("lies-free", None, false, true),
         ("lies-mute", None, true, false),
-        ("lies-same", Some(word(Role::Link, "Deutsch", "https://de.example.org/a")), false, true),
+        ("lies-same", Some(word(Role::Link, "Deutsch", "https://de.wikipedia.org/wiki/Mars")), false, true),
         ("lies-away", Some(word(Role::Link, "Deutsch", "https://evil.example.com/a")), false, false),
-        ("lies-other", Some(word(Role::Link, "Volksdeutsche", "https://code.example.org/b")), false, false),
+        ("lies-other", Some(word(Role::Link, "Volksdeutsche", "https://en.wikipedia.org/wiki/Volksdeutsche")), false, false),
+        ("lies-box", Some(word(Role::Row, "", "")), false, false),
+        ("lies-button", Some(word(Role::Button, "Deutsch", "")), false, false),
+        ("lies-names", Some(Element { names: vec!["Buy now".into()], ..word(Role::Link, "Deutsch", "https://en.wikipedia.org/b") }), false, false),
+        ("lies-unsure", Some(Element { is_sure: false, ..word(Role::Text, "Deutsch", "") }), false, false),
     ] {
         let s = seeing(
             name,
