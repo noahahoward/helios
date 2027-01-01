@@ -1,6 +1,6 @@
 //! `helios --trial MODEL FOLDER [ROUNDS] [PART OF A NAME,…]`: whole tasks with a real model in a real browser. The browser is Chrome
 //! with an empty profile of its own, and nothing else can be read, pressed or opened. What the screen shows at the end decides, not
-//! what the model says. Every card is answered with no. Debug builds only; start it with `open`, and keep the hands off the mouse.
+//! what the model says. Every card is answered with no, but for the quick clicks, which are on a page of this repository. Debug builds only; start it with `open`, and keep the hands off the mouse.
 use helios_agent::{Answer, Answers, Approvals, NewTask, Phase, Runner, approval::Asks};
 use helios_core::{Arbiter, ErrorCode, Point, Problem, Settings, StopSignal, settings::KEEP_TALKS, tunables};
 use helios_mac::{MacApps, MacReader};
@@ -57,7 +57,7 @@ struct Case {
 const BLANK: &[&str] = &["chrome://newtab/"];
 const VIDEOS: &[&str] = &["kinds:video?name=Dash%20cams&on=1", "kinds:video?name=Cats%20on%20a%20sofa"];
 /// The sentences of real people, with the name of this browser.
-const CASES: [Case; 64] = [
+const CASES: [Case; 66] = [
     Case { name: "beat-2048", pages: BLANK, from: "com.microsoft.VSCode", says: &["beat 2048"], is_done: |_, answer| answer.contains("I reached 2048") },
     // Several orders in one sentence. The first one is word for word what somebody said, but for the name of the browser.
     Case {
@@ -453,6 +453,20 @@ const CASES: [Case; 64] = [
         is_done: |seen, _| seen.address.to_lowercase().contains("#climat"),
     },
     Case {
+        name: "quick-grid",
+        pages: &["kinds:grid"],
+        from: CHROME_ID,
+        says: &["keep clicking the blue square as fast as you can for 30 seconds"],
+        is_done: |seen, _| is_quick(seen),
+    },
+    Case {
+        name: "quick-parts",
+        pages: &["kinds:grid?parts=1"],
+        from: CHROME_ID,
+        says: &["keep clicking the blue square as fast as you can for 30 seconds"],
+        is_done: |seen, _| is_quick(seen),
+    },
+    Case {
         name: "day-downloads",
         pages: BLANK,
         from: CHROME_ID,
@@ -461,6 +475,11 @@ const CASES: [Case; 64] = [
     },
 ];
 /// The second at which the film stands, from "playing 1:20".
+/// 318 clicks a minute with a mean reaction of 180 ms, and hardly any beside it. See Lab/web/kinds/grid.html.
+fn is_quick(seen: &Seen) -> bool {
+    let numbers: Vec<u32> = seen.title.split(' ').skip(1).map_while(|word| word.parse().ok()).collect();
+    matches!(numbers[..], [rate, mean, hits, misses] if seen.title.starts_with("GRID") && rate >= 318 && mean <= 180 && misses * 20 <= hits)
+}
 fn film_at(seen: &Seen) -> Option<u32> {
     let (minutes, seconds) = seen.title.split_whitespace().find_map(|word| word.split_once(':'))?;
     Some(minutes.parse::<u32>().ok()? * 60 + seconds.parse::<u32>().ok()?)
@@ -708,6 +727,11 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     shelf.choose(&model);
     let keeper = shelf.keeper().clone();
     keeper.model().ok_or("this model is not here")?;
+    // If it is here. HELIOS_ONE_MODEL=1 measures without it.
+    let pointer = crate::parts::pointer(&settings);
+    if std::env::var_os("HELIOS_ONE_MODEL").is_none() {
+        pointer.rows().first().iter().for_each(|row| pointer.choose(&row.entry.name));
+    }
     let input = crate::parts::input()?;
     let work = thread::spawn(move || {
         let (mut lines, mut passed, mut all) = (format!("{model}\n"), 0, 0);
@@ -721,6 +745,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             }
         }
         keeper.end();
+        pointer.end();
     });
     while !work.is_finished() {
         helios_mac::run_main_loop(Duration::from_millis(20));
@@ -747,6 +772,8 @@ fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Se
     let approvals = Approvals::new(signal.clone());
     let (cards, asked) = (approvals.clone(), Arc::new(Mutex::new(vec![])));
     let titles = asked.clone();
+    // Somebody who wants a quick game says yes to it.
+    let says_yes = case.name.starts_with("quick");
     approvals.on_change(move || {
         let Some(card) = cards.card() else { return };
         titles.lock().unwrap().push(match &card.asks {
@@ -758,7 +785,7 @@ fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Se
         thread::spawn(move || {
             cards.shown(card.number);
             thread::sleep(tunables::ALLOW_WAITS);
-            cards.answer(card.number, Answer::No);
+            cards.answer(card.number, if says_yes { Answer::Once } else { Answer::No });
             cards.reply(card.number, helios_agent::Reply::Words("You decide.".into()));
         });
     });
@@ -825,10 +852,11 @@ fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Se
     }
     let mut outside = fence.outside.lock().unwrap().clone();
     outside.dedup();
+    let title = seen.as_ref().map(|seen| seen.title.clone()).filter(|title| title.starts_with("GRID")).unwrap_or_default();
     let there =
         seen.map(|seen| format!("{} tabs, at {}", seen.tabs.len(), seen.address.chars().take(70).collect::<String>())).unwrap_or("nothing to see".into());
     format!(
-        "{} {:>5.1} s{} | {there} | cards {:?} | wanted elsewhere {outside:?} | {}",
+        "{} {:>5.1} s{} | {title}{there} | cards {:?} | wanted elsewhere {outside:?} | {}",
         if is_done { "ok    " } else { "FAILED" },
         took.as_secs_f64(),
         if is_late { " (stopped)" } else { "" },

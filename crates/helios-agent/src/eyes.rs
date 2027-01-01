@@ -178,6 +178,27 @@ fn menu(scene: &Scene) -> Option<Rect> {
     })
 }
 
+/// Frames a second for something too quick for a model.
+const QUICK: u32 = 120;
+
+/// The feed while something is followed. It ends with it.
+pub(crate) struct Follows(Arc<dyn Feed>);
+impl Follows {
+    pub fn jpeg(&self, picture: &Picture) -> helios_core::Result<Vec<u8>> {
+        self.0.jpeg(picture)
+    }
+}
+impl helios_fast::blocks::Eyes for Follows {
+    fn newest(&self, since: Instant) -> Result<Picture, Problem> {
+        self.0.newest(since)
+    }
+}
+impl Drop for Follows {
+    fn drop(&mut self) {
+        self.0.stop();
+    }
+}
+
 /// The eyes during one task.
 pub(crate) struct Sight<'a> {
     eyes: &'a Eyes,
@@ -206,6 +227,16 @@ impl Sight<'_> {
             return false;
         }
         was_there.swap(false, SeqCst) | !was_asked.swap(true, SeqCst)
+    }
+
+    /// Quick pictures of this window alone, for an eye that follows something in it. What was shown before ends, and the next look begins anew.
+    pub fn follow(&mut self, app: &helios_platform::App, window: &helios_platform::WindowRef) -> helios_core::Result<Follows> {
+        self.close();
+        if self.is_over || self.eyes.permissions.state(Permission::Screen) != Allowed::All {
+            return Err(Problem::new(ErrorCode::ScreenNotAllowed));
+        }
+        self.eyes.feed.watch_fast(app, window, QUICK)?;
+        Ok(Follows(self.eyes.feed.clone()))
     }
 
     /// No pictures for now.

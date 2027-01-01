@@ -3,7 +3,11 @@
 //! decided in `act`.
 use crate::{
     NewTask, Phase, Question, Reply,
-    act::{Hand, Verdict, Work, point},
+    act::{
+        Hand, Verdict, Work,
+        follow::{self, Followed, Wish},
+        point,
+    },
     allowance::how_to_give,
     eyes::{Eyes, Sight},
     finder::Finder,
@@ -545,6 +549,7 @@ fn in_past(scene: Option<&Scene>, action: &Action) -> String {
         Action::Menu(path) => format!("chose {} from the menu", path.join(" > ")),
         Action::OpenApp(what) | Action::OpenPath(what) => format!("opened {what}"),
         Action::ClickAt { .. } => "clicked a place in the picture".into(),
+        Action::KeepClicking { what, .. } => format!("clicked \"{}\" in the picture again and again", clean(what)),
         Action::ClickSeen(what) => format!("clicked \"{}\" in the picture", clean(what)),
         Action::Look(_) | Action::Wait { .. } | Action::DragAt { .. } => "looked and waited".into(),
     }
@@ -1205,6 +1210,49 @@ impl Seat<'_> {
         Ok(Ok(Action::ClickAt { x, y }))
     }
 
+    /// See `act::follow`.
+    fn keep_clicking(&mut self, scene: Scene, epoch: Epoch, (what, seconds): (&str, u8), stop: StopToken) -> Result<String> {
+        let first = self.find_in_picture(&scene, what, stop)?;
+        let (Ok(first), Some(finder), Some(sight)) = (&first, self.screen.finder.as_deref(), self.sight.as_mut()) else {
+            self.failures += 1;
+            self.last = Some(Verdict::Refused);
+            return Ok(first.err().unwrap_or_else(|| "not done: there is no picture to look at.".into()));
+        };
+        let wish = Wish { what, seconds, first: first.clone() };
+        let came = self.screen.hand.keep_clicking(&mut self.work, scene, &wish, (epoch, stop), &mut |app, window| sight.follow(app, window), finder);
+        // What is saved as a way to do something again has no place for this.
+        self.trail.is_spoiled = true;
+        match came {
+            Ok(Followed::Done { chase, time }) => {
+                self.failures = if chase.clicks > 0 { 0 } else { self.failures + 1 };
+                self.last = Some(if chase.clicks > 0 { Verdict::Confirmed } else { Verdict::NoEffect });
+                Ok(follow::told(&chase, time, seconds))
+            }
+            Ok(Followed::Not { why, is_no }) => {
+                self.failures += usize::from(!is_no);
+                self.last = Some(if is_no { Verdict::Declined } else { Verdict::Refused });
+                Ok(format!("not done: {why}"))
+            }
+            Err(problem) if problem.code == ErrorCode::Stopped => {
+                self.screen.hand.signal.check(stop)?;
+                self.trail.take_over();
+                self.was_broken_off = true;
+                self.last = Some(Verdict::NoEffect);
+                Ok("The user has taken over, so the clicking has ended. Look at the screen as it is now.".into())
+            }
+            Err(problem)
+                if matches!(problem.code, ErrorCode::ControlNotAllowed | ErrorCode::SessionLocked | ErrorCode::InputBlocked | ErrorCode::VaultInFront) =>
+            {
+                Err(problem)
+            }
+            Err(problem) => {
+                self.failures += 1;
+                self.last = Some(Verdict::Refused);
+                Ok(format!("not done: {}", problem.message()))
+            }
+        }
+    }
+
     /// One action on the window the model has just seen. The line is for the model.
     /// `has_doubts` says of the app, the names on a control and what stands beside it whether the user should rather be asked.
     pub fn act(&mut self, step: &Step, stop: StopToken, has_doubts: &crate::act::HasDoubts) -> Result<String> {
@@ -1214,6 +1262,9 @@ impl Seat<'_> {
         if self.only_shows && !matches!(step.action, Action::Scroll { .. } | Action::Look(_) | Action::Wait { .. }) {
             self.last = Some(Verdict::Refused);
             return Ok("not done: the user only wants to be shown. Mark it with draw.".into());
+        }
+        if let Action::KeepClicking { what, seconds } = &step.action {
+            return self.keep_clicking(scene, epoch, (what, *seconds), stop);
         }
         let found = match &step.action {
             Action::ClickSeen(what) => match self.find_in_picture(&scene, what, stop)? {

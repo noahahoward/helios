@@ -27,6 +27,7 @@ use std::{
 };
 
 mod elsewhere;
+pub(crate) mod follow;
 mod player;
 pub(crate) mod point;
 pub use player::Stands;
@@ -1067,7 +1068,7 @@ impl Hand {
             Action::ClickAt { .. } => self.click_spot(work, scene, epoch),
             // Never offered: nobody would know what is taken and where it lands.
             // `Seat::act` has found the place before it comes to this.
-            Action::DragAt { .. } | Action::ClickSeen(_) => Err(Problem::new(ErrorCode::Unsupported)),
+            Action::DragAt { .. } | Action::ClickSeen(_) | Action::KeepClicking { .. } => Err(Problem::new(ErrorCode::Unsupported)),
         }
     }
 

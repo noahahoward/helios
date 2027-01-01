@@ -19,6 +19,9 @@ const fn ms(number: u64) -> Duration {
 const SLICE: Duration = ms(10);
 const BEFORE_PRESS: Duration = ms(20);
 const PRESSED: Duration = ms(35);
+/// The same for a click that has to be as quick as it can be and is still noticed.
+const BEFORE_STRIKE: Duration = ms(4);
+const STRUCK: Duration = ms(12);
 const BETWEEN_CLICKS: Duration = ms(70);
 const KEY_PRESSED: Duration = ms(20);
 const BETWEEN_LETTERS: Duration = ms(8);
@@ -122,6 +125,16 @@ impl Fingers {
             grip.up(button)?;
         }
         grip.back(before, at, puts_back)
+    }
+
+    /// A click as quick as a window can still notice, for what is gone in a moment. The pointer stays there.
+    pub fn strike(&self, at: Point, epoch: Epoch) -> Result<()> {
+        let grip = self.begin(epoch)?;
+        grip.move_to(at)?;
+        grip.wait(BEFORE_STRIKE)?;
+        grip.down(Held::Left)?;
+        grip.wait(STRUCK)?;
+        grip.up(Held::Left)
     }
 
     /// `may_drop` is asked right before letting go. If not, everything goes back to where it was.

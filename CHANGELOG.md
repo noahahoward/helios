@@ -4,6 +4,21 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.37.0 — 2027-01-01
+- **Helios hits buttons that have no name, only a symbol.** On the Models page you can get a small model that does nothing but find things in a picture (3.4 GB, optional). Of 41 such buttons
+  it found 28, where the large model alone found 9. If it is not sure, nothing is clicked.
+- **Clicking something wherever it comes up**, as in a game of reaction: "keep clicking the blue square for 30 seconds". A model finds the first one, and from then on Helios knows it again in
+  every picture of the window. You say yes once, and it ends as soon as something else lies there. Needs the small model. Not measured on a real screen yet.
+- **Research over several sources.** "Compare heat pumps and gas boilers" or "research electric bikes" searches from several sides and answers with the number of the source behind each statement.
+  What is not backed up is said. Needs web search.
+- **Reminders and alarms at a time of day**: "remind me tomorrow at 9 to water the plants", "wake me at 7:30", "what reminders do I have?". They survive a restart, and no model is needed.
+- **Simple orders at once**, without a model: scroll, keep scrolling, tabs, zoom, "a bit more", "again", and "say that again".
+- **Your own words**: teach Helios names and words it often hears wrong, under Settings, Voice.
+- **"Make me a beat" in GarageBand** makes a track and a sound for each part and plays it in. Tried there with one bar only so far.
+- The trackpad taps faster and faster until the orb is in its place.
+- Faster: a page is opened once and not again and again, and what is not there is not waited for twice.
+- Fixed: a word on a page is clicked as itself, and never the control whose number was given by mistake.
+
 ## 0.36.0 — 2027-01-01
 - **Music as a file.** "Make me a midi of a dark trap beat" composes eight bars and writes them as a MIDI file, with a track for each instrument. Every music app opens it.
   You see on a card what it is before anything is written, and "undo that" takes it back. Melodies are still simple and often sound alike.

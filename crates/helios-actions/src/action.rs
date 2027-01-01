@@ -52,6 +52,11 @@ pub enum Action {
     },
     /// What is meant in the picture, in words. Whoever carries it out finds the place first and makes `ClickAt` of it.
     ClickSeen(String),
+    /// The same, and then again wherever it comes up, for so many seconds.
+    KeepClicking {
+        what: String,
+        seconds: u8,
+    },
     DragAt {
         from: (u16, u16),
         to: (u16, u16),
@@ -122,6 +127,11 @@ const CLICK_SEEN: Row = (
     "click_at",
     &[("what", "name-100")],
     "click_at (what) clicks something in the picture that is not in the list. what: what it is, how it looks and where, as in \"round plus button at the top left\"",
+);
+const KEEP_CLICKING: Row = (
+    "keep_clicking",
+    &[("what", "name-100"), ("seconds", "to-30")],
+    "keep_clicking (what, seconds) clicks something in the picture again and again, wherever it comes up, much faster than you could. Only for that, as in a game of reaction",
 );
 const DRAG_AT: Row = (
     "drag_at",
@@ -194,6 +204,7 @@ impl Choices {
             (self.can_look, LOOK),
             (true, WAIT),
             (self.can_point, if self.names_places { CLICK_SEEN } else { CLICK_AT }),
+            (self.can_point && self.names_places, KEEP_CLICKING),
             (self.can_drag_at, DRAG_AT),
         ];
         let changes_nothing = |row: &Row| !self.only_looks || [SCROLL.0, LOOK.0, WAIT.0].contains(&row.0);
@@ -293,8 +304,9 @@ impl Choices {
     pub fn read(&self, reply: &Json) -> Option<Result<Step>> {
         let word = reply.get("do").and_then(Json::as_str)?;
         let click_at = if self.names_places { CLICK_SEEN } else { CLICK_AT };
-        let (word, fields, _) =
-            [CLICK, DOUBLE, RIGHT, TYPE, PRESS, SCROLL, DRAG, HOVER, MENU, OPEN_PATH, LOOK, WAIT, click_at, DRAG_AT].into_iter().find(|row| row.0 == word)?;
+        let (word, fields, _) = [CLICK, DOUBLE, RIGHT, TYPE, PRESS, SCROLL, DRAG, HOVER, MENU, OPEN_PATH, LOOK, WAIT, click_at, KEEP_CLICKING, DRAG_AT]
+            .into_iter()
+            .find(|row| row.0 == word)?;
         Some(self.step(word, fields, reply).ok_or_else(|| Problem::new(ErrorCode::BadReply).because("an action that is not possible")))
     }
 
@@ -310,6 +322,7 @@ impl Choices {
             return None;
         }
         let text = |name: &str, most: usize| reply.get(name).and_then(Json::as_str).filter(|text| text.chars().count() <= most).map(String::from);
+        let named = |name: &str| text(name, 100).map(|what| what.trim().to_string()).filter(|what| what.chars().count() >= 3);
         let id = |name: &str, list: &[String]| text(name, 8).filter(|id| list.contains(id));
         let number = |name: &str, least: i64, most: i64| reply.get(name).and_then(Json::as_int).filter(|number| (least..=most).contains(number));
         let small = |name: &str, most: i64| number(name, 1, most).and_then(|number| u8::try_from(number).ok());
@@ -339,9 +352,8 @@ impl Choices {
             "open_path" => Action::OpenPath(text("path", 400).filter(|path| path.starts_with('/') || path.starts_with("~/"))?),
             "look" => Action::Look(text("at", 8).filter(|at| at == "window" || at == "screen")?),
             "wait" => Action::Wait { seconds: small("seconds", 30)?, text: text("for", 60)? },
-            "click_at" if self.names_places => {
-                Action::ClickSeen(text("what", 100).map(|what| what.trim().to_string()).filter(|what| what.chars().count() >= 3)?)
-            }
+            "click_at" if self.names_places => Action::ClickSeen(named("what")?),
+            "keep_clicking" => Action::KeepClicking { what: named("what")?, seconds: small("seconds", 30)? },
             "click_at" => {
                 let (x, y) = place("x", "y")?;
                 Action::ClickAt { x, y }
@@ -425,6 +437,9 @@ mod tests {
         assert_eq!(read(&named, plus).unwrap().action, Action::ClickSeen("round plus button".into()));
         assert_eq!((read(&all(), plus), read(&named, r#""do":"click_at","x":1,"y":2"#)), (None, None));
         assert_eq!(read(&named, r#""do":"click_at","what":"    ""#), None);
+        let again = r#""do":"keep_clicking","what":"blue square","seconds":30"#;
+        assert_eq!(read(&named, again).unwrap().action, Action::KeepClicking { what: "blue square".into(), seconds: 30 });
+        assert_eq!((read(&all(), again), read(&named, &again.replace("30", "31"))), (None, None));
         assert!(named.rules().contains("name-100 ::= ") && named.alternatives().iter().any(|row| row.contains("what") && row.contains("name-100")));
         assert_eq!(read(&Choices { can_point: false, ..named }, plus), None, "without a picture nobody points");
     }

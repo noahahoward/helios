@@ -1,0 +1,40 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Grid</title>
+<!-- A test of reaction: 16 by 16 cells, one of them blue. Hit, it is somewhere else at once. All of it is one drawing, so nothing can be read from the
+     page. grid?parts=1 makes every cell an element of the page instead. The title says how it went: clicks a minute, mean reaction, misses. -->
+<style>body{margin:0;background:#000;color:#fff;font:600 20px system-ui;display:grid;place-items:center;height:100vh}main{width:640px}canvas,#parts{width:640px;height:640px;display:block;cursor:crosshair}
+#parts{display:grid;grid-template-columns:repeat(16,1fr);background:#5f708e;gap:2px;border:2px solid #5f708e;box-sizing:border-box}#parts i{background:#1a1f2c}#parts i.on{background:#589ef8}p{display:flex;justify-content:space-between}</style>
+<main><canvas width="1280" height="1280"></canvas><div id="parts" hidden></div><p><span id="left">30 s</span><span id="rate">0 clicks/min</span><span id="mean">0 ms</span></p></main>
+<script>
+const N = 16, TIME = 30000, asParts = new URLSearchParams(location.search).has('parts');
+const canvas = document.querySelector('canvas'), parts = document.getElementById('parts'), pen = canvas.getContext('2d');
+let cell = [5, 9], shown = 0, begun = 0, hits = 0, misses = 0, sum = 0, over = false;
+if (asParts) { canvas.hidden = true; canvas.style.display = 'none'; parts.hidden = false; for (let i = 0; i < N * N; i++) parts.append(document.createElement('i')); } else parts.style.display = 'none';
+function draw() {
+  if (asParts) { [...parts.children].forEach((one, i) => one.className = i === cell[1] * N + cell[0] ? 'on' : ''); return; }
+  const side = canvas.width / N;
+  pen.fillStyle = '#1a1f2c'; pen.fillRect(0, 0, canvas.width, canvas.height);
+  pen.fillStyle = '#589ef8'; pen.fillRect(cell[0] * side, cell[1] * side, side, side);
+  pen.strokeStyle = '#5f708e'; pen.lineWidth = 4; pen.beginPath();
+  for (let i = 0; i <= N; i++) { pen.moveTo(i * side, 0); pen.lineTo(i * side, canvas.height); pen.moveTo(0, i * side); pen.lineTo(canvas.width, i * side); }
+  pen.stroke();
+}
+// The clock of a reaction starts with the frame in which it can be seen.
+function show() { draw(); requestAnimationFrame(now => shown = now); }
+function tell() {
+  const time = Math.min(performance.now() - begun, TIME), rate = begun ? hits / Math.max(time, 1) * 60000 : 0, mean = hits ? sum / hits : 0;
+  document.getElementById('left').textContent = Math.ceil((TIME - (begun ? time : 0)) / 1000) + ' s';
+  document.getElementById('rate').textContent = Math.round(rate) + ' clicks/min'; document.getElementById('mean').textContent = Math.round(mean) + ' ms';
+  document.title = `GRID ${Math.round(rate)} ${Math.round(mean)} ${hits} ${misses}${over ? ' OVER' : ''}`;
+}
+(asParts ? parts : canvas).addEventListener('pointerdown', event => {
+  if (over) return;
+  const box = (asParts ? parts : canvas).getBoundingClientRect(), at = [event.clientX - box.left, event.clientY - box.top].map(place => Math.floor(place / box.width * N));
+  const now = performance.now();
+  if (at[0] !== cell[0] || at[1] !== cell[1]) { misses++; return; }
+  // The first hit only starts the clock.
+  if (begun) { hits++; sum += now - shown; } else { begun = now; setTimeout(() => { over = true; tell(); }, TIME); setInterval(tell, 500); }
+  let next; do next = [Math.floor(Math.random() * N), Math.floor(Math.random() * N)]; while (next[0] === cell[0] && next[1] === cell[1]);
+  cell = next; show();
+});
+show();
+</script></html>

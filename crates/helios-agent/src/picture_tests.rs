@@ -1,6 +1,7 @@
 //! A model that sees works in an app: with every turn it gets the picture of now, and nothing of it stays or goes anywhere else.
 use super::*;
 use crate::{Eyes, answers::ears::Ears};
+use helios_core::Rect;
 use helios_test::{FakeFeed, FakeHears, FakePermissions};
 
 /// What the pretended feed gives as a JPEG, as it goes to the engine.
@@ -101,6 +102,103 @@ fn clicks_nothing_that_is_not_in_the_picture_or_is_called_something_else() {
     let asked = s.b.asked();
     assert!(asked[2].contains(r#"\"fat letter B for bold\" is not in the picture"#), "{}", asked[2]);
     assert!(asked[3].contains(r#"what lies there is e1 \"Bold\""#), "{}", asked[3]);
+}
+
+/// Answers every card like this, and keeps what stood on it.
+fn cards_answered(b: &Bench, answer: crate::Answer) -> Arc<Mutex<Vec<String>>> {
+    let (approvals, seen) = (b.approvals.clone(), Arc::new(Mutex::new(vec![])));
+    let notes = seen.clone();
+    b.approvals.on_change(move || {
+        let Some(card) = approvals.card() else { return };
+        if let crate::Asks::Approval(request) = &card.asks {
+            lock(&notes).push(request.facts.iter().map(|fact| format!("{}: {}", fact.name, fact.value)).collect::<Vec<_>>().join("; "));
+        }
+        let (approvals, answer) = (approvals.clone(), answer.clone());
+        std::thread::spawn(move || {
+            approvals.shown(card.number);
+            std::thread::sleep(helios_core::tunables::ALLOW_WAITS + std::time::Duration::from_millis(20));
+            approvals.answer(card.number, answer);
+        });
+    });
+    seen
+}
+
+/// Where each click lay in what it was meant for.
+type Hits = Arc<Mutex<Vec<(f64, f64)>>>;
+
+/// A page that is one drawing, in which a light square lies somewhere else after every hit.
+fn jumping(name: &str, until: usize) -> (Sees, Hits, Arc<std::sync::atomic::AtomicBool>) {
+    let again = r#"{"say":"","do":"keep_clicking","what":"light square","seconds":2,"expect":""}"#;
+    let (s, _) = finding(name, &[USE, again, &says("Done."), &says("Done.")], &[Some((210, 262)), None, None, None]);
+    s.b.screen.world().lies_there = Some(Element {
+        in_page: true,
+        page: "https://example.com/game".into(),
+        actions: vec![],
+        frame: Rect::new(0.0, 0.0, 600.0, 400.0),
+        ..control(Role::Area, "", 0)
+    });
+    let places = [(200.0, 200.0), (420.0, 100.0), (60.0, 300.0), (330.0, 260.0), (120.0, 80.0), (500.0, 330.0)];
+    let (feed, input, hits) = (s.feed.clone(), s.b.input.clone(), Arc::new(Mutex::new(vec![])));
+    let (told, ends) = (hits.clone(), Arc::new(std::sync::atomic::AtomicBool::new(false)));
+    let over = ends.clone();
+    feed.paint(Rect::new(places[0].0, places[0].1, 20.0, 20.0), 240);
+    std::thread::spawn(move || {
+        let mut seen = 0;
+        while !over.load(std::sync::atomic::Ordering::SeqCst) {
+            let log = input.peek();
+            let downs: Vec<_> = (0..log.len()).filter(|at| log[*at] == "left down").collect();
+            if downs.len() > seen {
+                let at: Vec<f64> = log[downs[seen] - 1].split(' ').skip(1).filter_map(|number| number.parse().ok()).collect();
+                let old = places[seen % places.len()];
+                seen += 1;
+                lock(&told).push((at[0] - old.0, at[1] - old.1));
+                feed.paint(Rect::new(old.0, old.1, 20.0, 20.0), 128);
+                if seen < until {
+                    let new = places[seen % places.len()];
+                    feed.paint(Rect::new(new.0, new.1, 20.0, 20.0), 240);
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    });
+    (s, hits, ends)
+}
+
+#[test]
+fn clicks_something_wherever_it_comes_up_after_one_yes() {
+    let (s, hits, ends) = jumping("jumps", 12);
+    let cards = cards_answered(&s.b, crate::Answer::Once);
+    s.b.ask("click the light square as fast as you can");
+    ends.store(true, std::sync::atomic::Ordering::SeqCst);
+    let hits = lock(&hits).clone();
+    assert!(hits.len() == 12 && hits.iter().all(|(x, y)| (4.0..16.0).contains(x) && (4.0..16.0).contains(y)), "each in its middle: {hits:?}");
+    assert!(lock(&cards).len() == 1 && lock(&cards)[0].contains("again wherever it comes up in this window, for up to 2 seconds"), "{:?}", lock(&cards));
+    let asked = s.b.asked();
+    assert!(asked[2].contains("clicked it 12 times in") && asked[2].contains("It ended because it did not come up any more."), "{}", asked[2]);
+    assert!(!s.feed.is_on());
+}
+
+#[test]
+fn stops_clicking_as_soon_as_something_else_lies_there_or_the_user_says_no() {
+    let (s, hits, ends) = jumping("jumps-no", 12);
+    let _cards = cards_refused(&s.b);
+    s.b.ask("click the light square as fast as you can");
+    ends.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(lock(&hits).is_empty() && s.b.asked()[2].contains("the user said no to this"));
+
+    let (s, hits, ends) = jumping("jumps-buy", 12);
+    let _cards = cards_answered(&s.b, crate::Answer::Once);
+    let (screen, input) = (s.b.screen.clone(), s.b.input.clone());
+    let changes = std::thread::spawn(move || {
+        while input.peek().iter().filter(|line| *line == "left down").count() < 3 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        screen.world().lies_there = Some(control(Role::Button, "Buy now", 0));
+    });
+    s.b.ask("click the light square as fast as you can");
+    changes.join().unwrap();
+    ends.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!((3..=4).contains(&lock(&hits).len()), "{:?}", lock(&hits));
 }
 
 /// Everything a model without eyes is asked stays as it was, also if the user has allowed pictures.

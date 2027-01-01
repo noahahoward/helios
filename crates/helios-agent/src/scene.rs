@@ -302,7 +302,7 @@ impl Scene {
             // In an open menu the chosen item has the keyboard, whatever the window behind it says.
             Action::Press { .. } if self.tree.menu_is_open => (self.chosen_item(), None),
             Action::Press { .. } | Action::Menu(_) => (self.focused(), None),
-            Action::ClickSeen(_) => (None, None),
+            Action::ClickSeen(_) | Action::KeepClicking { .. } => (None, None),
             Action::ClickAt { .. } | Action::DragAt { .. } => (self.spot.as_ref().and_then(|spot| spot.hit.as_ref()), None),
             Action::Look(_) | Action::Wait { .. } | Action::OpenApp(_) | Action::OpenPath(_) => (None, None),
         })

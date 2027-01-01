@@ -51,15 +51,15 @@ Speed:
       still written would save 0.14 s only, and is left out.
 - [ ] Act in the middle of a sentence, with "not yet" as one of the choices, and never with anything that cannot be undone.
 - [ ] Choose one of several things without writing an answer: the chance of the first word decides, and if two are close, Helios asks.
-- [ ] A small model only for pointing beside the one that thinks. Measure Deixis-4B and Holo-3.1-4B on a Mac against the model there is, and take one only if it is better.
-- [ ] More orders without a model: tabs, zoom, "keep scrolling", "a bit more", "again".
+- [ ] The pointing model in real use: the day cases with and without it, and arrows and rings that are drawn on a picture, which still take the place from the large model.
 - [ ] Wait for what the system reports instead of for a fixed time.
 - [ ] Measure the time of each part, from the end of the sentence to the first click.
 
 Watching and games:
 
 - [ ] Hold keys for an exact time, several at once and across steps, and drag along a path.
-- [ ] Press or let go when something on the screen reaches a place, and click a target that moves, both without asking the model each time.
+- [ ] The quick clicks (`quick-grid`, `quick-parts` of `helios --trial`) on a real screen: at least 318 a minute and 180 ms from seeing to clicking. Then press or let go when something
+      reaches a place, without asking the model each time.
 - [ ] Say or do something by itself when the screen changes, if the user has asked for that.
 
 Acting:
@@ -75,8 +75,8 @@ Acting:
 
 Voice and memory:
 
-- [ ] Own words and names, and "you heard this, I mean that". Ask once if a name may have been misheard, and read numbers back before money is involved.
-- [ ] "Say that again", and dictation that appears while speaking.
+- [ ] Ask once if a name may have been misheard, and read numbers back before money is involved.
+- [ ] Dictation that appears while speaking.
 - [ ] Change the settings of Helios by voice.
 - [ ] Notes of the user for one app, which they can read and change.
 - [ ] Several orders from one pasted list, each checked at its end.
@@ -85,15 +85,16 @@ Drawing and the Mac itself:
 
 - [ ] Marks that snap to printed words and cover no text. Charts and small diagrams.
 - [ ] Point at something and say "this".
-- [ ] An alarm at a time of day that survives a restart. Next song, choosing the loudspeaker, Wi-Fi and sleep by voice.
+- [ ] Reminders that repeat, and for a day of the week. Next song, choosing the loudspeaker, Wi-Fi and sleep by voice.
 - [ ] The drift of an assistive pointer is not the hand of the user taking over.
 - [ ] Practice tasks at the first start, and a check that says what is not set up.
 
 None of them has these either, so they have to be found out: reacting to the camera or a snap, live subtitles, overlays that stick to somebody in a video, pausing a running video at a
-described picture, checking facts beside a video, comparing several sources.
+described picture, checking facts beside a video.
 
 ## Smaller faults
 
+- [ ] Research with a real model and a real search: the two forms have never been read by a real engine. Ask the searches at the same time, and take up what the user says meanwhile.
 - [ ] Force quitting an app that hangs: try it with a real one.
 - [ ] "Make me a beat" in GarageBand: composing, a track and a sound for each part, playing it in and seeing the notes are built and tested with a pretended app. One bar was really played
       and recorded there. What is missing: the whole way on a real screen.
