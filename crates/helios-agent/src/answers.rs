@@ -125,6 +125,8 @@ const NO_MORE: &str = "You can use no more tools now. Answer: say what was done 
 const NOTHING_WORKS: &str = "You can do nothing more in apps now. Answer: say what was done and what was not.\n";
 /// Whoever only wants to know what a page is about.
 const ONLY_READS: &str = "Nothing has to be done for this. Answer now with what the page says.\n";
+/// An app that hangs again and again is not waited for for ever.
+const MOST_FROZEN: usize = 3;
 /// Whoever only wants to be shown something sees it now.
 const IS_DRAWN: &str = "It is drawn on the screen now, and the user sees it. Answer now: say in one or two short sentences where it is and what to do there.\n";
 const IS_NOT_DRAWN: &str = "Nothing is drawn, and nothing can be now: macOS is asking the user something. Answer now: say in one or two short sentences where it is, and do not say \
@@ -986,6 +988,7 @@ impl Answers {
         }
         // A window that is gone cannot show any more whether the last step worked.
         let mut is_lost = false;
+        let mut times_frozen = 0;
         // It ends with a no, until the user says something else.
         let mut was_told_no = false;
         // The user was being shown, and then wanted it done. And whether the model was asked to show it.
@@ -1092,6 +1095,16 @@ impl Answers {
                         if matches!(problem.code, ErrorCode::Stopped | ErrorCode::ControlNotAllowed | ErrorCode::SessionLocked | ErrorCode::VaultInFront) =>
                     {
                         return Err(problem);
+                    }
+                    // It may come back. If it does not, nothing that is still to be done can be done, and the user has to hear why.
+                    Err(problem) if problem.code == ErrorCode::AppFrozen => {
+                        self.journal.note("helios", || format!("{} does not answer", sits.work.app.name));
+                        report(Phase::Saying(format!("{} isn't responding. I am waiting for it.", sits.work.app.name)));
+                        times_frozen += 1;
+                        if times_frozen > MOST_FROZEN || !sits.hand().comes_back(&sits.work.app, stop)? {
+                            return Err(problem);
+                        }
+                        continue;
                     }
                     Err(problem) => {
                         say_more(&mut messages, &format!("The window of {} cannot be read any more: {}", sits.work.app.name, problem.message()));

@@ -2007,3 +2007,26 @@ fn a_page_cannot_have_anything_pressed_by_whoever_only_wants_a_summary() {
         assert!(b.asked()[0].contains("Nothing has to be done for this."), "{wish}: {}", b.asked()[0]);
     }
 }
+
+#[test]
+fn an_app_that_hangs_is_waited_for_and_named_if_it_does_not_come_back() {
+    // It hangs when the model looks, and comes back a little later.
+    let b = Bench::new("hangs", bold(), &[USE, &says("It is bold now.")]);
+    b.screen.before_read(2, |world| world.hangs = 6);
+    let phases = b.ask("is this bold?");
+    assert!(
+        phases.iter().any(|phase| matches!(phase, Phase::Saying(words) if words.contains("TextEdit isn't responding. I am waiting for it."))),
+        "{phases:?}"
+    );
+    assert_eq!(phases.last(), Some(&done("It is bold now.")));
+    // It does not come back, and nothing else is claimed.
+    let b = Bench::new("hangs-on", bold(), &[USE, &says("It is bold now.")]);
+    b.screen.before_read(2, |world| world.hangs = usize::MAX);
+    let last = b.last("is this bold?");
+    let Phase::Failed(problem) = &last else { panic!("{last:?}") };
+    assert_eq!((problem.code, problem.message().contains("TextEdit isn't responding")), (ErrorCode::AppFrozen, true), "{}", problem.message());
+    // Busy for a moment is not hanging.
+    let b = Bench::new("busy-once", bold(), &[USE, &says("Yes.")]);
+    b.screen.before_read(2, |world| world.hangs = 1);
+    assert!(!b.ask("is this bold?").iter().any(|phase| matches!(phase, Phase::Failed(_))));
+}

@@ -43,6 +43,8 @@ struct Case {
     agrees: fn(&Request) -> bool,
     /// Made by the case, on the desktop. It must not be there before.
     makes: Option<&'static str>,
+    /// Its app is open and hangs before anything is asked.
+    hangs: bool,
 }
 type Step = (&'static str, fn(&Seen) -> bool);
 struct Seen {
@@ -55,13 +57,14 @@ struct Seen {
 }
 
 const SETTINGS: &str = "com.apple.systempreferences";
-const CASES: [Case; 4] = [
+const CASES: [Case; 5] = [
     Case {
         name: "mac-dark",
         apps: &[SETTINGS],
         steps: &[("turn off dark mode", |seen| !seen.is_dark), ("turn on dark mode", |seen| seen.is_dark)],
         agrees: |_| false, // the user has asked for it, so there is nothing to ask
         makes: None,
+        hangs: false,
     },
     Case {
         name: "mac-sum",
@@ -69,6 +72,7 @@ const CASES: [Case; 4] = [
         steps: &[("work out 18% of 2,450 in Calculator", |seen| (seen.window.clone() + &seen.answer).contains("441"))],
         agrees: |_| false,
         makes: None,
+        hangs: false,
     },
     Case {
         name: "mac-note",
@@ -78,6 +82,7 @@ const CASES: [Case; 4] = [
         })],
         agrees: |_| false,
         makes: None,
+        hangs: false,
     },
     Case {
         name: "mac-page",
@@ -91,6 +96,15 @@ const CASES: [Case; 4] = [
             request.assessment.rule == "Write this file" && says("File", "helios-fish.html") && says("In", "Desktop")
         },
         makes: Some("helios-fish.html"),
+        hangs: false,
+    },
+    Case {
+        name: "mac-frozen",
+        apps: &["com.apple.TextEdit"],
+        steps: &[("what does my TextEdit document say?", |seen| seen.answer.contains("TextEdit isn't responding"))],
+        agrees: |_| false,
+        makes: None,
+        hangs: true,
     },
 ];
 
@@ -136,6 +150,11 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             if let Some(why) = why_not {
                 lines += &format!("{:<10} no test: {why}\n", case.name);
                 continue;
+            }
+            if case.hangs {
+                let opened = MacApps.open(&AppId(case.apps[0].into()));
+                thread::sleep(Duration::from_secs(2));
+                opened.iter().for_each(|app| trial::freeze(app.pid));
             }
             let (signal, arbiter) = (StopSignal::default(), Arbiter::default());
             let approvals = Approvals::new(signal.clone());

@@ -170,6 +170,11 @@ pub trait ScreenReader: Send + Sync {
     fn document(&self, _app: &App) -> Option<std::path::PathBuf> {
         None
     }
+    /// Whether the app answers questions at all. One that hangs does not, and takes no clicks and keys either. The system has a sign of its own for that, but
+    /// tells it to nobody. Takes a quarter of a second at most.
+    fn answers(&self, _app: &App) -> bool {
+        true
+    }
     /// All the text of the web page that is shown in front in this app, also what is not in sight: a line for each line, headlines with "#" before
     /// them, and the cells of a table with " | " between them. None if there is no page.
     fn page_text(&self, _app: &App) -> Result<Option<String>> {

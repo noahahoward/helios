@@ -75,6 +75,10 @@ const MANY_NEW: usize = 12;
 /// So long a link may take until its page begins to come.
 const LINK_LEADS: Duration = Duration::from_secs(4);
 const BETWEEN_LOOKS: Duration = Duration::from_millis(150);
+/// So often an app is asked before it counts as one that hangs.
+const ASKS_AGAIN: usize = 4;
+/// So long Helios waits for it.
+const COMES_BACK: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 15 });
 /// So long a page may take to come up.
 const PAGE_COMES: Duration = Duration::from_secs(4);
 /// Small models type into the address of a browser, read "confirmed", and forget the rest.
@@ -262,9 +266,36 @@ impl Hand {
         }
         let named = |tree| Scene { window: self.reader.window_read(app), ..Scene::new(tree) };
         self.reader.read(app, LIMITS).map(named).map_err(|problem| {
-            // What macOS says about an app that has quit is of no use to anybody.
-            if self.apps.running().iter().any(|running| running.pid == app.pid) { problem } else { Problem::about(ErrorCode::AppQuit, &app.name) }
+            // What macOS says about an app that has quit is of no use to anybody, and neither is what it says about one that hangs.
+            if !self.apps.running().iter().any(|running| running.pid == app.pid) {
+                Problem::about(ErrorCode::AppQuit, &app.name)
+            } else if problem.code != ErrorCode::VaultInFront && self.hangs(app) {
+                Problem::about(ErrorCode::AppFrozen, &app.name)
+            } else {
+                problem
+            }
         })
+    }
+
+    /// Whether the app gives no answer several times in a row. Once means nothing: it may be busy for a moment.
+    fn hangs(&self, app: &App) -> bool {
+        (0..ASKS_AGAIN).all(|number| {
+            thread::sleep(if number == 0 { Duration::ZERO } else { BETWEEN_LOOKS });
+            !self.reader.answers(app)
+        })
+    }
+
+    /// Waits for an app that hangs. True if it has come back. Many do after a while.
+    pub fn comes_back(&self, app: &App, stop: StopToken) -> Result<bool> {
+        let end = Instant::now() + COMES_BACK;
+        while Instant::now() < end {
+            self.signal.check(stop)?;
+            if self.reader.answers(app) {
+                return Ok(true);
+            }
+            thread::sleep(BETWEEN_LOOKS);
+        }
+        Ok(false)
     }
 
     /// Leads the pointer of the user to a part of the display it is on.

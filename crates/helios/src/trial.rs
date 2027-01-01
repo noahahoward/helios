@@ -590,6 +590,11 @@ pub(super) fn is_dark() -> bool {
     Command::new("/usr/bin/defaults").args(["read", "-g", "AppleInterfaceStyle"]).output().is_ok_and(|told| told.stdout.starts_with(b"Dark"))
 }
 
+/// Stops an app that a case has opened in the middle of whatever it does, as if it hung.
+pub(super) fn freeze(pid: u32) {
+    _ = Command::new("/bin/kill").args(["-STOP", &pid.to_string()]).status();
+}
+
 /// Ends an app that a case has opened. It was not open before, so nothing in it belongs to the user.
 pub(super) fn end_app(pid: u32) {
     _ = Command::new("/bin/kill").args(["-9", &pid.to_string()]).status();

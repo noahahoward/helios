@@ -1427,6 +1427,10 @@ impl ScreenReader for MacReader {
         let address = text(&document).filter(|address| address.starts_with("file://"))?;
         CFURL::from_string(None, &CFString::from_str(&address), None)?.to_file_path()
     }
+    fn answers(&self, app: &App) -> bool {
+        // Any answer will do, also "no".
+        Ax::app(app.pid).is_some_and(|root| !matches!(root.ask(["AXRole"]), Err(kAXErrorCannotComplete)))
+    }
     fn page_text(&self, app: &App) -> Result<Option<String>> {
         let Some(page) = page_shown(app.pid) else { return Err(Problem::new(ErrorCode::TargetGone).because("no page found in the window")) };
         let known = Reading.look(&page).filter(|thing| !thing.is_broken && !thing.leads_to.is_empty() && !vaults::is_vault(&thing.leads_to));

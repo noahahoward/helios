@@ -38,6 +38,8 @@ pub struct World {
     pub on_display: Option<Vec<u32>>,
     /// The permission to control apps is missing, as the reader notices it.
     pub is_forbidden: bool,
+    /// So many questions the app does not answer, because it hangs.
+    pub hangs: usize,
     pub clipboard: Option<String>,
     pub secret: bool,
     /// Who gets a click. None: the app in front.
@@ -141,6 +143,7 @@ impl FakeScreen {
             vaults_beside: vec![],
             on_display: None,
             is_forbidden: false,
+            hangs: 0,
             clipboard: None,
             secret: false,
             owner: None,
@@ -234,6 +237,9 @@ impl ScreenReader for FakeScreen {
                 Some((left, page)) => world.asleep = Some((left - 1, page)),
                 None => {}
             }
+        }
+        if world.hangs > 0 {
+            return Err(Problem::new(ErrorCode::Unsupported));
         }
         if world.is_forbidden {
             return Err(Problem::about(ErrorCode::ControlNotAllowed, &app.name));
@@ -351,6 +357,12 @@ impl ScreenReader for FakeScreen {
             beside.or(world.vault_now.filter(|_| app.pid == world.tree.app.pid))
         };
         changed.unwrap_or_else(|| self.vault(app))
+    }
+    fn answers(&self, _: &App) -> bool {
+        let mut world = self.world();
+        let hangs = world.hangs > 0;
+        world.hangs = world.hangs.saturating_sub(1);
+        !hangs
     }
     fn page_text(&self, _: &App) -> Result<Option<String>> {
         let world = self.world();
