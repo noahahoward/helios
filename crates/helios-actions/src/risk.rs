@@ -354,7 +354,7 @@ fn press<'a>(facts: &Facts<'a>, target: Option<&'a Target>) -> Vec<Effect<'a>> {
     }
     // Words that a page shows are only read, and nobody clicks on them but to have something done. Then they say what a button would say.
     // A row or a cell is usually only a name, such as the subject of a mail. One that is put like an order is none.
-    let is_an_order = || std::iter::once(&target.label).chain(&target.names).any(|name| words::count(name) <= 6 && words::is_order(name));
+    let is_an_order = || std::iter::once(&target.label).chain(&target.names).any(|name| words::is_order(name) || words::is_short_order(name));
     let is_spoken = matches!(target.role, Role::Text | Role::Heading)
         || matches!(target.role, Role::Row | Role::Cell | Role::List | Role::Table | Role::Area | Role::Group) && is_an_order();
     let role = if facts.in_web_page && is_spoken { Role::SeenText } else { target.role };

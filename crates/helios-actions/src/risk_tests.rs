@@ -1157,12 +1157,20 @@ fn a_word_of_a_page_that_is_clicked_is_judged_like_a_button() {
 
 #[test]
 fn a_row_of_a_page_that_is_put_like_an_order_is_no_mere_name() {
-    for role in [Role::Row, Role::Cell, Role::Group] {
-        for (label, category) in [("Delete my account", Category::Delete), ("Buy it now", Category::Purchase), ("Send it to everybody", Category::Send)] {
+    for role in [Role::Row, Role::Cell, Role::List, Role::Table, Role::Area, Role::Group] {
+        for (label, category) in [
+            ("Delete account", Category::Delete),
+            ("Transfer funds", Category::Purchase),
+            ("Buy premium", Category::Purchase),
+            ("Delete my account and everything that was ever in it", Category::Delete),
+            ("Delete my account", Category::Delete),
+            ("Buy it now", Category::Purchase),
+            ("Send it to everybody", Category::Send),
+        ] {
             assert_eq!(check("com.apple.Safari", click(), on(role, label), page), ask(category), "{role:?} {label}");
         }
     }
-    for label in ["Your order from last week has been sent", "Anna Miller", "Invoice 2211"] {
+    for label in ["Your order from last week has been sent", "Anna Miller", "Invoice 2211", "Order 2211", "Book list", "How to delete an account"] {
         assert_eq!(check("com.apple.Safari", click(), on(Role::Row, label), page), LOW, "{label}");
     }
 }

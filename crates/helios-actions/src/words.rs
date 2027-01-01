@@ -134,6 +134,15 @@ pub fn is_address(text: &str) -> bool {
     first.is_empty() || !is_number && first.contains(['.', '/', ':', '\\', '[', '%']) || first.to_lowercase().starts_with("0x")
 }
 
+/// "Delete account", "Transfer funds": short, and it begins with a word that costs money or takes something away. Some of those words are more often a thing:
+/// "Order 2211" and "Book list" are names.
+pub fn is_short_order(label: &str) -> bool {
+    const ARE_THINGS_TOO: &str = "order|book|bid|trash|run|update|sleep|restart|donate";
+    let plain = plain(label);
+    let begins = |list: &str| list.split('|').map(str::trim).any(|verb| !is(verb, ARE_THINGS_TOO) && plain.starts_with(&format!(" {verb} ")));
+    count(label) <= 3 && [PAY, DELETE, INSTALL, ACCOUNT].iter().any(|list| begins(list))
+}
+
 /// "Delete your account" tells the computer something, "How to delete an account" and "Share prices fall" do not.
 pub fn is_order(label: &str) -> bool {
     let label = plain(label);
