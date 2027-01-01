@@ -2052,7 +2052,7 @@ impl Answers {
         }
         let searched = seat.as_mut().and_then(|seat| self.came_up(seat, stop));
         let unstarted = seat.as_ref().and_then(Seat::unstarted).filter(|_| claims == Some(Claim::Done));
-        let unstarted = unstarted.map(|unstarted| (unstarted.is_seen(), unstarted.told()));
+        let unstarted = unstarted.map(|unstarted| (unstarted.is_seen, unstarted.told()));
         // Where it was done. Only the app: an address comes from a page, and may be that of an advertisement in it.
         let place = seat.as_ref().map(|sits| Place { app: sits.work.app.id.0.clone(), name: sits.work.app.name.clone() });
         drop(seat);

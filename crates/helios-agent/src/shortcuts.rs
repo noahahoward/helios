@@ -178,13 +178,13 @@ fn plain(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
-fn said(text: &str) -> Vec<String> {
+pub(crate) fn said(text: &str) -> Vec<String> {
     let bare = |word: &str| word.trim_matches(|sign: char| !sign.is_alphanumeric()).to_lowercase();
     text.split_whitespace().map(bare).filter(|word| !word.is_empty()).collect()
 }
 
 /// Where the typed words stand in the request, one after the other.
-fn run(request: &[String], typed: &str) -> Option<usize> {
+pub(crate) fn run(request: &[String], typed: &str) -> Option<usize> {
     let typed = said(typed);
     request.windows(typed.len().max(1)).position(|part| part == typed)
 }

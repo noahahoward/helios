@@ -1365,6 +1365,7 @@ impl Seat<'_> {
             match self.sends_off(&label) {
                 Some(submit::SendsOff::Done) => {
                     self.meant = None;
+                    self.sent_already();
                     return Ok(SENT_ALREADY.into());
                 }
                 Some(submit::SendsOff::Press(id)) if !is_button => sends = Some(Action::Click(id)),

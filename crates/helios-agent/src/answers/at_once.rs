@@ -998,6 +998,7 @@ impl Answers {
             if let Planned::Click(label) = planned {
                 match seat.sends_off(label) {
                     Some(SendsOff::Done) => {
+                        seat.sent_already();
                         let what = format!("wanted to press \"{label}\", but return had been pressed with the text and nothing had to be pressed");
                         return Ok((what, "confirmed".into(), true));
                     }

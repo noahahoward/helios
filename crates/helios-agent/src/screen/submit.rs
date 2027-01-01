@@ -24,21 +24,18 @@ pub(crate) struct Typed {
     is_fresh: bool,
 }
 
-/// A search that was typed and has not started.
+/// A search that was typed and has not started. It is told to the model in the name of the user, so it holds no words of a page.
 pub(crate) struct Unstarted {
-    words: String,
-    /// What the results on the page are those of.
-    old: Option<String>,
+    /// Only if the user has said them: the model may have typed what a page told it to.
+    words: Option<String>,
+    /// The results on the page are seen to be those of another search. If not, nobody can say.
+    pub is_seen: bool,
 }
 impl Unstarted {
     pub fn told(&self) -> String {
-        let results = self.old.as_ref().map(|old| format!("; the results are those of \"{old}\"")).unwrap_or_default();
-        format!("\"{}\" stands in the field, but the search was not started{results}.", self.words)
-    }
-
-    /// Whether it is seen that what is there belongs to something else. If not, nobody can say.
-    pub fn is_seen(&self) -> bool {
-        self.old.is_some()
+        let words = self.words.as_ref().map_or_else(|| "What was typed".into(), |words| format!("\"{words}\""));
+        let results = if self.is_seen { "; the results are those of an earlier search" } else { "" };
+        format!("{words} stands in the field, but the search was not started{results}.")
     }
 }
 
@@ -66,8 +63,8 @@ fn means_sending_off(label: &str) -> bool {
 fn searched_for(page: &str) -> Option<String> {
     let (_, _, query) = shortcuts::parts(page)?;
     let value = query.iter().find(|(name, _)| SEARCHED_FOR.contains(name))?.1;
-    let value = clean(&crate::sites::decoded(value)?).split_whitespace().collect::<Vec<_>>().join(" ");
-    (!value.is_empty()).then(|| value.chars().take(60).collect())
+    let value = crate::sites::decoded(value)?.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!value.is_empty()).then_some(value)
 }
 
 impl Typed {
@@ -131,12 +128,13 @@ impl Typed {
     }
 
     /// Whether it still stands there unsent, as far as anybody can tell.
-    pub fn unstarted(&self) -> Option<Unstarted> {
+    pub fn unstarted(&self, by_user: &str) -> Option<Unstarted> {
         let old = searched_for(&self.page).filter(|old| !old.eq_ignore_ascii_case(&self.words));
         let is_old = old.is_some() && old == searched_for(&self.from);
         let is_still = self.in_page || !self.listed.0.is_empty() && self.listed.0 == self.listed.1;
         let is_waiting = !self.is_sent && is_still && self.page == self.from && searched_for(&self.page).is_none();
-        (is_old || is_waiting).then(|| Unstarted { words: self.words.clone(), old })
+        let is_theirs = shortcuts::run(&shortcuts::said(by_user), &self.words).is_some();
+        (is_old || is_waiting).then(|| Unstarted { words: is_theirs.then(|| self.words.clone()), is_seen: is_old })
     }
 }
 
@@ -164,8 +162,19 @@ impl Seat<'_> {
         (!is_elsewhere).then(|| SendsOff::Return(Action::Type { on: field.clone(), text: format!("{}\n", typed.words), replace: true }))
     }
 
+    /// A click was answered with "done already", which presses nothing. It still counts as a step, and the next one is a click like any other.
+    pub(crate) fn sent_already(&mut self) {
+        if let Some(typed) = &mut self.typed {
+            typed.is_fresh = false;
+        }
+        self.steps += 1;
+        self.failures += if self.last_wrong.as_deref() == Some(SENT_ALREADY) { SAME_AGAIN } else { 1 };
+        self.last_wrong = Some(SENT_ALREADY.into());
+        (self.last, self.pressed_role) = (None, None);
+    }
+
     /// What was typed into a search field for this order and has not started.
     pub(crate) fn unstarted(&self) -> Option<Unstarted> {
-        self.typed.as_ref().filter(|_| goes_there(&self.work.by_user)).and_then(Typed::unstarted)
+        self.typed.as_ref().filter(|_| goes_there(&self.work.by_user))?.unstarted(&self.work.by_user)
     }
 }
