@@ -102,6 +102,20 @@ fn acts_and_tells_what_has_happened() {
     assert_eq!(outcome.verdict, Verdict::Unexpected, "{}", outcome.line);
 }
 
+/// Seen on the real screen: a model closed a notice and expected "The cookie popup disappears and the headline is visible." It was told that this "is not
+/// on the screen", believed it, and said that the headline could not be seen. It stood in the list right below.
+#[test]
+fn what_cannot_be_looked_up_is_not_called_missing() {
+    let about = |expect: &str| {
+        let mut b = Bench::new(vec![control(Role::Button, "Close", 0), control(Role::Heading, "Bridge opens", 1)]);
+        b.screen.on_press("Close", |world| world.tree.elements.retain(|element| element.label != "Close"));
+        b.expecting(click("e1"), expect).unwrap().line
+    };
+    let line = about("The cookie popup disappears and the headline is visible.");
+    assert!(!line.contains("is not on the screen") && line.contains("something has gone from the screen"), "{line}");
+    assert!(about("Saved").contains("\"Saved\" is not on the screen"));
+}
+
 /// Notes in the log of the screen when the cursor sets off, and the window changes while it is on its way.
 struct Glides(Arc<FakeScreen>, bool);
 impl Leads for Glides {

@@ -1576,6 +1576,9 @@ fn seconds_in(value: &str) -> Option<f64> {
 const ONLY_SHOWN: &str = ". A click on a tab only shows it. To close the tab in front, press cmd+w";
 /// So many new things are named. If nearly everything is new, it is another page, and its title says more.
 const MOST_NEWS: usize = 12;
+/// So many words tell what should happen, and do not stand on a screen like that. Nobody can look them up, so nobody may say that they are missing: a
+/// model believes it.
+const A_DESCRIPTION: usize = 6;
 /// What has changed, in one line for the model. The words come from the screen and are cleaned.
 fn told(scene: Scene, before: &Seen, now: &Seen, action: &Action, expect: &str) -> Outcome {
     // A press on a page that leads somewhere has done what it is for, whatever the model thought would stand there.
@@ -1612,6 +1615,8 @@ fn told(scene: Scene, before: &Seen, now: &Seen, action: &Action, expect: &str) 
         || matches!(action, Action::Wait { .. });
     let (verdict, line) = if is_as_expected {
         (Verdict::Confirmed, format!("confirmed: {news}"))
+    } else if expect.split_whitespace().count() >= A_DESCRIPTION {
+        (Verdict::Unexpected, format!("it was done, and {news}. Look in the list of the screen whether it is as the user wanted"))
     } else {
         (Verdict::Unexpected, format!("it was done, and {news}. \"{expect}\" is not on the screen. Look whether this is what the user wanted"))
     };

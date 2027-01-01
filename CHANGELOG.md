@@ -7,6 +7,7 @@ feature or a visible change in how something works, the first only for a rewrite
 ## 0.36.0 — 2027-01-01
 - **Music as a file.** "Make me a midi of a dark trap beat" composes eight bars and writes them as a MIDI file, with a track for each instrument. Every music app opens it.
   You see on a card what it is before anything is written, and "undo that" takes it back. Melodies are still simple and often sound alike.
+- Fixed: after closing a notice, Helios could say that a headline was not on the screen although it was.
 
 ## 0.35.0 — 2027-01-01
 - **Helios knows what an app can do.** It reads everything the menus of the app in front offer, without opening them, and chooses there by name. So it finds things

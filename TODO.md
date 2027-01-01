@@ -44,6 +44,7 @@ And:
 - [ ] Force quitting an app that hangs: try it with a real one.
 - [ ] A beat in GarageBand, played on the keys and recorded there. The notes and the exact timing are done and tested without the app. What is missing: trying it on a real
       screen (`helios --music`), one track for each part, and saying "done" only if the notes really stand there.
+- [ ] "Open the comments of the top story" sometimes opens the story itself and says that it was the comments. Offline, with the same page, the right link is chosen.
 - [ ] Composing: melodies often follow the examples in the rules (`composer.rs`), and "a hard rock riff" becomes a whole song. 9 of 11 wishes get the right kind of piece.
 - [ ] Try the microphone of the Mac with Bluetooth headphones on, and with the lid closed.
 - [ ] Judging what was said (`helios --talk MODEL REPORT judge`): of 48 new sentences MiniCPM-o 5.5 gets 45 right and Qwen3.5 4B 43. The small one reacts to
