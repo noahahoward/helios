@@ -29,6 +29,7 @@ use std::{
 };
 
 pub(crate) mod folders;
+mod memory;
 pub(crate) mod pointing;
 mod quoted;
 pub(crate) mod submit;
@@ -112,6 +113,7 @@ pub(crate) struct Seat<'a> {
     /// The user only wants to be shown something.
     only_shows: bool,
     /// The app it has looked at last.
+    memory: memory::Memory,
     /// The app that lists nothing one could press, and was waited for.
     lists_nothing: Option<u32>,
     looked_at: Option<u32>,
@@ -399,6 +401,15 @@ impl Numbers {
         };
         all.iter().map(&mut number).collect()
     }
+}
+
+/// Of a card, when a model types a number into a form that nobody has said and that stands nowhere.
+pub(crate) const UNSEEN_NUMBER: &str = "a number nobody has seen";
+
+const NOWHERE: &str = "stands nowhere";
+/// Whether a step was sent back because of a number in it.
+pub(crate) fn is_about_a_number(line: &str) -> bool {
+    line.starts_with("not done: ") && line.contains(NOWHERE)
 }
 
 pub(crate) enum Aim {
@@ -745,6 +756,7 @@ impl<'a> Seat<'a> {
             own_place: None,
             sat_by_itself: false,
             only_shows: false,
+            memory: Default::default(),
             lists_nothing: None,
             looked_at: None,
             trail: Trail::default(),
@@ -891,6 +903,17 @@ impl Seat<'_> {
 
     /// The field that is called this, or the one that has the keyboard, or the only one there is.
     pub(crate) fn field(&self, into: &str) -> Option<String> {
+        // "Field Name" is the field that is called "Name", unless one is called just that.
+        let bare = into.trim().trim_start_matches("the ").trim_start_matches("The ");
+        let kinds = ["field", "Field", "input", "Input", "box"];
+        let without =
+            |kind: &&str| bare.strip_prefix(*kind).filter(|rest| rest.starts_with(' ')).or_else(|| bare.strip_suffix(*kind).filter(|rest| rest.ends_with(' ')));
+        let kind = kinds.iter().find_map(without).filter(|rest| !rest.trim().is_empty());
+        let other = kind.map(|rest| rest.trim_matches([' ', '"', '\'']));
+        self.field_called(into).or_else(|| self.field_called(other?))
+    }
+
+    fn field_called(&self, into: &str) -> Option<String> {
         let (scene, ..) = self.now.as_ref()?;
         let editable = scene.choices().editable;
         let wanted = telling(into);
@@ -1113,9 +1136,59 @@ impl Seat<'_> {
             words += "The browser could not reach this page, so nothing of it is here. Press cmd+r once to load it again. If it still does not come, tell the user that the page cannot be reached.\n";
         }
         self.trail.seen(&scene.tree);
+        self.memory.see(&scene, &words);
         self.notice(&scene);
         self.now = Some((scene, words.clone(), epoch));
         Ok(words)
+    }
+
+    /// What stood on pages and windows it has looked at for this, and is not among these words.
+    pub(crate) fn seen_before(&self, shown: &str) -> String {
+        self.memory.beside(shown)
+    }
+
+    /// What the calculator has found may be typed.
+    pub(crate) fn knows_sum(&mut self, result: &str) {
+        self.memory.sum(result);
+    }
+
+    /// A number for a form that stands nowhere is not typed: a model that has not found it makes one up. The line for the model, if it is sent back. The second
+    /// time the user is asked, who may know better.
+    fn sends_back_a_number(&mut self, scene: &Scene, action: &Action, stop: StopToken) -> Option<String> {
+        let Action::Type { on, text, .. } = action else { return None };
+        let field = scene.element(on).filter(|field| field.role == Role::Field && !field.is_search)?;
+        // What another program sends is not made up by a model of ours, and its cards show the text.
+        if self.work.is_for_program {
+            return None;
+        }
+        // What is written into the line of a browser is an address or a search.
+        if Group::of(&self.work.app.id.0) == Some(Group::Browser) && !field.in_page {
+            return None;
+        }
+        let figure = self.memory.unseen(text, &self.work.by_user)?;
+        if !self.memory.is_tried_again(text) {
+            return Some(format!(
+                "not done: {figure} {NOWHERE} in what you have seen, and the user has not said it. Never make up a number. Look where it stands, go back to that page if need \
+                 be, and type it then. If it is nowhere, ask the user."
+            ));
+        }
+        let assessment = helios_actions::Assessment {
+            level: helios_actions::Level::Ask,
+            category: helios_actions::Category::Unknown,
+            rule: UNSEEN_NUMBER,
+            always_asks: true,
+            takes_a_hand: false,
+        };
+        let hand = &self.screen.hand;
+        let answer = hand.approvals.ask(hand.request(&self.work, scene, action, assessment), stop);
+        match answer {
+            answer if answer.is_yes() => None,
+            crate::Answer::Instead(words) => {
+                self.work.heard(&words);
+                Some("not done: the user wants something else instead.".into())
+            }
+            _ => Some(format!("not done: the user did not want {figure} there.")),
+        }
     }
 
     /// The page that has come up after a search, if one was typed.
@@ -1515,6 +1588,11 @@ impl Seat<'_> {
             }
         };
         let step = named.as_ref().unwrap_or(step);
+        if let Some(why) = self.sends_back_a_number(&scene, &step.action, stop) {
+            self.failures += 1;
+            self.last = Some(Verdict::Refused);
+            return Ok(why);
+        }
         // By the name that stands in the menu, not by what the model has made of it.
         let chosen = if let Action::Menu(path) = &step.action { self.command(&path.join(" > ")) } else { None };
         let chosen = chosen.map(|path| Step { action: Action::Menu(path), expect: step.expect.clone() });

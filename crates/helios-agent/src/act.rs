@@ -1037,7 +1037,7 @@ impl Hand {
         Ok(now)
     }
 
-    fn request(&self, work: &Work, scene: &Scene, action: &Action, assessment: Assessment) -> Request {
+    pub(crate) fn request(&self, work: &Work, scene: &Scene, action: &Action, assessment: Assessment) -> Request {
         let (element, end) = scene.targets(action).unwrap_or((None, None));
         let mut facts = vec![];
         let mut add = |name, value: String| facts.extend(Some(value).filter(|value| !value.trim().is_empty()).map(|value| Fact { name, value }));

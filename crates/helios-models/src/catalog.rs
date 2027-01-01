@@ -184,7 +184,9 @@ mod tests {
         let entries = all();
         assert!(entries.len() >= 5);
         for entry in &entries {
-            assert_eq!(entry.files.iter().filter(|file| file.role == Role::Weights).count(), 1, "{}", entry.name);
+            let weights: Vec<_> = entry.files.iter().filter(|file| file.role == Role::Weights).map(|file| file.path.as_str()).collect();
+            let is_part = |(at, path): (usize, &&str)| path.ends_with(&format!("-{:05}-of-{:05}.gguf", at + 1, weights.len()));
+            assert!(weights.len() == 1 || weights.len() > 1 && weights.iter().enumerate().all(is_part), "{}: all parts, in their order", entry.name);
             assert_eq!(entry.sees, entry.file(Role::Vision).is_some(), "{}: what it can do and what is downloaded belong together", entry.name);
             assert!(entry.line.ends_with('.') && !entry.licence.is_empty(), "{}", entry.name);
             for file in &entry.files {

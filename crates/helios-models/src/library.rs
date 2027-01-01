@@ -63,7 +63,10 @@ impl Library {
             let (path, is_ours) = self.find(file)?;
             installed.is_ours &= is_ours;
             match file.role {
-                Role::Weights => installed.weights = path,
+                // Of several parts the engine gets the first, and finds the others beside it.
+                Role::Weights if installed.weights.as_os_str().is_empty() => installed.weights = path,
+                Role::Weights if installed.weights.parent() != path.parent() => return None,
+                Role::Weights => {}
                 Role::Vision => installed.vision = Some(path),
             }
         }
@@ -185,6 +188,21 @@ pub(crate) mod tests {
         let shared = share(&place, "another-version", eyes, b"eyes", &eyes.sha256);
         let found = library.installed(&model).unwrap();
         assert_eq!((found.weights, found.vision, found.is_ours), (library.place(&model.files[0]), Some(shared), false));
+    }
+
+    /// The engine is given the first part and looks for the others beside it.
+    #[test]
+    fn a_model_in_parts_is_known_by_its_first_one_and_they_lie_together() {
+        let place = Place::new();
+        let library = place.library();
+        let model = entry("m", vec![file(Role::Weights, "q/w-00001-of-00002.gguf", b"one"), file(Role::Weights, "q/w-00002-of-00002.gguf", b"two")]);
+        put(&library.place(&model.files[0]), b"one");
+        assert!(library.installed(&model).is_none());
+        put(&library.place(&model.files[1]), b"two");
+        assert_eq!(library.installed(&model).unwrap().weights, library.place(&model.files[0]));
+        let apart = entry("m", vec![model.files[0].clone(), file(Role::Weights, "r/w-00002-of-00002.gguf", b"two")]);
+        put(&library.place(&apart.files[1]), b"two");
+        assert!(library.installed(&apart).is_none(), "nothing could load them");
     }
 
     #[cfg(unix)]

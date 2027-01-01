@@ -1,0 +1,62 @@
+//! What was read on the way to what a task wants: so that the amount on one page is still there on the next, and no number is typed that stands nowhere.
+use super::*;
+use crate::checks::Read;
+
+/// So many pages are kept, so many lines of each, and so long a line. What is on the screen now is told anyway.
+const PAGES: usize = 4;
+const LINES: usize = 40;
+const LONGEST_LINE: usize = 240;
+
+#[derive(Default)]
+pub(super) struct Memory {
+    /// By the address of the page or the title of the window, the last one that was looked at at the end.
+    pages: Vec<(String, Vec<String>)>,
+    read: Read,
+    /// What was typed in vain because of a number in it that stands nowhere.
+    refused: Option<String>,
+}
+
+impl Memory {
+    /// A window was looked at. Nothing of a closed one gets here: it has no texts.
+    pub(super) fn see(&mut self, scene: &Scene, words: &str) {
+        self.read.page(words);
+        let tells = |element: &&Element| matches!(element.role, Role::Text | Role::Heading | Role::Row) && !element.label.trim().is_empty();
+        let lines = scene.tree.elements.iter().filter(tells).map(|element| clean(&element.label).chars().take(LONGEST_LINE).collect::<String>());
+        let page = scene.page_in_front();
+        let name = if page.is_empty() { scene.whereabouts().0 } else { page.to_string() };
+        let (mut kept, others) = std::mem::take(&mut self.pages).into_iter().partition::<Vec<_>, _>(|(known, _)| *known == name);
+        let mut all = kept.pop().map(|(_, lines)| lines).unwrap_or_default();
+        for line in lines {
+            all.retain(|known| *known != line);
+            all.push(line);
+        }
+        let from = all.len().saturating_sub(LINES);
+        self.pages = others;
+        self.pages.push((name, all.split_off(from)));
+        let from = self.pages.len().saturating_sub(PAGES);
+        self.pages.drain(..from);
+    }
+
+    /// The lines that stood somewhere on the way and are not in these words, which are what the model is shown now. Empty if there are none.
+    pub(super) fn beside(&self, shown: &str) -> String {
+        let of = |(name, lines): &(String, Vec<String>)| {
+            let lines: Vec<_> = lines.iter().filter(|line| !shown.contains(line.as_str())).map(String::as_str).collect();
+            (!lines.is_empty()).then(|| format!("{}:\n{}\n", clean(name), lines.join("\n")))
+        };
+        self.pages.iter().filter_map(of).collect()
+    }
+
+    /// The first number of this text that stands nowhere, neither in what was read nor in what the user has said, and does not follow from two that do.
+    pub(super) fn unseen(&self, text: &str, by_user: &str) -> Option<String> {
+        self.read.unseen(text, by_user)
+    }
+
+    /// Whether this was tried a moment ago and sent back.
+    pub(super) fn is_tried_again(&mut self, text: &str) -> bool {
+        self.refused.replace(text.to_string()).is_some_and(|before| before == text)
+    }
+
+    pub(super) fn sum(&mut self, result: &str) {
+        self.read.sum(result);
+    }
+}

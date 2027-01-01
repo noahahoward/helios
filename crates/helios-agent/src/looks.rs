@@ -92,6 +92,54 @@ pub(crate) fn orders(wish: &str) -> Vec<String> {
     wish.split(". ").filter_map(first).collect()
 }
 
+/// "The cheapest one with delivery", "who owes the most", "the first hour when both are free": several things have to be compared, or more than one
+/// condition has to hold. Nobody sees that at a glance.
+pub(crate) fn weighs(wish: &str) -> bool {
+    const ONE_IS_ENOUGH: [&str; 34] = [
+        "cheapest",
+        "dearest",
+        "most",
+        "least",
+        "fewest",
+        "highest",
+        "lowest",
+        "largest",
+        "biggest",
+        "smallest",
+        "longest",
+        "shortest",
+        "newest",
+        "latest",
+        "oldest",
+        "earliest",
+        "best",
+        "worst",
+        "nearest",
+        "closest",
+        "fastest",
+        "slowest",
+        "compare",
+        "total",
+        "altogether",
+        "together",
+        "sum",
+        "average",
+        "both",
+        "between",
+        "difference",
+        "cheaper",
+        "expensive",
+        "remaining",
+    ];
+    const PAIRS: [&str; 10] = ["more than", "less than", "at least", "at most", "how much", "how many", "in total", "add up", "the first", "the next"];
+    let wish = wish.to_lowercase();
+    let wish = words(&wish).collect::<Vec<_>>().join(" ");
+    // "The first video" is only a place in a list. "The first hour when both are free" has a condition.
+    let has_condition = [" when ", " that ", " which ", " where ", " with ", " who "].iter().any(|word| format!(" {wish} ").contains(word));
+    wish.split(' ').any(|word| ONE_IS_ENOUGH.contains(&word))
+        || PAIRS.iter().any(|pair| format!(" {wish} ").contains(&format!(" {pair} ")) && (!pair.starts_with("the ") || has_condition))
+}
+
 /// "Open the note editor" and a button "Editors": whoever says so wants it open, and not closed if it is open already.
 pub(crate) fn wants_open(wish: &str, name: &str) -> bool {
     const OPENS: [&str; 5] = ["open", "show", "display", "enable", "activate"];

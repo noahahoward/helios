@@ -118,6 +118,7 @@ impl Request {
         match self.category() {
             Category::NewApp => "You did not mention it.",
             Category::Nothing => "You want to be asked before every step.",
+            Category::Unknown if self.assessment.rule == crate::screen::UNSEEN_NUMBER => "Helios has not seen this number anywhere. Is it right?",
             Category::Unknown if self.assessment.rule == crate::act::DOUBTS => "It may be hard to take back.",
             Category::Unknown => "Helios could not find out what this does.",
             _ => "",

@@ -18,7 +18,7 @@ pub use chat::{Answer, Form, Message, Part, Speaker, Way};
 #[cfg(unix)]
 pub use dictation::{Dictation, written_down};
 #[cfg(unix)]
-pub use keeper::{Keeper, Model, Room, State};
+pub use keeper::{Keeper, Model, Room, State, parts};
 #[cfg(unix)]
 pub use outside::{Engine, Engines};
 pub use speech::{Speech, Tone};

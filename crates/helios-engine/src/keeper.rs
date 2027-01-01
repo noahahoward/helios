@@ -35,7 +35,7 @@ pub struct Model {
 }
 
 /// All files of a model that comes in several: "x-00001-of-00003.gguf" and the two that follow it.
-fn parts(weights: &Path) -> Vec<PathBuf> {
+pub fn parts(weights: &Path) -> Vec<PathBuf> {
     let split = || {
         let name = weights.file_name()?.to_str()?.strip_suffix(".gguf")?;
         let (start, count) = name.rsplit_once("-of-")?;

@@ -231,6 +231,8 @@ mod typed_over;
 mod waiting;
 #[path = "ways_tests.rs"]
 mod ways;
+#[path = "work_tests.rs"]
+mod work;
 
 const USE: &str = r#"{"say":"","do":"open_app","name":"TextEdit"}"#;
 const USE_BRAVE: &str = r#"{"say":"","do":"open_app","name":"Brave Browser"}"#;

@@ -2010,7 +2010,10 @@ impl Answers {
                 Ok(Told { line: result, .. }) => {
                     match call_kind {
                         (true, _) => read.page(&result),
-                        (_, true) => read.sum(&result),
+                        (_, true) => {
+                            read.sum(&result);
+                            seat.iter_mut().for_each(|seat| seat.knows_sum(&result));
+                        }
                         _ => read.note(&result),
                     }
                     // Anybody may have written the name of a file that was downloaded, and the names are the user's own affair.

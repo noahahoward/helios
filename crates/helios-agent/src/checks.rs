@@ -202,6 +202,25 @@ impl Read {
             .filter(|_| self.has_page)
     }
 
+    /// The first number of a text for a form that has no source: it was neither read nor said, and is not the sum, the difference or a small multiple of what was.
+    pub fn unseen(&self, text: &str, said: &str) -> Option<String> {
+        /// With more numbers than this nearly everything is the sum of two of them.
+        const MANY: usize = 40;
+        let mut known: HashSet<String> = figures(said).into_iter().flat_map(|figure| figure.readings).collect();
+        known.extend(self.known.iter().cloned());
+        let values: Vec<f64> = known.iter().filter_map(|known| known.parse().ok()).collect();
+        let follows = |value: f64| {
+            let is_it = |other: f64| (other - value).abs() < 0.005;
+            let of_two = |one: &f64| values.iter().any(|other| is_it(one + other) || is_it(one - other));
+            let multiple = |one: &f64| (2..=12).any(|times| is_it(one * f64::from(times)) || is_it(one / f64::from(times)));
+            values.len() <= MANY && values.iter().any(|one| of_two(one) || multiple(one)) || self.sums.iter().any(|sum| is_it(*sum))
+        };
+        let has_source = |figure: &Figure| {
+            figure.is_small || figure.readings.iter().any(|reading| known.contains(reading)) || figure.value.is_some_and(|(value, _)| follows(value))
+        };
+        figures(text).into_iter().find(|figure| !has_source(figure)).map(|figure| figure.written)
+    }
+
     pub fn missing(&self, answer: &str, has_timer: bool) -> Option<String> {
         if !self.has_page {
             return None;

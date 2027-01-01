@@ -410,7 +410,7 @@ pub fn fits_beside(computer: &dyn Computer, model: &Model) -> Result<u64> {
 fn plan(computer: &dyn Computer, model: &Model, anyway: bool) -> Result<u64> {
     let length = |path: &std::path::Path| path.metadata().map(|facts| facts.len());
     let moved = |_| Problem::about(ErrorCode::ModelMoved, &model.name);
-    let weights = length(&model.weights).map_err(moved)?;
+    let weights = helios_engine::parts(&model.weights).iter().map(|part| length(part)).sum::<std::io::Result<u64>>().map_err(moved)?;
     let vision = model.vision.as_deref().map_or(Ok(0), length).map_err(moved)?;
     let plan = memory::plan(weights, vision, &Header::read(&model.weights)?, computer.memory());
     match plan.fit {
@@ -736,6 +736,25 @@ mod tests {
         assert_eq!(fits(&Full, &settings, &model).unwrap_err().code, ErrorCode::NotEnoughMemory);
         settings.set(&ANYWAY, &"x\n".to_string()).unwrap();
         assert_eq!(fits(&Full, &settings, &model), Ok(16_384));
+        // Of a model in two parts both count. The second is as long as it says and holds nothing.
+        struct Empty;
+        impl Computer for Empty {
+            fn now(&self) -> helios_platform::Moment {
+                helios_platform::Moment::default()
+            }
+            fn memory(&self) -> Memory {
+                Memory { physical: 32 * GB, used: 2 * GB, graphics: 24 * GB }
+            }
+            fn free_disk(&self, _: &Path) -> u64 {
+                0
+            }
+        }
+        let first = folder.join("w-00001-of-00002.gguf");
+        fs::copy(folder.join("w.gguf"), &first).unwrap();
+        fs::File::create(folder.join("w-00002-of-00002.gguf")).unwrap().set_len(40 * GB).unwrap();
+        let split = Model { name: "split".into(), weights: first, ..model.clone() };
+        assert!(fits(&Empty, &settings, &Model { name: "y".into(), ..model.clone() }).is_ok());
+        assert_eq!(fits(&Empty, &settings, &split).unwrap_err().code, ErrorCode::NotEnoughMemory);
         // A second model is never loaded on top of what does not fit, whatever the user wants of the first.
         assert_eq!(fits_beside(&Full, &model).unwrap_err().code, ErrorCode::NotEnoughMemory);
         let _ = fs::remove_dir_all(&folder);
