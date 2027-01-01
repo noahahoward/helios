@@ -477,6 +477,40 @@ fn a_no_and_what_to_do_instead_can_be_said() {
     }
 }
 
+/// Whoever has not heard what the card is about cannot say yes to it.
+#[test]
+fn a_card_that_was_not_read_aloud_takes_a_hand() {
+    let b = Bench::known("voice-unread").talking();
+    b.app.settings.set(&SPOKEN_REPLIES, &SpokenReplies::Off).unwrap();
+    b.says("write to Anna");
+    b.until("it runs", |b| b.seen().len() == 1);
+    let asked = b.request(Category::Send);
+    b.until_ready();
+    b.says("yes");
+    b.still_asks(&asked, "nothing was read");
+    assert_eq!(b.orb().1, "Please confirm on the screen.");
+    // Now it can be read, a moment late.
+    b.app.settings.set(&SPOKEN_REPLIES, &SpokenReplies::Automatic).unwrap();
+    b.app.tick_voice(Instant::now());
+    b.until("it is read", |b| b.app.card_for_voice().is_some());
+    assert!(b.hears_out().contains("anna@example.com"));
+    sleep(NO_ECHO);
+    b.says("yes");
+    assert_eq!(b.answer(asked), Answer::Once);
+}
+
+/// The task that began by voice is over. What asks now is something else.
+#[test]
+fn a_finished_talk_by_voice_allows_nothing_any_more() {
+    let b = Bench::known("voice-stale").talking();
+    b.says("write to Anna");
+    b.until("it runs", |b| b.seen().len() == 1);
+    assert!(b.app.model.borrow().began_aloud());
+    b.end.send(Phase::Done("Done.".into())).unwrap();
+    b.until("it is over", |b| !b.app.model.borrow().is_running());
+    assert!(!b.app.model.borrow().began_aloud());
+}
+
 /// Money and what is gone for good: the button is red, and only a hand presses it.
 #[test]
 fn what_takes_a_hand_is_never_allowed_by_voice() {

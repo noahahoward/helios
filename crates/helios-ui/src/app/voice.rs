@@ -367,6 +367,9 @@ impl App {
 
     /// Nobody answers a card that can be answered aloud. Whoever did not hear it or has forgotten it is asked again, twice at most.
     pub(super) fn mind_silent_card(&self, voice: &Voice, now: Instant) {
+        if voice.state() == State::Listening {
+            self.read_card(); // somebody may have been speaking when it came
+        }
         let Some(number) = self.card_for_voice() else { return };
         let (card, since, times) = voice.asked.get().filter(|(card, ..)| *card == number).unwrap_or((number, now, 0));
         if voice.state() != State::Listening {
@@ -505,7 +508,7 @@ impl App {
             }
             // Not "Yes?": that is the word it waits for now.
             Order::Called if self.card_for_voice().is_some() => self.ask_yes_or_no(voice),
-            Order::Called if self.card_aloud().is_some() => self.say(helios_voice::Reply::Question, words::TAKES_A_HAND, true),
+            Order::Called if self.card_aloud().is_some() => self.say_what_it_takes(),
             Order::Called => {
                 note(words::CALLED);
                 self.say(helios_voice::Reply::Question, words::CALLED, true);
@@ -523,7 +526,7 @@ impl App {
             Order::ConfirmOnScreen => {
                 note(words::CONFIRM);
                 if self.card_aloud().is_some() {
-                    self.say(helios_voice::Reply::Question, words::TAKES_A_HAND, true);
+                    self.say_what_it_takes();
                 }
             }
             Order::Allowed(number) => {
@@ -545,6 +548,15 @@ impl App {
             Order::Failed(problem) => self.voice_failed(problem),
         }
         self.refresh();
+    }
+
+    /// Only a hand may allow this card, or nobody has heard yet what it is about.
+    fn say_what_it_takes(&self) {
+        if self.card_read.get() == self.card_shown.get() {
+            self.say(helios_voice::Reply::Question, words::TAKES_A_HAND, true);
+        } else {
+            self.read_card();
+        }
     }
 
     fn ask_yes_or_no(&self, voice: &Voice) {
@@ -615,12 +627,12 @@ impl App {
     }
 
     pub(super) fn say(&self, what: helios_voice::Reply, words: &str, was_spoken: bool) {
-        self.say_exactly(what, &helios_voice::readable(words), was_spoken);
+        let _ = self.say_exactly(what, &helios_voice::readable(words), was_spoken);
     }
 
     /// Without leaving out an address or a sign: what somebody is to allow.
-    pub(super) fn say_exactly(&self, what: helios_voice::Reply, words: &str, was_spoken: bool) {
-        let Some(voice) = &self.voice else { return };
+    pub(super) fn say_exactly(&self, what: helios_voice::Reply, words: &str, was_spoken: bool) -> bool {
+        let Some(voice) = &self.voice else { return false };
         let replies = match self.settings.get(&SPOKEN_REPLIES) {
             // Whoever needs simple words hears every result, also after somebody else has typed something for them.
             SpokenReplies::Automatic if self.settings.get(&SPEAKS_SIMPLY) => SpokenReplies::ResultsAndQuestions,
@@ -629,10 +641,11 @@ impl App {
         let may = speaks(replies, what, was_spoken) && !self.model.borrow().arbiter.is_locked();
         // Whoever types or answers a dialog needs the Escape key and quiet.
         let writes = self.bar_is_open.get() && !(self.bar_stays.get() && self.bar_window.get_words().trim().is_empty());
-        if may && !writes && !self.asks.get() && self.show_orb(voice, false) {
-            voice.control.borrow_mut().say_exactly(words, Instant::now());
+        let is_said = may && !writes && !self.asks.get() && self.show_orb(voice, false) && voice.control.borrow_mut().say_exactly(words, Instant::now());
+        if is_said {
             self.refresh_voice();
         }
+        is_said
     }
 
     pub(super) fn speaks_now(&self) -> bool {

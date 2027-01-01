@@ -913,9 +913,9 @@ impl Model {
         self.was_spoken
     }
 
-    /// Only then may a spoken yes allow something.
+    /// Only then may a spoken yes allow something, and only as long as that very task runs.
     pub fn began_aloud(&self) -> bool {
-        self.began_aloud
+        self.began_aloud && self.is_running()
     }
 
     fn could_say(&mut self, what: Reply, phase: &Phase, was_spoken: bool) {

@@ -87,11 +87,7 @@ impl App {
             self.approvals.appeared(card.number);
         }
         // Whoever began by voice may not be able to read it, and may answer it the same way.
-        if let Asks::Approval(request) = &card.asks
-            && self.model.borrow().began_aloud()
-        {
-            self.say_exactly(helios_voice::Reply::Question, &words::card_aloud(request), true);
-        }
+        self.read_card();
         if let Asks::Question(question) = &card.asks {
             let words = std::iter::once(&question.text).chain(&question.options).map(String::as_str).collect::<Vec<_>>().join("\n");
             let was_spoken = self.model.borrow().was_spoken();
@@ -140,11 +136,25 @@ impl App {
         self.card_aloud().filter(|(_, takes_a_hand)| !takes_a_hand).map(|(number, _)| number)
     }
 
-    /// The card on the screen in a talk that began by voice, which a spoken no may answer, and whether a yes takes a hand.
+    /// Reads the card aloud if the talk began by voice and it was not read yet. That can fail: somebody speaks, or spoken replies are switched off.
+    pub(super) fn read_card(&self) {
+        let Some(card) = self.approvals.card().filter(|card| self.card_shown.get() == Some(card.number) && self.card_read.get() != Some(card.number)) else {
+            return;
+        };
+        if let Asks::Approval(request) = &card.asks
+            && self.model.borrow().began_aloud()
+            && self.say_exactly(helios_voice::Reply::Question, &words::card_aloud(request), true)
+        {
+            self.card_read.set(Some(card.number));
+        }
+    }
+
+    /// The card on the screen in a talk that began by voice, which a spoken no may answer, and whether a yes takes a hand. It also does as long as
+    /// nobody has heard what it is about.
     pub(super) fn card_aloud(&self) -> Option<(u64, bool)> {
         let card = self.approvals.card().filter(|card| self.card_shown.get() == Some(card.number))?;
         let Asks::Approval(request) = &card.asks else { return None };
-        self.model.borrow().began_aloud().then(|| (card.number, request.takes_a_hand()))
+        self.model.borrow().began_aloud().then(|| (card.number, request.takes_a_hand() || self.card_read.get() != Some(card.number)))
     }
 
     /// In front of everything, with the keyboard. Not while the bar or a dialog stands over it.

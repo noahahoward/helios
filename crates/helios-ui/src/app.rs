@@ -129,6 +129,8 @@ pub struct App {
     card_window: CardWindow,
     /// The number of the card on the screen.
     card_shown: Cell<Option<u64>>,
+    /// The card that was read aloud. A yes that is said counts for no other.
+    card_read: Cell<Option<u64>>,
     /// The app the card took the keyboard from.
     card_front: RefCell<Option<OtherApp>>,
     /// None where nobody can talk to Helios.
@@ -311,6 +313,7 @@ impl App {
             status,
             card_window,
             card_shown: Cell::new(None),
+            card_read: Cell::new(None),
             card_front: RefCell::default(),
             voice,
             lines: lines::Lines::default(),

@@ -452,11 +452,11 @@ impl VoiceControl {
         self.say_exactly(&crate::readable(answer), now);
     }
 
-    /// The same without leaving anything out, for what somebody is to allow.
-    pub fn say_exactly(&mut self, text: &str, now: Instant) {
+    /// The same without leaving anything out, for what somebody is to allow. False if it is not said.
+    pub fn say_exactly(&mut self, text: &str, now: Instant) -> bool {
         let sentences = crate::sentences(text);
         if sentences.is_empty() || self.somebody_speaks() || self.microphone == Microphone::Opening {
-            return;
+            return false;
         }
         if let Some(speech) = &mut self.speech {
             speech.waiting.extend(sentences);
@@ -465,6 +465,7 @@ impl VoiceControl {
             self.speak(sentences, now);
         }
         self.speak_on(now);
+        true
     }
 
     fn speak(&mut self, sentences: Vec<String>, now: Instant) {
