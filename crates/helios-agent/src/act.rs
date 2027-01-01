@@ -969,11 +969,10 @@ impl Hand {
                     return self.fingers.click(at, false, 1, self.puts_back(), epoch);
                 }
                 check()?;
-                // A mere word of a page listens to nothing itself: the click is for whatever lies there by now. That has to be this word.
+                // A mere word of a page listens to nothing itself: the click is for whatever lies there by now. Only if that is known to be this word.
                 if element.in_page && matches!(element.role, Role::Text | Role::Heading) && !can(element, Native::Press) {
                     let at = self.place(work, element)?;
-                    let is_other = |found: &Element| !found.role.is_content() && found.role != Role::Group && found.label.trim() != element.label.trim();
-                    if self.reader.at(&work.app, at).is_ok_and(|found| found.as_ref().is_some_and(is_other)) {
+                    if !self.reader.at(&work.app, at)?.is_some_and(|found| is_this_word(element, &found)) {
                         return Err(Problem::new(ErrorCode::TargetChanged));
                     }
                 }
@@ -1349,6 +1348,15 @@ impl Hand {
             work.app = front;
         }
     }
+}
+
+/// Whether what lies at the place of a word is the word itself, or something around it that says just the same and stays on this site. A mere box around
+/// it listens to nothing.
+fn is_this_word(word: &Element, found: &Element) -> bool {
+    let stays = found.leads_to.is_empty() || crate::sites::is_same_site(&found.leads_to, &word.page);
+    let is_box = matches!(found.role, Role::Group | Role::List | Role::Cell | Role::Row) && found.label.trim().is_empty() && found.leads_to.is_empty();
+    let encloses = found.frame.contains(word.visible.unwrap_or(word.frame).center());
+    encloses && (is_box || found.label.trim() == word.label.trim() && stays)
 }
 
 /// What people add to what they search for.

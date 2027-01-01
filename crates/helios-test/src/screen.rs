@@ -50,6 +50,8 @@ pub struct World {
     pub tidies: bool,
     /// What lies at a point cannot be read.
     pub is_mute: bool,
+    /// Something that no list tells of lies over everything.
+    pub lies_there: Option<Element>,
     /// Another window of the same app lies over its own part of the first one.
     pub window_above: Option<WindowRef>,
     /// Which window it is that is read.
@@ -152,6 +154,7 @@ impl FakeScreen {
             covered: 0,
             tidies: false,
             is_mute: false,
+            lies_there: None,
             window_above: None,
             window_mark: 1,
             window_is_unsure: false,
@@ -310,6 +313,9 @@ impl ScreenReader for FakeScreen {
         let world = self.world();
         if world.is_mute {
             return Err(Problem::new(ErrorCode::TargetGone));
+        }
+        if world.lies_there.is_some() {
+            return Ok(world.lies_there.clone());
         }
         let elements = world.other(app.pid).map_or(&world.tree.elements, |other| &other.elements);
         Ok(elements.iter().find(|element| element.frame.contains(point)).cloned())

@@ -341,6 +341,41 @@ fn what_lies_on_a_word_is_judged_and_not_the_word() {
     assert!(!s.b.input.log().contains(&"left down".to_string()));
 }
 
+/// What lies there is asked once more right before the click. Without an answer, and if it is something else by then, nothing is clicked.
+#[test]
+fn a_word_is_only_clicked_if_it_is_known_to_lie_there() {
+    let word = |role: Role, label: &str, leads_to: &str| Element {
+        in_page: true,
+        page: "https://code.example.org/a".into(),
+        actions: vec![],
+        leads_to: leads_to.into(),
+        ..control(role, label, 1)
+    };
+    let click = r#"{"say":"","do":"click","label":"Deutsch","on":"e1","expect":""}"#;
+    for (name, over, is_mute, clicks) in [
+        ("lies-free", None, false, true),
+        ("lies-mute", None, true, false),
+        ("lies-same", Some(word(Role::Link, "Deutsch", "https://de.example.org/a")), false, true),
+        ("lies-away", Some(word(Role::Link, "Deutsch", "https://evil.example.com/a")), false, false),
+        ("lies-other", Some(word(Role::Link, "Volksdeutsche", "https://code.example.org/b")), false, false),
+    ] {
+        let s = seeing(
+            name,
+            vec![control(Role::Field, "Search languages", 0), word(Role::Text, "Deutsch", "")],
+            &[USE, click, &says("There."), &says("There.")],
+            true,
+        );
+        s.b.screen.world().tree.app.id = AppId("com.google.Chrome".into());
+        let _cards = cards_refused(&s.b);
+        {
+            let mut world = s.b.screen.world();
+            (world.lies_there, world.is_mute) = (over, is_mute);
+        }
+        s.b.ask("show it");
+        assert_eq!(s.b.input.log().contains(&"left down".to_string()), clicks, "{name}");
+    }
+}
+
 fn in_a_browser(name: &str, script: &[&str]) -> (Sees, NewTask) {
     let s = seeing(name, bold(), script, true);
     s.b.screen.world().tree.app.id = AppId("com.google.Chrome".into());
