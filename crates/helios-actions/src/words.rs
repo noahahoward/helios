@@ -28,7 +28,8 @@ pub const PAGE_HARMLESS: &str = "next|previous|back|forward|close|cancel|menu|mo
     |sort by date|newest first|oldest first|expand all|collapse all|dark mode|light mode|next question|previous question\
     |next slide|previous slide|next image|previous image|reviews|view details|description|specifications|back to top\
     |skip intro|skip recap|copy link|table of contents|contents|preview|view cart|view basket|reset zoom|show filters\
-    |hide filters|list view|grid view|today|english|deutsch|español|français|italiano|português|nederlands";
+    |hide filters|list view|grid view|account menu|user menu|profile menu|main menu|open menu|open user navigation menu|settings|preferences\
+    |settings menu|comments|show comments|today|english|deutsch|español|français|italiano|português|nederlands";
 /// What games draw on their buttons. Only for what is drawn on a page, where no control has a name.
 pub const DRAWN_HARMLESS: &str = "easy|medium|hard|normal|expert|beginner|play|start|start game|play game|play now|play again|new game|new round|try again|\
                                   next level|resume game|one player|1 player|single player|tap to start|click to start|how to play";

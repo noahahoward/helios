@@ -70,7 +70,8 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     let answers = move |given: helios_ui::Given| {
         let mut screen = parts::screen(&kept, input, &given.signal, given.approvals, given.arbiter, Some(given.cursor));
         (screen.hand.reader, screen.hand.apps, screen.hand.around) = (Arc::new(fence.clone()), Arc::new(fence), around);
-        let answers = helios_agent::Answers::new(keeper, hands, given.signal, kept).with_screen(screen).with_journal(notes).with_marks(given.marks);
+        let answers =
+            helios_agent::Answers::new(keeper, hands, given.signal, kept).with_screen(screen).with_journal(notes).with_marks(given.marks).with_plans();
         Some(Arc::new(answers) as _)
     };
     let app = App::new(system, settings, Some(shelf), None, answers)?;

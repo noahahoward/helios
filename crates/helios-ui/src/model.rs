@@ -431,6 +431,11 @@ impl Model {
         self.runner.is_some()
     }
     /// Whoever works on the tasks. It needs the signal of this model, so it comes afterwards.
+    /// Whoever can read the screen ahead for an order that is being spoken or typed. Nobody while something runs already.
+    pub(crate) fn reader(&self) -> Option<Arc<dyn Runner>> {
+        self.runner.clone().filter(|_| !self.is_running())
+    }
+
     pub fn set_runner(&mut self, runner: Option<Arc<dyn Runner>>) {
         self.runner = runner;
     }

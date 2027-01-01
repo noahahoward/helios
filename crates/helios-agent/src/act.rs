@@ -194,9 +194,20 @@ fn declined(scene: Scene, why: impl Into<String>) -> Outcome {
 }
 
 impl Hand {
+    /// Whether the system lets Helios read and use this app. For its own window nobody has to be asked, and there the rules allow next to nothing.
+    pub(crate) fn may_control(&self, app: &App) -> bool {
+        app.pid == self.own_pid || self.allowance.permissions.may_control(&app.id)
+    }
+
     /// Not even looking is allowed there: a model would have the passwords in its text.
     pub(crate) fn is_closed(&self, app: &App) -> bool {
-        (self.never_shown())(app.pid, &app.id.0)
+        // Its own window holds no passwords. No picture shows it, and the rules let a model turn its pages and nothing else.
+        app.pid != self.own_pid && (self.never_shown())(app.pid, &app.id.0)
+    }
+
+    /// Closed, or Helios itself: its cards and its bar come to the front while it works, and the work never goes there by itself.
+    pub(crate) fn is_out_of_reach(&self, app: &App) -> bool {
+        app.pid == self.own_pid || self.is_closed(app)
     }
 
     /// Whether a page with a password vault is open in one of its windows.
@@ -212,7 +223,7 @@ impl Hand {
     /// The icons of the Dock, the symbols at the right of the menu bar and the controls of their open panels, each with its app.
     /// After them the symbols of other apps, also those without a name.
     pub(crate) fn bars(&self) -> Vec<(App, helios_platform::Element)> {
-        let (parts, others): (Vec<_>, Vec<_>) = self.apps.running().into_iter().filter(|app| !self.is_closed(app)).partition(is_system_part);
+        let (parts, others): (Vec<_>, Vec<_>) = self.apps.running().into_iter().filter(|app| !self.is_out_of_reach(app)).partition(is_system_part);
         let pids = |apps: &[App]| apps.iter().map(|app| app.pid).collect::<Vec<_>>();
         let owned = |apps: &[App], (pid, element): (u32, helios_platform::Element)| Some((apps.iter().find(|app| app.pid == pid)?.clone(), element));
         let listed = self.reader.bars(&pids(&parts)).into_iter().filter(|(_, element)| !element.label.trim().is_empty());
@@ -311,7 +322,7 @@ impl Hand {
     /// Puts the window of this app there, or that of the one the user is in. In words for the user.
     pub fn arrange(&self, app: Option<&str>, here: Option<&App>, to: Area) -> Result<String> {
         let front = || self.apps.front().filter(|front| front.pid != self.own_pid && !is_own(front.pid)).or_else(|| here.cloned());
-        let may = |app: App| if self.is_closed(&app) { Err(Problem::about(ErrorCode::BlockedByRule, &app.name)) } else { Ok(app) };
+        let may = |app: App| if self.is_out_of_reach(&app) { Err(Problem::about(ErrorCode::BlockedByRule, &app.name)) } else { Ok(app) };
         let app = match app {
             None => may(front().ok_or_else(|| Problem::new(ErrorCode::TargetGone))?)?,
             Some(name) => {
@@ -371,7 +382,7 @@ impl Hand {
     /// All that the page in front says. With the permission for this app, and never next to a password vault.
     /// A page that is still on its way, or that the browser has not listed yet, is waited for.
     pub fn page_text(&self, app: &App, stop: StopToken) -> Result<String> {
-        if !self.allowance.permissions.may_control(&app.id) {
+        if !self.may_control(app) {
             return Err(Problem::about(ErrorCode::ControlNotAllowed, &app.name));
         }
         if self.is_closed(app) || self.vault_now(app) == Vault::InFront {
@@ -422,6 +433,13 @@ impl Hand {
             if quiet >= if is_new { 3 } else { 1 } || start.elapsed() > most {
                 return Ok(scene);
             }
+        }
+    }
+
+    /// Wakes it without waiting.
+    pub(crate) fn stir(&self, app: &App) {
+        if !self.is_closed(app) {
+            self.reader.wake(app);
         }
     }
 
@@ -1134,6 +1152,13 @@ impl Hand {
                 _ => now != *before && !(leaves_menu && scene.tree.menu_is_open),
             };
             if is_done {
+                // A browser that was asked by nobody shows no page, which looks like one that never stops loading.
+                let scene = if matches!(action, Action::OpenApp(_)) {
+                    self.wake(&work.app, stop)?;
+                    self.read(&work.app).unwrap_or(scene)
+                } else {
+                    scene
+                };
                 let scene = if matches!(action, Action::Wait { .. }) { scene } else { self.calm(&work.app, scene, stop)? };
                 let now = Seen::of(&scene);
                 return Ok(told(scene, before, &now, action, expect));
@@ -1165,7 +1190,7 @@ impl Hand {
         let was_in_front = before == Some(work.app.pid);
         if leads_on
             && was_in_front
-            && let Some(front) = self.apps.front().filter(|front| front.pid != work.app.pid && !self.is_closed(front))
+            && let Some(front) = self.apps.front().filter(|front| front.pid != work.app.pid && !self.is_out_of_reach(front))
         {
             work.app = front;
         }

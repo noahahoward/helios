@@ -444,8 +444,13 @@ impl App {
     }
 
     fn spoken(&self, request: String) -> NewTask {
+        NewTask { origin: TaskOrigin::Spoken, starting_app: self.speaks_from(), ..NewTask::new(request) }
+    }
+
+    /// The app whose window the user has in front of them while they talk. It may be Helios itself.
+    fn speaks_from(&self) -> Option<helios_platform::App> {
         let front = self.apps.front().filter(|app| app.pid != std::process::id());
-        NewTask { origin: TaskOrigin::Spoken, starting_app: front.or_else(|| self.last.borrow().clone()), ..NewTask::new(request) }
+        front.or_else(|| self.itself()).or_else(|| self.last.borrow().clone())
     }
 
     fn voice_failed(&self, problem: Problem) {
@@ -600,6 +605,11 @@ impl App {
             beside.keep_only(judging);
         }
         let is_on = voice.state() != State::Off;
+        match voice.state() {
+            State::Hearing(_) => self.read_ahead(self.speaks_from()),
+            _ if !self.bar_is_open.get() => self.reads_ahead.borrow().store(false, std::sync::atomic::Ordering::SeqCst),
+            _ => {}
+        }
         if let Some(beside) = self.beside.get().filter(|_| !voice.is_open()) {
             beside.drop_answer();
         }

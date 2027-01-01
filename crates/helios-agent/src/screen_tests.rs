@@ -46,9 +46,6 @@ impl Hands for Log {
     fn open_page(&self, address: &str) -> Result<String, Problem> {
         self.note(format!("page {address}"))
     }
-    fn show_own(&self, page: crate::OwnPage) -> Result<(), Problem> {
-        self.note(format!("own {page:?}")).map(|_| ())
-    }
     fn quit_app(&self, name: &str) -> Result<(), Problem> {
         self.note(format!("quit {name}")).map(|_| ())
     }
@@ -2040,24 +2037,31 @@ fn an_app_that_hangs_is_waited_for_and_named_if_it_does_not_come_back() {
     assert!(!b.ask("is this bold?").iter().any(|phase| matches!(phase, Phase::Failed(_))));
 }
 
-/// The conversation of the owner that went wrong, word for word. No model is needed for any of it.
+/// Helios' own window is a window like any other: whoever is there and says "go to settings" gets to its settings. But a model can only turn its pages.
 #[test]
-fn helios_finds_its_own_settings() {
-    let b = Bench::new("own", bold(), &[]);
-    b.last("Can you open Helios?");
-    assert_eq!(b.last("Go to settings."), done("These are the settings of Helios."));
-    assert_eq!(
-        b.last("Not system settings. Close system settings and go to Helios settings."),
-        done("System Settings is closed. These are the settings of Helios.")
-    );
-    let Phase::Done(told) = b.last("Do you see the app in the main window right now?") else { panic!() };
-    assert!(told.starts_with("I don't look at my own windows"), "{told}");
-    assert_eq!(b.did(), ["app Helios", "own Settings", "quit System Settings", "own Settings"]);
-    assert!(b.asked().is_empty());
-    // Without Helios before it, the settings of the Mac are meant.
-    let b = Bench::new("own-not", bold(), &[]);
-    b.last("open system settings");
-    assert_eq!(b.did(), ["app System Settings"]);
+fn in_its_own_window_helios_turns_pages_and_presses_nothing_else() {
+    let page = |label: &str, place| Element { actions: vec![helios_platform::Action::Press], ..control(Role::Tab, label, place) };
+    let own = || vec![page("Tasks", 0), page("Settings", 1), control(Role::Button, "Allow once", 2), control(Role::Checkbox, "Full autonomy", 3)];
+    let bench = |name: &str, script: &[&str]| {
+        let mut b = Bench::new(name, own(), script);
+        Arc::get_mut(&mut b.answers).expect("nothing runs yet").plans_ahead = true;
+        let mut world = b.screen.world();
+        world.tree.app = App { pid: 1, id: AppId("io.github.noahahoward.helios".into()), name: "Helios".into() };
+        world.tree.window.as_mut().unwrap().title = "Helios".into();
+        drop(world);
+        b
+    };
+    let b = bench("own", &[&in_one_go("Opened the settings.", &[r#"{"do":"click","label":"Settings"}"#], "done")]);
+    b.screen.on_press("Settings", |world| world.find("Settings").unwrap().states.push(helios_platform::State::Selected));
+    let end = from_here(&b, "Go to settings.");
+    assert_eq!(end, done("Opened the settings."), "{:?} {:?}", b.screen.log(), b.asked());
+    assert!(b.screen.log().contains(&"press settings".into()));
+    for forbidden in ["Allow once", "Full autonomy"] {
+        let plan = in_one_go("Did it.", &[&format!(r#"{{"do":"click","label":"{forbidden}"}}"#)], "done");
+        let b = bench("own-not", &[&plan, &says("I cannot press that, please do it yourself.")]);
+        assert_ne!(from_here(&b, "switch on full autonomy"), done("Did it."));
+        assert!(!b.screen.log().iter().any(|line| line.starts_with("press")), "{forbidden}");
+    }
 }
 
 #[test]
@@ -2068,4 +2072,135 @@ fn a_window_that_is_gone_is_not_looked_for_again_and_again() {
     let task = NewTask { starting_app: Some(b.screen.world().tree.app.clone()), ..NewTask::new("what does the window say?") };
     b.answers.run(task, b.signal.token(), &|_| {});
     assert!(b.asked().len() <= 4, "{} times", b.asked().len());
+}
+
+fn in_one_go(say: &str, steps: &[&str], then: &str) -> String {
+    format!(r#"{{"kind":"use","say":"{say}","steps":[{}],"then":"{then}"}}"#, steps.join(","))
+}
+fn plans(name: &str, elements: Vec<Element>, script: &[&str]) -> Bench {
+    let mut b = browser(name, "Dash cams - YouTube", elements, script);
+    Arc::get_mut(&mut b.answers).expect("nothing runs yet").plans_ahead = true;
+    b
+}
+fn from_here(b: &Bench, words: &str) -> Phase {
+    let task = NewTask { starting_app: Some(b.screen.world().tree.app.clone()), ..NewTask::new(words) };
+    let last = Mutex::new(Phase::Thinking);
+    b.answers.run(task, b.signal.token(), &|phase| *lock(&last) = phase);
+    last.into_inner().unwrap()
+}
+
+/// The owner: "pause vid, switch tabs, and play" took 13 seconds, one decision for each step.
+#[test]
+fn several_steps_are_done_with_one_decision_also_in_another_tab() {
+    let page = |label: &str, place| Element { in_page: true, page: "https://video.example/a".into(), ..control(Role::Button, label, place) };
+    let tab = |label: &str, place| Element { actions: vec![helios_platform::Action::Press], ..control(Role::Tab, label, place) };
+    let plan = in_one_go(
+        "Paused it and switched tabs.",
+        &[r#"{"do":"click","label":"Pause"}"#, r#"{"do":"click","label":"Cats on a sofa - YouTube"}"#, r#"{"do":"click","label":"Play"}"#],
+        "done",
+    );
+    let b = plans("at-once", vec![tab("Dash cams - YouTube", 0), tab("Cats on a sofa - YouTube", 1), page("Pause (k)", 2)], &[&plan]);
+    b.screen.on_press("Pause (k)", |world| world.find("Pause (k)").unwrap().label = "Play (k)".into());
+    b.screen.on_press("Cats on a sofa - YouTube", move |world| {
+        world.tree.window.as_mut().unwrap().title = "Cats on a sofa - YouTube".into();
+        world.tree.elements.retain(|element| !element.in_page);
+        world.tree.elements.push(Element { in_page: true, page: "https://video.example/b".into(), ..control(Role::Button, "Play", 3) });
+    });
+    b.screen.on_press("Play", |world| world.find("Play").unwrap().label = "Pause".into());
+    assert_eq!(from_here(&b, "pause vid, switch tabs, and play"), done("Paused it and switched tabs."));
+    assert_eq!(b.asked().len(), 1, "one decision for all of it");
+    let pressed: Vec<_> = b.screen.log().into_iter().filter(|line| line.starts_with("press ")).collect();
+    assert_eq!(pressed, ["press pause (k)", "press cats on a sofa - youtube", "press play"]);
+}
+
+/// Whatever is not as planned goes back to looking and deciding step by step, and nothing is said to be done that is not.
+#[test]
+fn a_plan_that_does_not_fit_ends_where_it_stops_fitting() {
+    let plan = in_one_go("Opened the settings.", &[r#"{"do":"click","label":"Bold"}"#, r#"{"do":"click","label":"Nothing like it"}"#], "done");
+    let b = plans("at-once-not", bold(), &[&plan, &says("I made it bold, and found no settings.")]);
+    ticks(&b);
+    assert_eq!(from_here(&b, "click bold and open the settings"), done("I made it bold, and found no settings."));
+    let asked = b.asked();
+    assert_eq!(asked.len(), 2);
+    assert!(asked[1].contains("What you have done for this already") && asked[1].contains("it is not on the screen"), "{}", asked[1]);
+}
+
+/// The same rules and cards hold for every step of a plan.
+#[test]
+fn a_risky_step_of_a_plan_asks_like_any_other() {
+    let buy = Element { in_page: true, page: "https://shop.example/".into(), ..control(Role::Button, "Buy now", 1) };
+    let plan = in_one_go("Bought it.", &[r#"{"do":"click","label":"Buy now"}"#], "done");
+    let b = plans("at-once-buys", vec![buy], &[&plan, &says("You said no, so I did not buy it.")]);
+    let (approvals, titles) = (b.approvals.clone(), Arc::new(Mutex::new(vec![])));
+    let seen = titles.clone();
+    b.approvals.on_change(move || {
+        if let Some(card) = approvals.card() {
+            if let crate::Asks::Approval(request) = &card.asks {
+                lock(&seen).push(request.title());
+            }
+            let approvals = approvals.clone();
+            thread::spawn(move || {
+                approvals.shown(card.number);
+                thread::sleep(helios_core::tunables::ALLOW_WAITS);
+                approvals.answer(card.number, crate::Answer::No)
+            });
+        }
+    });
+    let last = from_here(&b, "click buy now");
+    assert_eq!(*lock(&titles), ["Buy this?"]);
+    assert!(!b.screen.log().iter().any(|line| line.contains("buy now")), "{last:?}");
+    assert_ne!(last, done("Bought it."));
+}
+
+/// Whoever speaks for two seconds gives the engine two seconds to read the window.
+#[test]
+fn the_window_is_read_while_the_user_still_speaks() {
+    let plan = in_one_go("Made it bold.", &[r#"{"do":"click","label":"Bold"}"#], "done");
+    let b = plans("read-ahead", bold(), &["x", &plan]);
+    b.answers.engines.choose().unwrap().get_ready((&b.signal, b.signal.token())).unwrap();
+    ticks(&b);
+    let looks = std::sync::atomic::AtomicUsize::new(0);
+    b.answers.read_ahead(None, &|| looks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 12);
+    let asked = b.asked();
+    assert_eq!(asked.len(), 1, "a window that stays the same is read once");
+    assert!(b.screen.log().iter().all(|line| !line.starts_with("press")), "looking presses nothing");
+    assert_eq!(from_here(&b, "make it bold"), done("Made it bold."));
+    let (before, order) = (asked[0].clone(), b.asked()[1].clone());
+    let screen = |body: &str| body.split("[the screen now]").nth(1).and_then(|rest| rest.split("[end of the screen]").next()).unwrap_or_default().to_string();
+    assert!(!screen(&before).is_empty() && screen(&before) == screen(&order), "word for word the same, or the engine reads it again");
+}
+
+/// What was read for another window is of no use.
+#[test]
+fn another_window_than_the_one_read_ahead_is_read_anew() {
+    let plan = in_one_go("Pressed it.", &[r#"{"do":"click","label":"Italic"}"#], "done");
+    let b = plans("read-ahead-other", bold(), &["x", &plan, &says("There it is.")]);
+    b.answers.engines.choose().unwrap().get_ready((&b.signal, b.signal.token())).unwrap();
+    let looks = std::sync::atomic::AtomicUsize::new(0);
+    b.answers.read_ahead(None, &|| looks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 3);
+    b.screen.world().tree.window.as_mut().unwrap().title = "Another one".into();
+    from_here(&b, "click italic");
+    assert!(b.asked()[1].contains("Another one"), "{}", b.asked()[1]);
+}
+
+/// From an app Helios may not look at, an order for another one still goes there at once.
+#[test]
+fn an_order_for_another_app_needs_no_look_at_this_one() {
+    let plan = in_one_go("Opened Mail.", &[r#"{"do":"open_app","name":"Mail"}"#], "done");
+    let b = plans("unseen", bold(), &[&plan, &says("It is open.")]);
+    b.permissions.set(|granted| (granted.all, granted.apps) = (false, vec![]));
+    from_here(&b, "switch over to my mail");
+    let asked = b.asked();
+    assert!(asked[0].contains("Its window cannot be read"), "{}", asked[0]);
+}
+
+/// Space starts a film or stops it. Nobody knows which before the app was seen.
+#[test]
+fn no_key_is_pressed_blind_in_an_app_that_was_just_opened() {
+    let first = in_one_go("Paused it.", &[r#"{"do":"open_app","name":"Mail"}"#, r#"{"do":"press","keys":"space","times":1}"#], "done");
+    let then = r#"{"kind":"use","say":"It was paused already.","steps":[],"then":"done"}"#;
+    let b = plans("blind", bold(), &[&first, then, &says("It is paused.")]);
+    from_here(&b, "pause the thing in mail");
+    assert!(b.asked().len() >= 2, "it looks before it goes on");
+    assert!(!b.input.log().join(" ").contains("space"), "no key went out");
 }

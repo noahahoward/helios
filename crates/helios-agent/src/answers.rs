@@ -1,6 +1,7 @@
 //! Answers questions with the model that is switched on, and lets it use its tools on the way. Work in apps is one of them: see
 //! `screen`.
 use crate::coach;
+mod at_once;
 mod ears;
 mod films;
 mod moments;
@@ -125,8 +126,6 @@ const NO_MORE: &str = "You can use no more tools now. Answer: say what was done 
 const NOTHING_WORKS: &str = "You can do nothing more in apps now. Answer: say what was done and what was not.\n";
 /// Whoever only wants to know what a page is about.
 const ONLY_READS: &str = "Nothing has to be done for this. Answer now with what the page says.\n";
-/// So long after one of its own windows was opened, "settings" means those of Helios.
-const OWN_COUNTS: Duration = Duration::from_secs(120);
 /// An app that hangs again and again is not waited for for ever.
 const MOST_FROZEN: usize = 3;
 /// Whoever only wants to be shown something sees it now.
@@ -247,10 +246,6 @@ pub trait Hands: Send + Sync {
     /// With its real name.
     fn open_app(&self, name: &str) -> Result<String, Problem>;
     fn open_page(&self, address: &str) -> Result<String, Problem>;
-    /// A window of Helios itself.
-    fn show_own(&self, _page: looks::OwnPage) -> Result<(), Problem> {
-        Err(Problem::new(ErrorCode::Unsupported))
-    }
     /// Asks an app to quit, as its own menu does. It may ask the user first what to do with something that is not saved.
     fn quit_app(&self, _name: &str) -> Result<(), Problem> {
         Err(Problem::new(ErrorCode::Unsupported))
@@ -292,8 +287,6 @@ struct Talk {
     by_user: String,
     /// The last wish that came true in an app, and where.
     last_place: Option<(String, Place, Instant)>,
-    /// When a window of Helios itself was opened last.
-    own: Option<Instant>,
     /// The files that were found.
     shelf: Shelf,
     /// Who got the last question, if it was a model outside.
@@ -319,6 +312,10 @@ pub struct Answers {
     /// What the user has added to the running task. None if nothing runs that would look for it.
     added: Mutex<Option<VecDeque<NewTask>>>,
     talk: Mutex<Talk>,
+    /// Whether an order is planned as a whole first, see `at_once`.
+    plans_ahead: bool,
+    /// What the engine has read while the user was still speaking or typing.
+    ahead: Mutex<Option<at_once::Ahead>>,
     /// The last change Helios has made to files. It outlasts the talk, and only one is kept.
     changed: Mutex<Option<Done>>,
     journal: Journal,
@@ -350,6 +347,8 @@ impl Answers {
             added: Mutex::default(),
             talk: Mutex::default(),
             changed: Mutex::default(),
+            plans_ahead: false,
+            ahead: Mutex::default(),
             journal,
             habits: None,
             net: None,
@@ -404,6 +403,11 @@ impl Answers {
     pub fn with_cinema(mut self, cinema: Cinema) -> Self {
         self.cinema = Some(cinema);
         self
+    }
+
+    /// Orders are planned as a whole and carried out without thinking in between.
+    pub fn with_plans(self) -> Self {
+        Self { plans_ahead: true, ..self }
     }
 
     /// With it the model here can show on the screen where something is.
@@ -602,12 +606,18 @@ impl Answers {
         // Who only asks where something is gets nothing done, so nothing acts before the model either.
         let is_asked_where = self.pointing.is_some() && apps.is_some() && task.origin != TaskOrigin::Handoff && looks::only_wants_to_be_shown(&task.request);
         let acts = apps.filter(|_| !is_asked_where);
-        // Its own windows no model can see, so Helios opens them itself.
+        // An app quits as a whole when it is asked to, without a look at its window.
         if is_plain
-            && apps.is_some()
-            && let Some(end) = self.own_window(task, record)?
+            && acts.is_some()
+            && let Some(app) = looks::quits(&task.request, &|name| self.hands.find_app(name)).filter(|_| looks::orders(&task.request).len() == 1)
         {
-            return Ok(end);
+            self.hands.quit_app(&app)?;
+            let text = format!("I have asked {app} to quit.");
+            self.journal.note("helios", || format!("(without the model) {text}"));
+            record.note(&text);
+            lock(&self.talk).by_user += &format!("{}\n", task.request);
+            self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), Claim::Done), None);
+            return Ok(Phase::Done(text));
         }
         // That needs no thinking, and no model that has to be loaded first.
         if acts.is_some()
@@ -621,7 +631,6 @@ impl Answers {
             record.note(&format!("{}: {}", call.words(), told.line));
             record.deeds.used(&call, told.is_done, false);
             record.used(&call, Some(&app), if told.is_done { trace::End::Worked } else { trace::End::Failed });
-            lock(&self.talk).own = (app == "Helios").then(Instant::now);
             let text = format!("{app} is open.");
             self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), Claim::Done), None);
             return Ok(Phase::Done(text));
@@ -900,6 +909,36 @@ impl Answers {
         let changes = if can_change && !is_asked_where { self.changes_wanted(&order, found_files, &find) } else { Changes::default() };
         // "Where is the file menu?" is about a window.
         let is_about_files = !wants_to_see && tools.contains(&Tool::FindFiles) && (looks::is_about_files(&order) || goes_on_with_files || changes.any());
+        // First of all the model looks at the window in front and says what kind of wish this is. Whatever is done by pressing and typing it plans as a
+        // whole and does without thinking in between. Everything else goes on below as if it had not looked.
+        if self.plans_ahead
+            && is_plain
+            && !(is_about_files || wants_to_see || changes.any() || was_replayed || results.is_some())
+            && let (Some(screen), Some(app)) = (acts, &task.starting_app)
+            && let Some(mut sits) = self.sit_here(screen, app, task, &by_user, sees, stop)?
+        {
+            let mut before = lock(&self.talk).turns.last().map_or_else(String::new, |turn| {
+                // Its first line is about the time and the app in front.
+                let said = turn.question.parts.iter().filter_map(|part| if let Part::Text(text) = part { Some(text.as_str()) } else { None });
+                let said: String = said.flat_map(str::lines).filter(|line| !line.starts_with('[')).collect::<Vec<_>>().join(" ").chars().take(300).collect();
+                format!("Before this the user said: {said}\nand you answered: {}\n", turn.answer.chars().take(200).collect::<String>())
+            });
+            if let Some(place) = &learned {
+                before += &format!("The last times the user wanted something like this, it was done in {}.\n", place.name);
+            }
+            match self.at_once(&engine, &mut sits, (&order, &before, &by_user), &find, record, report, stop)? {
+                at_once::Came::Nothing => {}
+                at_once::Came::All(text) => {
+                    self.keep(question, record, (text.clone(), Claim::Done), None);
+                    return Ok(Phase::Done(text));
+                }
+                at_once::Came::Part(line) => {
+                    say_more(&mut messages, &line);
+                    instead = sits.instead(&by_user);
+                    seat = Some(sits);
+                }
+            }
+        }
         if is_about_files {
             let known =
                 if goes_on_with_files || found_files && (changes.rename || changes.moves) { lock(&self.talk).shelf.known_names() } else { String::new() };
@@ -1818,34 +1857,6 @@ impl Answers {
         Ok(seat)
     }
 
-    /// What the user wants with Helios' own windows. None if it is about something else.
-    fn own_window(&self, task: &NewTask, record: &mut Record) -> Result<Option<Phase>, Problem> {
-        let wish = &task.request;
-        let was_own = lock(&self.talk).own.is_some_and(|at| at.elapsed() < OWN_COUNTS);
-        let (text, claim) = if let Some(page) = looks::own_page(wish, was_own) {
-            let quits = looks::quits(wish, &|name| self.hands.find_app(name));
-            if let Some(app) = &quits {
-                self.hands.quit_app(app)?;
-            }
-            self.hands.show_own(page)?;
-            record.did(trace::Kind::Open, Some("Helios"), trace::End::Worked);
-            lock(&self.talk).own = Some(Instant::now());
-            (quits.map(|app| format!("{app} is closed. ")).unwrap_or_default() + page.told(), Claim::Done)
-        } else if was_own && looks::asks_what_it_sees(wish) {
-            ("I don't look at my own windows, so I cannot see that one. Tell me what you want to do there.".to_string(), Claim::Nothing)
-        } else if let Some(app) = looks::quits(wish, &|name| self.hands.find_app(name)).filter(|_| looks::orders(wish).len() == 1) {
-            self.hands.quit_app(&app)?;
-            (format!("I have asked {app} to quit."), Claim::Done)
-        } else {
-            return Ok(None);
-        };
-        self.journal.note("helios", || format!("(without the model) {text}"));
-        record.note(&text);
-        lock(&self.talk).by_user += &format!("{wish}\n");
-        self.keep(Message::new(Speaker::User, wish.clone()), record, (text.clone(), claim), None);
-        Ok(Some(Phase::Done(text)))
-    }
-
     /// Opens a page Helios has put together itself, from a site it knows and the words of the user.
     fn go(&self, address: &str, task: &NewTask, stop: StopToken, record: &mut Record) -> Result<(), Problem> {
         let call = Call::OpenPage(address.into());
@@ -2328,6 +2339,10 @@ impl Runner for Answers {
             }
             None => Some(addition),
         }
+    }
+
+    fn read_ahead(&self, from: Option<&App>, is_wanted: &dyn Fn() -> bool) {
+        self.keep_reading(from, is_wanted);
     }
 
     fn shortcut(&self) {

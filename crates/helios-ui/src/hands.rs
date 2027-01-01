@@ -1,6 +1,5 @@
 //! What Helios does for a model that talks: opens apps and pages, reminds, remembers. Which of it is allowed has been decided
 //! before, in `helios-agent`.
-use helios_agent::OwnPage;
 use helios_agent::{
     answers::Hands,
     tools::{self, Loud, Tool},
@@ -69,16 +68,11 @@ pub struct AppHands {
     /// So that two notes at once do not overwrite each other.
     notes: Mutex<()>,
     files: Option<Arc<dyn Files>>,
-    own: Option<Arc<dyn Fn(OwnPage) + Send + Sync>>,
     changes: Option<Arc<dyn FileChanges>>,
 }
 
 impl AppHands {
     /// So that it can find the user's files.
-    /// How a window of Helios itself is shown, from any thread.
-    pub fn with_own(self, show: impl Fn(OwnPage) + Send + Sync + 'static) -> Self {
-        Self { own: Some(Arc::new(show)), ..self }
-    }
     pub fn with_files(self, files: Arc<dyn Files>) -> Self {
         Self { files: Some(files), ..self }
     }
@@ -99,7 +93,6 @@ impl AppHands {
             minute: Duration::from_secs(60),
             notes: Mutex::default(),
             files: None,
-            own: None,
             changes: None,
         }
     }
@@ -170,12 +163,6 @@ impl Hands for AppHands {
         let (id, name) = apps.iter().find(|(_, app)| app == name).ok_or_else(|| Problem::about(ErrorCode::AppNotFound, name))?;
         self.apps.open(id)?;
         Ok(format!("{name} is open and in front."))
-    }
-
-    fn show_own(&self, page: OwnPage) -> Result<()> {
-        let show = self.own.as_ref().ok_or_else(|| Problem::new(ErrorCode::Unsupported))?;
-        show(page);
-        Ok(())
     }
 
     fn quit_app(&self, name: &str) -> Result<()> {

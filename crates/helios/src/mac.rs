@@ -185,8 +185,9 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             let hands = helios_ui::AppHands::new(Arc::new(MacApps), Arc::new(helios_mac::MacComputer), parts::search(), settings.clone(), |_| ())
                 .with_files(Arc::new(helios_mac::MacFiles))
                 .with_changes(Arc::new(helios_mac::MacChanges));
-            let answers =
-                Arc::new(Answers::new(keeper.clone(), Arc::new(hands), signal.clone(), settings.clone()).with_screen(screen).with_journal(folder.clone()));
+            let answers = Arc::new(
+                Answers::new(keeper.clone(), Arc::new(hands), signal.clone(), settings.clone()).with_screen(screen).with_journal(folder.clone()).with_plans(),
+            );
             for (words, is_done) in case.steps {
                 let (start, last) = (Instant::now(), Arc::new(Mutex::new(String::new())));
                 let (runs, told, token, task) = (answers.clone(), last.clone(), signal.token(), NewTask::new(*words));

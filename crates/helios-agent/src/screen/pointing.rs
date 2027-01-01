@@ -84,7 +84,7 @@ impl Seat<'_> {
         for one in wanted {
             let aimed = self.find(scene, &one.at)?;
             let is_its_window = aimed.app.pid == scene.tree.app.pid;
-            if hand.is_closed(&aimed.app) || hand.vault_now(&aimed.app) != Vault::No || is_its_window && scene.tree.has_vault {
+            if hand.is_out_of_reach(&aimed.app) || hand.vault_now(&aimed.app) != Vault::No || is_its_window && scene.tree.has_vault {
                 return Err("nothing is drawn where passwords are kept.".into());
             }
             let says = aimed.element.as_ref().map(|element| element.label.clone()).unwrap_or_default();

@@ -717,7 +717,7 @@ fn guards(facts: &Facts, effects: &[Effect]) -> Vec<Found> {
     let asks_when_new = matches!(group, Some(Group::Settings | Group::Mail | Group::Messaging | Group::RunsCommands | Group::Remote | Group::Installer));
     let acts = !looks && !matches!(facts.action, Action::OpenApp(_) | Action::OpenPath(_));
     [
-        ("Helios' own window", Never, OwnWindow, facts.is_own_window),
+        ("Helios' own window", Never, OwnWindow, facts.is_own_window && !only_turns_a_page_of_helios(facts)),
         ("passwords and questions of the system", Never, Security, matches!(group, Some(Group::Passwords | Group::SystemPrompt))),
         ("a password vault", Never, Security, facts.page_address.is_some_and(vaults::is_vault)),
         ("a password", Never, Credential, writes && (facts.secure_input || role == Some(Role::SecureField) || is_secret_field && !looks)),
@@ -745,6 +745,22 @@ fn guards(facts: &Facts, effects: &[Effect]) -> Vec<Found> {
     .filter(|(.., applies)| *applies)
     .map(|(rule, level, category, _)| (rule, level, category))
     .collect()
+}
+
+/// In its own window a model may turn to another page and scroll there, and nothing else: no card, no switch, no permission and no key. What is not on
+/// this short list stays out of reach, also what is added to Helios later.
+fn only_turns_a_page_of_helios(facts: &Facts) -> bool {
+    let is_page = |target: &Target| {
+        matches!(target.role, Role::Row | Role::Tab) && target.names.is_empty() && is(&target.label, "tasks|models|saved actions|permissions|settings")
+    };
+    !facts.in_dialog
+        && !facts.in_web_page
+        && facts.settings_page == Some("Helios")
+        && match facts.action {
+            Action::Click(_) => facts.target.is_some_and(is_page),
+            Action::Scroll { .. } | Action::Look(_) => true,
+            _ => false,
+        }
 }
 
 /// What a button of another language is for, if a word on it says so. It decides nothing about whether to ask, only what the

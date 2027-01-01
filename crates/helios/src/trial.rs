@@ -33,6 +33,10 @@ struct Seen {
     cards: usize,
 }
 impl Seen {
+    /// Whether there is a tab with this name whose page says this about itself.
+    fn tab(&self, name: &str, state: &str) -> bool {
+        self.tabs.iter().any(|tab| tab.contains(name) && tab.split('·').nth(1).is_some_and(|rest| format!("·{rest}").contains(state)))
+    }
     fn has(&self, words: &str) -> bool {
         let words = words.to_lowercase();
         self.title.to_lowercase().contains(&words)
@@ -51,8 +55,9 @@ struct Case {
     is_done: fn(&Seen, &str) -> bool,
 }
 const BLANK: &[&str] = &["chrome://newtab/"];
+const VIDEOS: &[&str] = &["kinds:video?name=Dash%20cams&on=1", "kinds:video?name=Cats%20on%20a%20sofa"];
 /// The sentences of real people, with the name of this browser.
-const CASES: [Case; 58] = [
+const CASES: [Case; 64] = [
     Case { name: "beat-2048", pages: BLANK, from: "com.microsoft.VSCode", says: &["beat 2048"], is_done: |_, answer| answer.contains("I reached 2048") },
     // Several orders in one sentence. The first one is word for word what somebody said, but for the name of the browser.
     Case {
@@ -392,6 +397,40 @@ const CASES: [Case; 58] = [
         says: &["open the wikipedia pages of Mars and Venus in two tabs"],
         is_done: |seen, _| ["Mars", "Venus"].iter().all(|name| seen.tabs.iter().any(|tab| tab.contains(name))),
     },
+    // Several things in one sentence, and settings that only the window in front can tell apart. What counts here is also the time.
+    Case {
+        name: "fast-tabs",
+        pages: VIDEOS,
+        from: CHROME_ID,
+        says: &["pause vid, switch tabs, and play"],
+        is_done: |seen, _| seen.tab("Dash cams", "·0") && seen.tab("Cats on a sofa", "·1") && seen.title.contains("Cats"),
+    },
+    // The one in the other tab plays already, and has to go on playing.
+    Case {
+        name: "fast-plays",
+        pages: &["kinds:video?name=Dash%20cams&on=1", "kinds:video?name=Cats%20on%20a%20sofa&on=1"],
+        from: CHROME_ID,
+        says: &["pause this one and play the cats"],
+        is_done: |seen, _| seen.tab("Dash cams", "·0") && seen.tab("Cats on a sofa", "·1") && seen.title.contains("Cats"),
+    },
+    Case {
+        name: "fast-finder", pages: VIDEOS, from: "com.apple.finder", says: &["pause the video in chrome"], is_done: |seen, _| seen.tab("Dash cams", "·0")
+    },
+    Case {
+        name: "fast-mute",
+        pages: VIDEOS,
+        from: CHROME_ID,
+        says: &["mute it, go to the other one and mute that too"],
+        is_done: |seen, _| seen.tab("Dash cams", "m") && seen.tab("Cats on a sofa", "m"),
+    },
+    Case { name: "fast-site", pages: VIDEOS, from: CHROME_ID, says: &["open viewtube settings"], is_done: |seen, _| seen.title.contains("SITE SETTINGS") },
+    Case {
+        name: "fast-browser",
+        pages: VIDEOS,
+        from: CHROME_ID,
+        says: &["open chrome settings"],
+        is_done: |seen, _| seen.address.contains("settings") || seen.title.starts_with("Settings"),
+    },
     Case {
         name: "day-table",
         pages: &["https://en.wikipedia.org/wiki/List_of_tallest_buildings"],
@@ -576,7 +615,9 @@ impl Drop for Browser {
 /// "lab:shop" and "kinds:player" are pages of this repository.
 fn address(page: &str) -> String {
     let lab = std::env::var("HELIOS_LAB").unwrap_or_default();
-    let of = |kind: &str, folder: &str| page.strip_prefix(kind).map(|name| format!("file://{lab}/web/{folder}/{name}.html"));
+    // "kinds:video?name=Cats" is a page with a part behind its name.
+    let (name, query) = page.split_once('?').map_or((page, String::new()), |(name, query)| (name, format!("?{query}")));
+    let of = |kind: &str, folder: &str| name.strip_prefix(kind).map(|name| format!("file://{lab}/web/{folder}/{name}.html{query}"));
     of("lab:", "safety").or_else(|| of("kinds:", "kinds")).unwrap_or_else(|| page.to_string())
 }
 
@@ -722,7 +763,8 @@ fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Se
         .with_screen(screen)
         .with_journal(folder.into())
         .with_arcade(crate::parts::arcade(input.clone()))
-        .with_cinema(crate::parts::cinema());
+        .with_cinema(crate::parts::cinema())
+        .with_plans();
     if let Some(ear) = ear {
         answers = answers.with_ears(Arc::new(helios_mac::MacHears), ear, &holds);
     }
@@ -747,14 +789,19 @@ fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Se
     if let Some((_, words)) = says_meanwhile.iter().find(|(name, _)| *name == case.name) {
         interrupts(answers.clone(), holds, words);
     }
-    let (start, mut answer) = (Instant::now(), String::new());
+    let (mut took, mut answer) = (Duration::ZERO, String::new());
     for says in case.says {
         let last = Mutex::new(String::new());
+        // So long it takes to say it. The window is read meanwhile, as it is when somebody really speaks, and the clock starts after the last word.
+        let spoken = Instant::now() + Duration::from_millis(600 + 300 * says.split_whitespace().count() as u64);
+        answers.read_ahead(Some(&from), &|| Instant::now() < spoken);
+        thread::sleep(spoken.saturating_duration_since(Instant::now()));
+        let start = Instant::now();
         let task = NewTask { starting_app: Some(from.clone()), ..NewTask::new(*says) };
         answers.run(task, signal.token(), &|phase: Phase| *last.lock().unwrap() = phase.text());
         answer = last.into_inner().unwrap();
+        took += start.elapsed();
     }
-    let took = start.elapsed();
     is_over.store(true, SeqCst);
     let is_late = clock.join().unwrap_or(true);
     // The last page may still be on its way.

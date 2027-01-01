@@ -278,10 +278,40 @@ pub(crate) fn hint(app: &App) -> &'static str {
     }
 }
 
+/// The window and what is in it, as the model reads it.
+fn in_words(scene: &Scene) -> String {
+    scene.tree.window.as_ref().map(|window| format!("window \"{}\"\n", clean(&window.title))).unwrap_or_default() + &scene.outline()
+}
+
+/// The apps that are open besides this one, by name.
+pub(crate) fn others(hand: &Hand, pid: u32) -> Vec<String> {
+    let mut names: Vec<String> = hand.apps.running().into_iter().filter(|app| app.pid != pid).map(|app| clean(&app.name)).collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+impl Screen {
+    /// One quiet look at an app, for reading ahead: nothing is asked for, nothing is shown and nothing is waited for. None if it may not be looked at.
+    pub(crate) fn glance(&self, app: &App) -> Option<(Scene, String)> {
+        let hand = &self.hand;
+        if !hand.may_control(app) || hand.vault(app) != Vault::No {
+            return None;
+        }
+        // A browser tells what is in its page only after it was asked to, and takes two seconds for it the first time. Nobody waits for that here: a
+        // later glance finds the page.
+        hand.stir(app);
+        let mut scene = hand.read(app).ok().filter(|scene| !scene.tree.has_vault && !scene.is_loading())?;
+        scene.ids = Numbers::default().of(&scene);
+        let words = in_words(&scene);
+        Some((scene, words))
+    }
+}
+
 /// Numbers for controls that hold for a whole task. The model sees its own earlier replies, and what was "e27" there must not
 /// be something else now.
 #[derive(Default)]
-struct Numbers {
+pub(crate) struct Numbers {
     known: HashMap<String, usize>,
     last: usize,
 }
@@ -508,6 +538,75 @@ impl Seat<'_> {
         &self.screen.hand
     }
 
+    /// The control that is called this, for somebody who has the words and not the number. None if there is none, or nobody can say which.
+    pub(crate) fn named(&self, label: &str) -> Option<String> {
+        self.named_exactly(label).or_else(|| {
+            let (scene, ..) = self.now.as_ref()?;
+            let wanted = telling(label);
+            let pressable = scene.choices().pressable;
+            let all: Vec<_> = pressable.iter().filter_map(|id| Some((id, telling(&scene.element(id)?.label)))).collect();
+            // First whoever has all the words, and of these the one with the fewest others. "Pause" is "Pause (k)" before "Pause all downloads".
+            let fits = all.iter().filter(|(_, words)| !wanted.is_empty() && wanted.iter().all(|word| words.contains(word)));
+            let best = fits.min_by_key(|(_, words)| words.len()).map(|(id, _)| (*id).clone());
+            // Long names, such as those of tabs and videos, are often cut or written a little differently.
+            best.or_else(|| {
+                let shared = |words: &Vec<String>| wanted.iter().filter(|word| words.contains(word)).count();
+                let (id, words) = all.iter().max_by_key(|(_, words)| shared(words))?;
+                (wanted.len() >= 3 && shared(words) * 3 >= wanted.len() * 2).then(|| (*id).clone())
+            })
+        })
+    }
+
+    /// The control with just these words on it, without the key in brackets that some pages write behind them.
+    pub(crate) fn named_exactly(&self, label: &str) -> Option<String> {
+        let (scene, ..) = self.now.as_ref()?;
+        let bare = |name: &str| {
+            clean(name).trim().trim_end_matches(')').rsplit_once(" (").map_or(clean(name).trim().to_lowercase(), |(name, key)| {
+                if key.chars().count() <= 2 { name.trim().to_lowercase() } else { clean(name).trim().trim_end_matches(')').to_lowercase() }
+            })
+        };
+        let wanted = bare(label);
+        let pressable = scene.choices().pressable;
+        // One that can be seen counts before one further down.
+        let fits = pressable.iter().filter(|id| scene.element(id).is_some_and(|element| !wanted.is_empty() && bare(&element.label) == wanted));
+        fits.max_by_key(|id| scene.element(id).is_some_and(|element| element.visible.is_some())).cloned()
+    }
+
+    /// The field that is called this, or the one that has the keyboard, or the only one there is.
+    pub(crate) fn field(&self, into: &str) -> Option<String> {
+        let (scene, ..) = self.now.as_ref()?;
+        let editable = scene.choices().editable;
+        let wanted = telling(into);
+        let fits = |id: &&String| scene.element(id).is_some_and(|element| wanted.iter().all(|word| telling(&element.label).contains(word)));
+        if !wanted.is_empty() {
+            return editable.iter().find(fits).cloned();
+        }
+        let has_keyboard = |id: &&String| scene.element(id).is_some_and(|element| element.states.contains(&State::Focused));
+        editable.iter().find(has_keyboard).or(editable.first().filter(|_| editable.len() == 1)).cloned()
+    }
+
+    /// What it has looked at, as it was read.
+    pub(crate) fn scene(&self) -> Option<&Scene> {
+        self.now.as_ref().map(|(scene, ..)| scene)
+    }
+
+    /// Whether it works in that app now.
+    pub(crate) fn is_in(&self, name: &str, find: &dyn Fn(&str) -> Option<String>) -> bool {
+        find(name).is_some_and(|name| name.eq_ignore_ascii_case(&self.work.app.name))
+    }
+
+    /// The other apps that are open, by name.
+    pub(crate) fn others(&self) -> Vec<String> {
+        others(&self.screen.hand, self.work.app.pid)
+    }
+
+    /// What can be scrolled: the largest of them.
+    pub(crate) fn scrollable(&self) -> Option<String> {
+        let (scene, ..) = self.now.as_ref()?;
+        let size = |id: &String| scene.element(id).map_or(0.0, |element| element.frame.width * element.frame.height);
+        scene.choices().scrollable.into_iter().max_by(|one, other| size(one).total_cmp(&size(other)))
+    }
+
     /// To another app, by the same way and the same rules as every action. With what came of it, if it was tried.
     pub fn go_to(&mut self, name: &str, find: &dyn Fn(&str) -> Option<String>, stop: StopToken) -> Result<(String, Option<Verdict>)> {
         let is_front = self.screen.hand.apps.front().is_some_and(|front| front.pid == self.work.app.pid);
@@ -584,7 +683,7 @@ impl Seat<'_> {
         if let Some(cursor) = self.screen.hand.cursor.as_ref().filter(|_| !self.is_watching) {
             cursor.show(helios_platform::Cursor::Observing);
         }
-        let may_control = self.screen.hand.allowance.permissions.may_control(&self.work.app.id);
+        let may_control = self.screen.hand.may_control(&self.work.app);
         if !may_control && !self.wait_for(Permission::Control, report, stop)? {
             return Err(Problem::about(ErrorCode::ControlNotAllowed, &self.work.app.name));
         }
@@ -596,7 +695,7 @@ impl Seat<'_> {
         // Nobody has waited for this page yet, or it was not done when that was given up.
         // Whoever only watches takes everything as it is.
         let is_known_drawing = |scene: &Scene, drawn: &Option<String>| scene.is_only_drawn() && drawn.as_ref() == Some(&scene.whereabouts().1);
-        if !self.is_watching && (self.steps == 0 || scene.is_loading() && !is_known_drawing(&scene, &self.drawn)) {
+        if !self.is_watching && (self.steps == 0 && !self.is_brief || scene.is_loading() && !is_known_drawing(&scene, &self.drawn)) {
             scene = self.screen.hand.calm(&self.work.app, scene, stop)?;
             self.drawn = scene.is_only_drawn().then(|| scene.whereabouts().1);
         }
@@ -640,8 +739,7 @@ impl Seat<'_> {
             sight.close();
             (scene.view, self.about_picture) = (None, VAULT_OPEN);
         }
-        let window = scene.tree.window.as_ref().map(|window| format!("window \"{}\"\n", clean(&window.title))).unwrap_or_default();
-        let mut words = window + &scene.outline();
+        let mut words = in_words(&scene);
         if closer.as_deref() == Some("screen") && scene.others.is_empty() {
             words += "The Dock and the menu bar could not be read.\n";
         }

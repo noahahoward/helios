@@ -6,7 +6,7 @@ use crate::{
     words,
 };
 use helios_actions::Group;
-use helios_agent::{Approvals, OwnPage, Phase, Runner};
+use helios_agent::{Approvals, Phase, Runner};
 use helios_core::{
     ErrorCode, Hold, Point, Problem, Rect, Settings, StopReason,
     emergency::StopPart,
@@ -140,6 +140,8 @@ pub struct App {
     tray: RefCell<Option<Tray>>,
     windows: RefCell<Windows>,
     bar_is_open: Cell<bool>,
+    /// The screen is being read for an order that is not finished yet.
+    reads_ahead: RefCell<Arc<std::sync::atomic::AtomicBool>>,
     /// Something was sent from the bar, which stays for the answer.
     bar_stays: Cell<bool>,
     /// The bar has stepped aside for work in an app. How much the user had pressed by then.
@@ -315,6 +317,7 @@ impl App {
             tray: RefCell::default(),
             windows: RefCell::default(),
             bar_is_open: Cell::new(false),
+            reads_ahead: RefCell::default(),
             bar_stays: Cell::new(false),
             bar_returns: Cell::new(None),
             holds_model: Cell::new(false),
@@ -692,6 +695,27 @@ impl App {
         }
     }
 
+    /// Helios as an app, if its main window is what the user has in front of them.
+    fn itself(&self) -> Option<helios_platform::App> {
+        let is_open = self.windows.borrow().main.as_ref().is_some_and(|main| main.window().is_visible());
+        self.apps.front().filter(|app| app.pid == std::process::id() && is_open && !self.is_here_by_a_click())
+    }
+
+    /// The user has begun to speak or to type: the window they are at is read while they do. It ends with `reads_ahead`, or when a task begins.
+    fn read_ahead(&self, from: Option<helios_platform::App>) {
+        let Some(reader) = self.model.borrow().reader() else { return };
+        if self.reads_ahead.borrow().load(SeqCst) {
+            return;
+        }
+        // One of its own for each, so that the end of an earlier one does not end this one.
+        let is_wanted = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        *self.reads_ahead.borrow_mut() = is_wanted.clone();
+        std::thread::spawn(move || {
+            reader.read_ahead(from.as_ref(), &|| is_wanted.load(SeqCst));
+            is_wanted.store(false, SeqCst);
+        });
+    }
+
     /// The shortcut. The user decides what it starts.
     pub fn summon(&self) {
         if self.settings.get(&SHORTCUT_OPENS) == Opens::Voice && self.voice.is_some() { self.toggle_voice() } else { self.toggle_bar() }
@@ -728,7 +752,10 @@ impl App {
             self.holds_model.set(true);
         }
         self.model.borrow_mut().bar_opened();
-        self.bar.borrow_mut().open(front, self.model.borrow().requests(), None);
+        // Whoever is in Helios' own window means that one. Nothing is given back to it, so `front` stays empty.
+        let at = front.or_else(|| self.itself());
+        self.read_ahead(at.clone());
+        self.bar.borrow_mut().open(at, self.model.borrow().requests(), None);
         self.bar_window.set_words(self.bar.borrow().text.as_str().into());
         self.show_files();
         self.refresh();
@@ -829,6 +856,7 @@ impl App {
         self.bar_stays.set(false);
         self.bar.borrow_mut().text = self.bar_window.get_words().into();
         self.bar_is_open.set(false);
+        self.reads_ahead.borrow().store(false, SeqCst);
         if let Some(shelf) = self.shelf.as_ref().filter(|_| self.holds_model.take()) {
             shelf.keeper().close(tunables::MODEL_UNUSED);
         }
@@ -1556,17 +1584,6 @@ impl App {
             window.set_search_problem(search.problem().map(|problem| problem.message()).unwrap_or_default().into());
         }
         self.refresh(); // the button that offers it goes, and the list of what runs follows
-    }
-
-    /// A window of Helios the user has asked for. From any thread.
-    pub fn show_own(page: OwnPage) {
-        later(move |app| match page {
-            OwnPage::Settings | OwnPage::Voice => app.show_settings(),
-            OwnPage::Tasks => app.show_main(Some(0)),
-            OwnPage::Models => app.show_main(Some(1)),
-            OwnPage::Permissions => app.show_main(Some(2)),
-            OwnPage::Actions => app.show_main(Some(4)),
-        });
     }
 
     /// A timer is over. From any thread.

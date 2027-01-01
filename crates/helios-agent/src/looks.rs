@@ -493,65 +493,6 @@ pub(crate) fn wants_the_marks_gone(wish: &str) -> bool {
     )
 }
 
-/// A window of Helios itself. No model can see or use one, so Helios opens it on its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OwnPage {
-    Settings,
-    /// The part of the settings where it learns the voice of the user.
-    Voice,
-    Models,
-    Permissions,
-    Actions,
-    Tasks,
-}
-impl OwnPage {
-    /// What the user hears.
-    pub fn told(self) -> &'static str {
-        match self {
-            Self::Settings => "These are the settings of Helios.",
-            Self::Voice => "These are the settings of Helios. Under \"Only my voice\" you can have it learn yours.",
-            Self::Models => "These are the models of Helios.",
-            Self::Permissions => "These are the permissions of Helios.",
-            Self::Actions => "These are the actions Helios has saved.",
-            Self::Tasks => "This is what Helios has done for you.",
-        }
-    }
-}
-
-/// "Go to Helios settings", "open your settings", "learn my voice". `was_own`: a window of Helios was opened just before, so that "go to settings" means those.
-pub(crate) fn own_page(wish: &str, was_own: bool) -> Option<OwnPage> {
-    let wish = wish.to_lowercase().replace('’', "'");
-    let opens = orders(&wish).iter().any(|order| matches!(order.as_str(), "open" | "go" | "show" | "take" | "bring" | "get" | "pull" | "switch"));
-    if ["learn my voice", "calibrate my voice", "calibrate your voice", "set up my voice", "teach you my voice", "recognize my voice", "recognise my voice"]
-        .iter()
-        .any(|words| wish.contains(words))
-    {
-        return Some(OwnPage::Voice);
-    }
-    const PAGES: [(&str, OwnPage); 9] = [
-        ("voice settings", OwnPage::Voice),
-        ("settings", OwnPage::Settings),
-        ("preferences", OwnPage::Settings),
-        ("models", OwnPage::Models),
-        ("permissions", OwnPage::Permissions),
-        ("saved actions", OwnPage::Actions),
-        ("history", OwnPage::Tasks),
-        ("tasks", OwnPage::Tasks),
-        ("main window", OwnPage::Tasks),
-    ];
-    let all: Vec<_> = words(&wish).collect();
-    PAGES.iter().find_map(|(name, page)| {
-        let named = ["helios ", "helios's ", "helios' ", "helios own ", "your ", "your own "].iter().any(|whose| wish.contains(&format!("{whose}{name}")))
-            || ["of", "in", "for"].iter().any(|link| wish.contains(&format!("{name} {link} helios")));
-        // "Go to settings", and not "go to the settings of Chrome" or "system settings".
-        let rest = all.iter().filter(|word| {
-            !matches!(**word, "can" | "could" | "you" | "please" | "now" | "ok" | "and" | "then" | "the" | "to" | "me" | "up" | "open" | "go" | "show" | "take")
-        });
-        let is_bare = was_own && rest.copied().collect::<Vec<_>>().join(" ") == *name;
-        (named && (opens || all.len() <= 3) || opens && is_bare).then_some(*page)
-    })
-}
-
 /// "Quit Spotify", and "close System Settings", which has one window only. Closing any other app may mean only a window of it.
 pub(crate) fn quits(wish: &str, find: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     let wish = wish.to_lowercase().replace(" and ", ". ").replace(" then ", ". ").replace([',', ';', '!', '?', '\n'], ". ");
@@ -562,12 +503,6 @@ pub(crate) fn quits(wish: &str, find: &dyn Fn(&str) -> Option<String>) -> Option
         let app = find(&name).filter(|_| matches!(*verb, "quit" | "exit" | "close"))?;
         (*verb != "close" || app == "System Settings").then_some(app)
     })
-}
-
-/// "Do you see the window now?", right after one of Helios' own was opened.
-pub(crate) fn asks_what_it_sees(wish: &str) -> bool {
-    let wish = wish.to_lowercase();
-    ["do you see", "can you see", "are you seeing", "what do you see"].iter().any(|start| wish.contains(start))
 }
 
 /// "Could you get Mail up": whoever has opened the app has done all of it.
@@ -869,27 +804,6 @@ mod tests {
     }
 
     /// A real conversation: "can you open Helios", "go to settings", and it opened those of the Mac. Then it said that there was no app called Helios settings.
-    #[test]
-    fn knows_when_its_own_windows_are_meant() {
-        for (wish, was_own, page) in [
-            ("Go to settings.", true, Some(OwnPage::Settings)),
-            ("Go to settings.", false, None),
-            ("Not system settings. Close system settings and go to Helios settings.", false, Some(OwnPage::Settings)),
-            ("open your settings", false, Some(OwnPage::Settings)),
-            ("Helios settings", false, Some(OwnPage::Settings)),
-            ("show me the models in Helios", false, Some(OwnPage::Models)),
-            ("open the permissions of Helios", false, Some(OwnPage::Permissions)),
-            ("can you learn my voice?", false, Some(OwnPage::Voice)),
-            ("open system settings", true, None),
-            ("go to the settings of Chrome", true, None),
-            ("what are your settings?", false, None),
-            ("show me my browser history", true, None),
-            ("open your mail", false, None),
-        ] {
-            assert_eq!(own_page(wish, was_own), page, "{wish}");
-        }
-    }
-
     #[test]
     fn quitting_needs_a_whole_app_and_closing_may_mean_a_window() {
         let find = |name: &str| ["System Settings", "Spotify"].iter().find(|app| app.to_lowercase() == name).map(|app| app.to_string());

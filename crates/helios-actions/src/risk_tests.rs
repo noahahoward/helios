@@ -1074,3 +1074,29 @@ fn light_and_dark_need_no_question_for_who_has_asked_for_them() {
     }
     assert_ne!(check(SETTINGS, Action::Type { on: "e1".into(), text: "Dark".into(), replace: true }, on(Role::Field, "Dark"), asked), LOW);
 }
+
+#[test]
+fn menus_and_settings_of_a_page_only_show_something() {
+    each("Account menu|Settings|Open user navigation menu|Preferences|Comments", page, LOW);
+    // Only as the whole name, and only if no other name of the control says more.
+    each("Delete account|Account menu delete|Reset settings", page, ask(Category::Delete));
+    let two = Some(Target { names: vec!["Buy now".into()], ..button("Settings").unwrap_or_default() });
+    assert_eq!(check(SAFARI, click(), two, page), ask(Category::Purchase));
+}
+
+#[test]
+fn in_helios_itself_only_its_pages_can_be_turned() {
+    let own = |facts: &mut Facts| (facts.is_own_window, facts.settings_page) = (true, Some("Helios"));
+    let row = |label: &str| Some(Target { role: Role::Tab, ..button(label).unwrap_or_default() });
+    for name in ["Tasks", "Models", "Saved actions", "Permissions", "Settings"] {
+        assert_eq!(check("io.github.noahahoward.helios", click(), row(name), own), LOW, "{name}");
+        // The same word on a button, in a dialog, or in another window of Helios.
+        assert_eq!(check("io.github.noahahoward.helios", click(), button(name), own), never(OwnWindow), "{name}");
+        let asks = |facts: &mut Facts| (facts.is_own_window, facts.settings_page, facts.in_dialog) = (true, Some("Helios"), true);
+        assert_eq!(check("io.github.noahahoward.helios", click(), row(name), asks), never(OwnWindow), "{name}");
+        assert_eq!(check("io.github.noahahoward.helios", click(), row(name), |facts| facts.is_own_window = true), never(OwnWindow), "{name}");
+    }
+    for name in ["Allow once", "High", "Delete everything", "Full autonomy", "Something new"] {
+        assert_eq!(check("io.github.noahahoward.helios", click(), row(name), own), never(OwnWindow), "{name}");
+    }
+}

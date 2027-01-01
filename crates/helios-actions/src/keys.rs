@@ -36,6 +36,11 @@ const NAMED: [&str; 22] = [
 ];
 
 impl Combo {
+    /// A letter or a key such as space by itself, which means whatever the thing with the keyboard makes of it.
+    pub fn is_bare(&self) -> bool {
+        !(self.cmd || self.ctrl || self.opt) && !(self.key.len() > 1 && self.key.starts_with('f'))
+    }
+
     /// None if it is no key that exists. Nothing is guessed.
     pub fn parse(text: &str) -> Option<Self> {
         let mut combo = Self::default();

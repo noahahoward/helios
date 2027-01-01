@@ -178,7 +178,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .with_net(ties)
             .with_arcade(arcade)
             .with_cinema(parts::cinema())
-            .with_marks(given.marks);
+            .with_marks(given.marks)
+            .with_plans();
         if let Some(ear) = ear {
             answers = answers.with_ears(std::sync::Arc::new(helios_mac::MacHears), ear, &arbiter);
         }

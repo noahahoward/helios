@@ -173,8 +173,7 @@ pub fn hands(settings: &Settings, search: Search, ring: impl Fn(String) + Send +
     Arc::new(
         AppHands::new(Arc::new(MacApps), Arc::new(MacComputer), search, settings.clone(), ring)
             .with_files(Arc::new(helios_mac::MacFiles))
-            .with_changes(Arc::new(helios_mac::MacChanges))
-            .with_own(helios_ui::App::show_own),
+            .with_changes(Arc::new(helios_mac::MacChanges)),
     )
 }
 

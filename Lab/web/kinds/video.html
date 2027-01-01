@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Video</title>
+<style>
+body { font: 16px/1.5 sans-serif; margin: 0; background: #111; color: #eee } header { display: flex; gap: 12px; padding: 12px 24px; align-items: center } header b { flex: 1 }
+button, input { font: inherit; padding: 6px 14px } .film { height: 420px; margin: 0 24px; background: #223; display: grid; place-items: center; font-size: 40px } .bar { padding: 12px 24px; display: flex; gap: 12px }
+.menu { position: absolute; right: 24px; top: 60px; background: #333; padding: 8px; display: none } .menu.on { display: block } .menu button { display: block; width: 100%; margin: 4px 0 } main { padding: 0 24px }
+</style>
+<!-- For the trial of several steps at once. The title says all that has happened, so that the trial can read it. ?name=Cats&on=1 -->
+<header><b id="site">ViewTube</b><input type="search" aria-label="Search videos"><button aria-label="Notifications">Bell</button><button id="account" aria-label="Account menu">N</button></header>
+<div class="menu" id="menu"><button>Your channel</button><button id="settings">Settings</button><button>Sign out</button></div>
+<div class="film" id="film"></div>
+<div class="bar"><button id="play"></button><button id="mute">Mute (m)</button><button>Next video</button></div>
+<main><h1 id="name"></h1><button>Like</button> <button>Share</button><h2 id="where">Comments</h2><p>Great film. Watched it twice.</p></main>
+<script>
+const wanted = new URLSearchParams(location.search), name = wanted.get("name") || "Cats on a sofa"
+let on = wanted.get("on") === "1", muted = false, page = ""
+const $ = id => document.getElementById(id)
+function show() {
+  $("play").textContent = on ? "Pause (k)" : "Play (k)"; $("mute").textContent = muted ? "Unmute (m)" : "Mute (m)"; $("film").textContent = on ? "playing" : "paused"; $("name").textContent = name
+  document.title = `${name} - ViewTube` + (page ? " " + page : "") + ` ·${on ? 1 : 0}${muted ? "m" : ""}`; window.name = [on ? "on" : "off", muted ? "muted" : "loud", page].join(" "); $("where").textContent = "Comments " + window.name
+}
+$("play").onclick = () => { on = !on; show() }; $("mute").onclick = () => { muted = !muted; show() }; $("account").onclick = () => $("menu").classList.toggle("on")
+$("settings").onclick = () => { page = "SITE SETTINGS"; $("menu").classList.remove("on"); show() }
+addEventListener("keydown", event => { if (event.target.tagName === "INPUT") return; if (event.key === "k" || event.key === " ") { event.preventDefault(); on = !on; show() } if (event.key === "m") { muted = !muted; show() } })
+show()
+</script>
+</html>
