@@ -433,7 +433,7 @@ impl Scene {
         let dragged_from = self.spot.as_ref().filter(|_| matches!(action, Action::DragAt { .. })).map(|spot| spot.at);
         let is_under = |one: &&Element| dragged_from.is_some_and(|at| one.visible.is_some_and(|part| part.contains(at)));
         let stands_there = self.tree.elements.iter().filter(is_under).filter(|one| matches!(one.role, Role::Row | Role::Cell | Role::Image | Role::Group));
-        let own = element.and_then(|element| element.file.as_deref()).or_else(|| stands_there.filter_map(|one| one.file.as_deref()).next());
+        let own = element.and_then(|element| self.file_of(element)).or_else(|| stands_there.filter_map(|one| self.file_of(one)).next());
         let selected: Vec<_> = self
             .tree
             .elements
@@ -454,11 +454,23 @@ impl Scene {
             | Action::ClickAt { .. } => {
                 // There may be more of them further down, where nobody has looked.
                 let is_whole = !self.tree.truncated && self.tree.elements.iter().all(|element| element.hidden_rows == 0);
-                let paths: Vec<_> = selected.iter().filter_map(|element| element.file.as_deref()).collect();
+                let paths: Vec<_> = selected.iter().filter_map(|element| self.file_of(element)).collect();
                 if is_whole && paths.len() == selected.len() { found(paths) } else { vec![] }
             }
             _ => vec![],
         }
+    }
+
+    /// The file this stands for. A row of a list often says nothing itself, and only the name in it does: then it is that one, if there is just one in it.
+    pub(crate) fn file_of<'a>(&'a self, one: &'a Element) -> Option<&'a Path> {
+        if one.file.is_some() || one.role != Role::Row {
+            return one.file.as_deref();
+        }
+        let row = one.visible?;
+        let lies_in = |other: &&Element| other.visible.is_some_and(|part| row.contains(part.center()) && part.height <= row.height + 1.0);
+        let mut named = self.tree.elements.iter().filter(lies_in).filter_map(|other| other.file.as_deref());
+        let first = named.next()?;
+        named.all(|other| other == first).then_some(first)
     }
 
     /// Where something lands: the folder it is dropped on, or the one that is shown in front.
@@ -467,7 +479,7 @@ impl Scene {
             return self.lies_in(end);
         }
         let shown = || self.tree.elements.iter().find(|element| matches!(element.role, Role::List | Role::Table | Role::Area) && element.file.is_some());
-        let onto = end.and_then(|end| end.file.as_deref()).and_then(on_disk);
+        let onto = end.and_then(|end| self.file_of(end)).and_then(on_disk);
         match (action, onto) {
             (Action::Drag { .. }, Some(onto)) if onto.is_folder => Some(onto),
             // Onto another file: it comes to lie beside it, unless that one is a program.
@@ -485,11 +497,11 @@ impl Scene {
             return None;
         }
         let area = |one: &Element| one.visible.map_or(f64::MAX, |part| part.width * part.height);
-        let is_there = |one: &&Element| one.file.is_some() && one.visible.is_some_and(|part| part.contains(at));
-        let mut all: Vec<_> = self.tree.elements.iter().filter(is_there).chain(end.filter(|end| end.file.is_some())).collect();
+        let is_there = |one: &&Element| self.file_of(one).is_some() && one.visible.is_some_and(|part| part.contains(at));
+        let mut all: Vec<_> = self.tree.elements.iter().filter(is_there).chain(end.filter(|end| self.file_of(end).is_some())).collect();
         all.sort_by(|one, other| area(one).total_cmp(&area(other)));
         for one in all {
-            let found = on_disk(one.file.as_deref()?)?;
+            let found = on_disk(self.file_of(one)?)?;
             if found.is_folder || found.is_program {
                 return Some(found);
             }

@@ -702,3 +702,37 @@ fn a_change_of_looks_that_leaves_the_words_is_no_change() {
         assert_eq!(is_dropped, goes, "{is_written} {is_new_word}: {}", outcome.line);
     }
 }
+
+/// In a list only the name in a row says which file it is, and the row with its icon, date and size says nothing. Taken or dropped on anywhere in the row, it is
+/// that file all the same. A row with two files in it is none.
+#[test]
+fn a_row_is_the_one_file_that_is_named_in_it() {
+    let folder = Folder::new("rows");
+    let row = |label: &str, y: f64| lies(Role::Row, label, (20.0, y, 500.0, 20.0));
+    let name = |label: &str, y: f64| kept(Role::Field, label, (60.0, y + 2.0, 60.0, 16.0), &folder.0.join(label));
+    let list = lies(Role::List, "list view", (0.0, 40.0, 600.0, 400.0));
+    let window = || vec![row("report.txt · Today", 60.0), name("report.txt", 60.0), row("Archive · Folder", 190.0), name("Archive", 190.0), list.clone()];
+    // At the far right of both rows, where neither name lies.
+    let (from, to) = ((400.0, 70.0), (400.0, 200.0));
+    // What the card says is dragged, and where to. The folder of this test is none of the user's own, so it is asked about in any case.
+    let run = |elements: Vec<Element>| {
+        let mut s = sees(FINDER, elements);
+        let facts = Arc::new(std::sync::Mutex::new(vec![]));
+        let seen = facts.clone();
+        s.b.is_answered.store(true, SeqCst);
+        s.answers(Answer::No, move |request| *seen.lock().unwrap() = request.facts.iter().map(|fact| format!("{}: {}", fact.name, fact.value)).collect());
+        s.click(drag(from, to));
+        let facts = facts.lock().unwrap().join("\n");
+        (facts.contains("report.txt"), facts.contains(&format!("({})", folder.0.join("Archive").display())), facts)
+    };
+    let (is_file, is_folder, facts) = run(window());
+    assert!(is_file && is_folder, "{facts}");
+    let mut two = window();
+    two.push(kept(Role::Field, "other", (200.0, 192.0, 60.0, 16.0), &folder.0.join("report.txt")));
+    let mut none = window();
+    none.retain(|one| one.label != "Archive");
+    for (elements, why) in [(two, "nobody knows which of the two is meant"), (none, "nobody knows what this row is")] {
+        let (_, is_folder, facts) = run(elements);
+        assert!(!is_folder && !facts.is_empty(), "{why}: {facts}");
+    }
+}

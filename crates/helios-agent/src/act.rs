@@ -1035,7 +1035,7 @@ impl Hand {
             add("Leads to", element.leads_to.clone());
         }
         if let Some(end) = end {
-            let folder = end.file.as_ref().map(|path| format!(" ({})", path.display())).unwrap_or_default();
+            let folder = scene.file_of(end).map(|path| format!(" ({})", path.display())).unwrap_or_default();
             add("Goes to", if end.label.trim().is_empty() && folder.is_empty() { "a place without a name".into() } else { format!("{}{folder}", end.label) });
         }
         if matches!(action, Action::Press { .. })

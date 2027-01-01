@@ -215,9 +215,10 @@ fn close_what_a_case_opened() {
     let reader = MacReader::default();
     let Ok(tree) = reader.read(&app, LIMITS) else { return };
     let is_ours = |file: &Path| file.canonicalize().unwrap_or_else(|_| file.into()).starts_with(&ours) || file.starts_with(std::env::temp_dir());
-    // Each thing in the window says where it lies, and the window itself does not.
-    let mut shows = tree.elements.iter().filter_map(|one| one.file.as_deref()).peekable();
-    if shows.peek().is_none() || !shows.all(is_ours) || tree.window.is_none_or(|window| is_the_desktop(&window.title)) {
+    // The window is called like the folder, and each thing in it says where it lies. What the sidebar lists lies elsewhere.
+    let title = tree.window.as_ref().map(|window| window.title.clone()).unwrap_or_default();
+    let is_called_so = title.starts_with("helios-drag-") || ours.file_name().is_some_and(|name| *name == *title);
+    if !is_called_so || !tree.elements.iter().filter_map(|one| one.file.as_deref()).any(is_ours) {
         return;
     }
     if let Some(close) = tree.elements.iter().find(|one| one.role == Role::Button && one.label == "Close window") {
