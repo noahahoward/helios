@@ -1018,3 +1018,57 @@ fn a_host_that_has_a_seen_word_inside_asks_and_only_five_hosts_open_without_a_ca
     }
     assert_eq!(bench.asked().len(), 4);
 }
+
+#[test]
+fn a_no_for_a_host_holds_also_where_no_card_would_come() {
+    let bench = Bench::new(buttons());
+    bench.enter(1);
+    assert!(open(&bench, 1, "https://example.com/one").is_err());
+    assert!(open(&bench, 1, "https://example.com/").is_err(), "a bare first page");
+    *bench.answers.lock().unwrap() = Some(Answer::Once);
+    open(&bench, 1, "https://news.test/today").unwrap();
+    *bench.answers.lock().unwrap() = Some(Answer::No);
+    assert!(open(&bench, 1, "https://news.test/logout").is_err());
+    assert!(open(&bench, 1, "https://news.test/weather").is_err(), "nor on the yes of before");
+    assert_eq!((bench.asked().len(), bench.screen.log().len()), (3, 1));
+}
+
+/// Letters of other alphabets can look like these, so a host written for them is never one to open unasked.
+#[test]
+fn a_host_in_the_code_for_other_alphabets_always_asks() {
+    let bench = Bench::new(buttons());
+    bench.enter(1);
+    *bench.answers.lock().unwrap() = Some(Answer::Once);
+    for address in ["https://xn--pple-43d.com/", "https://xn--pple-43d.com/", "https://www.XN--pple-43d.com/page"] {
+        open(&bench, 1, address).unwrap();
+    }
+    assert_eq!(bench.asked().len(), 3);
+}
+
+#[test]
+fn the_five_hosts_without_a_card_are_for_all_connections_together() {
+    let bench = Bench::new(buttons());
+    bench.enter(1);
+    bench.enter(2);
+    for host in ["one", "two", "three", "four", "five"] {
+        open(&bench, 1, &format!("https://{host}.com/")).unwrap();
+    }
+    assert!(open(&bench, 2, "https://six.com/").is_err());
+    open(&bench, 2, "https://one.com/").unwrap();
+    assert_eq!(bench.asked().len(), 1);
+}
+
+#[test]
+fn a_seen_word_split_up_is_not_covered_by_the_yes_for_a_host_and_no_card_promises_more() {
+    let bench = Bench::new(a_note());
+    bench.enter(1);
+    *bench.answers.lock().unwrap() = Some(Answer::Once);
+    open(&bench, 1, "https://news.test/today").unwrap();
+    bench.call(1, "look", "{}").unwrap();
+    for address in ["https://news.test/mar/zi/pan", "https://news.test/?a=mar&b=zipan", "https://news.test/xmar-zipanx"] {
+        open(&bench, 1, address).unwrap();
+    }
+    assert_eq!(bench.asked().len(), 4);
+    let Asks::Approval(request) = &bench.asked()[0].asks else { panic!() };
+    assert!(!request.facts[1].value.contains("seen"), "{}", request.facts[1].value);
+}

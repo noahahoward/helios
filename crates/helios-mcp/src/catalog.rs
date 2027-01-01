@@ -79,7 +79,7 @@ pub fn tools() -> Vec<Tool> {
         ),
         tool(
             "open_page",
-            "Opens a web page in the user's browser. A well-known site and the first page of a site open at once. For other pages the user may be asked first.",
+            "Opens a web page in the user's browser. Some well-known pages and first pages open at once. For others the user may be asked first.",
             form([("url", text("begins with https://"))], &["url"]),
             false,
             true,

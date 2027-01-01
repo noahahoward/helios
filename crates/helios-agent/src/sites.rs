@@ -193,6 +193,10 @@ fn shows_only(address: &str, by_user: &str, here: &str, private: &tools::Private
         return false;
     }
     let host = host.to_lowercase();
+    // A host written in the code for other alphabets can look like any other one where it is shown.
+    if host.split('.').any(|label| label.starts_with("xn--")) {
+        return false;
+    }
     let Some(rest) = decoded(rest).map(|rest| rest.to_lowercase()) else { return false };
     let (path, query) = rest.split_once(['?', '#']).unwrap_or((&rest, ""));
     let path = path.strip_prefix('/').unwrap_or(path);

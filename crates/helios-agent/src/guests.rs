@@ -39,7 +39,7 @@ const PLAYER: &str = "com.apple.QuickTimePlayerX";
 const LONGEST_NAME: usize = 30;
 /// So many letters of addresses go to a host after one yes, and then the user is asked again.
 const MOST_SENT: usize = 2000;
-/// To so many hosts a connection opens pages without a card.
+/// To so many hosts pages are opened without a card, for all programs together, as long as Helios runs.
 const MOST_FREE: usize = 5;
 const ENDED: &str = "The user ended this call.";
 const LOCKED: &str = "The screen is locked, so nothing runs.";
@@ -120,8 +120,6 @@ struct Inner {
     steps: Vec<Traced>,
     /// The hosts for which the user has said yes in this connection, each with the letters that have gone to it since.
     hosts: HashMap<String, usize>,
-    /// The hosts of which a page was opened without a card.
-    free_hosts: HashSet<String>,
 }
 
 /// A program that the user has let in.
@@ -169,6 +167,8 @@ pub struct Guests {
 struct Read {
     private: Private,
     gone: Pieces,
+    /// The hosts of which a page was opened without a card.
+    free_hosts: HashSet<String>,
 }
 
 impl Guests {
@@ -260,7 +260,6 @@ impl Guests {
             shelf: files::Shelf::default(),
             steps: vec![],
             hosts: HashMap::new(),
-            free_hosts: HashSet::new(),
         };
         let seated = Seated {
             connection,
@@ -742,6 +741,10 @@ impl Call<'_> {
         let after = &given["https://".len()..];
         let rest = &after[after.find(['/', '?', '#']).unwrap_or(after.len())..];
         let address = &format!("https://{host}{rest}");
+        // A no for a host holds for all of it, also where no card would come.
+        if self.inner.declined.contains(&format!("page {host}")) {
+            return Err(NOT_ALLOWED.into());
+        }
         if is_vault(address) {
             return Err(NEVER_SHOWN.into());
         }
@@ -753,14 +756,17 @@ impl Call<'_> {
         // A yes for a host covers only what carries nothing of what the program was shown.
         let (is_free, carries, is_incomplete) = {
             let read = lock(&self.guests.read);
-            let carries = read.private.has_been_read(&sites::in_address(rest).to_lowercase(), &read.gone, "");
-            (sites::is_free(address, &read.private, &read.gone), carries, read.private.is_incomplete())
+            let shown = sites::in_address(rest).to_lowercase();
+            // Also with whatever stands between the letters taken out. Other ways to disguise a word get past this.
+            let joined: String = shown.chars().filter(|sign| sign.is_alphanumeric()).collect();
+            let carries = read.private.has_been_read(&shown, &read.gone, "") || read.private.is_hidden_in(&joined, &read.gone);
+            let has_room = read.free_hosts.contains(&host) || read.free_hosts.len() < MOST_FREE;
+            (has_room && sites::is_free(address, &read.private, &read.gone), carries, read.private.is_incomplete())
         };
-        let is_free = is_free && (self.inner.free_hosts.contains(&host) || self.inner.free_hosts.len() < MOST_FREE);
         let sent = self.inner.hosts.get_mut(&host).filter(|sent| is_plain && !carries && **sent + letters <= MOST_SENT);
         match sent {
             _ if always => self.ask_page(address, &host, false).inspect_err(|_| self.did(Kind::Page, None, End::Declined, began))?,
-            _ if is_free => _ = self.inner.free_hosts.insert(host),
+            _ if is_free => _ = lock(&self.guests.read).free_hosts.insert(host),
             Some(sent) => *sent += letters,
             None => {
                 let opens_the_host = is_plain && !is_incomplete;
@@ -785,7 +791,7 @@ impl Call<'_> {
         self.says("asking to open a page");
         let mut facts = vec![Fact { name: "Address", value: address.into() }];
         if opens_the_host {
-            facts.push(Fact { name: "Then also", value: format!("other pages of {host} that carry nothing it has seen, while it is connected") });
+            facts.push(Fact { name: "Then also", value: format!("more pages of {host} may open without asking, while it is connected") });
         }
         let card = Request {
             task: self.inner.kept.work.task.clone(),

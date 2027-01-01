@@ -899,7 +899,7 @@ impl Private {
         self.is_over || words(text).any(|word| Self::counts(&word) && self.words.contains(&word) && !known.contains(&word)) || before.complete(text, theirs())
     }
 
-    /// Whether a part of this host name holds a word that stands in the list, alone, inside a longer one or with hyphens
+    /// Whether a part of this host name, or of letters taken together, holds a word that stands in the list, alone, inside a longer one or with hyphens
     /// between its letters, or completes one together with what went out before.
     pub fn is_hidden_in(&self, host: &str, before: &Pieces) -> bool {
         let parts: Vec<String> = host.split('.').flat_map(|part| [part.to_string(), part.replace('-', "")]).collect();
