@@ -27,23 +27,28 @@ fn lies_in_window(scene: &Scene, window: &Rect, at: Point) -> bool {
     window.contains(at) || scene.tree.elements.iter().any(|element| covers(element, at))
 }
 
-/// The same drag, with each end that lies in the row of a file moved to the name in it. None if nothing has to be moved.
-pub(super) fn by_names(scene: &Scene, step: &Step) -> Option<Step> {
-    let (Action::DragAt { from, to }, Some(view)) = (&step.action, &scene.view) else { return None };
-    let on_name = |place: (u16, u16)| {
-        let at = view.place(place.0, place.1);
-        let row = scene.tree.elements.iter().find(|one| covers(one, at) && scene.name_in_row(one).is_some())?;
-        let name = scene.name_in_row(row)?.visible?;
-        if name.contains(at) { None } else { view.thousandths(name.center()) }
-    };
-    let (taken, onto) = (on_name(*from), on_name(*to));
-    if taken.is_none() && onto.is_none() {
-        return None;
-    }
-    Some(Step { action: Action::DragAt { from: taken.unwrap_or(*from), to: onto.unwrap_or(*to) }, expect: step.expect.clone() })
-}
-
 impl Hand {
+    /// The same drag, with each end that lies in the row of a file moved to the name in it. None if nothing has to be moved. An end that lies under another
+    /// window stays as it was given, so that it is refused.
+    pub(super) fn by_names(&self, scene: &Scene, step: &Step) -> Option<Step> {
+        let (Action::DragAt { from, to }, Some(view)) = (&step.action, &scene.view) else { return None };
+        let on_name = |place: (u16, u16)| {
+            let at = view.place(place.0, place.1);
+            let app = &scene.tree.app;
+            if self.around.owner_at(at) != Some(app.pid) || self.reader.window_at(app, at).is_none_or(|there| Some(there.mark) != scene.window) {
+                return None;
+            }
+            let row = scene.tree.elements.iter().find(|one| covers(one, at) && scene.name_in_row(one).is_some())?;
+            let name = scene.name_in_row(row)?.visible?;
+            if name.contains(at) { None } else { view.thousandths(name.center()) }
+        };
+        let (taken, onto) = (on_name(*from), on_name(*to));
+        if taken.is_none() && onto.is_none() {
+            return None;
+        }
+        Some(Step { action: Action::DragAt { from: taken.unwrap_or(*from), to: onto.unwrap_or(*to) }, expect: step.expect.clone() })
+    }
+
     pub(super) fn aim_drag(&self, scene: &mut Scene, from: (u16, u16), to: (u16, u16)) -> std::result::Result<(), String> {
         let view = scene.view.clone().ok_or("there is no picture to point at. Use drag with two things from the list.")?;
         if view.is_old() {

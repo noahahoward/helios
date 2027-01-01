@@ -482,7 +482,7 @@ impl Scene {
         let depth = all[at].depth;
         let mut named = all[at + 1..].iter().take_while(|other| other.depth > depth).filter(|other| !other.in_page && other.file.is_some());
         let first = named.next()?;
-        named.all(|other| other.file == first.file).then_some(first).filter(|name| name.visible.is_some())
+        named.all(|other| other.file == first.file).then_some(first)
     }
 
     /// The folder in which something lands, as the rules judge it. For the card.
@@ -501,6 +501,9 @@ impl Scene {
     fn place(&self, action: &Action, end: Option<&Element>) -> Option<Found> {
         if matches!(action, Action::DragAt { .. }) {
             return self.lies_in(end);
+        }
+        if end.is_some_and(|end| end.role == Role::Row && self.file_of(end).is_none()) {
+            return None; // it may be a folder itself
         }
         let shown = || self.tree.elements.iter().find(|element| matches!(element.role, Role::List | Role::Table | Role::Area) && element.file.is_some());
         let onto = end.and_then(|end| self.file_of(end)).and_then(on_disk);

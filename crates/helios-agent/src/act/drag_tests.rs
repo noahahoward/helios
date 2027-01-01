@@ -838,3 +838,39 @@ fn a_row_nobody_knows_is_not_taken_for_the_list_around_it() {
     let unknown = card(false);
     assert!(unknown.starts_with("lands somewhere") && !unknown.contains(&folder.0.display().to_string()), "{unknown}");
 }
+
+/// By number the same holds as in the picture: a row nobody knows is not taken for the folder that is shown. And a file whose name is out of sight is known.
+#[test]
+fn by_number_a_row_nobody_knows_is_asked_about_as_well() {
+    let folder = Folder::new("number-unknown");
+    let run = |onto: Vec<Element>| {
+        let first = kept(Role::Row, "report.txt", (20.0, 60.0, 200.0, 20.0), &folder.0.join("report.txt"));
+        let list = kept(Role::List, "Files", (0.0, 40.0, 400.0, 500.0), &folder.0);
+        let mut s = sees(FINDER, [vec![first], onto, vec![list]].concat());
+        let rule = Arc::new(std::sync::Mutex::new(String::new()));
+        let seen = rule.clone();
+        s.b.is_answered.store(true, SeqCst);
+        s.answers(Answer::No, move |request| *seen.lock().unwrap() = format!("{} {:?}", request.assessment.rule, request.facts));
+        s.click(Action::Drag { from: "e1".into(), to: "e2".into() });
+        rule.lock().unwrap().clone()
+    };
+    let row = || lies(Role::Row, "Team", (20.0, 190.0, 300.0, 20.0));
+    assert!(run(vec![row()]).starts_with("lands somewhere"), "{}", run(vec![row()]));
+    let hidden = Element { depth: 1, visible: None, ..kept(Role::Field, "Archive", (900.0, 192.0, 60.0, 16.0), &folder.0.join("Archive")) };
+    let known = run(vec![row(), hidden]);
+    assert!(known.contains("Archive"), "{known}");
+}
+
+/// Another window lies over the row. The place is refused as it was given, and not moved to a name that lies free.
+#[test]
+fn an_end_under_another_window_is_not_moved_to_a_name() {
+    let folder = Folder::new("covered");
+    let row = |label: &str, y: f64| lies(Role::Row, label, (20.0, y, 500.0, 20.0));
+    let name = |label: &str, y: f64| Element { depth: 1, ..kept(Role::Field, label, (60.0, y + 2.0, 60.0, 16.0), &folder.0.join(label)) };
+    let mut s = sees(FINDER, vec![row("report.txt", 60.0), name("report.txt", 60.0), row("Archive", 190.0), name("Archive", 190.0)]);
+    s.cards(Answer::Once, |_, _| ());
+    // Only the empty part of the second row is covered.
+    s.b.screen.world().covers = Some(Rect::new(WINDOW.x + 350.0, WINDOW.y + 180.0, 200.0, 40.0));
+    let outcome = s.click(drag((90.0, 70.0), (400.0, 200.0)));
+    nothing_dropped(&s, (90.0, 70.0), &outcome.line);
+}
