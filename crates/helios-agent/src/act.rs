@@ -604,6 +604,8 @@ impl Hand {
 
     fn act_once(&self, work: &mut Work, mut scene: Scene, step: &Step, (epoch, stop): (Epoch, StopToken), has_doubts: &HasDoubts) -> Result<Outcome> {
         self.signal.check(stop)?;
+        let lane = self.where_it_lands(work, &scene, step);
+        let step = lane.as_ref().unwrap_or(step);
         let action = &step.action;
         if self.approvals.is_open() {
             return Err(Problem::new(ErrorCode::Stopped)); // nothing moves while the user is being asked
@@ -1058,7 +1060,6 @@ impl Hand {
             }
             Action::Drag { .. } => {
                 let (element, end) = (element.ok_or_else(gone)?, end.ok_or_else(gone)?);
-                let end = self.where_it_lands(work, scene, end);
                 let (from, mut to) = (self.place(work, element)?, self.place(work, end)?);
                 // In a list that is put in order, something goes between two rows and not onto one. Onto a folder it goes inside.
                 let puts_in_order = element.role == Role::Row && end.role == Role::Row && element.around == end.around && end.file.is_none();
@@ -1126,15 +1127,20 @@ impl Hand {
     }
 
     /// A track has its name twice: on its head with all the knobs, and on the lane where things are put. If something else lies on the one that was named,
-    /// the other one of the same name is meant, if there is just one where it would land.
-    fn where_it_lands<'a>(&self, work: &Work, scene: &'a Scene, end: &'a Element) -> &'a Element {
-        let lands = |one: &Element| self.place(work, one).is_ok_and(|at| self.lands_in(work, one, at));
+    /// the other one of the same name is meant, if there is just one where it would land. This comes before everything else, so that the rules, the card
+    /// and the hand all mean the same one.
+    fn where_it_lands(&self, work: &Work, scene: &Scene, step: &Step) -> Option<Step> {
+        let Action::Drag { from, to } = &step.action else { return None };
+        let end = scene.element(to)?;
+        let lands = |one: &Element| Scene::middle(one).is_some_and(|at| self.lands_in(work, one, at));
         if end.label.trim().is_empty() || lands(end) {
-            return end;
+            return None;
         }
-        let is_twin = |one: &&Element| !std::ptr::eq(*one, end) && one.label == end.label && one.file == end.file && one.leads_to == end.leads_to;
-        let mut twins = scene.tree.elements.iter().filter(is_twin).filter(|one| one.visible.is_some() && lands(one));
-        twins.next().filter(|_| twins.next().is_none()).unwrap_or(end)
+        let facts = |one: &Element| (one.label.clone(), one.names.clone(), one.file.clone(), one.leads_to.clone(), one.in_page, one.page.clone(), one.is_sure);
+        let is_twin = |id: &String| id != to && scene.element(id).is_some_and(|one| one.is_sure && facts(one) == facts(end) && lands(one));
+        let mut twins = scene.choices().any.into_iter().filter(is_twin);
+        let twin = twins.next().filter(|_| twins.next().is_none())?;
+        Some(Step { action: Action::Drag { from: from.clone(), to: twin }, expect: step.expect.clone() })
     }
 
     /// Whether what is dropped at `at` lands in this control: it still stands there, and what lies at that place is the control

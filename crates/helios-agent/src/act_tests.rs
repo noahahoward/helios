@@ -617,6 +617,10 @@ fn what_cannot_land_on_one_lands_on_the_other_of_the_same_name() {
     assert!(!log.is_empty(), "{}", outcome.line);
     let dropped = log.iter().rposition(|line| line == "left up").unwrap();
     assert_eq!(log[dropped - 1], "move 70 210", "{log:?}");
+    // The rules judge the one it really goes to. A file that is moved into a folder is asked about, whichever of the two was named.
+    let folder = Element { file: Some("/tmp".into()), ..control(Role::Group, "Track 2", 6) };
+    let mut b = Bench::new(vec![control(Role::Slider, "Volume", 3), control(Role::Row, "Loop", 0), control(Role::Other, "Track 2", 3), folder]);
+    assert_eq!((b.act(drag()).unwrap().verdict, b.input.log()), (Verdict::Refused, vec![]), "a folder is something else than the head of a track");
     // With two of them nobody knows which.
     let mut b = Bench::new(all(vec![control(Role::Group, "Track 2", 9)]));
     assert_eq!((b.act(drag()).unwrap().verdict, b.input.log()), (Verdict::Refused, vec![]));
