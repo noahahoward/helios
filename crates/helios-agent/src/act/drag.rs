@@ -3,7 +3,7 @@
 use super::{Hand, Outcome, Verdict, Work, is_at, is_the_same, point};
 use crate::{
     eyes::is_same as is_same_frame,
-    scene::{Scene, Spot},
+    scene::{Scene, Spot, is_unnamed},
 };
 use helios_actions::Role;
 use helios_core::{Epoch, ErrorCode, Point, Problem, Rect, Result};
@@ -60,7 +60,7 @@ impl Hand {
                 return Err("both ends lie on one button. That would be a click.".into());
             }
             // Where nothing with a name lies, what is drawn there says what the place is for.
-            if landing.hit.as_ref().is_none_or(|hit| hit.label.trim().is_empty()) {
+            if landing.hit.as_ref().is_none_or(is_unnamed) {
                 let read = view.words_at(end);
                 landing.was_read = read.is_some();
                 (landing.drawn, landing.beside) = read.unwrap_or_default();

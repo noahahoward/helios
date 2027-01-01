@@ -1558,7 +1558,7 @@ fn same_text(one: &str, other: &str) -> bool {
 }
 
 /// Everything a control is called and where it belongs, except for its place and what stands in it.
-fn is_the_same(one: &Element, other: &Element) -> bool {
+pub(crate) fn is_the_same(one: &Element, other: &Element) -> bool {
     // "Pause (k)" and "Pause keyboard shortcut k" take turns as the name of one button. The name of a page is its title, and in that a clock may
     // run or a number of messages grow. On buttons and tabs a number says which one it is.
     let called = |element: &Element| {
@@ -1597,7 +1597,7 @@ fn stands_as_before(one: &Element, other: &Element) -> bool {
     };
     states(one) == states(other)
 }
-fn is_at(one: &Element, other: &Element) -> bool {
+pub(crate) fn is_at(one: &Element, other: &Element) -> bool {
     let gaps = [one.frame.x - other.frame.x, one.frame.y - other.frame.y, one.frame.width - other.frame.width, one.frame.height - other.frame.height];
     gaps.iter().all(|gap| gap.abs() <= SAME_PLACE)
 }

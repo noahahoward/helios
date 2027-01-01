@@ -507,6 +507,51 @@ fn what_a_page_calls_a_slider_is_asked_about_anywhere_but_on_itself() {
     }
 }
 
+/// Two of one name are two: a page may call a draggable thing and the place for it both a slider, and alike.
+#[test]
+fn a_slider_of_the_same_name_elsewhere_is_not_the_same_slider() {
+    let slider = |y: f64| on_page(Role::Slider, "Holiday photo", (20.0, y, 200.0, 20.0));
+    let mut s = sees(CHROME, vec![slider(60.0), slider(190.0)]);
+    let cards = s.cards(Answer::No, |_, _| ());
+    let outcome = s.click(drag(FILE, ONTO));
+    assert_eq!((outcome.verdict, cards.load(SeqCst)), (Verdict::Declined, 1), "{}", outcome.line);
+    nothing_dropped(&s, FILE, "the other one");
+}
+
+/// By number as in a picture: what a page calls a slider is let go without a question only on itself.
+#[test]
+fn a_slider_of_a_page_dragged_by_number_is_asked_about_anywhere_but_on_itself() {
+    let slider = |y: f64| on_page(Role::Slider, "Holiday photo", (20.0, y, 200.0, 20.0));
+    let others = [on_page(Role::Button, "Next", (20.0, 190.0, 200.0, 20.0)), on_page(Role::Group, "Your attachments", (20.0, 150.0, 300.0, 100.0))];
+    for other in others.into_iter().chain([on_page(Role::Button, "Bin", (20.0, 190.0, 200.0, 20.0)), slider(190.0)]) {
+        let why = other.label.clone();
+        let mut s = sees(CHROME, vec![slider(60.0), other]);
+        let cards = s.cards(Answer::No, |_, _| ());
+        let outcome = s.click(Action::Drag { from: "e1".into(), to: "e2".into() });
+        assert_eq!((outcome.verdict, cards.load(SeqCst)), (Verdict::Declined, 1), "{why}: {}", outcome.line);
+        assert!(!s.has_clicked(), "{why}");
+    }
+    let mut s = sees(CHROME, vec![slider(60.0)]);
+    let cards = s.cards(Answer::No, |_, _| ());
+    let outcome = s.click(Action::Drag { from: "e1".into(), to: "e1".into() });
+    assert_eq!(cards.load(SeqCst), 0, "{}", outcome.line);
+}
+
+/// A place that is called only by signs is judged by nobody, so it is asked about. One with a real second name is not nameless.
+#[test]
+fn an_end_called_only_by_signs_is_asked_about() {
+    let end = (20.0, 190.0, 200.0, 20.0);
+    let second = || Element { names: vec!["Drums".into()], ..lies(Role::Image, "", end) };
+    let cases = [(lies(Role::Image, "\u{2605}", end), true), (lies(Role::Image, "\u{200b}", end), true), (second(), false)];
+    for (there, asks) in cases {
+        let why = there.label.clone();
+        let mut s = sees(TEXTEDIT, vec![lies(Role::Row, "Verse", (20.0, 60.0, 200.0, 20.0)), there]);
+        let cards = s.cards(Answer::No, |_, _| ());
+        let outcome = s.click(drag(FILE, ONTO));
+        assert_eq!(cards.load(SeqCst), usize::from(asks), "{why:?}: {}", outcome.line);
+    }
+}
+
 /// Words that are drawn where nothing is listed still say what the place is for.
 #[test]
 fn words_drawn_where_nothing_is_listed_are_judged() {

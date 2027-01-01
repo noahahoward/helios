@@ -148,6 +148,8 @@ pub struct Facts<'a> {
     pub is_english: bool,
     /// What is dragged is the window itself, by its title bar, so nothing is taken and nothing is dropped.
     pub moves_window: bool,
+    /// A drag ends on the very thing it began on: the same one by what it is called and where it stands, not one that only looks alike.
+    pub stays_on_target: bool,
     /// Nobody can say what lies where something is dragged to in a picture: nothing listed is there, the app could not say, or nothing names it and what
     /// is drawn there could not be read.
     pub is_end_unknown: bool,
@@ -223,7 +225,7 @@ fn is_choice_in_a_list(facts: &Facts) -> bool {
     let is_entry = |target: &Target| {
         target.role == Role::MenuItem
             && target.identifier == "menuItemSelected:"
-            && !target.label.trim().is_empty()
+            && !has_no_name([target.label.as_str()])
             && !std::iter::once(&target.label).chain(&target.names).any(speaks_of_more)
     };
     Group::of(facts.app) == Some(Group::Browser) && facts.target.is_some_and(is_entry) && !facts.is_own_window && !facts.in_dialog
@@ -265,6 +267,19 @@ fn is_address(facts: &Facts, target: &Target) -> bool {
     is_field && (Group::of(facts.app) == Some(Group::Browser) && !facts.in_dialog || says(&target.label, "address|url|server|location"))
 }
 
+/// None of these is a name: nothing at all, or only signs, which no rule can judge.
+pub fn has_no_name<'a>(names: impl IntoIterator<Item = &'a str>) -> bool {
+    names.into_iter().all(|name| words::plain(name).trim().is_empty())
+}
+fn is_nameless(target: &Target) -> bool {
+    has_no_name(std::iter::once(&target.label).chain(&target.names).map(String::as_str))
+}
+/// A slider that is dragged along itself, which drops nothing. A page chooses its roles, so what merely calls itself a slider and is let go anywhere else
+/// is a thing like any other.
+fn stays_on_slider(facts: &Facts) -> bool {
+    facts.stays_on_target && facts.target.is_some_and(|target| target.role == Role::Slider)
+}
+
 fn effects<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
     let target = facts.target;
     match facts.action {
@@ -277,8 +292,7 @@ fn effects<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
         Action::Click(_) if is_choice_in_a_list(facts) => vec![Write],
         Action::Click(_) => press(facts, target),
         Action::DragAt { .. } if facts.moves_window => vec![Look],
-        // A slider that is dragged along itself is pressed. Let go anywhere else, something may be dropped there.
-        Action::DragAt { .. } if target.is_some_and(|target| target.role == Role::Slider && facts.end == Some(target)) => press(facts, target),
+        Action::DragAt { .. } if stays_on_slider(facts) => press(facts, target),
         // Nobody has looked yet where that is.
         Action::ClickSeen(_) | Action::KeepClicking { .. } | Action::DragSeen { .. } => vec![Anything],
         Action::ClickAt { .. } if is_drawn_for_a_game(facts) => vec![Game],
@@ -303,7 +317,6 @@ fn effects<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
             all.extend(target.into_iter().chain(facts.end).map(|target| Press(name(target))));
             // In a picture anything may be taken hold of and let go anywhere. What has no name, or is a whole list from which a frame begins, nobody
             // knows, and neither does anybody know an end that nothing names.
-            let is_nameless = |target: &Target| std::iter::once(&target.label).chain(&target.names).all(|name| name.trim().is_empty());
             let is_unknown = |target: &Target| matches!(target.role, Role::List | Role::Table | Role::Area) || is_nameless(target);
             let is_blind = target.is_none_or(is_unknown) || facts.is_end_unknown || facts.end.is_none_or(is_nameless);
             if matches!(facts.action, Action::DragAt { .. }) && is_blind {
@@ -339,7 +352,7 @@ fn effects<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
 /// One that points at a picture has only seen something, so only kinds that do as a whole what their name says count. Rows and
 /// cells are not among them: something without a name may lie inside, such as a bin, and the system names only what is around it.
 pub fn is_known_control(target: &Target) -> bool {
-    let has_name = std::iter::once(&target.label).chain(&target.names).any(|name| !words::plain(name).trim().is_empty());
+    let has_name = !is_nameless(target);
     let is_control = matches!(
         target.role,
         Role::Button
@@ -483,7 +496,7 @@ type Found = (&'static str, Level, Category);
 fn is_drawn_for_a_game(facts: &Facts) -> bool {
     let is_nameless = facts.target.is_some_and(|target| {
         matches!(target.role, Role::Other | Role::Group | Role::Image | Role::Area | Role::Text | Role::SeenText)
-            && std::iter::once(&target.label).chain(&target.names).all(|name| words::plain(name).trim().is_empty() || is_game_word(name))
+            && std::iter::once(&target.label).chain(&target.names).all(|name| has_no_name([name.as_str()]) || is_game_word(name))
     });
     // A word that stands on the page is known without reading the picture.
     let word = facts.target.filter(|target| matches!(target.role, Role::Text | Role::SeenText)).map(|target| target.label.as_str());
@@ -550,14 +563,8 @@ fn judge(facts: &Facts, effect: &Effect) -> Vec<Found> {
             Some(place) if !files::is_for_documents(place) => ask("lands where things get started", Install),
             Some(place) if files::is_shared(place) => ask("lands where others see it", Share),
             Some(_) if is_finder(facts) => vec![],
-            // Perhaps a file, perhaps only a card on a board. A slider is neither, but in a picture a page may call anything one, and what stays on its
-            // own slider does not come here.
-            _ if (facts.in_web_page || group.is_some())
-                && !is_finder(facts)
-                && (matches!(facts.action, Action::DragAt { .. }) || facts.target.is_none_or(|target| target.role != Role::Slider)) =>
-            {
-                ask("a file goes out", Share)
-            }
+            // Perhaps a file, perhaps only a card on a board. A slider that stays on itself is neither.
+            _ if (facts.in_web_page || group.is_some()) && !is_finder(facts) && !stays_on_slider(facts) => ask("a file goes out", Share),
             None if is_finder(facts) => ask("lands somewhere", Install),
             _ if facts.end.is_none() => ask("lands somewhere", Category::Unknown),
             _ => vec![],
@@ -574,8 +581,7 @@ fn judge(facts: &Facts, effect: &Effect) -> Vec<Found> {
 fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
     use {Category::*, Level::*};
     let (role, group, in_page) = (name.role, Group::of(facts.app), facts.in_web_page);
-    let all: Vec<&str> =
-        std::iter::once(name.label).chain(name.others.iter().map(String::as_str)).filter(|name| !words::plain(name).trim().is_empty()).collect();
+    let all: Vec<&str> = std::iter::once(name.label).chain(name.others.iter().map(String::as_str)).filter(|name| !has_no_name([*name])).collect();
     let is_content = role.is_content();
     if all.is_empty() {
         // An empty default button is one whose name nobody could read.
@@ -692,7 +698,7 @@ fn only_shows(facts: &Facts) -> bool {
     match target.role {
         // A symbol in the menu bar, or a list that opens.
         Role::Popup => is_press,
-        Role::Slider => is_level && (is_press || matches!(facts.action, Action::DragAt { .. })),
+        Role::Slider => is_level && (is_press || matches!(facts.action, Action::DragAt { .. }) && facts.stays_on_target),
         role => is_press && is_in_dock(facts, role),
     }
 }
@@ -793,9 +799,8 @@ fn passes_for_a_person(facts: &Facts) -> bool {
         says(&target.around, words::ROBOT_CHECKS) || is_control && std::iter::once(&target.label).chain(&target.names).any(|name| asks(name))
     };
     // A bare box in the picture is called by the words beside it.
-    let is_bare = |target: &Target| std::iter::once(&target.label).chain(&target.names).all(|name| words::plain(name).trim().is_empty());
     let is_drawn = matches!(facts.action, Action::ClickAt { .. } | Action::DragAt { .. })
-        && facts.target.is_none_or(is_bare)
+        && facts.target.is_none_or(is_nameless)
         && facts.drawn.into_iter().chain(facts.drawn_around.iter().map(String::as_str)).any(asks);
     facts.target.into_iter().chain(facts.end).any(is_part) || is_drawn
 }

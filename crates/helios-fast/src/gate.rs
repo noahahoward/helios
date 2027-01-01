@@ -192,6 +192,7 @@ impl<'a> Gate<'a> {
             is_expected_app: true,
             is_english: here.is_english,
             moves_window: false,
+            stays_on_target: false,
             is_end_unknown: false,
         };
         let assessment = assess(&facts);

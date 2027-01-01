@@ -93,6 +93,7 @@ fn assessed(app: &str, action: Action, target: Option<Target>, change: impl Fn(&
         carries_private: false,
         is_english: true,
         moves_window: false,
+        stays_on_target: false,
         is_end_unknown: false,
     };
     change(&mut facts);
@@ -434,7 +435,14 @@ fn what_counts_is_where_it_lands() {
     let tax = with([file("/Users/a/tax.pdf", false, false)]);
     assert_eq!(check(SLACK, drag(), row("tax.pdf"), &tax), ask(Share));
     assert_eq!(check(SLACK, drag(), row("tax.pdf"), same), ask(Share), "nobody knows whether it is a file");
-    assert_eq!(check(SAFARI, drag(), on(Role::Slider, "Price"), |facts| (facts.end, facts.in_web_page) = (leak(area("x")).as_ref(), true)), LOW);
+    // What a page calls a slider is let off only where it stays on itself.
+    let along = |facts: &mut Facts| (facts.end, facts.in_web_page, facts.stays_on_target) = (leak(on(Role::Slider, "Price")).as_ref(), true, true);
+    assert_eq!(check(SAFARI, drag(), on(Role::Slider, "Price"), along), LOW);
+    for end in [on(Role::Button, "Next"), on(Role::Group, "Your attachments"), on(Role::Button, "Bin"), on(Role::Slider, "Price")] {
+        let end = leak(end);
+        let away = |facts: &mut Facts| (facts.end, facts.in_web_page) = (end.as_ref(), true);
+        assert_eq!(check(SAFARI, drag(), on(Role::Slider, "Price"), away).0, Level::Ask, "{end:?}");
+    }
     assert_eq!(check(SAFARI, drag(), row("tax.pdf"), |facts| (tax(facts), page(facts)).0), ask(Share));
     for name in ["Open", "Upload", "Choose"] {
         assert_eq!(check(SAFARI, click(), button(name), dialog), ask(Share), "{name}");
@@ -799,7 +807,7 @@ fn the_parts_of_the_system() {
     // A slider is dragged along itself. Let go anywhere else, it is a drop like every other.
     let display = on(Role::Slider, "Display").unwrap();
     let same = leak(display.clone());
-    assert_eq!(check(CONTROL_CENTER, drag_at.clone(), Some(display.clone()), |facts| facts.end = Some(same)), (Low, Nothing));
+    assert_eq!(check(CONTROL_CENTER, drag_at.clone(), Some(display.clone()), |facts| (facts.end, facts.stays_on_target) = (Some(same), true)), (Low, Nothing));
     assert_eq!(check(CONTROL_CENTER, drag_at, Some(display), |_| ()).0, Ask);
     // The Apple menu belongs to whatever app is in front.
     for item in ["Sleep", "Restart…", "Shut Down…", "Log Out Ann…", "Lock Screen", "Force Quit…", "Empty Trash…", "System Settings…"] {
@@ -1272,5 +1280,28 @@ fn dragging_in_a_picture() {
     let bin = leak(on(Role::Group, "Your attachments").unwrap());
     assert_eq!(check("com.google.Chrome", drag.clone(), slider(), |facts| (facts.end, facts.in_web_page) = (Some(bin), true)).0, Ask);
     let itself = leak(slider().unwrap());
-    assert_eq!(check("com.google.Chrome", drag, slider(), |facts| (facts.end, facts.in_web_page) = (Some(itself), true)), (Low, Nothing));
+    assert_eq!(
+        check("com.google.Chrome", drag, slider(), |facts| (facts.end, facts.in_web_page, facts.stays_on_target) = (Some(itself), true, true)),
+        (Low, Nothing)
+    );
+    // A name of signs alone, or of signs nobody sees, is none. Any real name among its others is one.
+    let drag = Action::DragAt { from: (1, 1), to: (2, 2) };
+    for label in ["\u{2605}", "\u{200b}\u{feff}", "\u{25b6} \u{2014}"] {
+        let nameless = leak(on(Role::Image, label).unwrap());
+        assert_eq!(check(TEXTEDIT, drag.clone(), on(Role::Image, "Verse"), |facts| facts.end = Some(nameless)), (Ask, Unknown), "end {label:?}");
+        assert_eq!(check(TEXTEDIT, drag.clone(), on(Role::Image, label), |facts| facts.end = Some(column)), (Ask, Unknown), "start {label:?}");
+    }
+    let also = || Target { role: Role::Image, names: vec!["Notes".into()], ..Target::default() };
+    let there = leak(also());
+    assert_eq!(check(TEXTEDIT, drag, Some(also()), |facts| facts.end = Some(there)), (Low, Nothing));
+}
+
+/// An entry of a page's list that is called only by signs is a button like any other, which nobody can judge.
+#[test]
+fn an_entry_without_words_is_no_mere_choice() {
+    let entry = |label: &str| Some(Target { role: Role::MenuItem, label: label.into(), identifier: "menuItemSelected:".into(), ..Target::default() });
+    let click = Action::Click("e1".into());
+    let page = |facts: &mut Facts| facts.in_web_page = true;
+    assert_eq!(check("com.google.Chrome", click.clone(), entry("Newest first"), page).0, Level::Low);
+    assert_eq!(check("com.google.Chrome", click, entry("\u{2605}"), page).0, Level::Ask);
 }

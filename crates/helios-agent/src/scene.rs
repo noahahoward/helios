@@ -1,8 +1,9 @@
 //! A window as it was read, and everything the safety rules have to know about an action in it. Nothing here comes from the
 //! words of the model, except the action itself.
+use crate::act::{is_at, is_the_same};
 use crate::eyes::View;
 use helios_actions::{
-    Action, Assessment, Choices, Facts, File, Pressed, Role, Save, Target, assess,
+    Action, Assessment, Choices, Facts, File, Pressed, Role, Save, Target, assess, has_no_name,
     text::clean,
     words::{self, is_price},
 };
@@ -412,8 +413,9 @@ impl Scene {
             is_expected_app: moment.is_expected_app,
             is_english: moment.is_english,
             moves_window: self.moves_window,
+            stays_on_target: element.zip(end_element).is_some_and(|(one, other)| is_the_same(one, other) && is_at(one, other)),
             is_end_unknown: matches!(action, Action::DragAt { .. })
-                && self.landing.as_ref().is_none_or(|spot| spot.is_unread || spot.hit.as_ref().is_none_or(|hit| hit.label.trim().is_empty() && !spot.was_read)),
+                && self.landing.as_ref().is_none_or(|spot| spot.is_unread || spot.hit.as_ref().is_none_or(|hit| is_unnamed(hit) && !spot.was_read)),
         };
         Ok(judge(&facts))
     }
@@ -590,6 +592,11 @@ impl Found {
     fn as_file(&self) -> File<'_> {
         File { path: &self.path, is_folder: self.is_folder, is_program: self.is_program }
     }
+}
+
+/// By the same measure as the rules have for a name.
+pub(crate) fn is_unnamed(element: &Element) -> bool {
+    has_no_name(std::iter::once(&element.label).chain(&element.names).map(String::as_str))
 }
 
 pub(crate) fn as_target(element: &Element) -> Target {
