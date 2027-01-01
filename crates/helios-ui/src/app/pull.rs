@@ -1,7 +1,7 @@
 //! The orb on its way out of the corner. It has a window of its own: the orb itself is on the screen exactly as long as Helios can hear, and here
 //! nothing is heard yet.
 use super::{voice::orb_middle, *};
-use crate::pull::{Shape, TAPS, pulling, slipping};
+use crate::pull::{Shape, pulling, slipping, tap};
 use helios_screens::PullWindow;
 
 const SIDE: f64 = 300.0;
@@ -84,9 +84,14 @@ impl App {
         let shape = match pull.slips {
             Some(since) => slipping(pull.shape, now.saturating_duration_since(since).as_secs_f64()),
             None => {
-                while let Some((_, tap)) = TAPS.get(pull.taps).filter(|(when, _)| *when <= seconds) {
-                    self.desk.tap(*tap);
+                // Several at once would be felt as one.
+                let mut due = None;
+                while let Some((_, how)) = tap(pull.taps).filter(|(when, _)| *when <= seconds) {
+                    due = Some(how);
                     pull.taps += 1;
+                }
+                if let Some(how) = due {
+                    self.desk.tap(how);
                 }
                 pulling(seconds, pull.still)
             }

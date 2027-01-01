@@ -31,7 +31,8 @@ pub const CORNER_MEMORY: f64 = 0.12;
 pub const CORNER_AWAY: f64 = 60.0;
 /// Seconds the mouse has to stay in the corner for voice until the orb comes free.
 pub const CORNER_HOLD: f64 = 0.45;
-pub const PULL_TICK: Duration = Duration::from_millis(16);
+/// Half of the shortest time between two taps of the trackpad, so that they come evenly.
+pub const PULL_TICK: Duration = Duration::from_millis(8);
 /// Marks the events Helios makes itself, so that it never presses its own buttons and never takes them for the user's.
 pub const EVENT_TAG: i64 = 0x4845_4C49_4F53;
 /// How long an answer stays on the screen, unless the mouse is over it.

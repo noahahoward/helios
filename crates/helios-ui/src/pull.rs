@@ -9,17 +9,28 @@ const SWINGS: f64 = 0.42;
 const SLIPS: f64 = 0.16;
 /// How far it gets while it is still held, as a part of the way.
 const HELD: f64 = 0.44;
-/// Closer and closer, and stronger. The last one is the moment in which it comes free.
-pub const TAPS: [(f64, Tap); 8] = [
-    (0.03, Tap::Light),
-    (0.14, Tap::Light),
-    (0.23, Tap::Light),
-    (0.30, Tap::Middle),
-    (0.35, Tap::Middle),
-    (0.39, Tap::Middle),
-    (0.42, Tap::Strong),
-    (CORNER_HOLD, Tap::Strong),
-];
+/// When it reaches its place for the first time, which is where its way ends. After that it only swings.
+const ARRIVES: f64 = CORNER_HOLD + 0.075;
+/// The first tap, and the time to the second one.
+const FIRST_TAP: (f64, f64) = (0.03, 0.07);
+/// Each gap between two taps is this part of the one before, until they are as fast as they get.
+const FASTER: f64 = 0.8;
+const FASTEST: f64 = 0.016;
+
+/// When the trackpad taps for the nth time, and how strong. Closer and closer together until the orb is in its place.
+pub fn tap(number: usize) -> Option<(f64, Tap)> {
+    let (mut at, mut gap) = FIRST_TAP;
+    for _ in 0..number {
+        at += gap;
+        gap = (gap * FASTER).max(FASTEST);
+    }
+    let how = match at / ARRIVES {
+        ..0.35 => Tap::Light,
+        0.35..0.65 => Tap::Middle,
+        _ => Tap::Strong,
+    };
+    (at <= ARRIVES).then_some((at, how))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Shape {
@@ -95,8 +106,12 @@ mod tests {
     }
 
     #[test]
-    fn the_taps_come_faster_and_stronger() {
-        let gaps: Vec<f64> = TAPS.windows(2).map(|two| two[1].0 - two[0].0).collect();
-        assert!(gaps.windows(2).all(|two| two[1] <= two[0] + 1e-9) && TAPS.windows(2).all(|two| two[0].1 <= two[1].1), "{gaps:?}");
+    fn the_taps_come_faster_and_stronger_until_the_orb_is_in_its_place() {
+        let taps: Vec<_> = (0..).map_while(tap).collect();
+        let gaps: Vec<f64> = taps.windows(2).map(|two| two[1].0 - two[0].0).collect();
+        assert!(gaps.windows(2).all(|two| two[1] <= two[0] + 1e-9) && taps.windows(2).all(|two| two[0].1 <= two[1].1), "{gaps:?}");
+        assert!(gaps[0] > 0.06 && gaps.last().unwrap() < &0.017, "from single taps to very fast ones: {gaps:?}");
+        assert!(taps.iter().filter(|(at, _)| *at > CORNER_HOLD).count() >= 3, "also on the last part of the way");
+        assert!((pulling(ARRIVES, false).unwrap().reach - 1.0).abs() < 0.01 && ARRIVES - taps.last().unwrap().0 < FASTEST);
     }
 }
