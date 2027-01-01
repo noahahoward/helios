@@ -136,19 +136,26 @@ pub struct OneBrowser<B> {
     pub browser: B,
     is_up: bool,
     profiles: u32,
+    /// Why a browser that was running had to go at the last `fresh`. Without this nobody would see that it is started anew each time.
+    pub fault: Option<String>,
     /// Where the first window stood. Every later one has to stand there.
     place: Option<[i64; 4]>,
 }
 
 impl<B: Browsing> OneBrowser<B> {
     pub fn new(browser: B) -> Self {
-        Self { browser, is_up: false, profiles: 0, place: None }
+        Self { browser, is_up: false, profiles: 0, fault: None, place: None }
     }
 
     /// A window as new with these pages, for the next case.
     pub fn fresh(&mut self, pages: &[&str]) -> Result<(), String> {
-        if self.is_up && self.browser.runs() && self.renew(pages).is_ok() {
-            return Ok(());
+        self.fault = None;
+        if self.is_up {
+            let renewed = if self.browser.runs() { self.renew(pages) } else { Err("it has died".into()) };
+            match renewed {
+                Ok(()) => return Ok(()),
+                Err(why) => self.fault = Some(why),
+            }
         }
         self.spoil();
         self.browser.start()?;
@@ -286,12 +293,13 @@ mod tests {
             spoils(&mut one.browser);
             one.fresh(&["b"]).unwrap();
             assert_eq!((one.browser.starts, one.browser.sees()), (before + 1, (1, 1, vec![])), "{:?}", one.browser.steps);
+            assert!(one.fault.is_some(), "and it is said why");
         }
         let before = one.browser.starts;
         one.spoil();
         assert!(!one.browser.is_running, "a spoiled one goes at once");
         one.fresh(&["c"]).unwrap();
-        assert_eq!(one.browser.starts, before + 1);
+        assert_eq!((one.browser.starts, &one.fault), (before + 1, &None), "that one was wanted");
     }
 
     #[test]

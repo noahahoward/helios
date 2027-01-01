@@ -981,6 +981,7 @@ fn stage(case: &Case, pages: &[&str], number: usize, shared: &mut runner::OneBro
     } else {
         match shared.fresh(pages) {
             Ok(()) => {
+                note = shared.fault.take().map_or(note, |why| format!(" | browser started anew: {why}"));
                 let (browser, app) = shared.browser.up.as_ref().ok_or("no browser")?;
                 let mut fence = Fence::new(app.clone(), browser.profile.clone());
                 fence.profile_directory = Some(shared.browser.directory.clone());
@@ -1017,10 +1018,15 @@ fn self_test(shared: &mut runner::OneBrowser<Chrome>) -> Result<String, String> 
             left = runner::wait_for(LOADS, title, |now| *now != told);
             press(["File", "New Tab"]);
         }
-        Ok::<_, String>((told, place, tabs, left))
+        Ok::<_, String>((told, place, tabs, left, app.pid))
     };
     let (first, second) = (visit(true)?, visit(false)?);
     let told = format!("first {:?} at {:?}\nleft behind {:?}\nnext {:?} at {:?}, {} tabs\n", first.0, first.1, first.3, second.0, second.1, second.2);
+    // A browser that was started anew is always as new, and would prove nothing.
+    let told = match &shared.fault {
+        _ if first.4 == second.4 => told,
+        why => return Err(format!("{told}the browser was started anew and not used again: {why:?}\n")),
+    };
     let is_new = first.0.starts_with("SELF FRESH") && second.0 == first.0 && second.1 == first.1 && second.2 == 1;
     if is_new && first.3 != first.0 { Ok(told) } else { Err(told) }
 }
