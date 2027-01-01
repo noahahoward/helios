@@ -634,7 +634,8 @@ fn what_is_seen_as_words_is_the_thing_it_is() {
 #[test]
 fn a_drag_that_is_broken_off_says_why() {
     let folder = Folder::new("why");
-    let cases: [(&str, fn(&mut World)); 2] = [
+    type Change = fn(&mut World);
+    let cases: [(&str, Change); 2] = [
         ("check: another app owns the place it goes to", |world| world.covers = Some(Rect::new(WINDOW.x, WINDOW.y + 180.0, 300.0, 60.0))),
         ("check: the window is not the one that was read", |world| world.tree.window.as_mut().unwrap().frame.x += 40.0),
     ];
@@ -679,12 +680,16 @@ fn what_is_drawn_on_a_named_picture_is_judged_at_both_ends() {
     assert_eq!(cards.load(SeqCst), 0, "{}", outcome.line);
 }
 
-/// Colours around an end may change, as with a hover. What is written there may not.
+/// Colours around an end may change, as with a hover, where words say that it is still the same. What is written there may not change. And where nothing
+/// is written, only the looks can say: a drawing may have put another sign there, and no element tells one from the other.
 #[test]
 fn a_change_of_looks_that_leaves_the_words_is_no_change() {
-    for is_new_word in [false, true] {
+    for (is_written, is_new_word, goes) in [(true, false, true), (true, true, false), (false, false, false)] {
         let folder = Folder::new("hover");
         let mut s = file_and(&folder, trash());
+        if is_written {
+            s.feed.write("Old drafts", Rect::new(WINDOW.x + 40.0, WINDOW.y + 192.0, 60.0, 16.0));
+        }
         s.cards(Answer::Once, move |_, feed| {
             let beside = Rect::new(WINDOW.x + 120.0, WINDOW.y + 215.0, 180.0, 60.0);
             feed.paint(beside, 250);
@@ -694,6 +699,6 @@ fn a_change_of_looks_that_leaves_the_words_is_no_change() {
         });
         let outcome = s.click(drag(FILE, ONTO));
         let is_dropped = let_go(&s.b.input.log()).is_some_and(|at| is_near(at, on_screen(ONTO)));
-        assert_eq!(is_dropped, !is_new_word, "{}", outcome.line);
+        assert_eq!(is_dropped, goes, "{is_written} {is_new_word}: {}", outcome.line);
     }
 }
