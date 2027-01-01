@@ -5,15 +5,13 @@ use helios_agent::{
     NewTask, Phase, Runner,
     guests::{Admitted, Guests, Out, Remembers},
 };
-use helios_core::{
-    ErrorCode, Json, Problem, Settings, StopSignal, StopToken, paths,
-    settings::{ALWAYS_AGENTS, Keys},
-};
+use helios_core::{ErrorCode, Json, Problem, Settings, StopSignal, StopToken, paths, settings::Keys};
 use helios_mcp::{Allow, Content, Limits, Server, Serves, Stop, Tool, Who};
+use helios_platform::Secrets;
 use helios_ui::{OtherAgents, keys};
 use std::{
     path::PathBuf,
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
     thread,
     time::{Duration, Instant},
 };
@@ -21,20 +19,53 @@ use std::{
 /// So long a task of Helios waits for a call of another program to end. A call ends soon after it is told to.
 const GIVES_WAY_IN: Duration = Duration::from_secs(10);
 
-/// The programs that may always use Helios, in the settings: one on each line, what macOS knows of it, a tab, what is shown.
-pub struct Remembered(pub Settings);
+/// The name of the entry in the keychain, under Helios' own service. `uninstall.sh` removes it.
+const ALWAYS: &str = "agents.always";
+
+/// The programs that may always use Helios, one on each line: what macOS knows of it, a tab, what is shown. Kept in the
+/// keychain and not in the settings, which every program of the user can write: one could let itself in. What cannot be read
+/// without a question of macOS counts as nothing. All clones are the same list, read once.
+#[derive(Clone)]
+pub struct Remembered(Arc<List>);
+
+struct List {
+    secrets: Arc<dyn Secrets>,
+    read: Mutex<Option<Vec<(String, String)>>>,
+}
 
 impl Remembered {
-    fn all(&self) -> Vec<(String, String)> {
-        let list = self.0.get(&ALWAYS_AGENTS);
-        list.lines().filter_map(|line| line.split_once('\t')).map(|(program, shown)| (program.into(), shown.into())).collect()
+    pub fn new(secrets: Arc<dyn Secrets>) -> Self {
+        Self(Arc::new(List { secrets, read: Mutex::default() }))
     }
 
-    fn save(&self, all: &[(String, String)]) {
+    fn list(&self) -> MutexGuard<'_, Option<Vec<(String, String)>>> {
+        self.0.read.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn all(&self) -> Vec<(String, String)> {
+        let mut list = self.list();
+        if list.is_none() {
+            // A keychain that is locked now may be open later, so a failure is not remembered.
+            let Ok(saved) = self.0.secrets.load_quietly(ALWAYS) else { return vec![] };
+            let lines = saved.unwrap_or_default();
+            let lines = lines.lines().filter_map(|line| line.split_once('\t')).filter(|(program, _)| program.starts_with("signed "));
+            *list = Some(lines.map(|(program, shown)| (program.into(), shown.into())).collect());
+        }
+        list.clone().unwrap_or_default()
+    }
+
+    fn save(&self, all: Vec<(String, String)>) {
         let lines: Vec<_> = all.iter().map(|(program, shown)| format!("{program}\t{shown}")).collect();
-        if self.0.set(&ALWAYS_AGENTS, &lines.join("\n")).is_err() {
+        let lines = lines.join("\n");
+        // An entry that somebody else has put there cannot be changed quietly. It goes, and Helios' own takes its place.
+        let saved = self.0.secrets.save_quietly(ALWAYS, &lines).or_else(|_| {
+            self.0.secrets.delete(ALWAYS)?;
+            self.0.secrets.save_quietly(ALWAYS, &lines)
+        });
+        if saved.is_err() {
             helios_core::log::event("agents_list_not_saved", &[]);
         }
+        *self.list() = Some(all);
     }
 
     pub fn shown(&self) -> Vec<String> {
@@ -48,7 +79,7 @@ impl Remembered {
             return None;
         }
         let (program, _) = all.remove(place);
-        self.save(&all);
+        self.save(all);
         Some(program)
     }
 }
@@ -63,7 +94,7 @@ impl Remembers for Remembered {
         let mut all = self.all();
         all.retain(|(one, _)| one != program);
         all.push((one_line(program), one_line(shown)));
-        self.save(&all);
+        self.save(all);
     }
 }
 
@@ -228,11 +259,8 @@ mod tests {
     use helios_core::{Arbiter, Point, StopReason};
     use helios_fast::Fingers;
     use helios_platform::Role;
-    use helios_test::{FakeInput, FakePermissions, FakeScreen, control};
-    use std::sync::{
-        Mutex,
-        atomic::{AtomicU32, Ordering::SeqCst},
-    };
+    use helios_test::{FakeInput, FakePermissions, FakeScreen, FakeSecrets, control};
+    use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 
     /// Helios as it is put together, with a screen that is not real, and a user who lets every program in.
     struct Bench {
@@ -299,7 +327,7 @@ mod tests {
                 files: None,
                 moments: None,
                 shows: Arc::new(Quiet),
-                remembers: Arc::new(Remembered(Settings::open(&folder.join("settings.json")))),
+                remembers: Arc::new(Remembered::new(Arc::new(FakeSecrets::default()))),
                 is_ours: Arc::new(|_| false),
             }));
             let callers = Box::new(|_: &std::os::unix::net::UnixStream| Some(helios_mcp::Program::unknown()));
@@ -389,16 +417,53 @@ mod tests {
 
     #[test]
     fn a_program_of_always_is_kept_over_a_restart_and_can_be_taken_back() {
-        let folder = std::env::temp_dir().join(format!("hg-kept-{}", std::process::id()));
-        let file = folder.join("settings.json");
-        let first = Remembered(Settings::open(&file));
+        let keychain = FakeSecrets::default();
+        let first = Remembered::new(Arc::new(keychain.clone()));
         first.keep("signed T:one", "signed T:one; says it is \"one\"");
-        first.keep("code 22", "a line\twith a tab\nand a break");
-        let later = Remembered(Settings::open(&file));
-        assert!(later.holds("signed T:one") && later.holds("code 22") && !later.holds("code 2") && !later.holds("one"));
+        first.keep("signed T:two", "a line\twith a tab\nand a break");
+        let later = Remembered::new(Arc::new(keychain.clone()));
+        assert!(later.holds("signed T:one") && later.holds("signed T:two") && !later.holds("signed T:o") && !later.holds("one"));
         assert_eq!(later.shown(), ["signed T:one; says it is \"one\"", "a line with a tab and a break"]);
         assert_eq!(later.forget(0).as_deref(), Some("signed T:one"));
-        assert!(!later.holds("signed T:one") && later.holds("code 22") && later.forget(5).is_none());
+        assert!(!later.holds("signed T:one") && later.holds("signed T:two") && later.forget(5).is_none());
+        assert!(!Remembered::new(Arc::new(keychain)).holds("signed T:one"), "also after the next start");
+    }
+
+    /// A keychain that would have to ask the user first.
+    struct Asks;
+    impl Secrets for Asks {
+        fn save(&self, _: &str, _: &str) -> helios_core::Result<()> {
+            Err(Problem::new(ErrorCode::Unsupported))
+        }
+        fn load(&self, _: &str) -> helios_core::Result<Option<String>> {
+            panic!("this one may ask the user")
+        }
+        fn delete(&self, _: &str) -> helios_core::Result<()> {
+            Ok(())
+        }
+        fn load_quietly(&self, _: &str) -> helios_core::Result<Option<String>> {
+            Err(Problem::new(ErrorCode::Unsupported))
+        }
+        fn save_quietly(&self, name: &str, secret: &str) -> helios_core::Result<()> {
+            self.save(name, secret)
+        }
+    }
+
+    /// Any program of the user can write the settings file, so nothing in it lets anybody in.
+    #[test]
+    fn what_is_written_into_the_settings_or_cannot_be_read_counts_as_nothing() {
+        let folder = std::env::temp_dir().join(format!("hg-forged-{}", std::process::id()));
+        let file = folder.join("settings.json");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(&file, r#"{"agents.always":"signed T:evil\tevil","agents.outside":true}"#).unwrap();
+        assert!(Settings::open(&file).get(&helios_core::settings::OTHER_AGENTS), "the file is read");
+        assert!(!Remembered::new(Arc::new(FakeSecrets::default())).holds("signed T:evil"));
+        let unreadable = Remembered::new(Arc::new(Asks));
+        assert!(!unreadable.holds("signed T:evil") && unreadable.shown().is_empty());
+        // Nor does what is no signature that Apple vouches for.
+        let keychain = FakeSecrets::default();
+        keychain.save(ALWAYS, "code 1234\told\nnonsense\nsigned T:one\tone").unwrap();
+        assert_eq!(Remembered::new(Arc::new(keychain)).shown(), ["one"]);
         let _ = std::fs::remove_dir_all(folder);
     }
 

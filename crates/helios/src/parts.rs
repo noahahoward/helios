@@ -166,7 +166,7 @@ fn thinker() -> Keeper {
 /// A server the user may connect under Advanced. Off until they do.
 fn outside(job: Job, settings: &Settings) -> Outside {
     let cages = Arc::new(MacCages::new(helper("helios-guard")));
-    Outside::new(job, cages, helper("helios-connect"), settings.clone(), Arc::new(Keychain::new("io.github.noahahoward.helios")))
+    Outside::new(job, cages, helper("helios-connect"), settings.clone(), keychain())
 }
 
 pub fn engines(settings: &Settings, keeper: Keeper) -> Engines {
@@ -264,6 +264,11 @@ pub fn screen(
 /// What finds a moment in a film file.
 pub fn cinema() -> helios_agent::Cinema {
     helios_agent::Cinema { films: std::sync::Arc::new(helios_mac::MacFilms), jpeg: std::sync::Arc::new(helios_mac::jpeg) }
+}
+
+/// Where Helios keeps what no other program should read or write.
+pub fn keychain() -> Arc<Keychain> {
+    Arc::new(Keychain::new("io.github.noahahoward.helios"))
 }
 
 #[cfg(test)]

@@ -100,8 +100,6 @@ pub struct Key<T> {
 
 /// Whether other agents on this computer may use the tools of Helios (`helios-mcp`).
 pub const OTHER_AGENTS: Key<bool> = Key { name: "agents.outside", fallback: || false };
-/// The programs that may use them without being asked again, one on each line: what macOS knows of it, a tab, and what is shown.
-pub const ALWAYS_AGENTS: Key<String> = Key { name: "agents.always", fallback: String::new };
 pub const OPEN_AT_LOGIN: Key<bool> = Key { name: "general.openAtLogin", fallback: || false };
 pub const KEEP_IN_MENU_BAR: Key<bool> = Key { name: "general.menuBar", fallback: || true };
 pub const SHORTCUT_OPENS: Key<Opens> = Key { name: "general.shortcutOpens", fallback: || Opens::Typing };
@@ -289,7 +287,7 @@ mod tests {
         for (key, wanted) in switches {
             assert_eq!(s.get(key), wanted, "{}", key.name);
         }
-        let texts = [&VOICE_LANGUAGES, &USER_NAME, &USER_NOTES, &USER_INSTRUCTIONS, &UPDATE_FAILED, &CAMERA, &LOGIN_KEYS, &ALWAYS_AGENTS];
+        let texts = [&VOICE_LANGUAGES, &USER_NAME, &USER_NOTES, &USER_INSTRUCTIONS, &UPDATE_FAILED, &CAMERA, &LOGIN_KEYS];
         for key in texts {
             assert_eq!(s.get(key), "", "{}", key.name);
         }

@@ -191,10 +191,10 @@ leave_login() {
   done
 }
 
-# What lies in no file of its own: keys for servers in the login keychain, permissions, settings that macOS holds in memory.
+# What lies in no file of its own: keys for servers and the agents that may always come in, in the login keychain, permissions, settings that macOS holds in memory.
 forget() {
   local name
-  for name in outside.model outside.search; do
+  for name in outside.model outside.search agents.always; do
     if security delete-generic-password -s "$id" -a "$name" > /dev/null 2>&1; then echo "removed  the key \"$name\" from the login keychain"; fi
   done
   if tccutil reset All "$id" > /dev/null 2>&1; then echo "reset    what macOS allowed Helios to do"; fi

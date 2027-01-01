@@ -159,6 +159,15 @@ fn answer_cards(approvals: &Approvals, report: &Report) {
     });
 }
 
+/// A trial keeps nobody, and touches no keychain.
+struct Nobody;
+impl helios_agent::guests::Remembers for Nobody {
+    fn holds(&self, _: &str) -> bool {
+        false
+    }
+    fn keep(&self, _: &str, _: &str) {}
+}
+
 pub fn run() -> Result<(), Box<dyn Error>> {
     let folder = std::env::args().nth(2).map(PathBuf::from).ok_or("helios --guest-trial FOLDER")?;
     fs::create_dir_all(&folder)?;
@@ -194,7 +203,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         files: None,
         moments: None,
         shows: Arc::new(report.clone()),
-        remembers: Arc::new(guests::Remembered(settings.clone())),
+        remembers: Arc::new(Nobody),
         is_ours: Arc::new(move |combo| guests::is_ours(&keys, combo)),
     }));
     server.switch(true)?;

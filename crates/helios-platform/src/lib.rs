@@ -498,6 +498,13 @@ pub trait Secrets: Send + Sync {
     fn save(&self, name: &str, secret: &str) -> Result<()>;
     fn load(&self, name: &str) -> Result<Option<String>>;
     fn delete(&self, name: &str) -> Result<()>;
+    /// The same as `load` and `save`, but the system never asks the user anything: what would need that is an error.
+    fn load_quietly(&self, name: &str) -> Result<Option<String>> {
+        self.load(name)
+    }
+    fn save_quietly(&self, name: &str, secret: &str) -> Result<()> {
+        self.save(name, secret)
+    }
 }
 impl<T: Overlay + ?Sized> Overlay for Box<T> {
     fn show(&mut self, state: Cursor) {

@@ -138,6 +138,29 @@ pub(crate) fn is_own_search(address: &str, by_user: &str) -> bool {
 /// `before` is what went out in this talk already, so that nothing goes out in pieces. `here` is the page in front, if there is one: whoever speaks of
 /// "this article" on Wikipedia need not say "Wikipedia".
 pub(crate) fn is_wanted(address: &str, by_user: &str, here: &str, private: &tools::Private, before: &Pieces) -> bool {
+    shows_only(address, by_user, here, private, before, true)
+}
+
+/// So long a run of letters and digits in an address is no word anybody reads. It may be something carried, written as code.
+const OPAQUE: usize = 24;
+/// An address a program may open without a card is not longer than this.
+const LONGEST_HARMLESS: usize = 200;
+
+/// For another program, of which nothing is a word of the user: whether this is an ordinary page, so that opening it needs no
+/// card. It only shows something, by the same rules as `is_wanted`, but no site has to have been named. Instead nothing may look
+/// as if it carried something away: no word that Helios has shown the program, nothing written as code, and a question or a mark
+/// at the end only where the site is a well-known one.
+pub(crate) fn is_harmless(address: &str, private: &tools::Private, before: &Pieces) -> bool {
+    let rest = address.strip_prefix("https://").unwrap_or_default();
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default().to_lowercase();
+    let is_known = PLACES.iter().any(|(_, places)| places.iter().any(|place| lies_at(place.split('/').next().unwrap_or_default(), &host, "")));
+    let has_more = rest.split_once(['?', '#']).is_some_and(|(_, more)| !more.is_empty());
+    let is_opaque = |part: &str| part.len() >= OPAQUE;
+    let is_coded = decoded(rest).is_none_or(|rest| rest.split(|sign: char| !sign.is_ascii_alphanumeric()).any(is_opaque));
+    !rest.is_empty() && address.len() <= LONGEST_HARMLESS && (is_known || !has_more) && !is_coded && shows_only(address, "", "", private, before, false)
+}
+
+fn shows_only(address: &str, by_user: &str, here: &str, private: &tools::Private, before: &Pieces, must_be_named: bool) -> bool {
     let bare = address.strip_prefix("https://").unwrap_or(address);
     if !tools::may_open(&format!("https://{bare}"), "", false) || bare.len() > 300 {
         return false;
@@ -186,7 +209,11 @@ pub(crate) fn is_wanted(address: &str, by_user: &str, here: &str, private: &tool
         .iter()
         .filter(|(site, ..)| host == *site)
         .all(|(_, at, kinds)| path.split('/').nth(*at).is_none_or(|part| kinds.split('|').any(|kind| kind == part)));
-    PLACES.iter().any(|(name, places)| (names(name) || places.iter().any(is_here)) && places.iter().any(is_there))
+    let is_named = PLACES.iter().any(|(name, places)| (names(name) || places.iter().any(is_here)) && places.iter().any(is_there));
+    // Of a well-known site the host is nothing that could be carried away; another one could be spelled out of what was read.
+    let is_a_place = PLACES.iter().any(|(_, places)| places.iter().any(is_there));
+    let goes_out = if !must_be_named && is_a_place { rest.clone() } else { format!("{host} {rest}") };
+    (is_named || !must_be_named)
         && !path.contains("//")
         && !query.contains("//")
         && !leads_on
@@ -194,7 +221,7 @@ pub(crate) fn is_wanted(address: &str, by_user: &str, here: &str, private: &tool
         && !is_file
         && is_of_a_kind
         && !words(path).chain(words(query)).any(does)
-        && !private.has_been_read(&format!("{host} {rest}"), before, &known)
+        && !private.has_been_read(&goes_out, before, &known)
 }
 
 /// Whether people call a well-known site like this, and this host is not that site.
@@ -428,6 +455,46 @@ pub(crate) fn encoded(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_ordinary_page_needs_no_card_and_one_that_does_or_carries_something_does() {
+        let mut private = tools::Private::default();
+        private.note("the meeting with Marzipan is on Thursday, code 481516");
+        let harmless = |address: &str| is_harmless(address, &private, &Pieces::default());
+        for plain in [
+            "https://example.com",
+            "https://example.com/about/our-team",
+            "https://en.wikipedia.org/wiki/Lisbon",
+            "https://www.google.com/search?q=weather+tomorrow",
+            "https://github.com/rust-lang/rust/releases",
+        ] {
+            assert!(harmless(plain), "{plain}");
+        }
+        for asks in [
+            "https://example.com/logout",
+            "https://shop.example.com/cart",
+            "https://example.com/buy/now",
+            "https://example.com/files/setup.dmg",
+            "https://example.com/?q=hello",
+            "https://example.com/page#part",
+            "https://example.com/go?url=https://evil.example",
+            "https://example.com/Marzipan",
+            "https://marzipan.example.com/",
+            "https://www.google.com/search?q=marzipan",
+            "https://example.com/481516",
+            "https://example.com/aGVsbG8gdGhlcmUgdGhpcyBpcyBzZWNyZXQ",
+            "https://www.google.com/search?q=aGVsbG8gdGhlcmUgdGhpcyBpcyBzZWNyZXQ",
+            "http://example.com",
+            "https://192.168.0.1/",
+            "https://user@example.com/",
+        ] {
+            assert!(!harmless(asks), "{asks}");
+        }
+        // Put together from two calls it is the word all the same.
+        let mut before = Pieces::default();
+        before.add("marz");
+        assert!(!is_harmless("https://example.com/ipan", &private, &before));
+    }
     use crate::shortcuts::Shortcuts;
 
     fn found(request: &str) -> Option<(String, String, bool)> {

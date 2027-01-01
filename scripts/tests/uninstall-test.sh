@@ -59,7 +59,7 @@ out=$(remove <<< $'y\ny\ny'); check "yes to everything leaves only what belongs 
 [ "$(all | wc -l | tr -d ' ')" = "$only_theirs" ] || all
 check "no empty folder of Helios stays" "$(cd "$work" && find "ho me+(1)" cache temp -iname '*helios*' ! -iname '*helios.other' ! -iname 'helioscope*' ! -iname 'heliospheric' | wc -l | tr -d ' ')" 0
 check "the keys, the permissions and the login list are asked for" "$(sort "$work/asked" | tr '\n' ';')" \
-  "app 0.19.0 --leave-login;defaults delete $id;security delete-generic-password -s $id -a outside.model;security delete-generic-password -s $id -a outside.search;tccutil reset All $id;"
+  "app 0.19.0 --leave-login;defaults delete $id;security delete-generic-password -s $id -a agents.always;security delete-generic-password -s $id -a outside.model;security delete-generic-password -s $id -a outside.search;tccutil reset All $id;"
 
 fresh; out=$(remove <<< $'y\nn\nn'); check "data and models stay if that is wanted" "$? $(ls "$support" | tr '\n' ' ')" "0 Artifacts Models actions.json history.jsonl logs net.json settings.json shortcuts.json something new voiceprint.txt "
 fresh; out=$(remove --yes); check "without questions they stay too" "$? $(ls "$support" | wc -l | tr -d ' ') $(grep -c 'put this folder into the Trash' <<< "$out")" "0 10 1"

@@ -174,12 +174,12 @@ fn identify(pid: i32) -> Option<Program> {
     // SAFETY: the constant for a process, and its number.
     let code = unsafe { guest(kSecGuestAttributePid, &NSNumber::new_i32(pid)) };
     let signed = code.as_ref().and_then(signed);
-    let hash = signed.as_ref().map(|signed| signed.hash.iter().map(|byte| format!("{byte:02x}")).collect());
+    let identifier = signed.as_ref().and_then(|signed| signed.identifier.clone());
     let signature = signed.and_then(|Signed { team, identifier, .. }| {
         let (team, identifier) = (team?, identifier?);
         is_really_of(code.as_ref()?, &team, &identifier).then(|| format!("{team}:{identifier}"))
     });
-    Some(Program { name, path, signature, hash })
+    Some(Program { name, path, signature, identifier })
 }
 
 /// The file name of the program. Some are installed under their version, as in `claude/versions/2.1.3`: then the folder above
@@ -238,7 +238,7 @@ mod tests {
         let _ = (other.kill(), other.wait());
         let program = program.unwrap();
         assert_eq!((program.path.as_path(), program.signature.as_deref()), (Path::new("/bin/sleep"), None));
-        assert!(program.lasting().is_some_and(|lasting| lasting.starts_with("code ")), "{program:?}");
-        assert_eq!(program.shown(), "not signed by a known developer; says it is \"sleep\", at \"/bin/sleep\"");
+        assert_eq!((program.identifier.as_deref(), program.lasting()), (Some("com.apple.sleep"), None));
+        assert_eq!(program.shown(), "not signed by a known developer; says it is \"sleep\", at \"/bin/sleep\"; its code is called \"com.apple.sleep\"");
     }
 }

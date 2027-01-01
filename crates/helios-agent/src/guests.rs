@@ -10,10 +10,15 @@ use crate::{
     approval::{Answer, Entry},
     files,
     screen::{DONE_YET, Kept, Screen, Seat},
+    sites,
     tools::Private,
     trace::{End, Kind, Step as Traced},
 };
-use helios_actions::{Assessment, Category, Choices, Combo, Group, Level, text::clean, vaults::is_vault};
+use helios_actions::{
+    Assessment, Category, Choices, Combo, Group, Level,
+    text::{Pieces, clean},
+    vaults::is_vault,
+};
 use helios_core::{ErrorCode, Hold, Json, Problem, StopSignal, StopToken, id::TaskId};
 use helios_platform::{
     Allowed, App, AppId, Permission, Vault,
@@ -21,7 +26,7 @@ use helios_platform::{
     window::is_own,
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::Path,
     sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError},
     thread,
@@ -104,6 +109,9 @@ pub struct Parts {
 
 struct Inner {
     kept: Kept,
+    /// The apps for which the user has said yes to a look, and what they have said no to.
+    may_look: HashSet<AppId>,
+    declined: HashSet<String>,
     shelf: files::Shelf,
     steps: Vec<Traced>,
 }
@@ -144,6 +152,15 @@ pub struct Guests {
     /// One at a time uses the screen or opens a card. The server keeps two such calls apart already, but not the question whether
     /// one more program may come in, and a card that takes the keyboard would get what another one is typing.
     screen: Mutex<()>,
+    /// What Helios has shown to any program, and what has gone out in addresses, over all connections: a new connection
+    /// forgets neither.
+    read: Mutex<Read>,
+}
+
+#[derive(Default)]
+struct Read {
+    private: Private,
+    gone: Pieces,
 }
 
 impl Guests {
@@ -157,7 +174,7 @@ impl Guests {
                 lock(&seats).values().for_each(|seated| seated.signal.trip(helios_core::StopReason::SessionLocked));
             }
         });
-        Arc::new(Self { parts, seats, screen: Mutex::default() })
+        Arc::new(Self { parts, seats, screen: Mutex::default(), read: Mutex::default() })
     }
 
     /// Waits for its turn. None if it was stopped before that came.
@@ -210,6 +227,8 @@ impl Guests {
     fn seat(&self, connection: u64, from: &str, name: String) {
         let nowhere = App { pid: 0, id: AppId(String::new()), name: String::new() };
         let inner = Inner {
+            may_look: HashSet::new(),
+            declined: HashSet::new(),
             // The first id of every connection is another one, so that the id of one never names a control in another.
             kept: Kept::new(outside(nowhere), usize::try_from(connection % 1000 + 1).unwrap_or(1) * 1000),
             shelf: files::Shelf::default(),
@@ -292,7 +311,7 @@ fn said(problem: Problem) -> String {
 /// Whether another program may see or use an app of this kind.
 enum Sight {
     Free,
-    /// With a card each time.
+    /// With a card the first time in a connection.
     Asks,
     Never(&'static str),
 }
@@ -302,9 +321,9 @@ fn sight(group: Option<Group>) -> Sight {
     match group {
         Some(Group::Passwords | Group::SystemPrompt) => Sight::Never(NEVER_SHOWN),
         Some(Group::System | Group::Launcher) => Sight::Never(THE_SYSTEMS),
-        Some(Group::Browser) => Sight::Free,
-        // None is an app that Helios knows nothing about.
-        Some(Group::Mail | Group::Messaging | Group::Settings | Group::RunsCommands | Group::Remote | Group::Installer) | None => Sight::Asks,
+        // None is an ordinary app. What is done there is judged by the rules, like for Helios' own model.
+        Some(Group::Browser) | None => Sight::Free,
+        Some(Group::Mail | Group::Messaging | Group::Settings | Group::RunsCommands | Group::Remote | Group::Installer) => Sight::Asks,
     }
 }
 
@@ -418,6 +437,11 @@ impl Call<'_> {
         self.hand().arbiter.wait_until_clear().map_err(|problem| problem.message())
     }
 
+    /// The program has this now, so it counts as private wherever it might carry it.
+    fn saw(&self, text: &str) {
+        lock(&self.guests.read).private.note(text);
+    }
+
     fn did(&mut self, kind: Kind, app: Option<String>, end: End, began: Instant) {
         self.inner.steps.push(Traced { kind, app, end, took: began.elapsed() });
     }
@@ -467,12 +491,13 @@ impl Call<'_> {
     }
 
     /// Helios' own model asks before it turns to mail, messages, the settings, a terminal and the like when the user has not
-    /// mentioned it, and here the user mentions nothing. So every app but a browser is asked about, each time, before it is read.
+    /// mentioned it, and here the user mentions nothing. So those are asked about before they are read, once in a connection.
     /// Acting there is asked about by the rules.
-    fn may_see(&self, app: &App) -> Result<(), String> {
+    fn may_see(&mut self, app: &App) -> Result<(), String> {
         match sight(Group::of(&app.id.0)) {
             Sight::Free => return Ok(()),
             Sight::Never(why) => return Err(why.into()),
+            Sight::Asks if self.inner.may_look.contains(&app.id) => return Ok(()),
             Sight::Asks => {}
         }
         self.says(&format!("asking to look at {}", short(&app.name)));
@@ -486,7 +511,22 @@ impl Call<'_> {
             facts: vec![],
             typed: None,
         };
-        if self.approvals().ask(card, self.token) == Answer::Once { Ok(()) } else { Err(NOT_ALLOWED.into()) }
+        self.asks(format!("look {}", app.id.0), card)?;
+        self.inner.may_look.insert(app.id.clone());
+        Ok(())
+    }
+
+    /// A card for what no rule of an action decides. A no is kept: asking again and again does not wear the user down.
+    fn asks(&mut self, about: String, card: Request) -> Result<(), String> {
+        if self.inner.declined.contains(&about) {
+            return Err(NOT_ALLOWED.into());
+        }
+        if self.approvals().ask(card, self.token) == Answer::Once {
+            return Ok(());
+        }
+        self.stopped()?;
+        self.inner.declined.insert(about);
+        Err(NOT_ALLOWED.into())
     }
 
     fn look(&mut self, args: &Args) -> Told {
@@ -512,6 +552,8 @@ impl Call<'_> {
         drop(seat);
         self.did(Kind::Read, Some(name), if looked.is_ok() { End::Worked } else { End::Failed }, began);
         let words = looked.map_err(said)?;
+        self.saw(&words);
+        self.saw(&offers);
         let words = words.replace(" and click_at.", ".");
         let mut told = vec![Out::Text(format!("app: {}\n{words}{offers}{}", clean(&app.name), if jpeg.is_none() { about } else { "" }))];
         told.extend(jpeg.map(Out::Jpeg));
@@ -677,22 +719,29 @@ impl Call<'_> {
         if is_vault(address) {
             return Err(NEVER_SHOWN.into());
         }
-        self.says("asking to open a page");
         let began = Instant::now();
-        let card = Request {
-            task: self.inner.kept.work.task.clone(),
-            assessment: Assessment { level: Level::Ask, category: Category::Files, rule: "Open this page", always_asks: true, takes_a_hand: false },
-            app: AppId(String::new()),
-            app_name: "your browser".into(),
-            in_web_page: false,
-            host: Some(host),
-            facts: vec![Fact { name: "Address", value: address.into() }],
-            typed: None,
+        let is_ordinary = {
+            let read = lock(&self.guests.read);
+            sites::is_harmless(address, &read.private, &read.gone) && !self.approvals().asks_always()
         };
-        if self.approvals().ask(card, self.token) != Answer::Once {
-            self.did(Kind::Page, None, End::Declined, began);
-            return Err(NOT_ALLOWED.into());
+        if !is_ordinary {
+            self.says("asking to open a page");
+            let card = Request {
+                task: self.inner.kept.work.task.clone(),
+                assessment: Assessment { level: Level::Ask, category: Category::Files, rule: "Open this page", always_asks: true, takes_a_hand: false },
+                app: AppId(String::new()),
+                app_name: "your browser".into(),
+                in_web_page: false,
+                host: Some(host),
+                facts: vec![Fact { name: "Address", value: address.into() }],
+                typed: None,
+            };
+            if let Err(why) = self.asks(format!("page {address}"), card) {
+                self.did(Kind::Page, None, End::Declined, began);
+                return Err(why);
+            }
         }
+        lock(&self.guests.read).gone.add(&sites::in_address(address));
         self.wait_clear()?;
         self.stopped()?;
         let opened = self.hand().apps.open_page(address).map_err(|problem| problem.message());
@@ -728,6 +777,7 @@ impl Call<'_> {
         if let Some(folder) = closed.get() {
             return Err(crate::screen::folders::not_decided(folder));
         }
+        self.saw(&lines);
         // What Helios' own model is told to do next is nothing this program can do.
         let lines: Vec<_> = lines.lines().filter(|line| !line.starts_with("If the user has said to open")).collect();
         Ok(vec![Out::Text(lines.join("\n"))])
@@ -834,6 +884,7 @@ impl Call<'_> {
             return Err("The user did not answer.".into());
         };
         self.did(Kind::Ask, None, End::Worked, began);
+        self.saw(&words);
         Ok(vec![Out::Text(format!("The user answered: {words}"))])
     }
 }
