@@ -12,7 +12,7 @@ not() { ! "$@"; }
 
 # What the table names has to exist.
 names=$(cat "$root/crates/helios/src/trial.rs" "$root/crates/helios/src/mac.rs" | grep -oE 'name: "[a-z0-9-]+"' | cut -d'"' -f2)
-check "the cases are found" test "$(printf '%s\n' "$names" | wc -l)" -ge 71
+check "the cases are found" test "$(printf '%s\n' "$names" | wc -l)" -ge 94
 files=$(git -C "$root" ls-files --cached --others --exclude-standard)
 while read -r pattern parts _; do
   case "$pattern" in ""|\#*) continue ;; esac
@@ -38,6 +38,15 @@ due() { bash "$root/scripts/trials.sh" parts "$1"; }
 for file in helios-fast/src/fingers.rs helios-fast/src/games.rs helios-fast/src/takeover.rs helios-fast/src/steer.rs helios-agent/src/act.rs \
   helios-agent/src/answers/films.rs helios-download/src/main.rs helios-engine/src/keeper.rs; do
   check "$file means everything" test "$(due "crates/$file")" = all
+done
+for file in screen/submit.rs typed_over.rs needs_user.rs sign_ins.rs shortcuts.rs answers/ways.rs; do
+  check "$file reaches every case" test "$(due "crates/helios-agent/src/$file")" = all
+done
+check "dragging has its cases" test "$(due crates/helios-agent/src/act/drag.rs)" = drag-
+check "so has waiting for the user" test "$(due Lab/web/kinds/signin.html)" = wait-
+reaches() { local part; for part in $(due "$1" | tr , ' '); do grep -- "$part" <<< "$names"; done; }
+for file in answers/take_back.rs screen/take_back.rs; do
+  check "$file is tried in the apps of the Mac too" grep -qx mac-back <<< "$(reaches "crates/helios-agent/src/$file")"
 done
 check "dictation is the ear of a film" grep -qw film <<< "$(due crates/helios-engine/src/dictation.rs)"
 

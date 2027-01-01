@@ -24,7 +24,7 @@ for file in Resources/symbols.html Resources/Lab/drag.html Helpers/helios-fixtur
   check "$file is refused" "$(run) $(grep -c "$file" "$work/said")" "1 1"
 done
 fresh; ln -s /tmp "$work/Helios.app/Contents/Resources/link"; check "a link is refused" "$(run)" 1
-for word in HELIOS_LAB HELIOS_REPLAY safe-password "helios --trial"; do
+for word in HELIOS_LAB HELIOS_REPLAY HELIOS_KEPT_PAGES "REPLAYED: " "KEPT PAGES: " "SELF FRESH" safe-password "helios --trial"; do
   fresh; printf '\0\1%s\0' "$word" >> "$work/Helios.app/Contents/MacOS/Helios"; check "$word is refused" "$(run) $(grep -c 'code of the tests' "$work/said")" "1 1"
 done
 check "no app at all" "$(scripts/check-app.sh "$work/nothing" > /dev/null 2>&1; echo $?)" 64

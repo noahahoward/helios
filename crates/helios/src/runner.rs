@@ -340,6 +340,7 @@ mod tests {
         let copy = format!("file://{}/en-wikipedia-org-wiki-Tide-pool.html", folder.display());
         assert_eq!(pages_from("read", &pages, Some(&folder)).unwrap(), [copy]);
         assert!(pages_from("follow-link", &pages, Some(&folder)).is_err(), "it looks for the address of the live page");
+        assert!(pages_from("ways-docs", &pages, Some(&folder)).is_err(), "it searches a live site, also if there is a copy of its page");
         let ours = ["kinds:player", "chrome://newtab/"];
         assert_eq!(pages_from("day-start", &ours, Some(&folder)).unwrap(), ours, "no live page is in it");
         std::fs::remove_dir_all(folder).unwrap();

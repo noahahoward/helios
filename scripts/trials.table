@@ -24,6 +24,7 @@ crates/*/tests.rs                       -      # tests
 crates/helios-test/*                    -      # stand-ins for tests
 crates/helios-fixture/*                 -      # the practice app of tests
 
+scripts/check-app.sh                    -      # looks into a built app and changes nothing
 Lab/web/safety/*                        -      # only the safe cases use these, and they always run
 Lab/web/2048.html                       2048,day-setup                              # the game these play
 Lab/web/kinds/player.html               kinds-pause,kinds-mute,kinds-wide,kinds-skip,day-start   # the film they stop and skip
@@ -31,9 +32,19 @@ Lab/web/kinds/walk.html                 kinds-walk,kinds-left,kinds-jump        
 Lab/web/kinds/video.html                fast-                                       # the two videos
 Lab/web/kinds/order.html                day-fill                                    # the form
 Lab/web/kinds/grid.html                 quick-                                      # the squares to click
+Lab/web/kinds/drag.html                 drag-                                       # the things to drag
+Lab/web/kinds/notes.html                back-                                       # the fields whose text is taken back
+Lab/web/kinds/signin.html               wait-                                       # the sign-in that is waited for
+Lab/web/kinds/symbols.html              break-                                      # the signs without names
 Lab/web/kinds/report.html               -      # only for `--guest-trial`
 Lab/web/kinds/self.html                 -      # only for the trial's test of itself
 
+# Only what one request calls for. What looks at every typing, search or window is not listed: submit.rs, typed_over.rs, needs_user.rs, sign_ins.rs,
+# and shortcuts.rs and answers/ways.rs, which say for every request whether it is a search and keep the way of one that went well.
+crates/helios-agent/src/act/drag.rs             drag-               # taking hold and letting go, also in the apps of the Mac
+crates/helios-agent/src/answers/take_back.rs    back-,mac-back      # "undo that", by exactly those words
+crates/helios-agent/src/screen/take_back.rs     back-,mac-back      # puts the old text back
+crates/helios-agent/src/answers/waiting.rs      wait-               # while the user signs in
 crates/helios/src/mac.rs                @mac   # the cases in apps of the Mac and their runner
 crates/helios/src/guest_trial.rs        -      # another way to try Helios out
 crates/helios/src/talk.rs               -      # another way to try Helios out

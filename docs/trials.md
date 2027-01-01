@@ -56,7 +56,9 @@ This exists only in debug builds.
     export HELIOS_KEPT_PAGES=<folder>
 
 Live pages change, and then a request is new. With kept pages, the cases that can do with a copy get one (`FROM_A_COPY` in `crates/helios/src/runner.rs`),
-and the other cases that start on a live page are not run. Cases that start on an empty tab still use the web.
+and the other cases that start on a live page are not run, among them `ways-*`. Cases that start on an empty tab still use the web.
+
+A replayed answer cannot end a `wait-*` case early: once the model asks to wait, Helios itself looks at the page until it has changed.
 
 ## What a replayed run, or one with kept pages, does not prove
 
