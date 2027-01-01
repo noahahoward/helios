@@ -914,7 +914,10 @@ impl App {
         let Some(mut task) = task else { return };
         task.camera = camera;
         self.bar_window.set_words("".into());
-        {
+        // "Say that again" is no task, and needs nobody to work on it.
+        if task.attachments.is_empty() && task.camera.is_none() && helios_voice::command(&task.request) == Some(helios_voice::Command::Repeat) {
+            self.model.borrow_mut().say_again(false);
+        } else {
             let mut model = self.model.borrow_mut();
             // Asked now and not when the bar opened: the task may have ended meanwhile.
             if !next && model.takes_additions() { model.add(task) } else { model.send(task) }

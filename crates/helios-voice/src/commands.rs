@@ -6,6 +6,8 @@ pub enum Command {
     Pause,
     Continue,
     Helper,
+    /// The last thing Helios said, once more.
+    Repeat,
 }
 
 const COMMANDS: &[(&str, Command)] = &[
@@ -27,6 +29,10 @@ const COMMANDS: &[(&str, Command)] = &[
     ("resume", Command::Continue),
     ("hand this to the helper", Command::Helper),
     ("let the helper do it", Command::Helper),
+    ("say that again", Command::Repeat),
+    ("repeat that", Command::Repeat),
+    ("what did you say", Command::Repeat),
+    ("come again", Command::Repeat),
 ];
 
 /// Only if it is everything that was said. People also say it twice when it is urgent.
@@ -153,6 +159,10 @@ mod tests {
             ("resume", Some(Command::Continue)),
             ("Hand this to the helper.", Some(Command::Helper)),
             ("Let the helper do it", Some(Command::Helper)),
+            ("Say that again.", Some(Command::Repeat)),
+            ("repeat that", Some(Command::Repeat)),
+            ("What did you say?", Some(Command::Repeat)),
+            ("Come again?", Some(Command::Repeat)),
         ] {
             assert_eq!(command(text), expected, "{text}");
         }
@@ -160,7 +170,23 @@ mod tests {
 
     #[test]
     fn a_command_is_the_whole_utterance() {
-        for text in ["", "…", "stop it please", "stop the music", "wait for the mail", "go", "on", "go on holiday", "stop wait", "hold on hold", "pauses"] {
+        for text in [
+            "",
+            "…",
+            "stop it please",
+            "stop the music",
+            "wait for the mail",
+            "go",
+            "on",
+            "go on holiday",
+            "stop wait",
+            "hold on hold",
+            "pauses",
+            "say that again to Anna in the chat",
+            "what did you say to her",
+            "please say that again",
+            "can you repeat that",
+        ] {
             assert_eq!(command(text), None, "{text}");
         }
     }

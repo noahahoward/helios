@@ -193,6 +193,94 @@ fn a_spoken_request_goes_to_the_model_and_is_answered_aloud() {
 }
 
 #[test]
+fn say_that_again_gives_the_last_answer_once_more() {
+    let b = Bench::known("voice-again").talking();
+    b.says("How many files are there?");
+    b.until("it runs", |b| b.seen().len() == 1);
+    b.end.send(Phase::Done("There are three.".into())).unwrap();
+    b.until("the answer", |b| b.status() == "There are three.");
+    assert_eq!(b.hears_out(), "There are three.");
+    // The answer is put away meanwhile.
+    b.app.dismiss();
+    sleep(NO_ECHO);
+    b.says("Say that again.");
+    assert_eq!(b.status(), "There are three.");
+    assert_eq!(b.hears_out(), "There are three.");
+    assert_eq!(b.seen().len(), 1, "nobody else is asked");
+    // A longer sentence is an order like any other.
+    sleep(NO_ECHO);
+    b.says("say that again to Anna in the chat");
+    b.until("the next", |b| b.seen().last() == Some(&("run", "say that again to Anna in the chat".into())));
+    b.end.send(Phase::Done("Sent.".into())).unwrap();
+    b.until("its answer", |b| b.status() == "Sent.");
+    b.hears_out();
+    // Typed, it is still said aloud, because it was said aloud.
+    b.send("repeat that");
+    b.app.close_bar(true);
+    assert_eq!((b.hears_out().as_str(), b.seen().len()), ("Sent.", 2));
+}
+
+/// What was typed and answered on the screen is said aloud only to somebody who asks by voice.
+#[test]
+fn what_was_typed_is_said_again_aloud_only_to_a_voice() {
+    let b = Bench::known("voice-again-typed").allowed();
+    b.send("first");
+    b.until("it runs", |b| b.seen().len() == 1);
+    b.end.send(Phase::Done("Done it.".into())).unwrap();
+    b.until("the end", |b| b.status() == "Done it.");
+    b.app.close_bar(true);
+    b.send("say that again");
+    b.app.close_bar(true);
+    b.hear();
+    assert_eq!((b.said(), b.seen().len(), b.status().as_str()), (vec![], 1, "Done it."));
+    b.app.toggle_voice();
+    b.voice.tell(Mic::Open { echo_is_removed: true, device: Default::default() });
+    b.hear();
+    b.says("what did you say");
+    assert_eq!((b.hears_out().as_str(), b.seen().len()), ("Done it.", 1));
+}
+
+#[test]
+fn say_that_again_when_nothing_was_said() {
+    let b = Bench::known("voice-again-nothing").talking();
+    b.says("come again");
+    assert_eq!((b.status().as_str(), b.hears_out().as_str(), b.seen().len()), (words::NOTHING_SAID, words::NOTHING_SAID, 0));
+}
+
+/// The task goes on, and the answer before it is given beside it.
+#[test]
+fn say_that_again_while_a_task_runs() {
+    let b = Bench::known("voice-again-running").talking();
+    b.says("first");
+    b.until("it runs", |b| b.seen().len() == 1);
+    b.end.send(Phase::Done("There.".into())).unwrap();
+    b.until("the end", |b| b.status() == "There.");
+    b.hears_out();
+    sleep(NO_ECHO);
+    b.says("second");
+    b.until("it runs", |b| b.seen().len() == 2);
+    sleep(NO_ECHO);
+    b.says("say that again");
+    assert_eq!((b.hears_out().as_str(), b.seen().len(), b.hold()), ("There.", 2, None));
+    assert_eq!(b.app.model.borrow().activity().earlier, Some(Phase::Done("There.".into())));
+}
+
+#[test]
+fn a_question_on_a_card_is_asked_again() {
+    let b = Bench::known("voice-again-question").talking();
+    b.says("open the report");
+    b.until("it runs", |b| b.seen().len() == 1);
+    let asked = b.question(&["The old one", "The new one"]);
+    assert_eq!(b.hears_out(), "Which one? The old one The new one");
+    sleep(NO_ECHO);
+    b.says("say that again");
+    assert_eq!(b.hears_out(), "Which one? The old one The new one");
+    sleep(NO_ECHO);
+    b.says("the second");
+    assert_eq!(b.answer(asked), Reply::Words("the second".into()));
+}
+
+#[test]
 fn what_is_said_aloud_follows_the_setting() {
     for (setting, expected) in [
         (SpokenReplies::Off, &[][..]),

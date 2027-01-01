@@ -339,6 +339,8 @@ pub struct Model {
     /// The task itself was given by voice, not only something added to it.
     began_aloud: bool,
     to_say: Vec<ToSay>,
+    /// The last thing Helios told the user and whether that was aloud, for "say that again". Only in memory.
+    said: Option<(Phase, bool)>,
 }
 
 struct Stopping {
@@ -419,6 +421,7 @@ impl Model {
             was_spoken: false,
             began_aloud: false,
             to_say: vec![],
+            said: None,
         }
     }
 
@@ -645,6 +648,7 @@ impl Model {
 
     pub fn forget_requests(&mut self) {
         self.requests.clear();
+        self.said = None;
     }
 
     /// Helios quits. What is not over now never will be.
@@ -994,7 +998,31 @@ impl Model {
             Phase::Unconfirmed(text) if text.trim().is_empty() => "I think it worked, but I am not sure.".into(),
             _ => phase.text(),
         };
+        // What it is doing is old news a moment later.
+        if what != Reply::Progress {
+            self.said = Some((phase.clone(), was_spoken));
+        }
         self.to_say.push(ToSay { what, words: phase.text(), simply, was_spoken });
+    }
+
+    /// An answer that no task has given, so that it can be heard again like any other.
+    pub fn has_answered_beside(&mut self, answer: &str) {
+        self.said = Some((Phase::Done(answer.into()), true));
+    }
+
+    /// "Say that again": the last thing Helios told the user, on the screen and aloud. No task, and nothing of it is kept.
+    /// It is said aloud if it was then, or if the user asks by voice now.
+    pub fn say_again(&mut self, asked_aloud: bool) {
+        let said = self.said.clone();
+        let (phase, was_spoken) = said.clone().unwrap_or_else(|| (Phase::Done(crate::words::NOTHING_SAID.into()), false));
+        self.could_say(Reply::Result, &phase, was_spoken || asked_aloud);
+        self.said = said;
+        // What runs keeps its place, and this stands above it.
+        if self.is_running() || self.stopping.is_some() || !self.guests.is_empty() {
+            self.activity.earlier = Some(phase);
+        } else {
+            self.show(phase);
+        }
     }
 
     /// What came since the last time, also if something newer is on the screen already.

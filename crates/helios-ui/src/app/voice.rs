@@ -316,6 +316,7 @@ impl App {
                 Back::Answered(said, answer) if self.beside.get().is_some_and(|beside| beside.is_wanted(said.number)) => match answer {
                     Some(answer) => {
                         *voice.note.borrow_mut() = Some((answer.clone(), now + tunables::ASIDE_NOTE));
+                        self.model.borrow_mut().has_answered_beside(&answer);
                         self.say(helios_voice::Reply::Result, &answer, true);
                         None
                     }
@@ -491,6 +492,7 @@ impl App {
                 let task = self.spoken(words);
                 self.model.borrow_mut().send(task);
             }
+            Order::Command(Said::Repeat) => self.say_again(true),
             Order::Command(Said::Helper) => note(&Problem::new(ErrorCode::NoHelper).message()),
             Order::NewTask(words) => {
                 let task = self.spoken(words);
@@ -560,6 +562,14 @@ impl App {
             Order::Failed(problem) => self.voice_failed(problem),
         }
         self.refresh();
+    }
+
+    /// "Say that again". While a question of Helios is open, that is the last thing it said.
+    pub(super) fn say_again(&self, asked_aloud: bool) {
+        match self.approvals.card().filter(|card| card.from.is_none()) {
+            Some(card) if matches!(card.asks, Asks::Question(_)) && asked_aloud => self.say_question(&card, true),
+            _ => self.model.borrow_mut().say_again(asked_aloud),
+        }
     }
 
     /// Only a hand may allow this card, or nobody has heard yet what it is about.

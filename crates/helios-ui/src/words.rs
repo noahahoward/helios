@@ -86,6 +86,8 @@ pub const LISTENING: &str = "Listening";
 pub const AGAIN: &str = "Please say that again.";
 /// What it says when it was called by its name and nothing else.
 /// Simple words: somebody who only listens hears that it goes on.
+/// "Say that again" before Helios has said anything.
+pub const NOTHING_SAID: &str = "I have not said anything yet.";
 pub const STILL_AT_IT: &str = "I am still working on it.";
 /// Beside the orb when Helios was called by its name.
 pub const CALLED: &str = "Yes?";

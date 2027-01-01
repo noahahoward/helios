@@ -89,14 +89,8 @@ impl App {
         }
         // Whoever began by voice may not be able to read it, and may answer it the same way.
         self.read_card();
-        if let Asks::Question(question) = &card.asks {
-            // Aloud it must not pass for a question of Helios.
-            let whose = card.from.as_ref().map(|_| "Another program asks.");
-            let words = whose.into_iter().chain(std::iter::once(question.text.as_str())).chain(question.options.iter().map(String::as_str));
-            let words = words.collect::<Vec<_>>().join("\n");
-            let was_spoken = self.model.borrow().was_spoken();
-            self.say(helios_voice::Reply::Question, &words, was_spoken);
-        }
+        let was_spoken = self.model.borrow().was_spoken();
+        self.say_question(card, was_spoken);
         let number = card.number;
         self.when_ready(window, move |app, _| {
             if app.card_shown.get() == Some(number) {
@@ -104,6 +98,16 @@ impl App {
                 app.raise_card();
             }
         });
+    }
+
+    /// Says a card that is a question. Nothing for the others.
+    pub(super) fn say_question(&self, card: &Card, was_spoken: bool) {
+        let Asks::Question(question) = &card.asks else { return };
+        // Aloud it must not pass for a question of Helios.
+        let whose = card.from.as_ref().map(|_| "Another program asks.");
+        let words = whose.into_iter().chain(std::iter::once(question.text.as_str())).chain(question.options.iter().map(String::as_str));
+        let words = words.collect::<Vec<_>>().join("\n");
+        self.say(helios_voice::Reply::Question, &words, was_spoken);
     }
 
     fn fill_card(&self, card: &Card) {

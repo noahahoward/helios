@@ -844,6 +844,19 @@ fn other_commands_never_wait() {
     }
 }
 
+/// Helios does that by itself, so no model is asked whether it was meant. Also when it is called by its name.
+#[test]
+fn asking_to_hear_it_again_is_never_judged() {
+    let mut rig = judging();
+    for (number, said) in [(1, "Say that again."), (2, "Helios, what did you say?")] {
+        assert_eq!(rig.says(number, said), [Order::Command(Command::Repeat)], "{said}");
+        assert_eq!(rig.control.judging(), None);
+        rig.rest();
+        assert_eq!(rig.hold(), None, "nothing is stopped by it");
+    }
+    assert_eq!(rig.says(3, "say that again to Anna in the chat"), judge(1, "say that again to Anna in the chat"));
+}
+
 #[test]
 fn an_answer_is_never_judged() {
     let mut rig = judging();

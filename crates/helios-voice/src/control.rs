@@ -869,7 +869,9 @@ impl VoiceControl {
         if is_near && !is_person {
             return Some(Order::SayAgain);
         }
-        Some(match command(text) {
+        // Also with its name, which stays on the words unless Helios waits for it.
+        let again = || called(text).and_then(|rest| command(&rest)).filter(|command| *command == Command::Repeat);
+        Some(match command(text).or_else(again) {
             Some(command) => {
                 self.obey(command);
                 Order::Command(command)
