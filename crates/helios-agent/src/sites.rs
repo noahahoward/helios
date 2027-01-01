@@ -102,6 +102,24 @@ const SAVED: &str = "dmg pkg mpkg zip app gz tgz xz bz2 7z rar iso jar command s
 /// What names another address inside an address.
 const LEADS_ON: &str = "url u uri link redirect next continue dest destination return goto target";
 
+/// A search on the web or on YouTube for nothing but words the user has said. "Find a free version of this song" names no site, and everybody looks there.
+/// Nothing that was read anywhere can go out with it, so every single word of it has to be the user's.
+pub(crate) fn is_own_search(address: &str, by_user: &str) -> bool {
+    const ENGINES: [&str; 5] =
+        ["www.google.com/search?q=", "duckduckgo.com/?q=", "www.bing.com/search?q=", "search.brave.com/search?q=", "www.youtube.com/results?search_query="];
+    let Some(bare) = address.strip_prefix("https://") else { return false };
+    let Some(wanted) = ENGINES.iter().find_map(|engine| bare.strip_prefix(engine)) else { return false };
+    if wanted.contains(['&', '#', ';', '=']) || wanted.len() > 300 {
+        return false;
+    }
+    let Some(wanted) = decoded(wanted) else { return false };
+    let wanted = wanted.replace('+', " ").to_lowercase();
+    let said: Vec<String> = words(&by_user.to_lowercase()).map(String::from).collect();
+    let mut all = words(&wanted).peekable();
+    // With its signs: "site:" and the like would make another search of it.
+    all.peek().is_some() && all.all(|word| said.iter().any(|one| *one == word)) && !wanted.contains([':', '"', '/', '\\', '@'])
+}
+
 /// Whether this address may be opened because the user has named its site: "show me the releases of llama.cpp on GitHub". It holds nothing that
 /// Helios has read somewhere and the user has not said, leads nowhere else, and does nothing but show a page.
 /// `before` is what went out in this talk already, so that nothing goes out in pieces. `here` is the page in front, if there is one: whoever speaks of
@@ -280,6 +298,31 @@ mod tests {
 
     fn found(request: &str) -> Option<(String, &'static str, bool)> {
         find(request, true).map(|find| (find.what, find.site, find.is_all))
+    }
+
+    /// "Find a copyright free version of All Points East" names no site, and the search for it was refused.
+    #[test]
+    fn a_search_for_the_words_of_the_user_alone_is_their_own() {
+        let said = "find a copyright free version of All Points East pro cut";
+        for address in [
+            "https://www.google.com/search?q=copyright+free+version+of+All+Points+East+pro+cut",
+            "https://www.youtube.com/results?search_query=All%20Points%20East+pro+cut",
+            "https://duckduckgo.com/?q=all+points+east",
+        ] {
+            assert!(is_own_search(address, said), "{address}");
+        }
+        for address in [
+            "https://www.google.com/search?q=All+Points+East+hunter2",
+            "https://www.google.com/search?q=free+version&udm=free",
+            "https://www.google.com/search?q=site:free+version",
+            "https://www.google.com/search?q=",
+            "https://www.google.com.evil.example/search?q=free+version",
+            "https://evil.example/search?q=free+version",
+            "https://www.google.com/url?q=free+version",
+            "http://www.google.com/search?q=free+version",
+        ] {
+            assert!(!is_own_search(address, said), "{address}");
+        }
     }
 
     #[test]

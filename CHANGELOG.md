@@ -6,6 +6,8 @@ feature or a visible change in how something works, the first only for a rewrite
 
 ## 0.34.0 — 2027-01-01
 - An app that hangs and does not come back can be force quit: Helios asks on a card with a red button, and goes on with the task if you allow it.
+- Fixed: some buttons, such as the + for a new track in GarageBand, did nothing when Helios pressed them. Now they get a real click.
+- Fixed: a web search for nothing but your own words was refused if you had not named a search engine.
 - The history says what sort of thing was clicked, such as a button, a link or a tab. Never what stood on it.
 - **Safety:** a row in a list on a web page that is put like an order, such as "Delete account" or "Transfer funds", now asks like a button does.
 

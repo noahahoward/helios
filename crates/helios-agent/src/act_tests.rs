@@ -138,6 +138,7 @@ fn the_pointer_goes_along() {
     };
     let bold = || vec![control(Role::Button, "Bold", 0)];
     let mut b = shown(bold());
+    b.screen.on_press("Bold", |world| world.tree.elements.push(control(Role::Button, "Italic", 3)));
     b.act(click("e1")).unwrap();
     let log = b.input.log();
     assert_eq!((log.last().map(String::as_str), b.screen.log().contains(&"press bold".into())), (Some("move 70 30"), true), "{log:?}");
@@ -843,4 +844,42 @@ fn waiting_for_a_page_ends_with_a_stop() {
     let begun = Instant::now();
     assert_eq!(b.hand.page_text(&b.work.app, stop).unwrap_err().code, ErrorCode::Stopped);
     assert!(begun.elapsed() < Duration::from_secs(3));
+}
+
+/// Seen in GarageBand: the + for a new track says yes to a press by name, and nothing happens. A person would simply click it.
+#[test]
+fn a_button_that_ignores_a_press_by_name_is_clicked_for_real() {
+    let clicks = |b: &Bench| b.input.log().iter().filter(|line| line.contains("down")).count();
+    let presses = |b: &Bench| b.screen.log().iter().filter(|line| line.starts_with("press")).count();
+    let mut b = Bench::new(vec![control(Role::Button, "Add Tracks", 0), control(Role::Button, "Library", 2)]);
+    let screen = b.screen.clone();
+    b.input.on_click(move || {
+        let mut world = screen.world();
+        let place = u16::try_from(world.tree.elements.len()).unwrap();
+        world.tree.elements.push(control(Role::Button, &format!("New {place}"), place));
+    });
+    let outcome = b.act(click("e1")).unwrap();
+    assert_eq!((outcome.verdict, presses(&b), clicks(&b)), (Verdict::Confirmed, 1, 1), "{}", outcome.line);
+    // From then on the mouse is used at once in this app.
+    let outcome = b.act(click("e2")).unwrap();
+    assert_eq!((outcome.verdict, presses(&b), clicks(&b)), (Verdict::Confirmed, 0, 1), "{}", outcome.line);
+}
+
+/// What may have worked without showing it is not done a second time, and neither is anything that asks.
+#[test]
+fn nothing_that_may_have_worked_is_clicked_once_more() {
+    let clicks = |b: &Bench| b.input.log().iter().filter(|line| line.contains("down")).count();
+    for element in [
+        control(Role::Button, "Play", 0),
+        control(Role::Button, "Next track", 0),
+        Element { actions: vec![Native::Press], ..control(Role::Checkbox, "Metronome", 0) },
+        Element { states: vec![State::On], ..control(Role::Button, "Cycle", 0) },
+        Element { in_page: true, page: "https://a.example/".into(), actions: vec![Native::Press], ..control(Role::Link, "News", 0) },
+    ] {
+        let mut b = Bench::new(vec![element.clone()]);
+        assert_eq!((b.act(click("e1")).unwrap().verdict, clicks(&b)), (Verdict::NoEffect, 0), "{}", element.label);
+    }
+    let mut b = Bench::new(vec![control(Role::Button, "Send", 0)]);
+    b.answers(Answer::Once);
+    assert_eq!((b.act(click("e1")).unwrap().verdict, clicks(&b)), (Verdict::NoEffect, 0), "the user has said yes to one of them");
 }

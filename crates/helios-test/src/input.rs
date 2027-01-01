@@ -16,6 +16,7 @@ struct State {
     /// From this event on the user pulls the pointer this far after every step, for so many steps.
     pull: Option<(usize, usize, f64)>,
     then: Option<(usize, Box<dyn FnOnce() + Send>)>,
+    on_click: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
 }
 
 #[derive(Default)]
@@ -52,6 +53,11 @@ impl FakeInput {
     /// Runs this right after so many events, still inside the last one.
     pub fn then_after(&self, events: usize, run: impl FnOnce() + Send + 'static) {
         self.state().then = Some((events, Box::new(run)));
+    }
+
+    /// Runs whenever the left button goes down.
+    pub fn on_click(&self, run: impl Fn() + Send + Sync + 'static) {
+        self.state().on_click = Some(std::sync::Arc::new(run));
     }
 
     fn note(&self, line: String, change: impl FnOnce(&mut State)) -> Result<()> {
@@ -94,7 +100,12 @@ impl Input for FakeInput {
             if down {
                 state.held.push(what);
             }
-        })
+        })?;
+        let on_click = self.state().on_click.clone().filter(|_| down && what == Held::Left);
+        if let Some(run) = on_click {
+            run();
+        }
+        Ok(())
     }
     fn text(&self, unit: char) -> Result<()> {
         self.note(format!("text {unit}"), |_| ())

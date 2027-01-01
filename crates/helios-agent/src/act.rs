@@ -113,6 +113,8 @@ pub struct Work {
     leaves: Option<(String, String)>,
     /// The user was asked about something in this task.
     pub has_asked: bool,
+    /// Apps in which a press by name has done nothing and a real click has worked. There the mouse is used at once.
+    wants_mouse: HashSet<AppId>,
     /// The model thinks that the action it is about to do may be hard to take back. It can add a question by that, and never lift one.
     has_doubts: bool,
 }
@@ -132,6 +134,7 @@ impl Work {
             refused: vec![],
             leaves: None,
             has_asked: false,
+            wants_mouse: HashSet::new(),
             has_doubts: false,
         }
     }
@@ -752,6 +755,16 @@ impl Hand {
         let link = if let Action::Click(on) = &action { now.element(on) } else { None };
         work.leaves = link.filter(|link| leads_away(link)).map(|_| now.whereabouts());
         let mut outcome = self.look(work, &action, &step.expect, (&before, front, leaves_menu), stop);
+        // Some apps, such as GarageBand, say yes to a press by name and do nothing. Then it is clicked like a person would do it.
+        if first.level == Level::Low
+            && outcome.as_ref().is_ok_and(|outcome| outcome.verdict == Verdict::NoEffect)
+            && !work.wants_mouse.contains(&work.app.id)
+            && self.may_click_instead(&now, &action)
+            && self.arbiter.epoch() == epoch
+        {
+            self.signal.check(stop)?;
+            outcome = self.clicks_instead(work, &now, &action, &step.expect, (&before, front, leaves_menu), (epoch, stop));
+        }
         if let (Ok(outcome), Action::Click(on)) = (&mut outcome, &action)
             && outcome.verdict == Verdict::Unexpected
             && let Some(news) = now.element(on).and_then(|pressed| flipped(pressed, &outcome.scene))
@@ -949,6 +962,9 @@ impl Hand {
         match action {
             Action::Click(_) => {
                 let element = element.ok_or_else(gone)?;
+                if work.wants_mouse.contains(&work.app.id) && self.may_click_instead(scene, action) {
+                    return self.click(work, element, false, 1, epoch);
+                }
                 match [Native::Press, Native::Pick].into_iter().find(|wanted| can(element, *wanted)) {
                     Some(native) => self.reader.perform(element, native),
                     None if matches!(element.role, Role::Row | Role::Field | Role::TextArea | Role::SecureField) => {
@@ -1082,6 +1098,67 @@ impl Hand {
         let is_free = self.reader.at(&work.app, at).is_ok_and(|found| found.is_none_or(|found| is_the_same(end, &found) || is_part(&found)));
         let stands = self.fresh(end).is_some_and(|now| is_the_same(end, &now) && is_at(end, &now));
         self.around.owner_at(at) == Some(work.app.pid) && is_free && stands
+    }
+
+    /// A button of an app itself that can be pressed by name and seen. Not in a page, where a press by name is a click. And nothing that is on or off: if the
+    /// first press did work and nobody could see it, the second would undo it.
+    fn may_click_instead(&self, scene: &Scene, action: &Action) -> bool {
+        let Action::Click(on) = action else { return false };
+        scene.element(on).is_some_and(|element| {
+            let is_named_like_a_switch = element.label.to_lowercase().split(|sign: char| !sign.is_alphabetic()).any(|word| {
+                matches!(
+                    word,
+                    "play"
+                        | "pause"
+                        | "mute"
+                        | "unmute"
+                        | "record"
+                        | "stop"
+                        | "next"
+                        | "previous"
+                        | "skip"
+                        | "undo"
+                        | "redo"
+                        | "toggle"
+                        | "show"
+                        | "hide"
+                        | "turn"
+                )
+            });
+            matches!(element.role, Role::Button | Role::Popup | Role::Image)
+                && !element.in_page
+                && element.visible.is_some()
+                && element.actions.contains(&Native::Press)
+                && !element.states.iter().any(|state| matches!(state, State::On | State::Off | State::Selected))
+                && !is_named_like_a_switch
+        })
+    }
+
+    /// Only if the window is still exactly what it was before the press.
+    fn clicks_instead(
+        &self,
+        work: &mut Work,
+        scene: &Scene,
+        action: &Action,
+        expect: &str,
+        before: (&Seen, Option<u32>, bool),
+        (epoch, stop): (Epoch, StopToken),
+    ) -> Result<Outcome> {
+        let now = self.again(work, scene)?;
+        let same = moved(scene, &now, action).filter(|_| Seen::of(&now) == *before.0);
+        let Some(Action::Click(on)) = &same else { return self.look(work, action, expect, before, stop) };
+        let element = now.element(on).ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;
+        // Something may lie over it. Then it stays with the press that has done nothing.
+        if let Err(problem) = self.click(work, element, false, 1, epoch)
+            && problem.code == ErrorCode::Stopped
+        {
+            return Err(problem);
+        }
+        let outcome = self.look(work, action, expect, before, stop)?;
+        if matches!(outcome.verdict, Verdict::Confirmed | Verdict::Unexpected) {
+            work.wants_mouse.insert(work.app.id.clone());
+        }
+        Ok(outcome)
     }
 
     fn click(&self, work: &Work, element: &Element, right: bool, times: u8, epoch: Epoch) -> Result<()> {

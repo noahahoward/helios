@@ -2240,6 +2240,7 @@ impl Answers {
             }
             Call::OpenPage(address)
                 if !tools::may_open(address, known.by_user, known.outside)
+                    && !sites::is_own_search(address, known.by_user)
                     && !sites::is_wanted(address, known.by_user, known.here, &self.private(), &lock(&self.talk).gone.clone()) =>
             {
                 refused("this address is not opened by itself. Get there with a search or a link, or tell it to the user.")
