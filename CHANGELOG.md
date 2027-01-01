@@ -12,6 +12,8 @@ feature or a visible change in how something works, the first only for a rewrite
   those of the browser, and "go to settings" in Helios its own. In its own window it can only turn the pages. Your permissions, its cards and its
   switches stay yours.
 - It no longer waits eight seconds after it has brought a browser to the front.
+- It never makes up what you want to write to somebody. If you have not said it, it asks.
+- "Done" means more: after choosing from a menu the field has to show the choice, and an order with two parts is not done after one.
 - **"Only my voice" works with worse microphones too.** You read the eight sentences once, and Helios also learns how you sound through cheap headphones and in a
   Bluetooth call, and how loud you usually are, for each microphone. Faint voices from the next room are not listened to then. "Stop" always works, from anybody
   and however quiet. If a microphone is too poor, Helios says so once and offers the one of your Mac. Tested with recordings only, not with a real microphone yet.
