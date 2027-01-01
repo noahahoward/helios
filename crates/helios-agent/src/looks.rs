@@ -544,9 +544,7 @@ pub(crate) fn named_for_it(wish: &str, find: &dyn Fn(&str) -> Option<String>) ->
         let at = at + all[at + 1..].iter().take_while(|word| fills(word)).count();
         // "On my desktop" is a place, also where GitHub Desktop is installed.
         let one = all.get(at + 1).filter(|next| is_link && next.chars().count() > 2 && !PLACES.contains(&next.to_lowercase().as_str()))?;
-        all.get(at + 2)
-            .and_then(|two| find(&format!("{one} {two}")))
-            .or_else(|| find(one).filter(|app| app.to_lowercase().split(' ').any(|part| part == one.to_lowercase())))
+        all.get(at + 2).and_then(|two| find(&format!("{one} {two}"))).or_else(|| find(one).filter(|app| crate::tools::stands_for(one, app)))
     };
     all.iter().enumerate().find_map(after)
 }
@@ -838,6 +836,25 @@ mod tests {
         assert!(!changes_meant("open fish.html on my desktop", false).write);
         assert_eq!(app_for_a_change("move the pdfs on desktop into a folder", &find), None);
         assert_eq!(app_for_a_change("write a new file in TextEdit", &find).as_deref(), Some("TextEdit"));
+    }
+
+    /// From a real conversation: it opened Screen Sharing.
+    #[test]
+    fn the_screen_of_the_user_is_no_app() {
+        let apps = ["Screen Sharing", "Activity Monitor", "Brave Browser", "Microsoft Word", "Visual Studio Code", "Photo Booth", "Mail"];
+        let find = |name: &str| apps.iter().find(|app| app.to_lowercase().split(' ').any(|part| part == name.to_lowercase())).map(|app| app.to_string());
+        for wish in ["can you see what is on my screen", "Do you see the dialog box on my screen?", "what's on my monitor?", "put it in the photo"] {
+            assert_eq!(named_for_it(wish, &find), None, "{wish}");
+            assert!(!apps.iter().any(|app| crate::tools::is_named(app, wish)), "{wish}");
+        }
+        for (wish, app) in [
+            ("pause it in brave", "Brave Browser"),
+            ("write it in word", "Microsoft Word"),
+            ("open it in code", "Visual Studio Code"),
+            ("look in my mail", "Mail"),
+        ] {
+            assert_eq!(named_for_it(wish, &find).as_deref(), Some(app), "{wish}");
+        }
     }
 
     #[test]

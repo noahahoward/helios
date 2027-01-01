@@ -711,8 +711,18 @@ pub fn may_open(address: &str, by_user: &str, read_from_outside: bool) -> bool {
 /// form that people use, such as "VS Code".
 pub fn is_named(app: &str, by_user: &str) -> bool {
     let said: Vec<_> = words(by_user).collect();
-    words(app).any(|word| word.chars().count() >= 3 && said.contains(&word))
+    words(app).any(|word| word.chars().count() >= 3 && said.contains(&word) && stands_for(&word, app))
         || (1..=3).any(|many| said.windows(many).any(|part| is_short_for(&part.join(" "), app)))
+}
+
+/// Whether people say this one word of its name and mean the app: "Brave" for Brave Browser, "Word" for Microsoft Word. The others must say
+/// nothing of their own, or "what is on my screen" would be about Screen Sharing, and "monitor" about Activity Monitor.
+pub fn stands_for(word: &str, app: &str) -> bool {
+    const SAY_NOTHING: [&str; 17] =
+        ["browser", "app", "desktop", "google", "microsoft", "adobe", "apple", "visual", "studio", "system", "player", "pro", "for", "mac", "the", "by", "inc"];
+    let word = word.to_lowercase();
+    let (own, others): (Vec<_>, Vec<_>) = words(app).partition(|part| *part == word);
+    !own.is_empty() && others.iter().all(|part| SAY_NOTHING.contains(&part.as_str()) || part.chars().all(|sign| sign.is_ascii_digit()))
 }
 
 /// Whether `name` is a short form of the name of this app: every word of it whole or as its first letter, in their order. "VS Code"
