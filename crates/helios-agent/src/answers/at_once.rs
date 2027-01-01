@@ -523,8 +523,8 @@ impl Answers {
             // First of all whether it is so already: "Play" might also be found in the name of something else.
             if let Planned::Click(label) = planned
                 && let Some(other) = opposite(label)
-                && seat.named_exactly(label).is_none()
-                && seat.named_exactly(other).is_some()
+                && !seat.is_named_exactly(label)
+                && seat.is_named_exactly(other)
             {
                 // What a browser tells of a page it has just turned to may still be the one before.
                 if is_so_since.get_or_insert_with(Instant::now).elapsed() > IS_SO {
