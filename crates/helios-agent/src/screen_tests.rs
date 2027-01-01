@@ -2307,6 +2307,46 @@ fn a_list_that_has_opened_is_looked_at_before_anything_old_is_used() {
     }
 }
 
+/// Seen on the real screen: the plan "typed" the 2 into the open menu. The menu did not listen yet, and nobody noticed that it still said 1.
+#[test]
+fn what_is_typed_into_an_open_menu_is_a_choice_and_is_checked() {
+    let field = Element { value: Some("1".into()), actions: vec![helios_platform::Action::Press], ..control(Role::Popup, "How many", 0) };
+    let plan = in_one_go("Chose two.", &[r#"{"do":"click","label":"How many"}"#, r#"{"do":"type","into":"How many","text":"2"}"#], "done");
+    let gives_up = r#"{"kind":"use","say":"","steps":[],"then":"look"}"#;
+    let b = plans("choice-typed", vec![field], &[&plan, gives_up, &says("It still says 1.")]);
+    b.screen
+        .on_press("How many", |world| world.tree.elements.push(Element { actions: vec![helios_platform::Action::Press], ..control(Role::MenuItem, "2", 1) }));
+    b.screen.on_press("2", |world| world.tree.elements.retain(|element| element.label != "2"));
+    assert_ne!(from_here(&b, "choose two there"), done("Chose two."));
+    assert!(b.asked()[1].contains("still says \\\"1\\\""), "{}", b.asked()[1]);
+}
+
+/// Seen on the real screen: "Closed the Hacker News tab", after a click on another tab. It was still open.
+#[test]
+fn a_click_on_a_tab_has_closed_nothing() {
+    let tab = |label: &str, place| Element { actions: vec![helios_platform::Action::Press], ..control(Role::Tab, label, place) };
+    let claims = in_one_go("Closed the news tab.", &[r#"{"do":"click","label":"Mars"}"#], "done");
+    let b = plans("claims-closed", vec![tab("Mars", 0), tab("News", 1)], &[&claims, &claims, &claims, &claims, &says("The news tab is still open.")]);
+    b.screen.on_press("Mars", |world| world.tree.window.as_mut().unwrap().title += "!");
+    assert_ne!(from_here(&b, "close all tabs except mars"), done("Closed the news tab."));
+    assert!(b.asked()[1].contains("Nothing was closed by that"), "{}", b.asked()[1]);
+}
+
+/// The languages of Wikipedia are mere words by now, and listen to a click all the same.
+#[test]
+fn a_word_that_stands_there_once_can_be_clicked_if_nothing_else_is_called_that() {
+    let word = |label: &str, place| Element { in_page: true, page: "https://wiki.example/Everest".into(), ..control(Role::Text, label, place) };
+    let plan = in_one_go("It is in German.", &[r#"{"do":"click","label":"Deutsch"}"#], "done");
+    for (words, clicks) in [(vec![word("Deutsch", 0), word("Español", 1)], 1), (vec![word("Deutsch", 0), word("Deutsch", 1)], 0)] {
+        let b = plans("word", words, &[&plan, &plan, &says("I cannot."), &says("I cannot.")]);
+        b.approvals.free_if(|| true); // what the rules say to it is tested with them
+        from_here(&b, "show me this in german");
+        let asked = b.asked();
+        let was_missing = asked.iter().any(|asked| asked.contains("nothing on the screen is called that"));
+        assert_eq!(was_missing, clicks == 0, "{:?}", b.input.log());
+    }
+}
+
 /// A menu that has just opened may not listen yet. It closes all the same, and the field keeps what it had.
 #[test]
 fn a_choice_counts_only_if_the_field_shows_it() {

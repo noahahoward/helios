@@ -688,6 +688,27 @@ impl Seat<'_> {
         the_one(scene, &fits.iter().collect::<Vec<_>>())
     }
 
+    /// The one word in the page that says just this, where nothing that can be pressed does. Some pages make lists of mere words that listen to a click all
+    /// the same, such as the languages of Wikipedia. What the word says is judged like the name of a button.
+    pub(crate) fn word(&self, label: &str) -> Option<String> {
+        let (scene, ..) = self.now.as_ref()?;
+        let wanted = clean(label).trim().to_lowercase();
+        let is_it = |element: &&Element| {
+            element.in_page && element.role == Role::Text && element.visible.is_some() && clean(&element.label).trim().to_lowercase() == wanted
+        };
+        let all = scene.choices().any;
+        let mut fits = all.iter().filter(|id| !wanted.is_empty() && scene.element(id).as_ref().is_some_and(is_it));
+        fits.next().filter(|_| fits.next().is_none()).cloned()
+    }
+
+    /// Whether the tab in front is called this.
+    pub(crate) fn is_tab_in_front(&self, label: &str) -> bool {
+        let Some((scene, ..)) = &self.now else { return false };
+        let wanted = telling(label);
+        let in_front = |element: &&Element| !element.in_page && element.role == Role::Tab && element.states.contains(&State::Selected);
+        !wanted.is_empty() && scene.tree.elements.iter().find(in_front).is_some_and(|tab| telling(&tab.label) == wanted)
+    }
+
     /// Whether anything at all is called this. There may be several.
     pub(crate) fn is_named_exactly(&self, label: &str) -> bool {
         !self.all_named_exactly(label).is_empty()

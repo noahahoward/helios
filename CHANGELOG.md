@@ -8,6 +8,9 @@ feature or a visible change in how something works, the first only for a rewrite
 - **Other agents can use Helios**, such as Claude Code or Codex, if you switch that on under Settings. It is off by default and opens no port. You are asked before a
   program comes in, before it looks at any app other than a browser, and for everything risky. What it sees goes to that program, and usually to the internet.
   Nothing you say to Helios answers such a program: its cards and questions are answered on the screen only. Not tried with a real program yet.
+- Fixed: Helios could say that it had closed a tab when it had only clicked on another one.
+- Fixed: a choice in a menu of a form could stay as it was without anybody noticing.
+- Helios can click on words that are neither links nor buttons, such as the languages of Wikipedia.
 
 ## 0.32.0 — 2027-01-01
 - **A soft light around the screen** while Helios works, in place of the thin line. It slowly moves, unless you have asked your Mac for less motion. Gold means that

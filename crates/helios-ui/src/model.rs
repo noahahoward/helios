@@ -1048,6 +1048,11 @@ impl Model {
 
     pub fn bar_opened(&mut self) {
         self.ignores_input = true;
+        self.waits_for_the_bar();
+    }
+
+    /// Whatever acts would type into the bar or take the keyboard from it.
+    fn waits_for_the_bar(&mut self) {
         if (self.is_running() || !self.guests.is_empty()) && self.talk.is_none() {
             self.talk = Some(self.arbiter.current());
             self.arbiter.hold(Hold::Button);
@@ -1093,6 +1098,10 @@ impl Model {
         let _ = self.signal.token();
         self.guest_number += 1;
         self.guests.insert(connection, Guest { line, number: self.guest_number, is_resting: false });
+        // It has come while the user was writing to Helios.
+        if self.ignores_input {
+            self.waits_for_the_bar();
+        }
         self.holds_changed();
     }
 
@@ -1408,6 +1417,17 @@ mod tests {
         bench.until_phase(Phase::Stopped);
         assert!(ended.load(SeqCst), "whoever listens for a stop hears of it");
         assert!(!bench.model.can_stop());
+    }
+
+    #[test]
+    fn it_does_nothing_while_the_user_writes_to_helios() {
+        let (mut bench, shows) = Bench::guest();
+        bench.model.bar_opened();
+        assert!(bench.hold().is_none(), "nothing acts yet");
+        bench.acts(&shows);
+        assert_eq!(bench.hold(), Some(Hold::Button));
+        bench.model.bar_closed(false);
+        assert!(bench.hold().is_none(), "and then it goes on");
     }
 
     #[test]

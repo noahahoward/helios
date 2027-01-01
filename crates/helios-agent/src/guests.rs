@@ -702,12 +702,32 @@ impl Call<'_> {
             None => {
                 let hand = self.hand();
                 let player = hand.apps.running().into_iter().find(|app| app.id.0 == PLAYER);
+                if let Some(app) = &player {
+                    self.running(Some(&app.name))?;
+                }
                 player.and_then(|app| hand.film_in(&app)).ok_or("No film is open in QuickTime Player. Find one with find_files and give its number.")?
             }
         };
         let moments = self.parts().moments.clone().ok_or("Finding a moment in a film is not possible here.")?;
-        self.says("looking through a film");
+        // What is in a film is as private as what is in a window.
+        self.says("asking to look through a film");
+        let card = Request {
+            task: self.inner.kept.work.task.clone(),
+            assessment: Assessment { level: Level::Ask, category: Category::Files, rule: "Look through this film", always_asks: true, takes_a_hand: false },
+            app: AppId(String::new()),
+            app_name: "Helios".into(),
+            in_web_page: false,
+            host: None,
+            facts: vec![Fact { name: "Film", value: film.display().to_string() }, Fact { name: "Looks for", value: what.into() }],
+            typed: None,
+        };
         let began = Instant::now();
+        if self.approvals().ask(card, self.token) != Answer::Once {
+            self.did(Kind::Watch, None, End::Declined, began);
+            return Err(NOT_ALLOWED.into());
+        }
+        self.stopped()?;
+        self.says("looking through a film");
         let found = moments.find(&film, what, (&self.seated.signal, self.token));
         self.did(Kind::Watch, None, if found.is_ok() { End::Worked } else { End::Failed }, began);
         Ok(vec![Out::Text(found?)])

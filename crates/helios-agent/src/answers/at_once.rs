@@ -119,6 +119,15 @@ impl Planned {
         matches!(self, Self::Click(_) | Self::OpenApp(_) | Self::Scroll { .. })
     }
 
+    /// Whether this can close something.
+    fn closes(&self) -> bool {
+        match self {
+            Self::Press { keys, .. } => matches!(keys.to_string().as_str(), "cmd+w" | "cmd+q" | "cmd+shift+w"),
+            Self::Click(label) => label.to_lowercase().split(|sign: char| !sign.is_alphabetic()).any(|word| matches!(word, "close" | "quit" | "remove" | "x")),
+            _ => false,
+        }
+    }
+
     /// The control it is for, if it names one.
     fn target(&self) -> Option<&str> {
         match self {
@@ -321,6 +330,13 @@ impl Ahead {
     }
 }
 
+/// "Closed the other tab", after nothing but a click on one. A click on a tab shows it.
+fn claims_to_have_closed(plan: &Plan) -> bool {
+    let say = plan.say.to_lowercase();
+    let says = |words: &[&str]| say.split(|sign: char| !sign.is_alphabetic()).any(|word| words.contains(&word));
+    says(&["closed", "closing"]) && says(&["tab", "tabs"]) && !plan.steps.iter().any(Planned::closes)
+}
+
 /// What two rounds say, once if it is the same.
 fn both(before: String, now: String) -> String {
     if before.is_empty() || before == now { now } else { format!("{before} {now}") }
@@ -459,6 +475,13 @@ impl Answers {
                 }
                 break;
             }
+            if claims_to_have_closed(&plan) {
+                self.journal.note("helios", || "it says that something was closed, and nothing in this plan closes anything: it looks again".into());
+                done.push(
+                    "Nothing was closed by that. A click on a tab only shows it, and cmd+w closes the tab in front. Look which tabs are still open.".into(),
+                );
+                continue;
+            }
             // "Show me the issues and then go back" needs two steps at least. With fewer, a part was forgotten, and it has to look once more.
             let has_all = done.len() >= looks::orders(order).len();
             if round.is_whole && round.is_clear && has_all && plan.then == Then::Done {
@@ -573,7 +596,13 @@ impl Answers {
         let mut menu: Option<String> = None;
         // Whoever looks once more must not take back what the same order has just brought about. Within one plan it may be meant.
         let before = settled.clone();
+        let mut has_closed = false;
         for (number, planned) in steps.enumerate() {
+            // What is "typed" into an open menu of choices is one of them, and has to be waited for and checked like one.
+            let planned = match (planned, &menu) {
+                (Planned::Type { into, text }, Some(name)) if into.is_empty() || into.trim().eq_ignore_ascii_case(name.trim()) => Planned::Click(text),
+                (planned, _) => planned,
+            };
             let planned = &planned;
             self.signal.check(stop)?;
             if seat.work.was_told_no() || seat.instead(by_user).is_some() || !seat.may_go_on(stop) {
@@ -589,6 +618,16 @@ impl Answers {
                 let here = seat.page_in_front().unwrap_or_default();
                 if before.iter().any(|(page, word)| *page == here && word == other) {
                     self.journal.note("helios", || format!("leaves it at \"{other}\", which this order has brought about"));
+                    continue;
+                }
+            }
+            // When a tab closes, the next one comes to the front by itself.
+            if std::mem::replace(&mut has_closed, planned.closes())
+                && let Planned::Click(label) = planned
+            {
+                self.has_seen(&seat.look(report, stop)?);
+                if seat.is_tab_in_front(label) {
+                    self.journal.note("helios", || format!("\"{label}\" is in front already"));
                     continue;
                 }
             }
@@ -815,7 +854,10 @@ fn target(seat: &Seat, planned: &Planned) -> Option<String> {
 /// The step as an action on what is on the screen now. Several for a text that has to be entered key by key. None if what it needs is not there yet.
 fn bound(seat: &Seat, planned: &Planned) -> Option<Vec<(Action, Option<String>)>> {
     Some(match planned {
-        Planned::Click(label) => vec![(Action::Click(seat.named(label)?), None)],
+        Planned::Click(label) => {
+            let id = seat.named(label).or_else(|| if seat.is_named_exactly(label) { None } else { seat.word(label) });
+            vec![(Action::Click(id?), None)]
+        }
         Planned::Type { into, text } => match seat.field(into) {
             Some(on) => vec![(Action::Type { on, text: text.clone(), replace: true }, None)],
             None => {

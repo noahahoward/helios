@@ -469,6 +469,12 @@ fn find_files_gives_numbers_and_find_moment_takes_only_those() {
     bench.enter(2);
     let found = bench.call(1, "find_files", r#"{"kind":"video"}"#).unwrap();
     assert!(found.contains("f1 \"Holiday.mov\"") && !found.contains("If the user has said"), "{found}");
+    // What is in a film is asked about each time, with the name of the file.
+    *bench.answers.lock().unwrap() = Some(Answer::No);
+    assert_eq!(bench.call(1, "find_moment", r#"{"file":"f1","what":"a dog"}"#).unwrap_err(), NOT_ALLOWED);
+    let card = bench.cards.lock().unwrap().last().cloned().unwrap();
+    assert!(matches!(&card.asks, Asks::Approval(request) if request.facts.iter().any(|fact| fact.name == "Film" && fact.value.ends_with("Holiday.mov"))));
+    *bench.answers.lock().unwrap() = Some(Answer::Once);
     assert_eq!(bench.call(1, "find_moment", r#"{"file":"f1","what":"a dog"}"#).unwrap(), "a dog at 0:07 of Holiday.mov");
     assert!(bench.call(1, "find_moment", r#"{"file":"f2","what":"a dog"}"#).is_err());
     assert!(bench.call(2, "find_moment", r#"{"file":"f1","what":"a dog"}"#).is_err(), "a number of another connection");
