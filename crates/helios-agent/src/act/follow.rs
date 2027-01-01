@@ -3,18 +3,22 @@
 //! follows it (`helios_fast::follow`). Before each click the window and what lies there are looked at once more: as soon as it is another window or
 //! another kind of thing, it is over. If the eye loses it, it is over too: what looks different is something new, to be judged anew.
 use super::{Assessment, Hand, HasDoubts, Work, never, point};
-use crate::{approval::Fact, eyes::Follows, scene::Scene};
-use helios_actions::{Action, Level};
+use crate::{
+    approval::{Fact, REPEATS},
+    eyes::Follows,
+    scene::{Scene, as_target},
+};
+use helios_actions::{Action, Level, is_known_control};
 use helios_core::{ErrorCode, Point, Problem, Result, StopToken};
 use helios_fast::{
     blocks::Eyes as _,
     follow::{Chase, Look, chase},
 };
-use helios_platform::{App, Element, WindowRef};
+use helios_platform::{App, Element, WindowRef, feed::alike_around};
 use std::time::{Duration, Instant};
 
 /// So long it may be out of sight.
-const OUT_OF_SIGHT: Duration = Duration::from_millis(if cfg!(test) { 60 } else { 700 });
+const OUT_OF_SIGHT: Duration = Duration::from_millis(if cfg!(test) { 400 } else { 700 });
 const EVERY_ONE: &str = "clicks again and again";
 
 /// What came of it, or why not, for the model. `is_no`: the user did not want it.
@@ -65,6 +69,16 @@ impl Hand {
         if !scene.spot.as_ref().is_some_and(|spot| spot.is_ours) {
             return not("it does not lie in the window you work in");
         }
+        // A control says itself what it is, before every click. What is only drawn is known by its looks alone, and by those "Try" is much like "Buy".
+        let says_itself =
+            scene.spot.as_ref().and_then(|spot| spot.hit.as_ref()).is_some_and(|hit| is_known_control(&as_target(hit)) && !hit.label.trim().is_empty());
+        let has_no_words = |scene: &Scene| {
+            let (Some(view), Some(spot)) = (&scene.view, &scene.spot) else { return false };
+            view.words_at(spot.at).is_some_and(|(words, _)| words.is_none_or(|words| words.trim().is_empty()))
+        };
+        if !says_itself && !has_no_words(&scene) {
+            return not("there are words on it, or nobody can tell. Click it with click_at, once at a time");
+        }
         let assessed = self.weigh(work, &scene, first, has_doubts);
         let doubted = std::mem::take(&mut work.has_doubts);
         let (assessment, _) = assessed?;
@@ -73,7 +87,7 @@ impl Hand {
         }
         let rule = if assessment.level == Level::Low { EVERY_ONE } else { assessment.rule };
         let mut request = self.request(work, &scene, first, Assessment { level: Level::Ask, rule, ..assessment });
-        request.facts.push(Fact { name: "And then", value: format!("again wherever it comes up in this window, for up to {seconds} seconds") });
+        request.facts.push(Fact { name: REPEATS, value: format!("again wherever it comes up in this window, for up to {seconds} seconds") });
         if let Err(why) = self.agreed_to(work, request, stop) {
             return Ok(Followed::Not { why: why.into(), is_no: true });
         }
@@ -106,7 +120,11 @@ impl Hand {
             return not(&why);
         }
         let eyes = sight(&work.app, &window)?;
-        let Some((look, _)) = Look::learn(&eyes.newest(Instant::now())?, at) else {
+        let first_frame = eyes.newest(Instant::now())?;
+        if !now.view.as_ref().is_some_and(|view| alike_around(&view.picture, &first_frame, at)) {
+            return not("what the user agreed to looks different now. Look at it again.");
+        }
+        let Some((look, _)) = Look::learn(&first_frame, at) else {
             return not("it cannot be told from what is around it. Click it with click_at");
         };
         let (before, start, limit) = (self.fingers.pointer(), Instant::now(), Duration::from_secs(seconds.into()));

@@ -128,7 +128,7 @@ type Hits = Arc<Mutex<Vec<(f64, f64)>>>;
 
 /// A page that is one drawing, in which a light square lies somewhere else after every hit.
 fn jumping(name: &str, until: usize) -> (Sees, Hits, Arc<std::sync::atomic::AtomicBool>) {
-    let again = r#"{"say":"","do":"keep_clicking","what":"light square","seconds":2,"expect":""}"#;
+    let again = r#"{"say":"","do":"keep_clicking","what":"light square","seconds":20,"expect":""}"#;
     let (s, _) = finding(name, &[USE, again, &says("Done."), &says("Done.")], &[Some((210, 262)), None, None, None]);
     s.b.screen.world().lies_there = Some(Element {
         in_page: true,
@@ -172,7 +172,7 @@ fn clicks_something_wherever_it_comes_up_after_one_yes() {
     ends.store(true, std::sync::atomic::Ordering::SeqCst);
     let hits = lock(&hits).clone();
     assert!(hits.len() == 12 && hits.iter().all(|(x, y)| (4.0..16.0).contains(x) && (4.0..16.0).contains(y)), "each in its middle: {hits:?}");
-    assert!(lock(&cards).len() == 1 && lock(&cards)[0].contains("again wherever it comes up in this window, for up to 2 seconds"), "{:?}", lock(&cards));
+    assert!(lock(&cards).len() == 1 && lock(&cards)[0].contains("again wherever it comes up in this window, for up to 20 seconds"), "{:?}", lock(&cards));
     let asked = s.b.asked();
     assert!(asked[2].contains("clicked it 12 times in") && asked[2].contains("It ended because it did not come up any more."), "{}", asked[2]);
     assert!(!s.feed.is_on());
@@ -200,6 +200,17 @@ fn stops_clicking_as_soon_as_something_else_lies_there_or_the_user_says_no() {
     ends.store(true, std::sync::atomic::Ordering::SeqCst);
     assert!((3..=4).contains(&lock(&hits).len()), "{:?}", lock(&hits));
     assert!(s.b.asked()[2].contains("It ended because something else lay there."), "{}", s.b.asked()[2]);
+}
+
+#[test]
+fn what_has_words_on_it_is_not_clicked_many_times() {
+    let (s, hits, ends) = jumping("jumps-words", 12);
+    let cards = cards_answered(&s.b, crate::Answer::Once);
+    s.feed.write("Try", Rect::new(200.0, 202.0, 20.0, 14.0));
+    s.b.ask("click the light square as fast as you can");
+    ends.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(lock(&hits).is_empty() && lock(&cards).is_empty(), "nobody is even asked");
+    assert!(s.b.asked()[2].contains("there are words on it"), "{}", s.b.asked()[2]);
 }
 
 /// While the user reads the card the page goes on. The yes was for what stood there then.

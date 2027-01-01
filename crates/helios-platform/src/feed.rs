@@ -188,9 +188,11 @@ const OTHER_BRIGHTNESS: u64 = 28;
 /// Whether both show the same around this place on the screen. Not if one of them does not have it, or if they show different
 /// parts of the screen.
 pub fn same_around(one: &Picture, other: &Picture, at: Point) -> bool {
-    if one.captured != other.captured {
-        return false;
-    }
+    one.captured == other.captured && alike_around(one, other, at)
+}
+
+/// The same for two pictures of different parts or sizes, such as one of the whole screen and one of a window.
+pub fn alike_around(one: &Picture, other: &Picture, at: Point) -> bool {
     let (Some(one), Some(other)) = (around(one, at), around(other, at)) else { return false };
     one.iter().zip(&other).filter(|(one, other)| one.abs_diff(**other) >= OTHER_BRIGHTNESS).count() < OTHER_CELLS
 }

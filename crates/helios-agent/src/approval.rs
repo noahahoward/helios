@@ -54,6 +54,9 @@ pub struct Fact {
     pub value: String,
 }
 
+/// The name of the fact that one yes is for many clicks.
+pub(crate) const REPEATS: &str = "And then";
+
 /// One action that needs the user's yes. There is no place in it for what the model says about the action.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
@@ -115,6 +118,10 @@ impl Request {
     /// What a yes for the whole task covers. None if this can only be allowed once: because of its kind, or because it is in a
     /// web page or a browser and nobody knows for sure on which site.
     fn scope(&self) -> Option<Scope> {
+        // A yes to single clicks says nothing about many of them, and a yes to many is for these.
+        if self.facts.iter().any(|fact| fact.name == REPEATS) {
+            return None;
+        }
         let is_plain = |host: &str| !host.is_empty() && host.bytes().all(|sign| sign.is_ascii_alphanumeric() || b"-.:[]".contains(&sign));
         let host = self.host.as_deref().map(|host| host.trim_end_matches('.').to_ascii_lowercase());
         let is_known = match &host {
@@ -1144,6 +1151,10 @@ mod tests {
         assert!(!b.is_free(request));
         assert_eq!(b.request(Category::Submit, "Numbers").for_task().as_deref(), Some("Allow in Numbers for this task"));
         assert_eq!(b.request(Category::Send, "Numbers").for_task(), None);
+        let mut many = b.request(Category::Submit, "Numbers");
+        many.facts.push(Fact { name: REPEATS, value: "again wherever it comes up".into() });
+        let once = b.request(Category::Submit, "Numbers");
+        assert!(many.for_task().is_none() && !once.covers(&many) && !many.covers(&once), "many clicks are asked about each time");
         let long = Request { host: Some(format!("example.com.{}.evil.com", "a".repeat(80))), ..b.request(Category::Submit, "x") };
         assert!(long.for_task().unwrap().starts_with("Allow on …a") && long.for_task().unwrap().contains(".evil.com for"), "whose site it is stays readable");
     }
