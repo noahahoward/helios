@@ -6,7 +6,8 @@ feature or a visible change in how something works, the first only for a rewrite
 
 ## 0.30.0 — 2027-01-01
 - **Helios can wait for its name.** With "Always listen for Helios" under Settings → Voice you say "Helios, open my mail" without pressing anything. What is said
-  without its name is not kept and not acted on. It is off until you switch it on, a small light shows that it listens, and the stop key ends it.
+  without its name is not kept and not acted on. It is off until you switch it on, a small light shows that it listens, and the stop key ends it. Tested with calculated
+  speech only so far, not with a real microphone.
 - **Time to speak.** Whoever needs longer between words can have Helios wait for one and a half or three seconds before a sentence counts as finished. "Stop" works at once
   all the same.
 - **Your own server.** A model on a server of yours can now work in your apps, and not only talk. You say under Advanced that the server is your own, read what is sent
