@@ -1011,8 +1011,9 @@ const MOST_AROUND_PAGE: usize = 400;
 
 /// The page that is shown in the window in front of this app. A tab that is not shown is not in the window.
 fn page_shown(pid: u32) -> Option<Ax> {
-    let [window] = Ax::app(pid)?.ask(["AXFocusedWindow"]).ok()?;
-    let mut waiting = VecDeque::from([ax(&window)?]);
+    let app = Ax::app(pid)?;
+    let [focused, main] = app.ask(["AXFocusedWindow", "AXMainWindow"]).ok()?;
+    let mut waiting = VecDeque::from([ax(&focused).or(ax(&main)).or_else(|| app.all("AXWindows", 1).pop())?]);
     for _ in 0..MOST_AROUND_PAGE {
         let node = waiting.pop_front()?;
         if kind(&node).as_deref() == Some("AXWebArea") {
@@ -1056,7 +1057,9 @@ impl Lines {
                 self.line.push(' ');
             }
             // A frame inside the page may be a password vault, and one whose address nobody knows too. Chrome itself puts every page into another one.
-            "AXWebArea" if depth > 0 && !Reading.look(node).is_some_and(|thing| !thing.is_broken && !vaults::is_vault(&thing.leads_to)) => {}
+            "AXWebArea"
+                if depth > 0
+                    && !Reading.look(node).is_some_and(|thing| !thing.is_broken && !thing.leads_to.is_empty() && !vaults::is_vault(&thing.leads_to)) => {}
             "AXImage" | "AXButton" | "AXTextField" | "AXTextArea" | "AXPopUpButton" | "AXMenu" | "AXMenuBar" | "AXColumn" | "AXScrollBar" => {}
             "AXHeading" => {
                 self.break_line();
@@ -1418,7 +1421,7 @@ impl ScreenReader for MacReader {
         CFURL::from_string(None, &CFString::from_str(&address), None)?.to_file_path()
     }
     fn page_text(&self, app: &App) -> Result<Option<String>> {
-        let Some(page) = page_shown(app.pid) else { return Ok(None) };
+        let Some(page) = page_shown(app.pid) else { return Err(Problem::new(ErrorCode::TargetGone).because("no page found in the window")) };
         let known = Reading.look(&page).filter(|thing| !thing.is_broken && !thing.leads_to.is_empty() && !vaults::is_vault(&thing.leads_to));
         if known.is_none() || is_in_vault(&page) != Some(false) {
             return Err(Problem::new(ErrorCode::VaultInFront));

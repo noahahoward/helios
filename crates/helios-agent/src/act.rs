@@ -335,9 +335,17 @@ impl Hand {
         self.reader.document(app).filter(|_| may_look).filter(|path| path.is_file())
     }
 
-    /// Stops the player and puts it at this second, by its time line. False if it has none, or did not go there.
-    pub fn show_moment(&self, app: &App, at: f64, stop: StopToken) -> Result<bool> {
-        self.signal.check(stop)?;
+    /// Stops the player and puts it at this second, by its time line. False if it has none, or did not go there. `film` and `epoch` are from the moment
+    /// the user asked: if they have taken over since then, or another film is open, nothing is touched.
+    pub fn show_moment(&self, (app, film): (&App, &std::path::Path), at: f64, epoch: Epoch, stop: StopToken) -> Result<bool> {
+        let may_go_on = || {
+            self.signal.check(stop)?;
+            let is_free = self.arbiter.epoch() == epoch && self.arbiter.current().is_none() && !self.approvals.is_open();
+            Ok(is_free && self.film_in(app).as_deref() == Some(film))
+        };
+        if !may_go_on()? {
+            return Ok(false);
+        }
         let _ = self.apps.activate(app);
         self.reader.wake(app);
         let line = |scene: &Scene| {
@@ -347,9 +355,15 @@ impl Hand {
         let scene = self.read(app)?;
         let pause = scene.tree.elements.iter().find(|element| element.role == Role::Button && element.label.to_lowercase().starts_with("pause"));
         if let Some(pause) = pause {
+            if !may_go_on()? {
+                return Ok(false);
+            }
             self.reader.perform(pause, Native::Press)?;
         }
         let Some(slider) = line(&scene) else { return Ok(false) };
+        if !may_go_on()? {
+            return Ok(false);
+        }
         self.reader.set(&slider, Value::Number(at))?;
         let end = Instant::now() + GOES_THERE;
         while Instant::now() < end {
@@ -611,10 +625,17 @@ impl Hand {
             // A key presses whatever is marked for it or has the keyboard. By now that may be something else, also something without a
             // name, that nobody has looked at or said yes to.
             let names_none = matches!(action, Action::Press { .. } | Action::Type { .. } | Action::Menu(_));
-            if names_none && self.pressed(work, &now, &action)? != self.pressed(work, &scene, &step.action)? {
+            // What has the keyboard may be the page itself, and in its title a clock may run. On everything else a time is part of the name.
+            let is_page = now.targets(&action).is_ok_and(|(element, _)| element.is_some_and(|element| element.role == Role::Area));
+            let called = |name: &String| if is_page { point::without_clock(name) } else { name.clone() };
+            let all = |pressed: Vec<Pressed>| pressed.iter().map(|one| (one.names.iter().map(called).collect::<Vec<_>>(), one.does_much)).collect::<Vec<_>>();
+            if names_none && all(self.pressed(work, &now, &action)?) != all(self.pressed(work, &scene, &step.action)?) {
                 return Ok(refused(now, "the screen changed. Look at it again."));
             }
-            if self.worth_a_look(work, &now, &action)?.is_some_and(|(names, _)| names.iter().any(|name| !looked_at.contains(name))) {
+            if self
+                .worth_a_look(work, &now, &action)?
+                .is_some_and(|(names, _)| names.iter().any(|name| !looked_at.iter().any(|seen| called(seen) == called(name))))
+            {
                 return Ok(refused(now, "the screen changed. Look at it again."));
             }
             // Every tab has the same address field.

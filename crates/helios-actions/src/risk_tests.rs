@@ -1045,6 +1045,9 @@ fn choosing_from_a_list_of_a_page_fills_in_a_field() {
     let entry = |label: &str, identifier: &str| Some(Target { identifier: identifier.into(), ..on(Role::MenuItem, label).unwrap() });
     let unsure = |facts: &mut Facts| facts.is_unsure = true;
     assert_eq!(check(CHROME, click(), entry("2", "menuItemSelected:"), unsure), LOW);
+    for more in ["Buy now", "Delete my account", "Send to everybody", "Express, $12", "Jetzt kaufen", ""] {
+        assert_ne!(check(CHROME, click(), entry(more, "menuItemSelected:"), unsure), LOW, "{more}");
+    }
     assert_ne!(check(CHROME, click(), entry("2", "itemSelected:"), unsure), LOW, "a menu of the browser itself");
     assert_ne!(check("com.apple.TextEdit", click(), entry("2", "menuItemSelected:"), unsure), LOW, "another app");
     assert_ne!(check(CHROME, click(), on(Role::Button, "Buy"), unsure), LOW);

@@ -7,6 +7,7 @@ use crate::{
     looks::words,
     screen::Screen,
     task::{NewTask, Phase},
+    trace,
 };
 use helios_core::{ErrorCode, Json, Problem, Result, StopSignal, StopToken};
 use helios_engine::{Engine, Form, Message, Part, Speaker};
@@ -252,36 +253,25 @@ impl Answers {
         let here = task.starting_app.clone().filter(films::plays);
         let Some(app) = here.or_else(|| screen.hand.apps.running().into_iter().find(films::plays)) else { return Ok(None) };
         let (Some(cinema), Some(path)) = (&self.cinema, screen.hand.film_in(&app)) else { return Ok(None) };
+        if matches!(wanted, Wanted::Happens { .. }) && !engine.sees() {
+            return Ok(None);
+        }
+        let epoch = screen.hand.arbiter.epoch();
         let stops = (&self.signal, stop);
         let reel = cinema.films.open(&path, stops)?;
         report(Phase::Saying("I am looking through the film.".into()));
-        let found = match wanted {
-            Wanted::Colour(colour) => {
-                of_colour(&*reel, *colour, stops)?.map(|at| Found { at, seen: format!("the picture is {}", colour.name()), is_sure: true })
-            }
-            Wanted::Happens { what, is_sudden } => {
-                if !engine.sees() {
-                    return Ok(None);
-                }
-                if !engine.is_ready() {
-                    report(Phase::Starting(engine.name()));
-                    engine.get_ready(stops)?;
-                }
-                // Whatever is seen there comes from somebody else and may be private. That holds from the first look on, however this ends.
-                self.has_seen("");
-                lock(&self.talk).private.note_unknown();
-                let sheets = self.sheets_of(cinema, &*reel, &path, stops)?;
-                let asks = |rules: &str, messages: Vec<Message>, form: (&str, &str, &str)| self.fill_talk(engine, rules, messages, form, stop);
-                search((cinema, &*reel, &sheets), (what, *is_sudden), &asks, stops)?
-            }
-        };
+        record.goes(trace::Doing::Film);
+        let found = self.look_through(wanted, (cinema, &*reel, &path), engine, report, stops);
+        record.goes(trace::Doing::Task);
+        record.did(trace::Kind::Watch, Some(&app.name), if matches!(found, Ok(Some(_))) { trace::End::Worked } else { trace::End::Failed });
+        let found = found?;
         let Some(found) = found else {
             let text = "I have looked through the whole film and did not find that.".to_string();
             self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), Claim::NotDone), None);
             return Ok(Some(Phase::NotDone(text)));
         };
         self.has_seen(&found.seen);
-        let stands = screen.hand.show_moment(&app, found.at, stop)?;
+        let stands = screen.hand.show_moment((&app, &path), found.at, epoch, stop)?;
         note(&mut record.happened, &format!("looked through the film in {} and found {}", app.name, clock(found.at)));
         let seen = if found.seen.is_empty() { String::new() } else { format!(": {}", found.seen) };
         let place = if stands { format!("{} stands at {}", app.name, clock(found.at)) } else { format!("It is at {}", clock(found.at)) };
@@ -289,6 +279,31 @@ impl Answers {
         self.user_words(&task.request);
         self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), if stands { Claim::Done } else { Claim::Nothing }), None);
         Ok(Some(if found.is_sure && stands { Phase::Done(text) } else { Phase::Unconfirmed(text) }))
+    }
+
+    fn look_through(
+        &self,
+        wanted: &Wanted,
+        (cinema, reel, path): (&Cinema, &dyn Reel, &Path),
+        engine: &Engine,
+        report: &dyn Fn(Phase),
+        stops: Stop,
+    ) -> Result<Option<Found>> {
+        Ok(match wanted {
+            Wanted::Colour(colour) => of_colour(reel, *colour, stops)?.map(|at| Found { at, seen: format!("the picture is {}", colour.name()), is_sure: true }),
+            Wanted::Happens { what, is_sudden } => {
+                if !engine.is_ready() {
+                    report(Phase::Starting(engine.name()));
+                    engine.get_ready(stops)?;
+                }
+                // Whatever is seen there comes from somebody else and may be private. That holds from the first look on, however this ends.
+                self.has_seen("");
+                lock(&self.talk).private.note_unknown();
+                let sheets = self.sheets_of(cinema, reel, path, stops)?;
+                let asks = |rules: &str, messages: Vec<Message>, form: (&str, &str, &str)| self.fill_talk(engine, rules, messages, form, stops.1);
+                search((cinema, reel, &sheets), (what, *is_sudden), &asks, stops)?
+            }
+        })
     }
 
     fn sheets_of(&self, cinema: &Cinema, reel: &dyn Reel, path: &Path, stop: Stop) -> Result<Vec<Vec<u8>>> {

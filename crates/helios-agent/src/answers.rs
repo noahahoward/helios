@@ -4,6 +4,7 @@ use crate::coach;
 mod ears;
 mod films;
 mod moments;
+mod steps_done;
 pub use moments::Cinema;
 
 use crate::{
@@ -23,6 +24,7 @@ use crate::{
     sites, steps, sums,
     thinker::{self, Brief, Thinker, Thoughts, Why},
     tools::{self, Call, Claim, Loud, Private, Reply, Tool},
+    trace,
 };
 use helios_actions::{
     Assessment, Category, Group, Level,
@@ -177,6 +179,8 @@ struct Record {
     found: String,
     /// Where the answer beside the task reads what has happened.
     progress: Progress,
+    /// When the last step ended, or the task began.
+    since: Option<Instant>,
 }
 impl Record {
     fn note(&mut self, line: &str) {
@@ -377,6 +381,7 @@ impl Answers {
         record: &mut Record,
     ) -> Result<Phase, Problem> {
         let name = wish.game.name;
+        record.goes(trace::Doing::Game);
         report(Phase::Saying(format!("I am playing {name}.")));
         let (jpeg, tell) = (|picture: &_| arcade.jpeg(picture), |how: &str| report(Phase::Saying(how.into())));
         // In a world nearly everything may be meant for the game, but not what opens an app or goes to somebody.
@@ -405,10 +410,15 @@ impl Answers {
         }
         let coach = wish.needs_coach().then_some(&mut thinks as &mut dyn helios_fast::world::Coach);
         let played = arcade.play(wish, (&self.signal, stop), &screen.hand.arbiter, &talk, coach);
+        record.goes(trace::Doing::Task);
+        if played.is_err() {
+            record.did(trace::Kind::Play, None, trace::End::Failed);
+        }
         let played = played.inspect_err(|problem| self.journal.note("helios", || format!("did not play {name}: {:?} {}", problem.code, problem.detail)))?;
         self.journal.note("helios", || format!("played {name} (without the model): {played:?}"));
         let text = played.words();
         record.note(&format!("played {name}: {text}"));
+        record.did(trace::Kind::Play, Some(name), if played.is_done() { trace::End::Worked } else { trace::End::Failed });
         let (claim, end) = if played.is_done() { (Claim::Done, Phase::Done(text.clone())) } else { (Claim::NotDone, Phase::NotDone(text.clone())) };
         self.keep(Message::new(Speaker::User, task.request.clone()), record, (text, claim), None);
         Ok(end)
@@ -473,7 +483,7 @@ impl Answers {
 
     /// One order, from the question to what is kept of it.
     fn one(&self, task: &NewTask, stop: StopToken, report: &dyn Fn(Phase)) -> Result<Phase, Problem> {
-        let mut record = Record { progress: self.progress.clone(), ..Record::default() };
+        let mut record = Record { progress: self.progress.clone(), since: Some(Instant::now()), ..Record::default() };
         self.progress.begin();
         let app = task.starting_app.as_ref().map_or("no app", |app| app.name.as_str());
         self.journal.note("user", || {
@@ -545,6 +555,7 @@ impl Answers {
             self.journal.note("helios", || format!("{} (without the model): {}", call.words(), told.line));
             record.note(&format!("{}: {}", call.words(), told.line));
             record.deeds.used(&call, told.is_done, false);
+            record.used(&call, Some(&app), if told.is_done { trace::End::Worked } else { trace::End::Failed });
             let text = format!("{app} is open.");
             self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), Claim::Done), None);
             return Ok(Phase::Done(text));
@@ -558,7 +569,9 @@ impl Answers {
             let text = screen.hand.arrange(app.as_deref(), task.starting_app.as_ref(), to)?;
             self.journal.note("helios", || format!("arranged a window (without the model): {text}"));
             record.note(&text);
-            record.deeds.used(&Call::Arrange { app: app.unwrap_or_default(), to }, true, false);
+            let call = Call::Arrange { app: app.unwrap_or_default(), to };
+            record.deeds.used(&call, true, false);
+            record.used(&call, None, trace::End::Worked);
             self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), Claim::Done), None);
             return Ok(Phase::Done(text));
         }
@@ -616,7 +629,7 @@ impl Answers {
             let mut tried = vec![];
             let ran = habits.replay(screen, task, &by_user, Around { find: &find, report, seen: &seen, stop }, &mut tried);
             for (action, verdict, line) in &tried {
-                record.deeds.acted(action, verdict.as_ref());
+                record.acted(action, verdict.as_ref());
                 record.note(line);
                 self.journal.note("helios", || format!("(saved action, without the model) {line}"));
             }
@@ -877,7 +890,7 @@ impl Answers {
             && let Some(text) = {
                 let text = screen.hand.page_text(&app);
                 if let Err(problem) = &text {
-                    self.journal.note("helios", || format!("the whole page could not be read: {}", problem.message()));
+                    self.journal.note("helios", || format!("the whole page could not be read: {} {}", problem.message(), problem.detail));
                 }
                 text.ok()
             }
@@ -1071,7 +1084,7 @@ impl Answers {
                     let what = sits.describe(&step.action);
                     let line = sits.act(step, stop, &has_doubts);
                     self.journal.note("helios", || format!("{what}: {}", line.as_ref().map_or_else(Problem::message, String::clone)));
-                    record.deeds.acted(&step.action, sits.verdict().filter(|_| line.is_ok()));
+                    record.acted(&step.action, sits.verdict().filter(|_| line.is_ok()));
                     record.note(&format!("You {what}: {}", line.as_deref().unwrap_or("it was broken off")));
                     line.map(|line| (what, line))
                 };
@@ -1310,6 +1323,7 @@ impl Answers {
             // The app this is about, by its real name. A no to it holds until the user says something new.
             let app = if let Call::UseApp(name) | Call::OpenApp(name) | Call::Arrange { app: name, .. } = &call { self.hands.find_app(name) } else { None };
             let is_known = app.is_some();
+            let step_app = app.clone();
             let is_declined = app.is_some() && declined.iter().any(|(name, said)| Some(name) == app.as_ref() && *said == by_user.len());
             if may == May::Ask && !is_declined && (!is_again || is_app) && !matches!(call, Call::Calculate(_) | Call::Ask(_)) {
                 (may, instead) = self.ask_to_go_on(&call.plain(), &mut messages, stop);
@@ -1400,6 +1414,12 @@ impl Answers {
                 // Finding a file is not yet deleting it.
                 let is_all = !matches!(call, Call::FindFiles { .. }) || !files::asks_to_delete(&order);
                 record.deeds.used(&call, is_done && is_all, !say.trim().is_empty());
+                let end = match is_done {
+                    true => trace::End::Worked,
+                    false if is_declined || was_told_no => trace::End::Declined,
+                    false => trace::End::Failed,
+                };
+                record.used(&call, step_app.as_deref(), end);
                 did.push((call, is_done));
             }
             self.signal.check(stop)?;
@@ -1585,6 +1605,7 @@ impl Answers {
         self.journal.note("helios", || format!("{} (without the model): {}", call.words(), told.line));
         record.note(&format!("{}: {}", call.words(), told.line));
         record.deeds.used(&call, told.is_done, false);
+        record.used(&call, None, if told.is_done { trace::End::Worked } else { trace::End::Failed });
         if told.is_done { Ok(()) } else { Err(Problem::new(ErrorCode::PathNotAllowed)) }
     }
 

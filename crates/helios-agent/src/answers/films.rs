@@ -12,6 +12,7 @@ use crate::{
     scene::Scene,
     screen::{Screen, Seat, tab_place},
     task::{NewTask, Phase},
+    trace,
 };
 use helios_actions::{Group, Role};
 use helios_core::{Json, Problem, StopToken};
@@ -184,6 +185,7 @@ impl Answers {
         }
         let Some(mut seat) = self.sit_here(screen, &app, task, &task.request, true, stop)? else { return Ok(None) };
         seat.only_watches();
+        record.goes(trace::Doing::Film);
         report(Phase::Saying(match film {
             Film::Once => "I am watching for a moment.".into(),
             Film::Until => "I am watching, and I will tell you. You can do something else meanwhile.".into(),
@@ -195,15 +197,17 @@ impl Answers {
             lock(&self.talk).private.note_unknown();
         };
         let mut watch = Watch { seat, report, stop, place: None, text: String::new(), seen: &seen };
-        let text = match film {
+        let watched = match film {
             Film::Once => {
                 // What is left out of pictures is never listened to either.
                 let ears = self.ears.as_ref().filter(|_| !screen.hand.hides()(app.pid, &app.id.0));
-                self.watch_once(engine, task, &mut watch, ears.map(|ears| (ears, &app)))?
+                self.watch_once(engine, task, &mut watch, ears.map(|ears| (ears, &app)))
             }
-            Film::Until => self.watch_until(engine, task, &mut watch)?,
+            Film::Until => self.watch_until(engine, task, &mut watch),
         };
-        let Some(text) = text else { return Ok(None) };
+        record.goes(trace::Doing::Task);
+        record.did(trace::Kind::Watch, Some(&app.name), if matches!(watched, Ok(Some(_))) { trace::End::Worked } else { trace::End::Failed });
+        let Some(text) = watched? else { return Ok(None) };
         note(&mut record.happened, &format!("watched {} and answered", app.name));
         self.user_words(&task.request);
         self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), Claim::Nothing), None);

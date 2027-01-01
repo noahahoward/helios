@@ -202,7 +202,18 @@ fn is_youtube(page: Option<&str>) -> bool {
 /// as a menu of the system, and only these entries call this action of theirs. Choosing one fills in the field, as ticking a box does. The system
 /// tells too little about such a menu to know all that is around it.
 fn is_choice_in_a_list(facts: &Facts) -> bool {
-    let is_entry = |target: &Target| target.role == Role::MenuItem && target.identifier == "menuItemSelected:";
+    // A page chooses the words of its entries. One that speaks of more than a choice is judged like any other button.
+    let speaks_of_more = |name: &String| {
+        let lists = [words::PAY, words::SEND, words::DELETE, words::INSTALL, words::ACCOUNT, words::SUBMIT, words::YES, words::PAY_ALWAYS];
+        let abroad = [foreign::PAY, foreign::SEND, foreign::DELETE, foreign::INSTALL];
+        words::is_price(name) || words::is_disguised(name) || lists.iter().chain(&abroad).any(|list| says(name, list))
+    };
+    let is_entry = |target: &Target| {
+        target.role == Role::MenuItem
+            && target.identifier == "menuItemSelected:"
+            && !target.label.trim().is_empty()
+            && !std::iter::once(&target.label).chain(&target.names).any(speaks_of_more)
+    };
     Group::of(facts.app) == Some(Group::Browser) && facts.target.is_some_and(is_entry) && !facts.is_own_window && !facts.in_dialog
 }
 fn moves_in_a_game(facts: &Facts) -> bool {

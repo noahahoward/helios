@@ -24,6 +24,8 @@ const MANY_STEPS: usize = 40;
 /// So often in a row nothing may come of it.
 const MOST_FAILURES: usize = 6;
 /// Doing the same thing again counts for more than something new that fails.
+/// The same step so often in a row, each time with something else than was expected.
+const MOST_IN_A_ROW: usize = 3;
 const SAME_AGAIN: usize = 3;
 /// Small models see that something has worked and still do not stop.
 pub(crate) const DONE_YET: &str = "\nIf that was all the user wanted, answer now. Otherwise do the next thing.";
@@ -97,6 +99,8 @@ pub(crate) struct Seat<'a> {
     is_brief: bool,
     /// The address of a page of which nothing is ever listed, because it is only a drawing.
     drawn: Option<String>,
+    /// The last action, and how often in a row it has done something else than was expected.
+    in_a_row: (String, usize),
 }
 /// What came of the wish to work in an app.
 pub(crate) struct Sits<'a> {
@@ -187,6 +191,7 @@ impl Screen {
             is_watching: false,
             is_brief: false,
             drawn: None,
+            in_a_row: (String::new(), 0),
         };
         if let Some(takeover) = &self.takeover {
             takeover.start();
@@ -799,6 +804,16 @@ impl Seat<'_> {
             self.last = Some(Verdict::Refused);
             return Ok(AGAIN.into());
         }
+        // A window that changes with every step looks new each time, and the same step would be taken for ever: "jump twice", ten times over.
+        let same = format!("{:?}", step.action);
+        if !is_wait && !matches!(step.action, Action::Scroll { .. }) && self.in_a_row.0 == same && self.in_a_row.1 >= MOST_IN_A_ROW {
+            self.failures += SAME_AGAIN;
+            self.last = Some(Verdict::Refused);
+            return Ok(format!(
+                "not done: you have done exactly this {MOST_IN_A_ROW} times in a row, and it did something each time. Look at what is there now. If that is what the user wanted, \
+                 answer. Otherwise do something else."
+            ));
+        }
         let pointed = if let Action::ClickAt { x, y } = step.action { scene.view.clone().map(|view| (view.place(x, y), view)) } else { None };
         let presses = match &step.action {
             Action::Click(on) => scene.element(on).cloned(),
@@ -915,6 +930,8 @@ impl Seat<'_> {
                 self.trail.is_spoiled |= is_elsewhere;
                 self.trail.after(done, &outcome.verdict, &outcome.line);
                 let more = if outcome.verdict == Verdict::Confirmed && !outcome.line.ends_with(crate::act::ONLY_WRITTEN) { DONE_YET } else { "" };
+                let goes_on = self.in_a_row.0 == same && outcome.verdict == Verdict::Unexpected;
+                self.in_a_row = (same, if goes_on { self.in_a_row.1 + 1 } else { usize::from(outcome.verdict == Verdict::Unexpected) });
                 self.last = Some(outcome.verdict);
                 Ok(outcome.line + more)
             }
