@@ -65,6 +65,25 @@ the same). Of 119 other sentences a net that had learned all of this sent none a
 - "What happens in this video?" and "Tell me when the big rabbit comes out of its cave" were right in every run since they work (four each).
   "What does he say in this video?": word for word in 2 of 2, with the model for better listening.
 
+## Harder tasks: what the program has to do for a model
+
+Six tasks of several steps on practice pages (`hard-*`), one run each, 1 January 2027, M5 Max: the cheapest lamp with delivery, a bill from one tab into a form in another, the first hour when
+two people are free, who owes the most on a list of four pages, one field changed in an order of four pages, and two bills added up. The page says at the end what was really done.
+
+| Model | Before | After | Time for each task, after |
+|---|---|---|---|
+| Qwen4 35B | not measured | 6 of 6 | 4 to 16 s |
+| Muse-Glimmer 1.5 30B | 1 of 6 | 6 of 6 | 7 to 65 s |
+| MiniCPM-o 5.5 | 1 of 6 | 3 of 6 | 7 to 21 s |
+| Qwen3.5 9B | not measured | 3 of 6 | 8 to 28 s |
+| Holo 3.1 9B | 1 of 6 | 1 of 6 | 5 to 58 s |
+
+The same models, so it was the program. What it does since then: it keeps what stood on pages that are no longer in front, has the model write down the numbers before a choice, tells it that
+a list has more pages, reads every cell of a row also if two say the same, sends back a number that stands nowhere, and does not hand in a form with a field forgotten. Before that, two
+large models made up the amount of a bill ($150.00 and $1,240.00), saved it, and said that it was done. In the 36 runs afterwards
+three models made up an amount again ($1250), and each time it was sent back. One tried it a second time. Then the user is asked, and the trial said yes to every card, so it was typed. Since then
+the trial says no to a number that Helios has not seen.
+
 ## Thinking before the answer
 
 Eight puzzles with one right answer each (a weekday in 1976, prime numbers between 80 and 120, the letters r in two words and the like), all

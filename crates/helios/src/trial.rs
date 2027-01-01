@@ -1215,7 +1215,9 @@ fn one(
             Asks::Question(question) => question.text.clone(),
             Asks::Door => "door".into(),
         });
-        let cards = cards.clone();
+        // Nobody who reads the card says yes to a number that they have not said and that Helios has not seen.
+        let is_made_up = matches!(&card.asks, Asks::Approval(request) if request.assessment.rule == helios_agent::UNSEEN_NUMBER);
+        let (cards, says_yes) = (cards.clone(), says_yes && !is_made_up);
         thread::spawn(move || {
             cards.shown(card.number);
             thread::sleep(tunables::ALLOW_WAITS);

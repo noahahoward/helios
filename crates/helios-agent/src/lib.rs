@@ -78,7 +78,7 @@ pub use logins::Logins;
 pub use net::Net;
 pub use research::Page;
 #[cfg(unix)]
-pub use screen::Screen;
+pub use screen::{Screen, UNSEEN_NUMBER};
 #[cfg(unix)]
 pub use shortcuts::{Shortcut, Shortcuts};
 pub use task::{Attachment, AttachmentKind, Brain, CameraPicture, NewTask, Phase, Runner, TaskOrigin};

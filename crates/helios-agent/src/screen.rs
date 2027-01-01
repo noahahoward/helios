@@ -404,7 +404,7 @@ impl Numbers {
 }
 
 /// Of a card, when a model types a number into a form that nobody has said and that stands nowhere.
-pub(crate) const UNSEEN_NUMBER: &str = "a number nobody has seen";
+pub const UNSEEN_NUMBER: &str = "a number nobody has seen";
 
 const NOWHERE: &str = "stands nowhere";
 /// Whether a step was sent back because of what it would have typed. Nothing was done, and a new plan may know better.
