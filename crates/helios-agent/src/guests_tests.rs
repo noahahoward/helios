@@ -647,8 +647,21 @@ fn an_app_that_hangs_is_told_in_one_sentence() {
         let bench = Bench::new(buttons());
         bench.enter(1);
         bench.screen.world().hangs = usize::MAX;
-        assert_eq!(bench.call(1, tool, arguments).unwrap_err(), "TextEdit is not responding, so nothing was done.", "{tool}");
+        assert_eq!(bench.call(1, tool, arguments).unwrap_err(), "TextEdit is not responding, so look at it again before you repeat anything.", "{tool}");
     }
+}
+
+/// The press has happened by then, so nothing may say that it has not: it would be pressed again.
+#[test]
+fn an_app_that_hangs_after_a_press_is_not_said_to_have_done_nothing() {
+    let bench = Bench::new(buttons());
+    bench.screen.on_press("Next", |world| world.hangs = usize::MAX);
+    bench.enter(1);
+    let seen = bench.call(1, "look", "{}").unwrap();
+    let id = Bench::id(&seen, "Next");
+    let told = bench.call(1, "act", &format!(r#"{{"app":"TextEdit","action":"click","on":"{id}","label":"Next"}}"#));
+    assert_eq!(bench.pressed().len(), 1);
+    assert_eq!(told.unwrap_err(), "TextEdit is not responding, so look at it again before you repeat anything.");
 }
 
 /// Only the user's own words make Dark and Light go without a card.

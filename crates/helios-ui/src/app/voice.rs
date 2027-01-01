@@ -569,7 +569,7 @@ impl App {
         let is_near = (at.x - place.x - ORB.0 + ORB_MIDDLE).hypot(at.y - place.y - ORB.1 + ORB_MIDDLE) <= ORB_REACH;
         let works = {
             let model = self.model.borrow();
-            model.is_running() && model.arbiter.current().is_none_or(|hold| hold == Hold::Voice)
+            (model.is_running() || model.guest().is_some()) && model.arbiter.current().is_none_or(|hold| hold == Hold::Voice)
         };
         let on = is_near && !works;
         if voice.is_touchable.replace(on) != on {

@@ -245,10 +245,16 @@ impl Guests {
     }
 }
 
+/// True also when something was pressed before the app stopped answering, which nobody can tell from here. A program that was told
+/// "nothing was done" would do it again.
+fn frozen(app: &str) -> String {
+    format!("{} is not responding, so look at it again before you repeat anything.", short(app))
+}
+
 /// A problem in words for the program that asked.
 fn said(problem: Problem) -> String {
     match (problem.code, &problem.subject) {
-        (ErrorCode::AppFrozen, Some(app)) => format!("{} is not responding, so nothing was done.", short(app)),
+        (ErrorCode::AppFrozen, Some(app)) => frozen(app),
         _ => problem.message(),
     }
 }
@@ -575,6 +581,11 @@ impl Call<'_> {
             _ => Kind::Choose,
         };
         self.did(kind, Some(short(&app.name)), end_of(verdict.as_ref()), began);
+        // The check of what came of it says it in the words for the user.
+        let hangs = Problem::about(ErrorCode::AppFrozen, &app.name).message();
+        if line.as_ref().is_ok_and(|line| line.contains(&hangs)) {
+            return Err(frozen(&app.name));
+        }
         let line = line?.replace(DONE_YET, "").replace(" If you see it in the picture only, use click_at.", "");
         match verdict {
             Some(Verdict::Refused | Verdict::Declined) => Err(line),

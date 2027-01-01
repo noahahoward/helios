@@ -42,7 +42,7 @@ pub fn tools() -> Vec<Tool> {
     vec![
         tool(
             "look",
-            "Lists the controls of an app's window with their ids, and may add a picture of it. The app must be open. Without app: the app in front.",
+            "Lists the controls of an app's window with their ids, and may add a picture of it. The app must be open. Without app: the app in front. Except for a browser the user is asked first, each time, so this may take a while.",
             form([("app", text("name of the app"))], &[]),
             true,
             true,
@@ -103,7 +103,7 @@ pub fn tools() -> Vec<Tool> {
         ),
         tool(
             "wait_for",
-            "Waits until a text appears in an app.",
+            "Waits until a text appears in an app. Except for a browser the user is asked first.",
             form([("app", text("name of the app")), ("text", text("what should appear")), ("seconds", number(1, 30))], &["text", "seconds"]),
             true,
             true,

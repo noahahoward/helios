@@ -976,7 +976,7 @@ export component SettingsView inherits Rectangle {
                     VerticalLayout {
                         Setting {
                             name: "Let other agents use Helios";
-                            detail: "Programs such as Claude Code or Codex can then look at your apps and use them through Helios. You are asked first, and again for everything risky. What they see goes to them, and usually to the internet. No port is opened.";
+                            detail: "Programs such as Claude Code or Codex can then look at your apps and use them through Helios. You are asked first, again before they look at an app other than a browser, and for everything risky. What they see goes to them, and usually to the internet. No port is opened.";
                             Toggle { name: "Let other agents use Helios"; on: root.agents-on; toggled(on) => { root.set-agents(on); } }
                         }
                         if root.agents-on && root.agents-blocked: Rule { }

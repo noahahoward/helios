@@ -997,7 +997,7 @@ impl Model {
     fn free_stop_key(&mut self) {
         let Some(keys) = &mut self.keys else { return };
         // A task that is paused is still there to be stopped, so for it the marks do not count.
-        let is_for_marks = self.marks_take_stop_key && self.running.is_none();
+        let is_for_marks = self.marks_take_stop_key && self.running.is_none() && self.guests.is_empty();
         // If another app has the key, voice still ends with the corner and the menu, and marks by themselves.
         let is_for_less = (self.voice_is_on || is_for_marks) && keys.arm_stop().is_ok();
         self.mailbox.ends_only_voice.store(is_for_less, SeqCst);
@@ -1509,6 +1509,17 @@ mod tests {
         bench.acts(&shows);
         bench.model.tell(Problem::new(ErrorCode::Stuck));
         assert!(matches!(bench.phase(), Phase::Helper(_)) && bench.armed(), "{:?}", bench.phase());
+    }
+
+    /// Marks alone may take the key. A program that is paused is still there to be stopped, so for it they do not count.
+    #[test]
+    fn marks_do_not_take_the_stop_key_from_a_paused_program() {
+        let (mut bench, shows) = Bench::guest();
+        bench.acts(&shows);
+        bench.model.pause();
+        bench.model.set_marks_take_stop_key(true);
+        assert!(!bench.armed(), "as with a paused task, the key is the user's and no mark's");
+        assert!(bench.model.can_stop());
     }
 
     #[test]

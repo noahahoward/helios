@@ -767,6 +767,7 @@ impl App {
     fn let_browsers_rest(&self) {
         if let Some(reader) = &self.reader
             && !self.model.borrow().is_running()
+            && self.model.borrow().guest().is_none()
         {
             reader.rest(tunables::PAGES_UNUSED);
         }
