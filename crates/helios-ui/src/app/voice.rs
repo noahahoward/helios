@@ -9,7 +9,10 @@ use super::{
 };
 use crate::languages;
 use helios_agent::{Asks, NewTask, Reply, TaskOrigin};
-use helios_core::{Arbiter, settings::VOICE_CORNER};
+use helios_core::{
+    Arbiter,
+    settings::{BUILT_IN_MICROPHONE, VOICE_CORNER},
+};
 use helios_platform::{Listener, Sound, Speaker};
 use helios_screens::{LanguageRow, OrbWindow, VoiceSign};
 use helios_voice::{Command as Said, News, Order, SPOKEN_REPLIES, Scene, SpokenReplies, State, VoiceControl, speaks};
@@ -129,8 +132,13 @@ impl Voice {
                 }
             });
         }
+        let know = parts.knows.map(Know::new);
+        let mut control = VoiceControl::new(arbiter.clone(), parts.sound.clone(), parts.listener, parts.speaker, tell);
+        if let Some(know) = &know {
+            control.set_acquaintance(know.who());
+        }
         Ok(Self {
-            know: parts.knows.map(Know::new),
+            know,
             dictation: parts.dictation,
             mouth: parts.mouth,
             wanted: Cell::default(),
@@ -138,7 +146,7 @@ impl Voice {
             clip: Cell::default(),
             computer_speaks: parts.languages,
             stops: Cell::new(arbiter.stops()),
-            control: RefCell::new(VoiceControl::new(arbiter, parts.sound, parts.listener, parts.speaker, tell)),
+            control: RefCell::new(control),
             news,
             orb: OrbWindow::new()?,
             note: RefCell::default(),
@@ -277,6 +285,31 @@ impl App {
             self.carry_out(voice, order);
         }
         self.refresh_voice();
+        self.mind_microphone(voice);
+    }
+
+    /// Keeps what was learned of the microphone, and says once if voices cannot be told apart on it. That waits until nothing else
+    /// stands where it is said, because only there it can have its button.
+    fn mind_microphone(&self, voice: &Voice) {
+        let Some(know) = &voice.know else { return };
+        if self.model.borrow().activity().phase == Phase::Idle {
+            let untold = voice.control.borrow_mut().take_poor_note();
+            if let Some(offers_built_in) = untold {
+                let code = if offers_built_in { ErrorCode::PoorMicrophone } else { ErrorCode::PoorMicrophoneAlone };
+                self.model.borrow_mut().tell(Problem::new(code));
+                self.refresh();
+            }
+        }
+        know.keep_learned();
+    }
+
+    /// The microphone of the computer hears from now on, or the usual one again.
+    pub(super) fn use_built_in_microphone(&self, on: bool) {
+        self.keep(&BUILT_IN_MICROPHONE, on);
+        if let Some(voice) = &self.voice {
+            voice.sound.use_built_in(on);
+        }
+        self.refresh_settings();
     }
 
     pub(super) fn tick_voice(&self, now: Instant) {
@@ -288,6 +321,7 @@ impl App {
         let order = voice.control.borrow_mut().tick(now);
         self.carry_out(voice, order);
         self.refresh_voice();
+        self.mind_microphone(voice);
         self.feel_for_the_pointer(voice);
     }
 
@@ -623,6 +657,7 @@ impl App {
             on_set_voice_corner => |app, on| { app.keep(&VOICE_CORNER, on); app.watch_corners() };
             on_change_dictation => |app| app.change_dictation();
             on_change_known => |app| app.change_known();
+            on_use_usual_microphone => |app| app.use_built_in_microphone(false);
             on_toggle_language => |app, index| app.toggle_language(index);
             on_fix_voice => |app| if let Some(page) = app.voice_fix().and_then(|fix| fix.page) { app.desk.open_page(page) };
         );
@@ -689,6 +724,7 @@ impl App {
         let replies: SpokenReplies = self.settings.get(&SPOKEN_REPLIES);
         window.set_replies(words::REPLIES.iter().position(|one| *one == replies).unwrap_or_default() as i32);
         window.set_voice_corner(self.settings.get(&VOICE_CORNER));
+        window.set_built_in_microphone(self.settings.get(&BUILT_IN_MICROPHONE));
         if let Some(row) = self.voice.as_ref().and_then(|voice| voice.dictation.as_ref()).and_then(|shelf| shelf.rows().into_iter().next()) {
             let (detail, button) = words::dictation(&row);
             window.set_dictation(detail.into());

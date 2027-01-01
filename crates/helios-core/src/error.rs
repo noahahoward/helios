@@ -36,6 +36,7 @@ pub enum ErrorAction {
     ShowLog,
     Takeover,
     TryAgain,
+    UseBuiltInMicrophone,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,6 +104,10 @@ pub enum ErrorCode {
     VoiceFilesMissing,
     LanguageNotSupported,
     NoMicrophone,
+    /// Too noisy or too narrow to tell voices apart, and the computer's own microphone can be taken instead.
+    PoorMicrophone,
+    /// The same, with nothing else to take.
+    PoorMicrophoneAlone,
     NoCamera,
     AudioFailed,
     ListeningFailed,
@@ -183,6 +188,8 @@ impl ErrorCode {
         ErrorCode::VoiceFilesMissing,
         ErrorCode::LanguageNotSupported,
         ErrorCode::NoMicrophone,
+        ErrorCode::PoorMicrophone,
+        ErrorCode::PoorMicrophoneAlone,
         ErrorCode::NoCamera,
         ErrorCode::AudioFailed,
         ErrorCode::ListeningFailed,
@@ -264,6 +271,8 @@ impl ErrorCode {
             ErrorCode::VoiceFilesMissing => "voice_files_missing",
             ErrorCode::LanguageNotSupported => "language_not_supported",
             ErrorCode::NoMicrophone => "no_microphone",
+            ErrorCode::PoorMicrophone => "poor_microphone",
+            ErrorCode::PoorMicrophoneAlone => "poor_microphone_alone",
             ErrorCode::NoCamera => "no_camera",
             ErrorCode::AudioFailed => "audio_failed",
             ErrorCode::ListeningFailed => "listening_failed",
@@ -369,6 +378,7 @@ impl Problem {
             ErrorCode::VoiceFilesMissing => "Voice needs a speech model.".into(),
             ErrorCode::LanguageNotSupported => format!("Voice is not available in {}.", self.the("this language")),
             ErrorCode::NoMicrophone => "No microphone found.".into(),
+            ErrorCode::PoorMicrophone | ErrorCode::PoorMicrophoneAlone => "I can't tell voices apart well on this microphone.".into(),
             ErrorCode::NoCamera => "No camera found.".into(),
             ErrorCode::AudioFailed => "The sound device stopped working.".into(),
             ErrorCode::ListeningFailed => "Helios could not turn that into text.".into(),
@@ -432,6 +442,7 @@ impl Problem {
             ErrorCode::VoiceFilesMissing => ("Set up voice".into(), ErrorAction::SetUpVoice),
             ErrorCode::LanguageNotSupported => ("Set up voice".into(), ErrorAction::SetUpVoice),
             ErrorCode::NoMicrophone => ("Choose device".into(), ErrorAction::ChooseDevice),
+            ErrorCode::PoorMicrophone => ("Use the Mac's microphone".into(), ErrorAction::UseBuiltInMicrophone),
             ErrorCode::NoCamera => ("Choose device".into(), ErrorAction::ChooseDevice),
             ErrorCode::AudioFailed => ("Choose device".into(), ErrorAction::ChooseDevice),
             ErrorCode::ListeningFailed => ("Try again".into(), ErrorAction::TryAgain),

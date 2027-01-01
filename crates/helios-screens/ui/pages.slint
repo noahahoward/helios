@@ -781,6 +781,9 @@ export component SettingsView inherits Rectangle {
     in property <string> knows;
     in property <string> knows-button;
     in property <bool> knows-failed;
+    // The user has chosen the microphone of the computer over the usual one.
+    in property <bool> built-in-microphone;
+    callback use-usual-microphone;
     callback change-known;
     callback fix-voice;
     // How high it is without scrolling.
@@ -847,6 +850,8 @@ export component SettingsView inherits Rectangle {
                     if root.dictation != "": Rule { }
                     if root.knows != "": Setting { name: "Only my voice"; detail: root.knows; warns: root.knows-failed; Push { text: root.knows-button; accessible-label: root.knows-button + ", only my voice"; clicked => { root.change-known(); } } }
                     if root.knows != "": Rule { }
+                    if root.built-in-microphone: Setting { name: "Microphone"; detail: "Helios listens with the microphone of the Mac."; Push { text: "Use the usual one"; accessible-label: "Use the usual one, microphone"; clicked => { root.use-usual-microphone(); } } }
+                    if root.built-in-microphone: Rule { }
                     Setting { name: "Languages you speak"; detail: root.languages-line; Push { text: root.choosing-languages ? "Done" : "Change…"; accessible-label: root.choosing-languages ? "Done choosing languages" : "Change the languages you speak"; clicked => { root.choosing-languages = !root.choosing-languages; } } }
                     if root.choosing-languages: HorizontalLayout {
                         padding-left: 10px;

@@ -1,6 +1,7 @@
 //! How loud this Mac is, and which microphone is good for the ears, by the public interface of CoreAudio.
 use helios_core::{ErrorCode, Problem, Result};
-use std::ffi::c_void;
+use objc2_core_foundation::{CFRetained, CFString};
+use std::{ffi::c_void, ptr::NonNull};
 
 #[repr(C)]
 struct Address {
@@ -30,6 +31,7 @@ const DEVICES: Address = Address { selector: code(b"dev#"), scope: code(b"glob")
 /// How a device is connected.
 const TRANSPORT: Address = Address { selector: code(b"tran"), scope: code(b"glob"), element: 0 };
 const HEARS_WITH: Address = Address { selector: code(b"stm#"), scope: code(b"inpt"), element: 0 };
+const UID: Address = Address { selector: code(b"uid "), scope: code(b"glob"), element: 0 };
 const BUILT_IN: u32 = code(b"bltn");
 const BLUETOOTH: [u32; 2] = [code(b"blue"), code(b"blea")];
 
@@ -90,8 +92,36 @@ fn instead_of(usual: u32, all: &[u32], transport: impl Fn(u32) -> u32, hears: im
 
 /// None: the one macOS uses is fine, or there is no other.
 pub(crate) fn better_microphone() -> Option<u32> {
-    let usual = get(SYSTEM, &DEFAULT_INPUT).ok()?;
-    instead_of(usual, &devices(), |device| get(device, &TRANSPORT).unwrap_or(0), |device| length(device, &HEARS_WITH) > 0)
+    instead_of(usual_microphone()?, &devices(), transport, hears)
+}
+
+fn transport(device: u32) -> u32 {
+    get(device, &TRANSPORT).unwrap_or(0)
+}
+fn hears(device: u32) -> bool {
+    length(device, &HEARS_WITH) > 0
+}
+
+/// The one macOS uses.
+pub(crate) fn usual_microphone() -> Option<u32> {
+    get(SYSTEM, &DEFAULT_INPUT).ok().filter(|device| *device != 0)
+}
+
+/// The one in the Mac itself, if it has one.
+pub(crate) fn built_in_microphone() -> Option<u32> {
+    devices().into_iter().find(|device| transport(*device) == BUILT_IN && hears(*device))
+}
+
+/// What stays the same for a microphone, also after a restart. Empty if macOS does not say.
+pub(crate) fn lasting_id(device: u32) -> String {
+    let (mut value, mut size) = (std::ptr::null::<CFString>(), size_of::<*const CFString>() as u32);
+    // SAFETY: the value has room for a pointer, and that is what `size` says.
+    let status = unsafe { AudioObjectGetPropertyData(device, &UID, 0, std::ptr::null(), &raw mut size, (&raw mut value).cast()) };
+    match NonNull::new(value.cast_mut()) {
+        // SAFETY: for this property the caller gets a string of its own, which it has to release.
+        Some(value) if status == 0 => unsafe { CFRetained::from_raw(value) }.to_string(),
+        _ => String::new(),
+    }
 }
 
 #[cfg(test)]
@@ -111,6 +141,17 @@ mod tests {
         assert_eq!(instead_of(4, &[1, 2, 3, 4], transport, hears), None, "somebody has chosen that one");
         assert_eq!(instead_of(3, &[1, 3], transport, hears), None, "a Mac without a microphone");
         assert!(devices().len() < 100);
+    }
+
+    /// Only reads. What is known of a microphone is kept under this.
+    #[test]
+    fn every_microphone_has_an_id_of_its_own() {
+        let ids: Vec<_> = devices().into_iter().filter(|device| hears(*device)).map(lasting_id).collect();
+        let mut different = ids.clone();
+        different.sort();
+        different.dedup();
+        assert!(ids.iter().all(|id| !id.is_empty()) && different.len() == ids.len());
+        assert_eq!(lasting_id(0), "");
     }
 
     /// Only reads: a test must not make anybody's Mac loud.

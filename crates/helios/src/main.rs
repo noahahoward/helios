@@ -3,6 +3,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(all(debug_assertions, target_os = "macos"))]
+mod apart;
+#[cfg(all(debug_assertions, target_os = "macos"))]
 mod changes;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod draw;
@@ -83,6 +85,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(debug_assertions)]
     if std::env::args().nth(1).as_deref() == Some("--hear-both") {
         return heard::run();
+    }
+    #[cfg(debug_assertions)]
+    if std::env::args().nth(1).as_deref() == Some("--tell-apart") {
+        return apart::run();
     }
     #[cfg(debug_assertions)]
     if std::env::args().nth(1).as_deref() == Some("--voices") {

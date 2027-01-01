@@ -20,11 +20,21 @@ pub enum Mic {
     /// From now on it hears. If the system takes Helios' own voice out of the sound, `echo_is_removed`.
     Open {
         echo_is_removed: bool,
+        device: Device,
     },
     Clip(Clip),
     /// It is closed.
     Failed(Problem),
 }
+/// Which microphone hears. Nothing here is printed or logged.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Device {
+    /// The same for the same microphone, also after a restart. Empty if the system cannot say.
+    pub id: String,
+    /// The computer has a microphone of its own that could hear instead of this one.
+    pub offers_built_in: bool,
+}
+
 /// Microphone and loudspeaker, together, because only then can the system take Helios' own voice out of what it hears.
 /// Everything returns at once. What is told comes on any thread, and may still come shortly after the end.
 pub trait Sound: Send + Sync {
@@ -35,6 +45,8 @@ pub trait Sound: Send + Sync {
     fn play(&self, clip: Clip, done: Box<dyn FnOnce(Result<()>) + Send>);
     /// Quiet within 150 ms. Nothing waits any more.
     fn silence(&self);
+    /// From now on the microphone of the computer itself hears, whichever the system uses, or that of the system again.
+    fn use_built_in(&self, _on: bool) {}
 }
 
 /// Whose voice it was.
@@ -44,6 +56,8 @@ pub enum By {
     #[default]
     Unknown,
     User,
+    /// The user beyond doubt, so that something can be learned from how they were heard.
+    CertainlyUser,
     /// Certainly not the user.
     SomebodyElse,
 }
