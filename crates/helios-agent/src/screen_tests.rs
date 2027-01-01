@@ -382,6 +382,40 @@ fn hears_the_user_while_it_works() {
     assert!(lock(&b.answers.talk).by_user.contains("Kowalski blue\nthe dark one"), "both are words of the user");
 }
 
+/// "First do this": it is done as a task of its own before the next step, and then the one that waited goes on where it was, with a new look at the screen.
+#[test]
+fn does_something_else_first_and_then_goes_on() {
+    let b = Bench::new("between", bold(), &[USE, CLICK, &says("Hello!"), CLICK, &says("It is bold.")]);
+    ticks(&b);
+    let answers = b.answers.clone();
+    b.screen.before_read(1, move |_| {
+        let between = NewTask { is_between: true, ..NewTask::new("just say hello") };
+        assert!(answers.add(between).is_none());
+    });
+    let phases = b.ask("make it bold");
+    let at = |phase: &Phase| phases.iter().position(|one| one == phase);
+    let (hello, step) = (at(&Phase::Answering("Hello!".into())), at(&Phase::Saying("Making it bold.".into())));
+    assert!(hello.is_some() && hello < step, "before the next step: {phases:?}");
+    assert_eq!(phases.last(), Some(&done("It is bold.")));
+    assert_eq!(b.screen.log(), ["press bold"], "the step that waited is done once");
+    let asked = b.asked();
+    assert!(!asked.iter().any(|asked| asked.contains("The user adds: just say hello")), "it is no part of the task");
+    assert!(asked[3].contains("In between the user wanted something else") && asked[3].contains("The user wants: make it bold"), "{}", asked[3]);
+}
+
+/// A stop is a stop for both.
+#[test]
+fn a_stop_in_between_ends_the_task_that_waits_as_well() {
+    let b = Bench::new("between-stop", bold(), &[USE, CLICK, &says("It is bold.")]);
+    let (answers, signal) = (b.answers.clone(), b.signal.clone());
+    b.screen.before_read(1, move |_| {
+        assert!(answers.add(NewTask { is_between: true, ..NewTask::new("just say hello") }).is_none());
+        signal.trip(helios_core::StopReason::Voice);
+    });
+    assert_eq!(b.last("make it bold"), Phase::Stopped);
+    assert_eq!(b.screen.log(), Vec::<String>::new());
+}
+
 /// The camera is on and the user adds something: the frame of that moment goes along, and the talk keeps none.
 #[test]
 fn what_is_added_brings_its_own_frame() {

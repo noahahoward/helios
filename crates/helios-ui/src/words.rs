@@ -86,22 +86,27 @@ pub const LISTENING: &str = "Listening";
 pub const AGAIN: &str = "Please say that again.";
 /// What it says when it was called by its name and nothing else.
 pub const CALLED: &str = "Yes?";
+pub const AFTERWARDS: &str = "I will do that afterwards.";
+pub const FIRST: &str = "First this, then I go on.";
 pub const CONFIRM: &str = "Please confirm on the screen.";
 pub const TAKES_A_HAND: &str = "For this, somebody has to press the red button on the screen. Or say no.";
 pub const YES_OR_NO: &str = "Please say yes or no.";
 /// Beside the orb while an open question waits.
 pub const YOUR_ANSWER: &str = "What is your answer?";
 
-/// A card as Helios reads it aloud, from what stands on it and not from what the model says about it. It ends with a question that has neither "yes" nor "no" in
-/// it, or the first thing Helios hears could be itself.
+/// With "Only my voice", one word is too short to know somebody by.
+pub const LONGER_YES: &str = "I want to be sure that it is you. Please say: Yes, please do that for me now.";
+
+/// A card as Helios reads it aloud: all that stands on it, because whoever says yes may not be able to read the rest. It ends with a question that has
+/// neither "yes" nor "no" in it, or the first thing Helios hears could be itself.
 pub fn card_aloud(request: &helios_agent::Request) -> String {
-    let short = |text: &str| {
-        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        if text.chars().count() > 160 { format!("{}, and so on", text.chars().take(160).collect::<String>()) } else { text }
-    };
+    let plain = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut all = vec![request.title()];
-    all.extend(request.facts.iter().take(4).map(|fact| format!("{}: {}.", fact.name, short(&fact.value))));
-    all.extend(request.typed.as_deref().map(|text| format!("The text is: {}.", short(text))));
+    all.extend(Some(request.reason().to_string()).filter(|reason| !reason.is_empty()));
+    all.push(format!("App: {}.", plain(&request.app_name)));
+    all.extend(request.host.as_deref().map(|host| format!("Site: {}.", plain(host))));
+    all.extend(request.facts.iter().map(|fact| format!("{}: {}.", fact.name, plain(&fact.value))));
+    all.extend(request.typed.as_deref().map(|text| format!("The text is: {}.", plain(text))));
     all.push(if request.takes_a_hand() { TAKES_A_HAND } else { "Shall I do it?" }.into());
     all.join(" ")
 }

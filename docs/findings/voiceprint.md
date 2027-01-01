@@ -28,8 +28,9 @@ With one voiceprint it was 0.20:
 | 0.25 | 0 to 1.0 % | 92 to 95 % |
 | 0.30 | 0 to 1.7 % | 96 to 98 % |
 
-People who sound alike reach about 0.35. A copy of a voice made by a speaking model reaches 0.7 and more and is taken for the person. That is no way
-around an approval: those are given on the screen only.
+People who sound alike reach about 0.35. A copy of a voice made by a speaking model reaches 0.7 and more and is taken for the person. It is no way
+into an approval of anything that costs money, deletes or gives a secret away: those take a press. An ordinary card may be allowed by voice in a talk that began by
+voice, and with "Only my voice" it takes a sentence long enough to know the voice by. A good copy of the voice would get that far.
 
 ## Through a bad microphone
 

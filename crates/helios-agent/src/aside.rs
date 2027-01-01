@@ -22,6 +22,12 @@ pub enum Heard {
     Talk,
     /// While a task runs: the user gives it up and wants this done.
     Instead,
+    /// While a task runs: something else, for when it is over.
+    Afterwards,
+    /// While a task runs: something else that is to be done at once, and then the task goes on.
+    First,
+    /// While a task runs: the user gives it up and wants nothing else.
+    Drop,
     /// The sentence is not finished.
     Wait,
     /// Mumbling, thinking aloud, talking to somebody else.
@@ -29,8 +35,16 @@ pub enum Heard {
 }
 
 const KINDS: [(&str, Heard); 3] = [("go", Heard::Go), ("wait", Heard::Wait), ("ignore", Heard::Ignore)];
-const KINDS_AT_WORK: [(&str, Heard); 5] =
-    [("task", Heard::Go), ("talk", Heard::Talk), ("instead", Heard::Instead), ("wait", Heard::Wait), ("ignore", Heard::Ignore)];
+const KINDS_AT_WORK: [(&str, Heard); 8] = [
+    ("task", Heard::Go),
+    ("talk", Heard::Talk),
+    ("after", Heard::Afterwards),
+    ("first", Heard::First),
+    ("instead", Heard::Instead),
+    ("drop", Heard::Drop),
+    ("wait", Heard::Wait),
+    ("ignore", Heard::Ignore),
+];
 const PAST: [&str; 17] =
     ["done", "finished", "complete", "sent", "made", "put", "set", "wrote", "written", "found", "ran", "took", "got", "did", "gone", "saved", "ready"];
 const BETWEEN: [&str; 9] = ["all", "already", "also", "been", "have", "just", "now", "yes", "okay"];
@@ -42,17 +56,25 @@ const AT_WORK: &str = r#"A microphone is open for Helios, a voice assistant that
 You get the task and what the microphone has just heard. Decide what that was. Reply with JSON.
 task: it adds to the task or changes how it is done.
 talk: a question or small talk that can be answered while the task goes on.
+after: something else to do when this task is over.
+first: something else to do right now, before the task goes on. The task is still wanted.
 instead: the user gives this task up and wants something else done.
+drop: the user gives this task up and wants nothing else.
 wait: the sentence is not finished, more is coming.
 ignore: mumbling, thinking aloud, or talking to somebody else.
-If you are not sure between task and instead, choose task.
+If you are not sure between task and something else, choose task.
 Examples:
 "faster" -> {"heard":"task"}
 "use the other one" -> {"heard":"task"}
 "can you hear me" -> {"heard":"talk"}
 "what are you doing right now" -> {"heard":"talk"}
 "say something funny" -> {"heard":"talk"}
+"when you are done with that, make it dark" -> {"heard":"after"}
+"and after that, close everything" -> {"heard":"after"}
+"wait, first make it quieter" -> {"heard":"first"}
+"quickly do something else for me and then go on" -> {"heard":"first"}
 "forget that, do this instead" -> {"heard":"instead"}
+"I changed my mind, leave it" -> {"heard":"drop"}
 "and then also, um" -> {"heard":"wait"}
 "hmm where did I put that" -> {"heard":"ignore"}"#;
 const ANSWERS: &str = "You are Helios, a voice assistant. While you work on a task, the user says something to you. Answer in one or two \

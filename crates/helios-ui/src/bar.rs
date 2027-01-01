@@ -59,6 +59,7 @@ impl Bar {
         let previous = self.follow_up.as_ref().filter(|_| self.follows_up).map(|f| f.task.clone());
         let origin = if previous.is_some() { TaskOrigin::FollowUp } else { TaskOrigin::Typed };
         let task = NewTask {
+            is_between: false,
             request: request.into(),
             origin,
             attachments: std::mem::take(&mut self.files),

@@ -1120,3 +1120,17 @@ fn a_yes_to_cookies_that_costs_something_asks() {
     assert_ne!(check(SAFARI, click(), button("Accept all"), page).0, Level::Low);
     assert_eq!(check(SAFARI, click(), button("Close"), beside(&trap)), LOW, "the way out stays free");
 }
+
+/// What gives a card its name may hide that another rule applies as well.
+#[test]
+fn takes_a_hand_whichever_rule_has_decided() {
+    let hand = |app, label, change: fn(&mut Facts)| assessed(app, click(), button(label), change).takes_a_hand;
+    for label in ["Sign Out", "Install", "Delete Account", "Turn Off"] {
+        assert!(hand(SETTINGS, label, same), "{label} in the settings");
+        assert!(hand("com.example.notes", label, |facts| facts.is_unsure = true), "{label} when the rest could not be read");
+    }
+    assert!(hand("com.apple.Safari", "Buy now", page));
+    for label in ["Send", "Submit"] {
+        assert!(!hand("com.apple.mail", label, same), "{label}");
+    }
+}

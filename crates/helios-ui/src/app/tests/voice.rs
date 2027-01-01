@@ -416,7 +416,7 @@ fn a_talk_by_voice_is_allowed_by_voice() {
     let asked = b.request(Category::Send);
     b.hear();
     let said = b.hears_out();
-    assert!(said.starts_with("Send this message?") && said.contains("anna@example.com") && said.contains("Hi Anna"), "{said}");
+    assert!(said.starts_with("Send this message?") && ["Mail", "example.com", "anna@example.com", "Hi Anna"].iter().all(|part| said.contains(part)), "{said}");
     assert_eq!(b.orb().1, "Please say yes or no.");
     sleep(NO_ECHO);
     b.says("what is the weather like");
@@ -994,6 +994,32 @@ fn a_request_goes_and_an_unfinished_one_waits() {
     assert_eq!((b.seen().len(), b.orb().1.as_str()), (0, "open the"), "it keeps listening");
     b.says("browser");
     b.until("it runs", |b| b.seen().last() == Some(&("run", "open the browser".into())));
+}
+
+/// Three ways to change one's mind while a task runs.
+#[test]
+fn what_is_said_at_work_waits_comes_first_or_ends_it() {
+    let b = Bench::working("voice-after").talking();
+    let _judge = Judge::of(&b, "after", &[r#"{"heard":"after"}"#]);
+    b.says("after that open my mail");
+    b.until("it waits", |b| b.orb().1 == "I will do that afterwards.");
+    assert_eq!((b.seen().len(), b.stops()), (1, 0), "the task goes on alone");
+    b.end.send(Phase::Done("Done.".into())).unwrap();
+    b.until("then it is its turn", |b| b.seen().last() == Some(&("run", "after that open my mail".into())));
+
+    let b = Bench::working("voice-first").talking();
+    let _judge = Judge::of(&b, "first", &[r#"{"heard":"first"}"#]);
+    b.says("wait, first turn off the music");
+    b.until("it is handed over", |b| b.seen().last() == Some(&("add", "wait, first turn off the music".into())));
+    assert_eq!(b.stops(), 0);
+    b.hear();
+    b.until("and the task may go on", |b| b.hold().is_none());
+
+    let b = Bench::working("voice-drop-it").talking();
+    let _judge = Judge::of(&b, "drop-it", &[r#"{"heard":"drop"}"#]);
+    b.says("you know what, don't bother");
+    b.until("it is stopped", |b| b.stops() == 1);
+    assert!(b.voice.is_open(), "the talk goes on");
 }
 
 /// Nothing about it says that the model is missing. The words count.

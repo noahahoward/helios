@@ -506,6 +506,9 @@ impl Answers {
         let (mut told, mut is_unsure) = (vec![], false);
         for (at, words) in parts.iter().enumerate() {
             self.signal.check(stop)?;
+            if at > 0 {
+                self.do_between(stop, report)?;
+            }
             // What was opened by the part before is where this one begins, if the user has named it. Whatever else has come to the
             // front meanwhile is not where they have asked from, and that would count as a yes to working there.
             let is_theirs = |app: &App| app.pid != screen.hand.own_pid && !is_own(app.pid) && tools::is_named(&app.name, &task.request);
@@ -1116,6 +1119,10 @@ impl Answers {
                 self.journal.note("user", || format!("(instead) {words}"));
                 record.note(&format!("The user wanted this instead: {words}"));
             }
+            if let Some(line) = self.do_between(stop, report)? {
+                record.has_begun = true; // nobody else would hear of it
+                say_more(&mut messages, &line);
+            }
             let said = by_user.len();
             outside |= self.take_additions(&mut messages, &mut by_user, engine.recipient().is_none() && engine.sees());
             if by_user.len() > said {
@@ -1300,6 +1307,10 @@ impl Answers {
                 let meant = helios_actions::Choices::meant(&json).map(String::from);
                 Some((say, choices.read(&json)?.ok()?, meant, helios_actions::Choices::then(&json).to_vec()))
             });
+            // "First do this" came while the model was choosing. The step waits, and is chosen anew after that.
+            if action.is_some() && self.something_comes_first() {
+                continue;
+            }
             if let (Some((say, step, meant, then)), Some(sits)) = (action, &mut seat) {
                 sits.meant = meant;
                 (failures, has_to_act) = (0, false);
@@ -1329,7 +1340,8 @@ impl Answers {
                 sits.look_briefly(true);
                 for next in &then {
                     self.signal.check(stop)?;
-                    if !sits.went_well() || sits.work.was_told_no() || sits.instead(&by_user).is_some() || !sits.may_go_on(stop) {
+                    if self.something_comes_first() || !sits.went_well() || sits.work.was_told_no() || sits.instead(&by_user).is_some() || !sits.may_go_on(stop)
+                    {
                         break;
                     }
                     let Ok(window) = sits.look(report, stop) else { break };
@@ -1949,7 +1961,7 @@ impl Answers {
     fn take_additions(&self, messages: &mut [Message], by_user: &mut String, may_show: bool) -> bool {
         let mut added = lock(&self.added);
         let mut has_picture = false;
-        let fits = |addition: &mut NewTask| addition.attachments.is_empty() && (may_show || addition.camera.is_none());
+        let fits = |addition: &mut NewTask| !addition.is_between && addition.attachments.is_empty() && (may_show || addition.camera.is_none());
         while let Some(addition) = added.as_mut().and_then(|added| added.pop_front_if(fits)) {
             let words = format!("The user adds: {}", addition.request);
             match addition.camera {
@@ -1971,12 +1983,45 @@ impl Answers {
         has_picture
     }
 
+    fn something_comes_first(&self) -> bool {
+        lock(&self.added).as_ref().is_some_and(|added| added.iter().any(|addition| addition.is_between))
+    }
+
+    /// What the user wants done before this task goes on. It is a task of its own, with its own look at the screen and its own cards. What is told here
+    /// is for the task that waited: that it was interrupted, in the words of the user, and nothing of what came of it.
+    fn do_between(&self, stop: StopToken, report: &dyn Fn(Phase)) -> Result<Option<String>, Problem> {
+        let next = || {
+            let mut added = lock(&self.added);
+            let added = added.as_mut()?;
+            let at = added.iter().position(|addition| addition.is_between)?;
+            added.remove(at)
+        };
+        let mut done = vec![];
+        while let Some(task) = next() {
+            self.journal.note("helios", || format!("first this, then it goes on: {}", task.request));
+            let text = match self.in_turn(&task, stop, report) {
+                Ok(Phase::Done(text) | Phase::Unconfirmed(text) | Phase::NotDone(text)) => text,
+                Ok(_) => String::new(),
+                Err(problem) if problem.code == ErrorCode::Stopped => return Err(problem),
+                Err(problem) => problem.message(),
+            };
+            report(Phase::Answering(text));
+            done.push(task.request);
+        }
+        Ok((!done.is_empty()).then(|| {
+            format!(
+                "In between the user wanted something else, and that is over: {}. It is no part of this task. The screen may have changed. Go on with this task.",
+                done.join(" / ")
+            )
+        }))
+    }
+
     /// The same for a game, or for something that is watched: only what is about it. The rest stays and is done afterwards.
     fn said_meanwhile(&self, is_about: &dyn Fn(&str) -> bool) -> Vec<String> {
         let mut said = vec![];
         if let Some(added) = lock(&self.added).as_mut() {
             added.retain(|addition| {
-                let is_for_this = addition.attachments.is_empty() && is_about(&addition.request);
+                let is_for_this = !addition.is_between && addition.attachments.is_empty() && is_about(&addition.request);
                 if is_for_this {
                     said.push(addition.request.clone());
                 }
@@ -2245,7 +2290,7 @@ fn is_a_step(call: &Call) -> bool {
 }
 
 fn step_request(call: &Call) -> approval::Request {
-    let assessment = Assessment { level: Level::Ask, category: Category::Nothing, rule: crate::act::EVERY_STEP, always_asks: false };
+    let assessment = Assessment { level: Level::Ask, category: Category::Nothing, rule: crate::act::EVERY_STEP, always_asks: false, takes_a_hand: false };
     let facts = vec![approval::Fact { name: "Step", value: call.plain() }];
     approval::Request {
         task: helios_core::id::TaskId::new(),

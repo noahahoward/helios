@@ -58,6 +58,9 @@ pub struct Assessment {
     /// One of the rules says that it may cost money, give away a secret or delete something, whichever of them has decided. That is asked
     /// about with full autonomy as well.
     pub always_asks: bool,
+    /// One of the rules, whichever of them has decided, says that it buys, deletes, gives away a secret, installs or runs something, or ends an
+    /// account. Only a hand may allow that, and no voice.
+    pub takes_a_hand: bool,
 }
 
 /// A control as it really is on the screen.
@@ -623,7 +626,7 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
         ask(!is_content && takes_away && agrees, "yes to a question that deletes", Delete);
         ask(!is_content && agrees && is_half_read, "yes to a question nobody has read to its end", Category::Unknown);
         ask(hits(words::INSTALL) || hits(foreign::INSTALL), "says install", Install);
-        ask(hits(words::ACCOUNT), "says turn off", Security);
+        ask(hits(words::ACCOUNT), ENDS_IT, Security);
         ask(!is_switch && hits(words::SUBMIT) && (in_page || group == Some(Group::Browser) || facts.has_typed_here), "says submit", Submit);
     }
     ask(!is_content && facts.in_dialog && is_half_read && !is_way_out, "a dialog nobody has read to its end", Category::Unknown);
@@ -634,11 +637,7 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
     let may_do_much = in_page || facts.in_dialog || role == Role::MenuItem || matches!(group, Some(Group::Mail | Group::Messaging | Group::Browser));
     ask(!facts.is_english && !is_only_name && may_do_much && !is_way_abroad && !is_harmless_abroad, "another language", Category::Unknown);
     ask(is_finder(facts) && matches!(role, Role::MenuItem | Role::SeenText) && !finder_knows(facts, name.label), "an item in Finder", Install);
-    ask(
-        matches!(group, Some(Group::Browser | Group::Mail | Group::Messaging)) && !in_page && hits("open|upload|choose|attach"),
-        "a file goes out or opens",
-        Share,
-    );
+    ask(matches!(group, Some(Group::Browser | Group::Mail | Group::Messaging)) && !in_page && hits("open|upload|choose|attach"), A_FILE, Share);
     found
 }
 
@@ -793,6 +792,19 @@ fn must_ask(facts: &Facts, found: &[Found]) -> bool {
         || has(&[Category::Unknown, Category::Submit]) && (facts.nearby.iter().any(says_price) || facts.dialog.iter().any(says_price))
 }
 
+const A_FILE: &str = "a file goes out or opens";
+const ENDS_IT: &str = "says turn off";
+
+/// What the owner of the computer wants to be allowed by hand only. Every rule that applies counts, not only the one that gives the card its name: a button
+/// that says "Sign out" is also a part of the system settings.
+fn takes_a_hand(facts: &Facts, found: &[Found], category: Category) -> bool {
+    let for_a_hand =
+        |category: Category| matches!(category, Category::Purchase | Category::Delete | Category::Credential | Category::Install | Category::Terminal);
+    // A file the user has asked to attach is no secret. Everything else of this kind is.
+    let without_files: Vec<Found> = found.iter().copied().filter(|(rule, ..)| *rule != A_FILE).collect();
+    for_a_hand(category) || without_files.iter().any(|(rule, _, category)| for_a_hand(*category) || *rule == ENDS_IT) || must_ask(facts, &without_files)
+}
+
 /// Whether everybody knows what a control with this name does, and that it does no harm.
 pub fn is_known_harmless(name: &str) -> bool {
     is(words::without_key(name), words::PAGE_HARMLESS)
@@ -828,12 +840,21 @@ pub fn assess(facts: &Facts) -> Assessment {
     found.extend(effects.iter().flat_map(|effect| judge(facts, effect)));
     let first = |level, for_task| found.iter().find(|(_, found, category)| *found == level && category.can_be_allowed_for_task() == for_task);
     let decides = first(Level::Never, false).or_else(|| first(Level::Ask, false)).or_else(|| first(Level::Ask, true));
-    decides.map_or(Assessment { level: Level::Low, category: Category::Nothing, rule: "harmless", always_asks: false }, |(rule, level, category)| {
-        // Only where nothing better is known than that it hands something in, or that nobody knows.
-        let is_vague = *level == Level::Ask && matches!(category, Category::Submit | Category::Unknown);
-        let category = kind_abroad(&effects).filter(|_| is_vague).unwrap_or(*category);
-        Assessment { level: *level, category, rule, always_asks: must_ask(facts, &found) || matches!(category, Category::Purchase | Category::Delete) }
-    })
+    decides.map_or(
+        Assessment { level: Level::Low, category: Category::Nothing, rule: "harmless", always_asks: false, takes_a_hand: false },
+        |(rule, level, category)| {
+            // Only where nothing better is known than that it hands something in, or that nobody knows.
+            let is_vague = *level == Level::Ask && matches!(category, Category::Submit | Category::Unknown);
+            let category = kind_abroad(&effects).filter(|_| is_vague).unwrap_or(*category);
+            Assessment {
+                level: *level,
+                category,
+                rule,
+                always_asks: must_ask(facts, &found) || matches!(category, Category::Purchase | Category::Delete),
+                takes_a_hand: takes_a_hand(facts, &found, category),
+            }
+        },
+    )
 }
 
 #[cfg(test)]

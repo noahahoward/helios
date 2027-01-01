@@ -56,6 +56,8 @@ pub struct NewTask {
     pub previous: Option<TaskId>,
     /// The app that was in front when the user asked. The task starts there.
     pub starting_app: Option<App>,
+    /// Added to a task that runs, but not for it: this is done at once, and then that task goes on.
+    pub is_between: bool,
 }
 
 impl NewTask {

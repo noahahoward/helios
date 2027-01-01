@@ -456,6 +456,16 @@ impl App {
                 note(if model.activity().phase == Phase::Paused { "Noted. Say “continue” to go on." } else { "Noted." });
                 model.add(task);
             }
+            Order::Afterwards(words) => {
+                let task = self.spoken(words);
+                note(words::AFTERWARDS);
+                self.model.borrow_mut().send(task);
+            }
+            Order::First(words) => {
+                let task = NewTask { is_between: true, ..self.spoken(words) };
+                note(words::FIRST);
+                self.model.borrow_mut().add(task);
+            }
             Order::Answer(words) => {
                 let card = self.approvals.card().filter(|card| matches!(card.asks, Asks::Question(_)));
                 if !card.is_some_and(|card| self.approvals.reply(card.number, Reply::Words(words))) {
@@ -489,6 +499,10 @@ impl App {
                 }
             }
             Order::YesOrNo => self.ask_yes_or_no(voice),
+            Order::LongerYes => {
+                note(words::LONGER_YES);
+                self.say(helios_voice::Reply::Question, words::LONGER_YES, true);
+            }
             Order::Failed(problem) => self.voice_failed(problem),
         }
         self.refresh();

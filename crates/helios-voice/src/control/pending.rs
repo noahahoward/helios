@@ -15,6 +15,12 @@ pub enum Judged {
     Talk,
     /// The task is given up for this.
     Instead,
+    /// To be done when the task is over.
+    Afterwards,
+    /// To be done at once, and then the task goes on.
+    First,
+    /// The task is given up, and nothing else is wanted.
+    Drop,
 }
 
 pub(super) struct Pending {
@@ -26,6 +32,8 @@ pub(super) struct Pending {
     cut_off: Vec<String>,
     /// A card asked for a yes while these words were under way, so they are not acted on.
     saw_approval: bool,
+    /// For Helios beyond doubt. Only what it is for the task is asked.
+    is_meant: bool,
 }
 
 impl VoiceControl {
@@ -57,7 +65,23 @@ impl VoiceControl {
         let mut pending = self.pending.take()?;
         match judged {
             // Whatever they were for: with a card open meanwhile, the answer is on the screen.
-            Judged::Go | Judged::Talk | Judged::Instead if pending.saw_approval => return Some(self.go(&pending)),
+            Judged::Go | Judged::Talk | Judged::Instead | Judged::Afterwards | Judged::First if pending.saw_approval => return Some(self.go(&pending)),
+            // The task is over by now, so there is nothing to put it before or behind.
+            Judged::Afterwards | Judged::First if self.scene == Scene::Idle => return Some(self.go(&pending)),
+            // The key was let go, or the name was said: that is a whole sentence, and for Helios.
+            Judged::Ignore | Judged::Wait if pending.is_meant => return Some(self.go(&pending)),
+            Judged::Afterwards => {
+                self.settle_hold();
+                return Some(Order::Afterwards(pending.words));
+            }
+            Judged::First => {
+                self.pause_task(); // until it is handed over
+                return Some(Order::First(pending.words));
+            }
+            Judged::Drop => {
+                self.pause_task();
+                return Some(Order::Command(Command::Stop));
+            }
             Judged::Go => return Some(self.go(&pending)),
             Judged::Instead => {
                 self.pause_task();
@@ -107,10 +131,11 @@ impl VoiceControl {
     /// Words that are no command, joined to those that wait.
     /// `is_meant` for Helios beyond doubt, so nobody is asked.
     pub(super) fn sort(&mut self, text: &str, cut_off: Vec<String>, is_meant: bool, now: Instant) -> Order {
-        let mut pending = Pending { words: text.into(), judge: None, since: now, cut_off, saw_approval: self.scene == Scene::Approval };
+        let mut pending = Pending { words: text.into(), judge: None, since: now, cut_off, saw_approval: self.scene == Scene::Approval, is_meant };
         if let Some(before) = self.pending.take() {
             pending.words = format!("{} {text}", before.words);
             pending.saw_approval |= before.saw_approval;
+            pending.is_meant |= before.is_meant;
             if pending.cut_off.is_empty() {
                 pending.cut_off = before.cut_off;
             }
@@ -119,7 +144,8 @@ impl VoiceControl {
         if self.scene == Scene::Question && !pending.saw_approval {
             return Order::Answer(pending.words);
         }
-        if is_meant || !self.can_judge || self.expects_answer || pending.saw_approval {
+        // While a task runs, it still has to be found out whether it belongs to it, comes after it or replaces it.
+        if is_meant && self.scene != Scene::Working || !self.can_judge || self.expects_answer || pending.saw_approval {
             return self.go(&pending);
         }
         self.judgements += 1;

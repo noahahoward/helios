@@ -82,6 +82,11 @@ impl Acquaintance {
         state.user.is_some() && !state.lost
     }
 
+    /// The user has read their sentences, so that only their voice counts, whether it can be compared right now or not.
+    pub fn has_user(&self) -> bool {
+        self.state().user.is_some()
+    }
+
     pub fn has_net(&self) -> bool {
         self.state().net.is_some()
     }

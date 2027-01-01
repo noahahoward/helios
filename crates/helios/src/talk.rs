@@ -622,6 +622,24 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     } else {
         own.iter().map(|words| (words.as_str(), (|_, _| true) as Check)).collect()
     };
+    if own == ["judge-work"] {
+        let signal = StopSignal::default();
+        keeper.open();
+        keeper.ready((&signal, signal.token()))?;
+        let aside = helios_agent::aside::Aside::new(keeper.clone(), settings.clone());
+        let mut right = 0;
+        for (task, words, wanted) in AT_WORK {
+            let began = std::time::Instant::now();
+            let heard = aside.judge(words, Some(task), (&signal, signal.token()));
+            let is_right = heard.is_some_and(|heard| wanted.contains(&heard));
+            right += usize::from(is_right);
+            lines += &format!("{} {heard:?} in {} ms  {words}   [{task}]\n", if is_right { "ok    " } else { "WRONG " }, began.elapsed().as_millis());
+        }
+        lines += &format!("{right} of {}\n", AT_WORK.len());
+        fs::write(&report, &lines)?;
+        keeper.end();
+        return Ok(());
+    }
     if own == ["judge"] {
         // All of these are for Helios, and none of those.
         let signal = StopSignal::default();
@@ -766,3 +784,48 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let _ = fs::remove_dir_all(folder);
     Ok(())
 }
+
+use helios_agent::aside::Heard;
+/// What somebody says while Helios is busy, and what it may be taken for. None of these sentences stands in the rules the model gets.
+const AT_WORK: [(&str, &str, &[Heard]); 40] = [
+    ("write a mail to Anna that I am late", "after that open YouTube", &[Heard::Afterwards]),
+    ("write a mail to Anna that I am late", "once you've sent it, play some music", &[Heard::Afterwards]),
+    ("sort my photos by year", "then when that's finished show me the weather", &[Heard::Afterwards]),
+    ("find a recipe for lasagna", "next, open my calendar", &[Heard::Afterwards]),
+    ("find a recipe for lasagna", "and later remind me to call the doctor", &[Heard::Afterwards, Heard::Go]),
+    ("play a video about trains", "afterwards turn the volume down", &[Heard::Afterwards]),
+    ("rename the files on my desktop", "when you're finished close the window", &[Heard::Afterwards, Heard::Go]),
+    ("find a recipe for lasagna", "hang on, turn the music off first", &[Heard::First]),
+    ("sort my photos by year", "before you continue, open the front door camera", &[Heard::First]),
+    ("write a mail to Anna that I am late", "one second, pause the video first and then keep going", &[Heard::First]),
+    ("rename the files on my desktop", "quick, mute the sound, then carry on", &[Heard::First]),
+    ("book a table for two", "first check my calendar for tonight", &[Heard::First, Heard::Go]),
+    ("play a video about trains", "do me a favor first, make the text bigger", &[Heard::First]),
+    ("find a recipe for lasagna", "no, scratch that, look for pizza", &[Heard::Instead, Heard::Go]),
+    ("open my mail", "actually open my calendar instead", &[Heard::Instead]),
+    ("play a video about trains", "leave that, I'd rather hear some jazz", &[Heard::Instead]),
+    ("sort my photos by year", "stop doing that and open Safari", &[Heard::Instead]),
+    ("write a mail to Anna that I am late", "forget the mail, call her", &[Heard::Instead]),
+    ("sort my photos by year", "scratch that, I don't need it", &[Heard::Drop]),
+    ("write a mail to Anna that I am late", "you know what, don't bother", &[Heard::Drop]),
+    ("rename the files on my desktop", "I don't want that anymore", &[Heard::Drop]),
+    ("find a recipe for lasagna", "never mind the recipe", &[Heard::Drop]),
+    ("play a video about trains", "please don't do it", &[Heard::Drop]),
+    ("write a mail to Anna that I am late", "say that I'm sorry too", &[Heard::Go]),
+    ("write a mail to Anna that I am late", "and put Ben in copy", &[Heard::Go]),
+    ("find a recipe for lasagna", "without meat", &[Heard::Go]),
+    ("play a video about trains", "a longer one", &[Heard::Go]),
+    ("rename the files on my desktop", "only the pictures", &[Heard::Go]),
+    ("sort my photos by year", "by month would be better", &[Heard::Go]),
+    ("book a table for two", "make it three people", &[Heard::Go]),
+    ("open my mail", "the one from my sister", &[Heard::Go]),
+    ("sort my photos by year", "how long will it take", &[Heard::Talk]),
+    ("find a recipe for lasagna", "are you still there", &[Heard::Talk]),
+    ("write a mail to Anna that I am late", "what's the capital of Peru", &[Heard::Talk]),
+    ("rename the files on my desktop", "did it work", &[Heard::Talk]),
+    ("find a recipe for lasagna", "and then could you", &[Heard::Wait]),
+    ("play a video about trains", "no not that, the", &[Heard::Wait]),
+    ("sort my photos by year", "dinner is ready, come down", &[Heard::Ignore]),
+    ("write a mail to Anna that I am late", "honey where are my glasses", &[Heard::Ignore]),
+    ("open my mail", "yes mom I'll be there at six", &[Heard::Ignore]),
+];

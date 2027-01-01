@@ -8,8 +8,8 @@ what has changed for the user goes into `CHANGELOG.md`.
 Ideas from [BUA Dive](https://github.com/AliSharjeell/BUADive) (MIT), to be built our own way on the planner:
 
 - [ ] **Begin while the user still speaks:** an app that is named first is opened early. Still missing: a new tab, and trying it with a real voice.
-- [ ] **Change one's mind.** "Scratch that" drops what runs, "after that…" puts something behind it, and an order in between is done first and then the
-      old one goes on where it was, after a new look at the screen.
+- [ ] **Changing one's mind** ("scratch that", "after that…", "first do this") with a real voice and on a real screen. So far the model sorts 39 of 40 such sentences
+      right, and the rest is tested with a pretended screen.
 
 And:
 

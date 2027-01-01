@@ -13,6 +13,12 @@ const COMMANDS: &[(&str, Command)] = &[
     ("cancel", Command::Stop),
     ("never mind", Command::Stop),
     ("nevermind", Command::Stop),
+    ("scratch that", Command::Stop),
+    ("forget it", Command::Stop),
+    ("forget that", Command::Stop),
+    ("cancel that", Command::Stop),
+    ("stop that", Command::Stop),
+    ("stop it", Command::Stop),
     ("pause", Command::Pause),
     ("wait", Command::Pause),
     ("hold on", Command::Pause),
@@ -88,8 +94,8 @@ pub(crate) fn consent(text: &str) -> Consent {
     const YES: [&str; 5] = ["yes", "yeah", "yep", "yup", "yea"];
     const NO: [&str; 4] = ["no", "nope", "nah", "dont"];
     // They may stand beside either and mean nothing of their own.
-    const BESIDE: [&str; 17] =
-        ["please", "do", "it", "that", "this", "send", "allow", "go", "ahead", "thanks", "thank", "you", "now", "just", "helios", "hey", "sure"];
+    const BESIDE: [&str; 19] =
+        ["please", "do", "it", "that", "this", "send", "allow", "go", "ahead", "thanks", "thank", "you", "now", "just", "helios", "hey", "sure", "for", "me"];
     let words = plain(text);
     let all: Vec<&str> = words.iter().map(String::as_str).filter(|word| !FILLERS.contains(word)).collect();
     let has = |list: &[&str]| all.iter().any(|word| list.contains(word));

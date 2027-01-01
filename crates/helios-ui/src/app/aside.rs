@@ -61,6 +61,9 @@ impl Beside {
                 Some(Heard::Ignore) => Judged::Ignore,
                 Some(Heard::Talk) => Judged::Talk,
                 Some(Heard::Instead) => Judged::Instead,
+                Some(Heard::Afterwards) => Judged::Afterwards,
+                Some(Heard::First) => Judged::First,
+                Some(Heard::Drop) => Judged::Drop,
             };
             tell(&send, Back::Judged(number, judged));
         });

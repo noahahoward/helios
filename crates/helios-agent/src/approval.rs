@@ -97,10 +97,8 @@ impl Request {
     /// Only a hand may allow this, and no voice. The owner has said so for buying, deleting and passwords. What runs or installs something, or ends
     /// an account, is as hard to take back.
     pub fn takes_a_hand(&self) -> bool {
-        let Assessment { category, always_asks, rule, .. } = self.assessment;
-        matches!(category, Category::Purchase | Category::Delete | Category::Credential | Category::Install | Category::Terminal)
-            || rule == "says turn off"
-            || always_asks && category != Category::Files // those can be undone
+        self.assessment.takes_a_hand
+            || matches!(self.category(), Category::Purchase | Category::Delete | Category::Credential | Category::Install | Category::Terminal)
     }
 
     /// One more sentence where the title does not say why Helios asks.
@@ -622,7 +620,7 @@ mod tests {
         fn request(&self, category: Category, app: &str) -> Request {
             Request {
                 task: self.task.clone(),
-                assessment: Assessment { level: Level::Ask, category, rule: "R00", always_asks: false },
+                assessment: Assessment { level: Level::Ask, category, rule: "R00", always_asks: false, takes_a_hand: false },
                 app: AppId(app.into()),
                 app_name: app.into(),
                 in_web_page: false,
@@ -678,19 +676,15 @@ mod tests {
     #[test]
     fn what_cannot_be_taken_back_takes_a_hand() {
         let b = Bench::new();
-        let by = |category, rule, always_asks| {
-            let request = b.request(category, "Mail");
-            Request { assessment: Assessment { rule, always_asks, ..request.assessment }, ..request }.takes_a_hand()
-        };
         for category in [Category::Purchase, Category::Delete, Category::Credential, Category::Install, Category::Terminal] {
-            assert!(by(category, "R00", false), "{category:?}");
+            assert!(b.request(category, "Mail").takes_a_hand(), "{category:?}");
         }
-        assert!(by(Category::Submit, "says submit", true), "a form with a price beside it");
-        assert!(by(Category::Security, "says turn off", false), "signs out or closes an account");
-        for category in [Category::Send, Category::Submit, Category::NewApp, Category::Share, Category::Security, Category::Nothing, Category::Unknown] {
-            assert!(!by(category, "R00", false), "{category:?}");
+        for category in [Category::Send, Category::Submit, Category::NewApp, Category::Share, Category::Security, Category::Files, Category::Unknown] {
+            let request = b.request(category, "Mail");
+            assert!(!request.takes_a_hand(), "{category:?}");
+            let assessment = Assessment { takes_a_hand: true, ..request.assessment };
+            assert!(Request { assessment, ..request }.takes_a_hand(), "another rule says so");
         }
-        assert!(!by(Category::Files, "Rename 3 files", true), "that can be undone");
     }
 
     #[test]
@@ -1020,7 +1014,8 @@ mod tests {
     fn what_helios_never_does_is_not_even_asked() {
         let b = Bench::new();
         for (level, category) in [(Level::Never, Category::Security), (Level::Never, Category::Credential), (Level::Low, Category::Nothing)] {
-            let request = Request { assessment: Assessment { level, category, rule: "R03", always_asks: false }, ..b.request(category, "safari") };
+            let request =
+                Request { assessment: Assessment { level, category, rule: "R03", always_asks: false, takes_a_hand: false }, ..b.request(category, "safari") };
             assert_eq!(b.approvals.ask(request, b.signal.token()), Answer::No);
         }
         assert_eq!(b.approvals.0.state().last, 0);

@@ -1681,3 +1681,77 @@ fn a_strangers_yes_is_none_and_neither_is_that_of_helios() {
     rig.words(1, "yes", true);
     assert!(!rig.orders.iter().any(|order| matches!(order, Order::Allowed(_))), "{:?}", rig.orders);
 }
+
+/// The recogniser never said that these were all the words. "Yes" could have been "yes, but not to Ben".
+#[test]
+fn a_yes_that_was_not_heard_to_its_end_allows_nothing() {
+    let mut rig = at_a_card(5);
+    rig.sound(VOICE, 400);
+    rig.words(1, "yes", false);
+    rig.sound(QUIET, 720 + FINAL_WORDS.as_millis() as u32 + 100);
+    assert_eq!(std::mem::take(&mut rig.orders), [Order::YesOrNo]);
+}
+
+#[test]
+fn with_only_my_voice_a_yes_has_to_be_long_enough_to_know_the_voice() {
+    let says = |text: &str, by| {
+        let (mut rig, _) = only_mine(&["desk"]);
+        rig.control.set_scene(Scene::Consent(3));
+        rig.sound(VOICE, 400);
+        rig.sound(QUIET, 720);
+        rig.words_by(1, text, true, by);
+        std::mem::take(&mut rig.orders)
+    };
+    assert_eq!(says("yes", By::Unknown), [Order::LongerYes]);
+    assert_eq!(says("Yes, please do that for me now.", By::User), [Order::Allowed(3)]);
+    assert_eq!(says("Yes, please do that for me now.", By::SomebodyElse), [Order::SomebodyElse]);
+    assert_eq!(says("no", By::Unknown), [Order::Refused(3, None)], "a no harms nobody");
+}
+
+#[test]
+fn what_is_said_at_work_can_come_after_it_or_before_it_or_end_it() {
+    let at_work = |judged, words: &str| {
+        let mut rig = judging();
+        rig.control.set_scene(Scene::Working);
+        assert_eq!(rig.says(1, words), judge(1, words));
+        (rig.judged(1, judged), rig.hold())
+    };
+    let after = "after that, open my mail";
+    assert_eq!(at_work(Judged::Afterwards, after), (vec![Order::Afterwards(after.into())], None));
+    let first = "wait, first turn the music off";
+    assert_eq!(at_work(Judged::First, first), (vec![Order::First(first.into())], Some(Hold::Voice)));
+    let drop = "I changed my mind, leave it";
+    assert_eq!(at_work(Judged::Drop, drop), (vec![Order::Command(Command::Stop)], Some(Hold::Voice)));
+    // The task has ended while it was judged: then it is an order like any other.
+    let mut rig = judging();
+    rig.control.set_scene(Scene::Working);
+    rig.says(1, after);
+    rig.control.set_scene(Scene::Idle);
+    assert_eq!(rig.judged(1, Judged::Afterwards), [Order::NewTask(after.into())]);
+    let mut rig = Rig::new(true);
+    rig.control.set_scene(Scene::Working);
+    assert_eq!(rig.says(1, "scratch that"), [Order::Command(Command::Stop)], "that needs no model");
+}
+
+/// With the key down it is for Helios, but it may still come after the task. It is never dropped.
+#[test]
+fn what_is_certainly_for_helios_is_sorted_at_work_and_never_ignored() {
+    let mut rig = judging();
+    rig.control.set_scene(Scene::Working);
+    rig.press();
+    rig.sound(VOICE, 400);
+    rig.control.release(rig.now);
+    rig.words(1, "make it blue", true);
+    assert_eq!(std::mem::take(&mut rig.orders), judge(1, "make it blue"));
+    assert_eq!(rig.judged(1, Judged::Ignore), [Order::AddToTask("make it blue".into())]);
+    // Nobody judges in time, and the microphone is closed again.
+    let mut rig = Rig::off();
+    rig.control.set_can_judge(true);
+    rig.control.set_scene(Scene::Working);
+    rig.press();
+    rig.sound(VOICE, 400);
+    rig.let_go_of_the_key();
+    rig.words(1, "make it blue", true);
+    assert_eq!(std::mem::take(&mut rig.orders), judge(1, "make it blue"));
+    assert_eq!(rig.control.tick(rig.now + JUDGE_LIMIT), Some(Order::AddToTask("make it blue".into())));
+}

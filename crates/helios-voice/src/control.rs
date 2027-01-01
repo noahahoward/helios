@@ -94,12 +94,18 @@ pub enum Order {
     SomebodyElse,
     /// These words were read aloud so that Helios learns the voice. They are no order, whatever they say.
     Read(String),
+    /// To be done when the running task is over.
+    Afterwards(String),
+    /// To be done now, and then the running task goes on where it was.
+    First(String),
     /// Show "Please confirm on the screen."
     ConfirmOnScreen,
     /// A clear yes to the card with this number.
     Allowed(u64),
     /// A clear no, perhaps with what to do instead.
     Refused(u64, Option<String>),
+    /// A yes, but nobody can tell whether it was the voice of the user. Ask for a longer one.
+    LongerYes,
     /// Something else was said to a card. Ask for a yes or a no.
     YesOrNo,
     /// If the microphone or the listening failed, voice is off now.
@@ -665,7 +671,7 @@ impl VoiceControl {
             Ok(words) => {
                 self.utterances[at].words = words.text;
                 if words.is_final {
-                    return self.settle(at, words.by, now);
+                    return self.settle(at, Some(words.by), now);
                 }
                 self.notice_somebody(now);
                 None
@@ -674,7 +680,9 @@ impl VoiceControl {
     }
 
     /// The utterance is complete.
-    fn settle(&mut self, at: usize, by: By, now: Instant) -> Option<Order> {
+    /// `by`: who said it. None if the dictation never said that these are all the words.
+    fn settle(&mut self, at: usize, by: Option<By>, now: Instant) -> Option<Order> {
+        let (is_final, by) = (by.is_some(), by.unwrap_or_default());
         let one = self.utterances.remove(at);
         let text = one.words.trim();
         self.has_heard |= !text.is_empty();
@@ -786,6 +794,9 @@ impl VoiceControl {
             let is_for_it = one.for_card == Some(number) && !(is_near && !is_person);
             return Some(match consent(text) {
                 _ if !is_for_it => Order::YesOrNo,
+                Consent::Yes if !is_final => Order::YesOrNo,
+                // The user wants only their own voice to count, and one word is too short to know it by.
+                Consent::Yes if self.knows.has_user() && !one.is_held && !matches!(by, By::User | By::CertainlyUser) => Order::LongerYes,
                 Consent::Yes => Order::Allowed(number),
                 Consent::No => Order::Refused(number, None),
                 Consent::Instead(words) => Order::Refused(number, Some(words)),
@@ -852,13 +863,13 @@ impl VoiceControl {
         }
         let waits = |one: &Utterance| one.ended.is_some_and(|ended| now.duration_since(ended) > FINAL_WORDS);
         if let Some(at) = self.utterances.iter().position(waits) {
-            return self.settle(at, By::Unknown, now);
-        }
-        if is_closed {
-            return None;
+            return self.settle(at, None, now); // the sentence may have gone on
         }
         if let Some(order) = self.overdue(now) {
             return Some(order);
+        }
+        if is_closed {
+            return None;
         }
         let is_busy = self.pending.is_some()
             || self.speech.is_some()

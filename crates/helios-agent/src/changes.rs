@@ -52,7 +52,7 @@ fn not(why: impl ToString) -> Came {
 
 /// The words on the card are the title, so they stand in the rule.
 fn assessment(rule: &'static str) -> Assessment {
-    Assessment { level: Level::Ask, category: Category::Files, rule, always_asks: true }
+    Assessment { level: Level::Ask, category: Category::Files, rule, always_asks: true, takes_a_hand: false }
 }
 
 fn shown(path: &Path) -> String {
