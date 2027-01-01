@@ -156,7 +156,7 @@ fn info(pid: i32) -> Option<[u32; INFO_NUMBERS]> {
     (written == size).then_some(info)
 }
 
-fn path_of(pid: i32) -> Option<PathBuf> {
+pub(crate) fn path_of(pid: i32) -> Option<PathBuf> {
     let mut path = [0u8; PATH_BYTES];
     // SAFETY: the buffer is as large as said.
     let length = unsafe { proc_pidpath(pid, path.as_mut_ptr().cast(), PATH_BYTES as u32) };

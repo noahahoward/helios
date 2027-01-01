@@ -10,6 +10,10 @@ use std::{
 
 /// Seconds a mark stays. Longer than usual: the user has to read the answer, find the place and go there.
 const SHOWN_FOR: f64 = 15.0;
+/// How often the system is asked whether it has a question on the screen, and how old the last answer may be before the
+/// marks are hidden until there is a new one.
+const ASKS_EVERY: Duration = Duration::from_millis(125);
+const OLD_AFTER: Duration = Duration::from_millis(500);
 
 /// What the follower has seen so far.
 struct Seen {
@@ -20,8 +24,6 @@ struct Seen {
     ended: u64,
     is_wanted: bool,
     is_over: bool,
-    /// The system has a question on the screen. Then these marks are done with.
-    is_asked: bool,
 }
 
 #[derive(Clone)]
@@ -33,8 +35,8 @@ impl Follower {
     }
 
     /// Looks again and again until it is dropped. A look that hangs keeps only this thread, which nobody waits for.
-    fn new(places: Vec<Option<Place>>, mut looks: Vec<Look>, around: Arc<dyn Surroundings>) -> Self {
-        let seen = Seen { places, begun: 0, ended: 0, is_wanted: false, is_over: false, is_asked: false };
+    fn new(places: Vec<Option<Place>>, mut looks: Vec<Look>) -> Self {
+        let seen = Seen { places, begun: 0, ended: 0, is_wanted: false, is_over: false };
         let follower = Self(Arc::new((Mutex::new(seen), Condvar::new())));
         let me = follower.clone();
         thread::spawn(move || {
@@ -42,14 +44,6 @@ impl Follower {
             while !seen.is_over {
                 seen.begun += 1;
                 seen.is_wanted = false;
-                // Before anything else of a round: nothing of Helios may lie beside a question of the system, whoever caused it.
-                drop(seen);
-                let is_asked = around.system_asks();
-                seen = me.seen();
-                if is_asked {
-                    seen.is_asked = true;
-                    break;
-                }
                 for (number, look) in looks.iter_mut().enumerate() {
                     if seen.is_over || seen.places[number].is_none() {
                         continue;
@@ -77,10 +71,6 @@ impl Follower {
         seen.begun + 1
     }
 
-    fn is_asked(&self) -> bool {
-        self.seen().is_asked
-    }
-
     fn has_ended(&self, round: u64) -> bool {
         self.seen().ended >= round
     }
@@ -95,12 +85,68 @@ impl Follower {
     }
 }
 
+/// What the system has answered so far.
+struct Answered {
+    /// When the last asking ended.
+    at: Instant,
+    /// The system has a question on the screen. Then these marks are done with.
+    is_asked: bool,
+    is_over: bool,
+}
+
+/// Asks the system on a thread of its own, so that no app that is slow to answer about its controls delays it. Nothing of
+/// Helios may lie beside a question of the system, whoever caused it.
+#[derive(Clone)]
+struct Watch(Arc<(Mutex<Answered>, Condvar)>);
+
+impl Watch {
+    fn answered(&self) -> MutexGuard<'_, Answered> {
+        self.0.0.lock().unwrap_or_else(|broken| broken.into_inner())
+    }
+
+    /// The system has just been asked before anything was handed over.
+    fn new(around: Arc<dyn Surroundings>) -> Self {
+        let watch = Self(Arc::new((Mutex::new(Answered { at: Instant::now(), is_asked: false, is_over: false }), Condvar::new())));
+        let me = watch.clone();
+        thread::spawn(move || {
+            loop {
+                let is_asked = around.system_asks();
+                let mut answered = me.answered();
+                (answered.at, answered.is_asked) = (Instant::now(), is_asked);
+                if is_asked || answered.is_over {
+                    return;
+                }
+                answered = me.0.1.wait_timeout(answered, ASKS_EVERY).unwrap_or_else(|broken| broken.into_inner()).0;
+                if answered.is_over {
+                    return;
+                }
+            }
+        });
+        watch
+    }
+
+    fn is_asked(&self) -> bool {
+        self.answered().is_asked
+    }
+
+    /// Nobody can say whether the system asks something by now.
+    fn is_old(&self) -> bool {
+        self.answered().at.elapsed() > OLD_AFTER
+    }
+
+    fn end(&self) {
+        self.answered().is_over = true;
+        self.0.1.notify_all();
+    }
+}
+
 /// One set of marks, from when a task shows them until the last is gone.
 struct Up {
     /// By which the board knows them.
     number: u64,
     marks: Marks,
     follower: Follower,
+    watch: Watch,
     /// When the marks were last moved to what the follower has seen.
     followed: f64,
     /// After they were held back: the round of looks that has to have ended before they are shown again.
@@ -110,6 +156,7 @@ struct Up {
 impl Drop for Up {
     fn drop(&mut self) {
         self.follower.end();
+        self.watch.end();
     }
 }
 
@@ -147,9 +194,12 @@ impl Pointers {
 
 impl App {
     /// A card, a dialog or the system's question for the camera: no words of a model may lie over or beside any of them.
+    /// Also while the last look for other questions of the system is too old.
     fn must_hide_marks(&self) -> bool {
+        let is_old = |pointers: &Pointers| pointers.up.try_borrow().is_ok_and(|up| up.as_ref().is_some_and(|up| up.watch.is_old()));
+        let is_unsure = self.pointers.as_ref().is_some_and(is_old);
         let has_card = self.model.try_borrow().is_ok_and(|model| model.card().is_some());
-        has_card || self.approvals.is_open() || self.card_shown.get().is_some() || self.asks.get() || self.camera_asks()
+        is_unsure || has_card || self.approvals.is_open() || self.card_shown.get().is_some() || self.asks.get() || self.camera_asks()
     }
 
     /// Hides the marks at once if a question is about to be there. Only `update_marks` shows them again.
@@ -173,7 +223,7 @@ impl App {
         let Some(pointers) = &self.pointers else { return };
         let now = self.now();
         self.hold_marks();
-        let is_asked = pointers.up.borrow().as_ref().is_some_and(|up| up.follower.is_asked());
+        let is_asked = pointers.up.borrow().as_ref().is_some_and(|up| up.watch.is_asked());
         if (is_asked || self.permissions.has_just_asked())
             && let Some(number) = pointers.take_down(now)
             && let Ok(mut model) = self.model.try_borrow_mut()
@@ -269,6 +319,10 @@ impl App {
         if self.permissions.has_just_asked() {
             return Err("macOS is asking the user something. Nothing can be drawn until that is answered.");
         }
+        // All of them or none, as the task is told of all: half of a way of numbered steps would lead somewhere else.
+        if wanted.iter().any(|one| !one.at.is_seen) {
+            return Err("what would be marked is covered or not in front.");
+        }
         // Nothing of an earlier set is left that a question could have made old.
         if pointers.is_held_back.replace(false) {
             pointers.slate.borrow_mut().hold_back(false);
@@ -278,18 +332,18 @@ impl App {
         let (mut places, mut looks) = (vec![], vec![]);
         for (key, one) in wanted.into_iter().enumerate() {
             let target = Target::Control { key: key as u64, now: one.at.rect };
-            marks.add(Mark::new(one.shape, target).saying(&one.words).lasting(SHOWN_FOR), now);
+            if marks.add(Mark::new(one.shape, target).saying(&one.words).lasting(SHOWN_FOR), now).is_none() {
+                return Err("one of the marks cannot be drawn there.");
+            }
             places.push(Some(one.at));
             looks.push(one.look);
         }
-        // What is covered already is not shown for a moment first.
-        marks.follow(now, |key| places.get(key as usize).copied().flatten());
         // As it will be once the strokes are drawn.
         if marks.sheets(now + DRAWS).is_empty() {
-            return Err("what would be marked is covered or not in front.");
+            return Err("none of it is on a display.");
         }
-        let follower = Follower::new(places, looks, pointers.around.clone());
-        *pointers.up.borrow_mut() = Some(Up { number, marks, follower, followed: now, awaits: None });
+        let (follower, watch) = (Follower::new(places, looks), Watch::new(pointers.around.clone()));
+        *pointers.up.borrow_mut() = Some(Up { number, marks, follower, watch, followed: now, awaits: None });
         Ok(())
     }
 

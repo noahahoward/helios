@@ -79,6 +79,8 @@ const THERE: Rect = Rect { x: 600.0, y: 400.0, width: 60.0, height: 20.0 };
 #[derive(Default)]
 pub(super) struct FakeAround {
     asks: std::sync::atomic::AtomicBool,
+    /// While a test holds it, no check ends.
+    hangs: Mutex<()>,
     asked_on: Mutex<Vec<std::thread::ThreadId>>,
 }
 
@@ -100,6 +102,7 @@ impl helios_platform::Surroundings for FakeAround {
     }
     fn system_asks(&self) -> bool {
         self.asked_on.lock().unwrap().push(std::thread::current().id());
+        let _free = self.hangs.lock().unwrap_or_else(|broken| broken.into_inner());
         self.asks.load(SeqCst)
     }
 }
@@ -399,4 +402,49 @@ fn what_is_not_on_the_screen_is_not_called_drawn() {
     // Covered, so nothing of it would be seen.
     control.at.lock().unwrap().as_mut().unwrap().is_seen = false;
     assert!(b.hand_over(vec![control.mark()]).is_err());
+}
+
+/// An app that waits on a question of macOS may not answer about its controls. Asking whether there is one must not wait
+/// with it.
+#[test]
+fn a_look_that_hangs_does_not_delay_the_check() {
+    let b = Bench::known("marks-hang");
+    let control = Control::at(HERE);
+    b.shows(&control);
+    let hangs = control.gate.lock().unwrap();
+    let began = Instant::now();
+    while began.elapsed() < Duration::from_secs(1) {
+        b.turn();
+        assert!(b.slate.is_showing(), "the system still asks nothing");
+        sleep(Duration::from_millis(5));
+    }
+    b.around.asks.store(true, SeqCst);
+    let asked = Instant::now();
+    b.until("they are gone", |b| !b.slate.is_showing() && !b.marks().is_up());
+    assert!(asked.elapsed() < Duration::from_millis(600), "{:?}", asked.elapsed());
+    drop(hangs);
+}
+
+/// A short hiccup of the check must not cost the user the marks, and nothing is shown while nobody can say.
+#[test]
+fn an_old_check_hides_the_marks_and_a_fresh_one_brings_them_back() {
+    let b = Bench::known("marks-old");
+    b.shows(&Control::at(HERE));
+    let around = b.around.clone();
+    let hiccup = around.hangs.lock().unwrap();
+    b.until("they are hidden", |b| !b.slate.is_showing());
+    b.for_a_while();
+    assert!(!b.slate.is_showing() && b.marks().is_up() && b.app.marks_are_timed(), "hidden, not taken down");
+    drop(hiccup);
+    b.until("they are back", |b| b.slate.is_showing_round(HERE));
+}
+
+#[test]
+fn of_several_marks_all_are_on_the_screen_or_none_are_called_drawn() {
+    let b = Bench::known("marks-all");
+    let (seen, covered) = (Control::at(HERE), Control::at(THERE));
+    covered.at.lock().unwrap().as_mut().unwrap().is_seen = false;
+    assert!(b.hand_over(vec![seen.mark(), covered.mark()]).is_err());
+    b.for_a_while();
+    assert!(!b.slate.is_showing() && !b.marks().is_up() && !b.app.marks_are_timed());
 }

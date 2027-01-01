@@ -5,7 +5,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// How long after a request no mark comes up: until its window is there to be seen.
+/// How long after a request no mark comes up. It only bridges the gap until the window of the question is on the screen.
+/// From then on `Surroundings::system_asks` sees it, however long it stays, so nothing here waits for the answer.
 pub const QUIET: Duration = Duration::from_secs(5);
 
 /// The permissions of a system, telling before it is made to ask anything. It is wrapped around them where they are made.

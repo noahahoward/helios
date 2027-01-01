@@ -16,7 +16,7 @@ use objc2_app_kit::NSRunningApplication;
 use objc2_core_foundation::{CFData, CFDictionary, CFMutableData, CFNumber, CFRetained, CFString, CFType, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGContext, CGDataProvider, CGImage, CGImageAlphaInfo,
-    CGWindowListCopyWindowInfo, CGWindowListOption, kCGColorSpaceSRGB, kCGWindowAlpha, kCGWindowBounds, kCGWindowNumber, kCGWindowOwnerPID,
+    CGWindowListCopyWindowInfo, CGWindowListOption, kCGColorSpaceSRGB, kCGWindowAlpha, kCGWindowBounds, kCGWindowLayer, kCGWindowNumber, kCGWindowOwnerPID,
     kCGWindowSharingState,
 };
 use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSError, NSNumber, NSObject, NSString};
@@ -303,6 +303,8 @@ struct OnScreen {
     frame: Rect,
     /// 0 is not to be seen.
     alpha: f64,
+    /// Where it lies over or under others: the usual windows are at 0.
+    level: i32,
 }
 
 /// Every window that is on screen now. None if macOS does not say, or leaves out whose it is.
@@ -318,9 +320,10 @@ pub(crate) fn pids_on(display: Rect) -> Option<Vec<u32>> {
     })
 }
 
-/// The process and the place of every window on the screen that is not see-through all over. None if macOS does not say.
-pub(crate) fn to_be_seen() -> Option<Vec<(i32, Rect)>> {
-    autoreleasepool(|_| Some(windows_there()?.into_iter().filter(|window| window.alpha > 0.0).map(|window| (window.pid, window.frame)).collect()))
+/// The process, the place and the level of every window on the screen that is not see-through all over. None if macOS does not
+/// say.
+pub(crate) fn to_be_seen() -> Option<Vec<(i32, Rect, i32)>> {
+    autoreleasepool(|_| Some(windows_there()?.into_iter().filter(|window| window.alpha > 0.0).map(|window| (window.pid, window.frame, window.level)).collect()))
 }
 
 fn listed(which: CGWindowListOption) -> Option<Vec<OnScreen>> {
@@ -328,8 +331,9 @@ fn listed(which: CGWindowListOption) -> Option<Vec<OnScreen>> {
     // SAFETY: a list of dictionaries with names for keys, as the header says. It is read the way Foundation reads it.
     let windows: &NSArray<NSDictionary<NSString, NSObject>> = unsafe { &*CFRetained::as_ptr(&windows).as_ptr().cast() };
     // SAFETY: names that live as long as the program.
-    let [pid, number, sharing, bounds, alpha]: [&NSString; 5] =
-        unsafe { [kCGWindowOwnerPID, kCGWindowNumber, kCGWindowSharingState, kCGWindowBounds, kCGWindowAlpha].map(|key| &*std::ptr::from_ref(key).cast()) };
+    let [pid, number, sharing, bounds, alpha, level]: [&NSString; 6] = unsafe {
+        [kCGWindowOwnerPID, kCGWindowNumber, kCGWindowSharingState, kCGWindowBounds, kCGWindowAlpha, kCGWindowLayer].map(|key| &*std::ptr::from_ref(key).cast())
+    };
     let read = |window: Retained<NSDictionary<NSString, NSObject>>| {
         let get = |key: &NSString| window.objectForKey(key)?.downcast::<NSNumber>().ok();
         let place = window.objectForKey(bounds).and_then(|place| place.downcast::<NSDictionary>().ok());
@@ -345,6 +349,7 @@ fn listed(which: CGWindowListOption) -> Option<Vec<OnScreen>> {
                 side("Height").unwrap_or_default(),
             ),
             alpha: get(alpha).map_or(1.0, |alpha| alpha.doubleValue()),
+            level: get(level)?.intValue(),
         })
     };
     windows.iter().map(read).collect()
@@ -530,7 +535,7 @@ mod tests {
     #[test]
     fn one_window_that_asks_to_be_left_out_keeps_the_whole_app_from_being_heard() {
         // Where it is does not count: a hidden or minimised window is listed like any other.
-        let window = |pid, is_private| OnScreen { pid, number: 1, is_private, frame: Rect::new(-9000.0, 0.0, 0.0, 0.0), alpha: 1.0 };
+        let window = |pid, is_private| OnScreen { pid, number: 1, is_private, frame: Rect::new(-9000.0, 0.0, 0.0, 0.0), alpha: 1.0, level: 0 };
         assert!(is_quiet(7, Some(&[window(7, false), window(8, true)])).is_ok());
         for windows in [Some(&[window(7, false), window(7, true)][..]), None] {
             assert_eq!(is_quiet(7, windows).map_err(|problem| problem.code), Err(ErrorCode::BlockedByRule));
