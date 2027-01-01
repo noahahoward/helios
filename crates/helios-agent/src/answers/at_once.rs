@@ -62,7 +62,7 @@ const SCHEMA: &str = r#"{"anyOf":[
 {"type":"object","properties":{"do":{"type":"string","enum":["type"]},"into":{"type":"string","maxLength":80},"text":{"type":"string","minLength":1,"maxLength":200}},"required":["do","into","text"],"additionalProperties":false},
 {"type":"object","properties":{"do":{"type":"string","enum":["press"]},"keys":{"type":"string","pattern":"^((cmd|shift|opt|ctrl)\\+){0,3}([a-z0-9]|return|esc|space|tab|up|down|left|right|comma|delete)$"},"times":{"type":"integer","minimum":1,"maximum":9}},"required":["do","keys","times"],"additionalProperties":false},
 {"type":"object","properties":{"do":{"type":"string","enum":["open_app"]},"name":{"type":"string","minLength":1,"maxLength":200}},"required":["do","name"],"additionalProperties":false},
-{"type":"object","properties":{"do":{"type":"string","enum":["open_url"]},"url":{"type":"string","pattern":"^https://[^ ]{1,200}$"}},"required":["do","url"],"additionalProperties":false},
+{"type":"object","properties":{"do":{"type":"string","enum":["open_url"]},"url":{"type":"string","pattern":"^https://[A-Za-z0-9._~:/?#@!$&'()*+,;=%-]{1,200}$"}},"required":["do","url"],"additionalProperties":false},
 {"type":"object","properties":{"do":{"type":"string","enum":["scroll"]},"to":{"type":"string","enum":["up","down"]},"pages":{"type":"integer","minimum":1,"maximum":9}},"required":["do","to","pages"],"additionalProperties":false}
 ]}},"then":{"type":"string","enum":["done","look","tell","ask"]}},"required":["kind","say","steps","then"],"additionalProperties":false}
 ]}"#;

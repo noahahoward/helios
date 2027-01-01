@@ -524,7 +524,10 @@ pub fn schema(tools: &[Tool], screen: Option<&Choices>) -> String {
     );
     match screen {
         // As in the grammar: a tool, or one of the actions that are possible in this window.
-        Some(screen) => format!("{{\"anyOf\":[{form},{}]}}", screen.schemas().join(",")),
+        Some(screen) => {
+            let (actions, defs) = screen.schemas();
+            format!("{{\"anyOf\":[{form},{}],\"$defs\":{{{defs}}}}}", actions.join(","))
+        }
         None => form,
     }
 }
@@ -539,10 +542,8 @@ fn mark_schema(screen: &Choices) -> String {
         )
     };
     let place = r#"{"type":"integer","minimum":0,"maximum":1000}"#;
-    let control = (!screen.any.is_empty()).then(|| {
-        let ids = words(screen.any.iter().map(String::as_str).collect());
-        mark(&format!(r#""label":{{"type":"string","minLength":1,"maxLength":60}},"on":{{"type":"string","enum":[{ids}]}}"#), r#""label","on""#)
-    });
+    let control =
+        (!screen.any.is_empty()).then(|| mark(r##""label":{"type":"string","minLength":1,"maxLength":60},"on":{"$ref":"#/$defs/any-id"}"##, r#""label","on""#));
     let spot = screen.can_point.then(|| mark(&format!(r#""x":{place},"y":{place}"#), r#""x","y""#));
     let marks: Vec<_> = control.into_iter().chain(spot).collect();
     format!(r#"{{"type":"array","minItems":1,"maxItems":{MOST_DRAWN},"items":{{"anyOf":[{}]}}}}"#, marks.join(","))

@@ -229,6 +229,7 @@ impl Told {
     }
 }
 
+#[derive(Clone)]
 struct Turn {
     /// The window as it was at the end. Kept for one more question, because that is often about the same thing.
     window: Option<Message>,
@@ -276,7 +277,7 @@ pub trait Hands: Send + Sync {
 }
 
 /// The conversation so far. `outside` is what searches have found.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Talk {
     turns: Vec<Turn>,
     last: Option<Instant>,
@@ -562,7 +563,8 @@ impl Answers {
         self.journal.note("user", || {
             format!("({:?}, from {app}, to {}) {}", task.origin, self.engines.choose().map_or_else(|_| "nobody".into(), |engine| engine.name()), task.request)
         });
-        let (replies, was_from_outside) = (self.engines.replies(), lock(&self.talk).is_from_outside);
+        // Asking a server again after a while starts a new talk with it. If it is still gone, the model here goes on with the old one.
+        let (replies, before) = (self.engines.replies(), lock(&self.talk).clone());
         let mut result = self.answer(task, stop, report, &mut record, is_here);
         // The user's own server is gone, and it has neither said nor done anything for this yet. Then the same order goes to the model
         // here. Never the other way, and never for any other server: `stands_in` holds for one of the user's own only.
@@ -576,7 +578,7 @@ impl Answers {
             && self.engines.stands_in()
         {
             self.journal.note("helios", || "the server cannot be reached, so the model here gets the same order".into());
-            lock(&self.talk).is_from_outside = was_from_outside;
+            *lock(&self.talk) = before;
             record = new();
             result = self.answer(task, stop, report, &mut record, true);
         }

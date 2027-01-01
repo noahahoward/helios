@@ -183,6 +183,32 @@ fn nothing_is_taken_over_once_something_was_done() {
     assert!(own.b.asked().is_empty());
 }
 
+/// A page that a plan has opened leaves no line behind. That the server had answered is what holds.
+#[test]
+fn nothing_is_taken_over_after_a_plan_has_opened_a_page() {
+    let page = r#"{"do":"open_url","url":"https://example.com"}"#;
+    let own = Own::new("own-url", true, zebra(), &[&plan(&[page], "look"), "offline"], &[&says("I am here.")]);
+    assert_eq!(failed(&from_here(&own.b, "look at https://example.com and then the next thing")), ErrorCode::OutsideUnreachable);
+    assert_eq!(own.b.did(), ["page https://example.com"]);
+    assert!(own.b.asked().is_empty());
+}
+
+/// Each time the server is tried again, what was talked about with the model here is not lost over it.
+#[test]
+fn the_talk_goes_on_while_the_server_stays_gone() {
+    let talk = r#"{"kind":"talk"}"#;
+    let here = [talk, &says("It is the Okapi."), talk, &says("Yes.")];
+    let own = Own::new("own-talk", true, zebra(), &["offline", "offline"], &here);
+    own.b.answers.engines.stay_away(Duration::from_millis(50));
+    from_here(&own.b, "which animal has stripes on its legs?");
+    thread::sleep(Duration::from_millis(80));
+    from_here(&own.b, "is it shy?");
+    assert_eq!(own.sent().len(), 2, "it was tried again");
+    let last = own.b.asked().pop().unwrap();
+    assert!(last.contains("It is the Okapi."), "{last}");
+    assert_eq!(last.matches("is it shy?").count(), 1, "{last}");
+}
+
 /// Nor what Helios has done by itself before any model was asked.
 #[test]
 fn nothing_is_taken_over_once_helios_has_opened_a_page() {

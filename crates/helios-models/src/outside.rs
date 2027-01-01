@@ -161,7 +161,7 @@ impl Outside {
                     (false, false) => "Pictures stay here.",
                     (true, true) => {
                         "So that it can work in apps, Helios also sends it the text in your windows and web pages, already while you speak or type, \
-                         pictures of your screen, what is said in a video you ask about, and the names of files it looks for. Only a server of your \
+                         pictures of your screen, frames of films you ask about, what is said in a video you ask about, and the names of files it looks for. Only a server of your \
                          own should get that."
                     }
                     (true, false) => {

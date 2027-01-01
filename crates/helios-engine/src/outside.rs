@@ -39,6 +39,8 @@ struct Own {
     is_told: bool,
     /// How many answers have come from it.
     replies: u64,
+    /// So long it is left alone, if a test wants another time than `AWAY`.
+    away: Option<Duration>,
 }
 
 fn lock<T>(shared: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -60,7 +62,7 @@ impl Engines {
     pub fn choose(&self) -> Result<Engine> {
         let is_here = self.keeper.model().is_some();
         // Without a model here there is nothing to wait with, and the server is tried.
-        let mut distant = self.outside.as_ref().and_then(Distant::now).filter(|distant| !(is_here && self.is_gone(distant, AWAY)));
+        let mut distant = self.outside.as_ref().and_then(Distant::now).filter(|distant| !(is_here && self.is_gone(distant, self.away())));
         *lock(&self.answering) = distant.as_ref().map(|distant| distant.name.clone());
         match distant.take() {
             Some(mut distant) => {
@@ -69,6 +71,16 @@ impl Engines {
             }
             None => self.here(),
         }
+    }
+
+    fn away(&self) -> Duration {
+        lock(&self.own).away.unwrap_or(AWAY)
+    }
+
+    /// For tests, which do not wait half a minute.
+    #[doc(hidden)]
+    pub fn stay_away(&self, long: Duration) {
+        lock(&self.own).away = Some(long);
     }
 
     /// The model on this computer, whatever is entered under Advanced.
@@ -186,7 +198,13 @@ impl Engine {
                     let mut own = lock(own);
                     match &answer {
                         Ok(_) => (own.gone, own.is_told, own.replies) = (None, false, own.replies + 1),
-                        Err(problem) if problem.code == ErrorCode::OutsideUnreachable => own.gone = Some((distant.recipient(), Instant::now())),
+                        // Who was given only a short while for one small thing may just be busy.
+                        Err(problem) if problem.code == ErrorCode::OutsideUnreachable && quiet >= SILENCE => {
+                            let who = distant.recipient();
+                            // Another one than before is news to the user again.
+                            own.is_told &= own.gone.as_ref().is_some_and(|(before, _)| *before == who);
+                            own.gone = Some((who, Instant::now()));
+                        }
                         Err(_) => {}
                     }
                 }
@@ -491,9 +509,10 @@ mod tests {
         assert!(b.outside().on().is_none(), "it says something else now, so nobody has said yes");
         let own = b.outside().notice().unwrap();
         assert!(own.starts_with(plain.trim_end_matches("Pictures stay here.")) && own.contains("your own"), "{own}");
-        assert!(own.contains("Pictures stay here.") && !own.contains("pictures of your screen"), "{own}");
+        assert!(own.contains("Pictures stay here.") && !own.contains("pictures of your screen") && !own.contains("film"), "{own}");
         b.outside().set_sees(true).unwrap();
-        assert!(b.outside().notice().unwrap().contains("pictures of your screen"));
+        let pictures = b.outside().notice().unwrap();
+        assert!(pictures.contains("pictures of your screen") && pictures.contains("frames of films"), "{pictures}");
         assert!(b.outside().agree(&b.outside().notice().unwrap()));
         assert!(b.engines.choose().unwrap().works());
         b.outside().switch_off();
@@ -548,6 +567,21 @@ mod tests {
             assert_eq!(b.hello().unwrap_err().code, ErrorCode::OutsideUnreachable);
         }
         assert_eq!((b.server.count(), b.engines.stands_in()), (4, false));
+    }
+
+    /// Another server that is gone is news again. A short wait for one small thing says nothing about the server.
+    #[test]
+    fn tells_of_each_server_that_is_gone_and_of_none_that_was_only_slow() {
+        let b = Bench::own("own-news", &["offline\n", "offline\n"]);
+        assert!(b.hello().is_err() && b.engines.tells_stand_in());
+        b.outside().set_address("https://other.example.com/v1").unwrap();
+        assert!(b.outside().agree(&b.outside().notice().unwrap()));
+        assert!(b.hello().is_err() && b.engines.tells_stand_in(), "the new one");
+        let b = Bench::own("own-slow", &[]);
+        let form = Form { start: "{".into(), rules: String::new(), schema: "{\"type\":\"object\"}".into() };
+        let (engine, stop) = (b.engines.choose().unwrap(), (&b.signal, b.signal.token()));
+        let slow = engine.ask_within(Duration::from_millis(30), &[Message::new(Speaker::User, "x")], 10, &form, stop, &mut |_| ());
+        assert_eq!((slow.unwrap_err().code, b.engines.stands_in()), (ErrorCode::OutsideUnreachable, false));
     }
 
     #[test]
