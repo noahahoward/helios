@@ -305,9 +305,6 @@ fn asks(asked: Asked) -> Vec<AskRow> {
         ("Microphone", "So you can talk to Helios.", false),
         ("Speech", "To turn what you say into text, on this computer.", false),
         ("Camera", "Only while you switch it on.", false),
-        ("Notifications", "Helios does not send any yet.", true),
-        ("Calendar", "Helios does not use it yet.", true),
-        ("Reminders", "Helios does not use them yet. Its alarms work without.", true),
         ("Use apps", "To click and type for you.", false),
         ("See windows", "To see the window it works in.", false),
     ]

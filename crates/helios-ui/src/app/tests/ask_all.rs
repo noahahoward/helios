@@ -120,7 +120,7 @@ fn the_page_asks_again_only_for_what_is_missing() {
     }
     b.app.show_main(Some(2));
     let page = b.page();
-    assert_eq!(rows(page.global::<AskingState>()).iter().filter(|row| row.also).count(), 6);
+    assert_eq!(rows(page.global::<AskingState>()).iter().filter(|row| row.also).count(), 3);
     page.global::<AskingState>().invoke_ask_missing();
     assert_eq!(b.asks(), ["reset Documents", "ask Documents"]);
     b.permissions.reply(Permission::Documents, true);
@@ -148,7 +148,7 @@ fn a_reset_asks_first_and_offers_a_new_start() {
     *b.desk.answers.borrow_mut() = vec![false, true];
     b.page().global::<AskingState>().invoke_reset();
     let resets = b.asks();
-    assert_eq!(resets.len(), 10, "all but notifications: {resets:?}");
+    assert_eq!(resets.len(), 8, "{resets:?}");
     assert!(resets.iter().all(|line| line.starts_with("reset ")));
     assert!(!b.app.settings.get(&ASKED_SCREEN));
     assert!(b.page().global::<AskingState>().get_restart() && !b.desk.take_log().contains(&"restart".into()));

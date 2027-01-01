@@ -210,16 +210,13 @@ impl Permissions for FakePermissions {
         self.0.lock().unwrap().looking.contains(&what)
     }
     fn reset(&self, what: Permission) -> bool {
-        let can = what != Permission::Notifications;
-        if can {
-            self.set(|granted| {
-                granted.log.push(format!("reset {what:?}"));
-                if !granted.keeps_after_reset {
-                    forget(granted, what);
-                }
-            });
-        }
-        can
+        self.set(|granted| {
+            granted.log.push(format!("reset {what:?}"));
+            if !granted.keeps_after_reset {
+                forget(granted, what);
+            }
+        });
+        true
     }
 }
 

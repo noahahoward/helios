@@ -1,9 +1,8 @@
 //! What macOS allows. Since macOS 27.3 the user allows single apps or all of them, and can change that at any time. So every
 //! question goes to macOS and no answer is kept.
-use crate::{MacDiary, ffi::*, text};
+use crate::{ffi::*, text};
 use helios_platform::{
     Allowed, Announced, Answer, AppId, Permission, Permissions, QUIET,
-    diary::{Access, Diary, Kind},
     folders::{Folders, Notes},
 };
 use objc2::{
@@ -53,32 +52,28 @@ fn folders() -> &'static Folders {
     ONE.get_or_init(|| Folders::new(home(), Arc::new(Noted), |folder| std::fs::read_dir(folder)?.next().transpose().map(drop)))
 }
 
-/// What `tccutil` calls it. None for what it does not know.
-fn service(what: Permission) -> Option<&'static str> {
-    Some(match what {
+/// What `tccutil` calls it.
+fn service(what: Permission) -> &'static str {
+    match what {
         Permission::Control => "Accessibility",
         Permission::Screen => "ScreenCapture",
         Permission::Microphone | Permission::Hearing => "Microphone",
         Permission::Speech => "SpeechRecognition",
         Permission::Camera => "Camera",
-        Permission::Calendars => "Calendar",
-        Permission::Reminders => "Reminders",
         Permission::Desktop => "SystemPolicyDesktopFolder",
         Permission::Documents => "SystemPolicyDocumentsFolder",
         Permission::Downloads => "SystemPolicyDownloadsFolder",
-        Permission::Notifications => return None,
-    })
+    }
 }
 
 /// Always one service and always Helios alone.
-fn forgetting(what: Permission) -> Option<[&'static str; 3]> {
-    Some(["reset", service(what)?, OWN_ID])
+fn forgetting(what: Permission) -> [&'static str; 3] {
+    ["reset", service(what), OWN_ID]
 }
 
 /// The page of the System Settings where it can be given.
 fn page(what: Permission, hears: bool) -> String {
     let page = match what {
-        Permission::Notifications => return "x-apple.systempreferences:com.apple.Notifications-Settings.extension".into(),
         Permission::Control => "Privacy_Accessibility",
         Permission::Screen => "Privacy_ScreenCapture",
         // Two switches on two pages: first the one that is missing.
@@ -86,19 +81,9 @@ fn page(what: Permission, hears: bool) -> String {
         Permission::Microphone | Permission::Hearing => "Privacy_Microphone",
         Permission::Speech => "Privacy_SpeechRecognition",
         Permission::Camera => "Privacy_Camera",
-        Permission::Calendars => "Privacy_Calendars",
-        Permission::Reminders => "Privacy_Reminders",
         Permission::Desktop | Permission::Documents | Permission::Downloads => "Privacy_FilesAndFolders",
     };
     format!("x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?{page}")
-}
-
-fn of_diary(access: Access) -> Answer {
-    match access {
-        Access::Allowed => Answer::Yes,
-        Access::NotAsked => Answer::NotAsked,
-        Access::Denied => Answer::No,
-    }
 }
 
 /// The permissions of this Mac: one for everybody, and whoever makes macOS ask through it has said so first. There is no
@@ -164,9 +149,6 @@ impl Permissions for MacPermissions {
             Permission::Hearing => crate::listen::heard(),
             Permission::Speech => crate::listen::recognised(),
             Permission::Camera => crate::camera::answer(),
-            Permission::Notifications => crate::notices::answer(),
-            Permission::Calendars => of_diary(MacDiary.access(Kind::Event)),
-            Permission::Reminders => of_diary(MacDiary.access(Kind::Reminder)),
             Permission::Desktop | Permission::Documents | Permission::Downloads => folders().answer(what),
         })
     }
@@ -183,10 +165,6 @@ impl Permissions for MacPermissions {
             (Permission::Hearing, _) => crate::listen::ask_microphone(),
             (Permission::Speech, _) => crate::listen::ask_recognition(),
             (Permission::Camera, _) => crate::camera::ask(Box::new(|_| {})),
-            (Permission::Notifications, _) => crate::notices::ask(),
-            // macOS has the answer. The block need do nothing.
-            (Permission::Calendars, _) => MacDiary.ask(Kind::Event, Box::new(|_| {})),
-            (Permission::Reminders, _) => MacDiary.ask(Kind::Reminder, Box::new(|_| {})),
             (Permission::Desktop | Permission::Documents | Permission::Downloads, _) => folders().look_into(what),
         }
     }
@@ -200,8 +178,7 @@ impl Permissions for MacPermissions {
     }
 
     fn reset(&self, what: Permission) -> bool {
-        let Some(arguments) = forgetting(what) else { return false };
-        let ran = Command::new("/usr/bin/tccutil").args(arguments).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        let ran = Command::new("/usr/bin/tccutil").args(forgetting(what)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
         folders().forget(what);
         ran.is_ok_and(|status| status.success())
     }
@@ -218,16 +195,13 @@ impl Permissions for MacPermissions {
 mod tests {
     use super::*;
 
-    const ALL: [Permission; 12] = [
+    const ALL: [Permission; 9] = [
         Permission::Control,
         Permission::Screen,
         Permission::Microphone,
         Permission::Hearing,
         Permission::Speech,
         Permission::Camera,
-        Permission::Notifications,
-        Permission::Calendars,
-        Permission::Reminders,
         Permission::Desktop,
         Permission::Documents,
         Permission::Downloads,
@@ -236,15 +210,11 @@ mod tests {
     #[test]
     fn a_reset_names_helios_alone() {
         for what in ALL {
-            match forgetting(what) {
-                Some([command, service, id]) => {
-                    assert_eq!((command, id), ("reset", "io.github.noahahoward.helios"));
-                    assert!(!service.is_empty() && service != "All", "{what:?}");
-                }
-                None => assert_eq!(what, Permission::Notifications, "tccutil does not know these"),
-            }
+            let [command, service, id] = forgetting(what);
+            assert_eq!((command, id), ("reset", "io.github.noahahoward.helios"));
+            assert!(!service.is_empty() && service != "All", "{what:?}");
         }
-        assert_eq!(forgetting(Permission::Documents).unwrap()[1], "SystemPolicyDocumentsFolder");
+        assert_eq!(forgetting(Permission::Documents)[1], "SystemPolicyDocumentsFolder");
         let bundle = include_str!("../../../uninstall.sh");
         assert!(bundle.contains(&format!("id={OWN_ID}")), "the same id as the app's");
     }
@@ -261,7 +231,6 @@ mod tests {
     /// To know is not to ask: no folder is looked into and nothing comes up.
     #[test]
     fn an_answer_is_known_without_asking() {
-        assert_eq!([Access::Allowed, Access::NotAsked, Access::Denied].map(of_diary), [Answer::Yes, Answer::NotAsked, Answer::No]);
         assert_eq!(MacPermissions.answer(Permission::Control), None);
         assert_eq!(MacPermissions.answer(Permission::Screen), None);
         assert!(!MacPermissions.is_looking(Permission::Documents));

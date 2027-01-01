@@ -34,9 +34,6 @@ fn words(what: Permission) -> (&'static str, &'static str) {
         Permission::Hearing | Permission::Microphone => ("Microphone", "So you can talk to Helios."),
         Permission::Speech => ("Speech", "To turn what you say into text, on this computer."),
         Permission::Camera => ("Camera", "Only while you switch it on."),
-        Permission::Notifications => ("Notifications", "Helios does not send any yet."),
-        Permission::Calendars => ("Calendar", "Helios does not use it yet."),
-        Permission::Reminders => ("Reminders", "Helios does not use them yet. Its alarms work without."),
         Permission::Control => ("Use apps", "To click and type for you."),
         Permission::Screen => ("See windows", "To see the window it works in."),
     }
@@ -291,7 +288,6 @@ impl App {
             let choose = if self.settings.get(&FULL_ACCESS) { "choose all apps" } else { "add the apps you want" };
             let hint = match current {
                 Some(what) if run.as_ref().is_some_and(Run::is_in_settings) => match what {
-                    Permission::Notifications => "In the System Settings: allow notifications for Helios. Then come back here.".to_string(),
                     Permission::Control => format!("In the System Settings: switch Helios on and {choose}. Then come back here."),
                     _ => "In the System Settings: switch Helios on. Then come back here.".to_string(),
                 },

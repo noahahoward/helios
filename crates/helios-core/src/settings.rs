@@ -275,6 +275,9 @@ mod tests {
             (&FULL_AUTONOMY, false),
             (&ASKS_ALWAYS, false),
             (&POINTER_GOES_ALONG, true),
+            (&ASKED_CONTROL, false),
+            (&ASKED_SCREEN, false),
+            (&ASKING_GOES_ON, false),
         ];
         for (key, wanted) in switches {
             assert_eq!(s.get(key), wanted, "{}", key.name);

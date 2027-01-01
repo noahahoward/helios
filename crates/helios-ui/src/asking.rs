@@ -5,16 +5,13 @@ use std::collections::VecDeque;
 
 /// Everything Helios can ever ask for, in the order of asking. The last two lead to the System Settings and may need a new
 /// start, which would cut off whatever came after them.
-pub const EVERYTHING: [Permission; 11] = [
+pub const EVERYTHING: [Permission; 8] = [
     Permission::Desktop,
     Permission::Documents,
     Permission::Downloads,
     Permission::Hearing,
     Permission::Speech,
     Permission::Camera,
-    Permission::Notifications,
-    Permission::Calendars,
-    Permission::Reminders,
     Permission::Control,
     Permission::Screen,
 ];
@@ -288,11 +285,10 @@ mod tests {
     #[test]
     fn asking_again_asks_only_for_what_is_missing_and_forgets_a_no_first() {
         let system = FakePermissions::default();
-        for (what, yes) in [(Desktop, true), (Documents, false), (Hearing, true), (Speech, false), (Camera, true), (Calendars, true), (Reminders, true)] {
+        for (what, yes) in [(Desktop, true), (Documents, false), (Hearing, true), (Speech, false), (Camera, true)] {
             system.reply(what, yes);
         }
         system.reply(Downloads, true);
-        system.reply(Notifications, false);
         system.set(|granted| granted.all = true);
         let mut run = Run::new(&EVERYTHING, true);
         run.tick(&system, &[Screen], HERE);
@@ -302,13 +298,23 @@ mod tests {
         assert_eq!(asked(&system)[2..], ["reset Speech", "ask Speech"]);
         system.reply(Speech, true);
         run.tick(&system, &[Screen], HERE);
-        assert_eq!(asked(&system)[4..], ["settings Notifications"], "macOS cannot be made to forget this one");
-        run.tick(&system, &[Screen], HERE);
-        assert_eq!(run.current(), Some(Notifications), "the next question does not come over the settings");
-        run.tick(&system, &[Screen], AWAY);
-        run.tick(&system, &[Screen], HERE);
-        run.tick(&system, &[Screen], HERE);
-        assert_eq!(asked(&system)[5..], ["settings Screen"], "a no that only Helios knows of");
+        assert_eq!(asked(&system)[4..], ["settings Screen"], "a no that only Helios knows of");
+    }
+
+    #[test]
+    fn a_no_that_the_system_does_not_forget_leads_to_the_settings_and_nothing_comes_over_them() {
+        let system = FakePermissions::default();
+        system.reply(Documents, false);
+        system.set(|granted| granted.keeps_after_reset = true);
+        let mut run = Run::new(&[Documents, Camera], true);
+        run.tick(&system, &[], HERE);
+        assert_eq!(asked(&system), ["reset Documents", "settings Documents"]);
+        run.tick(&system, &[], HERE);
+        assert_eq!(run.current(), Some(Documents), "the next question does not come over the settings");
+        run.tick(&system, &[], AWAY);
+        run.tick(&system, &[], HERE);
+        run.tick(&system, &[], HERE);
+        assert_eq!(run.current(), Some(Camera));
     }
 
     /// A program that is running may not see that the system has forgotten. Then the settings are the only way.

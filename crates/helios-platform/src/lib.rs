@@ -356,9 +356,6 @@ pub enum Permission {
     Camera,
     /// Turning speech into text with the dictation of the system, alone.
     Speech,
-    Notifications,
-    Calendars,
-    Reminders,
     Desktop,
     Documents,
     Downloads,
