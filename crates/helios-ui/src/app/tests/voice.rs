@@ -1130,6 +1130,7 @@ fn with_simple_words_nobody_is_left_in_silence() {
     b.hears_out();
     b.app.mind_long_work(voice, now + Duration::from_secs(90));
     assert_eq!(b.hears_out(), "", "a card waits for the user and not the other way round");
+    sleep(NO_ECHO);
     b.says("no");
     assert_eq!(b.answer(asked), Answer::No);
 
