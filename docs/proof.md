@@ -44,7 +44,7 @@ Real screen: macOS 27.3, M5 Max, MiniCPM-o 5.5, 1 January 2027, if nothing else 
 | Only the user's voice, and a yes by voice | measured with recordings, `findings/voiceprint.md` | other voices from a data set | partly: never tried in a room with others |
 | Camera | by the owner, once | | not proven |
 | Stop, pause, and giving the mouse back at once | seen in use | | partly: no case of its own on a real screen |
-| Other agents use Helios (MCP) | a practice client | what it may not do | partly: never with a real agent |
+| Other agents use Helios (MCP) | a practice client; tests with a pretended screen for the door, "until Helios quits", looking and addresses | what it may not do; a borrowed name, a page that gives orders, an address that carries away what was shown, asking again after a no, a password app no list names | partly: never with a real agent; a word disguised in an address is not recognised |
 | Own server | never | | not proven |
 | Installs with one line, updates, uninstalls | earlier versions | broken downloads, no room, a running app | partly: the full install test is on hold |
 | Offline but for what the user has asked for | `check-offline` on each build | | partly: no run without a network on this version |

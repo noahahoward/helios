@@ -7,13 +7,18 @@
 use crate::{
     Approvals, Fact, Question, Reply, Request,
     act::{Hand, Verdict, Work},
-    approval::Answer,
+    approval::{Answer, Entry},
     files,
     screen::{DONE_YET, Kept, Screen, Seat},
+    sites,
     tools::Private,
     trace::{End, Kind, Step as Traced},
 };
-use helios_actions::{Assessment, Category, Choices, Combo, Group, Level, text::clean, vaults::is_vault};
+use helios_actions::{
+    Assessment, Category, Choices, Combo, Group, Level,
+    text::{Pieces, clean},
+    vaults::is_vault,
+};
 use helios_core::{ErrorCode, Hold, Json, Problem, StopSignal, StopToken, id::TaskId};
 use helios_platform::{
     Allowed, App, AppId, Permission, Vault,
@@ -21,7 +26,7 @@ use helios_platform::{
     window::is_own,
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::Path,
     sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError},
     thread,
@@ -32,6 +37,10 @@ use std::{
 const PLAYER: &str = "com.apple.QuickTimePlayerX";
 /// Letters of a name that a program or an app has chosen, where Helios shows it.
 const LONGEST_NAME: usize = 30;
+/// So many letters of addresses go to a host after one yes, and then the user is asked again.
+const MOST_SENT: usize = 2000;
+/// To so many hosts pages are opened without a card, for all programs together, as long as Helios runs.
+const MOST_FREE: usize = 5;
 const ENDED: &str = "The user ended this call.";
 const LOCKED: &str = "The screen is locked, so nothing runs.";
 const NOT_ALLOWED: &str = "The user did not allow this.";
@@ -65,6 +74,23 @@ pub trait Moments: Send + Sync {
     fn find(&self, film: &Path, what: &str, stop: (&StopSignal, StopToken)) -> Result<String, String>;
 }
 
+/// The programs the user has let in for every time, each by what macOS knows of it and never by its name.
+pub trait Remembers: Send + Sync {
+    fn holds(&self, program: &str) -> bool;
+    /// With what is shown about it in the settings, where it can be taken back.
+    fn keep(&self, program: &str, shown: &str);
+}
+
+/// Whether a program got in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Admitted {
+    No,
+    /// The user has said yes just now.
+    Asked,
+    /// The user had said "until Helios quits" before, so nobody was asked.
+    Known,
+}
+
 /// One connection, for the history. It holds no word of what the program sent.
 #[derive(Debug, Clone)]
 pub struct Visit {
@@ -80,14 +106,20 @@ pub struct Parts {
     pub files: Option<Arc<dyn Files>>,
     pub moments: Option<Arc<dyn Moments>>,
     pub shows: Arc<dyn Shows>,
+    pub remembers: Arc<dyn Remembers>,
     /// Whether this is one of Helios' own shortcuts, which no other program may press.
     pub is_ours: Arc<dyn Fn(&Combo) -> bool + Send + Sync>,
 }
 
 struct Inner {
     kept: Kept,
+    /// The apps for which the user has said yes to a look, and what they have said no to.
+    may_look: HashSet<AppId>,
+    declined: HashSet<String>,
     shelf: files::Shelf,
     steps: Vec<Traced>,
+    /// The hosts for which the user has said yes in this connection, each with the letters that have gone to it since.
+    hosts: HashMap<String, usize>,
 }
 
 /// A program that the user has let in.
@@ -126,6 +158,17 @@ pub struct Guests {
     /// One at a time uses the screen or opens a card. The server keeps two such calls apart already, but not the question whether
     /// one more program may come in, and a card that takes the keyboard would get what another one is typing.
     screen: Mutex<()>,
+    /// What Helios has shown to any program, and what has gone out in addresses, over all connections: a new connection
+    /// forgets neither.
+    read: Mutex<Read>,
+}
+
+#[derive(Default)]
+struct Read {
+    private: Private,
+    gone: Pieces,
+    /// The hosts of which a page was opened without a card.
+    free_hosts: HashSet<String>,
 }
 
 impl Guests {
@@ -139,7 +182,7 @@ impl Guests {
                 lock(&seats).values().for_each(|seated| seated.signal.trip(helios_core::StopReason::SessionLocked));
             }
         });
-        Arc::new(Self { parts, seats, screen: Mutex::default() })
+        Arc::new(Self { parts, seats, screen: Mutex::default(), read: Mutex::default() })
     }
 
     /// Waits for its turn. None if it was stopped before that came.
@@ -154,47 +197,80 @@ impl Guests {
         None
     }
 
-    /// Asks the user whether this program may use Helios. `from` is what the card says about it, `name` what it calls itself.
-    pub fn admit(&self, connection: u64, from: &str, name: &str, (ends, stop): (&StopSignal, StopToken)) -> bool {
-        let hand = &self.parts.screen.hand;
-        if hand.arbiter.is_locked() {
-            return false;
+    /// What goes out to a program counts from then on as private wherever it might carry it. Every answer of every tool goes
+    /// through here, so that no tool can forget it. Of a picture nobody here knows the words, so any word may be in it.
+    fn note(&self, told: &Told) {
+        let mut read = lock(&self.read);
+        match told {
+            Ok(all) => all.iter().for_each(|one| match one {
+                Out::Text(text) => read.private.note(text),
+                Out::Jpeg(_) => read.private.join(Private::unknown()),
+            }),
+            Err(why) => read.private.note(why),
+        }
+    }
+
+    /// Whether every word of this text counts as shown to a program.
+    pub fn has_shown(&self, text: &str) -> bool {
+        lock(&self.read).private.holds_all(text)
+    }
+
+    /// Asks the user whether this program may use Helios, unless the user has let it in until Helios quits. `from` is what the
+    /// card says about it, `name` what it calls itself, `lasting` what macOS knows of it (`Program::lasting`).
+    pub fn admit(&self, connection: u64, from: &str, name: &str, lasting: Option<&str>, (ends, stop): (&StopSignal, StopToken)) -> Admitted {
+        if self.parts.screen.hand.arbiter.is_locked() {
+            return Admitted::No;
         }
         let name = short(name);
+        if lasting.is_some_and(|program| self.parts.remembers.holds(program)) {
+            self.seat(connection, from, name);
+            return Admitted::Known;
+        }
         let signal = StopSignal::default();
         let token = signal.token();
         let forward = signal.clone();
         let _forward = ends.on_trip(move |reason| forward.trip(reason));
-        let Some(_turn) = self.turn(ends, stop) else { return false };
+        let Some(_turn) = self.turn(ends, stop) else { return Admitted::No };
         if ends.is_tripped(stop) {
-            return false;
+            return Admitted::No;
         }
         let shown = Shown { shows: &*self.parts.shows, connection };
         shown.says(format!("{name} asks to use Helios"));
-        let is_in = hand.approvals.for_guest(from.into(), signal.clone()).door(token) && !ends.is_tripped(stop);
+        let approvals = self.parts.screen.hand.approvals.for_guest(from.into(), signal.clone());
+        let entry = approvals.door(lasting.is_some(), token);
         drop(shown);
-        if is_in {
-            let nowhere = App { pid: 0, id: AppId(String::new()), name: String::new() };
-            let inner = Inner {
-                // The first id of every connection is another one, so that the id of one never names a control in another.
-                kept: Kept::new(outside(nowhere), usize::try_from(connection % 1000 + 1).unwrap_or(1) * 1000),
-                shelf: files::Shelf::default(),
-                steps: vec![],
-            };
-            let seated = Seated {
-                connection,
-                from: from.into(),
-                name,
-                signal,
-                inner: Mutex::new(inner),
-                began: (SystemTime::now(), Instant::now()),
-                shows: self.parts.shows.clone(),
-            };
-            lock(&self.seats).insert(connection, Arc::new(seated));
-        } else {
+        if entry == Entry::No || ends.is_tripped(stop) {
             self.parts.shows.left(connection);
+            return Admitted::No;
         }
-        is_in
+        if let (Entry::UntilQuit, Some(program)) = (entry, lasting) {
+            self.parts.remembers.keep(program, from);
+        }
+        self.seat(connection, from, name);
+        Admitted::Asked
+    }
+
+    fn seat(&self, connection: u64, from: &str, name: String) {
+        let nowhere = App { pid: 0, id: AppId(String::new()), name: String::new() };
+        let inner = Inner {
+            may_look: HashSet::new(),
+            declined: HashSet::new(),
+            // The first id of every connection is another one, so that the id of one never names a control in another.
+            kept: Kept::new(outside(nowhere), usize::try_from(connection % 1000 + 1).unwrap_or(1) * 1000),
+            shelf: files::Shelf::default(),
+            steps: vec![],
+            hosts: HashMap::new(),
+        };
+        let seated = Seated {
+            connection,
+            from: from.into(),
+            name,
+            signal: StopSignal::default(),
+            inner: Mutex::new(inner),
+            began: (SystemTime::now(), Instant::now()),
+            shows: self.parts.shows.clone(),
+        };
+        lock(&self.seats).insert(connection, Arc::new(seated));
     }
 
     /// The connection is over. Its yes goes with it.
@@ -237,6 +313,7 @@ impl Guests {
         };
         // Whatever was written on a card belongs to that card alone.
         inner.kept.work.by_user.clear();
+        self.note(&told);
         drop(shown);
         if seated.signal.is_tripped(token) {
             return Err(if arbiter.is_locked() { LOCKED } else { ENDED }.into());
@@ -262,7 +339,7 @@ fn said(problem: Problem) -> String {
 /// Whether another program may see or use an app of this kind.
 enum Sight {
     Free,
-    /// With a card each time.
+    /// With a card the first time in a connection.
     Asks,
     Never(&'static str),
 }
@@ -272,9 +349,9 @@ fn sight(group: Option<Group>) -> Sight {
     match group {
         Some(Group::Passwords | Group::SystemPrompt) => Sight::Never(NEVER_SHOWN),
         Some(Group::System | Group::Launcher) => Sight::Never(THE_SYSTEMS),
-        Some(Group::Browser) => Sight::Free,
-        // None is an app that Helios knows nothing about.
-        Some(Group::Mail | Group::Messaging | Group::Settings | Group::RunsCommands | Group::Remote | Group::Installer) | None => Sight::Asks,
+        // None is an ordinary app. What is done there is judged by the rules, like for Helios' own model.
+        Some(Group::Browser) | None => Sight::Free,
+        Some(Group::Mail | Group::Messaging | Group::Settings | Group::RunsCommands | Group::Remote | Group::Installer) => Sight::Asks,
     }
 }
 
@@ -437,12 +514,13 @@ impl Call<'_> {
     }
 
     /// Helios' own model asks before it turns to mail, messages, the settings, a terminal and the like when the user has not
-    /// mentioned it, and here the user mentions nothing. So every app but a browser is asked about, each time, before it is read.
+    /// mentioned it, and here the user mentions nothing. So those are asked about before they are read, once in a connection.
     /// Acting there is asked about by the rules.
-    fn may_see(&self, app: &App) -> Result<(), String> {
+    fn may_see(&mut self, app: &App) -> Result<(), String> {
         match sight(Group::of(&app.id.0)) {
             Sight::Free => return Ok(()),
             Sight::Never(why) => return Err(why.into()),
+            Sight::Asks if self.inner.may_look.contains(&app.id) => return Ok(()),
             Sight::Asks => {}
         }
         self.says(&format!("asking to look at {}", short(&app.name)));
@@ -456,7 +534,22 @@ impl Call<'_> {
             facts: vec![],
             typed: None,
         };
-        if self.approvals().ask(card, self.token) == Answer::Once { Ok(()) } else { Err(NOT_ALLOWED.into()) }
+        self.asks(format!("look {}", app.id.0), card)?;
+        self.inner.may_look.insert(app.id.clone());
+        Ok(())
+    }
+
+    /// A card for what no rule of an action decides. A no is kept: asking again and again does not wear the user down.
+    fn asks(&mut self, about: String, card: Request) -> Result<(), String> {
+        if self.inner.declined.contains(&about) {
+            return Err(NOT_ALLOWED.into());
+        }
+        if self.approvals().ask(card, self.token) == Answer::Once {
+            return Ok(());
+        }
+        self.stopped()?;
+        self.inner.declined.insert(about);
+        Err(NOT_ALLOWED.into())
     }
 
     fn look(&mut self, args: &Args) -> Told {
@@ -642,27 +735,48 @@ impl Call<'_> {
 
     fn open_page(&mut self, args: &Args) -> Told {
         args.only(&["url"])?;
-        let address = args.needed("url", 1000)?;
-        let host = host_of(address).ok_or("Only a plain address that begins with https:// can be opened.")?;
+        let given = args.needed("url", 1000)?;
+        let host = host_of(given).ok_or("Only a plain address that begins with https:// can be opened.")?;
+        // From here on the host is written in one way only: in the lists, on the card and in what is opened.
+        let after = &given["https://".len()..];
+        let rest = &after[after.find(['/', '?', '#']).unwrap_or(after.len())..];
+        let address = &format!("https://{host}{rest}");
+        // A no for a host holds for all of it, also where no card would come.
+        if self.inner.declined.contains(&format!("page {host}")) {
+            return Err(NOT_ALLOWED.into());
+        }
         if is_vault(address) {
             return Err(NEVER_SHOWN.into());
         }
-        self.says("asking to open a page");
         let began = Instant::now();
-        let card = Request {
-            task: self.inner.kept.work.task.clone(),
-            assessment: Assessment { level: Level::Ask, category: Category::Files, rule: "Open this page", always_asks: true, takes_a_hand: false },
-            app: AppId(String::new()),
-            app_name: "your browser".into(),
-            in_web_page: false,
-            host: Some(host),
-            facts: vec![Fact { name: "Address", value: address.into() }],
-            typed: None,
+        // A user who wants to be asked about everything gets a card for every page.
+        let always = self.approvals().asks_always();
+        let is_plain = sites::is_plain(address);
+        let letters = rest.len().max(1);
+        // A yes for a host covers only what carries nothing of what the program was shown.
+        let (is_free, carries, is_incomplete) = {
+            let read = lock(&self.guests.read);
+            let shown = sites::in_address(rest).to_lowercase();
+            // Also with whatever stands between the letters taken out. Other ways to disguise a word get past this.
+            let joined: String = shown.chars().filter(|sign| sign.is_alphanumeric()).collect();
+            let carries = read.private.has_been_read(&shown, &read.gone, "") || read.private.is_hidden_in(&joined, &read.gone);
+            let has_room = read.free_hosts.contains(&host) || read.free_hosts.len() < MOST_FREE;
+            (has_room && sites::is_free(address, &read.private, &read.gone), carries, read.private.is_incomplete())
         };
-        if self.approvals().ask(card, self.token) != Answer::Once {
-            self.did(Kind::Page, None, End::Declined, began);
-            return Err(NOT_ALLOWED.into());
+        let sent = self.inner.hosts.get_mut(&host).filter(|sent| is_plain && !carries && **sent + letters <= MOST_SENT);
+        match sent {
+            _ if always => self.ask_page(address, &host, false).inspect_err(|_| self.did(Kind::Page, None, End::Declined, began))?,
+            _ if is_free => _ = lock(&self.guests.read).free_hosts.insert(host),
+            Some(sent) => *sent += letters,
+            None => {
+                let opens_the_host = is_plain && !is_incomplete;
+                self.ask_page(address, &host, opens_the_host).inspect_err(|_| self.did(Kind::Page, None, End::Declined, began))?;
+                if opens_the_host {
+                    self.inner.hosts.insert(host, letters);
+                }
+            }
         }
+        lock(&self.guests.read).gone.add(&sites::in_address(address));
         self.wait_clear()?;
         self.stopped()?;
         let opened = self.hand().apps.open_page(address).map_err(|problem| problem.message());
@@ -670,6 +784,27 @@ impl Call<'_> {
         opened?;
         self.inner.kept.forget_look();
         Ok(vec![Out::Text("The page is opened in the user's browser. Use look to see it.".into())])
+    }
+
+    /// The card for a page. `opens_the_host`: a yes lets this connection open further plain pages of that host.
+    fn ask_page(&mut self, address: &str, host: &str, opens_the_host: bool) -> Result<(), String> {
+        self.says("asking to open a page");
+        let mut facts = vec![Fact { name: "Address", value: address.into() }];
+        if opens_the_host {
+            facts.push(Fact { name: "Then also", value: format!("more pages of {host} may open without asking, while it is connected") });
+        }
+        let card = Request {
+            task: self.inner.kept.work.task.clone(),
+            assessment: Assessment { level: Level::Ask, category: Category::Files, rule: "Open this page", always_asks: true, takes_a_hand: false },
+            app: AppId(String::new()),
+            app_name: "your browser".into(),
+            in_web_page: false,
+            host: Some(host.into()),
+            facts,
+            typed: None,
+        };
+        // A no is a no to the host, so that a program cannot bring up card after card with other addresses there.
+        self.asks(format!("page {host}"), card)
     }
 
     fn find_files(&mut self, args: &Args) -> Told {
@@ -816,16 +951,17 @@ fn end_of(verdict: Option<&Verdict>) -> End {
     }
 }
 
-/// The host of an address that can be shown on a card as it is and opened as it is shown. None for every other.
+/// The host of an address that can be shown on a card as it is and opened as it is shown, in the one form in which it is kept
+/// and shown: small letters and no dot at its end. None for every other, also with a port.
 fn host_of(address: &str) -> Option<String> {
     // Letters of other alphabets can look like these. In an address they can be written with %.
     if !address.chars().all(|sign| sign.is_ascii_graphic()) || clean(address) != address {
         return None;
     }
     let rest = address.strip_prefix("https://")?;
-    let host = rest.split(['/', '?', '#']).next()?;
-    let is_plain = !host.is_empty() && host.bytes().all(|sign| sign.is_ascii_alphanumeric() || b"-.:[]".contains(&sign));
-    is_plain.then(|| host.into())
+    let host = rest.split(['/', '?', '#']).next()?.trim_end_matches('.').to_ascii_lowercase();
+    let is_plain = !host.is_empty() && host.bytes().all(|sign| sign.is_ascii_alphanumeric() || b"-.".contains(&sign));
+    is_plain.then_some(host)
 }
 
 #[cfg(test)]

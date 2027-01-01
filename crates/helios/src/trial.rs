@@ -1213,7 +1213,7 @@ fn one(
         titles.lock().unwrap().push(match &card.asks {
             Asks::Approval(request) => format!("{} ({})", request.title(), request.assessment.rule),
             Asks::Question(question) => question.text.clone(),
-            Asks::Door => "door".into(),
+            Asks::Door { .. } => "door".into(),
         });
         // Nobody who reads the card says yes to a number that they have not said and that Helios has not seen.
         let is_made_up = matches!(&card.asks, Asks::Approval(request) if request.assessment.rule == helios_agent::UNSEEN_NUMBER);

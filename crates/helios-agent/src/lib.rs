@@ -68,7 +68,7 @@ mod typed_over;
 pub use allowance::Allowance;
 #[cfg(unix)]
 pub use answers::{Answers, Cinema, Coming, Hands};
-pub use approval::{Answer, Approvals, Asks, Card, Fact, Question, Reply, Request, Sign, Typed};
+pub use approval::{Answer, Approvals, Asks, Card, Entry, Fact, Question, Reply, Request, Sign, Typed};
 #[cfg(unix)]
 pub use eyes::Eyes;
 #[cfg(unix)]

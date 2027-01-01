@@ -14,6 +14,8 @@ const QUESTION_TIME: Duration = Duration::from_secs(600);
 pub enum Allow {
     No,
     Yes,
+    /// A yes that the user has given before for this program: nobody was asked now, so it does not count as a question.
+    Known,
 }
 
 /// Who has the screen.
@@ -140,6 +142,10 @@ impl Gate {
         let Some(question) = self.question.take_if(|question| question.number == number) else { return };
         match allow.filter(|_| !question.is_void) {
             Some(Allow::Yes) => {
+                self.allowed.insert(question.connection, question.key);
+            }
+            Some(Allow::Known) => {
+                self.lately.pop_back();
                 self.allowed.insert(question.connection, question.key);
             }
             Some(Allow::No) => self.refuse(question.key),
@@ -348,6 +354,23 @@ mod tests {
             let Admit::Ask(question) = gate.admit(connection, "a", None, later(connection * 300)) else { panic!("{connection}") };
             gate.answer(question, None);
         }
+    }
+
+    /// A program that may always use Helios connects again and again, also after a pause, and wears nobody down by that.
+    #[test]
+    fn a_yes_given_before_is_no_question() {
+        let mut gate = on();
+        for connection in 1..=10 {
+            let question = ask(&mut gate, connection, "a");
+            gate.answer(question, Some(Allow::Known));
+            assert_eq!(now(&mut gate, connection, "a"), Admit::Run);
+        }
+        assert!(!gate.is_blocked());
+        let question = ask(&mut gate, 11, "b");
+        gate.answer(question, Some(Allow::No));
+        assert_eq!(now(&mut gate, 12, "b"), Admit::Refuse(Refusal::Refused), "a no still holds");
+        gate.stop();
+        assert_eq!(now(&mut gate, 1, "a"), Admit::Refuse(Refusal::Stopped), "and so does a stop");
     }
 
     #[test]

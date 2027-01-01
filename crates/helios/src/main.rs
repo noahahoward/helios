@@ -201,6 +201,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let server = guests::server(bridge.clone(), &paths::run());
     let others = server.clone();
     let mut stops_others = None;
+    let remembered = guests::Remembered::default();
+    let lent = remembered.clone();
     let answers = |given: helios_ui::Given| {
         let arbiter = given.arbiter.clone();
         let screen = parts::screen(&kept, screen, &given.signal, given.approvals, given.arbiter, Some(given.cursor));
@@ -208,6 +210,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let (signal, ends) = (given.signal.clone(), others.clone());
         stops_others = Some(given.signal.on_trip(move |_| ends.stop()));
         let (files, keys) = (helios_agent::answers::Hands::files(hands.as_ref()), kept.clone());
+        let remembered = lent.clone();
         let lends = screen.clone();
         let mut answers = helios_agent::Answers::new(engines, hands, given.signal, kept)
             .with_screen(screen)
@@ -232,13 +235,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             files,
             moments: Some(answers.clone()),
             shows: given.guests,
+            remembers: std::sync::Arc::new(remembered),
             is_ours: std::sync::Arc::new(move |combo| guests::is_ours(&keys, combo)),
         }));
         Some(std::sync::Arc::new(guests::GivesWay { tasks: answers, server: others, signal }) as _)
     };
     let beside = helios_agent::aside::Aside::new(shelf.keeper().clone(), settings.clone()).with_journal(paths::logs()).with_progress(progress);
     let app = helios_ui::App::new(system, settings, Some(shelf), Some(search), answers)?;
-    app.connect_agents(std::rc::Rc::new(guests::Switch(server.clone())));
+    app.connect_agents(std::rc::Rc::new(guests::Switch(server.clone(), remembered)));
     app.set_aside(beside);
     app.follow_steps(traced);
     app.follow_reminders(reminders);

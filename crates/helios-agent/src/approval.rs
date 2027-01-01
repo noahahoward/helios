@@ -270,6 +270,8 @@ pub enum Answer {
     Once,
     /// Yes, and the same kind of thing in this app, in a browser on this site, needs no question until the task ends.
     ForTask,
+    /// Only on the door of a program that macOS can tell from others: it is let in now and every later time.
+    UntilQuit,
     /// Also when everything was stopped.
     No,
     /// No, but do this, in the user's own words.
@@ -280,7 +282,7 @@ pub enum Answer {
 
 impl Answer {
     pub fn is_yes(&self) -> bool {
-        matches!(self, Self::Once | Self::ForTask)
+        matches!(self, Self::Once | Self::ForTask | Self::UntilQuit)
     }
 }
 
@@ -300,8 +302,18 @@ pub enum Asks {
     Approval(Request),
     Question(Question),
     /// Whether the program that `Card::from` names may use Helios. Answered like an approval, so that no key that is typed
-    /// elsewhere lets a program in.
-    Door,
+    /// elsewhere lets a program in. Only with `always` there is a button that lets it in every later time.
+    Door {
+        can_last: bool,
+    },
+}
+
+/// What the user says to a program that wants in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Entry {
+    No,
+    Once,
+    UntilQuit,
 }
 
 /// What is on the screen. Its texts are cleaned already, except what would be typed: see `Request::typed_parts`.
@@ -467,8 +479,15 @@ impl Approvals {
     }
 
     /// Whether the program may use Helios. Only a yes on the card says so. No answer in time is a no.
-    pub fn door(&self, stop: StopToken) -> bool {
-        self.1.is_some() && matches!(self.wait(Asks::Door, stop), Verdict::Answer(Answer::Once))
+    pub fn door(&self, can_last: bool, stop: StopToken) -> Entry {
+        if self.1.is_none() {
+            return Entry::No;
+        }
+        match self.wait(Asks::Door { can_last }, stop) {
+            Verdict::Answer(Answer::Once) => Entry::Once,
+            Verdict::Answer(Answer::UntilQuit) => Entry::UntilQuit,
+            _ => Entry::No,
+        }
     }
 
     pub fn question(&self, question: Question, stop: StopToken) -> Reply {
@@ -593,12 +612,13 @@ impl Approvals {
         self.decide(number, |open, waits| {
             let request = match &open.card.asks {
                 Asks::Approval(request) => Some(request),
-                Asks::Door => None,
+                Asks::Door { .. } => None,
                 Asks::Question(_) => return None,
             };
             let is_ready = open.shown.is_some_and(|shown| shown.elapsed() >= waits);
             let counts = match &answer {
                 Answer::Once => is_ready,
+                Answer::UntilQuit => is_ready && matches!(open.card.asks, Asks::Door { can_last: true }),
                 Answer::ForTask => is_ready && open.card.from.is_none() && request.is_some_and(|request| request.scope().is_some()),
                 Answer::Instead(words) => !words.trim().is_empty(),
                 Answer::No => true,
@@ -745,15 +765,25 @@ mod tests {
         let bench = Bench::new();
         let signal = StopSignal::default();
         let guest = bench.approvals.for_guest("x".into(), signal.clone());
-        assert!(!bench.approvals.door(signal.token()), "a task of Helios has no door");
-        for (answer, is_in) in [(Answer::Once, true), (Answer::No, false)] {
+        assert_eq!(bench.approvals.door(true, signal.token()), Entry::No, "a task of Helios has no door");
+        for (answer, entry) in [(Answer::Once, Entry::Once), (Answer::UntilQuit, Entry::UntilQuit), (Answer::No, Entry::No)] {
             let (asks, stop) = (guest.clone(), signal.token());
-            let asked = thread::spawn(move || asks.door(stop));
+            let asked = thread::spawn(move || asks.door(true, stop));
             let (card, _) = answer_card(&bench.approvals, answer);
-            assert_eq!((card.asks, asked.join().unwrap()), (Asks::Door, is_in));
+            assert_eq!((card.asks, asked.join().unwrap()), (Asks::Door { can_last: true }, entry));
         }
+        // Without "always" that answer counts for nothing, and the card stays.
         let (asks, stop) = (guest.clone(), signal.token());
-        let asked = thread::spawn(move || asks.door(stop));
+        let asked = thread::spawn(move || asks.door(false, stop));
+        let (card, counted) = answer_card(&bench.approvals, Answer::UntilQuit);
+        assert!(!counted);
+        assert!(!bench.approvals.answer(card.number, Answer::ForTask));
+        assert!(!bench.approvals.allow_aloud(card.number), "never by voice");
+        assert!(!bench.approvals.allow_by_own_voice(card.number));
+        assert!(bench.approvals.answer(card.number, Answer::Once));
+        assert_eq!(asked.join().unwrap(), Entry::Once);
+        let (asks, stop) = (guest.clone(), signal.token());
+        let asked = thread::spawn(move || asks.door(true, stop));
         while bench.approvals.card().is_none() {
             thread::sleep(Duration::from_millis(1));
         }
@@ -761,7 +791,7 @@ mod tests {
         thread::sleep(Duration::from_millis(20));
         assert!(bench.approvals.is_open(), "the end of a task of Helios leaves it there");
         signal.trip(StopReason::Button);
-        assert!(!asked.join().unwrap());
+        assert_eq!(asked.join().unwrap(), Entry::No);
         assert!(!bench.approvals.is_open());
     }
     use std::thread::{self, JoinHandle};

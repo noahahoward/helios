@@ -1,7 +1,9 @@
 //! Who is at the other end of a Unix socket: for `helios-mcp`, to know which program wants to use Helios.
 //!
-//! The other end has to be this same program, running as `helios --mcp`. What asks is whatever started it. What is told of that one
-//! is for showing only: it may have put another program in its own place before anybody looked.
+//! The other end has to be this same program, running as `helios --mcp`. What asks is whatever started it. **That is not proof**:
+//! a program may have put another one in its own place before anybody looked, while something of it still holds the pipes. No
+//! public interface of macOS tells what a process was when it started the one we talk to. So "until Helios quits" for a program also covers
+//! who can make that program start `helios --mcp` or pose as its starter; whoever may start it as this user can do that anyway.
 use crate::ffi::Ref;
 use helios_platform::caller::Program;
 use objc2::{rc::autoreleasepool, runtime::AnyObject};
@@ -171,12 +173,13 @@ fn identify(pid: i32) -> Option<Program> {
     let name = name_of(&path)?;
     // SAFETY: the constant for a process, and its number.
     let code = unsafe { guest(kSecGuestAttributePid, &NSNumber::new_i32(pid)) };
-    let signature = code.and_then(|code| {
-        let Signed { team, identifier, .. } = signed(&code)?;
+    let signed = code.as_ref().and_then(signed);
+    let identifier = signed.as_ref().and_then(|signed| signed.identifier.clone());
+    let signature = signed.and_then(|Signed { team, identifier, .. }| {
         let (team, identifier) = (team?, identifier?);
-        is_really_of(&code, &team, &identifier).then(|| format!("{team}:{identifier}"))
+        is_really_of(code.as_ref()?, &team, &identifier).then(|| format!("{team}:{identifier}"))
     });
-    Some(Program { name, path, signature })
+    Some(Program { name, path, signature, identifier })
 }
 
 /// The file name of the program. Some are installed under their version, as in `claude/versions/2.1.3`: then the folder above
@@ -235,6 +238,7 @@ mod tests {
         let _ = (other.kill(), other.wait());
         let program = program.unwrap();
         assert_eq!((program.path.as_path(), program.signature.as_deref()), (Path::new("/bin/sleep"), None));
-        assert_eq!(program.shown(), "not signed by a known developer; says it is \"sleep\", at \"/bin/sleep\"");
+        assert_eq!((program.identifier.as_deref(), program.lasting()), (Some("com.apple.sleep"), None));
+        assert_eq!(program.shown(), "not signed by a known developer; says it is \"sleep\", at \"/bin/sleep\"; its code is called \"com.apple.sleep\"");
     }
 }

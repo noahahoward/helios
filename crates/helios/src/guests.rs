@@ -3,20 +3,58 @@
 use helios_actions::Combo;
 use helios_agent::{
     NewTask, Phase, Runner,
-    guests::{Guests, Out},
+    guests::{Admitted, Guests, Out, Remembers},
 };
 use helios_core::{ErrorCode, Json, Problem, Settings, StopSignal, StopToken, paths, settings::Keys};
 use helios_mcp::{Allow, Content, Limits, Server, Serves, Stop, Tool, Who};
 use helios_ui::{OtherAgents, keys};
 use std::{
     path::PathBuf,
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
     thread,
     time::{Duration, Instant},
 };
 
 /// So long a task of Helios waits for a call of another program to end. A call ends soon after it is told to.
 const GIVES_WAY_IN: Duration = Duration::from_secs(10);
+
+/// The programs that the user has let in until Helios quits: what macOS knows of each, and what is shown. Only in memory.
+/// Helios has no Apple team, so nothing it could keep on disk or in the keychain can be told from what another program of the
+/// user has put there. All clones are the same list.
+#[derive(Clone, Default)]
+pub struct Remembered(Arc<Mutex<Vec<(String, String)>>>);
+
+impl Remembered {
+    fn list(&self) -> MutexGuard<'_, Vec<(String, String)>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn shown(&self) -> Vec<String> {
+        self.list().iter().map(|(_, shown)| shown.clone()).collect()
+    }
+
+    /// Takes back the one at this place of `shown`, and says which it was.
+    pub fn forget(&self, place: usize) -> Option<String> {
+        let mut list = self.list();
+        (place < list.len()).then(|| list.remove(place).0)
+    }
+
+    pub fn clear(&self) {
+        self.list().clear();
+    }
+}
+
+impl Remembers for Remembered {
+    fn holds(&self, program: &str) -> bool {
+        self.list().iter().any(|(one, _)| one == program)
+    }
+
+    fn keep(&self, program: &str, shown: &str) {
+        let mut list = self.list();
+        list.retain(|(one, _)| one != program);
+        list.push((program.into(), shown.into()));
+    }
+}
 
 /// What the server asks for. The seats are made a little after the server, with the screen.
 #[derive(Default)]
@@ -35,8 +73,13 @@ impl Serves for Bridge {
 
     fn ask(&self, who: &Who, stop: &Stop) -> Allow {
         let name = who.claims.as_deref().unwrap_or(&who.program.name);
-        let is_in = self.0.get().is_some_and(|guests| guests.admit(who.connection, &who.program.shown(), name, stop.parts()));
-        if is_in { Allow::Yes } else { Allow::No }
+        let Some(guests) = self.0.get() else { return Allow::No };
+        let lasting = who.program.lasting();
+        match guests.admit(who.connection, &who.program.shown(), name, lasting.as_deref(), stop.parts()) {
+            Admitted::No => Allow::No,
+            Admitted::Asked => Allow::Yes,
+            Admitted::Known => Allow::Known,
+        }
     }
 
     fn call(&self, name: &str, arguments: &Json, who: &Who, stop: &Stop) -> Result<Vec<Content>, String> {
@@ -126,7 +169,7 @@ impl Runner for GivesWay {
 }
 
 /// The switch and the list of the settings.
-pub struct Switch(pub Arc<Server>);
+pub struct Switch(pub Arc<Server>, pub Remembered);
 
 /// This very program, which `--mcp` is said to.
 fn own() -> PathBuf {
@@ -135,6 +178,10 @@ fn own() -> PathBuf {
 
 impl OtherAgents for Switch {
     fn switch(&self, on: bool) -> Result<(), String> {
+        // Whoever switches other programs off means all of them, also the next time the switch goes on.
+        if !on {
+            self.1.clear();
+        }
         self.0.switch(on).map_err(|_| {
             helios_core::log::event("agents_socket_failed", &[]);
             "Helios could not open the way in for other agents. Quit it and open it again.".into()
@@ -152,6 +199,15 @@ impl OtherAgents for Switch {
     fn end(&self, connection: u64) {
         self.0.end(connection);
     }
+    fn until_quit(&self) -> Vec<String> {
+        self.1.shown()
+    }
+    fn forget(&self, place: usize) {
+        let Some(program) = self.1.forget(place) else { return };
+        // Taking it back is a no to what it has open, too.
+        let open = self.0.connected().into_iter().filter(|who| who.program.lasting().as_deref() == Some(program.as_str()));
+        open.for_each(|who| self.0.end(who.connection));
+    }
     fn lines(&self) -> (String, String) {
         (helios_mcp::claude_code(&own()), helios_mcp::codex(&own()))
     }
@@ -161,18 +217,16 @@ impl OtherAgents for Switch {
 mod tests {
     use super::*;
     use crate::guest_trial::{Client, Report};
-    use helios_agent::{Answer, Approvals, act::Hand, guests::Parts};
+    use helios_agent::{Answer, Approvals, Asks, Reply, act::Hand, guests::Parts};
     use helios_core::{Arbiter, Point, StopReason};
     use helios_fast::Fingers;
     use helios_platform::Role;
     use helios_test::{FakeInput, FakePermissions, FakeScreen, control};
-    use std::sync::{
-        Mutex,
-        atomic::{AtomicU32, Ordering::SeqCst},
-    };
+    use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 
     /// Helios as it is put together, with a screen that is not real, and a user who lets every program in.
     struct Bench {
+        guests: Arc<Guests>,
         server: Arc<Server>,
         signal: StopSignal,
         folder: PathBuf,
@@ -211,7 +265,10 @@ mod tests {
                 thread::spawn(move || {
                     cards.shown(card.number);
                     thread::sleep(helios_core::tunables::ALLOW_WAITS + Duration::from_millis(20));
-                    cards.answer(card.number, Answer::Once);
+                    match card.asks {
+                        Asks::Question(_) => _ = cards.reply(card.number, Reply::Words("the second one".into())),
+                        _ => _ = cards.answer(card.number, Answer::Once),
+                    }
                 });
             });
             let hand = Hand {
@@ -231,18 +288,20 @@ mod tests {
                 allowance: helios_agent::Allowance::new(Arc::new(permissions)),
             };
             let bridge = Arc::new(Bridge::default());
-            bridge.open(Guests::new(Parts {
+            let guests = Guests::new(Parts {
                 screen: helios_agent::Screen { hand, takeover: None, eyes: None, finder: None },
                 files: None,
                 moments: None,
                 shows: Arc::new(Quiet),
+                remembers: Arc::new(Remembered::default()),
                 is_ours: Arc::new(|_| false),
-            }));
+            });
+            bridge.open(guests.clone());
             let callers = Box::new(|_: &std::os::unix::net::UnixStream| Some(helios_mcp::Program::unknown()));
             let server = Arc::new(Server::new(bridge, callers, helios_mcp::socket(&folder), Limits::default()));
             let ends = server.clone();
             let stops = signal.on_trip(move |_| ends.stop());
-            Self { server, signal, folder, _stops: stops }
+            Self { guests, server, signal, folder, _stops: stops }
         }
 
         fn socket(&self) -> PathBuf {
@@ -321,6 +380,55 @@ mod tests {
         assert_eq!(told, "The user ended this call.");
         assert_eq!(*task.1.lock().unwrap(), helios_mcp::Refusal::Busy.sentence());
         assert!(client.call("look", "{}").contains("\"Next\""), "afterwards it may go on");
+    }
+
+    /// Nothing of it lies anywhere another program could write: a Helios that starts anew knows nobody.
+    #[test]
+    fn a_program_let_in_until_quit_is_forgotten_with_the_switch_and_can_be_taken_back() {
+        let bench = Bench::new();
+        let remembered = Remembered::default();
+        let switch = Switch(bench.server.clone(), remembered.clone());
+        switch.switch(true).unwrap();
+        remembered.keep("signed T:one", "one");
+        remembered.keep("signed T:two", "two");
+        assert!(remembered.holds("signed T:one") && !remembered.holds("signed T:o") && !Remembered::default().holds("signed T:one"));
+        assert_eq!(switch.until_quit(), ["one", "two"]);
+        switch.forget(0);
+        switch.forget(5);
+        assert!(!remembered.holds("signed T:one") && remembered.holds("signed T:two"));
+        switch.switch(false).unwrap();
+        assert!(!remembered.holds("signed T:two") && switch.until_quit().is_empty());
+    }
+
+    /// Whatever a tool answers has been shown to the program. A tool that is added has to be added here.
+    #[test]
+    fn what_every_tool_answers_counts_as_shown_to_the_program() {
+        let bench = Bench::new();
+        let stop = StopSignal::default();
+        let token = stop.token();
+        assert!(bench.guests.admit(1, "who", "tool", None, (&stop, token)) != Admitted::No);
+        assert!(!bench.guests.has_shown("Marzipan"), "not everything counts");
+        for tool in helios_mcp::tools() {
+            let arguments = match tool.name {
+                "look" => "{}",
+                "act" => r#"{"app":"TextEdit","action":"press","keys":"tab"}"#,
+                "open_app" => r#"{"name":"Nowhere"}"#,
+                "open_page" => r#"{"url":"https://example.com/"}"#,
+                "find_files" => r#"{"kind":"pdf"}"#,
+                "find_moment" => r#"{"what":"a dog"}"#,
+                "wait_for" => r#"{"text":"Next","seconds":1}"#,
+                "ask_user" => r#"{"question":"Which one?"}"#,
+                name => panic!("say here how {name} is called"),
+            };
+            let arguments = Json::parse(arguments.as_bytes()).unwrap();
+            let told = bench.guests.call(1, tool.name, &arguments, (&stop, token));
+            let texts = match told {
+                Ok(all) => all.into_iter().filter_map(|one| if let Out::Text(text) = one { Some(text) } else { None }).collect(),
+                Err(why) => vec![why],
+            };
+            assert!(!texts.is_empty(), "{}", tool.name);
+            texts.iter().for_each(|text| assert!(bench.guests.has_shown(text), "{}: {text}", tool.name));
+        }
     }
 
     #[test]

@@ -283,7 +283,7 @@ pub(crate) fn ask(approvals: &Approvals, assessment: Assessment, facts: Vec<Fact
         Answer::Once | Answer::ForTask => None,
         Answer::Instead(words) if !is_a_no(&words) => Some(Outcome::Instead(words)),
         Answer::Expired => Some(Outcome::Declined("the user did not answer.")),
-        Answer::No | Answer::Instead(_) => Some(Outcome::Declined("the user said no to this. Do not try it again, and answer.")),
+        Answer::No | Answer::Instead(_) | Answer::UntilQuit => Some(Outcome::Declined("the user said no to this. Do not try it again, and answer.")),
     }
 }
 

@@ -899,6 +899,23 @@ impl Private {
         self.is_over || words(text).any(|word| Self::counts(&word) && self.words.contains(&word) && !known.contains(&word)) || before.complete(text, theirs())
     }
 
+    /// Whether a part of this host name, or of letters taken together, holds a word that stands in the list, alone, inside a longer one or with hyphens
+    /// between its letters, or completes one together with what went out before.
+    pub fn is_hidden_in(&self, host: &str, before: &Pieces) -> bool {
+        let parts: Vec<String> = host.split('.').flat_map(|part| [part.to_string(), part.replace('-', "")]).collect();
+        self.words.iter().any(|word| Self::counts(word) && parts.iter().any(|part| part.contains(word.as_str()))) || before.complete(host, self.words.iter())
+    }
+
+    /// Whether not all that was shown is in the list: there was too much, or something that nobody here can read.
+    pub fn is_incomplete(&self) -> bool {
+        self.is_full
+    }
+
+    /// Whether every word of `text` that counts stands in the list.
+    pub fn holds_all(&self, text: &str) -> bool {
+        words(text).filter(|word| Self::counts(word)).all(|word| self.words.contains(&word))
+    }
+
     /// Those in `text` that are private and that `known`, what the user has said, does not have.
     pub fn words_in(&self, text: &str, known: &str) -> Vec<String> {
         let known: HashSet<_> = words(known).collect();

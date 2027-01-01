@@ -138,6 +138,51 @@ pub(crate) fn is_own_search(address: &str, by_user: &str) -> bool {
 /// `before` is what went out in this talk already, so that nothing goes out in pieces. `here` is the page in front, if there is one: whoever speaks of
 /// "this article" on Wikipedia need not say "Wikipedia".
 pub(crate) fn is_wanted(address: &str, by_user: &str, here: &str, private: &tools::Private, before: &Pieces) -> bool {
+    shows_only(address, by_user, here, private, before, true)
+}
+
+/// So long a run of letters and digits in an address is no word anybody reads. It may be something carried, written as code.
+const OPAQUE: usize = 24;
+/// A longer address is not plain.
+const LONGEST_PLAIN: usize = 200;
+
+/// For another program: whether this address only shows a page and is short and readable. It does nothing, fetches no file,
+/// leads nowhere else and has nothing in it that looks like code. It may still carry words: see `is_free`.
+pub(crate) fn is_plain(address: &str) -> bool {
+    let rest = address.strip_prefix("https://").unwrap_or_default();
+    let is_opaque = |part: &str| part.len() >= OPAQUE;
+    let is_coded = decoded(rest).is_none_or(|rest| rest.split(|sign: char| !sign.is_ascii_alphanumeric()).any(is_opaque));
+    let nothing = (tools::Private::default(), Pieces::default());
+    !rest.is_empty() && address.len() <= LONGEST_PLAIN && !is_coded && shows_only(address, "", "", &nothing.0, &nothing.1, false)
+}
+
+/// For another program, of which nothing is a word of the user: whether this page may be opened without a card. Anyone who
+/// runs a server reads what stands in an address, so only two kinds are free. A page of a well-known site, as long as nothing
+/// in the address can be from what Helios has shown a program; after a picture nobody can know that. And the bare first page of
+/// a site. For one that is not well known only as long as all that was shown can be read, its name holds none of it, and it has
+/// no part before it, which could spell anything.
+pub(crate) fn is_free(address: &str, private: &tools::Private, before: &Pieces) -> bool {
+    if !is_plain(address) {
+        return false;
+    }
+    let rest = &address["https://".len()..];
+    let (host, rest) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    let host = host.to_lowercase();
+    let path = decoded(rest).unwrap_or_default().to_lowercase();
+    let path = path.split(['?', '#']).next().unwrap_or_default().trim_start_matches('/');
+    let is_a_place = PLACES.iter().any(|(_, places)| places.iter().any(|place| lies_at(place, &host, path)));
+    if is_a_place && !private.has_been_read(rest, before, "") {
+        return true;
+    }
+    if !matches!(rest, "" | "/") {
+        return false;
+    }
+    let is_known = PLACES.iter().any(|(_, places)| places.iter().any(|place| lies_at(place.split('/').next().unwrap_or_default(), &host, "")));
+    let is_simple = host.strip_prefix("www.").unwrap_or(&host).split('.').count() == 2;
+    is_known || !private.is_incomplete() && is_simple && !private.is_hidden_in(&host, before)
+}
+
+fn shows_only(address: &str, by_user: &str, here: &str, private: &tools::Private, before: &Pieces, must_be_named: bool) -> bool {
     let bare = address.strip_prefix("https://").unwrap_or(address);
     if !tools::may_open(&format!("https://{bare}"), "", false) || bare.len() > 300 {
         return false;
@@ -148,6 +193,10 @@ pub(crate) fn is_wanted(address: &str, by_user: &str, here: &str, private: &tool
         return false;
     }
     let host = host.to_lowercase();
+    // A host written in the code for other alphabets can look like any other one where it is shown.
+    if host.split('.').any(|label| label.starts_with("xn--")) {
+        return false;
+    }
     let Some(rest) = decoded(rest).map(|rest| rest.to_lowercase()) else { return false };
     let (path, query) = rest.split_once(['?', '#']).unwrap_or((&rest, ""));
     let path = path.strip_prefix('/').unwrap_or(path);
@@ -186,7 +235,11 @@ pub(crate) fn is_wanted(address: &str, by_user: &str, here: &str, private: &tool
         .iter()
         .filter(|(site, ..)| host == *site)
         .all(|(_, at, kinds)| path.split('/').nth(*at).is_none_or(|part| kinds.split('|').any(|kind| kind == part)));
-    PLACES.iter().any(|(name, places)| (names(name) || places.iter().any(is_here)) && places.iter().any(is_there))
+    let is_named = PLACES.iter().any(|(name, places)| (names(name) || places.iter().any(is_here)) && places.iter().any(is_there));
+    // Of a well-known site the host is nothing that could be carried away; another one could be spelled out of what was read.
+    let is_a_place = PLACES.iter().any(|(_, places)| places.iter().any(is_there));
+    let goes_out = if !must_be_named && is_a_place { rest.clone() } else { format!("{host} {rest}") };
+    (is_named || !must_be_named)
         && !path.contains("//")
         && !query.contains("//")
         && !leads_on
@@ -194,7 +247,7 @@ pub(crate) fn is_wanted(address: &str, by_user: &str, here: &str, private: &tool
         && !is_file
         && is_of_a_kind
         && !words(path).chain(words(query)).any(does)
-        && !private.has_been_read(&format!("{host} {rest}"), before, &known)
+        && !private.has_been_read(&goes_out, before, &known)
 }
 
 /// Whether people call a well-known site like this, and this host is not that site.
@@ -428,6 +481,64 @@ pub(crate) fn encoded(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_well_known_site_and_a_bare_first_page_are_free() {
+        let mut private = tools::Private::default();
+        private.note("the meeting with Marzipan is on Thursday, code 481516");
+        let free = |address: &str| is_free(address, &private, &Pieces::default());
+        for one in [
+            "https://example.com",
+            "https://www.example.com/",
+            "https://en.wikipedia.org/wiki/Lisbon",
+            "https://www.google.com/search?q=weather+tomorrow",
+            "https://github.com/rust-lang/rust/releases",
+        ] {
+            assert!(free(one), "{one}");
+        }
+        for one in [
+            "https://example.com/about/our-team",
+            "https://docs.example.com/",
+            "https://www.google.com/maps/Marzipan",
+            "https://www.google.com/search?q=marzipan",
+            "https://en.wikipedia.org/wiki/481516",
+            "https://marzipan.com/",
+            "https://themarzipanshop.com/",
+            "https://mar-zipan.com/",
+            "https://example.com/?q=hello",
+            "https://www.google.com/search?q=aGVsbG8gdGhlcmUgdGhpcyBpcyBzZWNyZXQ",
+            "http://example.com",
+            "https://192.168.0.1/",
+        ] {
+            assert!(!free(one), "{one}");
+        }
+        // Put together from two calls it is the word all the same.
+        let mut before = Pieces::default();
+        before.add("marz");
+        assert!(!is_free("https://en.wikipedia.org/wiki/ipan", &private, &before));
+        // After a picture nobody knows what was shown.
+        private.join(tools::Private::unknown());
+        assert!(!is_free("https://en.wikipedia.org/wiki/Lisbon", &private, &Pieces::default()));
+        assert!(!is_free("https://example.com/", &private, &Pieces::default()));
+        assert!(is_free("https://www.wikipedia.org/", &private, &Pieces::default()));
+        // What is plain may be opened once the user has said yes to its host, and what is not asks each time.
+        for one in ["https://example.com/about/our-team", "https://docs.example.com/?q=hello"] {
+            assert!(is_plain(one), "{one}");
+        }
+        let long = format!("https://example.com/{}", "word/".repeat(50));
+        for one in [
+            "https://example.com/logout",
+            "https://shop.example.com/cart",
+            "https://example.com/buy/now",
+            "https://example.com/files/setup.dmg",
+            "https://example.com/go?url=https://evil.example",
+            "https://example.com/aGVsbG8gdGhlcmUgdGhpcyBpcyBzZWNyZXQ",
+            "https://user@example.com/",
+            &long,
+        ] {
+            assert!(!is_plain(one), "{one}");
+        }
+    }
     use crate::shortcuts::Shortcuts;
 
     fn found(request: &str) -> Option<(String, String, bool)> {

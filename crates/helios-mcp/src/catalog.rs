@@ -42,7 +42,7 @@ pub fn tools() -> Vec<Tool> {
     vec![
         tool(
             "look",
-            "Lists the controls of an app's window with their ids, and may add a picture of it. The app must be open. Without app: the app in front. Except for a browser the user is asked first, each time, so this may take a while.",
+            "Lists the controls of an app's window with their ids, and may add a picture of it. The app must be open. Without app: the app in front. For mail, messages, the settings, a command window and the like the user is asked first, once, so that may take a while.",
             form([("app", text("name of the app"))], &[]),
             true,
             true,
@@ -79,7 +79,7 @@ pub fn tools() -> Vec<Tool> {
         ),
         tool(
             "open_page",
-            "Opens a web page in the user's browser, after the user has allowed this address.",
+            "Opens a web page in the user's browser. Some well-known pages and first pages open at once. For others the user may be asked first.",
             form([("url", text("begins with https://"))], &["url"]),
             false,
             true,
@@ -103,7 +103,7 @@ pub fn tools() -> Vec<Tool> {
         ),
         tool(
             "wait_for",
-            "Waits until a text appears in an app. Except for a browser the user is asked first.",
+            "Waits until a text appears in an app. For mail, messages, the settings and the like the user is asked first, once.",
             form([("app", text("name of the app")), ("text", text("what should appear")), ("seconds", number(1, 30))], &["text", "seconds"]),
             true,
             true,
