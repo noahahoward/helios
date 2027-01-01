@@ -129,17 +129,19 @@ fn what_is_picked_without_a_name_is_in_the_active_window() {
     assert_eq!(largest_to_scroll(&scene).as_deref(), Some("e1"));
 }
 
-/// The picture is of the whole display: a window that was not read is in it wherever it lies there, and one whose place nobody knows may be.
+/// The picture is of the whole display, and a window that was not read is in it wherever it lies there. Then the active window is pictured alone, and
+/// not at all if nobody knows where the other one is.
 #[test]
 fn a_window_that_was_not_read_keeps_the_picture_of_the_screen_away() {
-    for (name, frame) in [("windows-far", Rect::new(900.0, 0.0, 90.0, 90.0)), ("windows-nowhere", Rect::default())] {
-        let b = seeing(name, &[USE, &says("Done.")]);
+    for (name, frame, is_pictured) in [("windows-far", Rect::new(900.0, 0.0, 90.0, 90.0), true), ("windows-nowhere", Rect::default(), false)] {
+        let (b, feed) = watched(name, &[USE, &says("Done.")]);
         b.screen.world().open_beside(2, "Colours", vec![]);
         let mut world = b.screen.world();
         let other = world.beside(2);
         (other.shown, other.window.frame) = (Shown::Unread, frame);
         drop(world);
-        assert!(!first_look(&b).contains("data:image"), "{name}");
+        assert_eq!(first_look(&b).contains("data:image"), is_pictured, "{name}");
+        assert!(!feed.log().iter().any(|line| line.starts_with("screen")), "{name}");
     }
 }
 
@@ -185,6 +187,7 @@ fn a_window_that_was_read_in_part_keeps_pictures_away() {
         let b = seeing(&format!("windows-part-{number}"), &[USE, &says("Done.")]);
         b.screen.world().open_beside(2, "Colours", vec![control(Role::Button, "Vermilion", 0)]);
         part(b.screen.world().beside(2));
+        b.screen.world().beside(2).window.frame = Rect::new(100.0, 100.0, 90.0, 90.0);
         assert!(!first_look(&b).contains("data:image"), "{number}");
     }
 }
@@ -207,5 +210,30 @@ fn a_sign_in_whose_window_the_reader_no_longer_knows_closes_what_is_not_read() {
         drop(world);
         let scene = hand.read(&app).unwrap();
         assert_eq!((scene.tree.beside[0].shown, scene.tree.beside[0].window.title.as_str()), (Shown::Closed, ""), "{name}");
+    }
+}
+
+/// Read only in part, without the field in the part that was read, it may still be the sign-in.
+#[test]
+fn a_sign_in_whose_window_was_forgotten_is_not_opened_by_a_reading_in_part() {
+    for (name, in_front) in [("windows-forgotten-part-front", true), ("windows-forgotten-part-beside", false)] {
+        let b = seeing(name, &[]);
+        b.screen.world().open_beside(2, "Bank of Anna", vec![code("482913")]);
+        let hand = &b.answers.screen.as_ref().unwrap().hand;
+        let app = b.screen.world().tree.app.clone();
+        assert_eq!(hand.read(&app).unwrap().tree.beside[0].shown, Shown::Closed);
+        let mut world = b.screen.world();
+        world.close_beside(2);
+        world.forgotten.push(2);
+        if in_front {
+            world.tree.truncated = true;
+        } else {
+            world.open_beside(3, "Bank of Anna", vec![control(Role::Button, "Help", 0)]);
+            world.beside(3).truncated = true;
+        }
+        drop(world);
+        let scene = hand.read(&app).unwrap();
+        let is_closed = if in_front { scene.is_closed } else { scene.tree.beside[0].shown == Shown::Closed };
+        assert!(is_closed, "{name}: {}", scene.outline());
     }
 }

@@ -367,7 +367,7 @@ impl Hand {
                 element.value = self.reader.whole_text(element);
             }
         }
-        self.signed_in.judge(app, scene);
+        self.signed_in.judge(app, scene, |mark| self.reader.knows_window(mark));
     }
 
     /// The same for each window beside the active one, by itself. Of a closed one nothing is kept, not even its title.

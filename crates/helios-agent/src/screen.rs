@@ -1077,7 +1077,11 @@ impl Seat<'_> {
         {
             // The display the window is on, or else the one with the pointer.
             let at = scene.tree.window.as_ref().map_or_else(|| hand.fingers.pointer(), |window| window.frame.center());
-            let display = hand.around.display_at(at).filter(|_| closer.as_deref() != Some("window") && !hand.signed_in.is_narrow(&hand.apps.running()));
+            // A picture of the display would show every window there. If one of this app may not be seen, the active one is pictured alone.
+            let display = hand
+                .around
+                .display_at(at)
+                .filter(|display| closer.as_deref() != Some("window") && !scene.hides_a_window(*display) && !hand.signed_in.is_narrow(&hand.apps.running()));
             (scene.view, self.about_picture) = match display {
                 Some(display) => {
                     beside = hand.shown_browsers(display, self.work.app.pid);
