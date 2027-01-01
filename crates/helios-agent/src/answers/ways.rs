@@ -17,6 +17,7 @@ const STILL_COMES: Duration = Duration::from_secs(2);
 /// What came of opening a page of results.
 pub(super) enum Reached {
     /// A built-in way: it is not looked after.
+    /// Opened, and nobody could see what has come.
     Opened,
     Shown(App),
     /// The user has to sign in or pass a check there first.
@@ -34,6 +35,14 @@ enum Came {
         is_private: bool,
     },
     Unseen,
+}
+
+/// The part of a host that all pages of one site share: "en.m.wikipedia.org" and "wikipedia.org" are one, and so are two below "bbc.co.uk".
+fn of_site(host: &str) -> String {
+    let parts: Vec<&str> = host.split('.').collect();
+    let is_short = |part: &str| part.len() <= 3;
+    let count = if parts.len() > 2 && parts[parts.len() - 2..].iter().all(|part| is_short(part)) { 3 } else { 2 };
+    parts[parts.len().saturating_sub(count)..].join(".")
 }
 
 impl Answers {
@@ -153,6 +162,40 @@ impl Answers {
             lock(&self.talk).last_way = Some((way.clone(), Instant::now()));
         }
         Ok(Reached::Shown(browser))
+    }
+
+    /// Opens the results on a site that Helios knows from the beginning, and looks at what has come. Only what the browser shows counts: a page that wants
+    /// the user first, or none at all, is no result.
+    pub(super) fn try_site(&self, screen: &Screen, find: &sites::Find, task: &NewTask, stop: StopToken, record: &mut Record) -> Result<Reached, Problem> {
+        if !self.go(&find.address, task, stop, record)? {
+            return Ok(Reached::Refused);
+        }
+        let (began, mut is_awake) = (Instant::now(), false);
+        let Some(site) = shortcuts::parts(&find.address).map(|(host, ..)| of_site(&host)) else { return Ok(Reached::Opened) };
+        loop {
+            self.signal.check(stop)?;
+            let front = screen.hand.apps.front().filter(|app| Group::of(&app.id.0) == Some(Group::Browser));
+            // Without the permission there is nothing to wait for.
+            let Some(app) = front.filter(|app| screen.hand.may_control(app)) else { return Ok(Reached::Opened) };
+            let mut is_loading = false;
+            if screen.hand.vault(&app) == Vault::No {
+                if !std::mem::replace(&mut is_awake, true) {
+                    screen.hand.wake(&app, stop)?;
+                }
+                if let Ok(scene) = screen.hand.read(&app) {
+                    is_loading = scene.is_loading();
+                    let is_there = shortcuts::parts(scene.page_in_front()).is_some_and(|(host, ..)| of_site(&host) == site);
+                    if is_there && !is_loading && !scene.is_cut_off() {
+                        let waits = needs_user::needed(&scene.tree.elements).is_some();
+                        return Ok(if waits { Reached::Waits(app) } else { Reached::Shown(app) });
+                    }
+                }
+            }
+            if began.elapsed() >= if is_loading { LOADS_AT_MOST } else { crate::act::PAGE_COMES } {
+                return Ok(Reached::Opened);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
 
     /// The browser that shows these results, with what is in it. Also a page that wants the user first.

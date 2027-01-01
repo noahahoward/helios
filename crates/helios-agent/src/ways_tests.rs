@@ -124,6 +124,38 @@ fn a_way_that_shows_an_error_is_left_for_the_ordinary_way() {
     assert!(b.did().is_empty(), "it is not tried again");
 }
 
+const TIDE: &str = "https://en.wikipedia.org/w/index.php?search=tide+pools";
+
+/// A site that Helios knows from the beginning is looked at as well, before it says that the results are there.
+#[test]
+fn a_search_on_a_known_site_says_what_has_really_come() {
+    let results = "These are the results for \"tide pools\" on Wikipedia.";
+    let only_opened = "I have opened the search for \"tide pools\" on Wikipedia, and could not see whether the results are there.";
+    type Comes = fn() -> Vec<Element>;
+    let all: [(&str, Comes, Option<&str>); 5] = [
+        ("known-there", || vec![in_page(Role::Heading, "Search results", 0, TIDE)], Some(results)),
+        // Sites send on to an address of their own.
+        ("known-moved", || vec![in_page(Role::Heading, "Tide pool", 0, "https://en.m.wikipedia.org/wiki/Tide_pool")], Some(results)),
+        ("known-robot", || vec![in_page(Role::Heading, "Verify you are human", 0, TIDE), in_page(Role::Checkbox, "I am not a robot", 1, TIDE)], None),
+        ("known-elsewhere", || vec![in_page(Role::Heading, "Sign in to the network", 0, "https://wifi.example/login")], Some(only_opened)),
+        ("known-never", || vec![control(Role::Button, "Stop", 0)], Some(only_opened)),
+    ];
+    for (name, comes, said) in all {
+        let b = browser(name, "New Tab - Brave", bold(), &[&claims("Please show that you are no robot.", "not done")]);
+        let screen = b.screen.clone();
+        *lock(&b.hands.4) = Some(Box::new(move || {
+            let mut world = screen.world();
+            world.tree.window.as_mut().unwrap().title = "Wikipedia".into();
+            world.tree.elements = comes();
+        }));
+        let end = b.last("search wikipedia for tide pools");
+        match said {
+            Some(said) => assert_eq!((end.text().as_str(), b.asked().len()), (said, 0), "{name}"),
+            None => assert!(b.asked().len() == 1 && !end.text().contains("These are the results"), "{name}: {end:?}"),
+        }
+    }
+}
+
 /// Some sites take seconds for their first word. As long as the browser loads, the results can still come, and the ordinary way would take longer still.
 #[test]
 fn a_slow_site_is_waited_for_as_long_as_the_browser_loads() {

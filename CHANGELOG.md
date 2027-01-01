@@ -27,6 +27,7 @@ feature or a visible change in how something works, the first only for a rewrite
   track. A part of a song that goes round and round is switched off while Helios plays, and on again afterwards.
 - Fixed: right after a window had closed, Helios could say that the app is not on this computer. It looks again now.
 - Fixed: Helios could press "Spotlight" when it meant "Light", because the one word stands inside the other.
+- Fixed: after a search on a well-known site Helios said that the results are there without having looked. Now it looks, waits for a slow site, and says so if a page wants you first.
 - Fixed: "turn off dark mode" asked whether it may, although you had just said so. And right after a page has changed, Helios looks once more for what it wants to press, so that it
   no longer misses it.
 - Fixed: asked what is in an open app, such as "my TextEdit document", Helios could look for a file of that name and tell of other files.

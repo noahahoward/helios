@@ -1256,6 +1256,11 @@ fn opens_a_well_known_site_without_a_model() {
     let b = browser("site", "New Tab - Brave", bold(), &[]);
     assert_eq!(b.last("open youtube"), done("YouTube is open."));
     assert_eq!((b.did(), b.asked().len()), (vec!["page https://www.youtube.com".to_string()], 0));
+    let screen = b.screen.clone();
+    *lock(&b.hands.4) = Some(Box::new(move || {
+        let page = Element { in_page: true, page: "https://en.wikipedia.org/w/index.php?search=tide+pools".into(), ..control(Role::Heading, "Results", 0) };
+        screen.world().tree.elements = vec![page];
+    }));
     assert_eq!(b.last("search wikipedia for tide pools"), done("These are the results for \"tide pools\" on Wikipedia."));
     assert_eq!((b.did(), b.asked().len()), (vec!["page https://en.wikipedia.org/w/index.php?search=tide+pools".to_string()], 0));
 }

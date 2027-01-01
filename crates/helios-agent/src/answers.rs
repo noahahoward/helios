@@ -926,11 +926,9 @@ impl Answers {
         // A learned way that has just not worked.
         let mut failed = None;
         if let Some((screen, find)) = search.filter(|_| carried.is_none()) {
-            // Only a learned way is looked after: it may be out of date.
             let reached = match &find.learned {
                 Some(way) => self.try_way(screen, (&find, way), task, stop, record)?,
-                None if self.go(&find.address, task, stop, record)? => ways::Reached::Opened,
-                None => ways::Reached::Refused,
+                None => self.try_site(screen, &find, task, stop, record)?,
             };
             let browser = match reached {
                 ways::Reached::Refused => return Ok(self.not_opened(task, record)),
@@ -940,7 +938,11 @@ impl Answers {
                 }
                 ways::Reached::Opened | ways::Reached::Shown(_) if find.is_all => {
                     lock(&self.talk).by_user += &format!("{}\n", task.request);
-                    let text = format!("These are the results for \"{}\" on {}.", find.what, find.site);
+                    let text = if matches!(reached, ways::Reached::Opened) {
+                        format!("I have opened the search for \"{}\" on {}, and could not see whether the results are there.", find.what, find.site)
+                    } else {
+                        format!("These are the results for \"{}\" on {}.", find.what, find.site)
+                    };
                     self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), Claim::Done), None);
                     return Ok(Phase::Done(text));
                 }
