@@ -461,6 +461,11 @@ impl Scene {
         }
     }
 
+    /// Whether something in the window itself, and not in a page, stands for a file there.
+    pub(crate) fn is_file_at(&self, at: Point) -> bool {
+        self.tree.elements.iter().any(|one| !one.in_page && one.file.is_some() && one.visible.is_some_and(|part| part.contains(at)))
+    }
+
     /// The file this stands for. A row of a list often says nothing itself, and only the name in it does: then it is that one, if there is just one in it. Not
     /// in a page, which can name any file it likes, and only what belongs to the row counts, and not what merely lies over it.
     pub(crate) fn file_of<'a>(&'a self, one: &'a Element) -> Option<&'a Path> {

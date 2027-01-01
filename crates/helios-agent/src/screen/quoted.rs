@@ -56,16 +56,56 @@ fn quoted(what: &str) -> Option<(&str, &str, &str)> {
     Some((before, &rest[..end], &rest[end + close.len_utf8()..]))
 }
 
+/// The one name of something in the list that is said without quotes: "the row report.txt at the bottom of the list". Only what stands before the first word that
+/// speaks of a place, and only if nothing else there is a name as well.
+fn mentioned(what: &str, labels: impl Iterator<Item = String>) -> Option<String> {
+    /// Kinds of things, which are also names now and then.
+    const KINDS: [&str; 22] = [
+        "file", "folder", "row", "list", "view", "item", "card", "text", "image", "icon", "column", "button", "field", "window", "page", "table", "line",
+        "document", "the", "selected", "name", "empty",
+    ];
+    let words = |text: &str| {
+        let text = text.to_lowercase();
+        let bare = text.split_whitespace().map(|word| word.trim_matches(|sign: char| !sign.is_alphanumeric()).to_string());
+        bare.filter(|word| !word.is_empty()).collect::<Vec<_>>()
+    };
+    let said: Vec<String> = words(what)
+        .into_iter()
+        .take_while(|word| !BESIDE.contains(&word.as_str()) && !["in", "on", "of", "at", "for", "with", "that", "like", "as"].contains(&word.as_str()))
+        .collect();
+    if said.iter().any(|word| ["empty", "space", "gap", "area"].contains(&word.as_str())) {
+        return None;
+    }
+    let mut found: Vec<(String, Vec<String>)> = vec![];
+    for label in labels {
+        let parts = words(&label);
+        let is_kind = parts.iter().all(|part| KINDS.contains(&part.as_str()) || part.chars().count() < 3);
+        if !is_kind && said.windows(parts.len()).any(|run| run == parts) && !found.iter().any(|(other, _)| *other == label) {
+            found.push((label, parts));
+        }
+    }
+    // "Bread" stands in "Bread and milk": the longer name is meant. Two that have nothing to do with each other leave it open.
+    let (longest, parts) = found.iter().max_by_key(|(_, parts)| parts.len())?;
+    found.iter().all(|(_, other)| parts.windows(other.len()).any(|run| run == other)).then(|| longest.clone())
+}
+
 /// Where the one thing with the quoted name is, in thousandths of the picture. None if nothing is quoted, if the name only says where something else is, or
 /// if nothing in sight or more than one thing is called exactly so.
 pub(super) fn place(scene: &Scene, view: &View, what: &str) -> Option<(u16, u16)> {
-    let (before, name, after) = quoted(what)?;
     let is_beside = |text: &str| text.to_lowercase().split(|sign: char| !sign.is_alphanumeric()).any(|word| BESIDE.contains(&word));
-    // Behind the name other things may be named as well: "in the column on the right" still means the thing itself.
-    if name.trim().is_empty() || is_beside(before) || after.contains(['"', '“', '‘']) || after.to_lowercase().contains("'s ") {
-        return None;
-    }
-    let name = clean(name).trim().to_lowercase();
+    let name = match quoted(what) {
+        // Behind the name other things may be named as well: "in the column on the right" still means the thing itself.
+        Some((before, name, after)) => {
+            if name.trim().is_empty() || is_beside(before) || after.contains(['"', '“', '‘']) || after.to_lowercase().contains("'s ") {
+                return None;
+            }
+            clean(name).trim().to_lowercase()
+        }
+        None => {
+            let labels = scene.tree.elements.iter().filter(|one| one.visible.is_some()).map(|one| clean(&one.label).trim().to_lowercase());
+            mentioned(what, labels)?
+        }
+    };
     let mut all: Vec<_> = scene
         .tree
         .elements
@@ -144,6 +184,28 @@ mod tests {
         }
         for what in ["the close button in the title bar", "the title", "the bar with the title", "the tab below the title bar"] {
             assert!(!is_title_bar(what), "{what}");
+        }
+    }
+
+    #[test]
+    fn what_is_mentioned_without_quotes() {
+        let labels = ["report.txt", "Archive", "Bread", "Bread and milk", "list", "Done", "To do", "x"];
+        for (what, name) in [
+            ("the row report.txt at the bottom of the list view", Some("report.txt")),
+            ("the row Archive above it in the list view", Some("archive")),
+            ("the folder Archive row", Some("archive")),
+            ("the Bread and milk card", Some("bread and milk")),
+            ("the file report.txt in the folder Archive", Some("report.txt")),
+            ("the symbol left of Archive", None),
+            ("the empty space in the Done column", None),
+            ("report.txt and Archive", None),
+            ("the list", None),
+            ("the red circle", None),
+            ("fat letter D for done", None),
+            ("the row x", None),
+            ("", None),
+        ] {
+            assert_eq!(mentioned(what, labels.iter().map(|label| label.to_lowercase())).as_deref(), name, "{what}");
         }
     }
 

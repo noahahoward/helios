@@ -1319,6 +1319,11 @@ impl Seat<'_> {
                 None => Err(format!("not done: \"{to}\" ends outside the picture. Say a shorter way, or look at the whole screen first.")),
             });
         }
+        // A folder that is named takes it in by its name. Everything else may be meant with the room around it, so somebody has to look.
+        let folder = quoted::place(scene, view, &to).filter(|place| scene.is_file_at(view.place(place.0, place.1)));
+        if let Some(to) = folder {
+            return Ok(Ok(Action::DragAt { from, to }));
+        }
         Ok(match finder.find(&view.jpeg, &to, stop) {
             Err(problem) if problem.code == ErrorCode::Stopped => return Err(problem),
             Ok(Some(to)) => Ok(Action::DragAt { from, to }),
