@@ -899,6 +899,17 @@ impl Private {
         self.is_over || words(text).any(|word| Self::counts(&word) && self.words.contains(&word) && !known.contains(&word)) || before.complete(text, theirs())
     }
 
+    /// Whether `text`, alone or together with what went out before, holds a word that stands in the list. Also when the list
+    /// is not all that was read.
+    pub fn is_carried(&self, text: &str, before: &Pieces) -> bool {
+        words(text).any(|word| Self::counts(&word) && self.words.contains(&word)) || before.complete(text, self.words.iter())
+    }
+
+    /// Whether every word of `text` that counts stands in the list.
+    pub fn holds_all(&self, text: &str) -> bool {
+        words(text).filter(|word| Self::counts(word)).all(|word| self.words.contains(&word))
+    }
+
     /// Those in `text` that are private and that `known`, what the user has said, does not have.
     pub fn words_in(&self, text: &str, known: &str) -> Vec<String> {
         let known: HashSet<_> = words(known).collect();

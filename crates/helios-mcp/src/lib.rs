@@ -58,7 +58,7 @@ pub enum Content {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Who {
     /// What has started `helios --mcp`, as far as it can be told. The question to the user shows `Program::shown`, which says
-    /// "says it is". A yes for this time rests on none of it; "always" rests on `Program::lasting`, which `helios_mac` explains.
+    /// "says it is". A yes for this time rests on none of it; "until Helios quits" rests on `Program::lasting`, which `helios_mac` explains.
     pub program: Program,
     /// What the other side calls itself. A claim and nothing more.
     pub claims: Option<String>,

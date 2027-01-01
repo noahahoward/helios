@@ -31,10 +31,10 @@ impl Program {
         format!("{signature}; says it is \"{}\"{at}{code}", plain(&self.name))
     }
 
-    /// What "always" is tied to: the team and identifier that Apple vouches for, never a name. None for every other program, which
+    /// What "until Helios quits" is tied to: the team and identifier that Apple vouches for, never a name. None for every other program, which
     /// can only be let in this time: a hash or a path says nothing about what a program will be told to do. None also for a
-    /// program whose work is to run whatever it is given, by its file name or by what its code calls itself: "always" for it would
-    /// let every script in. No such list is complete, which is why an Apple-vouched team is needed as well.
+    /// program whose work is to run whatever it is given, by its file name or by what its code calls itself: it would
+    /// then let every script in. No such list is complete, which is why an Apple-vouched team is needed as well.
     pub fn lasting(&self) -> Option<String> {
         let signature = self.signature.as_ref()?;
         let file = self.path.file_name().and_then(|name| name.to_str())?;
@@ -85,9 +85,9 @@ mod tests {
         assert_eq!(Program::unknown().shown(), "not signed by a known developer; says it is \"an unknown program\"");
     }
 
-    /// A borrowed name gives nothing: "always" is only for what Apple has vouched for, and for nothing that runs what it is given.
+    /// A borrowed name gives nothing: "until Helios quits" is only for what Apple has vouched for, and for nothing that runs what it is given.
     #[test]
-    fn always_is_only_for_a_program_apple_vouches_for_that_runs_nothing_else() {
+    fn a_lasting_yes_is_only_for_a_program_apple_vouches_for_that_runs_nothing_else() {
         let of = |path: &str, signature: Option<&str>, identifier: Option<&str>| {
             let name = path.rsplit('/').next().unwrap_or_default().into();
             Program { name, path: path.into(), signature: signature.map(String::from), identifier: identifier.map(String::from) }.lasting()

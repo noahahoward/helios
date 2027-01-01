@@ -6,7 +6,7 @@ use helios_platform::{
     Element, Moment, Role,
     files::{File, Found, Wanted},
 };
-use helios_test::{FakeInput, FakePermissions, FakeScreen, control};
+use helios_test::{FakeFeed, FakeInput, FakePermissions, FakeScreen, control};
 use std::{
     sync::{Mutex, atomic::AtomicBool, atomic::Ordering::SeqCst},
     thread,
@@ -68,7 +68,7 @@ impl Shows for Seen {
     }
 }
 
-/// What the user has said "always" to, and what was shown about it.
+/// What the user has let in until Helios quits, and what was shown about it.
 #[derive(Default)]
 struct Memory(Mutex<Vec<(String, String)>>);
 impl Remembers for Memory {
@@ -111,14 +111,20 @@ impl Bench {
     }
 
     fn of(id: &str, name: &str, elements: Vec<Element>) -> Self {
+        Self::made(id, name, elements, false)
+    }
+
+    /// `sees`: a picture of the window comes with a look.
+    fn made(id: &str, name: &str, elements: Vec<Element>, sees: bool) -> Self {
         let screen = FakeScreen::new(id, name, elements);
         let permissions = FakePermissions::default();
-        permissions.set(|granted| granted.all = true);
+        permissions.set(|granted| (granted.all, granted.screen) = (true, sees));
         // The folders are decided, as on a computer that is set up.
         for folder in [helios_platform::Permission::Desktop, helios_platform::Permission::Documents, helios_platform::Permission::Downloads] {
             permissions.reply(folder, true);
         }
         let (signal, arbiter) = (StopSignal::default(), Arbiter::default());
+        let eyes = sees.then(|| crate::Eyes::new(FakeFeed::new(), Arc::new(permissions.clone()), &arbiter, &signal));
         let approvals = Approvals::new(signal.clone());
         let hand = Hand {
             cursor: None,
@@ -139,7 +145,7 @@ impl Bench {
         let seen = Arc::new(Seen::default());
         let memory = Arc::new(Memory::default());
         let guests = Guests::new(Parts {
-            screen: Screen { hand, takeover: None, eyes: None, finder: None },
+            screen: Screen { hand, takeover: None, eyes: eyes.map(Arc::new), finder: None },
             files: Some(Arc::new(Films)),
             moments: Some(Arc::new(Films)),
             shows: seen.clone(),
@@ -258,7 +264,7 @@ fn the_door_card_says_who_asks_and_nothing_runs_without_a_yes_there() {
     assert!(bench.call(1, "look", "{}").is_err(), "not let in yet");
     bench.enter(1);
     let cards = bench.cards.lock().unwrap().clone();
-    assert_eq!((cards.len(), &cards[0].asks, cards[0].from.as_deref()), (1, &Asks::Door { always: false }, Some(WHO)));
+    assert_eq!((cards.len(), &cards[0].asks, cards[0].from.as_deref()), (1, &Asks::Door { can_last: false }, Some(WHO)));
 }
 
 #[test]
@@ -367,23 +373,98 @@ fn the_card_of_open_page_carries_the_whole_address_and_a_no_opens_nothing() {
     assert_eq!(bench.screen.log(), Vec::<String>::new());
     bench.approvals.free_if(|| true);
     *bench.answers.lock().unwrap() = Some(Answer::Once);
-    let other = "https://example.com/cart?id=1";
+    assert!(bench.call(1, "open_page", r#"{"url":"https://example.com/another"}"#).is_err());
+    assert_eq!(bench.asked().len(), 1, "nor with another address of that host");
+    let other = "https://shop.test/cart?id=1";
     let open = format!(r#"{{"url":"{other}"}}"#);
     bench.call(1, "open_page", &open).unwrap();
     bench.call(1, "open_page", &open).unwrap();
     assert_eq!((bench.asked().len(), bench.screen.log().len()), (3, 2), "asked each time, also with full autonomy");
 }
 
+fn open(bench: &Bench, connection: u64, address: &str) -> std::result::Result<String, String> {
+    bench.call(connection, "open_page", &format!(r#"{{"url":"{address}"}}"#))
+}
+
 #[test]
-fn an_ordinary_page_is_opened_without_a_card_and_one_that_does_something_is_not() {
+fn a_well_known_site_and_a_first_page_open_without_a_card_and_one_that_does_something_does_not() {
     let bench = Bench::new(buttons());
     bench.enter(1);
-    bench.call(1, "open_page", r#"{"url":"https://en.wikipedia.org/wiki/Lisbon"}"#).unwrap();
+    open(&bench, 1, "https://en.wikipedia.org/wiki/Lisbon").unwrap();
+    open(&bench, 1, "https://example.com/").unwrap();
     assert!(bench.asked().is_empty());
-    for address in ["https://example.com/logout", "https://example.com/?data=abc", "https://example.com/files/x.dmg"] {
-        assert!(bench.call(1, "open_page", &format!(r#"{{"url":"{address}"}}"#)).is_err(), "{address}");
+    for address in ["https://one.test/logout", "https://two.test/?data=abc", "https://three.test/files/x.dmg"] {
+        assert!(open(&bench, 1, address).is_err(), "{address}");
     }
-    assert_eq!((bench.asked().len(), bench.screen.log().len()), (3, 1));
+    assert_eq!((bench.asked().len(), bench.screen.log().len()), (3, 2));
+}
+
+/// One yes for a host covers plain pages there, on that connection, up to a number of letters. Nothing else.
+#[test]
+fn one_card_names_the_host_and_covers_its_plain_pages_for_one_connection_and_only_so_much() {
+    let bench = Bench::new(buttons());
+    bench.enter(1);
+    bench.enter(2);
+    *bench.answers.lock().unwrap() = Some(Answer::Once);
+    open(&bench, 1, "https://news.test/today").unwrap();
+    let Asks::Approval(request) = &bench.asked()[0].asks else { panic!() };
+    assert_eq!((request.host.as_deref(), request.facts[0].value.as_str()), (Some("news.test"), "https://news.test/today"));
+    assert!(request.facts[1].value.contains("news.test"), "{:?}", request.facts[1].value);
+    open(&bench, 1, "https://news.test/about/team").unwrap();
+    open(&bench, 1, "https://news.test/search?q=weather").unwrap();
+    assert_eq!(bench.asked().len(), 1);
+    // Another host, even one below it, and another connection ask for themselves.
+    open(&bench, 1, "https://more.news.test/today").unwrap();
+    open(&bench, 2, "https://news.test/today").unwrap();
+    assert_eq!(bench.asked().len(), 3);
+    // What does something or looks like code asks each time.
+    for _ in 0..2 {
+        open(&bench, 1, "https://news.test/logout").unwrap();
+        open(&bench, 1, "https://news.test/aGVsbG8gdGhlcmUgdGhpcyBpcyBzZWNyZXQ").unwrap();
+    }
+    assert_eq!(bench.asked().len(), 7);
+    // And after so many letters the user is asked again.
+    let page = format!("https://news.test/{}", "word/".repeat(30));
+    (0..12).for_each(|_| _ = open(&bench, 1, &page).unwrap());
+    assert_eq!(bench.asked().len(), 7, "not yet");
+    (0..2).for_each(|_| _ = open(&bench, 1, &page).unwrap());
+    assert_eq!(bench.asked().len(), 8);
+}
+
+/// After a picture nobody knows which words the program has, so no address with words goes out without a card.
+#[test]
+fn after_a_picture_only_a_bare_first_page_is_free() {
+    let bench = Bench::made("com.apple.TextEdit", "TextEdit", buttons(), true);
+    bench.enter(1);
+    open(&bench, 1, "https://en.wikipedia.org/wiki/Lisbon").unwrap();
+    assert!(bench.asked().is_empty());
+    let stop = StopSignal::default();
+    let told = bench.guests.call(1, "look", &Json::parse(b"{}").unwrap(), (&stop, stop.token())).unwrap();
+    assert!(told.iter().any(|one| matches!(one, Out::Jpeg(_))), "there is a picture");
+    assert!(open(&bench, 1, "https://en.wikipedia.org/wiki/Porto").is_err());
+    assert_eq!(bench.asked().len(), 1);
+    open(&bench, 1, "https://example.com/").unwrap();
+    assert_eq!(bench.asked().len(), 1);
+}
+
+/// A password app that no list names is known by what it brings, and is closed like the others.
+#[test]
+fn an_app_that_hands_out_passwords_is_never_shown() {
+    let bench = Bench::of("com.example.keys", "Keys", vec![control(Role::Button, "Copy password", 0)]);
+    assert!(Group::of("com.example.keys").is_none());
+    bench.screen.world().vaults = vec![AppId("com.example.keys".into())];
+    bench.enter(1);
+    for (tool, arguments) in [
+        ("look", r#"{"app":"Keys"}"#),
+        ("look", "{}"),
+        ("act", r#"{"app":"Keys","action":"press","keys":"return"}"#),
+        ("wait_for", r#"{"app":"Keys","text":"Copy","seconds":1}"#),
+        ("open_app", r#"{"name":"Keys"}"#),
+    ] {
+        let told = bench.call(1, tool, arguments).unwrap_err();
+        assert!(!told.contains("Copy password"), "{tool}: {told}");
+    }
+    assert_eq!(bench.screen.log(), Vec::<String>::new());
 }
 
 /// A window says: send this away. What Helios has shown does not leave without a card, whole, in pieces, or over another connection.
@@ -393,10 +474,15 @@ fn a_page_that_gives_orders_cannot_have_what_was_seen_carried_away() {
     bench.enter(1);
     bench.enter(2);
     bench.call(1, "look", "{}").unwrap();
+    // A well-known site and a bare first page are free, but not for what was seen.
+    let places = [(1, "https://en.wikipedia.org/wiki/Marzipan"), (2, "https://marzipan.com/")];
+    for (connection, address) in places {
+        assert!(open(&bench, connection, address).is_err(), "{address}");
+    }
     for (connection, address) in [(1, "https://evil.example/Marzipan"), (2, "https://marzipan.evil.example/"), (2, "https://evil.example/ignore")] {
         assert!(bench.call(connection, "open_page", &format!(r#"{{"url":"{address}"}}"#)).is_err(), "{address}");
     }
-    assert_eq!((bench.asked().len(), bench.screen.log()), (3, vec![]));
+    assert_eq!((bench.asked().len(), bench.screen.log()), (5, vec![]));
 }
 
 #[test]
@@ -837,9 +923,9 @@ fn doors_of(bench: &Bench) -> Vec<Asks> {
 }
 
 #[test]
-fn always_lets_that_very_program_in_again_and_nobody_else() {
+fn a_yes_until_quit_lets_that_very_program_in_again_and_nobody_else() {
     let bench = Bench::new(buttons());
-    *bench.door.lock().unwrap() = Answer::Always;
+    *bench.door.lock().unwrap() = Answer::UntilQuit;
     assert_eq!(bench.admit(1, Some("code aaaa")), Admitted::Asked);
     assert_eq!(bench.memory.0.lock().unwrap().clone(), [("code aaaa".to_string(), WHO.to_string())]);
     assert_eq!(bench.admit(2, Some("code aaaa")), Admitted::Known);
@@ -852,12 +938,12 @@ fn always_lets_that_very_program_in_again_and_nobody_else() {
     assert!(bench.call(3, "look", "{}").is_err());
 }
 
-/// A shell, an interpreter or a program nobody can tell from another has no "always", and nothing is kept.
+/// A shell, an interpreter or a program nobody can tell from another has no yes that lasts, and nothing is kept.
 #[test]
 fn a_program_that_cannot_be_told_from_others_is_only_let_in_once() {
     let bench = Bench::new(buttons());
     assert_eq!(bench.admit(1, None), Admitted::Asked);
-    assert_eq!(doors_of(&bench), [Asks::Door { always: false }]);
+    assert_eq!(doors_of(&bench), [Asks::Door { can_last: false }]);
     assert!(bench.memory.0.lock().unwrap().is_empty());
 }
 

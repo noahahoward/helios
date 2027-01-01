@@ -270,7 +270,7 @@ pub enum Answer {
     /// Yes, and the same kind of thing in this app, in a browser on this site, needs no question until the task ends.
     ForTask,
     /// Only on the door of a program that macOS can tell from others: it is let in now and every later time.
-    Always,
+    UntilQuit,
     /// Also when everything was stopped.
     No,
     /// No, but do this, in the user's own words.
@@ -281,7 +281,7 @@ pub enum Answer {
 
 impl Answer {
     pub fn is_yes(&self) -> bool {
-        matches!(self, Self::Once | Self::ForTask | Self::Always)
+        matches!(self, Self::Once | Self::ForTask | Self::UntilQuit)
     }
 }
 
@@ -303,7 +303,7 @@ pub enum Asks {
     /// Whether the program that `Card::from` names may use Helios. Answered like an approval, so that no key that is typed
     /// elsewhere lets a program in. Only with `always` there is a button that lets it in every later time.
     Door {
-        always: bool,
+        can_last: bool,
     },
 }
 
@@ -312,7 +312,7 @@ pub enum Asks {
 pub enum Entry {
     No,
     Once,
-    Always,
+    UntilQuit,
 }
 
 /// What is on the screen. Its texts are cleaned already, except what would be typed: see `Request::typed_parts`.
@@ -478,13 +478,13 @@ impl Approvals {
     }
 
     /// Whether the program may use Helios. Only a yes on the card says so. No answer in time is a no.
-    pub fn door(&self, always: bool, stop: StopToken) -> Entry {
+    pub fn door(&self, can_last: bool, stop: StopToken) -> Entry {
         if self.1.is_none() {
             return Entry::No;
         }
-        match self.wait(Asks::Door { always }, stop) {
+        match self.wait(Asks::Door { can_last }, stop) {
             Verdict::Answer(Answer::Once) => Entry::Once,
-            Verdict::Answer(Answer::Always) => Entry::Always,
+            Verdict::Answer(Answer::UntilQuit) => Entry::UntilQuit,
             _ => Entry::No,
         }
     }
@@ -617,7 +617,7 @@ impl Approvals {
             let is_ready = open.shown.is_some_and(|shown| shown.elapsed() >= waits);
             let counts = match &answer {
                 Answer::Once => is_ready,
-                Answer::Always => is_ready && matches!(open.card.asks, Asks::Door { always: true }),
+                Answer::UntilQuit => is_ready && matches!(open.card.asks, Asks::Door { can_last: true }),
                 Answer::ForTask => is_ready && open.card.from.is_none() && request.is_some_and(|request| request.scope().is_some()),
                 Answer::Instead(words) => !words.trim().is_empty(),
                 Answer::No => true,
@@ -765,16 +765,16 @@ mod tests {
         let signal = StopSignal::default();
         let guest = bench.approvals.for_guest("x".into(), signal.clone());
         assert_eq!(bench.approvals.door(true, signal.token()), Entry::No, "a task of Helios has no door");
-        for (answer, entry) in [(Answer::Once, Entry::Once), (Answer::Always, Entry::Always), (Answer::No, Entry::No)] {
+        for (answer, entry) in [(Answer::Once, Entry::Once), (Answer::UntilQuit, Entry::UntilQuit), (Answer::No, Entry::No)] {
             let (asks, stop) = (guest.clone(), signal.token());
             let asked = thread::spawn(move || asks.door(true, stop));
             let (card, _) = answer_card(&bench.approvals, answer);
-            assert_eq!((card.asks, asked.join().unwrap()), (Asks::Door { always: true }, entry));
+            assert_eq!((card.asks, asked.join().unwrap()), (Asks::Door { can_last: true }, entry));
         }
         // Without "always" that answer counts for nothing, and the card stays.
         let (asks, stop) = (guest.clone(), signal.token());
         let asked = thread::spawn(move || asks.door(false, stop));
-        let (card, counted) = answer_card(&bench.approvals, Answer::Always);
+        let (card, counted) = answer_card(&bench.approvals, Answer::UntilQuit);
         assert!(!counted);
         assert!(!bench.approvals.answer(card.number, Answer::ForTask));
         assert!(!bench.approvals.allow_aloud(card.number), "never by voice");

@@ -37,6 +37,8 @@ use std::{
 const PLAYER: &str = "com.apple.QuickTimePlayerX";
 /// Letters of a name that a program or an app has chosen, where Helios shows it.
 const LONGEST_NAME: usize = 30;
+/// So many letters of addresses go to a host after one yes, and then the user is asked again.
+const MOST_SENT: usize = 2000;
 const ENDED: &str = "The user ended this call.";
 const LOCKED: &str = "The screen is locked, so nothing runs.";
 const NOT_ALLOWED: &str = "The user did not allow this.";
@@ -83,7 +85,7 @@ pub enum Admitted {
     No,
     /// The user has said yes just now.
     Asked,
-    /// The user had said "always" before, so nobody was asked.
+    /// The user had said "until Helios quits" before, so nobody was asked.
     Known,
 }
 
@@ -114,6 +116,8 @@ struct Inner {
     declined: HashSet<String>,
     shelf: files::Shelf,
     steps: Vec<Traced>,
+    /// The hosts for which the user has said yes in this connection, each with the letters that have gone to it since.
+    hosts: HashMap<String, usize>,
 }
 
 /// A program that the user has let in.
@@ -189,7 +193,25 @@ impl Guests {
         None
     }
 
-    /// Asks the user whether this program may use Helios, unless the user has said "always" for it before. `from` is what the
+    /// What goes out to a program counts from then on as private wherever it might carry it. Every answer of every tool goes
+    /// through here, so that no tool can forget it. Of a picture nobody here knows the words, so any word may be in it.
+    fn note(&self, told: &Told) {
+        let mut read = lock(&self.read);
+        match told {
+            Ok(all) => all.iter().for_each(|one| match one {
+                Out::Text(text) => read.private.note(text),
+                Out::Jpeg(_) => read.private.join(Private::unknown()),
+            }),
+            Err(why) => read.private.note(why),
+        }
+    }
+
+    /// Whether every word of this text counts as shown to a program.
+    pub fn has_shown(&self, text: &str) -> bool {
+        lock(&self.read).private.holds_all(text)
+    }
+
+    /// Asks the user whether this program may use Helios, unless the user has let it in until Helios quits. `from` is what the
     /// card says about it, `name` what it calls itself, `lasting` what macOS knows of it (`Program::lasting`).
     pub fn admit(&self, connection: u64, from: &str, name: &str, lasting: Option<&str>, (ends, stop): (&StopSignal, StopToken)) -> Admitted {
         if self.parts.screen.hand.arbiter.is_locked() {
@@ -217,7 +239,7 @@ impl Guests {
             self.parts.shows.left(connection);
             return Admitted::No;
         }
-        if let (Entry::Always, Some(program)) = (entry, lasting) {
+        if let (Entry::UntilQuit, Some(program)) = (entry, lasting) {
             self.parts.remembers.keep(program, from);
         }
         self.seat(connection, from, name);
@@ -233,6 +255,7 @@ impl Guests {
             kept: Kept::new(outside(nowhere), usize::try_from(connection % 1000 + 1).unwrap_or(1) * 1000),
             shelf: files::Shelf::default(),
             steps: vec![],
+            hosts: HashMap::new(),
         };
         let seated = Seated {
             connection,
@@ -286,6 +309,7 @@ impl Guests {
         };
         // Whatever was written on a card belongs to that card alone.
         inner.kept.work.by_user.clear();
+        self.note(&told);
         drop(shown);
         if seated.signal.is_tripped(token) {
             return Err(if arbiter.is_locked() { LOCKED } else { ENDED }.into());
@@ -437,11 +461,6 @@ impl Call<'_> {
         self.hand().arbiter.wait_until_clear().map_err(|problem| problem.message())
     }
 
-    /// The program has this now, so it counts as private wherever it might carry it.
-    fn saw(&self, text: &str) {
-        lock(&self.guests.read).private.note(text);
-    }
-
     fn did(&mut self, kind: Kind, app: Option<String>, end: End, began: Instant) {
         self.inner.steps.push(Traced { kind, app, end, took: began.elapsed() });
     }
@@ -552,8 +571,6 @@ impl Call<'_> {
         drop(seat);
         self.did(Kind::Read, Some(name), if looked.is_ok() { End::Worked } else { End::Failed }, began);
         let words = looked.map_err(said)?;
-        self.saw(&words);
-        self.saw(&offers);
         let words = words.replace(" and click_at.", ".");
         let mut told = vec![Out::Text(format!("app: {}\n{words}{offers}{}", clean(&app.name), if jpeg.is_none() { about } else { "" }))];
         told.extend(jpeg.map(Out::Jpeg));
@@ -720,25 +737,24 @@ impl Call<'_> {
             return Err(NEVER_SHOWN.into());
         }
         let began = Instant::now();
-        let is_ordinary = {
+        // A user who wants to be asked about everything gets a card for every page.
+        let always = self.approvals().asks_always();
+        let is_plain = sites::is_plain(address);
+        let letters = address.len().saturating_sub("https://".len() + host.len());
+        let is_free = {
             let read = lock(&self.guests.read);
-            sites::is_harmless(address, &read.private, &read.gone) && !self.approvals().asks_always()
+            sites::is_free(address, &read.private, &read.gone)
         };
-        if !is_ordinary {
-            self.says("asking to open a page");
-            let card = Request {
-                task: self.inner.kept.work.task.clone(),
-                assessment: Assessment { level: Level::Ask, category: Category::Files, rule: "Open this page", always_asks: true, takes_a_hand: false },
-                app: AppId(String::new()),
-                app_name: "your browser".into(),
-                in_web_page: false,
-                host: Some(host),
-                facts: vec![Fact { name: "Address", value: address.into() }],
-                typed: None,
-            };
-            if let Err(why) = self.asks(format!("page {address}"), card) {
-                self.did(Kind::Page, None, End::Declined, began);
-                return Err(why);
+        let sent = self.inner.hosts.get_mut(&host).filter(|sent| is_plain && **sent + letters <= MOST_SENT);
+        match sent {
+            _ if always => self.ask_page(address, &host, false).inspect_err(|_| self.did(Kind::Page, None, End::Declined, began))?,
+            _ if is_free => {}
+            Some(sent) => *sent += letters,
+            None => {
+                self.ask_page(address, &host, is_plain).inspect_err(|_| self.did(Kind::Page, None, End::Declined, began))?;
+                if is_plain {
+                    self.inner.hosts.insert(host, letters);
+                }
             }
         }
         lock(&self.guests.read).gone.add(&sites::in_address(address));
@@ -749,6 +765,27 @@ impl Call<'_> {
         opened?;
         self.inner.kept.forget_look();
         Ok(vec![Out::Text("The page is opened in the user's browser. Use look to see it.".into())])
+    }
+
+    /// The card for a page. `opens_the_host`: a yes lets this connection open further plain pages of that host.
+    fn ask_page(&mut self, address: &str, host: &str, opens_the_host: bool) -> Result<(), String> {
+        self.says("asking to open a page");
+        let mut facts = vec![Fact { name: "Address", value: address.into() }];
+        if opens_the_host {
+            facts.push(Fact { name: "Then also", value: format!("other pages of {host}, without asking, while it is connected") });
+        }
+        let card = Request {
+            task: self.inner.kept.work.task.clone(),
+            assessment: Assessment { level: Level::Ask, category: Category::Files, rule: "Open this page", always_asks: true, takes_a_hand: false },
+            app: AppId(String::new()),
+            app_name: "your browser".into(),
+            in_web_page: false,
+            host: Some(host.into()),
+            facts,
+            typed: None,
+        };
+        // A no is a no to the host, so that a program cannot bring up card after card with other addresses there.
+        self.asks(format!("page {host}"), card)
     }
 
     fn find_files(&mut self, args: &Args) -> Told {
@@ -777,7 +814,6 @@ impl Call<'_> {
         if let Some(folder) = closed.get() {
             return Err(crate::screen::folders::not_decided(folder));
         }
-        self.saw(&lines);
         // What Helios' own model is told to do next is nothing this program can do.
         let lines: Vec<_> = lines.lines().filter(|line| !line.starts_with("If the user has said to open")).collect();
         Ok(vec![Out::Text(lines.join("\n"))])
@@ -884,7 +920,6 @@ impl Call<'_> {
             return Err("The user did not answer.".into());
         };
         self.did(Kind::Ask, None, End::Worked, began);
-        self.saw(&words);
         Ok(vec![Out::Text(format!("The user answered: {words}"))])
     }
 }

@@ -819,8 +819,8 @@ export component SettingsView inherits Rectangle {
     in property <bool> agents-blocked;
     in property <string> agents-problem;
     in property <[Connected]> agents-connected;
-    // Those that may always use Helios, by their place in the list.
-    in property <[Connected]> agents-always;
+    // Those that may use Helios until it quits, by their place in the list.
+    in property <[Connected]> agents-lasting;
     callback set-agents(bool);
     callback copy-agent-line(int);
     callback end-agent(int);
@@ -1127,9 +1127,9 @@ export component SettingsView inherits Rectangle {
                             Rule { }
                             Setting { name: "Connected"; detail: agent.name; Push { text: "End"; accessible-label: "End " + agent.name; clicked => { root.end-agent(agent.number); } } }
                         }
-                        for agent in root.agents-always: VerticalLayout {
+                        for agent in root.agents-lasting: VerticalLayout {
                             Rule { }
-                            Setting { name: "May always use Helios"; detail: agent.name; Push { text: "Remove"; accessible-label: "Remove " + agent.name; clicked => { root.forget-agent(agent.number); } } }
+                            Setting { name: "May use Helios until it quits"; detail: agent.name; Push { text: "Remove"; accessible-label: "Remove " + agent.name; clicked => { root.forget-agent(agent.number); } } }
                         }
                     }
                 }

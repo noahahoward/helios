@@ -11,6 +11,9 @@ feature or a visible change in how something works, the first only for a rewrite
   in System Settings, or Helios has to start again, it says so.
 - Fixed: when macOS asked whether Helios may look into a folder in the middle of a task, the task hung and could not be stopped. Helios now says what it waits for, and
   stop ends the wait at once. Not tried with a real question of macOS yet.
+- **Other agents such as Claude Code ask you less, and you decide more plainly.** A program that wants to use Helios can be let in this time, or, if Apple vouches for who made it, until
+  Helios quits. It looks at ordinary apps and opens well-known sites and first pages without asking. It still asks before mail, messages, settings and command windows, before other web
+  addresses, and for everything risky. Not tried with a real agent yet.
 - **Helios waits while you sign in.** If a page or an app wants a password, a code or proof that you are no robot, Helios says so, gives you mouse and keyboard and goes on by itself when you are
   done. You can also say "go on" or "never mind". What you type there is never read, and a window with a secret in it is closed to every model. Tried on pages made for it, and not on a real sign-in yet.
 - **1Password can fill in your logins.** Off until you switch it on under Settings, Signing in. When a page wants your password, Helios asks you, every time, and after your yes presses the

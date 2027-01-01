@@ -45,7 +45,7 @@ impl App {
         let is_door = self.approvals.card().is_some_and(|card| matches!(card.asks, Asks::Door { .. }));
         self.answer_card(match is_second {
             false => Answer::Once,
-            true if is_door => Answer::Always,
+            true if is_door => Answer::UntilQuit,
             true => Answer::ForTask,
         });
     }
@@ -160,7 +160,7 @@ impl App {
                 window.set_question(question.text.as_str().into());
                 window.set_options(list(question.options.iter().map(|option| option.as_str().into())));
             }
-            Asks::Door { always } => {
+            Asks::Door { can_last } => {
                 window.set_headline("Let another program use Helios?".into());
                 window.set_reason("It then sees your apps and can use them. What it sees usually goes over the internet.".into());
                 window.set_facts(list(asked_by));
@@ -168,7 +168,7 @@ impl App {
                 window.set_is_command(false);
                 window.set_is_file(false);
                 window.set_takes_a_hand(false);
-                window.set_for_task(if *always { "Always for this program" } else { "" }.into());
+                window.set_for_task(if *can_last { "Until Helios quits" } else { "" }.into());
             }
         }
     }

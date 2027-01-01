@@ -2,7 +2,7 @@
 //!
 //! The other end has to be this same program, running as `helios --mcp`. What asks is whatever started it. **That is not proof**:
 //! a program may have put another one in its own place before anybody looked, while something of it still holds the pipes. No
-//! public interface of macOS tells what a process was when it started the one we talk to. So "always" for a program also covers
+//! public interface of macOS tells what a process was when it started the one we talk to. So "until Helios quits" for a program also covers
 //! who can make that program start `helios --mcp` or pose as its starter; whoever may start it as this user can do that anyway.
 use crate::ffi::Ref;
 use helios_platform::caller::Program;

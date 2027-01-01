@@ -996,7 +996,7 @@ impl Hand {
             // A no to one harmless step says nothing about the next one.
             Answer::No if category == Category::Nothing => Err("the user said no to this step. Try another way, or answer"),
             // Only a door can be answered so, and `ask` is never one.
-            Answer::No | Answer::Always => {
+            Answer::No | Answer::UntilQuit => {
                 work.refused.push(refusal);
                 Err("the user said no to this")
             }

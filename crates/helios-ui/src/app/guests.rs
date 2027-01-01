@@ -19,7 +19,7 @@ pub trait OtherAgents {
     fn connected(&self) -> Vec<(u64, String)>;
     fn end(&self, connection: u64);
     /// Those the user has let in for every time, by what was shown about them.
-    fn always(&self) -> Vec<String>;
+    fn until_quit(&self) -> Vec<String>;
     /// Takes that back for the one at this place of `always`, and ends what it has open.
     fn forget(&self, place: usize);
     /// What is to be pasted into Claude Code, and into Codex.
@@ -86,10 +86,10 @@ impl App {
         if window.get_agents_connected().iter().collect::<Vec<_>>() != connected {
             window.set_agents_connected(list(connected));
         }
-        let always = agents.always().into_iter().enumerate().map(|(place, name)| Connected { number: place as i32, name: name.into() });
-        let always: Vec<_> = always.collect();
-        if window.get_agents_always().iter().collect::<Vec<_>>() != always {
-            window.set_agents_always(list(always));
+        let lasting = agents.until_quit().into_iter().enumerate().map(|(place, name)| Connected { number: place as i32, name: name.into() });
+        let lasting: Vec<_> = lasting.collect();
+        if window.get_agents_lasting().iter().collect::<Vec<_>>() != lasting {
+            window.set_agents_lasting(list(lasting));
         }
         if !self.guests.looking.running() {
             let me = self.me.clone();

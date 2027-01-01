@@ -201,7 +201,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let server = guests::server(bridge.clone(), &paths::run());
     let others = server.clone();
     let mut stops_others = None;
-    let remembered = guests::Remembered::new(parts::keychain());
+    let remembered = guests::Remembered::default();
     let lent = remembered.clone();
     let answers = |given: helios_ui::Given| {
         let arbiter = given.arbiter.clone();
