@@ -5,7 +5,7 @@ use crate::{
     NewTask, Phase, Question, Reply,
     act::{
         Hand, Verdict, Work,
-        follow::{self, Followed, Wish},
+        follow::{self, Followed},
         point,
     },
     allowance::how_to_give,
@@ -1211,22 +1211,22 @@ impl Seat<'_> {
     }
 
     /// See `act::follow`.
-    fn keep_clicking(&mut self, scene: Scene, epoch: Epoch, (what, seconds): (&str, u8), stop: StopToken) -> Result<String> {
+    fn keep_clicking(&mut self, scene: Scene, (what, seconds): (&str, u8), stop: StopToken, has_doubts: &crate::act::HasDoubts) -> Result<String> {
         let first = self.find_in_picture(&scene, what, stop)?;
-        let (Ok(first), Some(finder), Some(sight)) = (&first, self.screen.finder.as_deref(), self.sight.as_mut()) else {
+        let (Ok(first), Some(sight)) = (&first, self.sight.as_mut()) else {
             self.failures += 1;
             self.last = Some(Verdict::Refused);
             return Ok(first.err().unwrap_or_else(|| "not done: there is no picture to look at.".into()));
         };
-        let wish = Wish { what, seconds, first: first.clone() };
-        let came = self.screen.hand.keep_clicking(&mut self.work, scene, &wish, (epoch, stop), &mut |app, window| sight.follow(app, window), finder);
+        let mut follow = |app: &App, window: &helios_platform::WindowRef| sight.follow(app, window);
+        let came = self.screen.hand.keep_clicking(&mut self.work, scene, (first, seconds), stop, &mut follow, has_doubts);
         // What is saved as a way to do something again has no place for this.
         self.trail.is_spoiled = true;
         match came {
-            Ok(Followed::Done { chase, time }) => {
+            Ok(Followed::Done { chase, time, is_other }) => {
                 self.failures = if chase.clicks > 0 { 0 } else { self.failures + 1 };
                 self.last = Some(if chase.clicks > 0 { Verdict::Confirmed } else { Verdict::NoEffect });
-                Ok(follow::told(&chase, time, seconds))
+                Ok(follow::told(&chase, time, is_other))
             }
             Ok(Followed::Not { why, is_no }) => {
                 self.failures += usize::from(!is_no);
@@ -1264,7 +1264,7 @@ impl Seat<'_> {
             return Ok("not done: the user only wants to be shown. Mark it with draw.".into());
         }
         if let Action::KeepClicking { what, seconds } = &step.action {
-            return self.keep_clicking(scene, epoch, (what, *seconds), stop);
+            return self.keep_clicking(scene, (what, *seconds), stop, has_doubts);
         }
         let found = match &step.action {
             Action::ClickSeen(what) => match self.find_in_picture(&scene, what, stop)? {

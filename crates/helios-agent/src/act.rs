@@ -639,30 +639,10 @@ impl Hand {
         match first.level {
             Level::Low => {}
             Level::Never => return Ok(refused(scene, never(first.category))),
-            Level::Ask if work.refused.contains(&(work.app.id.clone(), first.category, work.by_user.len())) => {
-                return Ok(declined(scene, "the user has said no to this already. Do not try it again, and answer"));
-            }
             Level::Ask => {
-                work.has_asked = true;
-                match self.approvals.ask(self.request(work, &scene, action, first), stop) {
-                    Answer::Once => {}
-                    Answer::ForTask => is_for_task = true,
-                    // A no to one harmless step says nothing about the next one.
-                    Answer::No if first.category == Category::Nothing => {
-                        return Ok(declined(scene, "the user said no to this step. Try another way, or answer"));
-                    }
-                    Answer::No => {
-                        work.refused.push((work.app.id.clone(), first.category, work.by_user.len()));
-                        return Ok(declined(scene, "the user said no to this"));
-                    }
-                    Answer::Instead(words) => {
-                        work.heard(&words);
-                        return Ok(declined(scene, "the user wants something else instead"));
-                    }
-                    Answer::Expired => {
-                        self.arbiter.hold(helios_core::Hold::Button);
-                        return Ok(declined(scene, "the user did not answer"));
-                    }
+                match self.agreed_to(work, self.request(work, &scene, action, first), stop) {
+                    Ok(for_task) => is_for_task = for_task,
+                    Err(why) => return Ok(declined(scene, why)),
                 }
                 self.signal.check(stop)?;
                 epoch = self.arbiter.epoch(); // the user has just been here, and everything is read anew below
@@ -883,6 +863,34 @@ impl Hand {
             Level::Low if acts && work.has_doubts => Assessment { level: Level::Ask, category: Category::Unknown, rule: DOUBTS, ..assessment },
             _ => assessment,
         })
+    }
+
+    /// Asks the user, and remembers what they have said. Whether the yes is for the whole task, or why not.
+    fn agreed_to(&self, work: &mut Work, request: Request, stop: StopToken) -> std::result::Result<bool, &'static str> {
+        let category = request.category();
+        let refusal = (work.app.id.clone(), category, work.by_user.len());
+        if work.refused.contains(&refusal) {
+            return Err("the user has said no to this already. Do not try it again, and answer");
+        }
+        work.has_asked = true;
+        match self.approvals.ask(request, stop) {
+            Answer::Once => Ok(false),
+            Answer::ForTask => Ok(true),
+            // A no to one harmless step says nothing about the next one.
+            Answer::No if category == Category::Nothing => Err("the user said no to this step. Try another way, or answer"),
+            Answer::No => {
+                work.refused.push(refusal);
+                Err("the user said no to this")
+            }
+            Answer::Instead(words) => {
+                work.heard(&words);
+                Err("the user wants something else instead")
+            }
+            Answer::Expired => {
+                self.arbiter.hold(helios_core::Hold::Button);
+                Err("the user did not answer")
+            }
+        }
     }
 
     /// The same window as before. A different one is a different screen.

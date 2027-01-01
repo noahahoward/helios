@@ -188,17 +188,18 @@ pub struct Chase {
     pub is_lost: bool,
 }
 
-/// Clicks it wherever it is, until `goes_on` says no or it is gone for longer than `patience`. `click` may refuse, and then it is over.
+/// Clicks it wherever it is, until `goes_on` says no or it is gone for longer than `patience`. `click` may refuse, and then it is over. What was done until then
+/// stands in `chase` whatever ends it.
 pub fn chase(
     eyes: &dyn Eyes,
     look: &Look,
     patience: Duration,
     goes_on: &mut dyn FnMut(&Chase) -> bool,
     click: &mut dyn FnMut(Point) -> Result<(), Problem>,
-) -> Result<Chase, Problem> {
-    let mut chase = Chase::default();
+    chase: &mut Chase,
+) -> Result<(), Problem> {
     let (mut last, mut seen): (Option<(Point, Instant, u32)>, _) = (None, Instant::now());
-    while goes_on(&chase) {
+    while goes_on(chase) {
         let picture = eyes.newest(Instant::now())?;
         let when = Instant::now();
         let near = look.reach(&picture);
@@ -230,7 +231,7 @@ pub fn chase(
         chase.reactions.push(when.elapsed());
         last = Some((at, Instant::now(), again));
     }
-    Ok(chase)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -260,6 +261,17 @@ mod tests {
     }
     fn middle((x, y): (u32, u32)) -> Point {
         Point { x: SEEN.x + (f64::from(x) + 0.5) * CELL, y: SEEN.y + (f64::from(y) + 0.5) * CELL }
+    }
+    fn run(
+        window: &Window,
+        look: &Look,
+        patience: u64,
+        goes_on: &mut dyn FnMut(&Chase) -> bool,
+        click: &mut dyn FnMut(Point) -> Result<(), Problem>,
+    ) -> (Chase, bool) {
+        let mut done = Chase::default();
+        let is_ok = chase(window, look, Duration::from_millis(patience), goes_on, click, &mut done).is_ok();
+        (done, is_ok)
     }
     fn is_in(at: Point, cell: (u32, u32)) -> bool {
         let there = middle(cell);
@@ -327,7 +339,7 @@ mod tests {
             window.late.set(Some(cell));
             Ok(())
         };
-        let chase = chase(&window, &look, Duration::from_millis(600), &mut |_| true, &mut click).unwrap();
+        let (chase, _) = run(&window, &look, 600, &mut |_| true, &mut click);
         assert_eq!((chase.clicks, chase.missed, wrong.get(), chase.is_lost), (5, 0, 0, true), "the old frame is not clicked again");
     }
 
@@ -335,11 +347,11 @@ mod tests {
     fn stops_when_it_does_not_go_away_or_a_click_is_refused() {
         let window = window(&[(3, 4)]);
         let (look, _) = Look::learn(&window.pictures[0].1, middle((3, 4))).unwrap();
-        let stuck = chase(&window, &look, Duration::from_secs(1), &mut |_| true, &mut |_| Ok(())).unwrap();
+        let (stuck, _) = run(&window, &look, 1000, &mut |_| true, &mut |_| Ok(()));
         assert!(stuck.is_lost && stuck.clicks == IN_VAIN, "{stuck:?}");
-        let refused = chase(&window, &look, Duration::from_secs(1), &mut |_| true, &mut |_| Err(Problem::new(ErrorCode::Stopped)));
-        assert!(refused.is_err());
-        let over = chase(&window, &look, Duration::from_secs(1), &mut |chase| chase.clicks < 1, &mut |_| Ok(())).unwrap();
+        let (refused, is_ok) = run(&window, &look, 1000, &mut |_| true, &mut |_| Err(Problem::new(ErrorCode::Stopped)));
+        assert!(refused.clicks == 0 && !is_ok);
+        let (over, _) = run(&window, &look, 1000, &mut |chase| chase.clicks < 1, &mut |_| Ok(()));
         assert_eq!((over.clicks, over.is_lost), (1, false));
     }
 }

@@ -183,11 +183,6 @@ const QUICK: u32 = 120;
 
 /// The feed while something is followed. It ends with it.
 pub(crate) struct Follows(Arc<dyn Feed>);
-impl Follows {
-    pub fn jpeg(&self, picture: &Picture) -> helios_core::Result<Vec<u8>> {
-        self.0.jpeg(picture)
-    }
-}
 impl helios_fast::blocks::Eyes for Follows {
     fn newest(&self, since: Instant) -> Result<Picture, Problem> {
         self.0.newest(since)

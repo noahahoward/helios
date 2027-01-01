@@ -1052,9 +1052,12 @@ impl Answers {
         let is_about_files = !wants_to_see && tools.contains(&Tool::FindFiles) && (looks::is_about_files(&order) || goes_on_with_files || changes.any());
         // First of all the model looks at the window in front and says what kind of wish this is. Whatever is done by pressing and typing it plans as a
         // whole and does without thinking in between. Everything else goes on below as if it had not looked.
+        // What is to be hit again and again stands in the picture, and the plan is made from the list.
+        let is_quick = self.finds_places(sees) && looks::wants_many_clicks(&order);
         if self.plans_ahead
             && is_plain
             && !has_no_search
+            && !is_quick
             && !(is_about_files || wants_to_see || changes.any() || was_replayed || results.is_some())
             && let (Some(screen), Some(app)) = (acts, &task.starting_app)
             && let Some(mut sits) = self.sit_here(screen, app, task, &by_user, sees, stop)?

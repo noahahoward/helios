@@ -58,8 +58,7 @@ Speed:
 Watching and games:
 
 - [ ] Hold keys for an exact time, several at once and across steps, and drag along a path.
-- [ ] The quick clicks (`quick-grid`, `quick-parts` of `helios --trial`) on a real screen: at least 318 a minute and 180 ms from seeing to clicking. Then press or let go when something
-      reaches a place, without asking the model each time.
+- [ ] Press or let go of a key when something on the screen reaches a place, without asking the model each time. Clicking what comes up again and again works (774 a minute).
 - [ ] Say or do something by itself when the screen changes, if the user has asked for that.
 
 Acting:
@@ -72,6 +71,8 @@ Acting:
 - [ ] Type a whole table in one step.
 - [ ] Hand an order to another agent such as Claude Code or Codex, and answer its questions.
 - [ ] A phone: give orders from it, and use one that is connected.
+
+- [ ] Sign in with a password manager such as 1Password, and have it make a password for a new account, with a yes each time. The password goes from there into the field. No model ever sees it.
 
 Voice and memory:
 
@@ -94,6 +95,7 @@ described picture, checking facts beside a video.
 
 ## Smaller faults
 
+- [ ] The quick plan clicks a tab of the same name three times when what is meant stands only in the picture. A step that has changed nothing must not be planned again.
 - [ ] Research with a real model and a real search: the two forms have never been read by a real engine. Ask the searches at the same time, and take up what the user says meanwhile.
 - [ ] Force quitting an app that hangs: try it with a real one.
 - [ ] "Make me a beat" in GarageBand: composing, a track and a sound for each part, playing it in and seeing the notes are built and tested with a pretended app. One bar was really played

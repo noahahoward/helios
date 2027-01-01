@@ -121,6 +121,33 @@ pub(crate) fn is_elsewhere(wish: &str) -> bool {
     orders(wish).first().is_some_and(|order| ELSEWHERE.contains(&order.as_str())) || !apps_for(wish).is_empty()
 }
 
+/// "Keep clicking the blue square", "tap the mole whenever it comes up": something in the picture is meant to be hit many times, and the list of controls
+/// knows nothing of it.
+pub(crate) fn wants_many_clicks(wish: &str) -> bool {
+    const HITS: [&str; 6] = ["click", "clicking", "tap", "tapping", "hit", "hitting"];
+    const OFTEN: [&str; 13] = [
+        "whenever",
+        "wherever",
+        "every time",
+        "each time",
+        "as fast as",
+        "as quickly as",
+        "as quick as",
+        "as soon as",
+        "over and over",
+        "again and again",
+        "repeatedly",
+        "non stop",
+        "nonstop",
+    ];
+    let wish = wish.to_lowercase().replace(['’', '\'', '-'], " ");
+    let words: Vec<_> = words(&wish).collect();
+    let is_hit = |word: &&str| HITS.contains(word);
+    let keeps = words.windows(3).any(|three| three[0] == "keep" && three[1..].iter().any(|word| is_hit(word) && word.ends_with("ing")));
+    let is_refused = words.iter().any(|word| matches!(*word, "dont" | "stop" | "never")) || wish.contains("don t");
+    !is_refused && (keeps || words.iter().any(is_hit) && OFTEN.iter().any(|often| wish.contains(often)))
+}
+
 /// Whether the window in front has to be read before the model says anything. `was_there`: the talk was about an app just now.
 pub(crate) fn needs_look(wish: &str, was_there: bool) -> bool {
     let (wish, orders) = (wish.to_lowercase(), orders(wish));
@@ -583,6 +610,30 @@ pub(crate) fn speaks_of_the_screen(answer: &str, app: &App) -> bool {
 mod tests {
     use super::*;
     use helios_platform::AppId;
+
+    #[test]
+    fn knows_when_something_is_to_be_hit_many_times() {
+        for wish in [
+            "keep clicking the blue square as fast as you can for 30 seconds",
+            "Click the blue squares as fast as you can",
+            "tap the mole whenever it comes up",
+            "click the red dot every time it appears",
+            "keep on tapping the coin",
+        ] {
+            assert!(wants_many_clicks(wish), "{wish}");
+        }
+        for wish in [
+            "click the blue button",
+            "keep the window open and click save",
+            "keep scrolling",
+            "stop clicking the square",
+            "don't keep clicking that",
+            "open it as fast as you can",
+            "play the greatest hits whenever you like",
+        ] {
+            assert!(!wants_many_clicks(wish), "{wish}");
+        }
+    }
 
     #[test]
     fn knows_what_is_to_be_open() {

@@ -199,6 +199,27 @@ fn stops_clicking_as_soon_as_something_else_lies_there_or_the_user_says_no() {
     changes.join().unwrap();
     ends.store(true, std::sync::atomic::Ordering::SeqCst);
     assert!((3..=4).contains(&lock(&hits).len()), "{:?}", lock(&hits));
+    assert!(s.b.asked()[2].contains("It ended because something else lay there."), "{}", s.b.asked()[2]);
+}
+
+/// While the user reads the card the page goes on. The yes was for what stood there then.
+#[test]
+fn a_yes_to_many_clicks_is_for_what_was_there() {
+    let (s, hits, ends) = jumping("jumps-late", 12);
+    let (approvals, screen) = (s.b.approvals.clone(), s.b.screen.clone());
+    s.b.approvals.on_change(move || {
+        let Some(card) = approvals.card() else { return };
+        let (approvals, screen) = (approvals.clone(), screen.clone());
+        std::thread::spawn(move || {
+            approvals.shown(card.number);
+            std::thread::sleep(helios_core::tunables::ALLOW_WAITS + std::time::Duration::from_millis(20));
+            screen.world().lies_there = Some(control(Role::Button, "Buy now", 0));
+            approvals.answer(card.number, crate::Answer::Once);
+        });
+    });
+    s.b.ask("click the light square as fast as you can");
+    ends.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(lock(&hits).is_empty() && s.b.asked()[2].contains("not done"), "{}", s.b.asked()[2]);
 }
 
 /// Everything a model without eyes is asked stays as it was, also if the user has allowed pictures.
