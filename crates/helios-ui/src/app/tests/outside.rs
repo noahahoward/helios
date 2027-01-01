@@ -113,6 +113,26 @@ fn nothing_is_used_before_the_user_has_said_use_it() {
     assert_eq!(p.server.count(), 0);
 }
 
+/// The switch changes what is sent, so it counts only once the user has read that and said yes.
+#[test]
+fn a_server_of_ones_own_is_switched_on_only_after_its_sentence() {
+    let p = Place::new("own");
+    let window = p.settings();
+    let advanced = || window.global::<Advanced>();
+    p.enter();
+    p.agree();
+    assert!(!p.model().works, "off by default");
+    advanced().invoke_set_works(true);
+    assert!(p.model().works && !p.model().on && p.model().line.starts_with("Switched off"));
+    advanced().invoke_turn(Source::Model, true);
+    assert!(!p.model().on && p.model().notice.contains("the text in your windows") && p.model().notice.contains("your own"));
+    advanced().invoke_agree(Source::Model, p.model().notice);
+    assert!(p.model().on && p.engines.choose().unwrap().works());
+    advanced().invoke_set_works(false);
+    assert!(!p.model().works && !p.model().on);
+    assert_eq!(p.server.count(), 0);
+}
+
 /// Typed letter by letter into the real field.
 #[test]
 fn the_key_goes_from_the_field_to_the_keychain_and_never_back() {
