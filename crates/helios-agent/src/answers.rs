@@ -839,8 +839,7 @@ impl Answers {
         };
         // Files need no app, and with the window of one before it the model would look for them there.
         let goes_on_with_files = found_files && looks::points_back(&order) && looks::apps_for(&order).is_empty();
-        let after_files = found_files || lock(&self.talk).turns.is_empty();
-        let changes = if can_change { self.changes_wanted(&order, found_files, after_files, &find) } else { Changes::default() };
+        let changes = if can_change { self.changes_wanted(&order, found_files, &find) } else { Changes::default() };
         let is_about_files = tools.contains(&Tool::FindFiles) && (looks::is_about_files(&order) || goes_on_with_files || changes.any());
         if is_about_files {
             let known =
@@ -974,8 +973,8 @@ impl Answers {
                 }
             }
             let order = wish(&by_user, from_here);
-            let after_files = found_files || record.deeds.has_files || lock(&self.talk).turns.is_empty();
-            let changes = if can_change { self.changes_wanted(&order, found_files || record.deeds.has_files, after_files, &find) } else { Changes::default() };
+            let after_files = found_files || record.deeds.has_files;
+            let changes = if can_change { self.changes_wanted(&order, after_files, &find) } else { Changes::default() };
             let for_changes: Vec<Tool> =
                 [(changes.rename, Tool::RenameFiles), (changes.moves, Tool::MoveFiles), (changes.write, Tool::WriteFile), (changes.undo, Tool::Undo)]
                     .into_iter()
@@ -1811,13 +1810,14 @@ impl Answers {
     }
 
     /// Which changes to files the user's words ask for. Not if they name an app for it: then it is work in that app.
-    fn changes_wanted(&self, order: &str, found_files: bool, after_files: bool, find: &dyn Fn(&str) -> Option<String>) -> Changes {
-        if looks::named_for_it(order, find).is_some_and(|app| app != "Finder") {
+    fn changes_wanted(&self, order: &str, after_files: bool, find: &dyn Fn(&str) -> Option<String>) -> Changes {
+        if looks::app_for_a_change(order, find).is_some() {
             return Changes::default();
         }
-        let mut changes = looks::changes_meant(order, found_files);
-        // "Undo that" in an app is for the app, unless files were what it was about.
-        changes.undo &= lock(&self.changed).is_some() && (after_files || order.contains("file"));
+        let mut changes = looks::changes_meant(order, after_files);
+        // "Undo that" in an app is for the app, unless files were what it was about or the words say so.
+        let names_it = words(order).any(|word| matches!(word.to_lowercase().as_str(), "file" | "files" | "folder" | "rename" | "renaming" | "move"));
+        changes.undo &= lock(&self.changed).is_some() && (after_files || names_it);
         changes
     }
 

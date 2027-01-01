@@ -334,6 +334,18 @@ fn the_numbers_stay_with_the_files_that_were_renamed() {
     assert_eq!(home.names("Desktop"), ["Sun 1.jpg", "Sun 2.jpg", "Sun 3.jpg"]);
 }
 
+/// A day later, in an editor: that "undo" is for the editor.
+#[test]
+fn undo_in_a_new_talk_is_for_the_app() {
+    let (b, home) = bench("later-undo", &[PICTURES, RENAME, &claims("They are renamed.", "done"), &says("Well.")], &PHOTOS);
+    cards(&b, crate::Answer::Once, || ());
+    b.last(RENAME_WISH);
+    *lock(&b.answers.talk) = Talk::default();
+    b.last("undo that");
+    assert!(!b.asked().last().unwrap().contains("undo_changes"), "{}", b.asked().last().unwrap());
+    assert_eq!(home.names("Desktop"), NEW_NAMES);
+}
+
 #[test]
 fn finding_is_not_renaming() {
     let is_done = claims("I renamed them.", "done");

@@ -405,10 +405,13 @@ pub fn grammar(tools: &[Tool], screen: Option<&Choices>, files: &[usize]) -> Str
     rules += &format!("kinds ::= {}\n", Sort::ALL.map(|sort| format!("\"\\\"{}\\\"\"", sort.word())).join(" | "));
     rules += &format!("folders ::= {}\n", Place::ALL.map(|place| format!("\"\\\"{}\\\"\"", place.word())).join(" | "));
     rules += "part ::= \"\\\"\" char{0,60} \"\\\"\"\n";
-    rules += &format!("content ::= \"\\\"\" char{{0,{MOST_WRITTEN}}} \"\\\"\"\n");
+    // Only with its tool: a long repetition is work for the engine.
+    if tools.contains(&Tool::WriteFile) {
+        rules += &format!("content ::= \"\\\"\" char{{0,{MOST_WRITTEN}}} \"\\\"\"\n");
+    }
     if !files.is_empty() {
         rules += &format!("files ::= {}\n", files.iter().map(|number| format!("\"\\\"f{number}\\\"\"")).collect::<Vec<_>>().join(" | "));
-        rules += "filelist ::= \"\\\"\" file-word (\", \" file-word)* \"\\\"\"\n";
+        rules += &format!("filelist ::= \"\\\"\" file-word (\", \" file-word){{0,{}}} \"\\\"\"\n", MOST_NAMED - 1);
         rules += &format!("file-word ::= {}\n", files.iter().map(|number| format!("\"f{number}\"")).collect::<Vec<_>>().join(" | "));
     }
     rules += "volumes ::= \"\\\"\" (\"up\" | \"down\" | \"mute\" | \"unmute\" | \"100\" | [1-9]? [0-9]) \"\\\"\"\n";
@@ -788,8 +791,9 @@ mod tests {
             assert!(call(bad).is_err(), "{bad}");
         }
         let rules = grammar(&ALL, None, &[1, 2]);
-        assert!(rules.contains(r#"filelist ::= "\"" file-word (", " file-word)* "\"""#), "{rules}");
+        assert!(rules.contains(r#"filelist ::= "\"" file-word (", " file-word){0,59} "\"""#), "{rules}");
         assert!(rules.contains(r#"file-word ::= "f1" | "f2""#), "{rules}");
+        assert!(rules.contains("content ::=") && !grammar(&[Tool::Answer], None, &[1]).contains("content ::="));
     }
 
     #[test]
