@@ -1663,6 +1663,16 @@ impl ScreenReader for MacReader {
         Ok(all)
     }
 
+    fn window_named(&self, app: &App, title: &str) -> Option<Vec<Element>> {
+        let is_it = |window: &Ax| window.ask(["AXTitle"]).is_ok_and(|[name]| text(&name).as_deref() == Some(title));
+        let window = Ax::app(app.pid)?.all("AXWindows", 60).into_iter().find(is_it)?;
+        if asks_to_be_left_alone(app.pid, frame(&window)) {
+            return None;
+        }
+        let limits = Limits { visited: 400, listed: 120, depth: 12, children: 80, total: std::time::Duration::from_millis(400) };
+        Some(tree::read(&Reading, vec![window], EVERYWHERE, Context::window(), limits).0)
+    }
+
     fn menu_item(&self, app: &App, path: &[String]) -> Result<Option<Element>> {
         let Some(root) = Ax::app(app.pid) else { return Ok(None) };
         let [bar] = root.ask(["AXMenuBar"]).map_err(|status| problem(status, &app.name))?;

@@ -200,6 +200,11 @@ pub trait ScreenReader: Send + Sync {
     fn menu_list(&self, _app: &App) -> Result<Vec<MenuCommand>> {
         Ok(vec![])
     }
+    /// What is in the window of this app with this title, also if it is a small one beside the others. None if there is none, or if it wants to be left
+    /// alone.
+    fn window_named(&self, _app: &App, _title: &str) -> Option<Vec<Element>> {
+        None
+    }
     /// The item of the menu bar with this path, whether the menu is open or not. None if there is none.
     fn menu_item(&self, app: &App, path: &[String]) -> Result<Option<Element>>;
     /// After a right click: remembers the menu that has opened there, so that `read` finds it. False if there is none.

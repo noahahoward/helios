@@ -533,6 +533,9 @@ impl ScreenReader for Fence {
     fn menu_list(&self, app: &OtherApp) -> helios_core::Result<Vec<helios_platform::MenuCommand>> {
         self.allow(app).and_then(|()| self.reader.menu_list(app))
     }
+    fn window_named(&self, app: &OtherApp, title: &str) -> Option<Vec<Element>> {
+        self.allow(app).ok().and_then(|()| self.reader.window_named(app, title))
+    }
     fn menu_item(&self, app: &OtherApp, path: &[String]) -> helios_core::Result<Option<Element>> {
         self.allow(app).and_then(|()| self.reader.menu_item(app, path))
     }

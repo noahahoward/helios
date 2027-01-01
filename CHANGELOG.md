@@ -4,6 +4,12 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.35.0 — 2027-01-01
+- **Helios knows what an app can do.** It reads everything the menus of the app in front offer, without opening them, and chooses there by name. So it finds things
+  it was never told about, such as "two bars before the recording starts" in GarageBand. Not in browsers, whose menus say nothing about the page.
+- The names of other windows and of files you had open before are left out of that, and an app with a window that wants to stay private is not read at all.
+- Fixed: "open the note editor" closed it if it was open already. What is open now stays open.
+
 ## 0.34.0 — 2027-01-01
 - An app that hangs and does not come back can be force quit: Helios asks on a card with a red button, and goes on with the task if you allow it.
 - Fixed: some buttons, such as the + for a new track in GarageBand, did nothing when Helios pressed them. Now they get a real click.
