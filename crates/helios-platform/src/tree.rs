@@ -1,7 +1,7 @@
 //! How a window becomes a list of controls, the same on every system. Each system only says what a single thing on the screen is
 //! and what is in it.
 use crate::{Action, Element, Limits, NativeElement, Role, State};
-use helios_core::Rect;
+use helios_core::{Point, Rect};
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
 /// The name of a tab without the memory it takes: "News - Memory usage - 48 MB". That number changes all the time, and every
@@ -217,6 +217,15 @@ pub fn unseen(thing: Thing, label: String) -> Element {
 pub fn read<S: Source>(source: &S, roots: Vec<S::Node>, seen: Rect, within: Context, limits: Limits) -> (Vec<Element>, bool) {
     let (found, is_cut, _) = read_noting_vaults(source, roots, seen, within, limits);
     (found, is_cut)
+}
+
+/// The one word that lies at this place in a box, of everything that is in the box. Some pages answer a question about a place only with the box around
+/// the word. None if something else lies there as well, or if not everything could be read.
+pub fn word_at((inside, is_cut): (Vec<Element>, bool), at: Point) -> Option<Element> {
+    let is_there = |element: &Element| element.visible.is_some_and(|visible| visible.contains(at));
+    let mut there = inside.into_iter().filter(|element| is_there(element) && !matches!(element.role, Role::Group | Role::List | Role::Area));
+    let word = there.next().filter(|one| !is_cut && matches!(one.role, Role::Text | Role::Heading) && one.leads_to.is_empty())?;
+    there.next().is_none().then_some(word)
 }
 
 /// As `read`. The third value is true if a frame with a password vault was left out.
@@ -661,6 +670,25 @@ mod tests {
     }
     fn lines(root: &Fake) -> String {
         outline(&[], &walk(root, LIMITS, &Pretend::default()).0, 12_000, &|text| text.into())
+    }
+
+    /// A page may answer with the box around a word. What is in the box is read, and only a word that lies there alone is taken for the answer.
+    #[test]
+    fn finds_the_one_word_at_a_place_in_a_box() {
+        let at = |x: f64| move |thing: &mut Thing| thing.frame = Some(Rect::new(x, 10.0, 40.0, 20.0));
+        let boxed = |inside: Vec<Fake>| with(fake(Role::Group, "", inside), |thing| thing.frame = Some(Rect::new(0.0, 0.0, 400.0, 40.0)));
+        let word = |inside: Vec<Fake>, x: f64| {
+            let all = boxed(inside);
+            word_at(walk(&all, LIMITS, &Pretend::default()), Point { x, y: 20.0 }).map(|one| one.label)
+        };
+        let two = || vec![with(text("Deutsch"), at(10.0)), with(text("Dansk"), at(100.0))];
+        assert_eq!((word(two(), 20.0), word(two(), 110.0), word(two(), 300.0)), (Some("Deutsch".into()), Some("Dansk".into()), None));
+        // Something to press at the same place, or two words.
+        let covered = || vec![with(text("Deutsch"), at(10.0)), with(fake(Role::Button, "Buy now", vec![]), at(10.0))];
+        assert_eq!(word(covered(), 20.0), None);
+        assert_eq!(word(vec![with(text("Deutsch"), at(10.0)), with(text("Dansk"), at(20.0))], 35.0), None);
+        // Not everything was read, so something may lie there that nobody has seen.
+        assert!(word_at((walk(&boxed(two()), LIMITS, &Pretend::default()).0, true), Point { x: 20.0, y: 20.0 }).is_none());
     }
 
     /// Without a place in the list nobody would learn its name, and the rules would judge it blind.

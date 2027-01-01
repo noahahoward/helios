@@ -1312,6 +1312,78 @@ fn box_around(node: &Ax, window: Rect) -> Option<Ax> {
     None // whatever this is, it is no page
 }
 
+/// So long a browser takes to look up what lies at a place.
+const LOOKED_UP: std::time::Duration = std::time::Duration::from_millis(60);
+
+impl MacReader {
+    /// `is_sure`: it may take a moment longer, and the answer is no guess of a browser.
+    fn lies_at(&self, app: &App, point: Point, is_sure: bool) -> Result<Option<Element>> {
+        let Some(root) = Ax::app(app.pid) else { return Ok(None) };
+        let ask = || {
+            let mut found = std::ptr::null();
+            // SAFETY: a valid element, and the one that comes back belongs to us.
+            unsafe {
+                let status = AXUIElementCopyElementAtPosition(raw(&root.0), point.x as f32, point.y as f32, &raw mut found);
+                (status, own(found))
+            }
+        };
+        let (mut status, mut found) = ask();
+        // A browser of the Chromium kind answers the first question about a place with a guess, often the whole page or something that lies behind,
+        // and looks it up meanwhile. The next answer is right, if nothing else was asked in between.
+        if is_sure && ax(&found).is_some_and(|node| !context(&node).page.is_empty()) {
+            // `context` has asked for other things, so the question is put once more before the one that counts.
+            let _ = ask();
+            std::thread::sleep(LOOKED_UP);
+            (status, found) = ask();
+        }
+        if !matches!(status, kAXErrorSuccess | kAXErrorNoValue) {
+            return Err(problem(status, &app.name));
+        }
+        // Only what was hit and what is around it, never something else that happens to be in there.
+        let alone = Limits { visited: 1, listed: 1, depth: 2, children: 30, total: std::time::Duration::from_millis(300) };
+        let look = |node: &Ax| tree::read(&Reading, vec![node.clone()], EVERYWHERE, context(node), alone).0.pop();
+        let (mut node, mut words) = (ax(&found), None);
+        if node.as_ref().is_some_and(|node| is_in_one_left_alone(app.pid, node)) {
+            return Err(left_alone());
+        }
+        // From what was hit outwards to the window. If a single step cannot be read, nobody knows what lies there.
+        let gone = || Problem::new(ErrorCode::TargetGone);
+        for step in 0..MOST_PARENTS {
+            let is_first = step == 0;
+            let Some(here) = node else { return Ok(None) }; // nothing of this app lies there
+            let thing = Reading.look(&here).filter(|thing| !thing.is_broken).ok_or_else(gone)?;
+            if thing.is_window || thing.is_app {
+                // Only words lie there. Nobody knows what a press on them does.
+                let is_whole = |words: &Element| words.label.chars().count() < tree::LONGEST_TEXT; // a longer one has been cut
+                if words.is_none() {
+                    // The search field of AppKit answers for itself only when it has the keyboard.
+                    let limits = Limits { visited: 1500, listed: 220, depth: 30, children: 80, total: std::time::Duration::from_millis(600) };
+                    let elements = self.read(app, limits)?.elements;
+                    return Ok(elements.into_iter().find(|element| element.is_search && element.visible.is_some_and(|visible| visible.contains(point))));
+                }
+                return Ok(words.map(|words: Element| Element { role: Role::SeenText, is_sure: words.is_sure && is_whole(&words), ..words }));
+            }
+            let element = look(&here).filter(|element| element.frame.contains(point));
+            if element.as_ref().is_some_and(|element| vaults::is_vault(&element.page)) {
+                return Err(Problem::new(ErrorCode::VaultInFront));
+            }
+            match element.as_ref().map(|element| element.role) {
+                Some(Role::Text | Role::Image | Role::Heading) => words = words.or(element),
+                // Only in the very box that was hit: what lies over it would have been hit itself.
+                Some(Role::Group) | None if is_first => {
+                    let inside = Limits { visited: 40, listed: 40, depth: 6, children: 20, total: std::time::Duration::from_millis(200) };
+                    words = tree::word_at(tree::read(&Reading, vec![here.clone()], EVERYWHERE, context(&here), inside), point);
+                }
+                Some(Role::Group | Role::Area | Role::List | Role::Table) | None => {}
+                Some(_) => return Ok(element),
+            }
+            let [parent] = here.ask(["AXParent"]).map_err(|_| gone())?;
+            node = Some(ax(&parent).ok_or_else(gone)?);
+        }
+        Err(gone())
+    }
+}
+
 impl ScreenReader for MacReader {
     fn read(&self, app: &App, limits: Limits) -> Result<Tree> {
         let gone = || Problem::about(ErrorCode::AppNotFound, &app.name);
@@ -1542,52 +1614,11 @@ impl ScreenReader for MacReader {
     }
 
     fn at(&self, app: &App, point: Point) -> Result<Option<Element>> {
-        let Some(root) = Ax::app(app.pid) else { return Ok(None) };
-        let mut found = std::ptr::null();
-        // SAFETY: a valid element, and the one that comes back belongs to us.
-        let (status, found) = unsafe {
-            let status = AXUIElementCopyElementAtPosition(raw(&root.0), point.x as f32, point.y as f32, &raw mut found);
-            (status, own(found))
-        };
-        if !matches!(status, kAXErrorSuccess | kAXErrorNoValue) {
-            return Err(problem(status, &app.name));
-        }
-        // Only what was hit and what is around it, never something else that happens to be in there.
-        let alone = Limits { visited: 1, listed: 1, depth: 2, children: 30, total: std::time::Duration::from_millis(300) };
-        let look = |node: &Ax| tree::read(&Reading, vec![node.clone()], EVERYWHERE, context(node), alone).0.pop();
-        let (mut node, mut words) = (ax(&found), None);
-        if node.as_ref().is_some_and(|node| is_in_one_left_alone(app.pid, node)) {
-            return Err(left_alone());
-        }
-        // From what was hit outwards to the window. If a single step cannot be read, nobody knows what lies there.
-        let gone = || Problem::new(ErrorCode::TargetGone);
-        for _ in 0..MOST_PARENTS {
-            let Some(here) = node else { return Ok(None) }; // nothing of this app lies there
-            let thing = Reading.look(&here).filter(|thing| !thing.is_broken).ok_or_else(gone)?;
-            if thing.is_window || thing.is_app {
-                // Only words lie there. Nobody knows what a press on them does.
-                let is_whole = |words: &Element| words.label.chars().count() < tree::LONGEST_TEXT; // a longer one has been cut
-                if words.is_none() {
-                    // The search field of AppKit answers for itself only when it has the keyboard.
-                    let limits = Limits { visited: 1500, listed: 220, depth: 30, children: 80, total: std::time::Duration::from_millis(600) };
-                    let elements = self.read(app, limits)?.elements;
-                    return Ok(elements.into_iter().find(|element| element.is_search && element.visible.is_some_and(|visible| visible.contains(point))));
-                }
-                return Ok(words.map(|words: Element| Element { role: Role::SeenText, is_sure: words.is_sure && is_whole(&words), ..words }));
-            }
-            let element = look(&here).filter(|element| element.frame.contains(point));
-            if element.as_ref().is_some_and(|element| vaults::is_vault(&element.page)) {
-                return Err(Problem::new(ErrorCode::VaultInFront));
-            }
-            match element.as_ref().map(|element| element.role) {
-                Some(Role::Text | Role::Image | Role::Heading) => words = words.or(element),
-                Some(Role::Group | Role::Area | Role::List | Role::Table) | None => {}
-                Some(_) => return Ok(element),
-            }
-            let [parent] = here.ask(["AXParent"]).map_err(|_| gone())?;
-            node = Some(ax(&parent).ok_or_else(gone)?);
-        }
-        Err(gone())
+        self.lies_at(app, point, false)
+    }
+
+    fn at_surely(&self, app: &App, point: Point) -> Result<Option<Element>> {
+        self.lies_at(app, point, true)
     }
 
     fn window_read(&self, app: &App) -> Option<WindowMark> {

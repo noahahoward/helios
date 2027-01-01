@@ -113,7 +113,7 @@ impl Hand {
     /// the window that was read, so nothing in another one may be hit.
     fn spot(&self, scene: &Scene, at: Point) -> std::result::Result<Spot, String> {
         let app = &scene.tree.app;
-        let hit = self.reader.at(app, at).ok().flatten();
+        let hit = self.reader.at_surely(app, at).ok().flatten();
         let is_same = |element: &Element, hit: &Element| is_the_same(element, hit) && is_at(element, hit) && stands_as_before(element, hit);
         let listed = hit.as_ref().is_some_and(|hit| scene.tree.elements.iter().any(|element| is_same(element, hit)));
         // An open menu lies above all windows and belongs to none.

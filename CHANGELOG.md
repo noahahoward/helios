@@ -18,6 +18,8 @@ feature or a visible change in how something works, the first only for a rewrite
 - The trackpad taps faster and faster until the orb is in its place.
 - Faster: a page is opened once and not again and again, and what is not there is not waited for twice.
 - Fixed: a word on a page is clicked as itself, and never the control whose number was given by mistake.
+- Fixed: a word in a list that had opened over a page, such as the languages of Wikipedia, was refused or a link behind it was clicked. Switching an article to German took 46 seconds and
+  now takes 10.
 
 ## 0.36.0 — 2027-01-01
 - **Music as a file.** "Make me a midi of a dark trap beat" composes eight bars and writes them as a MIDI file, with a track for each instrument. Every music app opens it.

@@ -99,7 +99,7 @@ impl Hand {
             return done(outcome?);
         }
         // No window: the Dock, the menu bar, a menu, the desktop.
-        let hit = self.reader.at(&owner, at).ok().flatten();
+        let hit = self.reader.at_surely(&owner, at).ok().flatten();
         // Outside the system's own apps, only what stands in a menu is known without its window.
         let hit = hit.filter(|hit| is_bar || matches!(hit.role, Role::MenuItem | Role::Popup | Role::Symbol));
         if let Some(opens) = hit.as_ref().and_then(|hit| self.opens_from_dock(&owner, hit)) {
@@ -322,7 +322,7 @@ impl Hand {
         let is_theirs = is_listed || self.around.owner_at(there.at) == Some(there.app.pid);
         let now = match &there.hit {
             Some(hit) if is_listed => self.reader.look_again(hit),
-            _ => self.reader.at(&there.app, there.at).ok().flatten(),
+            _ => self.reader.at_surely(&there.app, there.at).ok().flatten(),
         };
         let is_same = match (&there.hit, &now) {
             (Some(one), Some(other)) => is_the_same(one, other) && super::is_at(one, other) && super::stands_as_before(one, other),

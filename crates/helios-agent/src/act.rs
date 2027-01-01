@@ -981,7 +981,26 @@ impl Hand {
                 // A mere word of a page listens to nothing itself: the click is for whatever lies there by now. Only if that is known to be this word.
                 if element.in_page && matches!(element.role, Role::Text | Role::Heading) && !can(element, Native::Press) {
                     let at = self.place(work, element)?;
-                    if !self.reader.at(&work.app, at)?.is_some_and(|found| is_this_word(element, &found)) {
+                    let found = self.reader.at_surely(&work.app, at)?;
+                    if !found.as_ref().is_some_and(|found| is_this_word(element, found)) {
+                        #[cfg(debug_assertions)]
+                        if std::env::var_os("HELIOS_KEEP_TURNS").is_some() {
+                            let show = |one: &Element| {
+                                format!(
+                                    "{:?} {:?} names {:?} leads {:?} page {:?} sure {} file {} {:?} visible {:?}",
+                                    one.role,
+                                    one.label,
+                                    one.names,
+                                    one.leads_to,
+                                    one.page,
+                                    one.is_sure,
+                                    one.file.is_some(),
+                                    one.frame,
+                                    one.visible
+                                )
+                            };
+                            eprintln!("not this word: {}\n  at {at:?} lies {:?}", show(element), found.as_ref().map(show));
+                        }
                         return Err(Problem::new(ErrorCode::TargetChanged));
                     }
                 }
@@ -1118,7 +1137,7 @@ impl Hand {
                 && found.file.is_none()
         };
         // Some apps say nothing about a place. Then the control itself has to do.
-        let is_free = self.reader.at(&work.app, at).is_ok_and(|found| found.is_none_or(|found| is_the_same(end, &found) || is_part(&found)));
+        let is_free = self.reader.at_surely(&work.app, at).is_ok_and(|found| found.is_none_or(|found| is_the_same(end, &found) || is_part(&found)));
         let stands = self.fresh(end).is_some_and(|now| is_the_same(end, &now) && is_at(end, &now));
         self.around.owner_at(at) == Some(work.app.pid) && is_free && stands
     }

@@ -561,6 +561,9 @@ impl ScreenReader for Fence {
     fn notice_menu(&self, app: &OtherApp, near: Point) -> bool {
         self.allow(app).is_ok() && self.reader.notice_menu(app, near)
     }
+    fn at_surely(&self, app: &OtherApp, point: Point) -> helios_core::Result<Option<Element>> {
+        self.allow(app).and_then(|()| self.reader.at_surely(app, point))
+    }
     fn at(&self, app: &OtherApp, point: Point) -> helios_core::Result<Option<Element>> {
         self.allow(app).and_then(|()| self.reader.at(app, point))
     }

@@ -211,6 +211,10 @@ pub trait ScreenReader: Send + Sync {
     fn notice_menu(&self, app: &App, near: Point) -> bool;
     /// The control of this app that lies there.
     fn at(&self, app: &App, point: Point) -> Result<Option<Element>>;
+    /// The same, and no guess: a browser may need a moment to look it up.
+    fn at_surely(&self, app: &App, point: Point) -> Result<Option<Element>> {
+        self.at(app, point)
+    }
     /// The window that `read` has read last in this app. None if there was none.
     fn window_read(&self, app: &App) -> Option<WindowMark>;
     /// The window of this app that lies uppermost there, as it is now. A sheet belongs to its window. None if nobody knows.
