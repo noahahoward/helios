@@ -60,13 +60,24 @@ impl Piece {
             .iter()
             .map(|part| VOICES.iter().find(|(word, _)| Some(*word) == part.as_str()).map(|one| one.1))
             .collect::<Option<_>>()?;
-        // Two bars that repeat.
+        // Two bars that repeat. A number is a step of the scale, a dash holds the note before it, a dot is silence. Models write such rows with a rhythm.
+        // As lists of times and lengths the same tunes were slow and stiff.
         let line = |key: &str, base: i32| -> Option<Vec<Note>> {
-            let one = |note: &Json| {
-                let (at, long) = (number(note, "at", 0, 31)? as u32, number(note, "long", 1, 16)? as u32);
-                Some(Note { at, long: long.min(2 * BAR - at), pitch: pitch(base, number(note, "step", -7, 14)? as i32)? })
-            };
-            let notes = json.get(key)?.as_list().filter(|notes| notes.len() <= 32)?.iter().map(one).collect::<Option<Vec<_>>>()?;
+            let rows = json.get(key)?.as_list().filter(|rows| rows.len() == 2)?;
+            let signs = rows.iter().map(|row| row.as_str().filter(|row| row.len() == BAR as usize)).collect::<Option<Vec<_>>>()?.concat();
+            let mut notes: Vec<Note> = vec![];
+            let mut sounds = false;
+            for (at, sign) in (0u32..).zip(signs.chars()) {
+                match sign {
+                    '1'..='9' => {
+                        notes.push(Note { at, long: 1, pitch: pitch(base, sign.to_digit(10)? as i32 - 1)? });
+                        sounds = true;
+                    }
+                    '-' if sounds => notes.last_mut()?.long += 1,
+                    '-' | '.' => sounds = false,
+                    _ => return None,
+                }
+            }
             Some((0..BARS / 2).flat_map(|time| notes.iter().map(move |note| Note { at: note.at + time * 2 * BAR, ..*note })).collect())
         };
         let mut parts: Vec<(Voice, Vec<Note>)> = vec![];
@@ -236,7 +247,7 @@ mod tests {
 
     fn form() -> String {
         r#"{"name":"Night drive","parts":["drums","bass","chords","lead"],"bpm":120,"root":"A","mode":"minor","kick":"x...x...x...x...","snare":"....x.......x...",
-        "hat":"..x...x...x...x.","chords":[1,6,3,7],"bass":[{"at":0,"step":0,"long":4},{"at":6,"step":4,"long":2}],"lead":[{"at":0,"step":7,"long":4},{"at":30,"step":-1,"long":16}]}"#
+        "hat":"..x...x...x...x.","chords":[1,6,3,7],"bass":["1---..5-........","................"],"lead":["8---............","..............7-"]}"#
             .into()
     }
     fn read(form: &str) -> Option<Piece> {
@@ -257,8 +268,7 @@ mod tests {
         // A minor, then F major.
         let chords: Vec<u8> = of(Voice::Chords)[..6].iter().map(|note| note.pitch).collect();
         assert_eq!(chords, [57, 60, 64, 65, 69, 72]);
-        // One step below the root, and it ends with its two bars.
-        assert_eq!(of(Voice::Lead)[1], Note { at: 30, long: 2, pitch: 67 });
+        assert_eq!(of(Voice::Lead)[..2], [Note { at: 0, long: 4, pitch: 81 }, Note { at: 30, long: 2, pitch: 79 }]);
     }
 
     #[test]
@@ -277,8 +287,10 @@ mod tests {
             ("x...x...x...x...", "x...x...x...x..!"),
             ("[1,6,3,7]", "[1,6,3]"),
             ("[1,6,3,7]", "[1,6,3,9]"),
-            (r#""at":6"#, r#""at":32"#),
-            (r#""step":4"#, r#""step":40"#),
+            ("1---..5-........", "1---..5-......."),
+            ("1---..5-........", "1---..0-........"),
+            ("1---..5-........", "1---..é-......."),
+            (r#"["8---............","..............7-"]"#, r#"["8---............"]"#),
             (r#"["drums","bass","chords","lead"]"#, "[]"),
             (r#"["drums","bass","chords","lead"]"#, r#"["choir"]"#),
         ] {
