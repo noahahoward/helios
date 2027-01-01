@@ -291,6 +291,10 @@ pub trait Apps: Send + Sync {
     fn running(&self) -> Vec<App>;
     fn installed(&self) -> Vec<(AppId, String, PathBuf)>;
     fn activate(&self, app: &App) -> Result<()>;
+    /// Asks it to quit, as its own menu does. It may ask the user first.
+    fn quit(&self, _app: &App) -> Result<()> {
+        Err(Problem::new(helios_core::ErrorCode::Unsupported))
+    }
     fn open(&self, id: &AppId) -> Result<App>;
     /// Puts the front window of the app there. False if it has not become as large or as small as that.
     fn arrange(&self, app: &App, _: window::Area) -> Result<bool> {

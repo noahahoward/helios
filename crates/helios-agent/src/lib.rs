@@ -50,6 +50,7 @@ pub use eyes::Eyes;
 #[cfg(unix)]
 pub use habits::{Habits, Saved};
 #[cfg(unix)]
+pub use looks::OwnPage;
 pub use net::Net;
 #[cfg(unix)]
 pub use screen::Screen;

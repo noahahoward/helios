@@ -125,6 +125,8 @@ const NO_MORE: &str = "You can use no more tools now. Answer: say what was done 
 const NOTHING_WORKS: &str = "You can do nothing more in apps now. Answer: say what was done and what was not.\n";
 /// Whoever only wants to know what a page is about.
 const ONLY_READS: &str = "Nothing has to be done for this. Answer now with what the page says.\n";
+/// So long after one of its own windows was opened, "settings" means those of Helios.
+const OWN_COUNTS: Duration = Duration::from_secs(120);
 /// An app that hangs again and again is not waited for for ever.
 const MOST_FROZEN: usize = 3;
 /// Whoever only wants to be shown something sees it now.
@@ -245,6 +247,14 @@ pub trait Hands: Send + Sync {
     /// With its real name.
     fn open_app(&self, name: &str) -> Result<String, Problem>;
     fn open_page(&self, address: &str) -> Result<String, Problem>;
+    /// A window of Helios itself.
+    fn show_own(&self, _page: looks::OwnPage) -> Result<(), Problem> {
+        Err(Problem::new(ErrorCode::Unsupported))
+    }
+    /// Asks an app to quit, as its own menu does. It may ask the user first what to do with something that is not saved.
+    fn quit_app(&self, _name: &str) -> Result<(), Problem> {
+        Err(Problem::new(ErrorCode::Unsupported))
+    }
     fn timer(&self, minutes: u32, about: &str) -> Result<String, Problem>;
     fn remember(&self, text: &str) -> Result<String, Problem>;
     fn volume(&self, _to: Loud) -> Result<String, Problem> {
@@ -282,6 +292,8 @@ struct Talk {
     by_user: String,
     /// The last wish that came true in an app, and where.
     last_place: Option<(String, Place, Instant)>,
+    /// When a window of Helios itself was opened last.
+    own: Option<Instant>,
     /// The files that were found.
     shelf: Shelf,
     /// Who got the last question, if it was a model outside.
@@ -590,6 +602,13 @@ impl Answers {
         // Who only asks where something is gets nothing done, so nothing acts before the model either.
         let is_asked_where = self.pointing.is_some() && apps.is_some() && task.origin != TaskOrigin::Handoff && looks::only_wants_to_be_shown(&task.request);
         let acts = apps.filter(|_| !is_asked_where);
+        // Its own windows no model can see, so Helios opens them itself.
+        if is_plain
+            && apps.is_some()
+            && let Some(end) = self.own_window(task, record)?
+        {
+            return Ok(end);
+        }
         // That needs no thinking, and no model that has to be loaded first.
         if acts.is_some()
             && !task.brings_more()
@@ -602,6 +621,7 @@ impl Answers {
             record.note(&format!("{}: {}", call.words(), told.line));
             record.deeds.used(&call, told.is_done, false);
             record.used(&call, Some(&app), if told.is_done { trace::End::Worked } else { trace::End::Failed });
+            lock(&self.talk).own = (app == "Helios").then(Instant::now);
             let text = format!("{app} is open.");
             self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), Claim::Done), None);
             return Ok(Phase::Done(text));
@@ -988,7 +1008,7 @@ impl Answers {
         }
         // A window that is gone cannot show any more whether the last step worked.
         let mut is_lost = false;
-        let mut times_frozen = 0;
+        let (mut times_frozen, mut has_sat_again) = (0, false);
         // It ends with a no, until the user says something else.
         let mut was_told_no = false;
         // The user was being shown, and then wanted it done. And whether the model was asked to show it.
@@ -1338,6 +1358,8 @@ impl Answers {
                 if let (Some(screen), Some(app), None) = (apps, &task.starting_app, &seat)
                     && !did.iter().any(|(call, _)| matches!(call, Call::UseApp(_)))
                     && looks::speaks_of_the_screen(&text, app)
+                    // Once. If its window is gone, looking again shows nothing either: five times in a row, until the user heard a word.
+                    && !std::mem::replace(&mut has_sat_again, true)
                 {
                     seat = self.sit_here(screen, app, task, &by_user, sees, stop)?;
                     if seat.is_some() {
@@ -1794,6 +1816,34 @@ impl Answers {
         seat.iter_mut().for_each(|seat| seat.sat_by_itself = true);
         self.journal.note("helios", || format!("looks at {} by itself", app.name));
         Ok(seat)
+    }
+
+    /// What the user wants with Helios' own windows. None if it is about something else.
+    fn own_window(&self, task: &NewTask, record: &mut Record) -> Result<Option<Phase>, Problem> {
+        let wish = &task.request;
+        let was_own = lock(&self.talk).own.is_some_and(|at| at.elapsed() < OWN_COUNTS);
+        let (text, claim) = if let Some(page) = looks::own_page(wish, was_own) {
+            let quits = looks::quits(wish, &|name| self.hands.find_app(name));
+            if let Some(app) = &quits {
+                self.hands.quit_app(app)?;
+            }
+            self.hands.show_own(page)?;
+            record.did(trace::Kind::Open, Some("Helios"), trace::End::Worked);
+            lock(&self.talk).own = Some(Instant::now());
+            (quits.map(|app| format!("{app} is closed. ")).unwrap_or_default() + page.told(), Claim::Done)
+        } else if was_own && looks::asks_what_it_sees(wish) {
+            ("I don't look at my own windows, so I cannot see that one. Tell me what you want to do there.".to_string(), Claim::Nothing)
+        } else if let Some(app) = looks::quits(wish, &|name| self.hands.find_app(name)).filter(|_| looks::orders(wish).len() == 1) {
+            self.hands.quit_app(&app)?;
+            (format!("I have asked {app} to quit."), Claim::Done)
+        } else {
+            return Ok(None);
+        };
+        self.journal.note("helios", || format!("(without the model) {text}"));
+        record.note(&text);
+        lock(&self.talk).by_user += &format!("{wish}\n");
+        self.keep(Message::new(Speaker::User, wish.clone()), record, (text.clone(), claim), None);
+        Ok(Some(Phase::Done(text)))
     }
 
     /// Opens a page Helios has put together itself, from a site it knows and the words of the user.

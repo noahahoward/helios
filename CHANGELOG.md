@@ -12,6 +12,10 @@ Still in progress, and still no app to download.
   Who has read the sentences before should read them again.
 - "Turn on dark mode" goes straight to the settings and switches it, without a question. Every other setting still asks.
 - An app that hangs is told by name: Helios waits for it a little, and then tells you how to force quit it.
+- **Helios knows its own windows.** "Open your settings", "go to Helios settings", "show me your models" and "learn my voice" open them at once. Before, it opened the
+  settings of the Mac, or said that there is no app called Helios settings. Right after you have opened Helios, "go to settings" means its own.
+- "Quit Spotify" asks that app to quit, and "close System Settings" closes it.
+- Fixed: when a window was gone, Helios looked for it up to five times before it said a word.
 - Fixed: "on my desktop" could open GitHub Desktop, a new document in TextEdit needed a yes before the first word, and a small web page was not written
   as a file.
 

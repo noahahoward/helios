@@ -6,7 +6,7 @@ use crate::{
     words,
 };
 use helios_actions::Group;
-use helios_agent::{Approvals, Phase, Runner};
+use helios_agent::{Approvals, OwnPage, Phase, Runner};
 use helios_core::{
     ErrorCode, Hold, Point, Problem, Rect, Settings, StopReason,
     emergency::StopPart,
@@ -1556,6 +1556,17 @@ impl App {
             window.set_search_problem(search.problem().map(|problem| problem.message()).unwrap_or_default().into());
         }
         self.refresh(); // the button that offers it goes, and the list of what runs follows
+    }
+
+    /// A window of Helios the user has asked for. From any thread.
+    pub fn show_own(page: OwnPage) {
+        later(move |app| match page {
+            OwnPage::Settings | OwnPage::Voice => app.show_settings(),
+            OwnPage::Tasks => app.show_main(Some(0)),
+            OwnPage::Models => app.show_main(Some(1)),
+            OwnPage::Permissions => app.show_main(Some(2)),
+            OwnPage::Actions => app.show_main(Some(4)),
+        });
     }
 
     /// A timer is over. From any thread.
