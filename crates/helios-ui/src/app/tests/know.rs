@@ -212,7 +212,7 @@ fn a_poor_microphone_is_told_of_once_with_a_way_out() {
     r.0.turn();
     assert_eq!(r.0.status(), "I can't tell voices apart well on this microphone.");
     assert_eq!(r.0.app.status.get_button(), "Use the Mac's microphone");
-    assert!(r.file().lines().any(|line| line.ends_with(" 3 1 phone")), "{}", r.file());
+    assert!(r.file().lines().any(|line| line.ends_with(" 1 0 1 phone")), "{}", r.file());
     r.0.voice.take_log();
     r.0.app.status.invoke_act();
     r.0.turn();

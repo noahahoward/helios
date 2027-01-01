@@ -17,9 +17,17 @@ use std::{
 };
 
 /// So many decibels above the noise a sentence has to be, or it is drowned in it. The ear counts as speech only what is 10 above the
-/// quietest moment, and through a microphone with hiss 9 dB below the speech, where voices could no longer be told apart
-/// (docs/findings/voiceprint.md), the loud parts of speech come out near 12 above it. A fair microphone is 20 and more above.
-const CLEAR: f32 = 15.0;
+/// quietest moment. Through a microphone with hiss 9 dB below the speech, where voices can no longer be told apart
+/// (docs/findings/voiceprint.md), calculated speech comes out 15 above it, and with hiss 18 dB below, which does no harm, 22 (a test in
+/// ear.rs). The line is nearer the first.
+pub(crate) const CLEAR: f32 = 17.0;
+/// Only noise louder than this drowns anything. In a quiet room a sentence that barely stands out is somebody far from the microphone.
+const NOISY: f32 = -45.0;
+
+/// A sentence this loud, so far above the noise.
+fn is_drowned(level: f32, above_noise: f32) -> bool {
+    above_noise < CLEAR && level - above_noise > NOISY
+}
 
 /// What the parts tell, from any thread. Bring it to the thread of the control and hand it to `take`.
 pub struct News(Inner);
@@ -105,7 +113,7 @@ struct Utterance {
     microphone: String,
     /// How loud it was, once it is over.
     level: Option<f32>,
-    /// So many decibels above the noise, if a pause has ended it.
+    /// So many decibels above the noise, if a pause or the key has ended it.
     above_noise: Option<f32>,
     /// A key was held for it, so it is certainly meant for Helios.
     is_held: bool,
@@ -279,6 +287,7 @@ impl VoiceControl {
         if let Some(one) = self.utterances.last_mut().filter(|one| one.ended.is_none()) {
             one.ended = Some(now);
             one.level = self.ear.take_level();
+            one.above_noise = one.level.map(|level| self.ear.above_noise(level));
             self.listener.finish();
         }
         if held.opened {
@@ -486,11 +495,10 @@ impl VoiceControl {
         self.notice_somebody(now);
         let one = self.utterances.last_mut()?;
         one.last = one.last.max(now.checked_sub(self.ear.silent()).unwrap_or(now));
-        let paused = self.ear.silent() >= UTTERANCE_PAUSE && self.held.is_none();
-        if paused || now.duration_since(one.began) >= UTTERANCE_LONGEST {
+        if (self.ear.silent() >= UTTERANCE_PAUSE && self.held.is_none()) || now.duration_since(one.began) >= UTTERANCE_LONGEST {
             one.ended = Some(now);
             one.level = self.ear.take_level();
-            one.above_noise = one.level.filter(|_| paused).map(|level| self.ear.above_noise(level));
+            one.above_noise = one.level.map(|level| self.ear.above_noise(level));
             self.listener.finish();
         }
         None
@@ -600,11 +608,15 @@ impl VoiceControl {
         }
         // Who is recognized is not too faint, and Helios gets used to them.
         let faint = !one.is_held && by != By::CertainlyUser && self.is_faint(one.level, &one.microphone, is_near);
-        if !faint
+        // What the microphone is like is judged only by what was certainly the user, or a stranger could decide it.
+        let drowned = one.level.zip(one.above_noise).map(|(level, above)| is_drowned(level, above));
+        let is_sure = by == By::CertainlyUser || one.is_held;
+        if is_sure
             && !is_near
-            && let Some(above) = one.above_noise
+            && !self.learns
+            && let Some(drowned) = drowned
         {
-            self.knows.heard_clearly(&one.microphone, above >= CLEAR);
+            self.knows.heard_clearly(&one.microphone, !drowned);
         }
         if by == By::CertainlyUser
             && !is_near
@@ -618,11 +630,11 @@ impl VoiceControl {
         }
         if self.learns && stop.is_none() {
             self.last_use = now;
-            self.knows.read_at(&one.microphone, one.level);
+            self.knows.read_at(&one.microphone, one.level, drowned == Some(true));
             return Some(Order::Read(text.into()));
         }
         // Everybody may stop Helios. Whoever holds the key is trusted, also with a cold.
-        if by == By::SomebodyElse && stop.is_none() && !one.is_held && !self.knows.is_poor(&one.microphone) {
+        if by == By::SomebodyElse && stop.is_none() && !one.is_held {
             self.go_on(now);
             return Some(Order::SomebodyElse);
         }

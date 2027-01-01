@@ -22,7 +22,8 @@ const FIRST: u32 = 3;
 /// How quickly it gets used to somebody who is louder or quieter than before, and how much one sentence changes at most.
 const GETS_USED: f32 = 0.3;
 const GETS_USED_AT_MOST: f32 = 3.0;
-/// So many sentences in a row in which the noise is nearly as loud as the speech, and the microphone is too poor to tell voices apart.
+/// So many sentences of the user in a row that were drowned in noise, and the microphone is too poor to tell voices apart. As many
+/// clear ones in a row lift that again.
 const POOR: u32 = 3;
 /// Sentences are not longer than this, and whatever comes after it changes nothing.
 const LONGEST: Duration = Duration::from_secs(30);
@@ -33,8 +34,9 @@ struct Place {
     /// How loud the user usually is there, in decibels, and from how many sentences that is known.
     level: f32,
     heard: u32,
-    /// Sentences in a row that were drowned in noise.
-    poor: u32,
+    /// Too noisy or too narrow to tell voices apart, and how many sentences in a row have said otherwise.
+    poor: bool,
+    run: u32,
     /// The user has been told that it is poor.
     told: bool,
 }
@@ -50,7 +52,7 @@ struct State {
     /// Something in there is not kept yet.
     changed: bool,
     /// Where and how loud the last sentence was read.
-    read: Option<(String, f32)>,
+    read: Option<(String, f32, bool)>,
     /// The user is reading aloud, so that their voice can be learned.
     learns: bool,
     /// Of the last sentence, while it learns.
@@ -94,18 +96,18 @@ impl Acquaintance {
         self.state().heard.take()
     }
     /// On which microphone and how loud it was read.
-    pub fn take_read(&self) -> Option<(String, f32)> {
+    pub fn take_read(&self) -> Option<(String, f32, bool)> {
         self.state().read.take()
     }
-    pub(crate) fn read_at(&self, microphone: &str, level: Option<f32>) {
-        self.state().read = level.filter(|_| !microphone.is_empty()).map(|level| (microphone.into(), level));
+    pub(crate) fn read_at(&self, microphone: &str, level: Option<f32>, drowned: bool) {
+        self.state().read = level.filter(|_| !microphone.is_empty()).map(|level| (microphone.into(), level, drowned));
     }
 
     /// What reading the sentences has taught about loudness: on which microphone each was read, and how loud. Somebody who reads is the
     /// user, so a microphone with enough of them is known at once.
-    pub fn learned(&self, read: &[(String, f32)]) {
+    pub fn learned(&self, read: &[(String, f32, bool)]) {
         let mut all: BTreeMap<&str, Vec<f32>> = BTreeMap::new();
-        for (microphone, level) in read.iter().filter(|(microphone, level)| !microphone.is_empty() && level.is_finite()) {
+        for (microphone, level, _) in read.iter().filter(|(microphone, level, _)| !microphone.is_empty() && level.is_finite()) {
             all.entry(microphone).or_default().push(*level);
         }
         let mut state = self.state();
@@ -114,6 +116,11 @@ impl Acquaintance {
             let place = state.places.entry(microphone.into()).or_default();
             (place.level, place.heard) = (levels[levels.len() / 2], levels.len() as u32);
             state.changed = true;
+        }
+        drop(state);
+        // Somebody who reads is the user, so the noise behind the sentences says something about the microphone.
+        for (microphone, _, drowned) in read {
+            self.heard_clearly(microphone, !drowned);
         }
     }
 
@@ -124,7 +131,7 @@ impl Acquaintance {
         if state.user.is_none() || state.lost || state.learns {
             return None;
         }
-        state.places.get(microphone).filter(|place| place.heard >= FIRST && place.poor < POOR).map(|place| place.level)
+        state.places.get(microphone).filter(|place| place.heard >= FIRST && !place.poor).map(|place| place.level)
     }
 
     /// Changes what is known of one microphone. Nothing is kept without a voice, so a sentence that comes after "forget" leaves nothing.
@@ -159,37 +166,48 @@ impl Acquaintance {
         });
     }
 
-    /// A sentence stood out well from the noise, or did not.
+    /// A sentence that was certainly the user's stood out well from the noise, or did not. Nothing that may be somebody else's counts
+    /// here, or a noisy stranger or a television could say what the microphone is like.
     pub(crate) fn heard_clearly(&self, microphone: &str, clearly: bool) {
-        self.at(microphone, |place| place.poor = if clearly { 0 } else { (place.poor + 1).min(POOR) });
+        self.at(microphone, |place| {
+            place.run = if clearly == place.poor { place.run.saturating_add(1) } else { 0 };
+            if place.run >= POOR {
+                (place.poor, place.run) = (!place.poor, 0);
+            }
+        });
     }
     /// A microphone with so narrow a band that voices cannot be told apart.
     pub(crate) fn is_narrow(&self, microphone: &str) {
-        self.at(microphone, |place| place.poor = POOR);
+        self.at(microphone, |place| (place.poor, place.run) = (true, 0));
     }
-    /// Voices cannot be told apart on it, so everybody is listened to.
+    /// Voices cannot be told apart well on it, so loudness decides nothing there. Who is clearly somebody else stays unheard.
     pub fn is_poor(&self, microphone: &str) -> bool {
-        self.state().places.get(microphone).is_some_and(|place| place.poor >= POOR)
+        self.state().places.get(microphone).is_some_and(|place| place.poor)
     }
     /// True once for each poor microphone: the user has to be told now.
     pub(crate) fn take_untold(&self, microphone: &str) -> bool {
-        self.at(microphone, |place| place.poor >= POOR && !std::mem::replace(&mut place.told, true))
+        self.at(microphone, |place| place.poor && !std::mem::replace(&mut place.told, true))
     }
 
     /// A line for each microphone, to be kept beside the voiceprints.
     pub fn microphones(&self) -> String {
-        let line = |(id, place): (&String, &Place)| format!("microphone {:.2} {} {} {} {id}\n", place.level, place.heard, place.poor, u8::from(place.told));
+        let line = |(id, place): (&String, &Place)| {
+            let (poor, told) = (u8::from(place.poor), u8::from(place.told));
+            format!("microphone {:.2} {} {poor} {} {told} {id}\n", place.level, place.heard, place.run)
+        };
         self.state().places.iter().map(line).collect()
     }
     /// What `microphones` gave. A line that makes no sense is left out.
     pub fn set_microphones(&self, lines: &str) {
         let place = |line: &str| {
-            let mut words = line.strip_prefix("microphone ")?.splitn(5, ' ');
+            let mut words = line.strip_prefix("microphone ")?.splitn(6, ' ');
             let level: f32 = words.next()?.parse().ok().filter(|level| (-120.0..=0.0).contains(level))?;
-            let (heard, poor) = (words.next()?.parse().ok()?, words.next()?.parse().ok()?);
+            let heard = words.next()?.parse().ok()?;
+            let poor = words.next()? == "1";
+            let run = words.next()?.parse().ok()?;
             let told = words.next()? == "1";
             let id = words.next().filter(|id| !id.is_empty())?;
-            Some((id.to_string(), Place { level, heard, poor, told }))
+            Some((id.to_string(), Place { level, heard, poor, run, told }))
         };
         self.state().places = lines.lines().filter_map(place).collect();
     }
@@ -359,7 +377,7 @@ mod tests {
     #[test]
     fn reading_teaches_each_microphone_it_was_read_on() {
         let knows = knowing();
-        let read = |place: &str, level| (place.to_string(), level);
+        let read = |place: &str, level| (place.to_string(), level, false);
         knows.learned(&[read("desk", -30.0), read("desk", -20.0), read("headset", -40.0), read("desk", -28.0), read("headset", -44.0)]);
         assert_eq!((knows.usual("desk"), knows.usual("headset")), (Some(-28.0), None), "the usual one of at least three");
         assert!(knows.take_changed() && !knows.take_changed());
@@ -368,10 +386,10 @@ mod tests {
     #[test]
     fn what_is_known_of_the_microphones_is_kept_and_forgotten_with_the_voice() {
         let knows = knowing();
-        knows.learned(&vec![("BuiltIn Microphone:1".to_string(), -28.0); 3]);
+        knows.learned(&vec![("BuiltIn Microphone:1".to_string(), -28.0, false); 3]);
         knows.was_user("desk", -30.0);
         let again = knowing();
-        again.set_microphones(&format!("{}nonsense\nmicrophone -20 x 0 0 bad\nmicrophone 5 9 0 0 loud\n", knows.microphones()));
+        again.set_microphones(&format!("{}nonsense\nmicrophone -20 x 0 0 0 bad\nmicrophone 5 9 0 0 0 loud\n", knows.microphones()));
         assert_eq!((again.usual("BuiltIn Microphone:1"), again.usual("loud")), (Some(-28.0), None));
         assert_eq!(again.microphones(), knows.microphones());
         again.set_user(None);
@@ -384,7 +402,7 @@ mod tests {
     #[test]
     fn loudness_counts_only_while_voices_are_told_apart() {
         let knows = knowing();
-        knows.learned(&vec![("desk".to_string(), -28.0); 3]);
+        knows.learned(&vec![("desk".to_string(), -28.0, false); 3]);
         assert_eq!(knows.usual("desk"), Some(-28.0));
         knows.set_net(None);
         assert_eq!(knows.usual("desk"), None);
@@ -393,20 +411,31 @@ mod tests {
     #[test]
     fn a_poor_microphone_is_told_of_once() {
         let knows = knowing();
-        knows.learned(&vec![("desk".to_string(), -28.0); 3]);
-        for clearly in [false, false, true, false, false] {
-            knows.heard_clearly("desk", clearly);
-            assert!(!knows.is_poor("desk") && !knows.take_untold("desk"));
-        }
-        knows.heard_clearly("desk", false);
+        knows.learned(&vec![("desk".to_string(), -28.0, false); 3]);
+        let run = |clearly: &[bool]| clearly.iter().for_each(|clearly| knows.heard_clearly("desk", *clearly));
+        run(&[false, false, true, false, false]);
+        assert!(!knows.is_poor("desk") && !knows.take_untold("desk"));
+        run(&[false]);
         assert!(knows.is_poor("desk") && knows.usual("desk").is_none() && !knows.is_poor("headset"));
         assert!(knows.take_untold("desk") && !knows.take_untold("desk"));
-        knows.heard_clearly("desk", true);
+        // It takes a good run as well to lift it again.
+        run(&[true, true, false, true, true]);
+        assert!(knows.is_poor("desk"));
+        run(&[true]);
         assert!(!knows.is_poor("desk") && knows.usual("desk") == Some(-28.0), "the noise has gone");
         knows.is_narrow("desk");
         assert!(knows.is_poor("desk") && !knows.take_untold("desk"), "not told again");
         knows.is_narrow("phone");
         assert!(knows.take_untold("phone"));
+    }
+
+    /// While the user reads it is certainly them, so the noise behind those sentences counts.
+    #[test]
+    fn reading_through_noise_finds_a_poor_microphone() {
+        let knows = knowing();
+        knows.learned(&vec![("desk".to_string(), -28.0, true); 8]);
+        knows.learned(&vec![("headset".to_string(), -28.0, false); 8]);
+        assert!(knows.is_poor("desk") && !knows.is_poor("headset") && knows.take_untold("desk"));
     }
 
     /// Without the network, without a voice to compare with or with too little speech, the words count as they always did.

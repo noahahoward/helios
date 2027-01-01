@@ -35,7 +35,7 @@ struct Reading {
     step: usize,
     prints: Vec<[Voiceprint; 3]>,
     /// On which microphone each of them was read, and how loud.
-    loudness: Vec<(String, f32)>,
+    loudness: Vec<(String, f32, bool)>,
     /// What was wrong with the last one.
     again: &'static str,
 }
