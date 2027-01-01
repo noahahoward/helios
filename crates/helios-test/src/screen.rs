@@ -405,6 +405,13 @@ impl Apps for FakeScreen {
         (world.front, world.tree.app) = (app.clone(), app.clone());
         Ok(app)
     }
+    fn force_quit(&self, app: &App) -> Result<()> {
+        let mut world = self.world();
+        world.log.push(format!("force quit {}", app.name));
+        world.tree.app.pid = 0;
+        world.hangs = 0;
+        Ok(())
+    }
     fn arrange(&self, app: &App, to: helios_platform::window::Area) -> Result<bool> {
         self.world().log.push(format!("arrange {}: {}", app.name, to.word()));
         Ok(true)

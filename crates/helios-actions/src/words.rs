@@ -137,15 +137,21 @@ pub fn is_address(text: &str) -> bool {
 /// "Delete account", "Publish post": short, and it begins with a word that sends, costs money or takes something away. Some of those words are more often a
 /// thing: "Order 2211" and "Call from Anna" are names. With a price in it any of them is an order, however long it is.
 pub fn is_short_order(label: &str) -> bool {
-    const ARE_THINGS_TOO: &str = "order|book|bid|trash|run|update|sleep|restart|donate|payment|deposit|trade|post|share|invite|call|join|tweet|reply|comment|continue|sign|register|\
-                                  apply|agree|accept|confirm|allow|merge|grant|reset|checkout";
-    const ALL: [&str; 6] = [SEND, PAY, DELETE, INSTALL, ACCOUNT, SUBMIT];
+    // Of the words that cost something or take something away only these few.
+    const THINGS_THAT_COST: &str = "order|book|bid|trash|run|update|sleep|restart|donate";
+    const THINGS_THAT_GO: &str = "post|share|invite|call|join|tweet|reply|comment|continue|sign|register|apply|agree|accept|confirm";
+    // "Payment history" is a place to go to.
+    const A_PLACE: &str = "history|method|methods|details|settings|options|overview";
     let plain = plain(label);
-    let begins = |fits: &dyn Fn(&str) -> bool| {
-        ALL.iter().flat_map(|list| list.split('|')).map(str::trim).any(|verb| fits(verb) && plain.starts_with(&format!(" {verb} ")))
+    let begins = |lists: &[&str], but: &str| {
+        let mut verbs = lists.iter().flat_map(|list| list.split('|')).map(str::trim).filter(|verb| !is(verb, but));
+        verbs.any(|verb| plain.starts_with(&format!(" {verb} ")))
     };
+    let (costs, goes) = ([PAY, DELETE, INSTALL, ACCOUNT], [SEND, SUBMIT]);
     let has_price = is_price(label) || label.split_whitespace().any(is_price);
-    has_price && begins(&|_| true) || count(label) <= 3 && begins(&|verb| !is(verb, ARE_THINGS_TOO))
+    let leads_there = plain.split_whitespace().last().is_some_and(|last| is(last, A_PLACE)) && begins(&["payment|trade|order|deposit"], "");
+    has_price && (begins(&costs, "") || begins(&goes, ""))
+        || count(label) <= 3 && !leads_there && (begins(&costs, THINGS_THAT_COST) || begins(&goes, THINGS_THAT_GO))
 }
 
 /// "Delete your account" tells the computer something, "How to delete an account" and "Share prices fall" do not.

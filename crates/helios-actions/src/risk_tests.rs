@@ -1179,11 +1179,20 @@ fn a_row_of_a_page_that_is_put_like_an_order_is_no_mere_name() {
         "Invoice 2211",
         "Order 2211",
         "Book list",
+        "Payment history",
         "Call from Anna",
         "Reply from Ben",
         "Post office",
         "How to delete an account",
     ] {
         assert_eq!(check("com.apple.Safari", click(), on(Role::Row, label), page), LOW, "{label}");
+    }
+}
+
+/// Every one of these asked before the words that send were added to the list.
+#[test]
+fn a_short_order_in_a_row_keeps_asking() {
+    for label in ["Reset account", "Deposit funds", "Allow access", "Merge pull request", "Payment now", "Uninstall it", "Disconnect bank"] {
+        assert_eq!(check("com.apple.Safari", click(), on(Role::Row, label), page).0, Level::Ask, "{label}");
     }
 }

@@ -167,6 +167,15 @@ pub trait Leads: Send + Sync {
     fn show(&self, what: Cursor);
 }
 
+/// What became of an app that hangs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    Yes,
+    /// The user did not want it, or it could not be done.
+    No,
+    CameBack,
+}
+
 #[derive(Clone)]
 pub struct Hand {
     pub cursor: Option<Arc<dyn Leads>>,
@@ -311,6 +320,47 @@ impl Hand {
             thread::sleep(BETWEEN_LOOKS);
         }
         Ok(false)
+    }
+
+    /// An app that hangs and does not come back: asks the user whether it is to be ended by force, and does that. Only a press on the red button counts,
+    /// because what was not saved there is lost.
+    pub fn ends_by_force(&self, app: &App, stop: StopToken) -> Result<Ended> {
+        // The system itself, a password app or Helios is never ended.
+        if self.is_out_of_reach(app) || Group::of(&app.id.0).is_some_and(|group| matches!(group, Group::System | Group::SystemPrompt | Group::Passwords)) {
+            return Ok(Ended::No);
+        }
+        let request = Request {
+            task: TaskId::new(),
+            assessment: Assessment { level: Level::Ask, category: Category::Files, rule: "Force quit this app", always_asks: true, takes_a_hand: true },
+            app: app.id.clone(),
+            app_name: app.name.clone(),
+            in_web_page: false,
+            host: None,
+            facts: vec![Fact { name: "Why", value: "It is not responding".into() }, Fact { name: "Lost", value: "Everything that was not saved there".into() }],
+            typed: None,
+        };
+        let answer = self.approvals.ask(request, stop);
+        self.signal.check(stop)?;
+        // While the user was thinking it may have come back, or be another program by now.
+        if self.reader.answers(app) {
+            return Ok(Ended::CameBack);
+        }
+        if answer != Answer::Once {
+            return Ok(Ended::No);
+        }
+        let is_there = || self.apps.running().iter().any(|other| other.pid == app.pid && other.id == app.id);
+        if is_there() {
+            self.apps.force_quit(app)?;
+        }
+        let end = Instant::now() + COMES_BACK;
+        while is_there() {
+            self.signal.check(stop)?;
+            if Instant::now() > end {
+                return Ok(Ended::No);
+            }
+            thread::sleep(BETWEEN_LOOKS);
+        }
+        Ok(Ended::Yes)
     }
 
     /// Leads the pointer of the user to a part of the display it is on.

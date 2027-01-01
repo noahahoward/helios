@@ -295,6 +295,10 @@ pub trait Apps: Send + Sync {
     fn quit(&self, _app: &App) -> Result<()> {
         Err(Problem::new(helios_core::ErrorCode::Unsupported))
     }
+    /// Ends it at once, without asking it. What was not saved there is lost, so only after a yes of the user to just that.
+    fn force_quit(&self, _app: &App) -> Result<()> {
+        Err(Problem::new(helios_core::ErrorCode::Unsupported))
+    }
     fn open(&self, id: &AppId) -> Result<App>;
     /// Puts the front window of the app there. False if it has not become as large or as small as that.
     fn arrange(&self, app: &App, _: window::Area) -> Result<bool> {

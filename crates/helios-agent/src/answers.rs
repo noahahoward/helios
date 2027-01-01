@@ -12,7 +12,7 @@ pub use moments::Cinema;
 
 use crate::{
     Attachment, AttachmentKind, CameraPicture, NewTask, Phase, Question, Runner, TaskOrigin,
-    act::Verdict,
+    act::{Ended, Verdict},
     approval,
     changes::{Changer, Done},
     checks,
@@ -1238,7 +1238,23 @@ impl Answers {
                         report(Phase::Saying(format!("{} isn't responding. I am waiting for it.", sits.work.app.name)));
                         times_frozen += 1;
                         if times_frozen > MOST_FROZEN || !sits.hand().comes_back(&sits.work.app, stop)? {
-                            return Err(problem);
+                            let app = sits.work.app.clone();
+                            match sits.hand().ends_by_force(&app, stop)? {
+                                Ended::CameBack if times_frozen <= MOST_FROZEN => {}
+                                Ended::Yes => {
+                                    self.journal.note("helios", || format!("{} was ended by force, as the user wanted", app.name));
+                                    record.note(&format!("{} did not respond, and the user had it ended by force", app.name));
+                                    say_more(
+                                        &mut messages,
+                                        &format!(
+                                            "{} did not respond and was force quit, as the user wanted. What was not saved there is gone. If the task needs it, open it again with open_app and begin anew there.",
+                                            app.name
+                                        ),
+                                    );
+                                    seat = None;
+                                }
+                                _ => return Err(problem),
+                            }
                         }
                         continue;
                     }

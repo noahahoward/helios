@@ -132,6 +132,10 @@ impl Apps for MacApps {
         if running(app)?.terminate() { Ok(()) } else { Err(Problem::new(ErrorCode::Unsupported)) }
     }
 
+    fn force_quit(&self, app: &App) -> Result<()> {
+        if running(app)?.forceTerminate() { Ok(()) } else { Err(Problem::new(ErrorCode::Unsupported)) }
+    }
+
     fn activate(&self, app: &App) -> Result<()> {
         #[allow(deprecated)] // the new way refuses to work while Helios is not in front itself
         running(app)?.activateWithOptions(NSApplicationActivationOptions::ActivateIgnoringOtherApps);

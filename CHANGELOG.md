@@ -4,6 +4,11 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.34.0 — 2027-01-01
+- An app that hangs and does not come back can be force quit: Helios asks on a card with a red button, and goes on with the task if you allow it.
+- The history says what sort of thing was clicked, such as a button, a link or a tab. Never what stood on it.
+- **Safety:** a row in a list on a web page that is put like an order, such as "Delete account" or "Transfer funds", now asks like a button does.
+
 ## 0.33.0 — 2027-01-01
 - **Other agents can use Helios**, such as Claude Code or Codex, if you switch that on under Settings. It is off by default and opens no port. You are asked before a
   program comes in, before it looks at any app other than a browser, and for everything risky. What it sees goes to that program, and usually to the internet.

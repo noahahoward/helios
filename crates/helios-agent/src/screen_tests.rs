@@ -2091,10 +2091,33 @@ fn an_app_that_hangs_is_waited_for_and_named_if_it_does_not_come_back() {
         "{phases:?}"
     );
     assert_eq!(phases.last(), Some(&done("It is bold now.")));
-    // It does not come back, and nothing else is claimed.
+    // It does not come back. The user is asked whether it is to be ended, and a no leaves it alone. Nothing else is claimed.
+    let answers = |b: &Bench, answer: approval::Answer| {
+        let approvals = b.approvals.clone();
+        b.approvals.on_change(move || {
+            if let Some(card) = approvals.card() {
+                let crate::Asks::Approval(request) = &card.asks else { panic!("{card:?}") };
+                assert!(request.title() == "Force quit this app?" && request.app_name == "TextEdit" && request.takes_a_hand(), "{request:?}");
+                let (approvals, answer) = (approvals.clone(), answer.clone());
+                thread::spawn(move || {
+                    approvals.shown(card.number);
+                    thread::sleep(helios_core::tunables::ALLOW_WAITS + Duration::from_millis(20));
+                    approvals.answer(card.number, answer)
+                });
+            }
+        });
+    };
+    let ended = |b: &Bench| b.screen.log().iter().any(|line| line.starts_with("force quit"));
+    let b = Bench::new("hangs-ended", bold(), &[USE, &says("TextEdit had to be closed.")]);
+    b.screen.before_read(2, |world| world.hangs = usize::MAX);
+    answers(&b, approval::Answer::Once);
+    b.last("is this bold?");
+    assert!(ended(&b) && b.asked().last().unwrap().contains("was force quit, as the user wanted"), "{:?}", b.asked().last());
     let b = Bench::new("hangs-on", bold(), &[USE, &says("It is bold now.")]);
     b.screen.before_read(2, |world| world.hangs = usize::MAX);
+    answers(&b, approval::Answer::No);
     let last = b.last("is this bold?");
+    assert!(!ended(&b));
     let Phase::Failed(problem) = &last else { panic!("{last:?}") };
     assert_eq!((problem.code, problem.message().contains("TextEdit isn't responding")), (ErrorCode::AppFrozen, true), "{}", problem.message());
     // Busy for a moment is not hanging.
