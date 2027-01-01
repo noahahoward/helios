@@ -178,6 +178,14 @@ fn a_recording_never_goes_on_by_itself() {
     assert!(theirs.input.log().is_empty() && theirs.screen.world().find("Record").unwrap().states.contains(&State::On));
 }
 
+/// "I cannot see it" is no "it has ended".
+#[test]
+fn what_cannot_be_seen_is_not_said_to_have_ended() {
+    let gone = Studio::new();
+    gone.screen.on_press("Play", |world| world.tree.elements.retain(|element| element.label != "Record"));
+    assert!(matches!(gone.play(&beat()), Ok(Played::Not(why)) if why.contains("nobody can see")));
+}
+
 /// The user has used the Mac since the piece was wanted.
 #[test]
 fn nothing_is_pressed_after_the_user_had_the_mac() {

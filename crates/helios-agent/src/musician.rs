@@ -71,22 +71,32 @@ pub(crate) struct Musician<'a> {
 /// A recording that runs. However this ends, with a stop, a fault or the last note, the recording ends with it: nobody wants to find it running for hours.
 struct Recording<'a>(&'a Musician<'a>);
 impl Recording<'_> {
-    /// False if it still runs. It does not ask whether it may: ending is always allowed.
+    /// Whether it runs. None if that cannot be read at this moment: then nobody may say that it has ended.
+    fn runs(&self) -> Option<bool> {
+        let all = self.0.all();
+        let is_on = |name: &str| all.iter().find(|element| element.label.eq_ignore_ascii_case(name)).map(|button| button.states.contains(&State::On));
+        Some(is_on(RECORD)? | is_on(PLAY)?)
+    }
+
+    /// True only if it was seen that it has ended. It does not ask whether it may: ending is always allowed. And it presses only while it is seen to run,
+    /// because the same button starts the song.
     fn end(&self) -> bool {
-        let runs = || [RECORD, PLAY].iter().any(|name| self.0.named(name).is_some_and(|button| button.states.contains(&State::On)));
         for _ in 0..ENDS {
-            if !runs() && self.0.named(PLAY).is_some() {
-                return true;
-            }
-            if let Some(play) = self.0.named(PLAY) {
-                _ = self.0.hand.reader.perform(&play, Action::Press);
+            match self.runs() {
+                Some(false) => return true,
+                Some(true) => {
+                    if let Some(play) = self.0.named(PLAY) {
+                        _ = self.0.hand.reader.perform(&play, Action::Press);
+                    }
+                }
+                None => {}
             }
             let end = Instant::now() + ENDED;
-            while Instant::now() < end && runs() {
+            while Instant::now() < end && self.runs() != Some(false) {
                 thread::sleep(Duration::from_millis(30));
             }
         }
-        !runs()
+        self.runs() == Some(false)
     }
 }
 impl Drop for Recording<'_> {
@@ -303,7 +313,7 @@ impl Musician<'_> {
         let taken = if has_begun { self.take(&strokes, (begin, bpm)) } else { Ok(Err("the recording did not begin")) };
         // First of all it has to end, and if it does not, nothing else is worth saying.
         if !recording.end() {
-            return Ok(Played::Not("the recording still runs and could not be ended. Please press the button that stops it"));
+            return Ok(Played::Not("nobody can see whether the recording has ended. Please look, and press the button that stops it"));
         }
         let late = match taken? {
             Ok(late) => late,
