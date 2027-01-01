@@ -3,7 +3,10 @@ use helios_core::{Point, Result};
 use helios_platform::{Held, Input, UserEvents};
 use std::sync::{Mutex, MutexGuard};
 
-const KEYS: [&str; 12] = ["cmd", "shift", "opt", "ctrl", "return", "s", "down", "tab", "delete", "a", "t", "b"];
+const KEYS: [&str; 27] = [
+    "cmd", "shift", "opt", "ctrl", "return", "s", "down", "tab", "delete", "a", "t", "b", "w", "e", "d", "f", "g", "y", "h", "u", "j", "k", "o", "l", "p", "x",
+    "z",
+];
 
 #[derive(Default)]
 struct State {
@@ -32,6 +35,10 @@ impl FakeInput {
     /// What has happened since the last look.
     pub fn log(&self) -> Vec<String> {
         std::mem::take(&mut self.state().log)
+    }
+    /// The same, and it stays.
+    pub fn peek(&self) -> Vec<String> {
+        self.state().log.clone()
     }
     pub fn held(&self) -> Vec<Held> {
         self.state().held.clone()

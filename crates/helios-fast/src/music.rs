@@ -29,6 +29,15 @@ impl Voice {
     pub fn word(self) -> &'static str {
         VOICES.iter().find(|(_, voice)| *voice == self).map_or("", |(word, _)| word)
     }
+    /// What sort of instrument it is for.
+    pub fn sound(self) -> &'static str {
+        match self {
+            Self::Drums => "a drum kit",
+            Self::Bass => "a bass",
+            Self::Chords => "a piano or an organ",
+            Self::Lead => "a guitar or a synthesizer",
+        }
+    }
 }
 
 /// Which parts a kind of piece has. Asked for the parts themselves, a model leaves the drums out of a trap beat.

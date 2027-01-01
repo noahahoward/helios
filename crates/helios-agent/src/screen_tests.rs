@@ -2378,6 +2378,37 @@ fn knows_from_the_menus_what_an_app_can_do_and_chooses_there() {
     assert!(screen.contains("Track: New Tracks…\\n") && screen.contains("Record: Count-in > 2 Bars"), "{asked}");
 }
 
+/// The owner: "preferably it actually uses garageband like a human". It thinks up the notes, makes a track for each part, plays it in and sees the notes.
+#[test]
+fn makes_music_in_an_app_that_records() {
+    let plan = in_one_go("Made a beat.", &[r#"{"do":"make_music","about":"rock drums"}"#], "done");
+    let notes = r#"{"what":"drums","name":"Night","bpm":120,"root":"A","mode":"minor","kick":"x...............","snare":"........x.......","hat":"................","chords":[1,6,3,7],"bass":["1---------------","1---------------"],"lead":["................","................"]}"#;
+    let make = |name: &str, script: &[&str], kind: &'static str| {
+        let b = studio(name, script);
+        crate::musician::tests::can_record(&b.screen, &b.input, 300);
+        crate::musician::tests::has_sounds(&b.screen, kind);
+        b
+    };
+    let b = make("music-made", &[&plan, notes, r#"{"choice": 2}"#, r#"{"choice": 1}"#], "MIDI, Software Instrument");
+    assert_eq!(from_here(&b, "make me some rock drums"), done("Made a beat."));
+    assert_eq!(
+        b.input.log().iter().filter(|line| line.ends_with(" down") && !line.starts_with(['x', 'z']) && !line.starts_with("left")).count(),
+        16,
+        "8 bars of two hits"
+    );
+    let asked = b.asked();
+    assert!(asked[0].contains("make_music") && asked[1].contains("You compose short pieces"));
+    assert!(
+        asked[2].contains("The part: a drum kit") && asked[2].contains("2 Drum Kit") && !asked[2].contains("Synthesizer"),
+        "only what is here: {}",
+        asked[2]
+    );
+    // Only the microphone is offered: no track, no note, and nothing is said to be done.
+    let b = make("music-none", &[&plan, notes, &says("It did not work.")], "Mic or Line, Audio");
+    assert_ne!(from_here(&b, "make me some rock drums"), done("Made a beat."));
+    assert!(!b.input.log().iter().any(|line| line.ends_with(" down")) && !b.screen.log().contains(&"press create".to_string()));
+}
+
 #[test]
 fn a_menu_that_is_made_up_presses_nothing() {
     let plan = in_one_go("It is open.", &[r#"{"do":"menu","path":"View > Keyboard"}"#], "done");

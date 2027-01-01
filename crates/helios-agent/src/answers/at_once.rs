@@ -3,7 +3,12 @@
 //! may be in another tab or another app, and each step is judged by the same rules, and asked about like any other. As soon as something is not as
 //! planned, the model looks again and goes on step by step.
 use super::{Answers, Engine, Known, Record, doubt, lock, looks, screen::Seat, tools::Call};
-use crate::{scene::Scene, task::Phase};
+use crate::{
+    composer,
+    musician::{Musician, PIANO, Played},
+    scene::Scene,
+    task::Phase,
+};
 use helios_actions::{Action, Combo, Side, Step, text::clean};
 use helios_core::{ErrorCode, Json, Problem, StopToken};
 use helios_engine::{Form, Message, Speaker};
@@ -80,6 +85,14 @@ const MENU_RULE: &str = r#"menu ::= "{\"do\":\"menu\",\"path\":\"" text "\"}"
 "#;
 const MENU_SCHEMA: &str = r#"{"type":"object","properties":{"do":{"type":"string","enum":["menu"]},"path":{"type":"string","minLength":1,"maxLength":200}},"required":["do","path"],"additionalProperties":false},
 "#;
+/// Only for an app with a piano on the keys of the computer.
+const ABOUT_MUSIC: &str = r#"
+This app can record music, and you can play. Whoever wants a beat, a melody, a bass line, a riff or a song in it gets it with one step:
+{"do":"make_music","about":"what they want to hear, with its style"} composes it, makes a track with a fitting sound for each part, plays all of it in and records it."#;
+const MUSIC_RULE: &str = r#"music ::= "{\"do\":\"make_music\",\"about\":\"" text "\"}"
+"#;
+const MUSIC_SCHEMA: &str = r#"{"type":"object","properties":{"do":{"type":"string","enum":["make_music"]},"about":{"type":"string","minLength":1,"maxLength":200}},"required":["do","about"],"additionalProperties":false},
+"#;
 const START: &str = r#"{"kind":""#;
 const LONGEST: u32 = 600;
 /// So long a control may take to appear after the step before it.
@@ -110,6 +123,8 @@ pub(super) enum Planned {
     Click(String),
     /// One of the things the menus offer, as the model has written it.
     Menu(String),
+    /// Composes what the user wants to hear, and plays it in.
+    Music(String),
     Type {
         into: String,
         text: String,
@@ -168,6 +183,7 @@ impl Planned {
     fn words(&self) -> String {
         match self {
             Self::Click(label) | Self::Menu(label) => format!("\"{label}\""),
+            Self::Music(about) => format!("music: {about}"),
             Self::Type { into, .. } if into.is_empty() => "a field to type into".into(),
             Self::Type { into, .. } => format!("the field \"{into}\""),
             Self::Scroll { .. } => "something to scroll".into(),
@@ -208,6 +224,7 @@ pub(super) fn read(reply: &str) -> Option<Plan> {
         let Json::Object(members) = json else { return None };
         let (fields, planned): (&[&str], Planned) = match json.get("do")?.as_str()? {
             "click" => (&["label"], Planned::Click(text(json, "label", 1..=200)?)),
+            "make_music" => (&["about"], Planned::Music(text(json, "about", 1..=200)?)),
             "menu" => (&["path"], Planned::Menu(text(json, "path", 1..=200)?)),
             "type" => (&["into", "text"], Planned::Type { into: text(json, "into", 0..=80)?, text: text(json, "text", 1..=200)? }),
             "press" => (&["keys", "times"], Planned::Press { keys: Combo::parse(&text(json, "keys", 1..=40)?)?, times: small(json, "times")? }),
@@ -308,16 +325,18 @@ fn form(offers: &str) -> Form {
     if offers.is_empty() {
         return Form { start: START.into(), rules: GRAMMAR.into(), schema: SCHEMA.into() };
     }
-    let rules = GRAMMAR.replacen("step ::= click |", "step ::= click | menu |", 1) + MENU_RULE;
+    let plays = offers.contains(PIANO);
+    let steps = if plays { "step ::= click | menu | music |" } else { "step ::= click | menu |" };
+    let rules = GRAMMAR.replacen("step ::= click |", steps, 1) + MENU_RULE + if plays { MUSIC_RULE } else { "" };
     let first = r#""items":{"anyOf":[
 "#;
-    Form { start: START.into(), rules, schema: SCHEMA.replacen(first, &format!("{first}{MENU_SCHEMA}"), 1) }
+    Form { start: START.into(), rules, schema: SCHEMA.replacen(first, &format!("{first}{MENU_SCHEMA}{}", if plays { MUSIC_SCHEMA } else { "" }), 1) }
 }
 
 /// What the model is shown before it hears what is wanted. The same for the same window, so that the engine has to read it only once.
 /// What the menus offer comes last, because it changes while the window stays the same.
 fn shown(app: &str, others: &[String], (window, offers): (&str, &str), mark: &str) -> [Message; 3] {
-    let about = if offers.is_empty() { "" } else { ABOUT_MENUS };
+    let about = if offers.is_empty() { String::new() } else { ABOUT_MENUS.to_string() + if offers.contains(PIANO) { ABOUT_MUSIC } else { "" } };
     let others = if others.is_empty() { String::new() } else { format!("other apps that run: {}\n", others.join(", ")) };
     [
         Message::new(Speaker::System, RULES),
@@ -396,6 +415,11 @@ fn claims_to_have_closed(plan: &Plan) -> bool {
 /// What two rounds say, once if it is the same.
 fn both(before: String, now: String) -> String {
     if before.is_empty() || before == now { now } else { format!("{before} {now}") }
+}
+
+/// Parts of a piece, in words.
+fn said(parts: &[&str]) -> String {
+    if parts.is_empty() { "nothing".into() } else { parts.join(", ") }
 }
 
 /// A page, and what was switched there or found as it should be.
@@ -734,6 +758,7 @@ impl Answers {
                     record.did(crate::trace::Kind::Use, Some(name), if is_there { crate::trace::End::Worked } else { crate::trace::End::Failed });
                     (format!("opened {name}"), line, is_there)
                 }),
+                Planned::Music(about) => self.make_music(engine, seat, about, report, stop),
                 Planned::OpenPage(address) => {
                     let here = seat.page_in_front().unwrap_or_default();
                     let opened = format!("You opened {address}");
@@ -795,7 +820,7 @@ impl Answers {
                         settled.push((seat.page_in_front().unwrap_or_default(), word.to_string()));
                     }
                     self.journal.note("helios", || format!("{what} after {:.1?}: {line}", began.elapsed()));
-                    let is_seen = if matches!(planned, Planned::OpenPage(_)) { has_arrived } else { seat.is_settled() };
+                    let is_seen = if matches!(planned, Planned::OpenPage(_)) { has_arrived } else { seat.is_settled() || matches!(planned, Planned::Music(_)) };
                     is_clear &= is_seen;
                     done.push(if is_seen { format!("You {what}: done.") } else { format!("You {what}: {line}") });
                 }
@@ -812,6 +837,50 @@ impl Answers {
             }
         }
         Ok(Round { is_whole: true, is_clear, ..Round::default() })
+    }
+
+    /// Composes a piece and records it, one part after the other. The model thinks up the notes and picks a sound for each part from those that stand there.
+    /// Making the track and playing in time is done without it.
+    fn make_music(&self, engine: &Engine, seat: &mut Seat, about: &str, report: &dyn Fn(Phase), stop: StopToken) -> Result<(String, String, bool), Problem> {
+        let what = || format!("made music: {about}");
+        let not = |why: &str| Ok((what(), format!("not done: {why}."), false));
+        // Whoever wants to see every step is asked for the whole of it: nobody can say yes to single notes.
+        if seat.hand().approvals.asks_always() {
+            let answer = seat.hand().approvals.ask(
+                super::step_request(&Call::Change(super::tools::Change::Music { about: about.into(), place: helios_platform::files::Place::Documents })),
+                stop,
+            );
+            if !answer.is_yes() {
+                return not("the user did not want it");
+            }
+        }
+        report(Phase::Saying("I am thinking up the notes.".into()));
+        let Some(piece) = composer::compose(engine, about, super::chance(), (&self.signal, stop))? else { return not("no music came out that can be played") };
+        let mut recorded = vec![];
+        for (voice, notes) in &piece.parts {
+            self.signal.check(stop)?;
+            report(Phase::Saying(format!("I am playing the {}.", voice.word())));
+            let (app, epoch) = (seat.work.app.clone(), seat.hand().arbiter.epoch());
+            let musician = Musician { hand: seat.hand(), app: &app, stop };
+            if !musician.new_track()? {
+                return not(&format!("there is no new track for the {}. Recorded so far: {}", voice.word(), said(&recorded)));
+            }
+            let pick = |names: &[String]| composer::pick(engine, (*voice, about), names, (&self.signal, stop));
+            // Without one it is played with the sound the track has by itself, and that is said.
+            let sound = musician.sound(&pick, epoch)?;
+            self.journal.note("helios", || format!("the {} sound like {}", voice.word(), sound.as_deref().unwrap_or("what the app has chosen")));
+            let played = musician.play(notes, epoch)?;
+            seat.forget_look();
+            match played {
+                Played::Recorded(many) => {
+                    self.journal.note("helios", || format!("recorded the {} with {many} notes", voice.word()));
+                    recorded.push(voice.word());
+                }
+                Played::Unseen => return not(&format!("the {} were played, but nobody can see whether they were recorded", voice.word())),
+                Played::Not(why) => return not(&format!("{why}. Recorded so far: {}", said(&recorded))),
+            }
+        }
+        Ok((what(), format!("confirmed: \"{}\" stands there, 8 bars at the tempo of the song: {}", piece.name, said(&recorded)), true))
     }
 
     /// Whether the page is there that was just opened. Only where the browser is the app at work: nobody goes to another one for this.
@@ -976,7 +1045,7 @@ fn bound(seat: &mut Seat, planned: &Planned) -> Option<Vec<(Action, Option<Strin
         Planned::Menu(path) => vec![(Action::Menu(seat.command(path)?), None)],
         Planned::Press { keys, times } => vec![(Action::Press { keys: keys.clone(), times: *times }, None)],
         Planned::Scroll { to, pages } => vec![(Action::Scroll { on: seat.scrollable()?, to: *to, pages: *pages }, None)],
-        Planned::OpenApp(_) | Planned::OpenPage(_) => return None,
+        Planned::OpenApp(_) | Planned::OpenPage(_) | Planned::Music(_) => return None,
     })
 }
 

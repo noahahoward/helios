@@ -27,6 +27,7 @@ pub mod history;
 #[cfg(unix)]
 pub mod journal;
 mod looks;
+mod musician;
 pub mod net;
 mod offers;
 mod pages;

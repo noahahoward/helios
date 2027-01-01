@@ -7,6 +7,7 @@ use helios_platform::{
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
+    time::Instant,
 };
 
 type Change = Box<dyn FnMut(&mut World) + Send>;
@@ -78,6 +79,10 @@ pub struct World {
     pub says: String,
     /// What the menu bar of the app of `tree` offers.
     pub commands: Vec<MenuCommand>,
+    /// A small window beside the first one, with its title.
+    pub beside: Option<(String, Vec<Element>)>,
+    /// A song that runs since then, at so many beats in a minute. "bar" and "beat" show where it is.
+    pub song: Option<(Instant, u32)>,
     pub log: Vec<String>,
     /// What happens when a control with this name is pressed.
     pub on_press: Vec<(String, Change)>,
@@ -169,6 +174,8 @@ impl FakeScreen {
             is_waking: false,
             says: String::new(),
             commands: vec![],
+            beside: None,
+            song: None,
             log: vec![],
             on_press: vec![],
             before_read: vec![],
@@ -269,7 +276,21 @@ impl ScreenReader for FakeScreen {
         if world.late == 0 {
             world.arrive();
         }
+        if let Some((start, bpm)) = world.song.filter(|(start, _)| Instant::now() > *start) {
+            let beats = (start.elapsed().as_secs_f64() * f64::from(bpm) / 60.0) as u32;
+            let shown = match name(element) {
+                "bar" => Some(beats / 4 + 1),
+                "beat" => Some(beats % 4 + 1),
+                _ => None,
+            };
+            if let Some(shown) = shown {
+                return Some(Element { value: Some(shown.to_string()), ..element.clone() });
+            }
+        }
         if world.is_busy { None } else { world.find(name(element)).cloned() }
+    }
+    fn window_named(&self, _: &App, title: &str) -> Option<Vec<Element>> {
+        self.world().beside.clone().filter(|(name, _)| name == title).map(|(_, all)| all)
     }
     fn perform(&self, element: &Element, action: Action) -> Result<()> {
         let mut world = self.world();

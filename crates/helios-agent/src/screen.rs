@@ -1128,6 +1128,11 @@ impl Seat<'_> {
         in_past(self.now.as_ref().map(|(scene, ..)| scene), action)
     }
 
+    /// What was seen no longer counts.
+    pub(crate) fn forget_look(&mut self) {
+        self.now = None;
+    }
+
     /// This was looked for and was not there.
     pub(crate) fn missed(&mut self, what: String) {
         self.missed.push(what);

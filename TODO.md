@@ -95,8 +95,8 @@ described picture, checking facts beside a video, comparing several sources.
 ## Smaller faults
 
 - [ ] Force quitting an app that hangs: try it with a real one.
-- [ ] A beat in GarageBand, played on the keys and recorded there. The notes and the exact timing are done and tested without the app. What is missing: trying it on a real
-      screen (`helios --music`), one track for each part, and saying "done" only if the notes really stand there.
+- [ ] "Make me a beat" in GarageBand: composing, a track and a sound for each part, playing it in and seeing the notes are built and tested with a pretended app. One bar was really played
+      and recorded there. What is missing: the whole way on a real screen, and setting the tempo of the song to that of the piece.
 - [ ] "Open the comments of the top story" sometimes opens the story itself and says that it was the comments. Offline, with the same page, the right link is chosen.
 - [ ] Composing: melodies often follow the examples in the rules (`composer.rs`), and "a hard rock riff" becomes a whole song. 9 of 11 wishes get the right kind of piece.
 - [ ] Try the microphone of the Mac with Bluetooth headphones on, and with the lid closed.

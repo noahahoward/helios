@@ -1,7 +1,7 @@
 //! Has a model think up a short piece of music. It fills in a strict form of rows and steps of a scale, and `helios_fast::music` makes notes of it.
 use helios_core::{Json, Problem, StopSignal, StopToken};
 use helios_engine::{Engine, Form, Message, Speaker};
-use helios_fast::music::Piece;
+use helios_fast::music::{Piece, Voice};
 
 const RULES: &str = r#"You compose short pieces of music as notes. Reply with one JSON object.
 what: the kind of piece, by what the user says:
@@ -71,6 +71,25 @@ pub(crate) fn compose(engine: &Engine, about: &str, chance: u64, stop: (&StopSig
             .push(Message::new(Speaker::User, "What you have written has no notes in one of its parts, or a row has not 16 signs. Write all of it once more."));
     }
     Ok(None)
+}
+
+/// One of these sounds for this part. None if the model has named none of them.
+pub(crate) fn pick(engine: &Engine, (voice, about): (Voice, &str), names: &[String], stop: (&StopSignal, StopToken)) -> Result<Option<usize>, Problem> {
+    let list: String = names.iter().enumerate().map(|(place, name)| format!("{} {name}\n", place + 1)).collect();
+    let numbers = (1..=names.len()).map(|number| format!("\"{number}\"")).collect::<Vec<_>>().join(" | ");
+    let form = Form {
+        start: r#"{"choice": "#.into(),
+        rules: format!("root ::= ({numbers}) \"}}\"\n"),
+        schema: format!(
+            r#"{{"type":"object","properties":{{"choice":{{"type":"integer","minimum":1,"maximum":{}}}}},"required":["choice"],"additionalProperties":false}}"#,
+            names.len()
+        ),
+    };
+    let rules = "You choose the sound for one part of a piece of music from a list. Reply with JSON, choice is its number.";
+    let question = format!("The music: {about}\nThe part: {}\nThe list:\n{list}", voice.sound());
+    let reply = engine.ask(&[Message::new(Speaker::System, rules), Message::new(Speaker::User, question)], 16, &form, stop, &mut |_| ())?.text;
+    let choice = Json::parse(reply.trim().as_bytes()).ok().and_then(|json| json.get("choice")?.as_int());
+    Ok(choice.and_then(|choice| usize::try_from(choice).ok()?.checked_sub(1)).filter(|place| *place < names.len()))
 }
 
 /// What a card and the model are told about it.
