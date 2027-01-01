@@ -197,6 +197,59 @@ impl Choices {
         rules
     }
 
+    /// The same actions as JSON schemas, for a server that takes no grammar: one whole reply for each, and nothing that is not
+    /// its own may stand in it.
+    pub fn schemas(&self) -> Vec<String> {
+        let object = |word: &str, fields: &[(&str, &str)], say: bool, then: &str| {
+            let fields: Vec<_> = fields.iter().chain(&[("expect", "text-60")]).collect();
+            let say = say.then_some(("say", r#"{"type":"string","maxLength":200}"#.to_string()));
+            let what = ("do", format!(r#"{{"type":"string","enum":["{word}"]}}"#));
+            let own = fields.iter().map(|(name, rule)| (*name, self.value(rule)));
+            let all: Vec<_> = say.into_iter().chain([what]).chain(own).collect();
+            let properties: Vec<_> = all.iter().map(|(name, value)| format!("\"{name}\":{value}")).collect();
+            let required: Vec<_> = all.iter().map(|(name, _)| format!("\"{name}\"")).collect();
+            format!(r#"{{"type":"object","properties":{{{}{then}}},"required":[{}],"additionalProperties":false}}"#, properties.join(","), required.join(","))
+        };
+        let known: Vec<_> = self.rows().into_iter().filter(|(word, ..)| THEN.contains(word)).map(|(word, fields, _)| object(word, fields, false, "")).collect();
+        let then = if known.is_empty() {
+            String::new()
+        } else {
+            format!(r#","then":{{"type":"array","maxItems":{MOST_THEN},"items":{{"anyOf":[{}]}}}}"#, known.join(","))
+        };
+        self.rows().into_iter().map(|(word, fields, _)| object(word, fields, true, &then)).collect()
+    }
+
+    /// What one field may hold, by the name of its rule in the grammar.
+    fn value(&self, rule: &str) -> String {
+        let text = |least: u32, most: u32| format!(r#"{{"type":"string","minLength":{least},"maxLength":{most}}}"#);
+        let number = |least: u32, most: u32| format!(r#"{{"type":"integer","minimum":{least},"maximum":{most}}}"#);
+        let one_of = |words: &[&str]| {
+            let words: Vec<_> = words.iter().map(|word| Json::text(*word).to_string()).collect();
+            format!(r#"{{"type":"string","enum":[{}]}}"#, words.join(","))
+        };
+        let ids = |ids: &[String]| one_of(&ids.iter().map(String::as_str).collect::<Vec<_>>());
+        match rule {
+            "flag" => r#"{"type":"boolean"}"#.into(),
+            "name-60" => text(1, 60),
+            "text-60" => text(0, 60),
+            "text-400" => text(1, 400),
+            "text-1900" => text(0, 1900),
+            "keys" => r#"{"type":"string","pattern":"^([a-z]{1,8}\\+){0,4}[a-z0-9]{1,13}$"}"#.into(),
+            "to-5" => number(1, 5),
+            "to-20" => number(1, 20),
+            "to-30" => number(1, 30),
+            "to-1000" => number(0, 1000),
+            "side" => one_of(&SIDES.map(|(name, _)| name)),
+            "path" => format!(r#"{{"type":"array","minItems":1,"maxItems":5,"items":{}}}"#, text(1, 60)),
+            "press-id" => ids(&self.pressable),
+            "edit-id" => ids(&self.editable),
+            "scroll-id" => ids(&self.scrollable),
+            "any-id" => ids(&self.any),
+            "look-id" => one_of(&["window", "screen"]),
+            _ => unreachable!("every rule of an action is named here: {rule}"),
+        }
+    }
+
     /// The action in a reply. None if `do` names none. Nothing is repaired: what does not fit exactly does not count.
     pub fn read(&self, reply: &Json) -> Option<Result<Step>> {
         let word = reply.get("do").and_then(Json::as_str)?;
@@ -373,6 +426,22 @@ mod tests {
             assert!(rules.contains(&format!("{name} ::= ")), "{name}");
         }
         assert!(all().alternatives().iter().all(|row| row.ends_with("\",\\\"expect\\\":\" text-60")));
+    }
+
+    /// A server takes no grammar, so the same has to stand in schemas.
+    #[test]
+    fn every_action_has_a_schema_of_its_own() {
+        let schemas = all().schemas();
+        assert_eq!(schemas.len(), all().rows().len());
+        for (schema, (word, fields, _)) in schemas.iter().zip(all().rows()) {
+            let schema = Json::parse(schema.as_bytes()).unwrap_or_else(|_| panic!("{schema}"));
+            let properties = schema.get("properties").unwrap();
+            assert_eq!(properties.get("do").unwrap().to_string(), format!(r#"{{"type":"string","enum":["{word}"]}}"#));
+            assert!(fields.iter().all(|(name, _)| properties.get(name).is_some()) && properties.get("expect").is_some(), "{word}");
+        }
+        assert!(schemas[0].contains(r#""enum":["e1","e3"]"#) && schemas[0].contains(r#""then""#), "{}", schemas[0]);
+        let shown = Choices { only_looks: true, ..all() }.schemas();
+        assert!(shown.len() == 3 && !shown.concat().contains(r#"["click"]"#));
     }
 
     /// The engine refuses rules that repeat something more than 2,000 times.

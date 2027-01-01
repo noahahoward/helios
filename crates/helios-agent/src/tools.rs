@@ -499,7 +499,7 @@ pub fn grammar(tools: &[Tool], screen: Option<&Choices>, files: &[usize]) -> Str
 
 /// The same form as a JSON schema, for models outside. All fields of all tools stand side by side, and those of other tools are
 /// null, because the strict servers allow no choice between forms at the top.
-pub fn schema(tools: &[Tool]) -> String {
+pub fn schema(tools: &[Tool], screen: Option<&Choices>) -> String {
     let mut fields: Vec<(&str, &str)> = vec![];
     for field in tools.iter().flat_map(|tool| tool.fields()) {
         if !fields.iter().any(|(name, _)| *name == field.0) {
@@ -508,16 +508,44 @@ pub fn schema(tools: &[Tool]) -> String {
     }
     let claims = Claim::ALL.map(|claim| format!("\"{}\"", claim.word())).join(",");
     let own = |(name, rule): &(&str, &str)| {
+        // A window has a list of its own for what may be marked in it.
+        if let (true, Some(screen)) = (*rule == "marks", screen) {
+            return format!("\"{name}\":{{\"anyOf\":[{},{{\"type\":\"null\"}}]}}", mark_schema(screen));
+        }
         let only = if *rule == "claims" { format!(",\"enum\":[{claims},null]") } else { String::new() };
         format!("\"{name}\":{{\"type\":[\"{}\",\"null\"]{only}}}", if *rule == "minutes" { "integer" } else { "string" })
     };
     let words = tools.iter().map(|tool| format!("\"{}\"", tool.word())).collect::<Vec<_>>().join(",");
     let names = ["say", "do"].into_iter().chain(fields.iter().map(|(name, _)| *name)).map(|name| format!("\"{name}\"")).collect::<Vec<_>>().join(",");
-    format!(
+    let form = format!(
         "{{\"type\":\"object\",\"properties\":{{\"say\":{{\"type\":\"string\"}},\"do\":{{\"type\":\"string\",\"enum\":[{words}]}},{}}},\
          \"required\":[{names}],\"additionalProperties\":false}}",
         fields.iter().map(own).collect::<Vec<_>>().join(",")
-    )
+    );
+    match screen {
+        // As in the grammar: a tool, or one of the actions that are possible in this window.
+        Some(screen) => format!("{{\"anyOf\":[{form},{}]}}", screen.schemas().join(",")),
+        None => form,
+    }
+}
+
+/// The list of marks, like `mark_rules`.
+fn mark_schema(screen: &Choices) -> String {
+    let words = |words: Vec<&str>| words.iter().map(|word| Json::text(*word).to_string()).collect::<Vec<_>>().join(",");
+    let shape = words(SHAPES.map(|(word, _)| word).to_vec());
+    let mark = |fields: &str, names: &str| {
+        format!(
+            r#"{{"type":"object","properties":{{{fields},"shape":{{"type":"string","enum":[{shape}]}},"words":{{"type":"string","maxLength":60}}}},"required":[{names},"shape","words"],"additionalProperties":false}}"#
+        )
+    };
+    let place = r#"{"type":"integer","minimum":0,"maximum":1000}"#;
+    let control = (!screen.any.is_empty()).then(|| {
+        let ids = words(screen.any.iter().map(String::as_str).collect());
+        mark(&format!(r#""label":{{"type":"string","minLength":1,"maxLength":60}},"on":{{"type":"string","enum":[{ids}]}}"#), r#""label","on""#)
+    });
+    let spot = screen.can_point.then(|| mark(&format!(r#""x":{place},"y":{place}"#), r#""x","y""#));
+    let marks: Vec<_> = control.into_iter().chain(spot).collect();
+    format!(r#"{{"type":"array","minItems":1,"maxItems":{MOST_DRAWN},"items":{{"anyOf":[{}]}}}}"#, marks.join(","))
 }
 
 fn file_number(word: &str) -> Option<usize> {
@@ -981,7 +1009,7 @@ mod tests {
 
     #[test]
     fn the_schema_says_the_same_as_the_grammar() {
-        let json = Json::parse(schema(&[Tool::Answer, Tool::Timer, Tool::Remember]).as_bytes()).unwrap();
+        let json = Json::parse(schema(&[Tool::Answer, Tool::Timer, Tool::Remember], None).as_bytes()).unwrap();
         let names = |json: &Json| if let Json::Object(members) = json { members.iter().map(|(name, _)| name.clone()).collect() } else { vec![] };
         let fields = names(json.get("properties").unwrap());
         assert_eq!(fields, ["say", "do", "text", "claims", "minutes", "message"], "text stands directly behind do, so an answer can be read while it grows");

@@ -54,7 +54,18 @@ scroll ::= "{\"do\":\"scroll\",\"to\":\"" ("up" | "down") "\",\"pages\":" [1-9] 
 text ::= [^"\\\x00-\x1f]{1,200}
 maybe ::= [^"\\\x00-\x1f]{0,80}
 "#;
-const SCHEMA: &str = r#"{"type":"object","properties":{"kind":{"enum":["use","talk","read","watch","sound","remind","remember","files","window","draw","game"]},"say":{"type":"string"},"steps":{"type":"array","maxItems":10,"items":{"type":"object"}},"then":{"enum":["done","look","tell","ask"]}},"required":["kind"],"additionalProperties":false}"#;
+/// The same for a server of the user's own, which takes no grammar: either the kind alone, or a whole plan.
+const SCHEMA: &str = r#"{"anyOf":[
+{"type":"object","properties":{"kind":{"type":"string","enum":["talk","read","watch","sound","remind","remember","files","window","draw","game"]}},"required":["kind"],"additionalProperties":false},
+{"type":"object","properties":{"kind":{"type":"string","enum":["use"]},"say":{"type":"string","minLength":1,"maxLength":200},"steps":{"type":"array","maxItems":10,"items":{"anyOf":[
+{"type":"object","properties":{"do":{"type":"string","enum":["click"]},"label":{"type":"string","minLength":1,"maxLength":200}},"required":["do","label"],"additionalProperties":false},
+{"type":"object","properties":{"do":{"type":"string","enum":["type"]},"into":{"type":"string","maxLength":80},"text":{"type":"string","minLength":1,"maxLength":200}},"required":["do","into","text"],"additionalProperties":false},
+{"type":"object","properties":{"do":{"type":"string","enum":["press"]},"keys":{"type":"string","pattern":"^((cmd|shift|opt|ctrl)\\+){0,3}([a-z0-9]|return|esc|space|tab|up|down|left|right|comma|delete)$"},"times":{"type":"integer","minimum":1,"maximum":9}},"required":["do","keys","times"],"additionalProperties":false},
+{"type":"object","properties":{"do":{"type":"string","enum":["open_app"]},"name":{"type":"string","minLength":1,"maxLength":200}},"required":["do","name"],"additionalProperties":false},
+{"type":"object","properties":{"do":{"type":"string","enum":["open_url"]},"url":{"type":"string","pattern":"^https://[^ ]{1,200}$"}},"required":["do","url"],"additionalProperties":false},
+{"type":"object","properties":{"do":{"type":"string","enum":["scroll"]},"to":{"type":"string","enum":["up","down"]},"pages":{"type":"integer","minimum":1,"maximum":9}},"required":["do","to","pages"],"additionalProperties":false}
+]}},"then":{"type":"string","enum":["done","look","tell","ask"]}},"required":["kind","say","steps","then"],"additionalProperties":false}
+]}"#;
 const START: &str = r#"{"kind":""#;
 const LONGEST: u32 = 600;
 /// So long a control may take to appear after the step before it.
@@ -113,30 +124,45 @@ pub(super) enum Then {
 }
 
 /// None if it is for something else than using the computer, or if one of the steps makes no sense. Then none of them counts.
+/// A server may not keep to the form, so every limit of it is looked at here again.
 pub(super) fn read(reply: &str) -> Option<Plan> {
     let json = Json::parse(reply.trim().as_bytes()).ok()?;
     json.get("kind").and_then(Json::as_str).filter(|kind| *kind == "use")?;
-    let text = |json: &Json, key: &str| json.get(key).and_then(Json::as_str).map(str::to_string);
+    let text = |json: &Json, key: &str, lengths: std::ops::RangeInclusive<usize>| {
+        let text = json.get(key).and_then(Json::as_str)?;
+        (lengths.contains(&text.chars().count()) && !text.chars().any(char::is_control)).then(|| text.to_string())
+    };
     let small =
         |json: &Json, key: &str| json.get(key).and_then(Json::as_int).and_then(|number| u8::try_from(number).ok()).filter(|number| (1..=9).contains(number));
     let step = |json: &Json| {
-        Some(match json.get("do")?.as_str()? {
-            "click" => Planned::Click(text(json, "label")?),
-            "type" => Planned::Type { into: text(json, "into")?, text: text(json, "text")? },
-            "press" => Planned::Press { keys: Combo::parse(&text(json, "keys")?)?, times: small(json, "times")? },
-            "open_app" => Planned::OpenApp(text(json, "name")?),
-            "open_url" => Planned::OpenPage(text(json, "url")?),
-            "scroll" => Planned::Scroll { to: if json.get("to")?.as_str()? == "up" { Side::Up } else { Side::Down }, pages: small(json, "pages")? },
+        let Json::Object(members) = json else { return None };
+        let (fields, planned): (&[&str], Planned) = match json.get("do")?.as_str()? {
+            "click" => (&["label"], Planned::Click(text(json, "label", 1..=200)?)),
+            "type" => (&["into", "text"], Planned::Type { into: text(json, "into", 0..=80)?, text: text(json, "text", 1..=200)? }),
+            "press" => (&["keys", "times"], Planned::Press { keys: Combo::parse(&text(json, "keys", 1..=40)?)?, times: small(json, "times")? }),
+            "open_app" => (&["name"], Planned::OpenApp(text(json, "name", 1..=200)?)),
+            "open_url" => (&["url"], Planned::OpenPage(text(json, "url", 9..=208).filter(|url| url.starts_with("https://"))?)),
+            "scroll" => {
+                let to = match json.get("to")?.as_str()? {
+                    "up" => Side::Up,
+                    "down" => Side::Down,
+                    _ => return None,
+                };
+                (&["to", "pages"], Planned::Scroll { to, pages: small(json, "pages")? })
+            }
             _ => return None,
-        })
+        };
+        members.iter().all(|(name, _)| name == "do" || fields.contains(&name.as_str())).then_some(planned)
     };
+    let steps = json.get("steps")?.as_list().filter(|steps| steps.len() <= 10)?;
     Some(Plan {
-        say: text(&json, "say")?,
-        steps: json.get("steps")?.as_list()?.iter().map(step).collect::<Option<_>>()?,
+        say: text(&json, "say", 0..=200)?,
+        steps: steps.iter().map(step).collect::<Option<_>>()?,
         then: match json.get("then")?.as_str()? {
             "done" => Then::Done,
             "look" => Then::Look,
-            _ => Then::Tell,
+            "tell" | "ask" => Then::Tell,
+            _ => return None,
         },
     })
 }
@@ -367,8 +393,10 @@ impl Answers {
         let goes_on = || is_wanted() && lock(&self.added).is_none() && Instant::now() < end && self.signal.check(stop).is_ok();
         while goes_on() {
             let front = screen.hand.apps.front().filter(|app| app.pid != screen.hand.own_pid && !helios_platform::window::is_own(app.pid));
-            // Only a model that is here and ready: nothing is loaded and nothing is sent anywhere for a mere beginning.
-            if let (Ok(engine @ Engine::Here(_)), Some(app)) = (self.engines.choose(), front.as_ref().or(from))
+            // Only a model that is ready, so nothing is loaded for a mere beginning. And one that may see the screen: a server only if the user
+            // says that it is their own, and they have agreed that it gets the window already now.
+            if let (Ok(engine), Some(app)) = (self.engines.choose(), front.as_ref().or(from))
+                && engine.works()
                 && engine.is_ready()
                 && let Some((scene, window)) = screen.glance(app)
             {
@@ -403,10 +431,7 @@ impl Answers {
         stop: StopToken,
     ) -> Result<Round, Problem> {
         let began = Instant::now();
-        let has_doubts = |app: &str, label: &str, around: &str| {
-            let Engine::Here(keeper) = &engine else { return false };
-            keeper.has_beside() && doubt::has_doubts(keeper, &doubt::Control { app, label, around }, (&self.signal, stop))
-        };
+        let has_doubts = |app: &str, label: &str, around: &str| self.second_look(engine, &doubt::Control { app, label, around }, stop);
         let (mut is_clear, mut is_elsewhere) = (true, false);
         // The menu of choices that is open, by the name of its control.
         let mut menu: Option<String> = None;

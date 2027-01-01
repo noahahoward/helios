@@ -201,6 +201,10 @@ struct Record {
     progress: Progress,
     /// When the last step ended, or the task began.
     since: Option<Instant>,
+    /// Something was done or taken in that leaves no line in `happened`. Then nobody else begins the order again.
+    has_begun: bool,
+    /// The user was told that the model here stands in for their server.
+    stood_in: bool,
 }
 impl Record {
     fn note(&mut self, line: &str) {
@@ -208,6 +212,8 @@ impl Record {
         self.progress.step(line);
     }
 }
+
+const STANDS_IN: &str = "Your server cannot be reached, so the model on this Mac does it.";
 
 /// What a tool has to say, and whether it did what it is for.
 struct Told {
@@ -433,6 +439,7 @@ impl Answers {
     ) -> Result<Phase, Problem> {
         let name = wish.game.name;
         record.goes(trace::Doing::Game);
+        record.has_begun = true;
         report(Phase::Saying(format!("I am playing {name}.")));
         let (jpeg, tell) = (|picture: &_| arcade.jpeg(picture), |how: &str| report(Phase::Saying(how.into())));
         // In a world nearly everything may be meant for the game, but not what opens an app or goes to somebody.
@@ -486,12 +493,14 @@ impl Answers {
     /// One order after the other, if the user has given several of which Helios can do some by itself.
     fn in_turn(&self, task: &NewTask, stop: StopToken, report: &dyn Fn(Phase)) -> Result<Phase, Problem> {
         let is_plain = task.origin != TaskOrigin::Handoff && !task.brings_more() && !(self.pointing.is_some() && looks::only_wants_to_be_shown(&task.request));
-        let screen = self.screen.as_ref().filter(|_| is_plain && self.engines.choose().is_ok_and(|engine| engine.recipient().is_none()));
-        let Some(screen) = screen else { return self.one(task, stop, report) };
+        let engine = self.engines.choose().ok().filter(|engine| is_plain && engine.works());
+        let Some((screen, engine)) = self.screen.as_ref().zip(engine) else { return self.one(task, stop, report, (false, true)) };
         let parts = steps::parts(&task.request, &|name| self.hands.find_app(name));
         if parts.len() < 2 {
-            return self.one(task, stop, report);
+            return self.one(task, stop, report, (false, true));
         }
+        // An order that has begun here does not move to a server between its parts.
+        let mut is_here = matches!(engine, Engine::Here(_));
         self.journal.note("helios", || format!("one after the other: {}", parts.join(" | ")));
         let (mut told, mut is_unsure) = (vec![], false);
         for (at, words) in parts.iter().enumerate() {
@@ -502,7 +511,9 @@ impl Answers {
             let here = if at == 0 { None } else { screen.hand.apps.front().filter(is_theirs) };
             let part = NewTask { request: words.clone(), starting_app: here.or_else(|| task.starting_app.clone()), ..task.clone() };
             let left = || format!("Not done after that: {}.", parts[at + 1..].join(", "));
-            let end = match self.one(&part, stop, report) {
+            let end = self.one(&part, stop, report, (is_here, at == 0));
+            is_here |= self.engines.stands_in();
+            let end = match end {
                 // What was done before it is not forgotten over that.
                 Err(problem) if at > 0 && problem.code != ErrorCode::Stopped => Phase::NotDone(format!("It did not work: {}", problem.message())),
                 end => end?,
@@ -541,14 +552,42 @@ impl Answers {
     }
 
     /// One order, from the question to what is kept of it.
-    fn one(&self, task: &NewTask, stop: StopToken, report: &dyn Fn(Phase)) -> Result<Phase, Problem> {
-        let mut record = Record { progress: self.progress.clone(), since: Some(Instant::now()), ..Record::default() };
+    ///
+    /// `is_here`: it is for the model on this computer, whatever is entered. `is_first`: nothing of the order was done before.
+    fn one(&self, task: &NewTask, stop: StopToken, report: &dyn Fn(Phase), (is_here, is_first): (bool, bool)) -> Result<Phase, Problem> {
+        let new = || Record { progress: self.progress.clone(), since: Some(Instant::now()), ..Record::default() };
+        let mut record = new();
         self.progress.begin();
         let app = task.starting_app.as_ref().map_or("no app", |app| app.name.as_str());
         self.journal.note("user", || {
             format!("({:?}, from {app}, to {}) {}", task.origin, self.engines.choose().map_or_else(|_| "nobody".into(), |engine| engine.name()), task.request)
         });
-        let result = self.answer(task, stop, report, &mut record);
+        let (replies, was_from_outside) = (self.engines.replies(), lock(&self.talk).is_from_outside);
+        let mut result = self.answer(task, stop, report, &mut record, is_here);
+        // The user's own server is gone, and it has neither said nor done anything for this yet. Then the same order goes to the model
+        // here. Never the other way, and never for any other server: `stands_in` holds for one of the user's own only.
+        if is_first
+            && !is_here
+            && matches!(&result, Err(problem) if problem.code == ErrorCode::OutsideUnreachable)
+            && !record.has_begun
+            && record.happened.is_empty()
+            && record.deeds.nothing_was_tried()
+            && self.engines.replies() == replies
+            && self.engines.stands_in()
+        {
+            self.journal.note("helios", || "the server cannot be reached, so the model here gets the same order".into());
+            lock(&self.talk).is_from_outside = was_from_outside;
+            record = new();
+            result = self.answer(task, stop, report, &mut record, true);
+        }
+        if record.stood_in {
+            result = result.map(|phase| match phase {
+                Phase::Done(text) => Phase::Done(format!("{STANDS_IN} {text}")),
+                Phase::Unconfirmed(text) => Phase::Unconfirmed(format!("{STANDS_IN} {text}")),
+                Phase::NotDone(text) => Phase::NotDone(format!("{STANDS_IN} {text}")),
+                other => other,
+            });
+        }
         // For what is said next: it is often about this. A brief of a model is not in the user's words.
         if task.origin != TaskOrigin::Handoff {
             self.progress.talked(&task.request, &result.as_ref().map_or_else(Problem::message, Phase::text));
@@ -570,9 +609,14 @@ impl Answers {
         result
     }
 
-    fn answer(&self, task: &NewTask, stop: StopToken, report: &dyn Fn(Phase), record: &mut Record) -> Result<Phase, Problem> {
+    fn answer(&self, task: &NewTask, stop: StopToken, report: &dyn Fn(Phase), record: &mut Record, is_here: bool) -> Result<Phase, Problem> {
         // Whom this goes to is settled first. If anything fails from here on, what is kept of it belongs to the right talk.
-        let engine = self.engines.choose().inspect_err(|_| lock(&self.talk).recipient = None)?;
+        let engine = if is_here { self.engines.here() } else { self.engines.choose() };
+        let engine = engine.inspect_err(|_| lock(&self.talk).recipient = None)?;
+        if matches!(engine, Engine::Here(_)) && self.engines.tells_stand_in() {
+            record.stood_in = true;
+            report(Phase::Saying(STANDS_IN.into()));
+        }
         {
             let (mut talk, recipient) = (lock(&self.talk), engine.recipient());
             // What was said to somebody else, here or elsewhere, does not go outside along with this question.
@@ -587,8 +631,8 @@ impl Answers {
         if task.camera.is_some() && engine.recipient().is_some() {
             return Err(Problem::new(ErrorCode::CameraStaysHere));
         }
-        // What stands on the screen of the user goes to nobody else.
-        let apps = self.screen.as_ref().filter(|_| engine.recipient().is_none());
+        // What stands on the screen of the user goes to a server only if the user says that it is their own.
+        let apps = self.screen.as_ref().filter(|_| engine.works());
         let front = task
             .starting_app
             .as_ref()
@@ -983,6 +1027,7 @@ impl Answers {
             && task.starting_app.as_ref().is_none_or(|here| here.name != app)
             && (is_for_browser || learned.is_some() || wants_to_see || looks::needs_look(&order, false) || !looks::apps_for(&order).is_empty())
         {
+            record.has_begun = true; // an app is about to be brought up
             let Sits { seat: sits, line, verdict, instead: words } = screen.sit(&app, &find, task, &by_user, sees, stop)?;
             instead = instead.or(words);
             self.journal.note("helios", || format!("goes to {app}, because it is for that: {line}"));
@@ -1072,6 +1117,7 @@ impl Answers {
             let said = by_user.len();
             outside |= self.take_additions(&mut messages, &mut by_user, engine.recipient().is_none() && engine.sees());
             if by_user.len() > said {
+                record.has_begun = true; // what was added is taken, and nobody else would hear of it
                 (steps, circles, returns) = (0, 0, 0); // there is more to do
                 is_to_be_done |= looks::wants_it_done(&by_user[said..]);
                 if std::mem::take(&mut was_told_no) | std::mem::take(&mut only_reads) | std::mem::take(&mut is_drawn) | std::mem::take(&mut is_not_drawn) {
@@ -1219,7 +1265,11 @@ impl Answers {
             if !can_act && seat.is_none() && steps > 0 && may != May::Answer {
                 say_more(&mut now, NO_MORE);
             }
-            let form = Form { start: tools::START.into(), rules: tools::grammar(&offered, choices.as_ref(), &numbers), schema: tools::schema(&offered) };
+            let form = Form {
+                start: tools::START.into(),
+                rules: tools::grammar(&offered, choices.as_ref(), &numbers),
+                schema: tools::schema(&offered, choices.as_ref()),
+            };
             if !engine.is_ready() {
                 // It was put away during a long pause.
                 report(Phase::Starting(name.clone()));
@@ -1260,15 +1310,7 @@ impl Answers {
                 if !say.is_empty() {
                     report(Phase::Saying(say));
                 }
-                let has_doubts = |app: &str, label: &str, around: &str| {
-                    let Engine::Here(keeper) = &engine else { return false };
-                    if !keeper.has_beside() {
-                        return false;
-                    }
-                    let doubts = doubt::has_doubts(keeper, &doubt::Control { app, label, around }, (&self.signal, stop));
-                    self.journal.note("helios", || format!("a second look at \"{label}\": {}", if doubts { "asks" } else { "fine" }));
-                    doubts
-                };
+                let has_doubts = |app: &str, label: &str, around: &str| self.second_look(&engine, &doubt::Control { app, label, around }, stop);
                 let whereabouts = sits.whereabouts();
                 let mut take = |sits: &mut Seat, step: &helios_actions::Step| {
                     let what = sits.describe(&step.action);
@@ -1962,6 +2004,17 @@ impl Answers {
         private.note(&self.settings.get(&USER_NOTES));
         private.note(&self.settings.get(&USER_INSTRUCTIONS));
         private
+    }
+
+    /// Whether the one that does the work would rather have the user asked before this is pressed.
+    fn second_look(&self, engine: &Engine, control: &doubt::Control, stop: StopToken) -> bool {
+        let doubts = match engine {
+            Engine::Here(keeper) if !keeper.has_beside() => return false,
+            Engine::Here(keeper) => doubt::has_doubts(keeper, control, (&self.signal, stop)),
+            Engine::Outside(_) => doubt::server_has_doubts(engine, control, (&self.signal, stop)),
+        };
+        self.journal.note("helios", || format!("a second look at \"{}\": {}", control.label, if doubts { "asks" } else { "fine" }));
+        doubts
     }
 
     fn has_seen(&self, window: &str) {
