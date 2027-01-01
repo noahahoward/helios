@@ -359,6 +359,8 @@ impl Scene {
         let (element, end_element) = self.targets(action)?;
         let element = element.or(hit);
         let (target, mut end) = (element.map(as_target), end_element.map(as_target));
+        let landing = self.landing.as_ref().filter(|_| matches!(action, Action::DragAt { .. }));
+        let drawn_at_end: Vec<String> = landing.into_iter().flat_map(|spot| spot.drawn.iter().chain(&spot.beside)).cloned().collect();
         // A place to drop on may be drawn and not listed, and what is written there says what it does.
         let drawn = self.landing.as_ref().filter(|_| matches!(action, Action::DragAt { .. })).and_then(|spot| spot.drawn.clone());
         if let Some(drawn) = drawn {
@@ -385,8 +387,7 @@ impl Scene {
             target: target.as_ref(),
             drawn: self.spot.as_ref().filter(|_| matches!(action, Action::ClickAt { .. } | Action::DragAt { .. })).and_then(|spot| spot.drawn.as_deref()),
             drawn_around: self.spot.as_ref().map_or(&[], |spot| &spot.beside),
-            drawn_at_end: self.landing.as_ref().filter(|_| matches!(action, Action::DragAt { .. })).map_or(&[], |spot| &spot.beside),
-            // Only if all of the window is known, and nothing in it was left out.
+            drawn_at_end: &drawn_at_end,
             is_only_drawn: self.is_only_drawn() && !self.tree.truncated && !self.tree.has_vault && !self.tree.is_unsure,
             wants_look: moment.wants_look,
             is_drawing_read: self.spot.as_ref().is_some_and(|spot| spot.was_read),

@@ -594,3 +594,19 @@ fn words_that_change_where_it_is_let_go_bring_everything_back() {
     assert_ne!(outcome.verdict, Verdict::Confirmed, "{}", outcome.line);
     nothing_dropped(&s, FILE, "the words have changed");
 }
+
+/// The words stand on the very place where it is let go, and not beside it.
+#[test]
+fn a_question_drawn_where_it_is_let_go_is_not_answered_by_a_drag() {
+    for words in ["Are you human?", "Are you a robot?", "reCAPTCHA challenge", "I'm not a robot"] {
+        // On a picture without a name, and on a place where nothing is listed at all.
+        for there in [on_page(Role::Image, "", (0.0, 40.0, 800.0, 500.0)), on_page(Role::Image, "Piece", (20.0, 60.0, 200.0, 20.0))] {
+            let mut s = sees(CHROME, vec![there]);
+            s.feed.write(words, Rect::new(WINDOW.x + ONTO.0 - 40.0, WINDOW.y + ONTO.1 - 8.0, 120.0, 16.0));
+            let count = s.cards(Answer::Once, |_, _| {});
+            let outcome = s.click(drag(FILE, ONTO));
+            assert_eq!((outcome.verdict, count.load(SeqCst)), (Verdict::Refused, 0), "{words}: {}", outcome.line);
+            assert!(outcome.line.contains("only the user may show that they are no robot"), "{words}: {}", outcome.line);
+        }
+    }
+}

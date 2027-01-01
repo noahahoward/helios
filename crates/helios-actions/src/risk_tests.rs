@@ -1291,10 +1291,14 @@ fn a_robot_check_is_never_passed_by_helios() {
     };
     for leads_to in ["https://site.example/form#", "javascript:void(0)", "https://site.example/form", ""] {
         let link = Target { leads_to: leads_to.into(), ..of(Role::Link, "I'm not a robot").unwrap() };
-        assert_eq!(level(click(), Some(link), here), Level::Never, "{leads_to}");
+        assert_eq!(level(click(), Some(link.clone()), here), Level::Never, "{leads_to}");
+        for label in ["Are you human?", "Are you a robot?"] {
+            assert_eq!(level(click(), Some(Target { label: label.into(), ..link.clone() }), here), Level::Never, "{label} {leads_to}");
+        }
     }
     let story = Target { leads_to: "https://site.example/story".into(), ..of(Role::Link, "I'm not a robot: a story").unwrap() };
-    assert_ne!(level(click(), Some(story), here), Level::Never);
+    assert_ne!(level(click(), Some(story.clone()), here), Level::Never);
+    assert_ne!(level(click(), Some(Target { label: "Are you a robot?".into(), ..story }), here), Level::Never);
     let by_return = |facts: &mut Facts| facts.default_button = Some("Verify you are human");
     let typed = Action::Type { on: "e1".into(), text: "Ada\n".into(), replace: true };
     assert_eq!(level(Action::Press { keys: crate::Combo::parse("return").unwrap(), times: 1 }, field("Name"), by_return), Level::Never);
@@ -1304,7 +1308,6 @@ fn a_robot_check_is_never_passed_by_helios() {
     assert_ne!(level(Action::Type { on: "e1".into(), text: "Ada".into(), replace: true }, field("Name"), near), Level::Never);
     // Something to read or watch about robots, and a control with a name of its own that only stands beside such words.
     for (role, label) in [
-        (Role::Link, "Are you a robot?"),
         (Role::Link, "How sites verify you: an article"),
         (Role::Button, "Robot vacuum"),
         (Role::Button, "Human resources"),

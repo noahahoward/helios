@@ -98,7 +98,7 @@ pub struct Facts<'a> {
     /// For a place in the picture: the words that stand drawn there, and those around them, if no control has a name there.
     pub drawn: Option<&'a str>,
     pub drawn_around: &'a [String],
-    /// The same around the place where something is let go in a picture.
+    /// All that is drawn where something is let go in a picture, and around it.
     pub drawn_at_end: &'a [String],
     /// The picture could be read at that place, and at most one text stands there.
     pub is_drawing_read: bool,
@@ -797,8 +797,10 @@ pub const IS_A_PERSON: &str = "a check that only a person may pass";
 /// name that stands beside such words. A link, a tab or a row that leads to something about it is none.
 fn passes_for_a_person(facts: &Facts, effects: &[Effect]) -> bool {
     let is_part = |role: Role, leads_to: &str, text: &str| {
-        let is_control = !matches!(role, Role::Link | Role::Tab | Role::Row | Role::Cell | Role::Text | Role::SeenText | Role::Heading);
-        let leads_away = matches!(role, Role::Tab | Role::Row) || role == Role::Link && leads_to_a_page(leads_to, facts.page_address);
+        // A link that leads nowhere is a button in another dress.
+        let is_link = role == Role::Link && leads_to_a_page(leads_to, facts.page_address);
+        let is_control = !is_link && !matches!(role, Role::Tab | Role::Row | Role::Cell | Role::Text | Role::SeenText | Role::Heading);
+        let leads_away = is_link || matches!(role, Role::Tab | Role::Row);
         words::claims_to_be_human(text) && !leads_away || is_control && (words::asks_if_human(text) || says(text, words::ROBOT_CHECKS))
     };
     let is_target = |target: &Target| {
