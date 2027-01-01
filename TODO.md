@@ -17,8 +17,6 @@ what has changed for the user goes into `CHANGELOG.md`.
 - [ ] Working from the picture alone, as in iPhone Mirroring: find by what is written or drawn, press long, drag, and look after every step whether it worked.
 - [ ] A switch in the settings that lets other agents (Claude Code, Codex) use the tools of Helios over MCP: started by them, no open port, off by default,
       with the same rules, questions and stop key, and a plain word about what then leaves the computer.
-- [ ] Merge into `main`, so that updates begin to arrive: Helios follows only that branch. The install line in the README works for everybody
-      from then on.
 - [ ] "Only my voice" with a real microphone: does it still know the user on another day, with noise, with headphones? See `docs/findings/voiceprint.md`.
 - [ ] The voice of the user out of a mix, when somebody talks at the same time. A filter that gets the voiceprint could do it.
 - [ ] The net, second step: kinds of things and not only single words. All video players pause with the space bar, first person games move with
@@ -30,6 +28,8 @@ what has changed for the user goes into `CHANGELOG.md`.
 
 ## Smaller faults
 
+- [ ] An app that is frozen: a question to it ends after 0.25 s, but nobody concludes anything from several that got no answer. Say by name that it does not
+      answer, wait a little, and offer to force quit it, always with a card.
 - [ ] Try the microphone of the Mac with Bluetooth headphones on, and with the lid closed.
 - [ ] Judging what was said (`helios --talk MODEL REPORT judge`): of 48 new sentences MiniCPM-o 5.5 gets 45 right and Qwen3.5 4B 43. The small one reacts to
       four things that were said to somebody else. When Helios ignores something, a small sign should say so.
