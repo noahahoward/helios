@@ -32,6 +32,9 @@ And:
 - [ ] Other agents over MCP: try it with the real Claude Code and Codex, and with `helios --guest-trial FOLDER` on a real screen.
 - [ ] "Only my voice" with a real microphone: does it still know the user on another day, with noise, with headphones? See `docs/findings/voiceprint.md`.
 - [ ] The voice of the user out of a mix, when somebody talks at the same time. A filter that gets the voiceprint could do it.
+- [ ] The net learns the fastest way, and not only the place. Every way that has fulfilled a wish is kept with its time and how often it worked, in general words: "a video about X" leads to
+      the address of a search with X in it. When a site was searched by hand, Helios sees in the address where the words went, and uses that address the next time, also for sites it was
+      never told about. The quicker way wins, a way that fails loses at once, and the user can see and delete each one. Never for anything that sends, buys or signs in.
 - [ ] The net, second step: kinds of things and not only single words. All video players pause with the space bar, first person games move with
       the same keys. And which player and which site a game needs.
 - [ ] Signed updates: make the release key, put the public half into `App/update-signers`, and run `make-release.sh` once with it. Only the

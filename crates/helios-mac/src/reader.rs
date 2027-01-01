@@ -1348,8 +1348,7 @@ impl MacReader {
         }
         // From what was hit outwards to the window. If a single step cannot be read, nobody knows what lies there.
         let gone = || Problem::new(ErrorCode::TargetGone);
-        for step in 0..MOST_PARENTS {
-            let is_first = step == 0;
+        for _ in 0..MOST_PARENTS {
             let Some(here) = node else { return Ok(None) }; // nothing of this app lies there
             let thing = Reading.look(&here).filter(|thing| !thing.is_broken).ok_or_else(gone)?;
             if thing.is_window || thing.is_app {
@@ -1369,11 +1368,6 @@ impl MacReader {
             }
             match element.as_ref().map(|element| element.role) {
                 Some(Role::Text | Role::Image | Role::Heading) => words = words.or(element),
-                // Only in the very box that was hit: what lies over it would have been hit itself.
-                Some(Role::Group) | None if is_first => {
-                    let inside = Limits { visited: 40, listed: 40, depth: 6, children: 20, total: std::time::Duration::from_millis(200) };
-                    words = tree::word_at(tree::read(&Reading, vec![here.clone()], EVERYWHERE, context(&here), inside), point);
-                }
                 Some(Role::Group | Role::Area | Role::List | Role::Table) | None => {}
                 Some(_) => return Ok(element),
             }
