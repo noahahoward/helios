@@ -216,6 +216,8 @@ mod pictures;
 mod pointing;
 #[path = "short_tests.rs"]
 mod short_orders;
+#[path = "submit_tests.rs"]
+mod submit;
 #[path = "typed_over_tests.rs"]
 mod typed_over;
 #[path = "waiting_tests.rs"]

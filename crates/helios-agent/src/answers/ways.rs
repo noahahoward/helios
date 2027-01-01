@@ -184,11 +184,16 @@ impl Answers {
 
     /// What was typed into a search field in this task, once the page with the results has had the time to come.
     pub(super) fn came_up(&self, seat: &mut Seat, stop: StopToken) -> Option<Searched> {
-        let end = Instant::now() + STILL_COMES;
+        let began = Instant::now();
+        let mut end = began + STILL_COMES;
         while seat.searched.as_ref().is_some_and(Searched::is_on_its_way) && Instant::now() < end && self.signal.check(stop).is_ok() {
             let hand = seat.hand();
             let may_look = hand.may_control(&seat.work.app) && hand.vault(&seat.work.app) == Vault::No;
             if may_look && let Ok(scene) = hand.read(&seat.work.app) {
+                // A page that says it is still on its way gets the time of any page.
+                if scene.is_loading() {
+                    end = began + crate::act::PAGE_COMES;
+                }
                 seat.notice(&scene);
             }
             std::thread::sleep(Duration::from_millis(100));

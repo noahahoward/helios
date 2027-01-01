@@ -2,7 +2,11 @@
 //! Reading a window costs a model far more time than deciding, so it decides once. Every control is looked for by its words only when its turn comes, which
 //! may be in another tab or another app, and each step is judged by the same rules, and asked about like any other. As soon as something is not as
 //! planned, the model looks again and goes on step by step.
-use super::{Answers, Engine, Known, Record, doubt, lock, looks, screen::Seat, tools::Call};
+use super::{
+    Answers, Engine, Known, Record, doubt, lock, looks,
+    screen::{Seat, submit::SendsOff},
+    tools::Call,
+};
 use crate::{
     composer,
     musician::{Musician, PIANO, Played},
@@ -555,7 +559,7 @@ impl Answers {
             let Some(plan) = read(&reply) else { break };
             if plan.steps.is_empty() {
                 // After something was done, this means that nothing is missing. At the beginning it means that it does not know how.
-                if !done.is_empty() && plan.then == Then::Done && seat.is_settled() {
+                if !done.is_empty() && plan.then == Then::Done && seat.is_settled() && seat.unstarted().is_none() {
                     return Ok(Came::All(if said.is_empty() { plan.say } else { said }));
                 }
                 break;
@@ -855,6 +859,7 @@ impl Answers {
                 }
             }
         }
+        is_clear &= seat.unstarted().is_none();
         Ok(Round { is_whole: true, is_clear, ..Round::default() })
     }
 
@@ -990,6 +995,17 @@ impl Answers {
                 continue;
             }
             is_so_since = None;
+            if let Planned::Click(label) = planned {
+                match seat.sends_off(label) {
+                    Some(SendsOff::Done) => {
+                        let what = format!("wanted to press \"{label}\", but return had been pressed with the text and nothing had to be pressed");
+                        return Ok((what, "confirmed".into(), true));
+                    }
+                    Some(SendsOff::Press(id)) => break vec![(Action::Click(id), None)],
+                    Some(SendsOff::Return(action)) => break vec![(action, None)],
+                    None => {}
+                }
+            }
             if let Some(actions) = bound(seat, planned) {
                 break actions;
             }

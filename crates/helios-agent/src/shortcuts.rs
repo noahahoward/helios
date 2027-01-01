@@ -159,10 +159,10 @@ fn is_sound(way: &Way) -> bool {
 }
 
 /// The host, the path and the parameters of an address.
-type Parts<'a> = (String, String, Vec<(&'a str, &'a str)>);
+pub(crate) type Parts<'a> = (String, String, Vec<(&'a str, &'a str)>);
 
 /// Only of a plain https address. Nothing with a user or a port in it.
-fn parts(address: &str) -> Option<Parts<'_>> {
+pub(crate) fn parts(address: &str) -> Option<Parts<'_>> {
     let rest = address.strip_prefix("https://")?;
     let (host, rest) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
     if !host.bytes().all(|sign| sign.is_ascii_alphanumeric() || matches!(sign, b'.' | b'-')) {

@@ -29,6 +29,7 @@ use std::{
 };
 
 pub(crate) mod pointing;
+pub(crate) mod submit;
 pub(crate) mod take_back;
 mod wait;
 
@@ -57,6 +58,7 @@ const TAB_IS_THERE: &str = "not done: this is a new tab already. Write where to 
 const VAULT_OPEN: &str = "There is no picture: a password vault is open in this browser, or may be. You have only the list. If something is not in it, say that \
 you cannot see it and why.\n";
 const NOT_ALLOWED_THEN: &str = "not done, or not all of it: the permission to use this app was missing for a moment. Look at the screen as it is now.";
+const SENT_ALREADY: &str = "done already: Helios has pressed return with the text, so the search is on its way. Nothing was pressed.";
 const AGAIN: &str = "not done: you have tried exactly this on exactly this screen. Do something else, or ask the user.";
 
 /// What it takes to work in apps.
@@ -113,6 +115,8 @@ pub(crate) struct Seat<'a> {
     pub trail: Trail,
     /// What was typed into the search field of a page, for learning how that site is searched.
     pub searched: Option<Searched>,
+    /// What was typed into a search field and may still have to be sent off.
+    typed: Option<submit::Typed>,
     /// What the model has asked to see next: the lists of the Dock and the menu bar, or the window alone.
     closer: Option<String>,
     /// The last thing it did was to ask for that.
@@ -732,6 +736,7 @@ impl<'a> Seat<'a> {
             looked_at: None,
             trail: Trail::default(),
             searched: None,
+            typed: None,
             closer: None,
             has_looked: false,
             is_watching: false,
@@ -995,7 +1000,7 @@ impl Seat<'_> {
         self.now = None;
         if self.screen.hand.arbiter.current().is_some_and(|hold| hold != Hold::Voice) {
             self.trail.take_over();
-            self.searched = None;
+            (self.searched, self.typed) = (None, None);
         }
         self.wait(report, stop)?;
         // Before reading: whatever happens from here on makes the picture old.
@@ -1095,6 +1100,9 @@ impl Seat<'_> {
 
     /// The page that has come up after a search, if one was typed.
     pub(crate) fn notice(&mut self, scene: &Scene) {
+        if let Some(typed) = &mut self.typed {
+            typed.see(scene);
+        }
         if self.searched.as_mut().is_some_and(|searched| !searched.see(scene)) {
             self.searched = None;
         }
@@ -1347,6 +1355,28 @@ impl Seat<'_> {
     /// One action on the window the model has just seen. The line is for the model.
     /// `has_doubts` says of the app, the names on a control and what stands beside it whether the user should rather be asked.
     pub fn act(&mut self, step: &Step, stop: StopToken, has_doubts: &crate::act::HasDoubts) -> Result<String> {
+        // "Search" right after typing into a search field, where nothing or more than one thing is called that.
+        let mut sends = None;
+        if let Action::Click(on) = &step.action {
+            let pressed = self.scene().and_then(|scene| scene.element(on));
+            let label = self.meant.clone().or_else(|| pressed.map(|element| element.label.clone())).unwrap_or_default();
+            // A button of that very name that was chosen is pressed.
+            let is_button = pressed.is_some_and(|element| element.role != Role::Field && element.label.eq_ignore_ascii_case(label.trim()));
+            match self.sends_off(&label) {
+                Some(submit::SendsOff::Done) => {
+                    self.meant = None;
+                    return Ok(SENT_ALREADY.into());
+                }
+                Some(submit::SendsOff::Press(id)) if !is_button => sends = Some(Action::Click(id)),
+                Some(submit::SendsOff::Return(action)) if !is_button => sends = Some(action),
+                _ => {}
+            }
+        }
+        let sent_off = sends.map(|action| {
+            self.meant = None;
+            Step { action, expect: step.expect.clone() }
+        });
+        let step = sent_off.as_ref().unwrap_or(step);
         let (scene, words, epoch) = self.now.take().ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;
         self.steps += 1;
         self.was_broken_off = false;
@@ -1546,6 +1576,11 @@ impl Seat<'_> {
             Action::DragAt { .. } => true,
             _ => pointed.is_some() && presses.is_none(),
         };
+        let typed = match &step.action {
+            Action::Type { text, .. } => target.and_then(|field| submit::Typed::begin(&scene, field, text)),
+            _ => None,
+        };
+        let chosen = if let Action::Click(on) = &step.action { scene.element(on).cloned() } else { None };
         let hand = &self.screen.hand;
         let done_by_hand = hand.act_unless(&mut self.work, scene, step, (epoch, stop), has_doubts);
         match done_by_hand {
@@ -1594,6 +1629,14 @@ impl Seat<'_> {
                 if searched.is_some() && !matches!(outcome.verdict, Verdict::Refused | Verdict::Declined) {
                     self.searched = searched;
                 }
+                let is_done = !matches!(outcome.verdict, Verdict::Refused | Verdict::Declined);
+                if typed.is_some() && is_done {
+                    self.typed = typed;
+                } else if let Some(known) = &mut self.typed
+                    && !known.then(chosen.as_ref(), &step.action, &outcome.verdict)
+                {
+                    self.typed = None;
+                }
                 self.notice(&outcome.scene);
                 let more = if outcome.verdict == Verdict::Confirmed && !outcome.line.ends_with(crate::act::ONLY_WRITTEN) { DONE_YET } else { "" };
                 let goes_on = self.in_a_row.0 == same && outcome.verdict == Verdict::Unexpected;
@@ -1605,7 +1648,7 @@ impl Seat<'_> {
             Err(problem) if problem.code == ErrorCode::Stopped => {
                 hand.signal.check(stop)?;
                 self.trail.take_over();
-                self.searched = None;
+                (self.searched, self.typed) = (None, None);
                 self.is_own_tab = false;
                 self.was_broken_off = true;
                 self.last = Some(Verdict::NoEffect);
@@ -1668,7 +1711,7 @@ impl Seat<'_> {
     /// The user wants something else from here on. What has failed for the old wish does not count for the new one.
     pub fn begin_anew(&mut self) {
         (self.failures, self.limit, self.is_challenged) = (0, self.steps + MANY_STEPS, false);
-        (self.last, self.last_wrong, self.pressed) = (None, None, None);
+        (self.last, self.last_wrong, self.pressed, self.typed) = (None, None, None, None);
         self.trail.is_spoiled = true;
     }
 

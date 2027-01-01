@@ -10,11 +10,11 @@ fn in_page(role: Role, label: &str, place: u16, page: &str) -> Element {
     Element { in_page: true, page: page.into(), is_search: role == Role::Field, ..control(role, label, place) }
 }
 fn site(page: &str) -> Vec<Element> {
-    vec![in_page(Role::Field, "Search recipes", 0, page), in_page(Role::Button, "Find", 1, page)]
+    vec![in_page(Role::Field, "Search recipes", 0, page), in_page(Role::Button, "Show recipes", 1, page)]
 }
-/// Pressing "Find" brings up the page with this address.
+/// Pressing "Show recipes" brings up the page with this address.
 fn finds(b: &Bench, address: &'static str) {
-    b.screen.on_press("Find", move |world| {
+    b.screen.on_press("Show recipes", move |world| {
         world.tree.window.as_mut().unwrap().title = "Results".into();
         world.tree.elements.push(in_page(Role::Link, "Moist loaf", 3, address));
         world.tree.elements.iter_mut().filter(|element| element.in_page).for_each(|element| element.page = address.into());
@@ -86,7 +86,7 @@ fn what_was_typed_into_a_search_field_is_a_way_there_the_next_time() {
 /// A plan that is made as a whole ends elsewhere than one made step by step.
 #[test]
 fn a_planned_search_is_learned_as_well() {
-    let steps = [r#"{"do":"type","into":"Search recipes","text":"banana bread"}"#, r#"{"do":"click","label":"Find"}"#];
+    let steps = [r#"{"do":"type","into":"Search recipes","text":"banana bread"}"#, r#"{"do":"click","label":"Show recipes"}"#];
     let b = plans("way-planned", site(HOME), &[&in_one_go("Found them.", &steps, "done"), &says("There."), &says("There.")]);
     finds(&b, FOUND);
     agrees(&b);
@@ -355,4 +355,15 @@ fn results_behind_a_check_are_waited_for_and_not_counted() {
     let phases = b.ask("find pasta on allrecipes");
     assert!(phases.iter().any(|phase| matches!(phase, Phase::Helper(words) if words.contains("robot"))), "{phases:?}");
     assert_eq!(file(&b), before);
+}
+
+/// The results had come, and the end said less than that: then the way was forgotten.
+#[test]
+fn results_that_have_come_are_learned_from_although_the_answer_says_less() {
+    let less = claims("The results are still loading.", "not done");
+    let b = browser("way-less", "Allrecipes", site(HOME), &[&write(), FIND, &less, &less, &less]);
+    finds(&b, FOUND);
+    agrees(&b);
+    assert!(matches!(from_here(&b, WISH), Phase::Done(_) | Phase::NotDone(_)));
+    assert_eq!(kept(&b), one(1, 0, false));
 }

@@ -1135,7 +1135,7 @@ impl Answers {
             match self.at_once(&engine, &mut sits, (&order, &before, &by_user), &find, record, report, stop)? {
                 at_once::Came::Nothing => {}
                 at_once::Came::All(text) => {
-                    if is_users && sits.instead(&by_user).is_none() && !record.deeds.is_declined {
+                    if is_users && sits.instead(&by_user).is_none() {
                         let searched = self.came_up(&mut sits, stop);
                         self.learn_way(searched, &task.request, failed.as_ref());
                     }
@@ -1258,6 +1258,8 @@ impl Answers {
         let mut seen = None;
         // What was read, for the figures in the answer, and whether it was given back for those or for a wish left out.
         let (mut read, mut is_questioned) = (checks::Read::default(), false);
+        // Whether it was told once that a search it typed has not started.
+        let mut was_told_unstarted = false;
         if !read_before.is_empty() {
             read.page(&read_before);
         }
@@ -1278,6 +1280,7 @@ impl Answers {
                 (was_told_no, only_reads, is_drawn, is_not_drawn) = (false, false, false, false);
                 (is_to_be_done, was_told_to_show) = (false, false);
                 did.clear();
+                was_told_unstarted = false;
                 record.deeds.begin_anew();
                 seat.iter_mut().for_each(Seat::begin_anew);
                 // Not among the results: those are no orders.
@@ -1718,6 +1721,19 @@ impl Answers {
                     report(Phase::Thinking);
                     continue;
                 }
+                // Words that stand in a search field are no search: what is listed there is that of something else.
+                if claims == Some(Claim::Done)
+                    && !was_told_unstarted
+                    && let Some(unstarted) = seat.as_ref().and_then(Seat::unstarted)
+                {
+                    was_told_unstarted = true;
+                    messages.push(Message::new(Speaker::Model, reply.text));
+                    let why = format!("{} Start it, or say that it was not done.", unstarted.told());
+                    messages.push(Message::new(Speaker::User, why + if may == May::Answer { TOO_LATE } else { "" }));
+                    self.journal.note("helios", || "the answer was given back: the search was not started".into());
+                    report(Phase::Thinking);
+                    continue;
+                }
                 if !is_questioned {
                     self.note_earlier(&mut read, &question, &by_user);
                     let honest = claims == Some(Claim::NotDone);
@@ -2035,6 +2051,8 @@ impl Answers {
             lock(&self.talk).worked_in = Some((sits.work.app.clone(), Instant::now(), from.pid));
         }
         let searched = seat.as_mut().and_then(|seat| self.came_up(seat, stop));
+        let unstarted = seat.as_ref().and_then(Seat::unstarted).filter(|_| claims == Some(Claim::Done));
+        let unstarted = unstarted.map(|unstarted| (unstarted.is_seen(), unstarted.told()));
         // Where it was done. Only the app: an address comes from a page, and may be that of an advertisement in it.
         let place = seat.as_ref().map(|sits| Place { app: sits.work.app.id.0.clone(), name: sits.work.app.name.clone() });
         drop(seat);
@@ -2046,6 +2064,9 @@ impl Answers {
         // The talk keeps what the model has said. If the note below it stood there as well, the model would write such notes itself.
         let said = text.clone();
         let end = match () {
+            // In honest words, whatever the answer says.
+            () if let Some((true, told)) = &unstarted => Phase::NotDone(format!("{text}\n\n{told}")),
+            () if let Some((false, told)) = &unstarted => Phase::Unconfirmed(format!("{text}\n\n{told}")),
             () if deeds.bear_out(claims) && is_settled => Phase::Done(text),
             () if deeds.bear_out(claims) || deeds.may_bear_out(claims) => Phase::Unconfirmed(text),
             () => Phase::NotDone(format!("{text}\n\n{}", deeds.notice(claims, before.has_changed))),
@@ -2061,7 +2082,8 @@ impl Answers {
         // A place counts if it was gone to or something was done there, and only for what the user has said in one piece.
         let has_worked = matches!(end, Phase::Done(_)) && claims != Some(Claim::NotDone) && !deeds.is_declined && deeds.was_there();
         let is_one_wish = by_user.len() == said_before + task.request.len() + 1;
-        if is_users && is_one_wish && matches!(end, Phase::Done(_)) && claims != Some(Claim::NotDone) && !deeds.is_declined {
+        // The results have come with the words in their address, whatever was said at the end. A search the user refused never came.
+        if is_users && is_one_wish {
             self.learn_way(searched, &task.request, failed.as_ref());
         }
         if let (Some(net), Some(place)) = (may_learn, place.filter(|_| has_worked && is_one_wish)) {
