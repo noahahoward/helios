@@ -21,12 +21,15 @@ struct State {
     then: Option<(usize, Box<dyn FnOnce() + Send>)>,
     on_click: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
     on_drag: Option<std::sync::Arc<Drags>>,
+    on_line: Option<std::sync::Arc<Lines>>,
     /// Where the left button went down, as long as it is.
     taken: Option<Point>,
 }
 
 /// Of a drag: where it began, where the pointer is, and whether it has just let go.
 type Drags = dyn Fn(Point, Point, bool) + Send + Sync;
+/// Each line of the log.
+type Lines = dyn Fn(&str) + Send + Sync;
 
 #[derive(Default)]
 pub struct FakeInput(Mutex<State>);
@@ -78,6 +81,11 @@ impl FakeInput {
         self.state().on_drag = Some(std::sync::Arc::new(run));
     }
 
+    /// Runs with every line of the log, right after it was written: `text a`, `cmd down`.
+    pub fn on_line(&self, run: impl Fn(&str) + Send + Sync + 'static) {
+        self.state().on_line = Some(std::sync::Arc::new(run));
+    }
+
     fn dragged(&self, from: Option<Point>, is_released: bool) {
         let (run, now) = {
             let state = self.state();
@@ -91,7 +99,7 @@ impl FakeInput {
     fn note(&self, line: String, change: impl FnOnce(&mut State)) -> Result<()> {
         let mut state = self.state();
         change(&mut state);
-        state.log.push(line);
+        state.log.push(line.clone());
         state.count += 1;
         if state.push_away == Some(state.count) {
             state.pointer = Point { x: 999.0, y: 999.0 };
@@ -102,7 +110,11 @@ impl FakeInput {
             state.user.moves += 2;
         }
         let then = state.then.take_if(|(events, _)| *events == count);
+        let on_line = state.on_line.clone();
         drop(state);
+        if let Some(run) = on_line {
+            run(&line);
+        }
         if let Some((_, run)) = then {
             run();
         }

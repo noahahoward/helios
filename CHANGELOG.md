@@ -10,6 +10,9 @@ feature or a visible change in how something works, the first only for a rewrite
 - **Helios never says for you that you are no robot.** It had pressed such a box itself once in a trial. That is forbidden now, whatever a model or a page wants, and it waits for you.
 - **A site that was searched once is searched at once the next time.** What is learned stands on the page Saved actions, without the words you searched for, and can be deleted there.
 - **"Undo that" puts your own text back** if Helios has written over it, as long as the field is the same one and nobody has changed it since. What was sent cannot be taken back.
+- **Drags things to any place**, also on web pages: a card into another column, a list into another order, a shape, a slider. Before it lets go Helios looks once more whether it is the right place,
+  and if nothing has moved it says so.
+- Fixed: a text written into an editor of a web page, as many mail and chat sites have one, could be seen there, but the page did not know of it, so it might have been missing in what was sent.
 - Fixed: "open the comments of the top story" sometimes opened the story and said that it was the comments. What you name is opened now, and not the thing it belongs to.
 - Fixed: a command in the menus of an app is found also if it is called almost so, such as "New Track" and "New Tracks". "Make me a beat" had given up over that before its first
   track. A part of a song that goes round and round is switched off while Helios plays, and on again afterwards.

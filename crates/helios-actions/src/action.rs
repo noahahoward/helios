@@ -255,7 +255,9 @@ impl Choices {
     }
     /// The further actions of a reply, each as it was written. They are read one by one, for the window as it is then.
     pub fn then(reply: &Json) -> &[Json] {
-        let more = reply.get("then").and_then(Json::as_list).unwrap_or_default();
+        // What a drag has done has to be seen first. Whatever was planned to follow it may undo it.
+        let is_drag = reply.get("do").and_then(Json::as_str).is_some_and(|word| [DRAG.0, DRAG_AT.0, KEEP_CLICKING.0].contains(&word));
+        let more = reply.get("then").and_then(Json::as_list).filter(|_| !is_drag).unwrap_or_default();
         &more[..more.len().min(MOST_THEN)]
     }
     /// Whether this one may be among them.
@@ -382,6 +384,15 @@ impl Choices {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A slider stood at 100, and the click that had been planned to make sure of it set it back to 50.
+    #[test]
+    fn nothing_follows_a_drag_unseen() {
+        let reply = |word: &str| Json::parse(format!(r#"{{"do":"{word}","then":[{{"do":"click","on":"e1"}}]}}"#).as_bytes()).unwrap();
+        for (word, many) in [("click", 1), ("type", 1), ("drag", 0), ("drag_at", 0), ("keep_clicking", 0)] {
+            assert_eq!(Choices::then(&reply(word)).len(), many, "{word}");
+        }
+    }
 
     fn all() -> Choices {
         let ids = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect();

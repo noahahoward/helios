@@ -276,6 +276,7 @@ fn the_users_own_text_goes_back_into_its_field_of_a_page_without_a_question() {
     };
     let b = browser("back-page", "Trip - Brave", page(), &[USE_BRAVE, &types("hello"), &says("Written.")]);
     allows(&b);
+    b.screen.takes_keys_of(&b.input);
     b.last("replace the packing list with hello");
     assert_eq!(holds(&b, "Packing list"), "hello");
     let (cards, seen) = (b.approvals.clone(), Arc::new(Mutex::new(vec![])));
@@ -291,9 +292,10 @@ fn the_users_own_text_goes_back_into_its_field_of_a_page_without_a_question() {
     assert!(matches!(end, Phase::Done(_)), "{end:?}");
     assert_eq!((holds(&b, "Packing list").as_str(), lock(&seen).len()), (old, 0));
     // Once they are gone from the page, a model that writes them into another field of it is asked about them.
-    let write = format!(r#"{{"say":"","do":"type","on":"e2","text":"{old}","replace":true,"expect":""}}"#);
+    let write = format!(r#"{{"say":"","do":"type","on":"e2","text":"{}","replace":true,"expect":""}}"#, old);
     let b = browser("back-elsewhere", "Trip - Brave", page(), &[USE_BRAVE, &types("hello"), &says("Written."), USE_BRAVE, &write, &says("No.")]);
     allows(&b);
+    b.screen.takes_keys_of(&b.input);
     b.last("replace the packing list with hello");
     let (cards, seen) = (b.approvals.clone(), Arc::new(Mutex::new(vec![])));
     let asked = seen.clone();
@@ -306,4 +308,23 @@ fn the_users_own_text_goes_back_into_its_field_of_a_page_without_a_question() {
     });
     b.last("fill in the comment");
     assert_eq!((holds(&b, "Comment").as_str(), lock(&seen).is_empty()), ("", false));
+}
+
+/// Several lines go back whole as well, each new line with shift+return. The rules cannot know that and ask, as for every line break in a page.
+#[test]
+fn several_lines_go_back_into_an_editor_of_a_page() {
+    let old = "Dear Ada,\n\nthe tent is packed.";
+    let field = Element { in_page: true, page: "https://mail.example/new".into(), value: Some(old.into()), ..control(Role::TextArea, "Message", 0) };
+    let b = browser("back-lines", "New mail - Brave", vec![field], &[USE_BRAVE, &types("hello"), &says("Written.")]);
+    allows(&b);
+    b.screen.takes_keys_of(&b.input);
+    b.last("replace the message with hello");
+    assert_eq!(holds(&b, "Message"), "hello");
+    b.input.log();
+    let end = b.last("undo that");
+    assert!(matches!(end, Phase::Done(_)), "{end:?}");
+    assert_eq!(holds(&b, "Message"), old);
+    let log = b.input.log();
+    let returns: Vec<_> = log.iter().enumerate().filter(|(_, line)| *line == "return down").map(|(at, _)| log[at - 1].as_str()).collect();
+    assert_eq!(returns, ["shift down", "shift down"], "never return alone: {log:?}");
 }

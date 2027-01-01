@@ -8,7 +8,7 @@ use helios_agent::{
 };
 use helios_core::{Arbiter, Settings, StopSignal, tunables};
 use helios_mac::{MacApps, MacReader};
-use helios_platform::{Allowed, App, AppId, Apps, Limits, Permission, Permissions, ScreenReader};
+use helios_platform::{Allowed, App, AppId, Apps, Limits, Permission, Permissions, Role, ScreenReader};
 use std::{
     error::Error,
     fs,
@@ -206,6 +206,23 @@ fn is_the_desktop(title: &str) -> bool {
     title.is_empty() || title.eq_ignore_ascii_case("desktop")
 }
 
+/// Closes the window of Finder in front if it shows the temporary folder or something in it, which only a case can have opened. When the folder of a case is
+/// gone, Finder does not close its window but shows the folder around it.
+fn close_what_a_case_opened() {
+    let (Some(app), Ok(ours)) = (running(FINDER), std::env::temp_dir().canonicalize()) else { return };
+    let reader = MacReader::default();
+    let Ok(tree) = reader.read(&app, LIMITS) else { return };
+    let is_ours = |file: &Path| file.canonicalize().unwrap_or_else(|_| file.into()).starts_with(&ours) || file.starts_with(std::env::temp_dir());
+    let shows = tree.elements.iter().filter(|one| matches!(one.role, Role::List | Role::Table | Role::Area)).filter_map(|one| one.file.as_deref());
+    if !shows.clone().any(is_ours) || tree.window.is_none_or(|window| is_the_desktop(&window.title)) {
+        return;
+    }
+    if let Some(close) = tree.elements.iter().find(|one| one.role == Role::Button && one.label == "Close window") {
+        _ = reader.perform(close, helios_platform::Action::Press);
+        thread::sleep(Duration::from_millis(500));
+    }
+}
+
 /// The window of this app in front. None if it shows none.
 fn window_of(id: &str) -> Option<helios_platform::WindowRef> {
     running(id).and_then(|app| MacReader::default().read(&app, LIMITS).ok()).and_then(|tree| tree.window)
@@ -316,12 +333,18 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     shelf.choose(&model);
     let keeper = shelf.keeper().clone();
     keeper.model().ok_or("this model is not here")?;
+    // As on a Mac that has the model that points.
+    let pointer = parts::pointer(&settings);
+    pointer.rows().first().iter().for_each(|row| pointer.choose(&row.entry.name));
     let input = parts::input()?;
     let work = thread::spawn(move || {
         let mut lines = String::new();
         for case in CASES.iter().filter(|case| wanted.is_empty() || wanted.split(',').any(|one| case.name.starts_with(one))) {
             let made = case.makes.map(|name| desktop().join(name));
             let scratch = std::env::temp_dir().join(format!("helios-drag-{}-{}", case.name, std::process::id()));
+            if case.apps.contains(&FINDER) {
+                close_what_a_case_opened(); // left by a run that was broken off
+            }
             let why_not = if case.apps.iter().any(|id| *id != FINDER && running(id).is_some()) {
                 Some("one of its apps is open, and that belongs to the user")
             } else if made.as_ref().is_some_and(|made| made.exists()) {
@@ -444,6 +467,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             // Finder closes the window of a folder that is gone.
             if case.lays_out.is_some() {
                 let _ = fs::remove_dir_all(&scratch);
+                close_what_a_case_opened();
             }
             if let Some(made) = made {
                 let _ = fs::remove_file(made);
@@ -452,6 +476,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         }
         let _ = fs::write(folder.join("report.txt"), &lines);
         keeper.end();
+        pointer.end();
     });
     while !work.is_finished() {
         helios_mac::run_main_loop(Duration::from_millis(20));

@@ -995,3 +995,31 @@ fn nothing_is_followed_in_a_closed_window() {
     let came = b.hand.keep_clicking(&mut b.work, scene, (&action, 5), stop, &mut sight, &|_, _, _| false).unwrap();
     assert!(matches!(&came, follow::Followed::Not { why, .. } if why.contains("A sign-in is open")));
 }
+
+/// An editor in a page shows a text that is put into it, and the page never hears of it: it was missing in what was sent. Nobody can tell such an editor from a
+/// plain field, so every field of several lines in a page is written into like a person does it. A line break there is no sending.
+#[test]
+fn a_field_of_several_lines_in_a_page_is_written_into_by_keys() {
+    let area = |in_page| Element { in_page, page: "https://a.example/".into(), value: Some("old".into()), ..control(Role::TextArea, "Message", 0) };
+    let typed = |b: &Bench| b.input.log();
+    let mut b = Bench::new(vec![area(true)]);
+    b.answers(Answer::Once);
+    b.act(write("e1", "one\ntwo", true)).unwrap();
+    let log = typed(&b);
+    let letters: String = log.iter().filter_map(|line| line.strip_prefix("text ")).collect();
+    assert_eq!(letters, "onetwo");
+    assert!(b.screen.log().iter().all(|did| !did.starts_with("set ")), "{:?}", b.screen.log());
+    let at = |wanted: &str| log.iter().position(|line| line == wanted);
+    let (shift, back) = (at("shift down"), at("return down"));
+    assert!(shift.is_some() && back.is_some() && shift < back, "{log:?}");
+    assert_eq!(log.iter().filter(|line| *line == "return down").count(), 1);
+    // With nothing to write, what stood there is taken away all the same.
+    let mut b = Bench::new(vec![area(true)]);
+    b.answers(Answer::Once);
+    b.act(write("e1", "", true)).unwrap();
+    assert!(typed(&b).contains(&"delete down".to_string()), "{:?}", typed(&b));
+    // In an app itself it is put in as a whole.
+    let mut b = Bench::new(vec![area(false)]);
+    b.act(write("e1", "one\ntwo", true)).unwrap();
+    assert!(typed(&b).iter().all(|line| !line.starts_with("text ")) && b.screen.log().iter().any(|did| did.starts_with("set Message")), "{:?}", b.screen.log());
+}

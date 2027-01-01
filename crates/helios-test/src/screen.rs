@@ -198,6 +198,42 @@ impl FakeScreen {
         };
         Arc::new(Self(Mutex::new(world)))
     }
+    /// What is typed goes into the field that has the keyboard, as in a real app: cmd+a and then a letter replaces all of it, shift+return is a new line.
+    pub fn takes_keys_of(self: &Arc<Self>, input: &crate::FakeInput) {
+        let (screen, held) = (self.clone(), Mutex::new((Vec::<String>::new(), false)));
+        input.on_line(move |line| {
+            let mut held = held.lock().unwrap_or_else(|broken| broken.into_inner());
+            if let Some(key) = line.strip_suffix(" up") {
+                held.0.retain(|other| other != key);
+                return;
+            }
+            let has = |key: &str| held.0.iter().any(|other| other == key);
+            let typed = match (line.strip_prefix("text "), line.strip_suffix(" down")) {
+                (Some(letter), _) => letter.to_string(),
+                (_, Some("a")) if has("cmd") => {
+                    held.1 = true;
+                    return;
+                }
+                (_, Some("return")) if has("shift") => "\n".into(),
+                (_, Some("delete")) => String::new(),
+                (_, Some(key)) => {
+                    held.0.push(key.into());
+                    return;
+                }
+                _ => return,
+            };
+            let is_all = std::mem::take(&mut held.1);
+            let mut world = screen.world();
+            let focused = world.tree.elements.iter_mut().find(|element| element.states.contains(&State::Focused));
+            if let Some(field) = focused.filter(|field| matches!(field.role, Role::Field | Role::TextArea)) {
+                let value = field.value.get_or_insert_default();
+                if is_all {
+                    value.clear();
+                }
+                value.push_str(&typed);
+            }
+        });
+    }
     pub fn world(&self) -> MutexGuard<'_, World> {
         self.0.lock().unwrap_or_else(|broken| broken.into_inner())
     }

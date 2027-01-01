@@ -1363,6 +1363,9 @@ impl Hand {
     /// Puts the text in as a whole if the app takes it that way, otherwise types it. Without `replace` it comes after what is there.
     fn write(&self, work: &Work, element: &Element, text: &str, replace: bool, epoch: Epoch, stop: StopToken) -> Result<()> {
         let is_area = element.role == Role::TextArea;
+        // An editor in a page shows a text that is put into it as a value, and the page never hears of it: it would be missing in what is sent. Browsers
+        // tell such an editor and a plain field of several lines in the same words, so both are written into by keys, which every page notices.
+        let by_keys = is_area && element.in_page;
         // In a field a line break is the return key. It comes last, or the rules have asked before.
         let (words, sends) = match text.strip_suffix('\n') {
             Some(words) if !is_area => (words, true),
@@ -1391,7 +1394,7 @@ impl Hand {
         };
         // Only a short value is known as a whole, and only then can something be put after it.
         let is_known = replace || old.chars().count() < helios_platform::tree::LONGEST_TEXT.min(150);
-        let is_put_in = is_known && !words.contains('\n') | is_area && self.reader.set(element, Value::Text(whole.clone())).is_ok();
+        let is_put_in = !by_keys && is_known && !words.contains('\n') | is_area && self.reader.set(element, Value::Text(whole.clone())).is_ok();
         // Some apps make something else of a text. Put after another one, it must not come a second time.
         let has_changed = || !replace && self.fresh(element).is_some_and(|now| !same_text(&now.value.unwrap_or_default(), &old));
         let mut is_set = is_put_in && (stands_there() || has_changed());
@@ -1407,7 +1410,7 @@ impl Hand {
         }
         if !is_set {
             // Typed key by key, a line break may be the return key. What is put back never presses that.
-            if work.restores.is_some() && words.contains(['\n', '\r']) {
+            if !by_keys && work.restores.is_some() && words.contains(['\n', '\r']) {
                 return Err(Problem::new(ErrorCode::Unsupported));
             }
             self.to_front(work, None)?;
@@ -1417,15 +1420,25 @@ impl Hand {
             is_as_left()?;
             self.fingers.press(&select, 1, epoch)?;
             // With nothing to write over it, what is selected stays.
-            if work.restores.is_some() && words.is_empty() {
+            if replace && words.is_empty() {
                 self.still_there(work, element)?;
                 self.fingers.press(&Combo::parse("delete").ok_or_else(|| Problem::new(ErrorCode::Unsupported))?, 1, epoch)?;
             }
-            let letters: Vec<char> = words.chars().collect();
-            for piece in letters.chunks(PIECE) {
-                self.signal.check(stop)?;
-                self.still_there(work, element)?;
-                self.fingers.write(&piece.iter().collect::<String>(), epoch)?;
+            let new_line = Combo::parse("shift+return").filter(|_| by_keys);
+            // In a page shift+return begins a new line everywhere, and return alone sends in many places.
+            let words = words.replace("\r\n", "\n");
+            let lines: Vec<&str> = if new_line.is_some() { words.split(['\n', '\r']).collect() } else { vec![&words] };
+            for (number, line) in lines.into_iter().enumerate() {
+                if let Some(new_line) = new_line.as_ref().filter(|_| number > 0) {
+                    self.still_there(work, element)?;
+                    self.fingers.press(new_line, 1, epoch)?;
+                }
+                let letters: Vec<char> = line.chars().collect();
+                for piece in letters.chunks(PIECE) {
+                    self.signal.check(stop)?;
+                    self.still_there(work, element)?;
+                    self.fingers.write(&piece.iter().collect::<String>(), epoch)?;
+                }
             }
         }
         if sends {
