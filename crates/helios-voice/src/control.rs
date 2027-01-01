@@ -1,8 +1,9 @@
 //! Decides when somebody speaks to Helios, what is done with it, and when Helios speaks itself. It has no way to say yes to
 //! anything: an approval is given on the screen, never by voice, because nobody knows whose voice it was.
 use crate::{
-    Command, Ear, Echo, command,
+    Acquaintance, Command, Ear, Echo, command,
     commands::{is_filler, plain, stop_of},
+    ear::{FAR_TO_BEGIN, FAR_TO_GO_ON},
 };
 mod pending;
 use helios_core::{Arbiter, ErrorCode, Hold, Problem, Result, tunables::*};
@@ -14,6 +15,11 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+
+/// So many decibels above the noise a sentence has to be, or it is drowned in it. The ear counts as speech only what is 10 above the
+/// quietest moment, and through a microphone with hiss 9 dB below the speech, where voices could no longer be told apart
+/// (docs/findings/voiceprint.md), the loud parts of speech come out near 12 above it. A fair microphone is 20 and more above.
+const CLEAR: f32 = 15.0;
 
 /// What the parts tell, from any thread. Bring it to the thread of the control and hand it to `take`.
 pub struct News(Inner);
@@ -95,6 +101,12 @@ struct Utterance {
     /// Since when the final words are awaited.
     ended: Option<Instant>,
     saw_approval: bool,
+    /// The microphone that heard it. Empty if it changed in the middle.
+    microphone: String,
+    /// How loud it was, once it is over.
+    level: Option<f32>,
+    /// So many decibels above the noise, if a pause has ended it.
+    above_noise: Option<f32>,
     /// A key was held for it, so it is certainly meant for Helios.
     is_held: bool,
 }
@@ -142,6 +154,9 @@ pub struct VoiceControl {
     /// How often it has taken itself for somebody in this answer.
     mistakes: u32,
     echo: Echo,
+    knows: Acquaintance,
+    /// The microphone that hears, as loudness is learned for it, and whether the computer's own could be taken instead.
+    device: (String, bool),
     /// Given to everything that is begun, so that late news of something older are noticed.
     number: u32,
     session: u32,
@@ -182,6 +197,8 @@ impl VoiceControl {
             silent_since: None,
             mistakes: 0,
             echo: Echo::default(),
+            knows: Acquaintance::default(),
+            device: Default::default(),
             number: 0,
             session: 0,
             holds: false,
@@ -261,6 +278,7 @@ impl VoiceControl {
         let Some(held) = self.held.take() else { return };
         if let Some(one) = self.utterances.last_mut().filter(|one| one.ended.is_none()) {
             one.ended = Some(now);
+            one.level = self.ear.take_level();
             self.listener.finish();
         }
         if held.opened {
@@ -300,10 +318,21 @@ impl VoiceControl {
         self.ignores_since = is_speaking.then_some(now);
         self.utterances.clear();
         self.before.clear();
+        self.ear.take_level();
         self.forget();
         self.fall_silent(now);
         self.let_go();
         self.last_use = now;
+    }
+
+    /// What is known of the user's voice, to be shared with whoever listens.
+    pub fn set_acquaintance(&mut self, knows: Acquaintance) {
+        self.knows = knows;
+    }
+
+    /// Some if the user has to be told now that voices cannot be told apart on this microphone: whether the computer's own can be offered.
+    pub fn take_poor_note(&mut self) -> Option<bool> {
+        self.knows.take_untold(&self.device.0).then_some(self.device.1)
     }
 
     /// Until this is taken back, everything that is said is only read aloud. A stop still stops.
@@ -355,8 +384,15 @@ impl VoiceControl {
         self.settle_hold();
         let order = match news.0 {
             Inner::Mic(session, _) if session != self.session || self.microphone == Microphone::Closed => None,
-            Inner::Mic(_, Mic::Open { echo_is_removed }) => {
+            Inner::Mic(_, Mic::Open { echo_is_removed, device }) => {
                 self.microphone = Microphone::Open { echo_is_removed };
+                // With the echo removal of the system the same microphone is another one to the ear: it is much louder or quieter.
+                let id = if echo_is_removed || device.id.is_empty() { device.id } else { format!("{} raw", device.id) };
+                if id != self.device.0 {
+                    self.ear.take_level();
+                    self.utterances.iter_mut().filter(|one| one.ended.is_none()).for_each(|one| one.microphone.clear());
+                }
+                self.device = (id, device.offers_built_in);
                 self.last_clip = now;
                 None
             }
@@ -409,6 +445,18 @@ impl VoiceControl {
 
     fn hear(&mut self, clip: Clip, now: Instant) -> Option<Order> {
         self.last_clip = now;
+        // The network knows 16,000 samples a second. A microphone that gives fewer has lost what tells voices apart.
+        if clip.rate > 0 && clip.rate < helios_voiceprint::RATE {
+            self.knows.is_narrow(&self.device.0);
+        }
+        // Faint voices are not even written down, but only while nothing goes on that somebody may want to stop: anybody may stop
+        // Helios, however faint. Then everything is written down, and what is faint and no stop is dropped afterwards.
+        let is_idle = self.scene == Scene::Idle
+            && self.speech.is_none()
+            && self.pending.is_none()
+            && self.held.is_none()
+            && self.utterances.iter().all(|one| one.ended.is_none());
+        self.ear.set_usual(if is_idle { self.knows.usual(&self.device.0) } else { None });
         self.ear.hear(&clip);
         if let Some(since) = self.ignores_since {
             // Until the next pause. A noise that never ends must not make Helios deaf.
@@ -426,6 +474,9 @@ impl VoiceControl {
                 self.before.pop_front();
             }
             if self.ear.voiced() < UTTERANCE_START {
+                if self.ear.silent() >= UTTERANCE_PAUSE {
+                    self.ear.take_level(); // a noise that was no speech
+                }
                 return None;
             }
             if let Err(problem) = self.begin(now) {
@@ -435,8 +486,11 @@ impl VoiceControl {
         self.notice_somebody(now);
         let one = self.utterances.last_mut()?;
         one.last = one.last.max(now.checked_sub(self.ear.silent()).unwrap_or(now));
-        if (self.ear.silent() >= UTTERANCE_PAUSE && self.held.is_none()) || now.duration_since(one.began) >= UTTERANCE_LONGEST {
+        let paused = self.ear.silent() >= UTTERANCE_PAUSE && self.held.is_none();
+        if paused || now.duration_since(one.began) >= UTTERANCE_LONGEST {
             one.ended = Some(now);
+            one.level = self.ear.take_level();
+            one.above_noise = one.level.filter(|_| paused).map(|level| self.ear.above_noise(level));
             self.listener.finish();
         }
         None
@@ -463,8 +517,18 @@ impl VoiceControl {
             is_somebody: self.held.is_some(),
             ended: None,
             saw_approval: self.scene == Scene::Approval,
+            microphone: self.device.0.clone(),
+            level: None,
+            above_noise: None,
         });
         Ok(())
+    }
+
+    /// Much quieter than the user usually is there, so somebody far away. While Helios speaks, the echo removal of the system can make
+    /// the user quieter, so it takes more.
+    fn is_faint(&self, level: Option<f32>, microphone: &str, while_speaking: bool) -> bool {
+        let far = if while_speaking { FAR_TO_GO_ON } else { FAR_TO_BEGIN };
+        level.zip(self.knows.usual(microphone)).is_some_and(|(level, usual)| level < usual - far)
     }
 
     /// While Helios speaks, what it hears may be itself. Then only a voice that lasts, or words Helios did not say, count.
@@ -473,6 +537,11 @@ impl VoiceControl {
             self.pause_task();
         }
         let lasts = self.ear.voiced() >= INTERRUPT && self.microphone == Microphone::Open { echo_is_removed: true };
+        // Somebody far away counts only with a stop.
+        let faint = self.utterances.last().is_some_and(|one| {
+            let level = one.level.or_else(|| self.ear.level());
+            !one.is_held && self.is_faint(level, &one.microphone, self.echo.is_near(one.began))
+        });
         let Some(one) = self.utterances.last_mut().filter(|one| !one.is_somebody) else { return };
         // One odd word can be misheard. A stop counts at once only if Helios is not just beginning to say that; the final words
         // decide in any case.
@@ -481,8 +550,10 @@ impl VoiceControl {
         let is_doubtful = self.mistakes > 0;
         let share = self.echo.share(&one.words, one.began);
         let is_different = if is_doubtful { words.len() > 2 && share < 0.4 } else { words.len() > 1 && share < ECHO_SHARE };
-        let is_other = stop_of(&words).is_some() && !self.echo.is_beginning(&one.words, one.began) || is_different;
-        if !self.echo.is_near(one.began) || is_other || one.words.is_empty() && lasts && !is_doubtful && one.ended.is_none() {
+        let is_stop = stop_of(&words).is_some() && !self.echo.is_beginning(&one.words, one.began);
+        let is_alone = !self.echo.is_near(one.began);
+        let is_voice = one.words.is_empty() && lasts && !is_doubtful && one.ended.is_none();
+        if is_stop || !faint && (is_alone || is_different || is_voice) {
             one.is_somebody = true;
             let left = self.speech.as_mut().map(|speech| {
                 let made = speech.made.take().map(|(sentence, _)| sentence);
@@ -527,12 +598,31 @@ impl VoiceControl {
         if is_near && stop.is_none() && !one.is_somebody && self.echo.is_echo(text, one.began) {
             return None;
         }
+        // Who is recognized is not too faint, and Helios gets used to them.
+        let faint = !one.is_held && by != By::CertainlyUser && self.is_faint(one.level, &one.microphone, is_near);
+        if !faint
+            && !is_near
+            && let Some(above) = one.above_noise
+        {
+            self.knows.heard_clearly(&one.microphone, above >= CLEAR);
+        }
+        if by == By::CertainlyUser
+            && !is_near
+            && let Some(level) = one.level
+        {
+            self.knows.was_user(&one.microphone, level);
+        }
+        if faint && stop.is_none() {
+            self.go_on(now);
+            return None;
+        }
         if self.learns && stop.is_none() {
             self.last_use = now;
+            self.knows.read_at(&one.microphone, one.level);
             return Some(Order::Read(text.into()));
         }
         // Everybody may stop Helios. Whoever holds the key is trusted, also with a cold.
-        if by == By::SomebodyElse && stop.is_none() && !one.is_held {
+        if by == By::SomebodyElse && stop.is_none() && !one.is_held && !self.knows.is_poor(&one.microphone) {
             self.go_on(now);
             return Some(Order::SomebodyElse);
         }

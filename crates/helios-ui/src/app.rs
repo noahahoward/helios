@@ -256,6 +256,11 @@ impl App {
         let freezer = guide.freezer();
         emergency.register(StopPart::Cursor, move || freezer.freeze());
         let voice = system.voice.map(|parts| Voice::new(parts, model.arbiter.clone(), &emergency)).transpose()?;
+        if let Some(voice) = &voice
+            && settings.get(&helios_core::settings::BUILT_IN_MICROPHONE)
+        {
+            voice.sound.use_built_in(true);
+        }
         let camera = system.camera.map(|camera| Cameras::new(camera, &emergency));
         let watchdog = Watchdog::new(
             tunables::WATCHDOG_LIMIT,
@@ -571,6 +576,11 @@ impl App {
                 }
             }
             Some(ErrorAction::SetUpVoice) => self.show_voice_settings(),
+            Some(ErrorAction::UseBuiltInMicrophone) => {
+                self.use_built_in_microphone(true);
+                self.model.borrow_mut().clear();
+                self.refresh();
+            }
             Some(ErrorAction::ChooseDevice) if self.misses_camera() => self.show_settings(),
             Some(_) => self.show_main(Some(2)),
             None => {}

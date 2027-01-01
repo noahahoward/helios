@@ -6,6 +6,7 @@ mod bands;
 mod file;
 mod net;
 mod rate;
+pub mod worse;
 
 pub use net::Net;
 
@@ -13,6 +14,8 @@ pub use net::Net;
 pub const RATE: u32 = 16_000;
 /// With less speech than this, strangers sound like the user too often to say anything.
 pub const LEAST: f32 = 1.5;
+/// The speech is looked for in pieces of 20 ms.
+const PIECE: usize = RATE as usize / 50;
 /// More of it changes nothing but the time it takes.
 const MOST: usize = 8 * RATE as usize;
 
@@ -42,24 +45,47 @@ impl Voiceprint {
     }
 }
 
-/// The part in which somebody speaks, and for how many seconds. What is much quieter than the loudest is a pause.
-fn speech(samples: &[f32]) -> (&[f32], f32) {
-    const PIECE: usize = RATE as usize / 50;
+/// How somebody sounds, well and through a bad microphone. One voiceprint for each, and the most alike counts. An old profile has only one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Known(Vec<Voiceprint>);
+
+impl Known {
+    /// None if there is nothing to compare with.
+    pub fn new(prints: Vec<Voiceprint>) -> Option<Self> {
+        (!prints.is_empty()).then_some(Self(prints))
+    }
+
+    pub fn prints(&self) -> &[Voiceprint] {
+        &self.0
+    }
+
+    pub fn likeness(&self, other: &Voiceprint) -> f32 {
+        self.0.iter().map(|print| print.likeness(other)).fold(-1.0, f32::max)
+    }
+}
+
+/// The power of every 20 ms, and which of them are speech: what is much quieter than the loudest is a pause.
+fn speaks(samples: &[f32]) -> (Vec<f32>, impl Fn(&f32) -> bool) {
     /// 30 dB below the loudest.
     const QUIET: f32 = 1e-3;
     let powers: Vec<f32> = samples.as_chunks::<PIECE>().0.iter().map(|piece| piece.iter().map(|sample| sample * sample).sum::<f32>()).collect();
     // The loudest twentieth, so that a click is not taken for the voice.
     let mut sorted = powers.clone();
     sorted.sort_by(f32::total_cmp);
-    let Some(loud) = sorted.get((sorted.len() * 19 / 20).min(sorted.len().saturating_sub(1))) else { return (&[], 0.0) };
-    let speaks = |power: &f32| *power > loud * QUIET && *power > 1e-6;
-    let (Some(first), Some(last)) = (powers.iter().position(speaks), powers.iter().rposition(speaks)) else { return (&[], 0.0) };
+    let loud = sorted.get((sorted.len() * 19 / 20).min(sorted.len().saturating_sub(1))).copied().unwrap_or(f32::INFINITY);
+    (powers, move |power: &f32| *power > loud * QUIET && *power > 1e-6)
+}
+
+/// The part in which somebody speaks, and for how many seconds.
+fn speech(samples: &[f32]) -> (&[f32], f32) {
+    let (powers, speaks) = speaks(samples);
+    let (Some(first), Some(last)) = (powers.iter().position(&speaks), powers.iter().rposition(&speaks)) else { return (&[], 0.0) };
     let seconds = powers.iter().filter(|power| speaks(power)).count() as f32 / 50.0;
     (&samples[first * PIECE..(last + 1) * PIECE], seconds)
 }
 
-/// The voiceprint of what is said in these samples, of which there are `rate` in a second. None if that is too little to tell.
-pub fn print(net: &Net, samples: &[f32], rate: u32) -> Option<Voiceprint> {
+/// The middle of the speech in these samples, with `RATE` samples a second. None if that is too little to tell.
+fn middle(samples: &[f32], rate: u32) -> Option<Vec<f32>> {
     let samples = rate::to_ours(samples, rate)?;
     let (speech, seconds) = speech(&samples);
     if seconds < LEAST {
@@ -67,7 +93,24 @@ pub fn print(net: &Net, samples: &[f32], rate: u32) -> Option<Voiceprint> {
     }
     // The middle of a long one. People get quieter towards the end.
     let from = speech.len().saturating_sub(MOST) / 2;
-    Voiceprint::new(net.run(&bands::of(&speech[from..speech.len().min(from + MOST)])))
+    Some(speech[from..speech.len().min(from + MOST)].to_vec())
+}
+
+fn of(net: &Net, speech: &[f32]) -> Option<Voiceprint> {
+    Voiceprint::new(net.run(&bands::of(speech)))
+}
+
+/// The voiceprint of what is said in these samples, of which there are `rate` in a second. None if that is too little to tell.
+pub fn print(net: &Net, samples: &[f32], rate: u32) -> Option<Voiceprint> {
+    of(net, &middle(samples, rate)?)
+}
+
+/// The same as it is, through a muffled microphone and as in a telephone call, for learning. Where the speech is, is found on the good
+/// sound, so that the hiss that is added does not count as speech.
+pub fn prints(net: &Net, samples: &[f32], rate: u32) -> Option<[Voiceprint; 3]> {
+    let speech = middle(samples, rate)?;
+    let worse = |microphone| of(net, &worse::through_microphone(&speech, &microphone));
+    Some([of(net, &speech)?, worse(worse::MUFFLED)?, worse(worse::CALL)?])
 }
 
 #[cfg(test)]
@@ -88,6 +131,16 @@ mod tests {
             assert!(Voiceprint::new(broken).is_none());
         }
         assert!(Voiceprint::of_all(&[]).is_none());
+    }
+
+    #[test]
+    fn of_several_prints_the_most_alike_counts() {
+        let known = Known::new(vec![print_of(1), print_of(2), print_of(3)]).unwrap();
+        for place in 1..=3 {
+            assert_eq!(known.likeness(&print_of(place)), 1.0);
+        }
+        assert_eq!(known.likeness(&print_of(4)), 0.0);
+        assert!(Known::new(vec![]).is_none());
     }
 
     #[test]

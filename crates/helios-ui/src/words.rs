@@ -73,6 +73,7 @@ pub fn button(phase: &Phase, misses_search: bool) -> Option<(String, ErrorAction
             | ErrorAction::AllowScreen
             | ErrorAction::OpenSettings
             | ErrorAction::InstallSearch
+            | ErrorAction::UseBuiltInMicrophone
     );
     works.then_some((button.title, button.action))
 }

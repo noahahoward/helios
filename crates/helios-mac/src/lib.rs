@@ -66,7 +66,7 @@ pub use session::MacSession;
 pub use shortcuts::MacShortcuts;
 pub use sound::MacSound;
 #[cfg(debug_assertions)]
-pub use sound::heard_twice;
+pub use sound::{heard_twice, read_sound};
 pub use speak::{MacSpeaker, run_main_loop};
 pub use surroundings::{MacSurroundings, languages};
 

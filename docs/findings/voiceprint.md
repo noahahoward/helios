@@ -19,11 +19,12 @@ How many strangers it finds if it may turn away the right person once in 100 tim
 
 So with less than 1.5 seconds of speech Helios says nothing about who it was, and listens as before.
 
-It uses a lower threshold than that, because not being heard is worse than one stranger more, who is still judged by what they say:
+Helios uses a lower threshold than that, because not being heard is worse than one stranger more, who is still judged by what they say.
+With one voiceprint it was 0.20:
 
 | Threshold | Right person turned away | Strangers found |
 |---|---|---|
-| **0.20** (used) | 0 to 0.34 % | 84 to 89 % |
+| 0.20 | 0 to 0.34 % | 84 to 89 % |
 | 0.25 | 0 to 1.0 % | 92 to 95 % |
 | 0.30 | 0 to 1.7 % | 96 to 98 % |
 
@@ -49,3 +50,10 @@ So the sound of a voice survives most bad microphones, and only a really bad one
 sentences are read, mend that, without a profile for each microphone. They let more strangers through at the same threshold, so with them it can be higher:
 losing 1 in 100 of the user's sentences they find 93 to 99 % of strangers through a cheap one or Bluetooth, and 84 to 94 % through an awful one. How loud somebody is does
 depend on the microphone and has to be learned for each.
+
+Since then the eight sentences give three voiceprints (as recorded, and two worsened copies made by Helios' own filters, which are not the ones
+this table was made with), and the threshold is 0.30 until it has been measured with them. The measurement, which takes a while and belongs in
+`scripts/heavy.sh`, with LibriSpeech test-clean and the network file of the model:
+
+    cargo build -p helios
+    target/debug/helios --tell-apart FOLDER NETWORK

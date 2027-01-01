@@ -30,7 +30,7 @@ impl Bench {
         let b = self.allowed();
         b.app.toggle_voice();
         b.check();
-        b.voice.tell(Mic::Open { echo_is_removed: true });
+        b.voice.tell(Mic::Open { echo_is_removed: true, device: Default::default() });
         b.hear();
         b
     }
@@ -85,7 +85,7 @@ fn the_orb_comes_first_and_goes_last() {
         b.app.command(Command::Talk);
         assert!(b.voice.is_open() && b.orb().0 == OrbFace::Opening, "nobody should speak into a deaf microphone");
         b.check();
-        b.voice.tell(Mic::Open { echo_is_removed: true });
+        b.voice.tell(Mic::Open { echo_is_removed: true, device: Default::default() });
         b.hear();
         assert_eq!(b.orb(), (OrbFace::Listening, "Listening".into()));
         b.voice.talks();
@@ -661,7 +661,7 @@ fn holding_the_shortcut_talks_and_letting_go_sends() {
     key(true);
     b.until("it listens", |b| b.voice.is_open());
     assert!(!b.app.bar_is_open.get());
-    b.voice.tell(Mic::Open { echo_is_removed: true });
+    b.voice.tell(Mic::Open { echo_is_removed: true, device: Default::default() });
     b.voice.talks();
     b.voice.pauses();
     b.hear();

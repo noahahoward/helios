@@ -1,5 +1,6 @@
 //! How loud it is, and whether somebody speaks. Speech is what stands out from the quietest moments of the last seconds: between
 //! two words it is always quiet for a moment, while a fan never pauses.
+use helios_core::tunables::UTTERANCE_PAUSE;
 use helios_platform::Clip;
 use std::{collections::VecDeque, time::Duration};
 
@@ -12,6 +13,10 @@ const STANDS_OUT: f32 = 10.0;
 const MEMORY: Duration = Duration::from_secs(3);
 /// So short a gap does not interrupt somebody.
 const GAP: Duration = Duration::from_millis(150);
+/// So much quieter than the user usually is, somebody is far away: in the next room, or on a television. To begin a sentence it takes more than
+/// to go on with one, because people get quieter towards its end.
+pub(crate) const FAR_TO_BEGIN: f32 = 12.0;
+pub(crate) const FAR_TO_GO_ON: f32 = 20.0;
 /// The orb: nothing below, full above.
 const SHOWN: (f32, f32) = (-50.0, -12.0);
 /// How much of its height the orb loses in 20 ms.
@@ -23,11 +28,15 @@ pub struct Ear {
     shown: f32,
     voiced: Duration,
     silent: Duration,
+    /// How loud the user usually is, while whoever is much quieter does not count.
+    usual: Option<f32>,
+    /// How loud every piece of speech was since this was asked for.
+    levels: Vec<f32>,
 }
 
 impl Default for Ear {
     fn default() -> Self {
-        Self { recent: [(ROOM, MEMORY)].into(), remembered: MEMORY, shown: 0.0, voiced: Duration::ZERO, silent: Duration::ZERO }
+        Self { recent: [(ROOM, MEMORY)].into(), remembered: MEMORY, shown: 0.0, voiced: Duration::ZERO, silent: Duration::ZERO, usual: None, levels: vec![] }
     }
 }
 
@@ -45,7 +54,9 @@ impl Ear {
         // Broken samples count as silence.
         let level = if power.is_finite() { (10.0 * power.log10()) as f32 } else { SILENCE }.clamp(SILENCE, 0.0);
         let quietest = self.recent.iter().map(|(level, _)| *level).fold(0.0, f32::min);
-        if level >= quietest + STANDS_OUT {
+        let far = if self.silent < UTTERANCE_PAUSE && !self.levels.is_empty() { FAR_TO_GO_ON } else { FAR_TO_BEGIN };
+        if level >= quietest + STANDS_OUT && self.usual.is_none_or(|usual| level >= usual - far) {
+            self.levels.push(level);
             self.voiced += lasts;
             self.silent = Duration::ZERO;
         } else {
@@ -64,6 +75,27 @@ impl Ear {
         }
         let height = ((level - SHOWN.0) / (SHOWN.1 - SHOWN.0)).clamp(0.0, 1.0);
         self.shown = height.max(self.shown - FALLS);
+    }
+
+    /// While the user's usual loudness is given here, what is much quieter than that is not speech.
+    pub fn set_usual(&mut self, usual: Option<f32>) {
+        self.usual = usual;
+    }
+    /// How loud the speech was since the last `take_level`, in decibels. None if there was none.
+    pub fn level(&self) -> Option<f32> {
+        let mut levels = self.levels.clone();
+        levels.sort_by(f32::total_cmp);
+        // The loud parts. How many quiet ones there are depends on the words.
+        levels.get(levels.len() * 3 / 4).copied()
+    }
+    pub fn take_level(&mut self) -> Option<f32> {
+        let level = self.level();
+        self.levels.clear();
+        level
+    }
+    /// So many decibels is this above the quietest moment of late.
+    pub fn above_noise(&self, level: f32) -> f32 {
+        level - self.recent.iter().map(|(level, _)| *level).fold(0.0, f32::min)
     }
 
     /// For the orb, from 0 to 1. Rises at once and sinks slowly.
@@ -139,6 +171,35 @@ pub(crate) mod tests {
         assert_eq!(ear.voiced(), Duration::ZERO);
         ear.hear(&tone(-20.0, 200));
         assert_eq!(ear.voiced(), Duration::from_millis(200), "louder than the fan");
+    }
+
+    /// People who yell in the next room while the user says nothing, and while the user speaks.
+    #[test]
+    fn whoever_is_far_away_is_not_heard() {
+        let mut ear = Ear::default();
+        ear.hear(&tone(-55.0, 3_000));
+        let yelling = |ear: &mut Ear| {
+            for _ in 0..5 {
+                ear.hear(&tone(-42.0, 300));
+                ear.hear(&tone(-55.0, 100));
+            }
+        };
+        yelling(&mut ear);
+        assert!(ear.voiced() > Duration::ZERO, "nobody knows yet how loud the user is");
+        ear.hear(&tone(-55.0, 800));
+        ear.set_usual(Some(-24.0));
+        ear.take_level();
+        yelling(&mut ear);
+        assert_eq!((ear.voiced(), ear.take_level()), (Duration::ZERO, None));
+        // A sentence that gets quieter towards its end, and then only the others.
+        ear.hear(&tone(-24.0, 600));
+        ear.hear(&tone(-40.0, 200));
+        assert_eq!(ear.voiced(), Duration::from_millis(800));
+        yelling(&mut ear);
+        ear.hear(&tone(-55.0, 800));
+        assert!(ear.silent() >= GAP, "the sentence is over although they go on");
+        let level = ear.take_level().unwrap();
+        assert!((level + 24.0).abs() < 0.5 && (ear.above_noise(level) - 31.0).abs() < 0.5, "{level}");
     }
 
     /// Echo removal of the system hands over pure zeros. A whisper of noise after them is not speech.
