@@ -114,6 +114,8 @@ pub(crate) struct Seat<'a> {
     /// The user only wants to be shown something.
     only_shows: bool,
     memory: memory::Memory,
+    /// Where it has done something last. What comes to the front afterwards may be another app.
+    acted_in: Option<App>,
     /// The app that lists nothing one could press, and was waited for.
     lists_nothing: Option<u32>,
     /// The app it has looked at last.
@@ -801,6 +803,7 @@ impl<'a> Seat<'a> {
             sat_by_itself: false,
             only_shows: false,
             memory: Default::default(),
+            acted_in: None,
             lists_nothing: None,
             looked_at: None,
             windows: None,
@@ -1210,6 +1213,14 @@ impl Seat<'_> {
         self.notice(&scene);
         self.now = Some((scene, words.clone(), epoch));
         Ok(words)
+    }
+
+    /// The name of the app it has worked in, if that is no longer there and nobody wanted that. What was done there may be gone with it.
+    pub(crate) fn has_quit(&self) -> Option<String> {
+        const CLOSES: [&str; 8] = ["quit", "close", "exit", "end", "kill", "restart", "leave", "uninstall"];
+        let app = self.acted_in.as_ref().filter(|app| app.pid != self.screen.hand.own_pid)?;
+        let is_wanted = crate::looks::words(&self.work.by_user.to_lowercase()).any(|word| CLOSES.contains(&word));
+        (!is_wanted && !self.screen.hand.apps.runs(app)).then(|| clean(&app.name))
     }
 
     /// What stood on pages and windows it has looked at for this, and is not among these words.
@@ -1866,6 +1877,8 @@ impl Seat<'_> {
             };
         let place_before = tab_place(&scene);
         let at_before = scene.whereabouts();
+        // What is opened is what counts then, and not the app that was in front before.
+        let app_before = (!matches!(step.action, Action::OpenApp(_) | Action::OpenPath(_))).then(|| self.work.app.clone());
         let label = presses.as_ref().map(|element| element.label.clone()).unwrap_or_default();
         self.pressed = None;
         let target = presses.as_ref().or_else(|| scene.targets(&step.action).ok().and_then(|(element, _)| element));
@@ -1899,6 +1912,9 @@ impl Seat<'_> {
                     point::weigh(&mut outcome, &view, at);
                 }
                 let has_worked = matches!(outcome.verdict, Verdict::Confirmed | Verdict::Unexpected);
+                if has_worked {
+                    self.acted_in = Some(app_before.unwrap_or_else(|| self.work.app.clone()));
+                }
                 self.failures = if has_worked { 0 } else { self.failures + 1 };
                 // Also if nobody could see that it has worked: whose tab is in front is not known then.
                 if opens_tab {

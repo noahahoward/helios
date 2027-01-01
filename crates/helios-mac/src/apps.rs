@@ -117,6 +117,10 @@ impl Apps for MacApps {
         })
     }
 
+    fn runs(&self, app: &App) -> bool {
+        runs(app)
+    }
+
     fn installed(&self) -> Vec<(AppId, String, PathBuf)> {
         let own = std::env::home_dir().map(|home| home.join("Applications"));
         let folders = FOLDERS.iter().map(PathBuf::from).chain(own).chain([PathBuf::from("/System/Library/CoreServices/Finder.app/..")]);

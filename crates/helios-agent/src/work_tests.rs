@@ -344,6 +344,33 @@ fn a_click_on_the_tab_in_front_is_nothing_done() {
     assert!(b.screen.log().is_empty() && b.input.log().iter().all(|line| !line.contains("left")), "nothing is clicked");
 }
 
+/// The app was killed right after the text had been written and seen there. Whoever reads "done" would look for the text in vain.
+#[test]
+fn what_was_done_in_an_app_that_has_quit_is_not_said_to_be_done() {
+    let gone = |b: &Bench, at: &'static str| {
+        b.screen.on_press(at, |world| {
+            world.find("Wrap").unwrap().states = vec![Is::On];
+            let finder = App { pid: 501, id: AppId("com.apple.finder".into()), name: "Finder".into() };
+            (world.tree.app, world.front) = (finder.clone(), finder);
+        });
+    };
+    let says = "TextEdit has closed by itself, so what I did there may be gone.";
+    // The model hears of it once. If it says "done" all the same, the program says what is so.
+    let b = Bench::new("work-quit", bold(), &[USE, CLICK, &claims("It is bold.", "done"), &claims("It is bold.", "done")]);
+    gone(&b, "Bold");
+    assert_eq!(b.last("make it bold"), Phase::NotDone(says.into()));
+    assert!(b.asked()[3].contains("TextEdit has quit"), "{}", b.asked()[3]);
+    // The same in one go.
+    let b = plans("work-quit-plan", bold(), &[&in_one_go("Made it bold.", &[r#"{"do":"click","label":"Bold"}"#], "done")]);
+    gone(&b, "Bold");
+    let end = from_here(&b, "make it bold");
+    assert!(matches!(&end, Phase::NotDone(text) if text.contains("has closed by itself")), "{end:?}");
+    // Whoever wants it closed has what they wanted.
+    let b = Bench::new("work-quit-wanted", bold(), &[USE, CLICK, &claims("It is bold, and TextEdit is closed.", "done")]);
+    gone(&b, "Bold");
+    assert_eq!(b.last("make it bold and close TextEdit"), done("It is bold, and TextEdit is closed."));
+}
+
 /// "Continue" on each page of an order does something each time. The third was forbidden, as pressed twice in vain.
 #[test]
 fn a_button_that_leads_on_each_time_was_not_pressed_in_vain() {

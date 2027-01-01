@@ -25,6 +25,8 @@ pub struct Other {
 pub struct World {
     pub tree: Tree,
     pub others: Vec<Other>,
+    /// Apps that were in front before another one was opened. They go on running, as on a real computer.
+    pub behind: Vec<App>,
     pub front: App,
     pub installed: Vec<(AppId, String, PathBuf)>,
     /// Apps that hand out passwords, as the system knows it.
@@ -165,6 +167,7 @@ impl FakeScreen {
         let world = World {
             tree,
             others: vec![],
+            behind: vec![],
             front: app,
             installed: vec![],
             vaults: vec![],
@@ -610,7 +613,7 @@ impl Apps for FakeScreen {
     }
     fn running(&self) -> Vec<App> {
         let world = self.world();
-        std::iter::once(&world.tree.app).chain(world.others.iter().map(|other| &other.app)).cloned().collect()
+        std::iter::once(&world.tree.app).chain(world.others.iter().map(|other| &other.app)).chain(&world.behind).cloned().collect()
     }
     fn installed(&self) -> Vec<(AppId, String, PathBuf)> {
         self.world().installed.clone()
@@ -626,7 +629,9 @@ impl Apps for FakeScreen {
         let mut world = self.world();
         world.log.push(format!("open {}", id.0));
         let app = App { pid: 8, id: id.clone(), name: id.0.clone() };
-        (world.front, world.tree.app) = (app.clone(), app.clone());
+        let before = std::mem::replace(&mut world.tree.app, app.clone());
+        world.behind.push(before);
+        world.front = app.clone();
         Ok(app)
     }
     fn force_quit(&self, app: &App) -> Result<()> {
