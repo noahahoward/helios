@@ -2,7 +2,10 @@
 //! back until the user has answered. So the look runs on a thread of its own, Helios says what it waits for, and a stop ends
 //! the wait at once.
 use super::*;
-use helios_platform::files::{Files, Found, Wanted};
+use helios_platform::{
+    Answer,
+    files::{Files, Found, Wanted},
+};
 use std::{
     sync::mpsc,
     time::{Duration, Instant},
@@ -15,14 +18,15 @@ const SLICE: Duration = Duration::from_millis(20);
 
 impl Screen {
     /// Until the user has answered for each of these folders, one after the other. Gives back the first that is still not
-    /// answered after the longest wait: then nothing must be done that looks into it.
+    /// answered after the longest wait: then nothing must be done that looks into it. Only for a task of the user, which holds
+    /// the turn on the screen.
     pub(crate) fn wait_for_folders(&self, what: &[Permission], report: &dyn Fn(Phase), stop: StopToken) -> Result<Option<Permission>> {
         let permissions = &self.hand.allowance.permissions;
         for &folder in what {
             self.hand.signal.check(stop)?;
             permissions.look_into(folder);
             let since = Instant::now();
-            let (mut is_said, mut watched) = (false, false);
+            let mut paused = None;
             let has_come = loop {
                 if !permissions.is_looking(folder) {
                     break Ok(true);
@@ -30,13 +34,9 @@ impl Screen {
                 if let Err(stopped) = self.hand.signal.check(stop) {
                     break Err(stopped);
                 }
-                if !is_said && since.elapsed() >= QUIETLY {
-                    is_said = true;
+                if paused.is_none() && since.elapsed() >= QUIETLY {
                     // Whoever answers uses the mouse and the keyboard, and takes nothing over by that.
-                    if let Some(takeover) = &self.takeover {
-                        watched = takeover.is_running();
-                        takeover.stop();
-                    }
+                    paused = Some(self.pauses_watch());
                     permissions.about_to_ask();
                     report(Phase::Helper(waits_for(folder)));
                 }
@@ -45,9 +45,7 @@ impl Screen {
                 }
                 std::thread::sleep(SLICE);
             };
-            if let Some(takeover) = self.takeover.as_ref().filter(|_| watched) {
-                takeover.start();
-            }
+            drop(paused);
             if !has_come? {
                 return Ok(Some(folder));
             }
@@ -69,6 +67,27 @@ impl Screen {
         if let Some(open) = self.wait_for_folders(&needs, report, stop)? {
             return Ok(Err(open));
         }
+        self.find_aside(files, wanted, most, stop)
+    }
+
+    /// The same for whoever does not hold the turn on the screen, such as another program. It never waits for the user: where a
+    /// folder is not decided, nothing is asked and nothing is searched.
+    pub(crate) fn search_open_files(
+        &self,
+        files: &Arc<dyn Files>,
+        wanted: &Wanted,
+        most: usize,
+        stop: StopToken,
+    ) -> Result<std::result::Result<Found, Permission>> {
+        let permissions = &self.hand.allowance.permissions;
+        match wanted.needs().into_iter().find(|&folder| permissions.answer(folder) == Some(Answer::NotAsked)) {
+            Some(closed) => Ok(Err(closed)),
+            None => self.find_aside(files, wanted, most, stop),
+        }
+    }
+
+    fn find_aside(&self, files: &Arc<dyn Files>, wanted: &Wanted, most: usize, stop: StopToken) -> Result<std::result::Result<Found, Permission>> {
+        let needs = wanted.needs();
         let (files, wanted) = (files.clone(), wanted.clone());
         let (tell, told) = mpsc::channel();
         std::thread::Builder::new()
@@ -88,6 +107,12 @@ impl Screen {
             }
         }
     }
+}
+
+/// What another program is told.
+pub(crate) fn not_decided(folder: Permission) -> String {
+    let name = folder.folder().unwrap_or_default();
+    format!("Helios may not look into the {name} folder yet. The user can allow it in Helios, under Permissions.")
 }
 
 /// What the user reads while it waits.

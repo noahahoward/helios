@@ -685,12 +685,19 @@ impl Call<'_> {
         self.says("looking for files");
         let began = Instant::now();
         let (screen, token) = (self.screen(), self.token);
-        // While it waits for the answer to a question of the system, the screen says so.
-        let report = |phase: crate::Phase| self.shown.says(phase.text());
-        let search = |wanted: &helios_platform::files::Wanted, most| screen.search_files(&files, wanted, most, &report, token);
+        // It has no turn on the screen, so it waits for nothing the user would have to answer.
+        let closed = std::cell::Cell::new(None);
+        let search = |wanted: &helios_platform::files::Wanted, most| {
+            let found = screen.search_open_files(&files, wanted, most, token)?;
+            closed.set(found.as_ref().err().copied());
+            Ok(found)
+        };
         let found = files::find(files.as_ref(), &files::wanted(sort, place, name), &mut self.inner.shelf, &search);
         self.did(Kind::Find, None, if found.is_ok() { End::Worked } else { End::Failed }, began);
         let (lines, _) = found.map_err(|problem| problem.message())?;
+        if let Some(folder) = closed.get() {
+            return Err(crate::screen::folders::not_decided(folder));
+        }
         // What Helios' own model is told to do next is nothing this program can do.
         let lines: Vec<_> = lines.lines().filter(|line| !line.starts_with("If the user has said to open")).collect();
         Ok(vec![Out::Text(lines.join("\n"))])

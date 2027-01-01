@@ -300,3 +300,24 @@ fn a_question_nobody_answers_ends_in_a_clear_sentence() {
     assert!(b.asked()[1].contains("still asking whether Helios may look into the Desktop folder"), "{}", b.asked()[1]);
     assert_eq!(finds(&files), 0);
 }
+
+/// The wait holds the watch for a hand only while it waits, and gives it back however it ends.
+#[test]
+fn the_wait_for_a_folder_gives_the_watch_for_a_hand_back_however_it_ends() {
+    let (b, _) = bench("folder-watch", &[], &[NEW]);
+    let hand = b.answers.screen.as_ref().unwrap().hand.clone();
+    let input = Arc::new(helios_test::FakeInput::at(helios_core::Point { x: 5.0, y: 5.0 }));
+    let fingers = Arc::new(helios_fast::Fingers::new(input.clone(), hand.arbiter.clone()));
+    let watch = Arc::new(helios_fast::Takeover::new(input, fingers, hand.arbiter.clone(), || true));
+    let screen = Screen { hand, takeover: Some(watch.clone()), eyes: None, finder: None };
+    let wait = |report: &dyn Fn(Phase)| screen.wait_for_folders(&[Permission::Desktop], report, b.signal.token());
+    // Nobody had started it: then the wait does not start it either.
+    b.permissions.reset(Permission::Desktop);
+    assert_eq!(wait(&|_| ()).unwrap(), Some(Permission::Desktop));
+    assert!(!watch.is_running());
+    watch.start();
+    let broken = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| wait(&|_| panic!("the window is gone"))));
+    assert!(broken.is_err() && watch.is_running(), "also when it ends by something nobody thought of");
+    let stopped = wait(&|_| b.signal.trip(helios_core::StopReason::Button));
+    assert!(stopped.is_err() && watch.is_running(), "also by a stop");
+}

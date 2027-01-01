@@ -487,6 +487,34 @@ fn find_files_gives_numbers_and_find_moment_takes_only_those() {
     assert!(bench.call(1, "find_moment", r#"{"what":"a dog"}"#).unwrap_err().contains("No film is open"));
 }
 
+/// The search has no turn on the screen. So it must not wait for a question of the system, and above all not switch off the
+/// watch that gives the user the mouse back while another holds the turn.
+#[test]
+fn a_search_of_another_program_never_asks_for_a_folder_and_never_touches_the_watch() {
+    let mut bench = Bench::new(buttons());
+    helios_platform::Permissions::reset(&bench.permissions, helios_platform::Permission::Documents);
+    let input = Arc::new(FakeInput::at(Point { x: 5.0, y: 5.0 }));
+    let fingers = Arc::new(Fingers::new(input.clone(), bench.arbiter.clone()));
+    let watch = Arc::new(helios_fast::Takeover::new(input, fingers, bench.arbiter.clone(), || true));
+    Arc::get_mut(&mut bench.guests).expect("nobody else has it yet").parts.screen.takeover = Some(watch.clone());
+    bench.enter(1);
+    watch.start(); // another one acts on the screen
+    let (said, was_off) = thread::scope(|scope| {
+        let call = scope.spawn(|| bench.call(1, "find_files", r#"{"kind":"video"}"#));
+        let mut was_off = false;
+        while !call.is_finished() {
+            was_off |= !watch.is_running();
+            thread::sleep(Duration::from_millis(1));
+        }
+        (call.join().unwrap(), was_off)
+    });
+    assert!(!was_off && watch.is_running(), "the watch was switched off");
+    assert_eq!(said.unwrap_err(), "Helios may not look into the Documents folder yet. The user can allow it in Helios, under Permissions.");
+    assert!(!bench.permissions.log().iter().any(|line| line.starts_with("look ")), "{:?}", bench.permissions.log());
+    // A place whose folders are all decided is searched as before.
+    assert!(bench.call(1, "find_files", r#"{"kind":"video","place":"desktop"}"#).unwrap().contains("Holiday.mov"));
+}
+
 /// What a program writes was read somewhere else, as far as anybody knows.
 #[test]
 fn an_address_typed_into_a_browser_is_asked_about() {
