@@ -141,5 +141,33 @@ out=$(update build "$app"); check "the right signature again" "$? $(tail -1 "$wo
 release 1.10.0; installed 1.9.0
 out=$(update build "$app"); check "1.10 is newer than 1.9" "$? $(tail -1 "$work/signed/built")" "0 $made"
 echo "# nothing" > "$app/Contents/Resources/update-signers"; refused "anything, with an empty key file" "signature"
+# A ready-made app takes the next ready-made one, without git and without any tools.
+export HELIOS_SOURCE="$work/ready/.helios/source" HELIOS_RELEASE="file://$work/ready/release" HELIOS_REPO="$work/nowhere"; export HELIOS_BUILD=test
+app="$work/ready/Helios.app"; waits="$work/ready/.helios/download"; mkdir -p "$work/ready/release" "$work/ready/no-git"
+printf '#!/bin/bash\necho "git was asked" >> "%s"\nexit 1\n' "$work/ready/asked" > "$work/ready/no-git/git"; chmod +x "$work/ready/no-git/git"
+made() {                                     # made <folder> <version> [identifier]
+  rm -rf "$1/Helios.app"; mkdir -p "$1/Helios.app/Contents/MacOS" "$1/Helios.app/Contents/Resources"; cp /usr/bin/true "$1/Helios.app/Contents/MacOS/Helios"
+  for entry in "CFBundleIdentifier string ${3:-io.github.noahahoward.helios}" "CFBundleExecutable string Helios" "CFBundleShortVersionString string $2" "HeliosReadyMade bool true"; do
+    /usr/libexec/PlistBuddy -c "Add $entry" "$1/Helios.app/Contents/Info.plist" > /dev/null
+  done
+  printf '#!/bin/bash\necho signed >> "%s"\n' "$work/ready/signed" > "$1/Helios.app/Contents/Resources/sign-here.sh"
+  codesign --force --sign - "$1/Helios.app" 2> /dev/null
+}
+offer() {                                    # offer <version> [version of the app in it]
+  made "$work/ready/release" "${2:-$1}"; (cd "$work/ready/release" && ditto -c -k --norsrc --noextattr --keepParent Helios.app Helios-mac.zip && rm -rf Helios.app)
+  printf 'version %s\nnote New. Good.\nsha256 %s\n' "$1" "$(shasum -a 256 "$work/ready/release/Helios-mac.zip" | cut -d' ' -f1)" > "$work/ready/release/Helios-mac.txt"
+}
+updates() { PATH="$work/ready/no-git:$PATH" bash "$root/update.sh" "$@" 2>&1; }
+number() { /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$1/Contents/Info.plist" 2>/dev/null; }
+made "$work/ready" 1.0.0; offer 1.1.0
+check "ready-made: says what is there" "$(updates check "$app")" $'version 1.1.0\nnote New. Good.'
+out=$(updates build "$app"); check "ready-made: gets the newest and signs it" "$? $(number "$waits/Helios.app") $(cat "$work/ready/signed") $(grep '^›' <<< "$out" | tr -d '\n')" "0 1.1.0 signed › fetching…› built"
+out=$(updates install "$app"); check "ready-made: puts it in its place and clears up" "$? $(number "$app") $(ls -A "$work/ready/.helios" | wc -l | tr -d ' ')" "0 1.1.0 0"
+out=$(updates build "$app"); check "ready-made: not the same again" "$? $([ -e "$waits" ] && echo there)" "1 "
+offer 1.0.9; out=$(updates build "$app"); check "ready-made: not an older one" "$? $([ -e "$waits" ] && echo there)" "1 "
+offer 1.2.0; echo more >> "$work/ready/release/Helios-mac.zip"; out=$(updates build "$app"); check "ready-made: not a damaged one" "$? $(grep -c damaged <<< "$out") $([ -e "$waits" ] && echo there)" "1 1 "
+offer 1.2.0 1.1.5; out=$(updates build "$app"); check "ready-made: not another version than it says" "$? $([ -e "$waits" ] && echo there)" "1 "
+out=$(HELIOS_RELEASE="file://$work/nowhere" updates check "$app"); check "ready-made: without a connection" "$? $(grep -c internet <<< "$out")" "1 1"
+check "ready-made: git is never asked" "$(cat "$work/ready/asked" 2>/dev/null)" ""
 echo "$passed passed, $failed failed"
 [ "$failed" -eq 0 ]

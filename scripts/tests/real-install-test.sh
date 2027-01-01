@@ -35,13 +35,14 @@ commit=$(cd "$root" && GIT_AUTHOR_NAME=T GIT_AUTHOR_EMAIL=t@example.com GIT_COMM
 git init -q --bare --initial-branch=main "$work/origin"
 git -C "$work/origin" fetch -q "$root" "$commit:refs/heads/main" || { echo "The working tree could not be copied."; exit 1; }
 
+export HELIOS_KEEP_CLOSED=1                 # the system would open it with the home of whoever runs this
 export CARGO_HOME=${CARGO_HOME:-$real_home/.cargo} RUSTUP_HOME=${RUSTUP_HOME:-$real_home/.rustup}      # tools and their downloads, nobody's leftovers
 export HOME="$work/home" CFFIXED_USER_HOME="$work/home" TMPDIR="$work/temp" HELIOS_REPO="$work/origin" HELIOS_SYSTEM_APPS="$work/system-apps" HELIOS_KEEP_LOGIN=1
 for tools in "$RUSTUP_HOME"/toolchains/*-apple-darwin/bin /opt/homebrew/bin /usr/local/bin; do PATH="$PATH:$tools"; done; export PATH
 app="$HOME/Applications/Helios.app"
 
-step "installing (builds the engine and the app)"
-/bin/bash < "$root/install.sh" > "$work/install.log" 2>&1; code=$?
+step "installing from the source (builds the engine and the app)"
+/bin/bash -s -- --source < "$root/install.sh" > "$work/install.log" 2>&1; code=$?
 check "installs" "$code $([ -x "$app/Contents/MacOS/Helios" ] && echo there)" "0 there"
 if [ "$code" -ne 0 ]; then tail -30 "$work/install.log"; keep=1; exit 1; fi
 check "and says nothing that sounds like a fault" "$(tr '\r' '\n' < "$work/install.log" | grep -E '(^|[^a-z-])error(:|\[| )|✗|denied|No such file|command not found' | head -5)" ""
@@ -52,16 +53,24 @@ check "the source folder holds no build" "$(cd "$HOME/.helios/source" && ls -d t
 check "all of it together is small" "$([ "$(du -sm "$HOME" | cut -f1)" -lt 150 ] && echo small)" small
 (cd "$HOME" && find . -mindepth 1 -maxdepth 4 -not -path './.helios/source/*' -not -path './Applications/Helios.app/*' | sort) > "$work/after-install"
 
+# The same app as a release has it, for the second half.
+HELIOS_PACK_ANYWAY=1 "$root/scripts/pack-ready.sh" "$app" "$work/release" > "$work/pack.log" 2>&1 || { cat "$work/pack.log"; keep=1; exit 1; }
+tail -1 "$work/pack.log"
+
+start() {
 step "starting it"
 "$app/Contents/MacOS/Helios" --quiet > "$work/app.log" 2>&1 & app_process=$!
 for _ in $(seq 100); do [ -s "$HOME/Library/Application Support/Helios/logs/helios.log" ] && break; sleep 0.1; done; sleep 4
 check "it runs, in the home of the test" "$(kill -0 "$app_process" 2>/dev/null && echo runs) $([ -e "$HOME/Library/Application Support/Helios/running.lock" ] && echo here)" "runs here"
-
-step "uninstalling it while it runs"
+}
+pretend_system() {
 for name in tccutil defaults; do printf '#!/bin/bash\necho "%s $*" >> "%s"\n' "$name" "$work/asked" > "$work/system/$name"; done
 printf '#!/bin/bash\ncase "$1" in delete-generic-password) echo "security $*" >> "%s"; exit 44 ;; *) exec /usr/bin/security "$@" ;; esac\n' "$work/asked" > "$work/system/security"
 printf '#!/bin/bash\ncase "$1" in DARWIN_USER_CACHE_DIR|DARWIN_USER_TEMP_DIR) echo "%s/" ;; *) exec /usr/bin/getconf "$@" ;; esac\n' "$work/temp" > "$work/system/getconf"
 chmod +x "$work/system"/*
+}
+uninstall() {
+step "uninstalling it while it runs"
 said=$(PATH="$work/system:$PATH" "$app/Contents/Resources/uninstall.sh" --yes --all 2>&1); code=$?
 check "uninstalls" "$code $(grep -c '^LEFT' <<< "$said")" "0 0"; [ "$code" -eq 0 ] || echo "$said"
 check "and has quit it" "$(kill -0 "$app_process" 2>/dev/null && echo runs)" ""; app_process=""
@@ -73,10 +82,21 @@ left=$(cd "$HOME" && find . -mindepth 1 \( ! -type d -o -empty \) ! -path ./Appl
 check "nothing is left in the home folder" "$left" ""
 left=$(cd "$work/temp" && find . -mindepth 1 -maxdepth 2 | sort | head -40)
 check "nothing is left in the temporary folder" "$left" ""
+}
+start; pretend_system; uninstall
+
+step "installing the ready-made app, without any tools"
+export HELIOS_RELEASE="file://$work/release"
+PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/bash < "$root/install.sh" > "$work/ready.log" 2>&1; code=$?
+check "installs the ready-made app" "$code $([ -x "$app/Contents/MacOS/Helios" ] && echo there)" "0 there"; [ "$code" -eq 0 ] || tail -20 "$work/ready.log"
+check "and signs it with the certificate of this Mac, so that permissions last" "$(codesign -d -r- "$app" 2>/dev/null | grep -c 'certificate leaf') $(codesign --verify --strict --deep "$app" 2>&1)" "1 "
+check "with the rights it was built with" "$(codesign -d --entitlements - --xml "$app" 2>/dev/null | grep -c audio-input)" 1
+check "no source, no tools" "$([ -e "$HOME/.helios" ] && echo source)" ""
+start; uninstall
 
 step "looking for what went elsewhere"
 # On the real Mac: everything new that is named for Helios has to be on the list of its uninstall. What only tests make does not count.
-unset CFFIXED_USER_HOME HELIOS_SYSTEM_APPS HELIOS_REPO TMPDIR; export HOME=$real_home
+unset HELIOS_KEEP_CLOSED HELIOS_RELEASE CFFIXED_USER_HOME HELIOS_SYSTEM_APPS HELIOS_REPO TMPDIR; export HOME=$real_home
 listed=$(/bin/bash "$root/uninstall.sh" --list | sed -nE 's/^ +[0-9.]+ ?[KMGT]?B  (.*)$/\1/p')
 forgotten=""
 while IFS= read -r path; do

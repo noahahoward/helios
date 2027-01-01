@@ -4,6 +4,13 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.28.0 — 2026-12-31
+- **Helios installs with one line, and needs nothing else.** The line now gets a ready-made app, checks it and opens it. Before, it built Helios on
+  your Mac and wanted Xcode, Rust and two more tools for that.
+- Updates of such an app are downloaded ready-made as well, and need no tools either.
+- Versions have a page of their own on GitHub, under Releases.
+- Whoever wants to build Helios from its source still can: the page of the project says how.
+
 ## 0.27.0 — 2026-12-31
 Still in progress, and still no app to download.
 - **Helios shows you where.** Ask "where do I click to share this?", "circle the total" or "show me how to print this, step by step", and it draws boxes, rings, arrows
