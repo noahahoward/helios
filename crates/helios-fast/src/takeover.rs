@@ -1,6 +1,9 @@
 //! Notices when the user takes the mouse or the keyboard, and holds Helios at once.
 use crate::Fingers;
-use helios_core::{Arbiter, Hold, Point};
+use helios_core::{
+    Arbiter, Hold, Point,
+    log::{self, Value},
+};
 use helios_platform::{Input, UserEvents};
 use std::{
     collections::VecDeque,
@@ -159,7 +162,21 @@ impl Takeover {
                     watch = Watch::new(seen, pointer, put, now); // what the user does now is no surprise
                     continue;
                 }
+                let before = watch.last;
                 if watch.look(seen, claimed, pointer, put, now) {
+                    // Only what kind of event it was. Nobody would know otherwise why Helios has let go.
+                    let more = |new: u32, old: u32| Value::Int(i64::from(new.wrapping_sub(old)));
+                    let far = put.map_or(0.0, |put| (pointer.x - put.x).hypot(pointer.y - put.y));
+                    log::event(
+                        "a hand",
+                        &[
+                            ("keys", more(seen.keys, before.keys)),
+                            ("buttons", more(seen.buttons, before.buttons)),
+                            ("wheel", more(seen.wheel, before.wheel)),
+                            ("moves", more(seen.moves, before.moves)),
+                            ("far", Value::Int(far as i64)),
+                        ],
+                    );
                     // First the hold, so that nothing new begins, then the keys and buttons.
                     arbiter.hold(Hold::User);
                     fingers.let_go();

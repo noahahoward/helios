@@ -42,7 +42,7 @@ pub(crate) fn can_record(screen: &Arc<FakeScreen>, input: &Arc<FakeInput>, bpm: 
 /// A new track asks what it shall be, and its sounds stand in two lists. Only this kind of track can be made.
 pub(crate) fn has_sounds(screen: &Arc<FakeScreen>, kind: &'static str) {
     let mut world = screen.world();
-    world.commands.push(MenuCommand { path: vec!["Track".into(), NEW_TRACK[0].into()], keys: String::new(), is_enabled: true, is_on: false });
+    world.commands.push(MenuCommand { path: vec!["Track".into(), NEW_TRACK.into()], keys: String::new(), is_enabled: true, is_on: false });
     let inside = |role: Role, label: &str, depth: u16, at: u16| Element { depth, ..control(role, label, at) };
     world.tree.elements.extend([
         inside(Role::List, LIBRARY, 1, 12),
@@ -54,7 +54,7 @@ pub(crate) fn has_sounds(screen: &Arc<FakeScreen>, kind: &'static str) {
         inside(Role::Text, "SoCal", 3, 18),
     ]);
     drop(world);
-    screen.on_press(NEW_TRACK[0], move |world| {
+    screen.on_press(NEW_TRACK, move |world| {
         world.tree.elements.push(control(Role::Radio, kind, 20));
         world.tree.elements.push(Element { actions: vec![Action::Press], ..control(Role::Button, CREATE, 21) });
     });

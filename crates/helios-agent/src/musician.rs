@@ -26,7 +26,7 @@ const CYCLE: &str = "Cycle";
 const EDITOR: &str = "Editor";
 /// How a recorded note begins in the editor: "Note at 3 bars 2 beats, C2".
 const A_NOTE: &str = "Note at ";
-const NEW_TRACK: [&str; 2] = ["New Track…", "New Tracks…"];
+const NEW_TRACK: &str = "New Track…";
 const CREATE: &str = "Create";
 /// The kind of track that is played on keys. All others but the drummer listen to the microphone.
 const PLAYED_ON_KEYS: &str = "Software Instrument";
@@ -158,16 +158,6 @@ impl Musician<'_> {
         Ok(true)
     }
 
-    /// The same under one of these names: they change from one version of an app to the next.
-    fn choose_one(&self, commands: &[&str]) -> Result<bool> {
-        for command in commands {
-            if self.choose(command)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
     /// Switches going round in a part of the song on or off. Whether it was the other way before.
     fn cycle(&self, on: bool) -> Result<bool> {
         let is_on = || self.named(CYCLE).map(|button| button.states.contains(&State::On));
@@ -196,7 +186,7 @@ impl Musician<'_> {
 
     /// Makes a track that is played on keys. False if it is not sure that it would be one: a track of another kind records the room.
     pub fn new_track(&self) -> Result<bool> {
-        if !self.is_in_front() || !self.choose_one(&NEW_TRACK)? || !self.until(|| self.named(CREATE).is_some())? {
+        if !self.is_in_front() || !self.choose(NEW_TRACK)? || !self.until(|| self.named(CREATE).is_some())? {
             return Ok(false);
         }
         let kind = || self.all().into_iter().find(|element| element.label.contains(PLAYED_ON_KEYS));
@@ -298,7 +288,13 @@ impl Musician<'_> {
             if seen.len() >= BEATS_HEARD && seen.last().is_some_and(|last| there.saturating_sub(last.there) > HALF) {
                 // What stood there before the song began, and its first number, belong to another place of the song.
                 let whole = &seen[seen.len() - (BEATS_HEARD - 1)..];
-                return Ok(music::first_beat(whole, bpm).map(|(at, _)| at));
+                if let Some((at, _)) = music::first_beat(whole, bpm) {
+                    return Ok(Some(at));
+                }
+                // One of them was drawn late, as on a computer that has much to do. With the next one it may fit.
+                #[cfg(debug_assertions)]
+                eprintln!("at {bpm} these beats do not fit: {seen:?}");
+                seen.remove(0);
             }
             (last, before) = (now.or(last), asked);
             thread::sleep(LOOKS);

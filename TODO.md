@@ -98,6 +98,9 @@ described picture, checking facts beside a video.
 
 ## Smaller faults
 
+- [ ] "Make me a beat" on a real screen: a new track and a fitting sound work. Reading the beat failed once; it listens on now instead of giving up, and that has to be tried. The names of the
+      buttons in `musician.rs` are those of one music app: find them by what they do, and try it in a second one.
+- [ ] Every fix since 0.36.0 in at least two other apps on a real screen: dragging, the search field behind a long list, commands that are called almost so, the word over a page.
 - [ ] The quick plan clicks a tab of the same name three times when what is meant stands only in the picture. A step that has changed nothing must not be planned again.
 - [ ] Research with a real model and a real search: the two forms have never been read by a real engine. Ask the searches at the same time, and take up what the user says meanwhile.
 - [ ] Force quitting an app that hangs: try it with a real one.

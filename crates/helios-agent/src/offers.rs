@@ -67,21 +67,34 @@ fn plain(name: &str) -> String {
     name.replace('…', "...").trim().trim_end_matches("...").trim_end().to_lowercase()
 }
 
+/// Every word without what tells one from many: "New Track" and "New Tracks" are one command, and apps change that from one version to the next.
+fn bare(name: &str) -> String {
+    let one =
+        |word: &str| if word.chars().count() > 3 && !word.ends_with("ss") { word.strip_suffix('s').unwrap_or(word).to_string() } else { word.to_string() };
+    name.split(' ').map(one).collect::<Vec<_>>().join(" ")
+}
+
 /// The command a model means with "Track > New Tracks…". It may have written the keys with it, or left out or mixed up the menu it stands in. Then the
-/// command counts only if no other one is called that.
+/// command counts only if no other one is called that. What is called exactly so comes before what is called almost so.
 pub(crate) fn meant<'a>(all: &'a [MenuCommand], path: &str) -> Option<&'a MenuCommand> {
-    let said: Vec<String> = path.split('>').map(plain).collect();
+    called(all, path, &|name| name.to_string()).unwrap_or_else(|| called(all, path, &bare).flatten())
+}
+
+/// None if nothing is called that, and `Some(None)` if it cannot be chosen or if nobody knows which one is meant.
+fn called<'a>(all: &'a [MenuCommand], path: &str, read: &dyn Fn(&str) -> String) -> Option<Option<&'a MenuCommand>> {
+    let said: Vec<String> = path.split('>').map(|part| read(&plain(part))).collect();
     let (last, before) = said.split_last()?;
     let is_last = |one: &MenuCommand| {
-        let (Some(name), keys) = (one.path.last().map(|name| plain(name)), one.keys.replace(',', "comma")) else { return false };
+        let (Some(name), keys) = (one.path.last().map(|name| read(&plain(name))), one.keys.replace(',', "comma")) else { return false };
         let rest = last.strip_prefix(&name).map(|rest| rest.trim().trim_start_matches('(').trim_end_matches(')'));
         rest.is_some_and(|rest| rest.split(", ").all(|part| part.is_empty() || part == "on" || part == keys || part == one.keys))
     };
     let all: Vec<&MenuCommand> = all.iter().filter(|one| is_last(one)).collect();
-    let is_there = |one: &&&MenuCommand| one.path[..one.path.len() - 1].iter().map(|part| plain(part)).eq(before.iter().cloned());
+    let is_there = |one: &&&MenuCommand| one.path[..one.path.len() - 1].iter().map(|part| read(&plain(part))).eq(before.iter().cloned());
     match (all.iter().find(is_there), &all[..]) {
-        (Some(one), _) | (None, [one]) => Some(*one).filter(|one| one.is_enabled && one.path.len() > 1),
-        _ => None,
+        (_, []) => None,
+        (Some(one), _) | (None, [one]) => Some(Some(*one).filter(|one| one.is_enabled && one.path.len() > 1)),
+        _ => Some(None),
     }
 }
 
@@ -109,6 +122,36 @@ mod tests {
             one("Window > Musical Typing", "cmd+k"),
             one("Help > Studio Help", ""),
         ]
+    }
+
+    /// Seen in one music app, and true of every menu: a command is called a little differently in another version.
+    #[test]
+    fn finds_a_command_that_is_called_almost_so() {
+        let all = [
+            one("Track > New Track…", "cmd+opt+n"),
+            one("Track > New Track With Duplicate Settings", ""),
+            one("Mailbox > Get New Mail", ""),
+            one("Message > Mark as Junk", ""),
+            one("Arrange > Group Objects", ""),
+            one("File > Close Tab", "cmd+w"),
+            one("File > Close Tabs", ""),
+            one("File > Delete Pass", ""),
+        ];
+        let name = |path: &str| meant(&all, path).map(|one| one.path.last().unwrap().clone());
+        for (said, is) in [
+            ("New Tracks…", "New Track…"),
+            ("Track > New Tracks", "New Track…"),
+            ("Arrange > Group Object", "Group Objects"),
+            ("Mailboxes > Get New Mail", "Get New Mail"),
+            // Both are there, so each is meant exactly.
+            ("Close Tab", "Close Tab"),
+            ("File > Close Tabs", "Close Tabs"),
+        ] {
+            assert_eq!(name(said).as_deref(), Some(is), "{said}");
+        }
+        for said in ["New Trackers", "New", "Mark as Jun", "Delete Pas", "Duplicate Settings"] {
+            assert_eq!(name(said), None, "{said}");
+        }
     }
 
     #[test]

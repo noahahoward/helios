@@ -18,10 +18,10 @@ feature or a visible change in how something works, the first only for a rewrite
 - The trackpad taps faster and faster until the orb is in its place.
 - Faster: a page is opened once and not again and again, and what is not there is not waited for twice.
 - Fixed: "open the comments of the top story" sometimes opened the story and said that it was the comments. What you name is opened now, and not the thing it belongs to.
-- Fixed: "make me a beat" gave up before the first track, because GarageBand calls the command "New Track…" and Helios looked for "New Tracks…". A part that goes round and round is
-  switched off while Helios plays, and on again afterwards.
+- Fixed: a command in the menus of an app is found also if it is called almost so, such as "New Track" and "New Tracks". "Make me a beat" had given up over that before its first
+  track. A part of a song that goes round and round is switched off while Helios plays, and on again afterwards.
 - Fixed: a field to search with was not seen if a very long list came before it, such as the loops of GarageBand.
-- Fixed: something that is dragged onto a track lands on its lane, and is no longer refused because there are knobs on the head of the track.
+- Fixed: if two things in a window have the same name, what you drag lands on the one where it can be put, such as the lane of a track and not its head full of knobs.
 - Fixed: a word on a page is clicked as itself, and never the control whose number was given by mistake.
 - Fixed: a word in a list that had opened over a page, such as the languages of Wikipedia, was refused or a link behind it was clicked. Switching an article to German took 46 seconds and
   now takes 10.

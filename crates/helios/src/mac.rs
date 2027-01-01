@@ -21,13 +21,13 @@ use std::{
 const LIMITS: Limits = Limits { visited: 1500, listed: 220, depth: 30, children: 80, total: Duration::from_millis(900) };
 
 /// Only the apps of the case. Nothing is ever asked of macOS here.
-struct Only(&'static [&'static str]);
+struct Only(Vec<String>);
 impl Permissions for Only {
     fn state(&self, what: Permission) -> Allowed {
         helios_mac::permissions().state(what)
     }
     fn may_control(&self, app: &AppId) -> bool {
-        self.0.contains(&app.0.as_str()) && helios_mac::permissions().may_control(app)
+        self.0.contains(&app.0) && helios_mac::permissions().may_control(app)
     }
     fn ask(&self, _: Permission, _: Option<&AppId>) {}
     fn open_settings(&self, _: Permission) {}
@@ -122,6 +122,79 @@ fn desktop() -> PathBuf {
     std::env::home_dir().unwrap_or_default().join("Desktop")
 }
 
+/// `helios --wish MODEL FOLDER APP WISH…`: real wishes, one after the other, in an app that is open already, such as `com.apple.garageband10`. Only that app is
+/// used, and it stays open as it is. Cards get a yes unless they are about more than the work in the app itself. What was done stands in `talks.txt`, and what
+/// it looked like after each wish in a picture.
+pub fn wish() -> Result<(), Box<dyn Error>> {
+    let all: Vec<String> = std::env::args().skip(2).collect();
+    let [model, folder, id, wishes @ ..] = &all[..] else { return Err("helios --wish MODEL FOLDER APP WISH…".into()) };
+    let (folder, app, wishes) = (PathBuf::from(folder), running(id).ok_or("this app is not open")?, wishes.to_vec());
+    fs::create_dir_all(&folder)?;
+    let settings = Settings::open(&folder.join("settings.json"));
+    settings.set(&helios_core::settings::KEEP_TALKS, &true)?;
+    let shelf = parts::shelf(&settings);
+    shelf.choose(model);
+    let keeper = shelf.keeper().clone();
+    keeper.model().ok_or("this model is not here")?;
+    helios_core::log::start(&folder);
+    let pointer = parts::pointer(&settings);
+    pointer.rows().first().iter().for_each(|row| pointer.choose(&row.entry.name));
+    let (signal, input) = (StopSignal::default(), parts::input()?);
+    let approvals = Approvals::new(signal.clone());
+    let (cards, told) = (approvals.clone(), folder.join("cards.txt"));
+    approvals.on_change(move || {
+        let Some(card) = cards.card() else { return };
+        let (line, is_fine) = match &card.asks {
+            Asks::Approval(request) => {
+                let facts: Vec<_> = request.facts.iter().map(|fact| format!("{}: {}", fact.name, fact.value)).collect();
+                (format!("{} ({}) {}", request.title(), request.assessment.rule, facts.join("; ")), !request.takes_a_hand() && !request.assessment.always_asks)
+            }
+            Asks::Question(question) => (question.text.clone(), false),
+            Asks::Door => ("another program".into(), false),
+        };
+        let before = fs::read_to_string(&told).unwrap_or_default();
+        let _ = fs::write(&told, format!("{before}{} {line}\n", if is_fine { "yes" } else { "no " }));
+        let cards = cards.clone();
+        thread::spawn(move || {
+            cards.shown(card.number);
+            thread::sleep(tunables::ALLOW_WAITS);
+            cards.answer(card.number, if is_fine { Answer::Once } else { Answer::No });
+            cards.reply(card.number, Reply::Words("You decide.".into()));
+        });
+    });
+    let mut screen = parts::screen(&settings, input, &signal, approvals, Arbiter::default(), None);
+    screen.hand.allowance = helios_agent::Allowance::new(Arc::new(Only(vec![id.clone()])));
+    let hands = helios_ui::AppHands::new(Arc::new(MacApps), Arc::new(helios_mac::MacComputer), parts::search(), settings.clone(), |_| ());
+    let answers = Answers::new(keeper.clone(), Arc::new(hands), signal.clone(), settings).with_screen(screen).with_journal(folder.clone()).with_plans();
+    let work = thread::spawn(move || {
+        let _ = MacApps.activate(&app);
+        thread::sleep(Duration::from_millis(600));
+        for (number, words) in wishes.iter().enumerate() {
+            let (late, over) = (signal.clone(), Arc::new(std::sync::atomic::AtomicBool::new(false)));
+            let ends = over.clone();
+            thread::spawn(move || {
+                let end = Instant::now() + Duration::from_secs(100);
+                while Instant::now() < end && !ends.load(std::sync::atomic::Ordering::SeqCst) {
+                    thread::sleep(Duration::from_millis(50));
+                }
+                if !ends.load(std::sync::atomic::Ordering::SeqCst) {
+                    late.trip(helios_core::StopReason::Button);
+                }
+            });
+            answers.run(NewTask { starting_app: Some(app.clone()), ..NewTask::new(words) }, signal.token(), &|_| ());
+            over.store(true, std::sync::atomic::Ordering::SeqCst);
+            thread::sleep(Duration::from_millis(500));
+            trial::picture_of_the_screen(&folder.join(format!("wish-{number}.png")));
+        }
+        keeper.end();
+        pointer.end();
+    });
+    while !work.is_finished() {
+        helios_mac::run_main_loop(Duration::from_millis(20));
+    }
+    Ok(())
+}
+
 pub fn run() -> Result<(), Box<dyn Error>> {
     let mut arguments = std::env::args().skip(2);
     let (Some(model), Some(folder)) = (arguments.next(), arguments.next().map(PathBuf::from)) else { return Err("helios --mac MODEL FOLDER [CASES]".into()) };
@@ -183,7 +256,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                 });
             });
             let mut screen = parts::screen(&settings, input.clone(), &signal, approvals, arbiter, None);
-            screen.hand.allowance = helios_agent::Allowance::new(Arc::new(Only(case.apps)));
+            screen.hand.allowance = helios_agent::Allowance::new(Arc::new(Only(case.apps.iter().map(|id| id.to_string()).collect())));
             let hands = helios_ui::AppHands::new(Arc::new(MacApps), Arc::new(helios_mac::MacComputer), parts::search(), settings.clone(), |_| ())
                 .with_files(Arc::new(helios_mac::MacFiles))
                 .with_changes(Arc::new(helios_mac::MacChanges));
