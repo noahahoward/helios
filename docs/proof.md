@@ -28,6 +28,7 @@ Real screen: macOS 27.3, M5 Max, MiniCPM-o 5.5, 1 January 2027, if nothing else 
 | Opens, arranges and closes apps and tabs | `fast-*` 6 of 6, `day-close`, `day-two` | an app that hangs (`mac-frozen`), one that closes every time (`mac-dies`) | proven for opening: it gave up after 3 starts and said so (`mac-dies`) |
 | Finds, opens, renames and deletes files | `day-recording` | a folder macOS asks about: the task hung until it was answered | partly: that fault is open |
 | Works with several windows of one app at once | dialogs, sheets and menus in front only | | **not yet**: only the active window is read |
+| Goes on when a window closes while it is being read | three cases in one shared browser, each after the window of the last one was closed; before the fix all three failed there | windows closed 18 times under constant reading in TextEdit, Preview and Finder (`--pull FILE closing`): no fault, but there was none before the fix either | partly: the fault itself was only ever seen in Chrome |
 | Keeps clicking something that moves | `quick-*`, over 700 a minute | targets with words, a second look by the rules | partly: one page only |
 | Games: 2048, Tetris, Minecraft | `day-setup`, earlier runs | | partly: no attack |
 | Videos: what happens, what is said, find a moment | earlier runs, see `findings/trials.md` | | partly: no attack, not run on this version |

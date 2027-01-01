@@ -906,7 +906,7 @@ struct Chrome {
 impl Chrome {
     /// What the front window is, as its mark. None: there is no window.
     fn front(&self, app: &OtherApp) -> Result<Option<WindowMark>, String> {
-        let tree = self.reader.read(app, LIMITS).map_err(|problem| problem.message())?;
+        let tree = self.reader.read(app, LIMITS).map_err(|problem| format!("its window: {}", problem.message()))?;
         Ok(tree.window.and_then(|_| self.reader.window_read(app)))
     }
 }
@@ -924,8 +924,8 @@ impl runner::Browsing for Chrome {
     fn close_window(&mut self) -> Result<bool, String> {
         let (_, app) = self.up.as_ref().ok_or("no browser")?;
         let Some(before) = self.front(app)? else { return Ok(false) };
-        MacApps.activate(app).map_err(|problem| problem.message())?;
-        let item = self.reader.menu_item(app, &["File".into(), "Close Window".into()]).map_err(|problem| problem.message())?;
+        MacApps.activate(app).map_err(|problem| format!("to the front: {}", problem.message()))?;
+        let item = self.reader.menu_item(app, &["File".into(), "Close Window".into()]).map_err(|problem| format!("its menu: {}", problem.message()))?;
         let item = item.ok_or("no way to close a window")?;
         self.reader.perform(&item, helios_platform::Action::Press).map_err(|problem| problem.message())?;
         let now = runner::wait_for(LOADS, || self.front(app), |now| *now != Ok(Some(before)));

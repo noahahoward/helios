@@ -16,6 +16,7 @@ feature or a visible change in how something works, the first only for a rewrite
 - Fixed: "open the comments of the top story" sometimes opened the story and said that it was the comments. What you name is opened now, and not the thing it belongs to.
 - Fixed: a command in the menus of an app is found also if it is called almost so, such as "New Track" and "New Tracks". "Make me a beat" had given up over that before its first
   track. A part of a song that goes round and round is switched off while Helios plays, and on again afterwards.
+- Fixed: right after a window had closed, Helios could say that the app is not on this computer. It looks again now.
 - Fixed: a field to search with was not seen if a very long list came before it, such as the loops of GarageBand.
 - Fixed: if two things in a window have the same name, what you drag lands on the one where it can be put, such as the lane of a track and not its head full of knobs.
 

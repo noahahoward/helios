@@ -19,7 +19,7 @@ if [ -f "$(dirname "$0")/../App/update-signers" ] && [ ! -f "$app/Contents/Resou
   echo "App/update-signers is not in it, so its updates would not be checked." >&2; bad=1
 fi
 # Only debug builds have these.
-tests='HELIOS_LAB|HELIOS_REPLAY|HELIOS_KEPT_PAGES|REPLAYED: |KEPT PAGES: |SELF FRESH|HELIOS_TRIAL_SECONDS|helios-trial-|helios --trial|helios --mac|helios-fixture|safe-password|kinds:'
+tests='HELIOS_LAB|HELIOS_REPLAY|HELIOS_KEPT_PAGES|REPLAYED: |KEPT PAGES: |SELF FRESH|HELIOS_TRIAL_SECONDS|helios-trial-|helios-drag-|helios --trial|helios --mac|helios-fixture|safe-password|kinds:'
 for program in "$app/Contents/MacOS/"* "$app/Contents/Helpers/"*; do
   [ -f "$program" ] || continue
   found=$(LC_ALL=C grep -aoE -- "$tests" "$program" | sort -u | tr '\n' ' ')

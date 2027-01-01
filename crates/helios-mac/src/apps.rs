@@ -30,6 +30,10 @@ fn running(app: &App) -> Result<objc2::rc::Retained<NSRunningApplication>> {
     let gone = || Problem::about(ErrorCode::AppNotFound, &app.name);
     NSRunningApplication::runningApplicationWithProcessIdentifier(app.pid.try_into().map_err(|_| gone())?).ok_or_else(gone)
 }
+/// Asked anew each time: macOS keeps nothing of an app that has ended.
+pub(crate) fn runs(app: &App) -> bool {
+    autoreleasepool(|_| running(app).is_ok_and(|app| !app.isTerminated()))
+}
 
 const FOLDERS: [&str; 4] = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities"];
 

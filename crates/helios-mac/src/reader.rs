@@ -1395,9 +1395,21 @@ impl MacReader {
     }
 }
 
-impl ScreenReader for MacReader {
-    fn read(&self, app: &App, limits: Limits) -> Result<Tree> {
-        let gone = || Problem::about(ErrorCode::AppNotFound, &app.name);
+/// Reads again while the window goes away under the reading. Any other fault is told at once, and so is one of an app that has ended.
+fn until_it_stands<T>(mut read: impl FnMut() -> Result<T>, runs: impl Fn() -> bool) -> Result<T> {
+    const TRIES: u32 = 10;
+    for _ in 1..TRIES {
+        match read() {
+            Err(problem) if problem.code == ErrorCode::TargetGone && runs() => std::thread::sleep(Duration::from_millis(40)),
+            told => return told,
+        }
+    }
+    read()
+}
+
+impl MacReader {
+    fn read_once(&self, app: &App, limits: Limits) -> Result<Tree> {
+        let gone = || Problem::about(ErrorCode::TargetGone, &app.name);
         let root = Ax::app(app.pid).ok_or_else(gone)?;
         woken().used(app.pid, Instant::now());
         self.windows().read = None;
@@ -1548,6 +1560,12 @@ impl ScreenReader for MacReader {
             }
         }
         Ok(tree)
+    }
+}
+
+impl ScreenReader for MacReader {
+    fn read(&self, app: &App, limits: Limits) -> Result<Tree> {
+        until_it_stands(|| self.read_once(app, limits), || crate::apps::runs(app))
     }
 
     fn document(&self, app: &App) -> Option<std::path::PathBuf> {
@@ -1891,6 +1909,46 @@ fn read_instead<T>(sheet: Option<T>, window: T) -> (T, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// macOS still names a window for a moment after it has closed, and nothing in it answers any more.
+    #[test]
+    fn a_window_that_closes_while_it_is_read_is_not_an_app_that_is_missing() {
+        let gone = || Problem::about(ErrorCode::TargetGone, "Notes");
+        let (mut left, mut tries) = (2, 0);
+        let mut closes = || {
+            tries += 1;
+            left -= 1;
+            if left >= 0 { Err(gone()) } else { Ok("the window behind it") }
+        };
+        assert_eq!(until_it_stands(&mut closes, || true).unwrap(), "the window behind it");
+        assert_eq!(tries, 3);
+
+        let mut tries = 0;
+        let never = until_it_stands(
+            || {
+                tries += 1;
+                Err::<(), _>(gone())
+            },
+            || true,
+        );
+        assert_eq!(never.unwrap_err().code, ErrorCode::TargetGone, "the app is there, so nobody may say that it is not");
+        assert!((2..=20).contains(&tries), "it ends: {tries}");
+    }
+
+    #[test]
+    fn only_a_window_that_has_gone_from_an_app_that_runs_is_read_again() {
+        for (code, runs) in [(ErrorCode::TargetGone, false), (ErrorCode::ControlNotAllowed, true), (ErrorCode::VaultInFront, true)] {
+            let mut tries = 0;
+            let told = until_it_stands(
+                || {
+                    tries += 1;
+                    Err::<(), _>(Problem::new(code))
+                },
+                || runs,
+            );
+            assert_eq!((told.unwrap_err().code, tries), (code, 1));
+        }
+    }
 
     #[test]
     fn a_sheet_is_read_in_place_of_its_window_and_that_is_told() {

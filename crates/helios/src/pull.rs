@@ -1,9 +1,9 @@
-//! `helios --pull REPORT [files]`: the same drag on the practice page in many ways, without a model, to find out what the dragging of macOS itself needs. Once an app
+//! `helios --pull REPORT [files|closing]`: the same drag on the practice page in many ways, without a model, to find out what the dragging of macOS itself needs. Once an app
 //! has begun such a drag the system carries it on, and a page only hears of it. Debug builds only; start it with `open`, and keep the hands off the mouse.
 use crate::trial;
 use helios_core::Point;
 use helios_mac::{MacApps, MacReader};
-use helios_platform::{App, Apps, Held, Input, Limits, ScreenReader};
+use helios_platform::{App, Apps, Held, Input, Limits, Role, ScreenReader};
 use std::{error::Error, fs, thread, time::Duration};
 
 const LIMITS: Limits = Limits { visited: 3000, listed: 400, depth: 40, children: 200, total: Duration::from_secs(2) };
@@ -110,8 +110,63 @@ fn files(input: &dyn Input, file: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Reads the front window over and over while it closes, in three apps. A window that goes away under the reading may never look like an app that is missing.
+fn closing(file: &str) -> Result<(), String> {
+    let (reader, mut report) = (MacReader::default(), String::new());
+    let folder = std::env::temp_dir().join(format!("helios-drag-closing-{}", std::process::id()));
+    fs::create_dir_all(&folder).map_err(|problem| problem.to_string())?;
+    for (id, kind) in [("com.apple.TextEdit", "txt"), ("com.apple.Preview", "pdf"), ("com.apple.finder", "")] {
+        let find = || MacApps.running().into_iter().find(|app| app.id.0 == id);
+        let was_open = find().is_some();
+        let (mut closed, mut fine, mut faults) = (0, 0, vec![]);
+        for round in 0..6 {
+            let name = format!("helios-drag-closing-{round}");
+            let it = if kind.is_empty() { folder.join(&name) } else { folder.join(format!("{name}.{kind}")) };
+            let made = match kind {
+                "" => fs::create_dir_all(&it),
+                "pdf" => fs::write(&it, PAGE),
+                _ => fs::write(&it, "This window closes."),
+            };
+            made.map_err(|problem| problem.to_string())?;
+            MacApps.open_file(&it).map_err(|problem| problem.message())?;
+            // Only a window of this trial is ever closed.
+            let ours = || find().and_then(|app| Some((reader.read(&app, LIMITS).ok()?, app))).filter(|(tree, _)| is_called(tree, &name));
+            let Some((tree, app)) = crate::runner::wait_for(Duration::from_secs(5), ours, Option::is_some) else { continue };
+            let Some(close) = tree.elements.iter().find(|one| one.role == Role::Button && one.label == "Close window") else { continue };
+            thread::sleep(Duration::from_millis(300));
+            _ = reader.perform(close, helios_platform::Action::Press);
+            let pressed = std::time::Instant::now();
+            while pressed.elapsed() < Duration::from_millis(700) {
+                match reader.read(&app, LIMITS) {
+                    Ok(_) => fine += 1,
+                    Err(problem) => faults.push(format!("{} ms: {}", pressed.elapsed().as_millis(), problem.message())),
+                }
+            }
+            closed += usize::from(ours().is_none());
+        }
+        report += &format!("{id}: {closed} of 6 closed, {fine} looks fine, {} not {faults:?}\n", faults.len());
+        _ = fs::write(file, &report);
+        if let Some(app) = find().filter(|_| !was_open) {
+            _ = MacApps.quit(&app);
+        }
+    }
+    fs::remove_dir_all(&folder).map_err(|problem| problem.to_string())
+}
+fn is_called(tree: &helios_platform::Tree, name: &str) -> bool {
+    tree.window.as_ref().is_some_and(|window| window.title.starts_with(name))
+}
+/// One empty page.
+const PAGE: &str = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n";
+
 pub fn run() -> Result<(), Box<dyn Error>> {
     let file = std::env::args().nth(2).ok_or("helios --pull REPORT")?;
+    if std::env::args().nth(3).as_deref() == Some("closing") {
+        let work = thread::spawn(move || closing(&file));
+        while !work.is_finished() {
+            helios_mac::run_main_loop(Duration::from_millis(20));
+        }
+        return work.join().map_err(|_| "it broke")?.map_err(Into::into);
+    }
     let input = crate::parts::input()?;
     if std::env::args().nth(3).as_deref() == Some("files") {
         let work = thread::spawn(move || files(input.as_ref(), &file));
