@@ -1,10 +1,11 @@
 //! Puts a film player at the very frame that was found, the way a person does it: by its time line, and from there frame by frame with the arrow
 //! keys. Its own frame counter says where it stands. The time line alone only goes to a place nearby.
-use super::{BETWEEN_LOOKS, Hand, seconds_in};
+use super::{Hand, seconds_in};
 use helios_actions::Combo;
-use helios_core::{Epoch, ErrorCode, Problem, Result, StopToken};
+use helios_core::{Epoch, ErrorCode, Point, Problem, Result, StopToken};
 use helios_platform::{Action as Native, App, Element, Role, State, Value};
 use std::{
+    cell::Cell,
     path::Path,
     thread,
     time::{Duration, Instant},
@@ -23,10 +24,16 @@ pub enum Stands {
 
 /// So long a player may take to go to another place.
 const GOES_THERE: Duration = Duration::from_millis(2000);
+/// So long the switch between time and frames may take.
+const SWITCHES: Duration = Duration::from_millis(1000);
+/// So long after a step the player still draws the picture before.
+const FOLLOWS: Duration = Duration::from_millis(120);
 /// So many frames are gone one by one at most. Ten seconds of a usual film.
 const MOST_STEPS: u64 = 600;
 /// So many key presses at a time. In between it is looked whether the user has taken over.
 const AT_ONCE: u64 = 20;
+/// So long all of it may take. It ends near the frame then.
+const MOST_TIME: Duration = Duration::from_secs(8);
 /// So often the way is corrected.
 const CORRECTIONS: usize = 4;
 
@@ -92,7 +99,7 @@ impl Hand {
         }
         let _ = self.apps.activate(app);
         self.reader.wake(app);
-        let mut elements = all()?;
+        let elements = all()?;
         if let Some(playing) = what_plays(&elements) {
             if !may_go_on()? {
                 return Ok(Stands::No);
@@ -100,13 +107,33 @@ impl Hand {
             self.reader.perform(playing, Native::Press)?;
         }
         let Some(line) = time_line(&elements).cloned() else { return Ok(Stands::No) };
-        // It shows the time, and for a moment it shows the number of the frame instead.
-        let switch = counter(&elements).filter(|_| frame.is_some() && frame_shown(&elements).is_none()).cloned();
-        if let Some(switch) = &switch {
-            if !may_go_on()? {
-                return Ok(Stands::No);
+        // QuickTime steps with the arrow keys only while it shows the time, and says which frame it is only while it does not. So the number is looked at
+        // for a moment, and at the end it shows again what the user had.
+        let had_frames = frame_shown(&elements).is_some();
+        let can_count = frame.is_some() && counter(&elements).is_some();
+        // False if it does not react.
+        let shows_frames = |wanted: bool| {
+            let end = Instant::now() + SWITCHES;
+            let mut is_pressed = false;
+            while Instant::now() < end {
+                let now = all()?;
+                if frame_shown(&now).is_some() == wanted {
+                    return Ok(true);
+                }
+                if !is_pressed {
+                    let Some(switch) = counter(&now) else { return Ok(false) };
+                    if !may_go_on()? {
+                        return Ok(false);
+                    }
+                    self.reader.perform(switch, Native::Press)?;
+                    is_pressed = true;
+                }
+                thread::sleep(Duration::from_millis(40));
             }
-            self.reader.perform(switch, Native::Press)?;
+            Ok::<_, Problem>(false)
+        };
+        if can_count && !shows_frames(false)? {
+            return Ok(Stands::No);
         }
         if !may_go_on()? {
             return Ok(Stands::No);
@@ -121,37 +148,35 @@ impl Hand {
             thread::sleep(Duration::from_millis(40));
             stands = if is_near() { Stands::Near } else { Stands::No };
         }
-        if let Some(wanted) = frame.filter(|_| stands == Stands::Near) {
+        if let Some(wanted) = frame.filter(|_| can_count && stands == Stands::Near) {
+            let middle = line.frame.center();
+            let (pointer, side, until) = (self.fingers.pointer(), Cell::new(0.0), Instant::now() + MOST_TIME);
             let shown = || {
-                // The number follows the picture a little later. Twice the same one counts.
-                let (end, mut last) = (Instant::now() + GOES_THERE, None);
-                while Instant::now() < end {
-                    self.signal.check(stop)?;
-                    thread::sleep(BETWEEN_LOOKS / 2);
-                    let now = frame_shown(&all()?);
-                    if now.is_some() && now == last {
-                        return Ok(now);
-                    }
-                    last = now;
+                if !may_go_on()? || Instant::now() > until {
+                    return Ok(None);
                 }
-                Ok(None)
+                // The player renews the number only while its bar can be seen, and that is while the mouse moves over the film.
+                side.set(4.0 - side.get());
+                self.fingers.hover(Point { x: middle.x + side.get(), y: middle.y }, epoch)?;
+                thread::sleep(FOLLOWS);
+                let number = if shows_frames(true)? { frame_shown(&all()?) } else { None };
+                Ok(number.filter(|_| shows_frames(false).unwrap_or_default()))
             };
             let press = |forward: bool, times: u8| {
                 // The keys go to whatever is in front.
-                if !may_go_on()? || self.apps.front().map(|front| front.pid) != Some(app.pid) {
+                if !may_go_on()? || Instant::now() > until || self.apps.front().map(|front| front.pid) != Some(app.pid) {
                     return Ok(false);
                 }
                 let key = Combo::parse(if forward { "right" } else { "left" }).ok_or_else(|| Problem::new(ErrorCode::Unsupported))?;
                 self.fingers.press(&key, times, epoch).map(|()| true)
             };
             stands = steps_to(wanted, &shown, &press)?;
-        }
-        // As the user had it.
-        if switch.is_some() && may_go_on()? {
-            elements = all()?;
-            if let Some(switch) = counter(&elements).filter(|_| frame_shown(&elements).is_some()) {
-                self.reader.perform(switch, Native::Press)?;
+            if may_go_on()? {
+                self.fingers.hover(pointer, epoch)?;
             }
+        }
+        if can_count && had_frames {
+            shows_frames(true)?;
         }
         Ok(stands)
     }
@@ -162,7 +187,7 @@ mod tests {
     use super::*;
     use helios_core::Rect;
     use helios_test::control;
-    use std::cell::{Cell, RefCell};
+    use std::cell::RefCell;
 
     fn at(element: Element, x: f64, width: f64) -> Element {
         Element { frame: Rect { x, width, ..element.frame }, ..element }

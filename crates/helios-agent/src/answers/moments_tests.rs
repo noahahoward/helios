@@ -172,3 +172,18 @@ fn a_frame_is_counted_as_players_count() {
         assert_eq!(frame_at(&reel(), at, stop), Some(frame), "{at}");
     }
 }
+
+/// Seen in the first tries: eight seconds of one place were named, and it was taken for three places. The clear one came later in the film.
+#[test]
+fn of_several_places_the_clearest_is_taken() {
+    let fits = |words: &str| format!(r#"{{"seen":"{words}","fits":true}}"#);
+    let (one, other) = (fits("an arm"), fits("both arms wide"));
+    let near = |at: f64| format!(r#"{{"seen":"?","numbers":[{at}]}}"#);
+    let (first, second) = (near(20.2), near(50.4));
+    let script = |choice: &'static str| vec![r#"{"seen":"?","numbers":[20,21,22,23,24,50]}"#, &first, &one, &second, &other, choice];
+    let (found, asked) = finds(&reel(), ("he spreads his arms", false), &script(r#"{"seen":"?","numbers":[2]}"#));
+    assert_eq!(found.map(|found| (found.at, found.seen)), Some((50.4, "both arms wide".into())));
+    assert!(asked[5].contains("Picture 1:") && asked[5].contains("Picture 2:"), "{}", asked[5]);
+    let (found, _) = finds(&reel(), ("he spreads his arms", false), &script(r#"{"seen":"?","numbers":[9]}"#));
+    assert_eq!(found.map(|found| found.at), Some(20.2), "a picture that is not there chooses nothing");
+}
