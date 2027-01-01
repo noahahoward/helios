@@ -698,7 +698,8 @@ impl Seat<'_> {
         };
         let all = scene.choices().any;
         let mut fits = all.iter().filter(|id| !wanted.is_empty() && scene.element(id).as_ref().is_some_and(is_it));
-        fits.next().filter(|_| fits.next().is_none()).cloned()
+        // A list of languages has the usual ones once more at its top. Both mean the same, as with nothing else.
+        fits.next().filter(|_| fits.next().is_none() || helios_actions::words::is_a_language(label)).cloned()
     }
 
     /// Whether the tab in front is called this.

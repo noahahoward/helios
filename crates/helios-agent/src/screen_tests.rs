@@ -2337,9 +2337,13 @@ fn a_click_on_a_tab_has_closed_nothing() {
 fn a_word_that_stands_there_once_can_be_clicked_if_nothing_else_is_called_that() {
     let word = |label: &str, place| Element { in_page: true, page: "https://wiki.example/Everest".into(), ..control(Role::Text, label, place) };
     let plan = in_one_go("It is in German.", &[r#"{"do":"click","label":"Deutsch"}"#], "done");
-    for (words, clicks) in [(vec![word("Deutsch", 0), word("Español", 1)], 1), (vec![word("Deutsch", 0), word("Deutsch", 1)], 0)] {
-        let b = plans("word", words, &[&plan, &plan, &says("I cannot."), &says("I cannot.")]);
-        b.approvals.free_if(|| true); // what the rules say to it is tested with them
+    let twice = in_one_go("Opened it.", &[r#"{"do":"click","label":"Oslo"}"#], "done");
+    for (plan, words, clicks) in [
+        (&plan, vec![word("Deutsch", 0), word("Español", 1)], 1),
+        (&plan, vec![word("Deutsch", 0), word("Español", 1), word("Deutsch", 2)], 1),
+        (&twice, vec![word("Oslo", 0), word("Oslo", 1)], 0),
+    ] {
+        let b = plans("word", words, &[plan, plan, &says("I cannot."), &says("I cannot.")]);
         from_here(&b, "show me this in german");
         let asked = b.asked();
         let was_missing = asked.iter().any(|asked| asked.contains("nothing on the screen is called that"));

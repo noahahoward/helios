@@ -352,7 +352,9 @@ fn press<'a>(facts: &Facts<'a>, target: Option<&'a Target>) -> Vec<Effect<'a>> {
     if matches!(target.role, Role::MenuItem | Role::SeenText) && is(&target.label, words::PASTE) {
         return vec![if is_finder(facts) { Land } else { Paste }];
     }
-    let mut all = vec![Press(name(target))];
+    // Words that a page shows are only read, and nobody clicks on them but to have something done. Then they say what a button would say.
+    let role = if facts.in_web_page && matches!(target.role, Role::Text | Role::Heading) { Role::SeenText } else { target.role };
+    let mut all = vec![Press(Name { role, ..name(target) })];
     all.extend((target.role == Role::Symbol).then_some(Anything));
     if let Some(save) = facts.save.filter(|_| !target.role.is_content() && !is(&target.label, "cancel|new folder")) {
         all.push(Save(save.name.into()));
@@ -604,6 +606,7 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
         || in_page
             && all.iter().all(|name| {
                 is(words::without_key(name), words::PAGE_HARMLESS)
+                    || words::is_a_language(name)
                     || is_channel(name)
                     || is_about_cookies(name)
                     || ends_cookies(name) && !(agrees(name) && asks_more())

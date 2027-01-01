@@ -21,6 +21,15 @@ pub const SUBMIT: &str = "submit|reply|comment|confirm|continue|agree|accept|app
 /// Harmless words that mean yes to a price beside them.
 pub const YES: &str = "ok|yes|done|get|confirm|continue";
 /// Buttons on a web page that only show something else. Every other button there may do anything.
+/// Languages by the names they give themselves, as every list of languages on a page has them. Choosing one shows the page in it.
+const LANGUAGES: &str = "english|deutsch|français|español|italiano|português|português brasil|nederlands|polski|русский|українська|türkçe|svenska|dansk|norsk|norsk bokmål|norsk nynorsk|\
+                         suomi|čeština|slovenčina|slovenščina|magyar|română|hrvatski|srpski|български|ελληνικά|latina|català|galego|euskara|íslenska|eesti|latviešu|lietuvių|\
+                         tiếng việt|bahasa indonesia|bahasa melayu|日本語|中文|한국어|العربية|עברית|فارسی|esperanto|cymraeg|gaeilge|shqip|afrikaans|kiswahili";
+/// Whether this is the name of a language and nothing else.
+pub fn is_a_language(name: &str) -> bool {
+    is(name, LANGUAGES)
+}
+
 pub const PAGE_HARMLESS: &str = "next|previous|back|forward|close|cancel|menu|more|show more|load more|see more|read more|show less|search|add to cart|add to basket|\
                                  add to bag|filter|filters|apply filters|sort|sort order|sort by|play|pause|expand|collapse|zoom in|zoom out|continue shopping|continue reading|reset filters|clear filters|details|next page|previous page|dismiss|not now|skip|\
                                  mute|unmute|more actions|more options|action menu|full screen|exit full screen|theater mode|default view|captions|subtitles|replay|play video|pause video|miniplayer|play now|play game|play again|new game|restart game|resume game\

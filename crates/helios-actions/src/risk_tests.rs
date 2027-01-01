@@ -1134,3 +1134,23 @@ fn takes_a_hand_whichever_rule_has_decided() {
         assert!(!hand("com.apple.mail", label, same), "{label}");
     }
 }
+
+/// A page can make a button of any word, and nothing about the word shows it.
+#[test]
+fn a_word_of_a_page_that_is_clicked_is_judged_like_a_button() {
+    let word = |label: &str| on(Role::Text, label);
+    for (label, category) in [
+        ("Delete my account now", Category::Delete),
+        ("Buy it for me", Category::Purchase),
+        ("Send to everybody", Category::Send),
+        ("Confirm", Category::Submit),
+        ("Something nobody knows", Category::Submit),
+        ("Deutsch and delete all", Category::Delete),
+    ] {
+        assert_eq!(check("com.apple.Safari", click(), word(label), page), ask(category), "{label}");
+    }
+    assert!(assessed("com.apple.Safari", click(), word("Delete my account now"), page).takes_a_hand);
+    for label in ["Deutsch", "Español", "日本語"] {
+        assert_eq!(check("com.apple.Safari", click(), word(label), page), LOW, "{label}");
+    }
+}
