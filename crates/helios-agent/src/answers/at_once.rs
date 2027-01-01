@@ -9,6 +9,7 @@ use helios_core::{ErrorCode, Json, Problem, StopToken};
 use helios_engine::{Form, Message, Speaker};
 use helios_platform::App;
 use std::{
+    sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
@@ -165,6 +166,36 @@ pub(super) fn read(reply: &str) -> Option<Plan> {
             _ => return None,
         },
     })
+}
+
+/// The steps that are complete in what the model has written so far. None if one of them makes no sense: then nothing more of it counts.
+pub(super) fn begun(reply: &str) -> Option<Vec<Planned>> {
+    const LIST: &str = r#""steps":["#;
+    let Some((head, mut rest)) = reply.split_once(LIST).filter(|(head, _)| head.starts_with(r#"{"kind":"use","#)) else { return Some(vec![]) };
+    let mut steps = vec![];
+    // What stands inside quotes can hold any bracket.
+    while let Some(from) = rest.find('{').filter(|from| rest[..*from].trim_matches([' ', ',', '\n', '\r', '\t']).is_empty()) {
+        let (mut in_quotes, mut is_escaped) = (false, false);
+        let end = rest[from..].char_indices().find(|(_, sign)| {
+            match sign {
+                _ if is_escaped => is_escaped = false,
+                '\\' => is_escaped = in_quotes,
+                '"' => in_quotes = !in_quotes,
+                _ => {}
+            }
+            *sign == '}' && !in_quotes
+        });
+        let Some((end, _)) = end else { break };
+        // By the same reading as the whole, so that nothing counts here that would not count there.
+        let one = &rest[from..=from + end];
+        steps.extend(read(&format!(r#"{{"kind":"use","say":"","steps":[{one}],"then":"done"}}"#))?.steps);
+        rest = &rest[from + end + 1..];
+        if steps.len() > 10 {
+            return None; // more than the form allows, from a server that does not keep to it
+        }
+    }
+    debug_assert!(head.len() < reply.len());
+    Some(steps)
 }
 
 /// What came of it.
@@ -358,10 +389,32 @@ impl Answers {
             messages.push(Message::new(Speaker::User, format!("{before}The user says: {order}{so_far}")));
             let form = Form { start: START.into(), rules: GRAMMAR.into(), schema: SCHEMA.into() };
             let looked = began.elapsed();
-            let reply = engine.ask(&messages, LONGEST, &form, (&self.signal, stop), &mut |_| ())?.text;
-            self.journal.note(&engine.name(), || {
-                format!("(plans ahead, looked {looked:.1?}, decided {:.1?}{}) {reply}", began.elapsed() - looked, if was_read { ", read before" } else { "" })
+            // The first step is carried out while the model still writes the next one.
+            let (give, steps) = mpsc::channel::<Planned>();
+            let (round, reply) = thread::scope(|scope| {
+                let writes = scope.spawn(|| {
+                    let (give, mut given) = (give, 0);
+                    let mut is_sound = true;
+                    let reply = engine.ask(&messages, LONGEST, &form, (&self.signal, stop), &mut |so_far| {
+                        let steps = if is_sound { begun(so_far) } else { return };
+                        is_sound = steps.is_some();
+                        for step in steps.into_iter().flatten().skip(given) {
+                            given += 1;
+                            _ = give.send(step);
+                        }
+                    });
+                    (reply, began.elapsed())
+                });
+                let round = self.carry_out_plan(engine, seat, steps, by_user, find, (&mut done, &mut settled, record, report), stop);
+                (round, writes.join())
             });
+            let (reply, decided) = reply.map_err(|_| Problem::new(ErrorCode::EngineCrashed))?;
+            let reply = reply?.text;
+            self.journal.note(&engine.name(), || {
+                format!("(plans ahead, looked {looked:.1?}, decided {:.1?}{}) {reply}", decided - looked, if was_read { ", read before" } else { "" })
+            });
+            let round = round?;
+            // What was begun has been done, also if the rest of it makes no sense. Then the slower way goes on from there.
             let Some(plan) = read(&reply) else { break };
             if plan.steps.is_empty() {
                 // After something was done, this means that nothing is missing. At the beginning it means that it does not know how.
@@ -370,7 +423,6 @@ impl Answers {
                 }
                 break;
             }
-            let round = self.carry_out_plan(engine, seat, &plan, by_user, find, (&mut done, &mut settled, record, report), stop)?;
             // "Show me the issues and then go back" needs two steps at least. With fewer, a part was forgotten, and it has to look once more.
             let has_all = done.len() >= looks::orders(order).len();
             if round.is_whole && round.is_clear && has_all && plan.then == Then::Done {
@@ -434,7 +486,7 @@ impl Answers {
         &self,
         engine: &Engine,
         seat: &mut Seat,
-        plan: &Plan,
+        steps: mpsc::Receiver<Planned>,
         by_user: &str,
         find: &dyn Fn(&str) -> Option<String>,
         (done, settled, record, report): (&mut Vec<String>, &mut Vec<Switched>, &mut Record, &dyn Fn(Phase)),
@@ -447,7 +499,8 @@ impl Answers {
         let mut menu: Option<String> = None;
         // Whoever looks once more must not take back what the same order has just brought about. Within one plan it may be meant.
         let before = settled.clone();
-        for (number, planned) in plan.steps.iter().enumerate() {
+        for (number, planned) in steps.iter().enumerate() {
+            let planned = &planned;
             self.signal.check(stop)?;
             if seat.work.was_told_no() || seat.instead(by_user).is_some() || !seat.may_go_on(stop) {
                 return Ok(Round::default());

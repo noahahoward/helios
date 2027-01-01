@@ -67,3 +67,25 @@ fn the_schema_says_what_a_step_is() {
         assert!(schema.contains(word), "{word}");
     }
 }
+
+/// The first step can begin while the model still writes the second. Only what is complete counts, and nothing if it is for something else.
+#[test]
+fn steps_are_known_as_soon_as_they_are_complete() {
+    let whole =
+        r#"{"kind":"use","say":"Paused \"it\".","steps":[{"do":"click","label":"Pause }] (k)"},{"do":"press","keys":"cmd+t","times":1}],"then":"done"}"#;
+    let (mut last, mut seen) = (0, vec![]);
+    for end in (0..=whole.len()).filter(|end| whole.is_char_boundary(*end)) {
+        let steps = begun(&whole[..end]).expect("nothing in it is wrong");
+        assert!(steps.len() >= last, "a step never goes away again");
+        if steps.len() > last {
+            seen.push(whole[..end].chars().last().unwrap());
+        }
+        last = steps.len();
+    }
+    assert_eq!(seen, ['}', '}'], "each in the moment in which it is complete");
+    assert_eq!(begun(whole).unwrap(), read(whole).unwrap().steps);
+    for none in ["", r#"{"kind":"talk"}"#, r#"{"kind":"us"#, r#"{"kind":"game","steps":[{"do":"click","label":"A"}]"#] {
+        assert_eq!(begun(none).unwrap(), vec![], "{none}");
+    }
+    assert_eq!(begun(r#"{"kind":"use","say":"x","steps":[{"do":"delete_all"}"#), None, "what makes no sense ends it");
+}

@@ -2319,3 +2319,52 @@ fn a_planned_page_asks_too_if_every_step_is_to_be_asked_about() {
     let (did, _, asked, _) = bench("plan-low-instead", crate::Answer::Instead("open example.org".into()));
     assert!(did.is_empty() && asked[1..].iter().any(|body| body.contains("open example.org")), "{asked:?}");
 }
+
+fn two_to_press() -> Vec<Element> {
+    [("Bold", 0), ("Italic", 1)].map(|(name, place)| Element { actions: vec![helios_platform::Action::Press], ..control(Role::Checkbox, name, place) }).into()
+}
+
+/// Waits for that press while the model still writes, lets it write on, and says what was pressed by then. Reading the log empties it.
+fn pressed_early(b: &Bench, name: &str, before_it_goes_on: impl FnOnce()) -> Vec<String> {
+    let (limit, mut log) = (Instant::now() + Duration::from_secs(5), vec![]);
+    while !log.contains(&format!("press {name}")) && Instant::now() < limit {
+        thread::sleep(Duration::from_millis(5));
+        log.extend(b.screen.log());
+    }
+    before_it_goes_on();
+    b.engine.goes_on.store(true, std::sync::atomic::Ordering::SeqCst);
+    log
+}
+
+/// Nobody waits for the second step to be written before the first is done.
+#[test]
+fn the_first_step_is_done_while_the_second_is_still_being_written() {
+    let reply = r#"{"kind":"use","say":"Done both.","steps":[{"do":"click","label":"Bold"},⏸{"do":"click","label":"Italic"}],"then":"done"}"#;
+    let both = two_to_press();
+    let b = plans("streams", both, &[reply]);
+    for name in ["Bold", "Italic"] {
+        b.screen.on_press(name, move |world| world.find(name).unwrap().states.push(helios_platform::State::On));
+    }
+    thread::scope(|scope| {
+        let end = scope.spawn(|| from_here(&b, "click bold and then click italic"));
+        let early = pressed_early(&b, "bold", || ());
+        assert!(early.contains(&"press bold".into()) && !early.contains(&"press italic".into()), "{early:?}");
+        assert_eq!(end.join().unwrap(), done("Done both."));
+    });
+    assert!(b.screen.log().contains(&"press italic".into()));
+}
+
+/// A stop in the middle of writing ends both, and no later step begins.
+#[test]
+fn a_stop_while_the_plan_is_still_written_ends_all_of_it() {
+    let reply = r#"{"kind":"use","say":"Done both.","steps":[{"do":"click","label":"Bold"},⏸{"do":"click","label":"Italic"}],"then":"done"}"#;
+    let b = plans("streams-stop", two_to_press(), &[reply]);
+    b.screen.on_press("Bold", |world| world.find("Bold").unwrap().states.push(helios_platform::State::On));
+    thread::scope(|scope| {
+        let end = scope.spawn(|| from_here(&b, "click bold and then click italic"));
+        let early = pressed_early(&b, "bold", || b.signal.trip(helios_core::StopReason::Hotkey));
+        assert!(early.contains(&"press bold".into()), "or this proves nothing");
+        assert_eq!(end.join().unwrap(), Phase::Stopped);
+    });
+    assert!(!b.screen.log().contains(&"press italic".into()));
+}

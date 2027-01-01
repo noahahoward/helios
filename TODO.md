@@ -5,12 +5,10 @@ what has changed for the user goes into `CHANGELOG.md`.
 
 ## Wanted next
 
-Three ideas from [BUA Dive](https://github.com/AliSharjeell/BUADive) (MIT), to be built our own way on the planner:
+Ideas from [BUA Dive](https://github.com/AliSharjeell/BUADive) (MIT), to be built our own way on the planner:
 
 - [ ] **Begin while the user still speaks.** "Open YouTube and…" can open YouTube before the sentence is over. Only what is certain by then and does no harm:
       opening an app, a site or a tab. Never a click, a text or anything a rule asks about, and if the sentence ends differently, nothing of it counts.
-- [ ] **Do the first step while the second is still being written.** The steps of a plan come one after the other, so each can start as soon as it is
-      complete, by the same rules and checks as today. Saves about 0.3 s with every order of several steps.
 - [ ] **Change one's mind.** "Scratch that" drops what runs, "after that…" puts something behind it, and an order in between is done first and then the
       old one goes on where it was, after a new look at the screen.
 

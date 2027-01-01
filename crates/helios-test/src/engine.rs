@@ -27,6 +27,8 @@ pub struct ScriptedEngine {
     pub slow: Arc<Mutex<Option<String>>>,
     /// What it was asked, as sent.
     pub asked: Arc<Mutex<Vec<String>>>,
+    /// An answer with a "⏸" in it stops there while it is being written, until this is true.
+    pub goes_on: Arc<AtomicBool>,
     /// So many questions end in an error of the engine first.
     pub fails: Arc<std::sync::atomic::AtomicU32>,
 }
@@ -110,8 +112,17 @@ impl ScriptedEngine {
         if !runs.load(SeqCst) {
             return; // an engine that was ended says nothing any more
         }
-        let event = format!("data: {{\"choices\":[{{\"delta\":{{\"content\":{}}}}}]}}\n\ndata: [DONE]\n\n", Json::text(text));
-        let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\n\r\n{event}").as_bytes());
+        let event = |text: &str| format!("data: {{\"choices\":[{{\"delta\":{{\"content\":{}}}}}]}}\n\n", Json::text(text));
+        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n");
+        let mut pieces = text.split('⏸');
+        let _ = stream.write_all(event(pieces.next().unwrap_or_default()).as_bytes());
+        for piece in pieces {
+            while !self.goes_on.load(SeqCst) && runs.load(SeqCst) {
+                thread::sleep(Duration::from_millis(1));
+            }
+            let _ = stream.write_all(event(piece).as_bytes());
+        }
+        let _ = stream.write_all(b"data: [DONE]\n\n");
     }
 }
 
