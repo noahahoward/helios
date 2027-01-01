@@ -98,6 +98,8 @@ pub const STILL_AT_IT_EVERY: Duration = Duration::from_secs(30);
 /// A card that may be answered aloud is asked about again after so much silence, and so often.
 pub const ASKS_AGAIN_AFTER: Duration = Duration::from_secs(12);
 pub const ASKS_AGAIN: u32 = 2;
+/// So often it is begun anew if nothing of it could be heard.
+pub const READS_A_CARD: u32 = 3;
 /// Letters of what was heard that fit beside the orb. The newest are shown.
 pub const VOICE_WORDS: usize = 80;
 /// A question to the user that nobody answered ends after this time. That is never a yes.

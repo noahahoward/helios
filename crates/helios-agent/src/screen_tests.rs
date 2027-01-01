@@ -2275,6 +2275,38 @@ fn no_key_is_pressed_blind_in_an_app_that_was_just_opened() {
     assert!(!b.input.log().join(" ").contains("space"), "no key went out");
 }
 
+/// "Show me this in German": the plan clicked "216 languages" and then typed into the search field of the page, which has nothing to do with them.
+#[test]
+fn a_list_that_has_opened_is_looked_at_before_anything_old_is_used() {
+    let page = |role, label: &str, place| Element { actions: vec![helios_platform::Action::Press], ..control(role, label, place) };
+    let opens = |b: &Bench, labels: &'static [&'static str]| {
+        b.screen.on_press("216 languages", move |world| {
+            for (at, label) in labels.iter().enumerate() {
+                world.tree.elements.push(page(Role::Row, label, 4 + at as u16));
+            }
+        });
+    };
+    let window = || vec![page(Role::Button, "216 languages", 0), page(Role::Row, "Main page", 1)];
+    let guess = in_one_go("It is in German.", &[r#"{"do":"click","label":"216 languages"}"#, r#"{"do":"click","label":"Main page"}"#], "done");
+    let knows = in_one_go("It is in German.", &[r#"{"do":"click","label":"Deutsch"}"#], "done");
+    let b = plans("list", window(), &[&guess, &knows, &says("It is in German.")]);
+    opens(&b, &["Deutsch", "Español", "Français", "Italiano"]);
+    b.screen.on_press("Deutsch", |world| world.tree.elements.clear());
+    from_here(&b, "show me this in german");
+    let pressed: Vec<_> = b.screen.log().into_iter().filter(|line| line.starts_with("press ")).collect();
+    assert_eq!(pressed, ["press 216 languages", "press deutsch"]);
+    assert!(b.asked()[1].contains("Français"), "the second plan has seen the list");
+    // What stands in the list goes on at once, and a single new thing is no list.
+    let sure = in_one_go("It is in German.", &[r#"{"do":"click","label":"216 languages"}"#, r#"{"do":"click","label":"Deutsch"}"#], "done");
+    for (plan, labels, then) in [(&sure, &["Deutsch", "Español", "Français", "Italiano"][..], "press deutsch"), (&guess, &["Hint"][..], "press main page")] {
+        let b = plans("list-sure", window(), &[plan, &says("Done.")]);
+        opens(&b, labels);
+        from_here(&b, "show me this in german");
+        let pressed: Vec<_> = b.screen.log().into_iter().filter(|line| line.starts_with("press ")).collect();
+        assert_eq!(pressed, ["press 216 languages", then]);
+    }
+}
+
 /// A menu that has just opened may not listen yet. It closes all the same, and the field keeps what it had.
 #[test]
 fn a_choice_counts_only_if_the_field_shows_it() {

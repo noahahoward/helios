@@ -3,6 +3,7 @@ use super::*;
 use helios_actions::Category;
 use helios_agent::{Answer, Asks, Card, Reply, Sign};
 use helios_screens::{Fact, KeySign, TypedPart};
+use helios_voice::Heard;
 
 /// Between the card and the status display, in points.
 const CARD_GAP: f64 = 10.0;
@@ -136,17 +137,20 @@ impl App {
         self.card_aloud().filter(|(_, takes_a_hand)| !takes_a_hand).map(|(number, _)| number)
     }
 
-    /// Reads the card aloud if the talk began by voice and it was not read yet. That can fail: somebody speaks, or spoken replies are switched off.
+    /// Reads the card aloud if the talk began by voice. That can fail: somebody speaks, or spoken replies are switched off.
     pub(super) fn read_card(&self) {
-        let Some(card) = self.approvals.card().filter(|card| self.card_shown.get() == Some(card.number) && self.card_read.get() != Some(card.number)) else {
-            return;
-        };
+        let Some(card) = self.approvals.card().filter(|card| self.card_shown.get() == Some(card.number)) else { return };
         if let Asks::Approval(request) = &card.asks
             && self.model.borrow().began_aloud()
-            && self.say_exactly(helios_voice::Reply::Question, &words::card_aloud(request), true)
         {
-            self.card_read.set(Some(card.number));
+            let words = words::card_aloud(request);
+            self.say_with(helios_voice::Reply::Question, true, |control| control.read_card(card.number, &words, Instant::now()));
         }
+    }
+
+    /// How much of the card on the screen was heard by whoever began this talk by voice.
+    pub(super) fn card_heard(&self) -> Option<Heard> {
+        self.voice.as_ref()?.control.borrow().heard(self.card_shown.get()?)
     }
 
     /// The card on the screen in a talk that began by voice, which a spoken no may answer, and whether a yes takes a hand. It also does as long as
@@ -154,7 +158,8 @@ impl App {
     pub(super) fn card_aloud(&self) -> Option<(u64, bool)> {
         let card = self.approvals.card().filter(|card| self.card_shown.get() == Some(card.number))?;
         let Asks::Approval(request) = &card.asks else { return None };
-        self.model.borrow().began_aloud().then(|| (card.number, request.takes_a_hand() || self.card_read.get() != Some(card.number)))
+        let was_heard = self.card_heard().is_some_and(|heard| heard >= Heard::Beginning);
+        self.model.borrow().began_aloud().then(|| (card.number, request.takes_a_hand() || !was_heard))
     }
 
     /// In front of everything, with the keyboard. Not while the bar or a dialog stands over it.

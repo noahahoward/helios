@@ -1755,3 +1755,34 @@ fn what_is_certainly_for_helios_is_sorted_at_work_and_never_ignored() {
     assert_eq!(std::mem::take(&mut rig.orders), judge(1, "make it blue"));
     assert_eq!(rig.control.tick(rig.now + JUDGE_LIMIT), Some(Order::AddToTask("make it blue".into())));
 }
+
+/// A card was read when its sound has come out, and not when somebody has asked for it.
+#[test]
+fn a_card_counts_as_heard_only_when_its_sound_has_played() {
+    let reads = |rig: &mut Rig| {
+        assert!(rig.control.read_card(8, "Send this message? To: Anna. Shall I do it?", rig.now));
+        rig.pump();
+        assert_eq!((rig.control.heard(8), rig.control.heard(7)), (Some(Heard::Nothing), None));
+    };
+    let mut rig = Rig::new(true);
+    reads(&mut rig);
+    for heard in [Heard::Beginning, Heard::Beginning, Heard::All] {
+        rig.played();
+        assert_eq!(rig.control.heard(8), Some(heard));
+    }
+    // The loudspeaker fails in the middle: nobody knows what was heard.
+    let mut rig = Rig::new(true);
+    reads(&mut rig);
+    rig.played();
+    let done = rig.world.playing.lock().unwrap().remove(0);
+    done(Err(Problem::new(ErrorCode::AudioFailed)));
+    rig.pump();
+    assert_eq!(rig.control.heard(8), None);
+    // No sound comes at all, and nobody says so.
+    let mut rig = Rig::new(true);
+    reads(&mut rig);
+    for _ in 0..90 {
+        rig.sound(QUIET, 1_000);
+    }
+    assert_eq!(rig.control.heard(8), None);
+}

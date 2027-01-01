@@ -10,6 +10,7 @@ feature or a visible change in how something works, the first only for a rewrite
 - **A cursor in the colour of Helios** under your pointer, in place of the blue ring.
 - **The voice corner is no longer hit by accident.** Throw the mouse into the bottom right corner and stay there for half a second: the orb pulls itself out, the
   trackpad taps faster and faster, and when it comes free, Helios listens. Leave earlier and nothing happens. The microphone stays closed until then.
+- When a click opens a list, such as the languages of a page, Helios looks at the list before it goes on, and no longer guesses what comes next.
 
 ## 0.31.0 — 2027-01-01
 - **Yes by voice.** If you began by voice, Helios reads aloud what it wants to do and you can answer "yes" or "no". Only a clear yes counts, not "okay". If nobody

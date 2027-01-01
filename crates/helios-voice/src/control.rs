@@ -161,7 +161,24 @@ struct Speech {
     until: Instant,
 }
 
+/// A card that is read aloud, and how much of that has really been heard.
+struct Reading {
+    card: u64,
+    first: String,
+    last: String,
+    heard: Heard,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Heard {
+    Nothing,
+    /// What it is about.
+    Beginning,
+    All,
+}
+
 pub struct VoiceControl {
+    reading: Option<Reading>,
     arbiter: Arbiter,
     sound: Arc<dyn Sound>,
     listener: Box<dyn Listener>,
@@ -221,6 +238,7 @@ impl VoiceControl {
     ) -> Self {
         let now = Instant::now();
         Self {
+            reading: None,
             arbiter,
             sound,
             listener,
@@ -449,12 +467,26 @@ impl VoiceControl {
     /// Says this after what is still being said. Nothing while somebody else speaks; it is on the screen too.
     /// Ask `speaks` first whether it should be said at all.
     pub fn say(&mut self, answer: &str, now: Instant) {
-        self.say_exactly(&crate::readable(answer), now);
+        self.say_sentences(crate::sentences(&crate::readable(answer)), now);
     }
 
-    /// The same without leaving anything out, for what somebody is to allow. False if it is not said.
-    pub fn say_exactly(&mut self, text: &str, now: Instant) -> bool {
+    /// Reads a card, without leaving anything out. False if that cannot be done now.
+    pub fn read_card(&mut self, card: u64, text: &str, now: Instant) -> bool {
         let sentences = crate::sentences(text);
+        let Some((first, last)) = sentences.first().cloned().zip(sentences.last().cloned()) else { return false };
+        let is_said = self.say_sentences(sentences, now);
+        if is_said {
+            self.reading = Some(Reading { card, first, last, heard: Heard::Nothing });
+        }
+        is_said
+    }
+
+    /// How much of this card was heard. None if nobody has begun to read it, or if the sound has failed over it.
+    pub fn heard(&self, card: u64) -> Option<Heard> {
+        self.reading.as_ref().filter(|reading| reading.card == card).map(|reading| reading.heard)
+    }
+
+    fn say_sentences(&mut self, sentences: Vec<String>, now: Instant) -> bool {
         if sentences.is_empty() || self.somebody_speaks() || self.microphone == Microphone::Opening {
             return false;
         }
@@ -860,6 +892,7 @@ impl VoiceControl {
             self.release(now);
         }
         if self.speech.as_ref().is_some_and(|speech| now > speech.until) {
+            self.reading_failed();
             self.fall_silent(now);
             return Some(Order::Failed(Problem::new(ErrorCode::AudioFailed)));
         }
@@ -931,6 +964,7 @@ impl VoiceControl {
         match clip {
             Ok(clip) => speech.made = Some((sentence, clip)),
             Err(problem) => {
+                self.reading_failed();
                 self.fall_silent(now);
                 return Some(Order::Failed(problem));
             }
@@ -939,11 +973,25 @@ impl VoiceControl {
         None
     }
 
+    /// What was not heard to its end before the sound failed has to be read again.
+    fn reading_failed(&mut self) {
+        self.reading.take_if(|reading| reading.heard != Heard::All);
+    }
+
     fn played(&mut self, turn: u32, end: Result<()>, now: Instant) -> Option<Order> {
         let speech = self.speech.as_mut().filter(|speech| speech.turn == turn)?;
-        speech.playing = None;
+        let sentence = speech.playing.take();
         self.echo.ended(now);
+        if let (Ok(()), Some(sentence), Some(reading)) = (&end, sentence, &mut self.reading) {
+            let heard = match () {
+                () if sentence == reading.last => Heard::All,
+                () if sentence == reading.first => Heard::Beginning,
+                () => Heard::Nothing,
+            };
+            reading.heard = reading.heard.max(heard);
+        }
         if let Err(problem) = end {
+            self.reading_failed();
             self.fall_silent(now);
             return Some(Order::Failed(problem));
         }

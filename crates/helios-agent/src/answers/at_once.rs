@@ -9,6 +9,7 @@ use helios_core::{ErrorCode, Json, Problem, StopToken};
 use helios_engine::{Form, Message, Speaker};
 use helios_platform::App;
 use std::{
+    collections::HashSet,
     sync::{
         atomic::{AtomicBool, Ordering::SeqCst},
         mpsc,
@@ -86,6 +87,8 @@ const MOST_ROUNDS: usize = 4;
 const READS_AHEAD: Duration = Duration::from_secs(90);
 const LOOKS_EVERY: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 600 });
 const BETWEEN: Duration = Duration::from_millis(40);
+/// So many new things to choose from after a click mean that it has opened a list or a panel.
+const A_LIST: usize = 3;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Planned {
@@ -114,6 +117,14 @@ impl Planned {
     /// A click is judged like any other, with its card if it needs one.
     fn may_begin(&self) -> bool {
         matches!(self, Self::Click(_) | Self::OpenApp(_) | Self::Scroll { .. })
+    }
+
+    /// The control it is for, if it names one.
+    fn target(&self) -> Option<&str> {
+        match self {
+            Self::Click(name) | Self::Type { into: name, .. } => Some(name).filter(|name| !name.is_empty()).map(String::as_str),
+            _ => None,
+        }
     }
 
     /// For the model and for the log. What is typed is not repeated.
@@ -303,7 +314,7 @@ impl Ahead {
     /// Still the same window and page, but for small things that change all the time, such as a clock. What is pressed is looked up in the window as it
     /// is then, so an old clock does no harm.
     fn is_still(&self, now: &Self) -> bool {
-        let lines = |window: &Self| window.window.lines().map(str::to_string).collect::<std::collections::HashSet<_>>();
+        let lines = |window: &Self| window.window.lines().map(str::to_string).collect::<HashSet<_>>();
         let (old, new) = (lines(self), lines(now));
         let same = old.intersection(&new).count();
         self.pid == now.pid && self.place == now.place && same * 10 >= old.len().max(new.len()) * 9
@@ -556,6 +567,8 @@ impl Answers {
         let began = Instant::now();
         let has_doubts = |app: &str, label: &str, around: &str| self.second_look(engine, &doubt::Control { app, label, around }, stop);
         let (mut is_clear, mut is_elsewhere) = (true, false);
+        // What could be pressed before the last click, and where.
+        let mut before_click: Option<Choosable> = None;
         // The menu of choices that is open, by the name of its control.
         let mut menu: Option<String> = None;
         // Whoever looks once more must not take back what the same order has just brought about. Within one plan it may be meant.
@@ -582,6 +595,20 @@ impl Answers {
             // Space may start a film or stop it, and in an app nobody has seen yet it goes to whatever has the keyboard. So first a look.
             if is_elsewhere && matches!(planned, Planned::Press { keys, .. } if keys.is_bare()) {
                 return Ok(Round { is_whole: true, is_cut: true, ..Round::default() });
+            }
+            // The last click has opened a list, and this step is for something that stood there before: then the plan knew nothing of the list. "Show this in
+            // German" went on with the search field of the page after it had opened the languages.
+            if let Some(before) = before_click.take()
+                && menu.is_none()
+                && let Some(name) = planned.target()
+            {
+                self.has_seen(&seat.look(report, stop)?);
+                if choosable(seat).is_some_and(|now| now.has_opened_a_list_since(&before))
+                    && target(seat, planned).is_some_and(|label| before.labels.contains(&label))
+                {
+                    self.journal.note("helios", || format!("looks first: the click has opened a list, and \"{name}\" is not in it"));
+                    return Ok(Round { is_whole: true, is_cut: true, ..Round::default() });
+                }
             }
             is_elsewhere = match planned {
                 Planned::OpenApp(name) => !seat.is_in(name, find),
@@ -622,7 +649,9 @@ impl Answers {
                         thread::sleep(MENU_OPENS); // one that has just come up does not listen yet
                     }
                     menu = if let Planned::Click(label) = planned { Some(label.clone()) } else { None };
-                    let came = self.planned_step(seat, planned, number, (&has_doubts, record, report), stop);
+                    // What starts or stops something opens nothing.
+                    let keeps = if matches!(planned, Planned::Click(_)) && switch.is_none() { Some(&mut before_click) } else { None };
+                    let came = self.planned_step(seat, planned, number, keeps, (&has_doubts, record, report), stop);
                     // Only what opened a menu. Whether it did was seen before the click.
                     menu = menu.filter(|_| seat.pressed_a_choice());
                     match (came, open, planned) {
@@ -690,6 +719,7 @@ impl Answers {
         seat: &mut Seat,
         planned: &Planned,
         number: usize,
+        keeps: Option<&mut Option<Choosable>>,
         (has_doubts, record, report): (&crate::act::HasDoubts, &mut Record, &dyn Fn(Phase)),
         stop: StopToken,
     ) -> Result<(String, String, bool), Problem> {
@@ -726,6 +756,9 @@ impl Answers {
             self.signal.check(stop)?;
             thread::sleep(BETWEEN);
         };
+        if let Some(keeps) = keeps {
+            *keeps = choosable(seat);
+        }
         let (mut told, mut line) = (String::new(), String::new());
         let many = actions.len();
         for (place, (action, meant)) in actions.into_iter().enumerate() {
@@ -749,6 +782,34 @@ impl Answers {
         record.note(&format!("You {told}: {line}"));
         Ok((told, line, true))
     }
+}
+
+/// What can be pressed or filled in, and on which page that is.
+struct Choosable {
+    place: (String, String, String),
+    labels: HashSet<String>,
+}
+impl Choosable {
+    /// Another page or tab is no list: everything in it is new.
+    fn has_opened_a_list_since(&self, before: &Self) -> bool {
+        self.place == before.place && self.labels.difference(&before.labels).count() >= A_LIST
+    }
+}
+fn choosable(seat: &Seat) -> Option<Choosable> {
+    let scene = seat.scene()?;
+    let (title, address) = scene.whereabouts();
+    let choices = scene.choices();
+    let labels = choices.pressable.iter().chain(&choices.editable).filter_map(|id| scene.element(id)).map(|element| clean(&element.label));
+    Some(Choosable { place: (title, address, scene.page_in_front().into()), labels: labels.filter(|label| !label.is_empty()).collect() })
+}
+/// The words on what this step would press or fill in now.
+fn target(seat: &Seat, planned: &Planned) -> Option<String> {
+    let id = match planned {
+        Planned::Click(label) => seat.named(label),
+        Planned::Type { into, .. } => seat.field(into),
+        _ => None,
+    }?;
+    Some(clean(&seat.scene()?.element(&id)?.label))
 }
 
 /// The step as an action on what is on the screen now. Several for a text that has to be entered key by key. None if what it needs is not there yet.

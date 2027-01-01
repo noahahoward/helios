@@ -492,8 +492,8 @@ fn a_card_that_was_not_read_aloud_takes_a_hand() {
     // Now it can be read, a moment late.
     b.app.settings.set(&SPOKEN_REPLIES, &SpokenReplies::Automatic).unwrap();
     b.app.tick_voice(Instant::now());
-    b.until("it is read", |b| b.app.card_for_voice().is_some());
-    assert!(b.hears_out().contains("anna@example.com"));
+    assert!(b.app.card_for_voice().is_none(), "it has only just begun");
+    assert!(b.hears_out().contains("anna@example.com") && b.app.card_for_voice().is_some());
     sleep(NO_ECHO);
     b.says("yes");
     assert_eq!(b.answer(asked), Answer::Once);

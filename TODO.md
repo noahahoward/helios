@@ -17,7 +17,6 @@ And:
       microphone only. Still missing: the sentences that teach Helios a voice, repeated after it instead of read.
 - [ ] The light around the screen and the cursor in the colour of Helios: look at them on a real screen, and measure whether the light costs the model any speed.
 - [ ] The orb that pulls itself out of the corner: try it with a real hand, and feel whether the taps of the trackpad are strong enough.
-- [ ] After a click that opens a menu or a list, look at it before the next step is chosen. Today the planner sometimes guesses.
 - [ ] Everything the best agents of this kind can do. First: pausing a film at the right picture while it plays, reacting to the camera.
 - [ ] Use the computer like a very fast person, and open no windows of its own. Games such as 2048 are played in the default browser of the user, in
       front, with real keys. Today they open a small window of Helios, sometimes behind the others.
