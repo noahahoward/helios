@@ -163,10 +163,18 @@ impl App {
         });
     }
 
-    fn sweep_history(&self, now: i64) {
+    pub(super) fn sweep_history(&self, now: i64) {
         self.past.swept.set(now);
-        self.past.history.borrow_mut().sweep(self.settings.get(&KEEP_HISTORY), now);
+        self.remove_old(self.settings.get(&KEEP_HISTORY), now);
         self.refresh_history();
+    }
+
+    fn remove_old(&self, keep: KeepHistory, now: i64) {
+        let had = self.past.history.borrow().entries().len();
+        self.past.history.borrow_mut().sweep(keep, now);
+        if self.past.history.borrow().entries().len() < had {
+            self.model.borrow_mut().forget_said();
+        }
     }
 
     /// Takes in what is over, and shows what has changed.
@@ -321,7 +329,7 @@ impl App {
         };
         if question.is_none_or(|(question, detail)| self.ask(|desk| desk.confirm(&question, detail, "Delete"))) {
             self.keep(&KEEP_HISTORY, keep);
-            self.past.history.borrow_mut().sweep(keep, now());
+            self.remove_old(keep, now());
             if keep == KeepHistory::Never {
                 self.model.borrow_mut().forget_requests();
             }

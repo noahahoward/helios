@@ -109,6 +109,32 @@ fn one_and_all_are_deleted() {
     assert!(b.app.model.borrow().requests().is_empty());
 }
 
+/// "Say that again" must not bring back the answer of a task that was deleted.
+#[test]
+fn what_was_deleted_is_not_said_again() {
+    let b = Bench::keeping("delete-again");
+    b.app.show_main(None);
+    let again = |b: &Bench| {
+        b.ask("say that again", false);
+        b.turn();
+        b.status()
+    };
+    b.done("one", "The first.");
+    assert_eq!(again(&b), "The first.");
+    b.app.delete_task(b.id("one"));
+    assert_eq!(again(&b), words::NOTHING_SAID);
+    // By age, when the user chooses to keep less, and by itself once a day.
+    let later = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64 + 100 * 86_400;
+    b.done("two", "The second.");
+    b.app.sweep_history(later);
+    assert_eq!(b.lines(), Vec::<String>::new());
+    assert_eq!(again(&b), words::NOTHING_SAID);
+    // Nothing removed, nothing forgotten.
+    b.done("three", "The third.");
+    b.app.set_keep_history(3);
+    assert_eq!(again(&b), "The third.");
+}
+
 #[test]
 fn do_not_keep_asks_and_removes_at_once() {
     let b = Bench::keeping("never");

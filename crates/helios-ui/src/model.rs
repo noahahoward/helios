@@ -644,10 +644,17 @@ impl Model {
     /// Takes it out of what the arrow keys of the bar bring back.
     pub fn forget_request(&mut self, is_it: impl Fn(&str) -> bool) {
         self.requests.retain(|old| !is_it(old));
+        // Nobody knows whether the last answer was that task's, and what was deleted must not come back.
+        self.forget_said();
     }
 
     pub fn forget_requests(&mut self) {
         self.requests.clear();
+        self.forget_said();
+    }
+
+    /// "Say that again" has nothing to repeat any more, because what the user has said or heard was deleted.
+    pub fn forget_said(&mut self) {
         self.said = None;
     }
 
