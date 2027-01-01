@@ -785,3 +785,56 @@ fn a_card_names_no_folder_that_was_only_guessed() {
     let facts = facts.lock().unwrap();
     assert!(facts.contains("Goes to: Somewhere\n"), "{facts}");
 }
+
+/// Measured in the Finder: a file is taken only by its name or its icon, and a folder takes something in only there. The empty part of a row begins a frame, and
+/// what is let go on it lies in the list and not in the folder.
+#[test]
+fn a_file_in_a_row_is_taken_by_its_name_and_dropped_on_a_name() {
+    let folder = Folder::new("names");
+    let row = |label: &str, y: f64| lies(Role::Row, label, (20.0, y, 500.0, 20.0));
+    let name = |label: &str, y: f64| Element { depth: 1, ..kept(Role::Field, label, (60.0, y + 2.0, 60.0, 16.0), &folder.0.join(label)) };
+    let window = || vec![row("report.txt", 60.0), name("report.txt", 60.0), row("Archive", 190.0), name("Archive", 190.0)];
+    let (file, onto) = ((90.0, 70.0), (90.0, 200.0));
+    let places = [
+        ("empty parts in the picture", drag((400.0, 70.0), (400.0, 200.0))),
+        ("the names themselves", drag(file, onto)),
+        ("by number", Action::Drag { from: "e1".into(), to: "e3".into() }),
+    ];
+    for (why, action) in places {
+        let mut s = sees(FINDER, window());
+        s.cards(Answer::Once, |_, _| ());
+        let outcome = s.click(action);
+        let log = s.b.input.log();
+        let down = log.iter().position(|line| line == "left down").unwrap_or_else(|| panic!("{why}: {}", outcome.line));
+        let taken = log[..down].iter().rev().find_map(|line| line.strip_prefix("move ")).unwrap();
+        let taken: Vec<f64> = taken.split(' ').map(|number| number.parse().unwrap()).collect();
+        assert!(is_near(Point { x: taken[0], y: taken[1] }, on_screen(file)), "{why}: {log:?}");
+        assert!(let_go(&log).is_some_and(|at| is_near(at, on_screen(onto))), "{why}: {log:?}");
+    }
+}
+
+/// Nobody knows what a row is, and the list around it is a folder of the user. The row may be a folder that others see, so the list is no answer.
+#[test]
+fn a_row_nobody_knows_is_not_taken_for_the_list_around_it() {
+    let folder = Folder::new("unknown");
+    let window = |is_known: bool| {
+        let row = lies(Role::Row, "Team", (20.0, 190.0, 300.0, 20.0));
+        vec![
+            kept(Role::Row, "report.txt", (20.0, 60.0, 200.0, 20.0), &folder.0.join("report.txt")),
+            if is_known { Element { file: Some(folder.0.join("Archive")), ..row } } else { row },
+            kept(Role::List, "Files", (0.0, 40.0, 400.0, 500.0), &folder.0),
+        ]
+    };
+    let card = |is_known| {
+        let mut s = sees(FINDER, window(is_known));
+        let facts = Arc::new(std::sync::Mutex::new(String::new()));
+        let seen = facts.clone();
+        s.b.is_answered.store(true, SeqCst);
+        s.answers(Answer::No, move |request| *seen.lock().unwrap() = format!("{} {:?}", request.assessment.rule, request.facts));
+        s.click(drag(FILE, ONTO));
+        facts.lock().unwrap().clone()
+    };
+    assert!(card(true).contains("Archive"), "{}", card(true));
+    let unknown = card(false);
+    assert!(unknown.starts_with("lands somewhere") && !unknown.contains(&folder.0.display().to_string()), "{unknown}");
+}

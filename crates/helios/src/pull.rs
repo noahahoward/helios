@@ -73,62 +73,40 @@ fn pull(input: &dyn Input, from: Point, to: Point, way: Way) -> helios_core::Res
     Ok(())
 }
 
-/// A file into a folder, in a window of Finder that shows a folder of this trial. Taken at its name, its icon and the empty part of its row, and let go on the
-/// name, the icon and the empty part of the other.
+/// A file into a folder, in a window of Finder that shows a folder of this trial, a new one each time. Taken at its name, its icon or the empty part of its row, and
+/// let go on the same parts of the other.
 fn files(input: &dyn Input, file: &str) -> Result<(), String> {
-    let folder = std::env::temp_dir().join(format!("helios-drag-pull-{}", std::process::id()));
-    fs::create_dir_all(folder.join("Archive")).map_err(|problem| problem.to_string())?;
-    fs::write(folder.join("report.txt"), "x").map_err(|problem| problem.to_string())?;
-    MacApps.open_file(&folder).map_err(|problem| problem.message())?;
-    thread::sleep(Duration::from_secs(2));
-    let app = MacApps.running().into_iter().find(|app| app.id.0 == "com.apple.finder").ok_or("no Finder")?;
     let reader = MacReader::default();
     let mut report = String::new();
-    let parts = |label: &str| {
-        let tree = reader.read(&app, LIMITS).ok()?;
-        let of = |role| tree.elements.iter().find(|one| one.role == role && one.label.starts_with(label)).and_then(|one| one.visible);
-        let (row, name) = (of(helios_platform::Role::Row)?, of(helios_platform::Role::Field)?);
-        let y = row.center().y;
-        Some([
-            ("name", Point { x: name.x + 12.0, y }),
-            ("middle of its name", name.center()),
-            ("icon", Point { x: name.x - 12.0, y }),
-            ("empty part", Point { x: row.x + row.width * 0.6, y }),
-        ])
-    };
-    let slow = Way { after_start: 250, at_end: 10, before_up: 400, ..TODAY };
-    for (timing, way) in [("as today", TODAY), ("slow", slow), ("held first", Way { after_press: 700, ..TODAY })] {
-        for taken in 0..4 {
-            for onto in [0, 2, 3] {
-                if taken != 1 && onto != 0 {
-                    continue; // one thing at a time
-                }
-                let (Some(from), Some(to)) = (parts("report.txt"), parts("Archive")) else {
-                    report += "the file or the folder is not to be found\n";
-                    _ = fs::write(file, &report);
-                    continue;
-                };
-                _ = MacApps.activate(&app);
-                let told = pull(input, from[taken].1, to[onto].1, way);
-                thread::sleep(Duration::from_millis(900));
-                let moved = folder.join("Archive/report.txt");
-                report += &format!(
-                    "{timing}, by its {} onto the {}: {} {}\n",
-                    from[taken].0,
-                    to[onto].0,
-                    if moved.exists() { "MOVED" } else { "nothing" },
-                    told.err().map(|problem| problem.message()).unwrap_or_default()
-                );
-                _ = fs::write(file, &report);
-                if moved.exists() {
-                    _ = fs::rename(&moved, folder.join("report.txt"));
-                    thread::sleep(Duration::from_millis(700));
-                }
-            }
+    let told = |problem: std::io::Error| problem.to_string();
+    for (number, (taken, onto)) in [(0, 0), (0, 1), (0, 2), (1, 0), (2, 0), (0, 2), (2, 0), (0, 0)].into_iter().enumerate() {
+        let folder = std::env::temp_dir().join(format!("helios-drag-pull-{}-{number}", std::process::id()));
+        fs::create_dir_all(folder.join("Archive")).map_err(told)?;
+        fs::write(folder.join("report.txt"), "x").map_err(told)?;
+        MacApps.open_file(&folder).map_err(|problem| problem.message())?;
+        thread::sleep(Duration::from_millis(1500));
+        let app = MacApps.running().into_iter().find(|app| app.id.0 == "com.apple.finder").ok_or("no Finder")?;
+        let parts = |label: &str| {
+            let tree = reader.read(&app, LIMITS).ok()?;
+            let of = |role| tree.elements.iter().find(|one| one.role == role && one.label.starts_with(label)).and_then(|one| one.visible);
+            let (row, name) = (of(helios_platform::Role::Row)?, of(helios_platform::Role::Field)?);
+            let y = row.center().y;
+            Some([("name", name.center()), ("icon", Point { x: name.x - 10.0, y }), ("empty part", Point { x: name.x + name.width + 60.0, y })])
+        };
+        if let (Some(from), Some(to)) = (parts("report.txt"), parts("Archive")) {
+            let told = pull(input, from[taken].1, to[onto].1, TODAY);
+            thread::sleep(Duration::from_millis(900));
+            let has_moved = if folder.join("Archive/report.txt").exists() { "MOVED" } else { "nothing" };
+            report +=
+                &format!("by its {} onto the {}: {has_moved} {}\n", from[taken].0, to[onto].0, told.err().map(|problem| problem.message()).unwrap_or_default());
+        } else {
+            report += "the file or the folder is not to be found\n";
         }
+        _ = fs::write(file, &report);
+        _ = fs::remove_dir_all(&folder);
+        thread::sleep(Duration::from_millis(500));
+        crate::mac::close_what_a_case_opened();
     }
-    crate::mac::close_what_a_case_opened();
-    _ = fs::remove_dir_all(&folder);
     Ok(())
 }
 

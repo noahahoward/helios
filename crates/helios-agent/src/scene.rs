@@ -464,15 +464,20 @@ impl Scene {
     /// The file this stands for. A row of a list often says nothing itself, and only the name in it does: then it is that one, if there is just one in it. Not
     /// in a page, which can name any file it likes, and only what belongs to the row counts, and not what merely lies over it.
     pub(crate) fn file_of<'a>(&'a self, one: &'a Element) -> Option<&'a Path> {
+        one.file.as_deref().or_else(|| self.name_in_row(one)?.file.as_deref())
+    }
+
+    /// The one name in such a row, by which its file is taken and a folder takes something in: the empty part of a row does neither.
+    pub(crate) fn name_in_row(&self, one: &Element) -> Option<&Element> {
         if one.file.is_some() || one.role != Role::Row || one.in_page {
-            return one.file.as_deref();
+            return None;
         }
         let all = &self.tree.elements;
         let at = all.iter().position(|other| is_the_same(one, other) && is_at(one, other))?;
         let depth = all[at].depth;
-        let mut named = all[at + 1..].iter().take_while(|other| other.depth > depth).filter(|other| !other.in_page).filter_map(|other| other.file.as_deref());
+        let mut named = all[at + 1..].iter().take_while(|other| other.depth > depth).filter(|other| !other.in_page && other.file.is_some());
         let first = named.next()?;
-        named.all(|other| other == first).then_some(first)
+        named.all(|other| other.file == first.file).then_some(first).filter(|name| name.visible.is_some())
     }
 
     /// The folder in which something lands, as the rules judge it. For the card.
@@ -508,6 +513,11 @@ impl Scene {
         let landing = self.landing.as_ref()?;
         let at = landing.at;
         if self.tree.truncated || landing.is_unread {
+            return None;
+        }
+        // A row that nobody can tell may be a folder itself, so the folder around it is no answer.
+        let is_riddle = |one: &Element| one.role == Role::Row && one.visible.is_some_and(|part| part.contains(at)) && self.file_of(one).is_none();
+        if self.tree.elements.iter().chain(end).any(is_riddle) {
             return None;
         }
         let area = |one: &Element| one.visible.map_or(f64::MAX, |part| part.width * part.height);

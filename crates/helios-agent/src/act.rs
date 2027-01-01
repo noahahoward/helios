@@ -685,6 +685,8 @@ impl Hand {
         self.signal.check(stop)?;
         let lane = self.where_it_lands(work, &scene, step);
         let step = lane.as_ref().unwrap_or(step);
+        let named = drag::by_names(&scene, step);
+        let step = named.as_ref().unwrap_or(step);
         let action = &step.action;
         if self.approvals.is_open() {
             return Err(Problem::new(ErrorCode::Stopped)); // nothing moves while the user is being asked
@@ -1169,7 +1171,8 @@ impl Hand {
             }
             Action::Drag { .. } => {
                 let (element, end) = (element.ok_or_else(gone)?, end.ok_or_else(gone)?);
-                let (from, mut to) = (self.place(work, element)?, self.place(work, end)?);
+                let named = |one| scene.name_in_row(one).unwrap_or(one);
+                let (from, mut to) = (self.place(work, named(element))?, self.place(work, named(end))?);
                 // In a list that is put in order, something goes between two rows and not onto one. Onto a folder it goes inside.
                 let puts_in_order = element.role == Role::Row && end.role == Role::Row && element.around == end.around && scene.file_of(end).is_none();
                 if puts_in_order && let Some(row) = end.visible {

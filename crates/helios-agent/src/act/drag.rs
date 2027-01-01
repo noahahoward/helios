@@ -5,7 +5,7 @@ use crate::{
     eyes::is_same as is_same_frame,
     scene::{Scene, Spot, as_target},
 };
-use helios_actions::{Role, is_known_control};
+use helios_actions::{Action, Role, Step, is_known_control};
 use helios_core::{Epoch, ErrorCode, Point, Problem, Rect, Result};
 use helios_platform::{Element, State};
 use std::{cell::Cell, time::Instant};
@@ -25,6 +25,22 @@ fn covers(element: &Element, at: Point) -> bool {
 }
 fn lies_in_window(scene: &Scene, window: &Rect, at: Point) -> bool {
     window.contains(at) || scene.tree.elements.iter().any(|element| covers(element, at))
+}
+
+/// The same drag, with each end that lies in the row of a file moved to the name in it. None if nothing has to be moved.
+pub(super) fn by_names(scene: &Scene, step: &Step) -> Option<Step> {
+    let (Action::DragAt { from, to }, Some(view)) = (&step.action, &scene.view) else { return None };
+    let on_name = |place: (u16, u16)| {
+        let at = view.place(place.0, place.1);
+        let row = scene.tree.elements.iter().find(|one| covers(one, at) && scene.name_in_row(one).is_some())?;
+        let name = scene.name_in_row(row)?.visible?;
+        if name.contains(at) { None } else { view.thousandths(name.center()) }
+    };
+    let (taken, onto) = (on_name(*from), on_name(*to));
+    if taken.is_none() && onto.is_none() {
+        return None;
+    }
+    Some(Step { action: Action::DragAt { from: taken.unwrap_or(*from), to: onto.unwrap_or(*to) }, expect: step.expect.clone() })
 }
 
 impl Hand {
