@@ -128,6 +128,13 @@ fn shortcut(letter: Option<&str>, held: Option<f64>, key: Option<f64>) -> String
     let parts = [(!has(8), "cmd+"), (has(1), "shift+"), (has(2), "opt+"), (has(4), "ctrl+")];
     parts.iter().filter(|(is_held, _)| *is_held).map(|(_, name)| *name).collect::<String>() + &name
 }
+/// Whether a menu item is no command of the app, but one of its windows or a file that was open once. Nobody has asked for those, and a window may want
+/// to be left alone. What an item does is its identifier in most apps, whatever the language.
+fn leads_back(title: &str, does: &str, windows: &[String]) -> bool {
+    matches!(does, "makeKeyAndOrderFront:" | "_openRecentDocument:" | "openRecentDocument:" | "clearRecentDocuments:")
+        || windows.iter().any(|one| one == title)
+        || title.starts_with(['/', '~'])
+}
 fn number(value: &Answer) -> Option<f64> {
     value.as_ref()?.downcast_ref::<CFNumber>()?.as_f64()
 }
@@ -1619,28 +1626,40 @@ impl ScreenReader for MacReader {
         fn below(item: &Ax) -> Vec<Ax> {
             item.all("AXChildren", 1).first().map(|menu| menu.all("AXChildren", 200)).unwrap_or_default()
         }
-        fn walk(item: &Ax, before: &[String], end: Instant, all: &mut Vec<MenuCommand>) {
+        fn walk(item: &Ax, before: &[String], windows: &[String], end: Instant, all: &mut Vec<MenuCommand>) {
             if all.len() >= MOST || before.len() >= DEEP || Instant::now() > end {
                 return;
             }
-            let names = ["AXTitle", "AXEnabled", "AXMenuItemMarkChar", "AXMenuItemCmdChar", "AXMenuItemCmdModifiers", "AXMenuItemCmdVirtualKey"];
-            let Ok([title, enabled, mark, letter, held, key]) = item.ask(names) else { return };
+            let names =
+                ["AXTitle", "AXEnabled", "AXMenuItemMarkChar", "AXMenuItemCmdChar", "AXMenuItemCmdModifiers", "AXMenuItemCmdVirtualKey", "AXIdentifier"];
+            let Ok([title, enabled, mark, letter, held, key, does]) = item.ask(names) else { return };
             let Some(title) = text(&title).map(|title| title.trim().to_string()).filter(|title| !title.is_empty()) else { return };
-            let path: Vec<String> = before.iter().cloned().chain([title]).collect();
             let inside = below(item);
+            // A menu that can be emptied holds what was open before, in every language.
+            let holds_recent =
+                || inside.iter().rev().take(2).any(|one| one.ask(["AXIdentifier"]).is_ok_and(|[does]| text(&does).as_deref() == Some("clearRecentDocuments:")));
+            if leads_back(&title, text(&does).as_deref().unwrap_or_default(), windows) || holds_recent() {
+                return;
+            }
+            let path: Vec<String> = before.iter().cloned().chain([title]).collect();
             if inside.is_empty() {
                 let keys = shortcut(text(&letter).as_deref(), number(&held), number(&key));
                 all.push(MenuCommand { path, keys, is_enabled: flag(&enabled) != Some(false), is_on: text(&mark).is_some_and(|mark| !mark.is_empty()) });
             } else {
-                inside.iter().for_each(|one| walk(one, &path, end, all));
+                inside.iter().for_each(|one| walk(one, &path, windows, end, all));
             }
         }
         let Some(root) = Ax::app(app.pid) else { return Ok(vec![]) };
+        // The menus name the windows, and one of them does not want to be seen.
+        if asks_to_be_left_alone(app.pid, None) {
+            return Ok(vec![]);
+        }
+        let windows: Vec<String> = root.all("AXWindows", 60).iter().filter_map(|window| text(&window.ask(["AXTitle"]).ok()?[0])).collect();
         let [bar] = root.ask(["AXMenuBar"]).map_err(|status| problem(status, &app.name))?;
         let Some(titles) = ax(&bar).map(|bar| bar.all("AXChildren", 40)) else { return Ok(vec![]) };
         let (mut all, end) = (vec![], Instant::now() + std::time::Duration::from_secs(3));
         // The first one is that of the system.
-        titles.iter().skip(1).for_each(|title| walk(title, &[], end, &mut all));
+        titles.iter().skip(1).for_each(|title| walk(title, &[], &windows, end, &mut all));
         Ok(all)
     }
 
@@ -1794,6 +1813,21 @@ impl ScreenReader for MacReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_or_an_old_file_is_no_command() {
+        let windows = ["Letter to Anna".to_string()];
+        for (title, does, is) in [
+            ("Letter to Anna", "", true),
+            ("Another letter", "makeKeyAndOrderFront:", true),
+            ("diary.rtf", "_openRecentDocument:", true),
+            ("~/notes/diary.txt", "", true),
+            ("Zoom", "performZoom:", false),
+            ("New", "", false),
+        ] {
+            assert_eq!(leads_back(title, does, &windows), is, "{title}");
+        }
+    }
 
     /// The system leaves out the command key with a bit of its own, and tells arrows by the number of their key.
     #[test]
