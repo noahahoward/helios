@@ -888,7 +888,7 @@ impl Answers {
             && seat.is_some()
             && looks::asks_what_the_page_says(&order)
             && let Some(text) = {
-                let text = screen.hand.page_text(&app);
+                let text = screen.hand.page_text(&app, stop);
                 if let Err(problem) = &text {
                     self.journal.note("helios", || format!("the whole page could not be read: {} {}", problem.message(), problem.detail));
                 }
@@ -1367,7 +1367,7 @@ impl Answers {
                 }
                 (Call::ReadPage(about), Some(screen)) if !is_again => {
                     let read = match browser_here(&seat) {
-                        Some(app) => screen.hand.page_text(&app).map(|text| pages::passages(&text, &format!("{about} {order}"))),
+                        Some(app) => screen.hand.page_text(&app, stop).map(|text| pages::passages(&text, &format!("{about} {order}"))),
                         None => Err(Problem::new(ErrorCode::TargetGone)),
                     };
                     read.map(|text| {

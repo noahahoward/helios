@@ -11,6 +11,8 @@ mod heard;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod marks;
 #[cfg(all(debug_assertions, target_os = "macos"))]
+mod moment;
+#[cfg(all(debug_assertions, target_os = "macos"))]
 mod risks;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod talk;
@@ -51,6 +53,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(debug_assertions)]
     if std::env::args().nth(1).as_deref() == Some("--use") {
         return hands::use_model();
+    }
+    #[cfg(debug_assertions)]
+    if std::env::args().nth(1).as_deref() == Some("--moment") {
+        return moment::run();
     }
     #[cfg(debug_assertions)]
     if std::env::args().nth(1).as_deref() == Some("--trial") {

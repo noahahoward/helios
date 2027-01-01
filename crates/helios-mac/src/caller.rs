@@ -235,6 +235,6 @@ mod tests {
         let _ = (other.kill(), other.wait());
         let program = program.unwrap();
         assert_eq!((program.path.as_path(), program.signature.as_deref()), (Path::new("/bin/sleep"), None));
-        assert_eq!(program.shown(), "not signed by a known developer; says it is sleep, at /bin/sleep");
+        assert_eq!(program.shown(), "not signed by a known developer; says it is \"sleep\", at \"/bin/sleep\"");
     }
 }

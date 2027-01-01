@@ -378,26 +378,37 @@ impl Hand {
     }
 
     /// All that the page in front says. With the permission for this app, and never next to a password vault.
-    pub fn page_text(&self, app: &App) -> Result<String> {
+    /// A page that is still on its way, or that the browser has not listed yet, is waited for.
+    pub fn page_text(&self, app: &App, stop: StopToken) -> Result<String> {
         if !self.allowance.permissions.may_control(&app.id) {
             return Err(Problem::about(ErrorCode::ControlNotAllowed, &app.name));
         }
         if self.is_closed(app) || self.vault_now(app) == Vault::InFront {
             return Err(Problem::new(ErrorCode::VaultInFront));
         }
-        self.reader.wake(app);
+        self.wake(app, stop)?;
+        let scene = self.read(app)?;
+        if (scene.is_loading() || scene.is_cut_off()) && self.calm(app, scene, stop)?.is_cut_off() {
+            return Err(Problem::new(ErrorCode::TargetGone).because("the browser could not reach the page"));
+        }
+        // What came while it was waited for may be a vault.
+        if self.vault_now(app) == Vault::InFront {
+            return Err(Problem::new(ErrorCode::VaultInFront));
+        }
         self.reader.page_text(app)?.filter(|text| !text.trim().is_empty()).ok_or_else(|| Problem::new(ErrorCode::TargetGone).because("no text in the page"))
     }
 
     /// The first change is not the end of it: a page comes up piece by piece. Whoever judges it too early takes it for empty, and
     /// loads it again. So a browser is looked at until its page is there and stays the same, or until that has taken too long.
-    pub fn calm(&self, work: &Work, scene: Scene, stop: StopToken) -> Result<Scene> {
+    pub fn calm(&self, app: &App, scene: Scene, stop: StopToken) -> Result<Scene> {
         if Group::of(&scene.tree.app.id.0) != Some(Group::Browser) {
             return Ok(scene);
         }
         let start = Instant::now();
         let about = |scene: &Scene| (scene.whereabouts(), scene.tree.elements.iter().filter(|element| element.in_page).count());
         let (mut scene, mut quiet) = (scene, 0);
+        // After a break in the connection the browser tries again by itself.
+        let is_coming = |scene: &Scene| scene.is_loading() || scene.is_cut_off();
         // Another page: what the browser tells about it comes later than its title, and in pieces.
         let mut is_new = false;
         loop {
@@ -407,7 +418,7 @@ impl Hand {
                 self.signal.check(stop)?;
                 thread::sleep(Duration::from_millis(10));
             }
-            scene = match self.read(&work.app) {
+            scene = match self.read(app) {
                 Ok(now) => now,
                 // What was read before must not go on: a picture of the vault would be taken for it.
                 Err(problem) if problem.code == ErrorCode::VaultInFront => return Err(problem),
@@ -415,8 +426,8 @@ impl Hand {
             };
             let after = about(&scene);
             is_new |= after.0 != before.0 || after.1.abs_diff(before.1) > MANY_NEW;
-            quiet = if after.0 == before.0 && after.1.abs_diff(before.1) <= 3 && !scene.is_loading() { quiet + 1 } else { 0 };
-            let most = if scene.is_loading() && !scene.is_only_drawn() { PAGE_LOADS } else { GETS_CALM };
+            quiet = if after.0 == before.0 && after.1.abs_diff(before.1) <= 3 && !is_coming(&scene) { quiet + 1 } else { 0 };
+            let most = if is_coming(&scene) && !scene.is_only_drawn() { PAGE_LOADS } else { GETS_CALM };
             if quiet >= if is_new { 3 } else { 1 } || start.elapsed() > most {
                 return Ok(scene);
             }
@@ -1131,7 +1142,7 @@ impl Hand {
                 _ => now != *before && !(leaves_menu && scene.tree.menu_is_open),
             };
             if is_done {
-                let scene = if matches!(action, Action::Wait { .. }) { scene } else { self.calm(work, scene, stop)? };
+                let scene = if matches!(action, Action::Wait { .. }) { scene } else { self.calm(&work.app, scene, stop)? };
                 let now = Seen::of(&scene);
                 return Ok(told(scene, before, &now, action, expect));
             }

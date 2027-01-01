@@ -68,6 +68,8 @@ pub struct World {
     /// A browser that shows its page only after it was asked, and then so many readings later.
     pub asleep: Option<(usize, Vec<Element>)>,
     pub is_waking: bool,
+    /// What the whole page says. It can be read once something of the page is listed.
+    pub says: String,
     pub log: Vec<String>,
     /// What happens when a control with this name is pressed.
     pub on_press: Vec<(String, Change)>,
@@ -154,6 +156,7 @@ impl FakeScreen {
             thief: None,
             asleep: None,
             is_waking: false,
+            says: String::new(),
             log: vec![],
             on_press: vec![],
             before_read: vec![],
@@ -345,6 +348,11 @@ impl ScreenReader for FakeScreen {
             beside.or(world.vault_now.filter(|_| app.pid == world.tree.app.pid))
         };
         changed.unwrap_or_else(|| self.vault(app))
+    }
+    fn page_text(&self, _: &App) -> Result<Option<String>> {
+        let world = self.world();
+        let has_page = world.tree.elements.iter().any(|element| element.in_page);
+        if has_page { Ok(Some(world.says.clone())) } else { Err(Problem::new(ErrorCode::TargetGone)) }
     }
     fn wake(&self, _: &App) -> bool {
         let mut world = self.world();

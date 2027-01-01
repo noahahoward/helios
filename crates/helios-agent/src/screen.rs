@@ -583,7 +583,7 @@ impl Seat<'_> {
         // Whoever only watches takes everything as it is.
         let is_known_drawing = |scene: &Scene, drawn: &Option<String>| scene.is_only_drawn() && drawn.as_ref() == Some(&scene.whereabouts().1);
         if !self.is_watching && (self.steps == 0 || scene.is_loading() && !is_known_drawing(&scene, &self.drawn)) {
-            scene = self.screen.hand.calm(&self.work, scene, stop)?;
+            scene = self.screen.hand.calm(&self.work.app, scene, stop)?;
             self.drawn = scene.is_only_drawn().then(|| scene.whereabouts().1);
         }
         let since = if self.steps == 0 && !self.is_watching { Instant::now() } else { since };
@@ -635,6 +635,8 @@ impl Seat<'_> {
             words += "This page is one drawing, so nothing of it is in the list. Use the picture, keys and click_at.\n";
         } else if scene.is_loading() {
             words += "This page is still loading. Wait for it before you judge it.\n";
+        } else if scene.is_cut_off() {
+            words += "The browser could not reach this page, so nothing of it is here. Press cmd+r once to load it again. If it still does not come, tell the user that the page cannot be reached.\n";
         }
         self.trail.seen(&scene.tree);
         self.now = Some((scene, words.clone(), epoch));

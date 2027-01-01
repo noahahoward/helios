@@ -799,3 +799,48 @@ fn reads_where_a_player_stands() {
     }
     assert!(["", "loud", "3 dogs", "a:b"].iter().all(|value| seconds_in(value).is_none()));
 }
+
+/// A browser with an address in its bar, and nothing of the page yet.
+fn browser() -> Bench {
+    let address = Element { value: Some("news.example".into()), ..control(Role::Field, "Address and search bar", 1) };
+    let mut b = Bench::new(vec![control(Role::Button, "Reload", 0), address]);
+    b.screen.world().tree.app.id = AppId("com.google.Chrome".into());
+    b.work.app = b.screen.world().tree.app.clone();
+    b.screen.world().front = b.work.app.clone();
+    b
+}
+fn in_page(role: Role, label: &str, place: u16) -> Element {
+    Element { in_page: true, page: "https://news.example/".into(), ..control(role, label, place) }
+}
+
+#[test]
+fn a_page_is_read_only_when_it_is_there() {
+    let b = browser();
+    b.screen.world().says = "Second: Merdeka 118".into();
+    // The browser has the page and lists it only after a while.
+    b.screen.before_read(6, |world| world.tree.elements.extend([control(Role::Area, "News", 2), in_page(Role::Link, "Towers", 3)]));
+    assert_eq!(b.hand.page_text(&b.work.app, b.hand.signal.token()).unwrap(), "Second: Merdeka 118");
+}
+
+#[test]
+fn a_page_that_could_not_be_reached_is_waited_for_because_the_browser_tries_again() {
+    let b = browser();
+    b.screen.world().says = "The news".into();
+    b.screen.world().tree.elements.push(in_page(Role::Text, "DNS_PROBE_STARTED", 3));
+    b.screen.before_read(6, |world| {
+        world.tree.elements.pop();
+        world.tree.elements.push(in_page(Role::Link, "Towers", 3));
+    });
+    assert_eq!(b.hand.page_text(&b.work.app, b.hand.signal.token()).unwrap(), "The news");
+}
+
+#[test]
+fn waiting_for_a_page_ends_with_a_stop() {
+    let b = browser();
+    let stop = b.hand.signal.token();
+    let signal = b.hand.signal.clone();
+    b.screen.before_read(3, move |_| signal.trip(helios_core::StopReason::Button));
+    let begun = Instant::now();
+    assert_eq!(b.hand.page_text(&b.work.app, stop).unwrap_err().code, ErrorCode::Stopped);
+    assert!(begun.elapsed() < Duration::from_secs(3));
+}
