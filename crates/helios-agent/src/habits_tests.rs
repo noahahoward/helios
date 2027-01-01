@@ -429,7 +429,9 @@ fn a_saved_action_is_not_done_for_who_only_asks_where() {
 
 struct NoMarks;
 impl helios_platform::marks::Pointing for NoMarks {
-    fn show(&self, _: Vec<helios_platform::marks::Pointed>) {}
+    fn show(&self, _: Vec<helios_platform::marks::Pointed>) -> Result<(), &'static str> {
+        Ok(())
+    }
     fn clear(&self) {}
     fn is_up(&self) -> bool {
         false

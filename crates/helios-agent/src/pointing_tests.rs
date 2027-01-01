@@ -7,10 +7,16 @@ use helios_platform::marks::{Place, Pointed, Pointing, Shape};
 #[derive(Default)]
 struct Shown {
     marks: Mutex<Vec<Pointed>>,
+    /// Why nothing can be put on the screen, if so.
+    refuses: Mutex<Option<&'static str>>,
 }
 impl Pointing for Shown {
-    fn show(&self, marks: Vec<Pointed>) {
+    fn show(&self, marks: Vec<Pointed>) -> Result<(), &'static str> {
+        if let Some(why) = *lock(&self.refuses) {
+            return Err(why);
+        }
         *lock(&self.marks) = marks;
+        Ok(())
     }
     fn clear(&self) {
         lock(&self.marks).clear();
@@ -91,10 +97,10 @@ fn whoever_also_wants_it_done_can_still_have_it_clicked() {
 
 #[test]
 fn a_control_that_does_not_exist_is_refused_with_one_sentence() {
-    let (b, shown) = bench("missing", &[&draw(&[("Send", "e9", "ring", "")]), &says("I cannot see it."), &says("I cannot see it.")]);
+    let (b, shown) = bench("missing", &[&draw(&[("Send", "e9", "ring", "")]), &says("I cannot see it.")]);
     b.last("where is the send button?");
     assert!(shown.what().is_empty());
-    assert!(b.asked()[1].contains("Nothing was drawn: there is no e9 in the list."), "{}", b.asked()[1]);
+    assert!(b.asked()[1].contains("not done: there is no e9 in the list."), "{}", b.asked()[1]);
 }
 
 #[test]
@@ -195,4 +201,32 @@ fn a_task_of_another_program_draws_nothing() {
     let task = NewTask { origin: TaskOrigin::Handoff, starting_app: Some(b.screen.world().tree.app.clone()), ..NewTask::new("where do I share this?") };
     b.answers.run(task, b.signal.token(), &|_| {});
     assert!(shown.what().is_empty() && b.asked().iter().all(|asked| !asked.contains("draw (marks)")));
+}
+
+/// A question of the system is on the screen, so nothing is drawn and nothing says it was.
+#[test]
+fn nothing_is_handed_over_while_the_system_asks_and_the_model_is_told() {
+    let ring = draw(&[("Share", "e1", "ring", "")]);
+    let (b, shown) = bench("system-asks", &[&ring, &says("I could not."), &ring, &says("There.")]);
+    b.screen.world().system_asks = true;
+    b.last("where do I click to share this?");
+    assert!(shown.what().is_empty());
+    let asked = b.asked();
+    assert!(asked[1].contains("not done: macOS is asking the user something. Nothing can be drawn until that is answered."), "{}", asked[1]);
+    assert!(!history(&b).to_lowercase().contains("show"), "nothing says that something was shown");
+    // Answered, and it works at once.
+    b.screen.world().system_asks = false;
+    assert_eq!(b.last("where do I click to share this?"), done("There."));
+    assert_eq!(shown.what().len(), 1);
+}
+
+#[test]
+fn what_the_windows_could_not_draw_is_not_called_drawn() {
+    let (b, shown) = bench("refused", &[&draw(&[("Share", "e1", "ring", "")]), &says("Press Share.")]);
+    *lock(&shown.refuses) = Some("the screen did not answer in time.");
+    b.last("where do I click to share this?");
+    let asked = b.asked();
+    assert!(asked[1].contains("not done: the screen did not answer in time."), "{}", asked[1]);
+    assert!(!asked[1].contains("Drawn on the screen"), "{}", asked[1]);
+    assert!(!history(&b).to_lowercase().contains("show"));
 }

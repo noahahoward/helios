@@ -54,6 +54,8 @@ pub struct World {
     pub window_mark: u64,
     /// Whether the uppermost window asks something cannot be read.
     pub window_is_unsure: bool,
+    /// The system has a question of its own on the screen.
+    pub system_asks: bool,
     /// Another app lies over this part.
     pub covers: Option<Rect>,
     /// Apps that do not take a text as a whole.
@@ -148,6 +150,7 @@ impl FakeScreen {
             window_above: None,
             window_mark: 1,
             window_is_unsure: false,
+            system_asks: false,
             covers: None,
             only_keys: false,
             late: 0,
@@ -408,6 +411,9 @@ impl Apps for FakeScreen {
 }
 
 impl Surroundings for FakeScreen {
+    fn system_asks(&self) -> bool {
+        self.world().system_asks
+    }
     fn clipboard(&self) -> Option<String> {
         self.world().clipboard.clone()
     }

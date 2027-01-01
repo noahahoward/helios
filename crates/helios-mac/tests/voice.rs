@@ -3,8 +3,8 @@
 #[cfg(target_os = "macos")]
 fn main() {
     use helios_core::{ErrorCode, Problem};
-    use helios_mac::{MacListener, MacPermissions, MacSound, MacSpeaker, run_main_loop};
-    use helios_platform::{Allowed, Clip, Listener, Permission, Permissions, Sound, Speaker};
+    use helios_mac::{MacListener, MacSound, MacSpeaker, permissions, run_main_loop};
+    use helios_platform::{Allowed, Clip, Listener, Permission, Sound, Speaker};
     use std::{
         sync::{
             Arc,
@@ -37,7 +37,7 @@ fn main() {
 
     // Each part refuses by itself what is not allowed. A microphone that is allowed is left alone.
     let listener = MacListener::new("en-US");
-    let (allowed, may_write) = (MacPermissions.state(Permission::Microphone), listener.ready() != Err(Problem::new(ErrorCode::SpeechNotAllowed)));
+    let (allowed, may_write) = (permissions().state(Permission::Microphone), listener.ready() != Err(Problem::new(ErrorCode::SpeechNotAllowed)));
     if !may_write {
         assert_ne!(allowed, Allowed::All);
         assert_eq!(listener.begin(1, Arc::new(|_, _| panic!("nothing was begun"))).unwrap_err().code, ErrorCode::SpeechNotAllowed);

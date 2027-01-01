@@ -64,6 +64,9 @@ impl Seat<'_> {
         if hand.arbiter.current() == Some(Hold::Locked) {
             return Err("the screen is locked.".into());
         }
+        if hand.around.system_asks() {
+            return Err("macOS is asking the user something. Nothing can be drawn until that is answered.".into());
+        }
         let (mut marks, mut told, mut name, mut steps) = (vec![], vec![], None, 0);
         for one in wanted {
             let aimed = self.find(scene, &one.at)?;

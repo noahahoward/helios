@@ -59,7 +59,7 @@ pub use marks::marks_picture;
 pub use marks::{MacMarks, marks_width};
 pub use overlay::MacOverlay;
 pub use pdf::MacPdfs;
-pub use permissions::MacPermissions;
+pub use permissions::permissions;
 pub use reader::MacReader;
 pub use secrets::Keychain;
 pub use session::MacSession;

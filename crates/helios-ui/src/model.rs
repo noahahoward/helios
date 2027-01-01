@@ -102,6 +102,12 @@ impl Leads for Leader {
     }
 }
 
+/// So long a task waits to hear that its marks are on the screen.
+const SHOWN_IN: Duration = Duration::from_millis(500);
+
+/// Where the thread of the windows says whether marks are on the screen.
+pub type Shown = mpsc::SyncSender<Result<(), &'static str>>;
+
 /// Where a task leaves the marks it wants shown, for the thread of the windows. Only the latest word counts.
 struct Board {
     slot: Mutex<Slot>,
@@ -111,7 +117,7 @@ struct Board {
 #[derive(Default)]
 struct Slot {
     /// Not taken yet. Empty: take down what is up.
-    next: Option<Vec<Pointed>>,
+    next: Option<(Vec<Pointed>, Option<Shown>)>,
     /// Goes up with every word, so that marks that are over do not speak for newer ones.
     number: u64,
     is_up: bool,
@@ -122,18 +128,20 @@ impl Board {
         self.slot.lock().unwrap_or_else(|broken| broken.into_inner())
     }
 
-    fn put(&self, mut slot: std::sync::MutexGuard<'_, Slot>, marks: Vec<Pointed>) {
+    fn put(&self, mut slot: std::sync::MutexGuard<'_, Slot>, marks: Vec<Pointed>, tell: Option<Shown>) -> u64 {
         slot.number += 1;
         slot.is_up = !marks.is_empty();
-        slot.next = Some(marks);
+        slot.next = Some((marks, tell));
+        let number = slot.number;
         drop(slot);
         self.mailbox.leave(News::Marks);
+        number
     }
 
-    fn take(&self) -> Option<(u64, Vec<Pointed>)> {
+    fn take(&self) -> Option<(u64, Vec<Pointed>, Option<Shown>)> {
         let mut slot = self.slot();
-        let next = slot.next.take()?;
-        Some((slot.number, next))
+        let (marks, tell) = slot.next.take()?;
+        Some((slot.number, marks, tell))
     }
 
     /// The marks of this number are not on the screen any more.
@@ -144,13 +152,26 @@ impl Board {
 }
 
 impl Pointing for Board {
-    fn show(&self, marks: Vec<Pointed>) {
-        self.put(self.slot(), marks);
+    fn show(&self, marks: Vec<Pointed>) -> Result<(), &'static str> {
+        let (tell, answer) = mpsc::sync_channel(1);
+        let number = self.put(self.slot(), marks, Some(tell));
+        match answer.recv_timeout(SHOWN_IN) {
+            Ok(shown) => shown,
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err("they were taken down again before they were up."),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                // Nor may they come up later, when nobody speaks of them.
+                let slot = self.slot();
+                if slot.number == number {
+                    self.put(slot, vec![], None);
+                }
+                Err("the screen did not answer in time.")
+            }
+        }
     }
     fn clear(&self) {
         let slot = self.slot();
         if slot.is_up {
-            self.put(slot, vec![]);
+            self.put(slot, vec![], None);
         }
     }
     fn is_up(&self) -> bool {
@@ -355,12 +376,20 @@ impl Model {
     }
 
     /// The marks a task wants now, if it has said something new. None of them on a screen that is locked, or after a stop.
-    pub fn take_marks(&mut self) -> Option<(u64, Vec<Pointed>)> {
-        let (number, mut marks) = self.marks.take()?;
-        if matches!(self.arbiter.current(), Some(Hold::Locked | Hold::Stopped)) {
+    pub fn take_marks(&mut self) -> Option<(u64, Vec<Pointed>, Option<Shown>)> {
+        let (number, mut marks, mut tell) = self.marks.take()?;
+        let held = match self.arbiter.current() {
+            Some(Hold::Locked) => Some("the screen is locked."),
+            Some(Hold::Stopped) => Some("it was stopped."),
+            _ => None,
+        };
+        if let Some(why) = held {
             marks.clear();
+            if let Some(tell) = tell.take() {
+                let _ = tell.send(Err(why));
+            }
         }
-        Some((number, marks))
+        Some((number, marks, tell))
     }
 
     /// Those of this number are gone from the screen.

@@ -20,9 +20,6 @@ pub(super) struct Cameras {
     on: Cell<bool>,
     /// The number of the click that waits for the system's answer.
     asks: Cell<Option<u32>>,
-    /// How often macOS has been asked and has not answered. A click that is taken back does not take its question off the
-    /// screen.
-    pub(super) unanswered: Cell<u32>,
     clicks: Cell<u32>,
     /// How often anything had been stopped at the click.
     stops: Cell<u64>,
@@ -42,8 +39,8 @@ impl Cameras {
             stopped.wait_until_off();
         });
         let (send, answers) = mpsc::channel();
-        let (on, asks, unanswered, clicks, stops, listed) = Default::default();
-        Self { camera, on, asks, unanswered, clicks, stops, listed, pictured: Cell::new(Instant::now()), watching: Timer::default(), send, answers }
+        let (on, asks, clicks, stops, listed) = Default::default();
+        Self { camera, on, asks, clicks, stops, listed, pictured: Cell::new(Instant::now()), watching: Timer::default(), send, answers }
     }
 }
 
@@ -109,22 +106,21 @@ impl App {
         let click = cameras.clicks.get() + 1;
         cameras.clicks.set(click);
         cameras.asks.set(Some(click));
-        cameras.unanswered.set(cameras.unanswered.get() + 1);
+        // This question is not asked through the permissions, so they are told here.
+        self.permissions.about_to_ask();
+        self.update_marks();
         let send = cameras.send.clone();
-        self.ask_the_system(|| {
-            cameras.camera.ask(Box::new(move |yes| {
-                if send.send((click, yes)).is_ok() {
-                    later(App::camera_news);
-                }
-            }));
-        });
+        cameras.camera.ask(Box::new(move |yes| {
+            if send.send((click, yes)).is_ok() {
+                later(App::camera_news);
+            }
+        }));
     }
 
     /// The system has answered.
     pub(super) fn camera_news(&self) {
         let Some(cameras) = &self.camera else { return };
         while let Ok((click, yes)) = cameras.answers.try_recv() {
-            cameras.unanswered.set(cameras.unanswered.get().saturating_sub(1));
             if cameras.asks.get() != Some(click) {
                 continue; // the user has taken the click back
             }

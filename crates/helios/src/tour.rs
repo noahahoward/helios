@@ -3,7 +3,7 @@
 //! Only in debug builds.
 use helios_agent::{NewTask, Phase, Runner};
 use helios_core::{Point, Rect, Settings, StopToken, log};
-use helios_mac::{MacApps, MacDesk, MacOverlay, MacPermissions, MacSession, MacShortcuts};
+use helios_mac::{MacApps, MacDesk, MacOverlay, MacSession, MacShortcuts};
 use helios_platform::{App as OtherApp, AppId, Apps, Cursor, Desk};
 use helios_ui::{App, System};
 use slint::Timer;
@@ -169,7 +169,7 @@ fn with(folder: &Path, steps: fn(&Rc<Tour>) -> Vec<Step>) -> Result<(), Box<dyn 
     let system = System {
         camera: None, // the tour writes pictures of the windows to files, so it has none
         desk: desk.clone(),
-        permissions: Arc::new(MacPermissions),
+        permissions: helios_mac::permissions(),
         apps: Arc::new(MacApps),
         overlay: Box::new(MacOverlay::new(main)),
         session: Box::new(MacSession::default()),
@@ -783,7 +783,7 @@ pub fn feed() -> Result<(), Box<dyn Error>> {
 /// heard, and the file also gets what was understood.
 pub fn hear() -> Result<(), Box<dyn Error>> {
     use helios_mac::{MacListener, MacSpeaker, run_main_loop};
-    use helios_platform::{Clip, Listener, Permission, Permissions, Speaker};
+    use helios_platform::{Clip, Listener, Permission, Speaker};
     use helios_voice::wrong_words;
     use std::sync::mpsc::{Receiver, channel};
 
@@ -828,7 +828,7 @@ pub fn hear() -> Result<(), Box<dyn Error>> {
     let state = |code: Option<&'static str>| code.unwrap_or("yes");
     let mut report = format!(
         "microphone and dictation allowed: {:?}\nworks without the internet: {:?}\nready: {}\n",
-        MacPermissions.state(Permission::Microphone),
+        helios_mac::permissions().state(Permission::Microphone),
         works_here,
         state(ready.as_ref().err().map(|problem| problem.code.word()))
     );

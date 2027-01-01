@@ -693,7 +693,7 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
             signal: signal.clone(),
             goes_along: Arc::new(|| true),
             own_pid: std::process::id(),
-            allowance: helios_agent::Allowance::new(Arc::new(helios_mac::MacPermissions)),
+            allowance: helios_agent::Allowance::new(helios_mac::permissions()),
         };
         let answers = Answers::new(keeper.clone(), seen.clone(), signal.clone(), settings.clone()).with_screen(Screen { hand, takeover: None, eyes: None });
         // What it was told before. The way there is not what is measured, so it is written into the net as it would be after it has worked.

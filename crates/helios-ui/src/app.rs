@@ -23,7 +23,7 @@ use helios_core::{
 use helios_models::{Fit, Progress, Search, search};
 use helios_platform::{
     Allowed, App as OtherApp, AppId, Apps, Camera, Choice, Cursor, Desk, DeskNews, Overlay, Permission, Permissions, ScreenReader, SessionNews, Shortcut,
-    Shortcuts,
+    Shortcuts, Surroundings,
     marks::{Measure, Slate},
     window::is_own,
 };
@@ -57,6 +57,9 @@ const KEYBOARD_EVERY: Duration = Duration::from_millis(50);
 const UNSAVED: &str = "Helios could not save this. It holds until you quit.";
 const FRAME: Duration = Duration::from_millis(8);
 
+/// What marks need: the windows that show them, how wide words are on them, and what tells of a question of the system.
+pub type Drawing = (Box<dyn Slate>, Measure, Arc<dyn Surroundings>);
+
 /// What the running system provides.
 pub struct System {
     pub desk: Rc<dyn Desk>,
@@ -78,7 +81,7 @@ pub struct System {
     /// None if this copy cannot take itself off this computer.
     pub leaver: Option<Leaver>,
     /// The windows that show marks, and how wide words are on them. None where nothing can be drawn on the screen.
-    pub marks: Option<(Box<dyn Slate>, Measure)>,
+    pub marks: Option<Drawing>,
 }
 
 #[derive(Default)]
@@ -97,6 +100,8 @@ pub struct App {
     resting: Timer,
     desk: Rc<dyn Desk>,
     apps: Arc<dyn Apps>,
+    /// For the camera, whose question is not asked through them.
+    permissions: Arc<dyn Permissions>,
     settings: Settings,
     shelf: Option<Shelf>,
     search: Option<Search>,
@@ -261,14 +266,18 @@ impl App {
             },
         );
         let (bar_window, status, card_window) = (BarWindow::new()?, StatusWindow::new()?, CardWindow::new()?);
+        // Whoever is about to make macOS ask something, also a task: the marks go first.
+        let unmarked = model.given().marks;
+        system.permissions.on_asking(Box::new(move || unmarked.clear()));
         let update = Update::new(system.updater)?;
-        let pointers = system.marks.map(|(slate, measure)| Pointers::new(slate, measure));
+        let pointers = system.marks.map(|(slate, measure, around)| Pointers::new(slate, measure, around));
         let app = Rc::new_cyclic(|me| Self {
             me: me.clone(),
             desk: system.desk,
             reader: system.reader,
             resting: Timer::default(),
             apps: system.apps,
+            permissions: system.permissions.clone(),
             settings,
             shelf,
             search,
@@ -1728,7 +1737,7 @@ impl App {
 
     fn ask_permission(&self, row: i32) {
         let Some(what) = self.permission_of_row(row) else { return };
-        self.ask_the_system(|| self.access.borrow_mut().ask(what));
+        self.access.borrow_mut().ask(what);
         self.wait_for_permission();
     }
 
@@ -1751,24 +1760,19 @@ impl App {
     fn allow_app(&self, row: i32) {
         let app = self.access.borrow().apps().get(row as usize).map(|app| app.id.clone());
         if let Some(id) = app {
-            self.ask_the_system(|| self.access.borrow_mut().allow(&id));
+            self.access.borrow_mut().allow(&id);
             self.wait_for_permission();
         }
     }
 
     fn add_app(&self) {
-        let mut is_added = false;
-        // Around the choosing as well, so that nothing comes up between the dialog and the request.
-        self.ask_the_system(|| {
-            let chosen = self.ask(|desk| desk.choose(Choice::App)).into_iter().next().and_then(|path| self.desk.describe_app(&path));
-            if let Some((id, name)) = chosen {
+        let chosen = self.ask(|desk| desk.choose(Choice::App)).into_iter().next().and_then(|path| self.desk.describe_app(&path));
+        if let Some((id, name)) = chosen {
+            {
                 let mut access = self.access.borrow_mut();
                 access.remember(id.clone(), name);
                 access.allow(&id);
-                is_added = true;
             }
-        });
-        if is_added {
             self.wait_for_permission();
         }
     }
@@ -1782,7 +1786,7 @@ impl App {
             if changed {
                 app.refresh_permissions();
             }
-            if !app.access.borrow().is_waiting() && !app.access.borrow().may_be_asking() {
+            if !app.access.borrow().is_waiting() {
                 app.asking.stop();
             }
         });
@@ -1894,7 +1898,7 @@ mod tests {
     use helios_agent::{Habits, NewTask};
     use helios_core::StopToken;
     use helios_core::settings::{CAMERA, SAVE_ACTIONS};
-    use helios_platform::Keys;
+    use helios_platform::{Announced, Keys};
     use helios_test::*;
     use slint::Model as _;
     use slint::platform::{Platform, WindowAdapter, software_renderer::SoftwareRenderer};
@@ -1919,6 +1923,9 @@ mod tests {
     thread_local!(static KNOWS: RefCell<Option<Knows>> = const { RefCell::new(None) });
     thread_local!(static MOUTH: RefCell<Option<Shelf>> = const { RefCell::new(None) });
     thread_local!(static PAGES: RefCell<Option<Arc<dyn ScreenReader>>> = const { RefCell::new(None) });
+
+    /// No mark comes up for so long after the system was made to ask something.
+    const QUIET_HERE: Duration = Duration::from_millis(600);
 
     struct Paper;
     impl Platform for Paper {
@@ -1999,6 +2006,7 @@ mod tests {
         permissions: FakePermissions,
         voice: FakeVoice,
         slate: marks::FakeSlate,
+        around: Arc<marks::FakeAround>,
         worker: Arc<Worker>,
         end: mpsc::Sender<Phase>,
         folder: std::path::PathBuf,
@@ -2033,6 +2041,7 @@ mod tests {
             let (desk, shortcuts, permissions) = (Rc::new(FakeDesk::default()), FakeShortcuts::default(), FakePermissions::default());
             let voice = FakeVoice::default();
             let slate = marks::FakeSlate::default();
+            let around = Arc::new(marks::FakeAround::default());
             let front = Arc::new(FakeApps(Mutex::new(other("Safari", 7))));
             let knows = KNOWS.take();
             // As it is in the real app.
@@ -2042,7 +2051,7 @@ mod tests {
             };
             let system = System {
                 desk: desk.clone(),
-                permissions: Arc::new(permissions.clone()),
+                permissions: Arc::new(Announced::new(Arc::new(permissions.clone()), QUIET_HERE)),
                 apps: front.clone(),
                 overlay: Box::new(NoOverlay),
                 session: Box::new(NoSession),
@@ -2061,7 +2070,7 @@ mod tests {
                 reader: PAGES.take(),
                 updater: UPDATER.take(),
                 leaver: LEAVER.take(),
-                marks: Some((Box::new(slate.clone()), Arc::new(|words: &str, size: f64| words.chars().count() as f64 * size * 0.5))),
+                marks: Some((Box::new(slate.clone()), Arc::new(|words: &str, size: f64| words.chars().count() as f64 * size * 0.5), around.clone())),
             };
             let (shelf, runner) = make(&folder, &settings);
             let app = App::new(system, settings, shelf, Some(crate::no_search(&folder)), |given: Given| match runner {
@@ -2070,7 +2079,7 @@ mod tests {
             })
             .unwrap();
             app.start(false);
-            Self { app, desk, front, shortcuts, permissions, voice, slate, worker, end, folder }
+            Self { app, desk, front, shortcuts, permissions, voice, slate, around, worker, end, folder }
         }
         fn known(name: &str) -> Self {
             Self::new(name, true, true)

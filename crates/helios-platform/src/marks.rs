@@ -137,8 +137,9 @@ pub struct Pointed {
 
 /// How a task shows the user where something is. The windows belong to the thread of the interface, so this only hands over.
 pub trait Pointing: Send + Sync {
-    /// Takes the place of all marks that are up.
-    fn show(&self, marks: Vec<Pointed>);
+    /// Takes the place of all marks that are up. Waits until they are on the screen, but not long. The other side is why they
+    /// are not: then they do not come up later either. Never from the thread of the interface, which has to answer.
+    fn show(&self, marks: Vec<Pointed>) -> Result<(), &'static str>;
     fn clear(&self);
     fn is_up(&self) -> bool;
 }
