@@ -1760,13 +1760,14 @@ fn what_is_certainly_for_helios_is_sorted_at_work_and_never_ignored() {
 #[test]
 fn a_card_counts_as_heard_only_when_its_sound_has_played() {
     let reads = |rig: &mut Rig| {
-        assert!(rig.control.read_card(8, "Send this message? To: Anna. Shall I do it?", rig.now));
+        assert!(rig.control.read_card(8, ("Send this message? To: Anna.", "The text is: Hello. Shall I do it? Yes. Shall I do it?"), rig.now));
         rig.pump();
         assert_eq!((rig.control.heard(8), rig.control.heard(7)), (Some(Heard::Nothing), None));
     };
     let mut rig = Rig::new(true);
     reads(&mut rig);
-    for heard in [Heard::Beginning, Heard::Beginning, Heard::All] {
+    // The text of the card itself says what the card ends with.
+    for heard in [Heard::Nothing, Heard::Essence, Heard::Essence, Heard::Essence, Heard::Essence, Heard::All] {
         rig.played();
         assert_eq!(rig.control.heard(8), Some(heard));
     }
@@ -1785,4 +1786,28 @@ fn a_card_counts_as_heard_only_when_its_sound_has_played() {
         rig.sound(QUIET, 1_000);
     }
     assert_eq!(rig.control.heard(8), None);
+}
+
+/// A cough in between: Helios goes on with the rest, and the count goes on with it. What it says besides is no part of the card.
+#[test]
+fn a_card_that_was_interrupted_is_counted_to_its_end() {
+    let mut rig = Rig::new(true);
+    rig.say("One moment.");
+    assert!(rig.control.read_card(2, ("Send this message? To: Anna.", "Shall I do it?"), rig.now));
+    rig.pump();
+    rig.played();
+    rig.played();
+    assert_eq!(rig.control.heard(2), Some(Heard::Nothing), "the first was something else");
+    rig.sound(VOICE, 400);
+    rig.words(2, "hmm well that is", false);
+    assert!(matches!(rig.control.state(), State::Hearing(_)));
+    rig.sound(QUIET, 720);
+    rig.words(2, "", true);
+    assert_eq!(rig.control.state(), State::Speaking, "it goes on");
+    rig.played();
+    assert_eq!(rig.control.heard(2), Some(Heard::Nothing), "that was the one that was cut off, which ends late");
+    for heard in [Heard::Essence, Heard::All] {
+        rig.played();
+        assert_eq!(rig.control.heard(2), Some(heard));
+    }
 }

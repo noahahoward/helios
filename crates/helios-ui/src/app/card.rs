@@ -143,8 +143,8 @@ impl App {
         if let Asks::Approval(request) = &card.asks
             && self.model.borrow().began_aloud()
         {
-            let words = words::card_aloud(request);
-            self.say_with(helios_voice::Reply::Question, true, |control| control.read_card(card.number, &words, Instant::now()));
+            let (essence, rest) = words::card_aloud(request);
+            self.say_with(helios_voice::Reply::Question, true, |control| control.read_card(card.number, (&essence, &rest), Instant::now()));
         }
     }
 
@@ -158,7 +158,7 @@ impl App {
     pub(super) fn card_aloud(&self) -> Option<(u64, bool)> {
         let card = self.approvals.card().filter(|card| self.card_shown.get() == Some(card.number))?;
         let Asks::Approval(request) = &card.asks else { return None };
-        let was_heard = self.card_heard().is_some_and(|heard| heard >= Heard::Beginning);
+        let was_heard = self.card_heard().is_some_and(|heard| heard >= Heard::Essence);
         self.model.borrow().began_aloud().then(|| (card.number, request.takes_a_hand() || !was_heard))
     }
 

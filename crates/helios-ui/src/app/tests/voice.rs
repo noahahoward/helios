@@ -1048,8 +1048,10 @@ fn a_mumble_is_dropped_without_a_word() {
     let b = Bench::working("voice-mumble").talking();
     let judge = Judge::of(&b, "mumble", &[r#"{"heard":"ignore"}"#]);
     b.says("hmm where did I put that");
-    b.until("judged", |b| judge.asked() == 1 && b.hold().is_none());
-    b.hear();
+    b.until("judged", |b| {
+        b.hear();
+        judge.asked() == 1 && b.hold().is_none() && b.orb().1.is_empty()
+    });
     assert_eq!((b.seen().len(), b.orb(), b.app.status.window().is_visible()), (1, (OrbFace::Thinking, String::new()), true));
 }
 

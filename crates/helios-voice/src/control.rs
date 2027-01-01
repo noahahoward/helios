@@ -164,16 +164,20 @@ struct Speech {
 /// A card that is read aloud, and how much of that has really been heard.
 struct Reading {
     card: u64,
-    first: String,
-    last: String,
+    /// The speech it belongs to, and how many sentences of that are still to be played until the end of the card. They are counted and not compared: a
+    /// text on the card may say anything, also what a card ends with.
+    turn: u32,
+    left: usize,
+    /// How many of them are only the text that would be typed, and the question after it.
+    rest: usize,
     heard: Heard,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Heard {
     Nothing,
-    /// What it is about.
-    Beginning,
+    /// What it is about, where and for whom. Only the long text may be missing.
+    Essence,
     All,
 }
 
@@ -197,6 +201,8 @@ pub struct VoiceControl {
     speech: Option<Speech>,
     /// What was left to say when Helios fell silent for somebody. If that was its own voice, it goes on with it.
     cut_off: Vec<String>,
+    /// The speech it is from.
+    cut_turn: u32,
     /// Since when Helios says nothing any more.
     silent_since: Option<Instant>,
     /// How often it has taken itself for somebody in this answer.
@@ -253,6 +259,7 @@ impl VoiceControl {
             utterances: vec![],
             speech: None,
             cut_off: vec![],
+            cut_turn: 0,
             silent_since: None,
             mistakes: 0,
             echo: Echo::default(),
@@ -470,15 +477,21 @@ impl VoiceControl {
         self.say_sentences(crate::sentences(&crate::readable(answer)), now);
     }
 
-    /// Reads a card, without leaving anything out. False if that cannot be done now.
-    pub fn read_card(&mut self, card: u64, text: &str, now: Instant) -> bool {
-        let sentences = crate::sentences(text);
-        let Some((first, last)) = sentences.first().cloned().zip(sentences.last().cloned()) else { return false };
-        let is_said = self.say_sentences(sentences, now);
-        if is_said {
-            self.reading = Some(Reading { card, first, last, heard: Heard::Nothing });
+    /// Reads a card, without leaving anything out: first what it is about, then the rest. False if that cannot be done now.
+    pub fn read_card(&mut self, card: u64, (essence, rest): (&str, &str), now: Instant) -> bool {
+        let (mut all, rest) = (crate::sentences(essence), crate::sentences(rest));
+        if all.is_empty() || rest.is_empty() {
+            return false;
         }
-        is_said
+        let rest_of_it = rest.len();
+        all.extend(rest);
+        if !self.say_sentences(all, now) {
+            return false;
+        }
+        let Some(speech) = &self.speech else { return false };
+        let left = speech.waiting.len() + [speech.making.is_some(), speech.made.is_some(), speech.playing.is_some()].map(usize::from).iter().sum::<usize>();
+        self.reading = Some(Reading { card, turn: speech.turn, left, rest: rest_of_it, heard: Heard::Nothing });
+        true
     }
 
     /// How much of this card was heard. None if nobody has begun to read it, or if the sound has failed over it.
@@ -693,6 +706,7 @@ impl VoiceControl {
         let is_voice = one.words.is_empty() && lasts && !is_doubtful && one.ended.is_none();
         if is_stop || !faint && (is_alone || is_different || is_voice) {
             one.is_somebody = true;
+            self.cut_turn = self.speech.as_ref().map_or(0, |speech| speech.turn);
             let left = self.speech.as_mut().map(|speech| {
                 let made = speech.made.take().map(|(sentence, _)| sentence);
                 speech.playing.take().into_iter().chain(made).chain(speech.making.take()).chain(speech.waiting.drain(..)).collect()
@@ -763,6 +777,10 @@ impl VoiceControl {
         }
         if self.learns && stop.is_none() {
             self.last_use = now;
+            // Helios itself may be in it, and it must never learn its own voice. Whoever was too quick says it once more.
+            if is_near {
+                return Some(Order::Read(String::new()));
+            }
             self.knows.read_at(&one.microphone, one.level, drowned == Some(true));
             return Some(Order::Read(text.into()));
         }
@@ -877,6 +895,10 @@ impl VoiceControl {
         self.let_go();
         if self.mistakes < 2 {
             self.speak(rest, now);
+            // What is left of a card is all there, from the sentence on that was cut off.
+            if let (Some(reading), Some(speech)) = (self.reading.as_mut().filter(|reading| reading.turn == self.cut_turn), &self.speech) {
+                reading.turn = speech.turn;
+            }
             self.speak_on(now);
         }
     }
@@ -980,15 +1002,15 @@ impl VoiceControl {
 
     fn played(&mut self, turn: u32, end: Result<()>, now: Instant) -> Option<Order> {
         let speech = self.speech.as_mut().filter(|speech| speech.turn == turn)?;
-        let sentence = speech.playing.take();
+        speech.playing = None;
         self.echo.ended(now);
-        if let (Ok(()), Some(sentence), Some(reading)) = (&end, sentence, &mut self.reading) {
-            let heard = match () {
-                () if sentence == reading.last => Heard::All,
-                () if sentence == reading.first => Heard::Beginning,
-                () => Heard::Nothing,
-            };
-            reading.heard = reading.heard.max(heard);
+        if let (Ok(()), Some(reading)) = (&end, self.reading.as_mut().filter(|reading| reading.turn == turn && reading.left > 0)) {
+            reading.left -= 1;
+            if reading.left == 0 {
+                reading.heard = Heard::All;
+            } else if reading.left <= reading.rest {
+                reading.heard = Heard::Essence;
+            }
         }
         if let Err(problem) = end {
             self.reading_failed();

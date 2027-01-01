@@ -363,6 +363,7 @@ impl App {
         self.carry_out(voice, order);
         self.mind_silent_card(voice, now);
         self.mind_long_work(voice, now);
+        self.mind_repeating(voice, now);
         self.refresh_voice();
         self.mind_microphone(voice);
         self.feel_for_the_pointer(voice);

@@ -102,7 +102,8 @@ pub const LONGER_YES: &str = "I want to be sure that it is you. Please say: Yes,
 
 /// A card as Helios reads it aloud: all that stands on it, because whoever says yes may not be able to read the rest. It ends with a question that has
 /// neither "yes" nor "no" in it, or the first thing Helios hears could be itself.
-pub fn card_aloud(request: &helios_agent::Request) -> String {
+/// First what it is about, where and for whom, and then the text and the question.
+pub fn card_aloud(request: &helios_agent::Request) -> (String, String) {
     use helios_agent::approval::Sign;
     let plain = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut all = vec![request.title()];
@@ -124,9 +125,9 @@ pub fn card_aloud(request: &helios_agent::Request) -> String {
         plain(&part.text) + &then.unwrap_or_default()
     });
     let typed = typed.collect::<String>();
-    all.extend(Some(typed).filter(|typed| !typed.is_empty()).map(|typed| format!("The text is: {}.", typed.trim_end_matches([' ', ',']))));
-    all.push(if request.takes_a_hand() { TAKES_A_HAND } else { "Shall I do it?" }.into());
-    all.join(" ")
+    let text = Some(typed).filter(|typed| !typed.is_empty()).map(|typed| format!("The text is: {}. ", typed.trim_end_matches([' ', ','])));
+    let question = if request.takes_a_hand() { TAKES_A_HAND } else { "Shall I do it?" };
+    (all.join(" "), text.unwrap_or_default() + question)
 }
 /// In the order of the settings.
 pub const REPLIES: [SpokenReplies; 4] = [SpokenReplies::Off, SpokenReplies::Automatic, SpokenReplies::ResultsAndQuestions, SpokenReplies::Everything];
@@ -365,7 +366,9 @@ mod tests {
             facts: vec![helios_agent::Fact { name: "To", value: "Anna".into() }],
             typed: Some("See [our photos](https://evil.example/x) and `rm -rf x`\n".into()),
         };
-        let said = card_aloud(&request);
+        let (essence, rest) = card_aloud(&request);
+        assert!(essence.ends_with("To: Anna.") && rest.starts_with("The text is: "));
+        let said = essence + " " + &rest;
         for part in ["Send this message?", "App: Chat.", "To: Anna.", "https://evil.example/x", "rm -rf x", "then the return key", "Shall I do it?"] {
             assert!(said.contains(part), "{part}: {said}");
         }

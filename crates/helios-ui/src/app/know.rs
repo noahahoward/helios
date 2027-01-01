@@ -1,6 +1,7 @@
 //! Helios learns how the user sounds, from a few sentences they read aloud, and from then on does not listen to anybody else. It is off
 //! until the user asks for it. What it keeps is a list of numbers that says how a voice sounds. No sound is kept, and no words.
 use super::*;
+use helios_core::settings::SPEAKS_SIMPLY;
 use helios_voice::{Acquaintance, State, wrong_words};
 use helios_voiceprint::{Known, Net, Voiceprint};
 use std::{fs, io, path::PathBuf};
@@ -16,6 +17,20 @@ const SENTENCES: [&str; 8] = [
     "In autumn the leaves turn yellow long before the first snow.",
     "A quiet voice can fill a room when everybody wants to hear it.",
 ];
+/// For somebody who cannot read them: Helios says each one, and they say it after it. Short enough to be remembered, and long enough to tell a voice by.
+const TO_REPEAT: [&str; 8] = [
+    "The sun is very warm in the summer.",
+    "I like to drink tea in the morning.",
+    "The small dog runs around the big tree.",
+    "We had fresh bread and butter for breakfast.",
+    "The train to the city was late again.",
+    "My sister has a red hat and a blue coat.",
+    "In the winter the days are short and cold.",
+    "The children are playing in the garden today.",
+];
+/// A sentence that was not understood so often counts all the same. Some people are hard to understand, and whether it was one and the same person is
+/// decided by the sound alone.
+const TRIES: u32 = 3;
 /// So many of them have to sound like one and the same person.
 const LEAST: usize = 5;
 /// How much each has to be like all the others. The right person is above it in all but very few sentences.
@@ -38,6 +53,17 @@ struct Reading {
     loudness: Vec<(String, f32, bool)>,
     /// What was wrong with the last one.
     again: &'static str,
+    /// Helios says the sentences, and the user repeats them.
+    repeats: bool,
+    /// How often this one was tried.
+    tries: u32,
+    /// How often this one was said since the user last spoke, and when.
+    said: (u32, Option<Instant>),
+}
+impl Reading {
+    fn sentence(&self) -> Option<&'static str> {
+        if self.repeats { &TO_REPEAT } else { &SENTENCES }.get(self.step).copied()
+    }
 }
 
 pub(super) struct Know {
@@ -133,7 +159,10 @@ impl Know {
     /// The sentence the user has to read now, for the orb.
     pub(super) fn sentence(&self) -> Option<String> {
         let reading = self.reading.borrow();
-        reading.as_ref().and_then(|reading| Some(format!("{}Read aloud: “{}”", reading.again, SENTENCES.get(reading.step)?)))
+        reading.as_ref().and_then(|reading| {
+            let how = if reading.repeats { "Say after me" } else { "Read aloud" };
+            Some(format!("{}{how}: “{}”", reading.again, reading.sentence()?))
+        })
     }
 
     /// Keeps what has been learned of a microphone meanwhile.
@@ -185,7 +214,7 @@ impl App {
                 } else {
                     self.end_voice();
                     know.knows.who.learn(true);
-                    *know.reading.borrow_mut() = Some(Reading::default());
+                    *know.reading.borrow_mut() = Some(Reading { repeats: self.settings.get(&SPEAKS_SIMPLY), ..Reading::default() });
                     voice.control.borrow_mut().set_learns(true);
                     self.start_voice(false);
                     // The microphone may not be allowed yet, or may be taken.
@@ -233,20 +262,27 @@ impl App {
         let all = {
             let mut reading = know.reading.borrow_mut();
             let Some(reading) = reading.as_mut() else { return };
-            let (wrong, meant) = wrong_words(SENTENCES[reading.step], words);
+            let Some(sentence) = reading.sentence() else { return };
+            let (wrong, meant) = wrong_words(sentence, words);
+            // Whoever speaks too early again and again may be Helios itself, in a room with an echo. That must not go on for ever.
+            reading.said = (if words.is_empty() { reading.said.0 } else { 0 }, None);
+            reading.tries += u32::from(!words.is_empty());
+            let counts_anyway = reading.repeats && reading.tries >= TRIES && !words.is_empty();
             reading.again = match print {
-                _ if wrong * 5 > meant * 2 => "Not quite. ",
+                _ if words.is_empty() => "Wait until I am done. ",
+                _ if wrong * 5 > meant * 2 && !counts_anyway => "Not quite. ",
                 None => "A little slower. ",
                 Some(prints) => {
                     reading.prints.push(prints);
                     reading.loudness.extend(loudness);
                     reading.step += 1;
+                    reading.tries = 0;
                     ""
                 }
             };
-            (reading.step == SENTENCES.len()).then(|| (std::mem::take(&mut reading.prints), std::mem::take(&mut reading.loudness)))
+            (reading.step == SENTENCES.len()).then(|| (reading.repeats, std::mem::take(&mut reading.prints), std::mem::take(&mut reading.loudness)))
         };
-        if let Some((prints, loudness)) = all {
+        if let Some((repeats, prints, loudness)) = all {
             match together(&prints) {
                 Some(known) => {
                     // The user is set first: nothing is learned of a microphone without one.
@@ -264,8 +300,45 @@ impl App {
             }
             self.end_voice();
             self.voice_has_ended();
+            if repeats {
+                let problem = know.problem.get();
+                self.say(helios_voice::Reply::Result, if problem.is_empty() { "Thank you. Now I know your voice." } else { problem }, true);
+            }
         }
         self.refresh_settings();
+    }
+
+    /// Says the sentence that is to be repeated, as soon as the microphone is open and nobody speaks, and once more if nothing comes.
+    pub(super) fn mind_repeating(&self, voice: &Voice, now: Instant) {
+        let Some(know) = self.know() else { return };
+        let is_quiet = voice.state() == State::Listening;
+        let words = {
+            let mut reading = know.reading.borrow_mut();
+            let Some(reading) = reading.as_mut().filter(|reading| reading.repeats) else { return };
+            let (times, since) = reading.said;
+            if !is_quiet {
+                if since.is_some() {
+                    reading.said.1 = Some(now); // from the end of it on
+                }
+                return;
+            }
+            if since.is_some_and(|since| now.saturating_duration_since(since) < tunables::REPEATS_AFTER) {
+                return;
+            }
+            reading.said = (times + 1, Some(now));
+            reading.sentence().filter(|_| times < tunables::REPEATS).map(|sentence| match () {
+                () if since.is_none() && !reading.again.is_empty() => format!("{}{sentence}", reading.again),
+                () if times > 0 => format!("Once more: {sentence}"),
+                () if reading.step == 0 => format!("I will say eight sentences. Please say each one after me. {sentence}"),
+                () => sentence.to_string(),
+            })
+        };
+        let Some(words) = words else {
+            know.problem.set("Helios has heard nothing. Try again when you have time.");
+            self.end_voice();
+            return self.voice_has_ended();
+        };
+        self.say(helios_voice::Reply::Question, &words, true);
     }
 
     pub(super) fn refresh_known(&self, window: &SettingsWindow) {
@@ -281,6 +354,9 @@ impl App {
             ),
             (Standing::Coming(_), _) => words::knowing(row),
             _ if know.is_known.get() => ("The file that tells voices apart is gone, so Helios listens to everybody.".into(), "Get it again"),
+            (Standing::Here | Standing::On, _) if self.settings.get(&SPEAKS_SIMPLY) => {
+                ("Helios says eight short sentences, and you say each one after it. That takes two minutes.".into(), "Start")
+            }
             (Standing::Here | Standing::On, _) => ("You read eight short sentences aloud. That takes a minute.".into(), "Start"),
             _ => words::knowing(row),
         };
@@ -363,6 +439,7 @@ mod tests {
     /// Helios has to understand them, and the network needs a second and a half of each.
     #[test]
     fn the_sentences_are_long_enough() {
+        assert!(TO_REPEAT.iter().all(|sentence| (8..=11).contains(&sentence.split_whitespace().count()) && helios_voice::sentences(sentence).len() == 1));
         assert!(SENTENCES.iter().all(|sentence| (9..=14).contains(&sentence.split_whitespace().count()) && sentence.len() < 70));
     }
 }

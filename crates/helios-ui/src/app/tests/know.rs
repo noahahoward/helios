@@ -158,6 +158,96 @@ fn eight_sentences_and_helios_knows_the_voice() {
     assert!(!r.kept() && !r.1.has_net() && r.button() == "Start");
 }
 
+/// For somebody who cannot read: Helios says each sentence, and never learns its own voice from it.
+#[test]
+fn the_sentences_can_be_repeated_after_helios() {
+    let r = Room::new("repeat", network);
+    r.0.app.settings.set(&helios_core::settings::SPEAKS_SIMPLY, &true).unwrap();
+    r.0.app.refresh_settings();
+    assert!(r.window().get_knows().contains("say each one after it"), "{}", r.window().get_knows());
+    let hears = |at: Instant| {
+        r.0.app.tick_voice(at);
+        r.0.turn();
+        let said = r.0.voice.take_log().into_iter().filter_map(|line| line.strip_prefix("say ").map(String::from));
+        let mut all: Vec<_> = said.collect();
+        while r.0.app.speaks_now() {
+            r.0.voice.played();
+            r.0.turn();
+            all.extend(r.0.voice.take_log().into_iter().filter_map(|line| line.strip_prefix("say ").map(String::from)));
+        }
+        all.join(" ")
+    };
+    // The sound of a whole sentence comes at once here, so the time it takes has to have passed since Helios spoke.
+    const SENTENCE: u32 = 1700;
+    let after_it = || std::thread::sleep(Duration::from_millis(u64::from(SENTENCE) + 400));
+    r.window().invoke_change_known();
+    r.0.check();
+    assert_eq!(hears(Instant::now()), "", "nobody hears before the microphone is open");
+    r.opens("desk");
+    let first = hears(Instant::now());
+    assert!(first.starts_with("I will say eight sentences.") && first.ends_with("The sun is very warm in the summer."), "{first}");
+    assert!(r.sentence().starts_with("Say after me: “The sun"), "{}", r.sentence());
+    // At once, so that Helios' own voice may be in it: that is not learned.
+    r.reads("The sun is very warm in the summer.", 2500);
+    assert!(r.sentence().starts_with("Wait until I am done. "), "{}", r.sentence());
+    assert_eq!(hears(Instant::now()), "Wait until I am done. The sun is very warm in the summer.");
+    assert!(r.window().get_knows().contains("Sentence 1 of 8"), "{}", r.window().get_knows());
+    // Somebody who is hard to understand gets through all the same.
+    for _ in 0..2 {
+        after_it();
+        r.0.voice.sound(-20.0, SENTENCE);
+        r.0.turn();
+        r.0.voice.pauses();
+        r.0.turn();
+        r.0.voice.understands("the song is", true);
+        r.0.until("it asks again", |b| {
+            b.app.tick_voice(Instant::now());
+            b.app.speaks_now()
+        });
+        assert!(r.sentence().starts_with("Not quite. "), "{}", r.sentence());
+        assert!(hears(Instant::now()).starts_with("Not quite. The sun"));
+    }
+    after_it();
+    r.reads("the song is", SENTENCE);
+    assert!(r.window().get_knows().contains("Sentence 2 of 8"), "{}", r.window().get_knows());
+    assert_eq!(hears(Instant::now()), quoted(&r.sentence()));
+    after_it();
+    let replies = |on| r.0.app.settings.set(&helios_voice::SPOKEN_REPLIES, &on).unwrap();
+    replies(helios_voice::SpokenReplies::Off); // so that the rest does not take as long as with a person
+    for step in 2..=8 {
+        if step == 8 {
+            replies(helios_voice::SpokenReplies::Automatic);
+        }
+        r.reads(&quoted(&r.sentence()), 2500);
+    }
+    assert!(r.kept() && !r.0.voice.is_open());
+    assert_eq!(hears(Instant::now()), "Thank you. Now I know your voice.");
+}
+
+#[test]
+fn it_ends_by_itself_when_nobody_repeats_anything() {
+    let r = Room::new("nobody", network);
+    r.0.app.settings.set(&helios_core::settings::SPEAKS_SIMPLY, &true).unwrap();
+    r.window().invoke_change_known();
+    r.opens("desk");
+    let (mut now, mut said) = (Instant::now(), 0);
+    for _ in 0..10 {
+        if !r.0.voice.is_open() {
+            break;
+        }
+        r.0.app.mind_repeating(r.0.app.voice.as_ref().unwrap(), now);
+        r.0.turn();
+        said += usize::from(r.0.app.speaks_now());
+        while r.0.app.speaks_now() {
+            r.0.voice.played();
+            r.0.turn();
+        }
+        now += tunables::REPEATS_AFTER;
+    }
+    assert!(!r.0.voice.is_open() && !r.kept() && said == 3, "{said}");
+    assert!(r.window().get_knows().contains("has heard nothing"), "{}", r.window().get_knows());
+}
+
 #[test]
 fn whoever_breaks_it_off_has_told_nothing() {
     let r = Room::new("break", network);
