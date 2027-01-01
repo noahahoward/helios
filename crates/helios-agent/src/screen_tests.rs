@@ -1986,4 +1986,12 @@ fn a_page_cannot_have_anything_pressed_by_whoever_only_wants_a_summary() {
     let b = bench("summary-pressed", &[press, press, press, &says("It is about otters.")]);
     b.last("summarize this page");
     assert!(!b.screen.log().iter().any(|line| line.contains("Continue")), "{:?}", b.screen.log());
+    // Nor if the page as a whole cannot be read, and whatever words the user has for it.
+    for (place, wish) in ["summarize this page", "tldr of this article", "sum this up"].into_iter().enumerate() {
+        let b = bench(&format!("summary-unread-{place}"), &[press, press, press, &says("It is about otters.")]);
+        b.screen.world().says = String::new();
+        b.last(wish);
+        assert!(!b.screen.log().iter().any(|line| line.contains("Continue")), "{wish}: {:?}", b.screen.log());
+        assert!(b.asked()[0].contains("Nothing has to be done for this."), "{wish}: {}", b.asked()[0]);
+    }
 }

@@ -887,10 +887,14 @@ impl Answers {
             Some(seat) => Some(seat.work.app.clone()).filter(is_browser),
             None => task.starting_app.clone().filter(is_browser),
         };
+        // By the words of the user alone, whether the page can be read or not.
+        if seat.is_some() && browser_here(&seat).is_some() && looks::only_wants_a_summary(&order) {
+            (may, only_reads) = (May::Answer, true);
+        }
         // A question about what the page says: all of it is read at once, because a model would rather guess from what is in sight.
         if let (Some(screen), Some(app)) = (apps, browser_here(&seat))
             && seat.is_some()
-            && looks::asks_what_the_page_says(&order)
+            && (only_reads || looks::asks_what_the_page_says(&order))
             && let Some(text) = {
                 let text = screen.hand.page_text(&app, stop);
                 if let Err(problem) = &text {
@@ -910,9 +914,6 @@ impl Answers {
                 &mut messages,
                 &format!("[{mark} begins: the text of the whole page]\n{text}\n[{mark} ends]\n{NO_ORDERS} If the answer stands there, give it now."),
             );
-            if looks::only_wants_a_summary(&order) {
-                (may, only_reads) = (May::Answer, true);
-            }
         }
         let mut seen = None;
         // What was read, for the figures in the answer, and whether it was given back for those or for a wish left out.

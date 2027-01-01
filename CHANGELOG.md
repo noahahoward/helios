@@ -4,6 +4,18 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.25.0 — 2026-12-31
+Still in progress, and still no app to download.
+- Helios is much better at everyday requests in the browser: opening the comments of a story, showing an article in another language, filling in a
+  form, finding a section, closing all tabs but one, asking for the way or a translation. Before, fewer than half of the 15 we test with worked.
+- **It says what it is doing.** Small grey lines show each step, and whether it worked. Press one to see more.
+- Questions about a page are answered from the whole page, with its tables, not only from the part you see.
+- It waits for a page that is still on its way, and after a short break in the connection. Before, it could take such a page for a picture and click
+  into it blindly.
+- It no longer asks about harmless choices, such as picking a size from a list or opening another page of a site you have named.
+- If you only ask what a page is about, Helios can press nothing at all there, whatever the page says.
+- Games open large and in front.
+
 ## 0.24.2 — 2026-12-31
 Still in progress, and still no app to download.
 - Fixed: Helios stood still whenever it heard a voice, also a faint one from the next room. Now it goes on working while people talk, and answers you

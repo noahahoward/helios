@@ -8,13 +8,13 @@ what has changed for the user goes into `CHANGELOG.md`.
 - [ ] Everything the best agents of this kind can do. First: drawing on the screen, pausing a film at the right picture, reacting to the camera.
 - [ ] Use the computer like a very fast person, and open no windows of its own. Games such as 2048 are played in the default browser of the user, in
       front, with real keys. Today they open a small window of Helios, sometimes behind the others.
-- [ ] Everyday requests, measured with the cases `day-*` and `kinds-*` of `helios --trial`: only about half of them work. Most failures are Helios' own:
-      rules that stop a right step, things on the page it has not read. Then ten everyday tasks in the apps of the Mac, each checked at the end.
-- [ ] Several steps in one reply, what is new on the screen said first, and results read back without asking the model again.
-- [ ] Finding a moment in any film by what happens in it, and pausing there: tools narrow it down, a model that sees recognises it, tools find the frame.
+- [ ] Everyday requests, measured with the cases `day-*` and `kinds-*` of `helios --trial`: all 15 of `day-*` work
+      now. Of `kinds-*` walking, turning and jumping in a game do not: it presses too short, and repeats a jump for ever. Then ten everyday tasks in the apps
+      of the Mac, each checked at the end.
+- [ ] Several steps in one reply are possible, and the model hardly uses them.
+- [ ] Finding a moment in any film by what happens in it, and pausing there. Only in the trials yet (`helios --moment`): a frame of one colour is found, but
+      QuickTime goes to the full second and Helios takes that for right. What happens in a film is found in the first look and lost in the second.
 - [ ] Working from the picture alone, as in iPhone Mirroring: find by what is written or drawn, press long, drag, and look after every step whether it worked.
-- [ ] Small grey lines between the answers that say what is going on, to be opened for more: what was just done, why something began by itself, and what
-      still runs, with a way to stop each.
 - [ ] A switch in the settings that lets other agents (Claude Code, Codex) use the tools of Helios over MCP: started by them, no open port, off by default,
       with the same rules, questions and stop key, and a plain word about what then leaves the computer.
 - [ ] Merge into `main`, so that updates begin to arrive: Helios follows only that branch. The install line in the README works for everybody
