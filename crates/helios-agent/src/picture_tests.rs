@@ -307,15 +307,23 @@ fn the_name_counts_and_not_the_number_beside_it() {
         let click = format!(r#"{{"say":"","do":"click","label":"{name}","on":"e1","expect":""}}"#);
         let (one, two) = (word(Role::Text, name, 1), word(Role::Text, name, 3));
         let place = one.frame;
-        let s = seeing("named", vec![first, one, two], &[USE, &click, &says("There.")], true);
+        let s = seeing("named", vec![first, one, two], &[USE, &click, &says("There."), &says("I clicked it.")], true);
         s.b.screen.world().tree.app.id = AppId("com.google.Chrome".into());
         s.feed.write(name, place);
         let _cards = cards_refused(&s.b);
         s.b.ask("show it");
         assert!(s.b.screen.log().is_empty(), "{name}: the control with that number stays alone");
-        // Nothing is known of what lies there in this pretended page, so it asks, and hears a no.
+        // It is the word itself that is clicked, and the history says so. As a mere place in the picture a list that is still sliding open was missed, and a
+        // link behind it was hit. The history then named the control that had the number.
         let told = s.b.asked().pop().unwrap();
-        assert!(!told.contains("Nothing in the list is called") && told.contains("a place in the picture"), "{name}: {told}");
+        assert!(!told.contains("Nothing in the list is called") && !told.contains("clicked a place in the picture"), "{name}: {told}");
+        let middle = format!("move {} {}", place.x + place.width / 2.0, place.y + place.height / 2.0);
+        // The name of a language is known to do no harm. Of the other word nobody knows what it does, so it asks, and hears a no.
+        assert_eq!(s.b.input.log().contains(&middle), name == "Deutsch", "{name}: the first of the two");
+        s.b.ask("what did you do?");
+        let told = s.b.asked().pop().unwrap();
+        assert!(!told.contains("You clicked \\\"Search languages") && !told.contains("You clicked \\\"Report"), "{name}: not what had the number: {told}");
+        assert!(name != "Deutsch" || told.contains("Deutsch\\\""), "{name}: {told}");
     }
 }
 

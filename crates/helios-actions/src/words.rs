@@ -25,6 +25,11 @@ pub const YES: &str = "ok|yes|done|get|confirm|continue";
 const LANGUAGES: &str = "english|deutsch|français|español|italiano|português|português brasil|nederlands|polski|русский|українська|türkçe|svenska|dansk|norsk|norsk bokmål|norsk nynorsk|\
                          suomi|čeština|slovenčina|slovenščina|magyar|română|hrvatski|srpski|български|ελληνικά|latina|català|galego|euskara|íslenska|eesti|latviešu|lietuvių|\
                          tiếng việt|bahasa indonesia|bahasa melayu|日本語|中文|한국어|العربية|עברית|فارسی|esperanto|cymraeg|gaeilge|shqip|afrikaans|kiswahili";
+/// What games draw on their buttons, such as "Easy" and "Play".
+pub fn is_of_a_game(word: &str) -> bool {
+    is(word, DRAWN_HARMLESS)
+}
+
 /// Whether this is the name of a language and nothing else.
 pub fn is_a_language(name: &str) -> bool {
     is(name, LANGUAGES)

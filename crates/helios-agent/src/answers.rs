@@ -1377,6 +1377,7 @@ impl Answers {
                 let mut take = |sits: &mut Seat, step: &helios_actions::Step| {
                     let what = sits.describe(&step.action);
                     let line = sits.act(step, stop, &has_doubts);
+                    let what = sits.did().unwrap_or(what);
                     self.journal.note("helios", || format!("{what}: {}", line.as_ref().map_or_else(Problem::message, String::clone)));
                     record.acted(&step.action, sits.pressed_role(), sits.verdict().filter(|_| line.is_ok()));
                     record.note(&format!("You {what}: {}", line.as_deref().unwrap_or("it was broken off")));

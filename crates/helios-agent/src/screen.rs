@@ -110,6 +110,8 @@ pub(crate) struct Seat<'a> {
     drawn: Option<String>,
     /// The last action, and how often in a row it has done something else than was expected.
     in_a_row: (String, usize),
+    /// What it has really done last, in words. The model may have given the number of something else.
+    did: Option<String>,
     /// What the menus of an app offered when they were last read, with its process.
     commands: (u32, Vec<MenuCommand>),
 }
@@ -430,11 +432,13 @@ pub(crate) fn aim_among(scene: &Scene, action: &Action, meant: Option<&str>, lis
     let shown: Vec<_> = telling(&element.label);
     let says_it = wanted.iter().all(|word| shown.contains(word));
     let is_just_that = |id: &&String| scene.element(id).is_some_and(|other| is_named(&other.label));
-    let is_elsewhere = !says_it && of_app.is_none() && (list.iter().any(|id| is_just_that(&id)) || word_in_picture(scene, meant.trim()).is_some());
+    let is_elsewhere = !says_it && of_app.is_none() && (list.iter().any(|id| is_just_that(&id)) || word_on_page(scene, meant.trim()).is_some());
     if !is_elsewhere && called(on, element) * 2 >= wanted.len() {
         return Aim::Right;
     }
     let fits: Vec<_> = list.iter().filter_map(|id| Some((id, scene.element(id)?))).filter(|(id, other)| called(id, other) == wanted.len()).collect();
+    // The one with that number only has the words somewhere in its other names, and something else says just them.
+    let fits: Vec<_> = fits.into_iter().filter(|(id, _)| !is_elsewhere || id.as_str() != on).collect();
     // "Play" is the button that says just that, before "Play" anything else.
     let exact: Vec<_> = fits.iter().filter(|(id, other)| is_named(&other.label) || scene.symbol_of(id).is_some_and(|app| is_named(&app))).copied().collect();
     let fits = if exact.is_empty() { fits } else { exact };
@@ -443,12 +447,13 @@ pub(crate) fn aim_among(scene: &Scene, action: &Action, meant: Option<&str>, lis
     {
         return Aim::At(with(on));
     }
-    // "EASY" may be a mere word on the page, as in a game that is drawn. Then it is that place in the picture.
+    // It may be a mere word on the page. "EASY" in a game that is drawn is known to be harmless only as a place in the picture that was read.
     if (fits.is_empty() || is_elsewhere)
         && matches!(action, Action::Click(_))
-        && let Some(place) = word_in_picture(scene, meant.trim())
+        && let Some(word) = word_on_page(scene, meant.trim())
     {
-        return Aim::At(place);
+        let place = if helios_actions::words::is_of_a_game(meant.trim()) { in_picture(scene, &word) } else { None };
+        return Aim::At(place.unwrap_or_else(|| with(&word)));
     }
     let label = clean(&element.label);
     let is_called = match scene.symbol_of(on) {
@@ -469,16 +474,51 @@ pub(crate) fn aim_among(scene: &Scene, action: &Action, meant: Option<&str>, lis
     Aim::Wrong(format!("not done: {on} {is_called}. {more}{point} Look at the list again, and write what stands on the control you choose."))
 }
 
-/// The place of the text on a page that says just this. Of two, such as one among the suggested and one among all, the first. With more of them
-/// nobody knows which is meant.
-fn word_in_picture(scene: &Scene, word: &str) -> Option<Action> {
-    let seen = scene.view.as_ref()?.picture.captured;
-    let is_word = |element: &&Element| element.in_page && matches!(element.role, Role::Text | Role::Heading) && element.label.trim().eq_ignore_ascii_case(word);
-    let all: Vec<_> = scene.tree.elements.iter().filter(is_word).filter_map(|element| element.visible).take(3).collect();
-    let at = all.first().filter(|_| all.len() < 3)?;
+/// The text on a page that says just this. Of two, such as one among the suggested and one among all, the first. With more of them nobody knows which is
+/// meant. It is clicked as itself and not as a place, so that it is looked up once more right before the click: a list that slides open moves.
+fn word_on_page(scene: &Scene, word: &str) -> Option<String> {
+    let is_word = |element: &Element| element.in_page && matches!(element.role, Role::Text | Role::Heading) && element.visible.is_some();
+    let all: Vec<_> = scene
+        .choices()
+        .any
+        .into_iter()
+        .filter(|id| scene.element(id).is_some_and(|one| is_word(one) && one.label.trim().eq_ignore_ascii_case(word)))
+        .take(3)
+        .collect();
+    if all.len() < 3 { all.into_iter().next() } else { None }
+}
+
+/// The middle of this control as a place in the picture.
+fn in_picture(scene: &Scene, id: &str) -> Option<Action> {
+    let (seen, at) = (scene.view.as_ref()?.picture.captured, scene.element(id)?.visible?);
     let (x, y) = ((at.x + at.width / 2.0 - seen.x) / seen.width * 1000.0, (at.y + at.height / 2.0 - seen.y) / seen.height * 1000.0);
     let is_inside = |place: &f64| (0.0..=1000.0).contains(place);
     (is_inside(&x) && is_inside(&y)).then(|| Action::ClickAt { x: x.round() as u16, y: y.round() as u16 })
+}
+
+/// An action as something that was done.
+fn in_past(scene: Option<&Scene>, action: &Action) -> String {
+    let name = |id: &String| {
+        if let Some(app) = scene.and_then(|scene| scene.symbol_of(id)) {
+            return format!("the symbol of {app}");
+        }
+        let label = scene.and_then(|scene| scene.element(id)).map(|element| clean(&element.label)).unwrap_or_default();
+        format!("\"{}\"", label.chars().take(80).collect::<String>())
+    };
+    match action {
+        Action::Click(on) => format!("clicked {}", name(on)),
+        Action::DoubleClick(on) => format!("clicked {} twice", name(on)),
+        Action::RightClick(on) => format!("clicked {} with the right button", name(on)),
+        Action::Hover(on) => format!("moved the pointer to {}", name(on)),
+        Action::Type { on, text, .. } => format!("wrote \"{text}\" into {}", name(on)),
+        Action::Press { keys, times } => format!("pressed {keys} {times} times"),
+        Action::Scroll { on, .. } => format!("scrolled {}", name(on)),
+        Action::Drag { from, to } => format!("dragged {} to {}", name(from), name(to)),
+        Action::Menu(path) => format!("chose {} from the menu", path.join(" > ")),
+        Action::OpenApp(what) | Action::OpenPath(what) => format!("opened {what}"),
+        Action::ClickAt { .. } => "clicked a place in the picture".into(),
+        Action::Look(_) | Action::Wait { .. } | Action::DragAt { .. } => "looked and waited".into(),
+    }
 }
 
 /// The words of a name that tell it from others.
@@ -646,6 +686,7 @@ impl<'a> Seat<'a> {
             is_brief: false,
             drawn: None,
             in_a_row: (String::new(), 0),
+            did: None,
             commands: (0, vec![]),
         }
     }
@@ -1067,27 +1108,12 @@ impl Seat<'_> {
 
     /// The action in words that still mean something when the window is gone.
     pub fn describe(&self, action: &Action) -> String {
-        let name = |id: &String| {
-            if let Some(app) = self.now.as_ref().and_then(|(scene, ..)| scene.symbol_of(id)) {
-                return format!("the symbol of {app}");
-            }
-            let label = self.now.as_ref().and_then(|(scene, ..)| scene.element(id)).map(|element| clean(&element.label)).unwrap_or_default();
-            format!("\"{}\"", label.chars().take(80).collect::<String>())
-        };
-        match action {
-            Action::Click(on) => format!("clicked {}", name(on)),
-            Action::DoubleClick(on) => format!("clicked {} twice", name(on)),
-            Action::RightClick(on) => format!("clicked {} with the right button", name(on)),
-            Action::Hover(on) => format!("moved the pointer to {}", name(on)),
-            Action::Type { on, text, .. } => format!("wrote \"{text}\" into {}", name(on)),
-            Action::Press { keys, times } => format!("pressed {keys} {times} times"),
-            Action::Scroll { on, .. } => format!("scrolled {}", name(on)),
-            Action::Drag { from, to } => format!("dragged {} to {}", name(from), name(to)),
-            Action::Menu(path) => format!("chose {} from the menu", path.join(" > ")),
-            Action::OpenApp(what) | Action::OpenPath(what) => format!("opened {what}"),
-            Action::ClickAt { .. } => "clicked a place in the picture".into(),
-            Action::Look(_) | Action::Wait { .. } | Action::DragAt { .. } => "looked and waited".into(),
-        }
+        in_past(self.now.as_ref().map(|(scene, ..)| scene), action)
+    }
+
+    /// What the last action really was, once.
+    pub fn did(&mut self) -> Option<String> {
+        self.did.take()
     }
 
     /// One action on the window the model has just seen. The line is for the model.
@@ -1119,6 +1145,7 @@ impl Seat<'_> {
         let chosen = chosen.map(|path| Step { action: Action::Menu(path), expect: step.expect.clone() });
         let step = chosen.as_ref().unwrap_or(step);
         self.pressed_role = if let Action::Click(on) = &step.action { scene.element(on).map(|element| element.role) } else { None };
+        self.did = Some(in_past(Some(&scene), &step.action));
         // The search field on the page of a new tab is only a picture of the one above.
         let is_new_tab = scene.tree.window.as_ref().is_some_and(|window| window.title.starts_with("New Tab"));
         let bar = || {
