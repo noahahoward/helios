@@ -1,8 +1,9 @@
-//! Decides when somebody speaks to Helios, what is done with it, and when Helios speaks itself. It has no way to say yes to
-//! anything: an approval is given on the screen, never by voice, because nobody knows whose voice it was.
+//! Decides when somebody speaks to Helios, what is done with it, and when Helios speaks itself. A yes to a card counts only in
+//! `Scene::Consent`, which the interface enters for cards that may be answered aloud: in a talk that began by voice, and never about money,
+//! deleting or secrets. It has to begin after the card was there, and a voice that is known to be somebody else's never gives it.
 use crate::{
     Acquaintance, Command, Ear, Echo, command,
-    commands::{called, is_filler, plain, stop_of},
+    commands::{Consent, called, consent, is_filler, plain, stop_of},
     ear::{FAR_TO_BEGIN, FAR_TO_GO_ON},
 };
 mod pending;
@@ -62,6 +63,10 @@ pub enum Scene {
     Question,
     /// It waits for a yes on the screen. Words never answer that.
     Approval,
+    /// It waits for a yes to the card with this number, and it may be said aloud.
+    Consent(u64),
+    /// The same, but only a hand may say yes to it. A no can be said.
+    Hand(u64),
 }
 
 /// What the interface has to do now, before it hands over the next news. Text is what the user said, unchanged.
@@ -91,6 +96,12 @@ pub enum Order {
     Read(String),
     /// Show "Please confirm on the screen."
     ConfirmOnScreen,
+    /// A clear yes to the card with this number.
+    Allowed(u64),
+    /// A clear no, perhaps with what to do instead.
+    Refused(u64, Option<String>),
+    /// Something else was said to a card. Ask for a yes or a no.
+    YesOrNo,
     /// If the microphone or the listening failed, voice is off now.
     Failed(Problem),
 }
@@ -113,6 +124,8 @@ struct Utterance {
     /// Since when the final words are awaited.
     ended: Option<Instant>,
     saw_approval: bool,
+    /// The card that was there when it began, if that may be answered aloud.
+    for_card: Option<u64>,
     /// The microphone that heard it. Empty if it changed in the middle.
     microphone: String,
     /// How loud it was, once it is over.
@@ -422,6 +435,8 @@ impl VoiceControl {
         if scene == Scene::Approval {
             self.utterances.iter_mut().for_each(|one| one.saw_approval = true);
             self.has_seen_approval();
+        } else if matches!(scene, Scene::Consent(_) | Scene::Hand(_)) {
+            self.has_seen_approval(); // what waits to be judged was said before it
         }
     }
 
@@ -595,6 +610,7 @@ impl VoiceControl {
             is_somebody: self.held.is_some(),
             ended: None,
             saw_approval: self.scene == Scene::Approval,
+            for_card: if let Scene::Consent(number) | Scene::Hand(number) = self.scene { Some(number) } else { None },
             microphone: self.device.0.clone(),
             level: None,
             above_noise: None,
@@ -758,8 +774,30 @@ impl VoiceControl {
             self.obey(stop);
             return Some(Order::Command(stop));
         }
+        if let Scene::Hand(number) = self.scene {
+            let is_for_it = one.for_card == Some(number) && !(is_near && !is_person);
+            return Some(match consent(text) {
+                Consent::No if is_for_it => Order::Refused(number, None),
+                Consent::Instead(words) if is_for_it => Order::Refused(number, Some(words)),
+                _ => Order::ConfirmOnScreen,
+            });
+        }
+        if let Scene::Consent(number) = self.scene {
+            let is_for_it = one.for_card == Some(number) && !(is_near && !is_person);
+            return Some(match consent(text) {
+                _ if !is_for_it => Order::YesOrNo,
+                Consent::Yes => Order::Allowed(number),
+                Consent::No => Order::Refused(number, None),
+                Consent::Instead(words) => Order::Refused(number, Some(words)),
+                Consent::Unclear => Order::YesOrNo,
+            });
+        }
         if one.saw_approval {
             return Some(Order::ConfirmOnScreen);
+        }
+        // The card has gone meanwhile. Words that were for it are no order.
+        if one.for_card.is_some() {
+            return None;
         }
         if is_near && !is_person {
             return Some(Order::SayAgain);
@@ -824,7 +862,7 @@ impl VoiceControl {
         }
         let is_busy = self.pending.is_some()
             || self.speech.is_some()
-            || matches!(self.scene, Scene::Working | Scene::Approval)
+            || matches!(self.scene, Scene::Working | Scene::Approval | Scene::Consent(_) | Scene::Hand(_))
             || self.utterances.iter().any(|one| !one.words.is_empty());
         if is_busy {
             self.last_use = now;

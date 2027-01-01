@@ -94,6 +94,15 @@ impl Request {
         .into()
     }
 
+    /// Only a hand may allow this, and no voice. The owner has said so for buying, deleting and passwords. What runs or installs something, or ends
+    /// an account, is as hard to take back.
+    pub fn takes_a_hand(&self) -> bool {
+        let Assessment { category, always_asks, rule, .. } = self.assessment;
+        matches!(category, Category::Purchase | Category::Delete | Category::Credential | Category::Install | Category::Terminal)
+            || rule == "says turn off"
+            || always_asks && category != Category::Files // those can be undone
+    }
+
     /// One more sentence where the title does not say why Helios asks.
     pub fn reason(&self) -> &'static str {
         match self.category() {
@@ -299,6 +308,8 @@ struct Open {
     was_seen: bool,
     /// Since when it is in front and has the keyboard.
     shown: Option<Instant>,
+    /// Since when it is on the screen at all.
+    appeared: Option<Instant>,
     verdict: Option<Verdict>,
 }
 
@@ -456,7 +467,7 @@ impl Approvals {
         state.last += 1;
         let card = Arc::new(Card { number: state.last, asks });
         let until = Instant::now() + shared.expires;
-        state.open = Some(Open { card: card.clone(), until, was_seen: false, shown: None, verdict: None });
+        state.open = Some(Open { card: card.clone(), until, was_seen: false, shown: None, appeared: None, verdict: None });
         drop(state);
         self.tell();
 
@@ -516,6 +527,13 @@ impl Approvals {
         }
     }
 
+    /// The card is on the screen, whoever has the keyboard.
+    pub fn appeared(&self, number: u64) {
+        if let Some(open) = self.0.state().waiting(number) {
+            open.appeared.get_or_insert_with(Instant::now);
+        }
+    }
+
     /// Something else is in front or has the keyboard.
     pub fn covered(&self, number: u64) {
         if let Some(open) = self.0.state().waiting(number) {
@@ -536,6 +554,15 @@ impl Approvals {
                 Answer::Expired => false,
             };
             counts.then_some(Verdict::Answer(answer))
+        })
+    }
+
+    /// A yes that was said. It needs no keyboard, but a card that was there for a moment, and it never allows what takes a hand.
+    pub fn allow_aloud(&self, number: u64) -> bool {
+        self.decide(number, |open, waits| {
+            let Asks::Approval(request) = &open.card.asks else { return None };
+            let was_there = open.appeared.is_some_and(|appeared| appeared.elapsed() >= waits);
+            (was_there && !request.takes_a_hand()).then_some(Verdict::Answer(Answer::Once))
         })
     }
 
@@ -645,6 +672,47 @@ mod tests {
             }
             asked.join().unwrap().is_yes() && self.approvals.0.state().last == last
         }
+    }
+
+    /// Money, deleting and secrets take a hand, and so does whatever runs or installs something or ends an account.
+    #[test]
+    fn what_cannot_be_taken_back_takes_a_hand() {
+        let b = Bench::new();
+        let by = |category, rule, always_asks| {
+            let request = b.request(category, "Mail");
+            Request { assessment: Assessment { rule, always_asks, ..request.assessment }, ..request }.takes_a_hand()
+        };
+        for category in [Category::Purchase, Category::Delete, Category::Credential, Category::Install, Category::Terminal] {
+            assert!(by(category, "R00", false), "{category:?}");
+        }
+        assert!(by(Category::Submit, "says submit", true), "a form with a price beside it");
+        assert!(by(Category::Security, "says turn off", false), "signs out or closes an account");
+        for category in [Category::Send, Category::Submit, Category::NewApp, Category::Share, Category::Security, Category::Nothing, Category::Unknown] {
+            assert!(!by(category, "R00", false), "{category:?}");
+        }
+        assert!(!by(Category::Files, "Rename 3 files", true), "that can be undone");
+    }
+
+    #[test]
+    fn a_spoken_yes_allows_only_what_needs_no_hand() {
+        let b = Bench::new();
+        let asked = b.ask(b.request(Category::Send, "Mail"));
+        let card = b.card_after(0);
+        b.approvals.covered(card);
+        assert!(!b.approvals.allow_aloud(card), "it is not on the screen");
+        b.approvals.appeared(card);
+        thread::sleep(b.approvals.0.allow_waits);
+        assert!(!b.approvals.allow_aloud(card + 1), "another card");
+        assert!(!b.approvals.answer(card, Answer::Once), "a click needs the card in front");
+        assert!(b.approvals.allow_aloud(card));
+        assert_eq!(asked.join().unwrap(), Answer::Once);
+        let asked = b.ask(b.request(Category::Delete, "Finder"));
+        let card = b.card_after(card);
+        b.approvals.appeared(card);
+        thread::sleep(b.approvals.0.allow_waits);
+        assert!(!b.approvals.allow_aloud(card), "deleting takes a hand");
+        assert!(b.approvals.answer(card, Answer::No));
+        assert_eq!(asked.join().unwrap(), Answer::No);
     }
 
     #[test]

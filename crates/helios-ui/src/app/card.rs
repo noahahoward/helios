@@ -83,7 +83,15 @@ impl App {
         window.global::<Theme>().set_still(self.desk.reduces_motion());
         window.invoke_begin();
         self.place_card();
-        let _ = window.show();
+        if window.show().is_ok() {
+            self.approvals.appeared(card.number);
+        }
+        // Whoever began by voice may not be able to read it, and may answer it the same way.
+        if let Asks::Approval(request) = &card.asks
+            && self.model.borrow().began_aloud()
+        {
+            self.say(helios_voice::Reply::Question, &words::card_aloud(request), true);
+        }
         if let Asks::Question(question) = &card.asks {
             let words = std::iter::once(&question.text).chain(&question.options).map(String::as_str).collect::<Vec<_>>().join("\n");
             let was_spoken = self.model.borrow().was_spoken();
@@ -113,6 +121,7 @@ impl App {
                     let (sign, count) = part.then.map_or((KeySign::Nothing, 0), |(sign, count)| (key_sign(sign), count as i32));
                     TypedPart { text: part.text.into(), sign, count }
                 })));
+                window.set_takes_a_hand(request.takes_a_hand());
                 window.set_is_command(request.category() == Category::Terminal);
                 window.set_is_file(request.category() == Category::Files);
                 window.set_for_task(request.for_task().unwrap_or_default().into());
@@ -124,6 +133,18 @@ impl App {
                 window.set_options(list(question.options.iter().map(|option| option.as_str().into())));
             }
         }
+    }
+
+    /// The card that a spoken yes may answer: the talk began by voice, the card is on the screen, and it is about nothing that takes a hand.
+    pub(super) fn card_for_voice(&self) -> Option<u64> {
+        self.card_aloud().filter(|(_, takes_a_hand)| !takes_a_hand).map(|(number, _)| number)
+    }
+
+    /// The card on the screen in a talk that began by voice, which a spoken no may answer, and whether a yes takes a hand.
+    pub(super) fn card_aloud(&self) -> Option<(u64, bool)> {
+        let card = self.approvals.card().filter(|card| self.card_shown.get() == Some(card.number))?;
+        let Asks::Approval(request) = &card.asks else { return None };
+        self.model.borrow().began_aloud().then(|| (card.number, request.takes_a_hand()))
     }
 
     /// In front of everything, with the keyboard. Not while the bar or a dialog stands over it.

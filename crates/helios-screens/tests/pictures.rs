@@ -320,6 +320,7 @@ fn cards(dark: bool, scheme: slint::language::ColorScheme) {
     });
     card("card-buy", 305, &|card| {
         card.set_headline("Buy this?".into());
+        card.set_takes_a_hand(true);
         card.set_facts(facts(&[("App", "Safari"), ("Site", "shop.example.com"), ("Button", "Buy now"), ("Page", "Desk lamp, black"), ("Price", "€49.90")]));
     });
     card("card-unknown", 262, &|card| {

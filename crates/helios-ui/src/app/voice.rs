@@ -63,6 +63,8 @@ pub(super) struct Voice {
     pub(super) orb: OrbWindow,
     /// A remark beside the orb, and until when.
     note: RefCell<Option<(String, Instant)>>,
+    /// The card that waits for a yes aloud, since when nobody has said anything to it, and how often Helios has asked again.
+    asked: Cell<Option<(u64, Instant, u32)>>,
     ticking: Timer,
     began: Cell<Instant>,
     /// The stops that voice knows of. If there are more, it has to end.
@@ -155,6 +157,7 @@ impl Voice {
             control: RefCell::new(control),
             news,
             orb: OrbWindow::new()?,
+            asked: Cell::new(None),
             note: RefCell::default(),
             ticking: Timer::default(),
             began: Cell::new(Instant::now()),
@@ -344,9 +347,24 @@ impl App {
         }
         let order = voice.control.borrow_mut().tick(now);
         self.carry_out(voice, order);
+        self.mind_silent_card(voice, now);
         self.refresh_voice();
         self.mind_microphone(voice);
         self.feel_for_the_pointer(voice);
+    }
+
+    /// Nobody answers a card that can be answered aloud. Whoever did not hear it or has forgotten it is asked again, twice at most.
+    pub(super) fn mind_silent_card(&self, voice: &Voice, now: Instant) {
+        let Some(number) = self.card_for_voice() else { return };
+        let (card, since, times) = voice.asked.get().filter(|(card, ..)| *card == number).unwrap_or((number, now, 0));
+        if voice.state() != State::Listening {
+            voice.asked.set(Some((card, now, times)));
+        } else if times < tunables::ASKS_AGAIN && now.saturating_duration_since(since) >= tunables::ASKS_AGAIN_AFTER {
+            voice.asked.set(Some((card, now, times + 1)));
+            self.ask_yes_or_no(voice);
+        } else {
+            voice.asked.set(Some((card, since, times)));
+        }
     }
 
     /// Tells voice what Helios is busy with, and ends it behind a locked screen, where nobody sees the orb. A stop
@@ -374,13 +392,17 @@ impl App {
         // The card itself and not what the windows know of it: it counts from the moment in which it is there.
         control.set_scene(match self.approvals.card().map(|card| matches!(card.asks, Asks::Question(_))) {
             Some(true) => Scene::Question,
-            Some(false) => Scene::Approval,
+            Some(false) => match self.card_aloud() {
+                Some((number, false)) => Scene::Consent(number),
+                Some((number, true)) => Scene::Hand(number),
+                None => Scene::Approval,
+            },
             None if is_running => Scene::Working,
             None => Scene::Idle,
         });
     }
 
-    /// There is no order that says yes to anything, and nothing here may answer an approval.
+    /// Nothing here allows a card but a clear yes to one that `card_for_voice` lets through, and the approvals look at it once more.
     fn carry_out(&self, voice: &Voice, order: Option<Order>) {
         let Some(order) = order else { return };
         let note = |words: &str| *voice.note.borrow_mut() = Some((words.into(), Instant::now() + tunables::VOICE_NOTE));
@@ -447,10 +469,34 @@ impl App {
             Order::SayAgain => note(words::AGAIN),
             Order::SomebodyElse => note(words::NOT_YOU),
             Order::Read(words) => self.was_read(&words),
-            Order::ConfirmOnScreen => note(words::CONFIRM),
+            // Words from before the card was there.
+            Order::ConfirmOnScreen if self.card_for_voice().is_some() => self.ask_yes_or_no(voice),
+            Order::ConfirmOnScreen => {
+                note(words::CONFIRM);
+                if self.card_aloud().is_some() {
+                    self.say(helios_voice::Reply::Question, words::TAKES_A_HAND, true);
+                }
+            }
+            Order::Allowed(number) => {
+                // It may be another card by now, or one that nobody can have seen yet.
+                if self.card_for_voice() != Some(number) || !self.approvals.allow_aloud(number) {
+                    self.ask_yes_or_no(voice);
+                }
+            }
+            Order::Refused(number, instead) => {
+                if self.card_aloud().is_some_and(|(shown, _)| shown == number) {
+                    self.approvals.answer(number, instead.map_or(helios_agent::Answer::No, helios_agent::Answer::Instead));
+                }
+            }
+            Order::YesOrNo => self.ask_yes_or_no(voice),
             Order::Failed(problem) => self.voice_failed(problem),
         }
         self.refresh();
+    }
+
+    fn ask_yes_or_no(&self, voice: &Voice) {
+        *voice.note.borrow_mut() = Some((words::YES_OR_NO.into(), Instant::now() + tunables::VOICE_NOTE));
+        self.say(helios_voice::Reply::Question, words::YES_OR_NO, true);
     }
 
     fn stop_by_voice(&self, voice: &Voice) {
@@ -584,7 +630,10 @@ impl App {
         let card = self.approvals.card();
         let asks = card.as_ref().map(|card| matches!(card.asks, Asks::Question(_)));
         let note = voice.note.borrow().as_ref().filter(|(_, until)| *until > Instant::now()).map(|(words, _)| words.clone());
-        let (face, words) = words::orb(&state, asks, is_paused, note, is_new);
+        // A card that may be answered aloud is a question like any other.
+        let may_say = self.card_for_voice().is_some();
+        let (face, words) = words::orb(&state, if may_say { Some(true) } else { asks }, is_paused, note, is_new);
+        let words = if may_say && words == words::YOUR_ANSWER { words::YES_OR_NO.into() } else { words };
         // Whoever reads aloud has to see the sentence, not what was understood of it.
         let words = voice.know.as_ref().and_then(Know::sentence).unwrap_or(words);
         voice.orb.set_face(face);

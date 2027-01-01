@@ -63,6 +63,17 @@ impl Bench {
     fn said(&self) -> Vec<String> {
         self.voice.take_log().into_iter().filter_map(|line| line.strip_prefix("say ").map(Into::into)).collect()
     }
+    /// Everything that is being said now, to its end.
+    #[track_caller]
+    fn hears_out(&self) -> String {
+        self.hear();
+        let mut all = self.said();
+        while self.app.speaks_now() {
+            self.played();
+            all.extend(self.said());
+        }
+        all.join(" ")
+    }
     /// The sentence that plays ends.
     #[track_caller]
     fn played(&self) {
@@ -369,7 +380,7 @@ fn escape_ends_what_there_is() {
     assert_eq!(b.stops(), 1, "before the task only voice would have ended");
 }
 
-/// Nobody knows whose voice it is, so no words allow anything, whether the card can be seen already or not.
+/// A talk that was begun by hand is answered by hand: no words allow anything, whether the card can be seen already or not.
 #[test]
 fn words_are_no_answer_to_a_card() {
     let b = Bench::working("voice-card").talking();
@@ -394,6 +405,100 @@ fn words_are_no_answer_to_a_card() {
     b.says("stop");
     assert_eq!(b.answer(asked), Answer::No);
     assert_eq!((b.stops(), b.voice.is_open()), (1, true));
+}
+
+/// Whoever has asked by voice can also say yes by voice. The card is read to them, with what really stands on it.
+#[test]
+fn a_talk_by_voice_is_allowed_by_voice() {
+    let b = Bench::known("voice-yes").talking();
+    b.says("write to Anna");
+    b.until("it runs", |b| b.seen().len() == 1);
+    let asked = b.request(Category::Send);
+    b.hear();
+    let said = b.hears_out();
+    assert!(said.starts_with("Send this message?") && said.contains("anna@example.com") && said.contains("Hi Anna"), "{said}");
+    assert_eq!(b.orb().1, "Please say yes or no.");
+    sleep(NO_ECHO);
+    b.says("what is the weather like");
+    b.still_asks(&asked, "that is no answer");
+    b.hears_out();
+    sleep(NO_ECHO);
+    b.says("yes");
+    assert_eq!(b.answer(asked), Answer::Once);
+    assert_eq!(b.seen().len(), 1, "and it is no new wish");
+}
+
+#[test]
+fn a_no_and_what_to_do_instead_can_be_said() {
+    for (words, answer) in [("no", Answer::No), ("no, send it to Ben", Answer::Instead("send it to Ben".into()))] {
+        let b = Bench::known("voice-no").talking();
+        b.says("write to Anna");
+        b.until("it runs", |b| b.seen().len() == 1);
+        let asked = b.request(Category::Send);
+        b.hear();
+        b.hears_out();
+        sleep(NO_ECHO);
+        b.says(words);
+        assert_eq!(b.answer(asked), answer, "{words}");
+    }
+}
+
+/// Money and what is gone for good: the button is red, and only a hand presses it.
+#[test]
+fn what_takes_a_hand_is_never_allowed_by_voice() {
+    for category in [Category::Purchase, Category::Delete, Category::Credential] {
+        let b = Bench::known("voice-hand").talking();
+        b.says("do it for me");
+        b.until("it runs", |b| b.seen().len() == 1);
+        let asked = b.request(category);
+        b.hear();
+        assert!(b.app.card_window.get_takes_a_hand());
+        assert!(b.hears_out().contains("press the red button on the screen"));
+        b.until_ready();
+        sleep(NO_ECHO);
+        b.says("yes");
+        b.still_asks(&asked, "only a hand");
+        b.hears_out();
+        assert_eq!(b.orb().1, "Please confirm on the screen.");
+        sleep(NO_ECHO);
+        b.says("no");
+        assert_eq!(b.answer(asked), Answer::No, "that can be said");
+        assert_eq!(b.stops(), 0);
+    }
+}
+
+/// A word about a task that was typed does not open the way for a yes.
+#[test]
+fn an_addition_by_voice_makes_no_talk_by_voice() {
+    let b = Bench::working("voice-added").talking();
+    b.says("use the blue one");
+    let asked = b.request(Category::Send);
+    b.until_ready();
+    b.says("yes");
+    b.still_asks(&asked, "it was begun by hand");
+    b.says("stop");
+    assert_eq!(b.answer(asked), Answer::No);
+}
+
+#[test]
+fn asks_twice_more_when_nobody_answers() {
+    let b = Bench::known("voice-again").talking();
+    b.says("write to Anna");
+    b.until("it runs", |b| b.seen().len() == 1);
+    let asked = b.request(Category::Send);
+    b.hear();
+    b.hears_out();
+    let mut now = Instant::now();
+    let mut times = 0;
+    for _ in 0..50 {
+        now += Duration::from_secs(1);
+        b.app.mind_silent_card(b.app.voice.as_ref().unwrap(), now);
+        times += usize::from(b.hears_out() == "Please say yes or no.");
+    }
+    assert_eq!(times, 2);
+    b.still_asks(&asked, "silence is no answer");
+    b.says("no");
+    assert_eq!(b.answer(asked), Answer::No);
 }
 
 #[test]

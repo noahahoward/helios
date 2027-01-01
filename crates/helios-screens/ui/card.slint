@@ -148,6 +148,8 @@ export component CardView inherits Rectangle {
     in property <bool> is-command;
     // The text is not typed anywhere: it is what a new file would hold.
     in property <bool> is-file;
+    // It costs money, deletes something or gives a secret away. Only a hand allows it, and the button is red.
+    in property <bool> takes-a-hand;
     // The words on the button that allows it for the whole task. Empty if there is none.
     in property <string> for-task;
     // False until the card has been in front with the keyboard for a moment.
@@ -174,8 +176,8 @@ export component CardView inherits Rectangle {
     changed height => { root.resized(); }
     border-radius: Theme.round-window;
     background: Theme.floating;
-    border-width: 1px;
-    border-color: Theme.edge;
+    border-width: takes-a-hand && !is-question ? 2px : 1px;
+    border-color: takes-a-hand && !is-question ? Theme.bad : Theme.edge;
     accessible-role: groupbox;
     accessible-label: "Helios asks: " + title;
 
@@ -271,7 +273,7 @@ export component CardView inherits Rectangle {
                     Rectangle { }
                     if root.is-question: Push { text: "Answer"; main: true; enabled: root.has-answer; clicked => { root.answer(); } }
                     if !root.is-question: Push { text: "Don't allow"; clicked => { root.refuse(); } }
-                    if !root.is-question: Push { text: "Allow once"; main: true; on-purpose: true; has-keys: true; enabled: root.ready && !root.writes; clicked => { root.allow(false); } }
+                    if !root.is-question: Push { text: "Allow once"; main: !root.takes-a-hand; danger: root.takes-a-hand; on-purpose: true; has-keys: true; enabled: root.ready && !root.writes; clicked => { root.allow(false); } }
                 }
                 if !root.is-question && root.for-task != "": Push { text: root.for-task; on-purpose: true; enabled: root.ready && !root.writes; clicked => { root.allow(true); } }
             }

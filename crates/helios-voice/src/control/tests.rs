@@ -1594,3 +1594,90 @@ fn words_count_early_only_if_they_are_certainly_for_helios() {
     rig.mic(Mic::Open { echo_is_removed: true, device: device("desk") });
     assert_eq!(early(&mut rig, 1, "open mail and").as_deref(), Some("open mail and"));
 }
+
+fn at_a_card(number: u64) -> Rig {
+    let mut rig = Rig::new(true);
+    rig.control.set_scene(Scene::Consent(number));
+    rig
+}
+
+/// The owner decided it: in a talk that began by voice, a yes counts. Whoever can press nothing would be stuck otherwise.
+#[test]
+fn a_clear_yes_or_no_answers_a_card_that_may_be_answered_aloud() {
+    for yes in ["Yes.", "yes, please", "Yeah, do it.", "Yep", "Yes, send it", "Helios, yes"] {
+        assert_eq!(at_a_card(7).says(1, yes), [Order::Allowed(7)], "{yes}");
+    }
+    for no in ["No.", "no, don't", "Nope", "no thank you", "Don't do it"] {
+        assert_eq!(at_a_card(7).says(1, no), [Order::Refused(7, None)], "{no}");
+    }
+    assert_eq!(at_a_card(7).says(1, "No, send it to Ben"), [Order::Refused(7, Some("send it to Ben".into()))]);
+    // Everything else is no yes, also what almost sounds like one or is said about something else.
+    for unclear in [
+        "okay",
+        "continue",
+        "go on",
+        "the second one",
+        "what is that?",
+        "yes or no, I don't know",
+        "yesterday we did",
+        "I said yes to her and then left",
+        "not yes",
+    ] {
+        assert_eq!(at_a_card(7).says(1, unclear), [Order::YesOrNo], "{unclear}");
+    }
+    assert_eq!(at_a_card(7).says(1, "stop"), [Order::Command(Command::Stop)], "that always works");
+}
+
+#[test]
+fn a_card_for_a_hand_can_only_be_refused_by_voice() {
+    let at = |words: &str| {
+        let mut rig = Rig::new(true);
+        rig.control.set_scene(Scene::Hand(4));
+        rig.says(1, words)
+    };
+    for words in ["yes", "Yes, do it.", "okay", "delete it"] {
+        assert_eq!(at(words), [Order::ConfirmOnScreen], "{words}");
+    }
+    assert_eq!(at("no"), [Order::Refused(4, None)]);
+    assert_eq!(at("no, take the small one"), [Order::Refused(4, Some("take the small one".into()))]);
+    assert_eq!(at("stop"), [Order::Command(Command::Stop)]);
+}
+
+/// A yes to something else, said while the card came up, or to the card before.
+#[test]
+fn only_what_began_after_this_card_was_there_counts_for_it() {
+    let mut rig = Rig::new(true);
+    rig.control.set_scene(Scene::Working);
+    rig.sound(VOICE, 400);
+    rig.control.set_scene(Scene::Consent(1));
+    rig.sound(QUIET, 720);
+    rig.words(1, "yes", true);
+    assert_eq!(std::mem::take(&mut rig.orders), [Order::YesOrNo], "it began before");
+    rig.sound(VOICE, 400);
+    rig.control.set_scene(Scene::Consent(2));
+    rig.sound(QUIET, 720);
+    rig.words(2, "yes", true);
+    assert_eq!(std::mem::take(&mut rig.orders), [Order::YesOrNo], "that was for the one before");
+    assert_eq!(rig.says(3, "yes"), [Order::Allowed(2)]);
+    // The card is gone by the time the words are understood. Then they are no order either.
+    rig.sound(VOICE, 400);
+    rig.control.set_scene(Scene::Idle);
+    rig.sound(QUIET, 720);
+    rig.words(4, "yes", true);
+    assert_eq!(std::mem::take(&mut rig.orders), vec![]);
+}
+
+#[test]
+fn a_strangers_yes_is_none_and_neither_is_that_of_helios() {
+    let mut rig = at_a_card(3);
+    rig.sound(VOICE, 400);
+    rig.sound(QUIET, 720);
+    rig.words_by(1, "yes", true, By::SomebodyElse);
+    assert_eq!(std::mem::take(&mut rig.orders), [Order::SomebodyElse]);
+    let mut rig = at_a_card(3);
+    rig.say("Send this message? It says: yes.");
+    rig.sound(VOICE, 400);
+    rig.sound(QUIET, 720);
+    rig.words(1, "yes", true);
+    assert!(!rig.orders.iter().any(|order| matches!(order, Order::Allowed(_))), "{:?}", rig.orders);
+}

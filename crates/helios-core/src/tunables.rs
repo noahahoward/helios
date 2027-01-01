@@ -89,6 +89,9 @@ pub const VOICE_GOES_ON: Duration = Duration::from_millis(400);
 pub const VOICE_MIXED: Duration = Duration::from_millis(800);
 /// How long a remark stays beside the orb, and how long it says at the start which key ends it.
 pub const VOICE_NOTE: Duration = Duration::from_secs(5);
+/// A card that may be answered aloud is asked about again after so much silence, and so often.
+pub const ASKS_AGAIN_AFTER: Duration = Duration::from_secs(12);
+pub const ASKS_AGAIN: u32 = 2;
 /// Letters of what was heard that fit beside the orb. The newest are shown.
 pub const VOICE_WORDS: usize = 80;
 /// A question to the user that nobody answered ends after this time. That is never a yes.

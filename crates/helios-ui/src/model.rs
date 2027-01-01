@@ -290,6 +290,8 @@ pub struct Model {
     voice_ends: bool,
     /// The user spoke to Helios about the task that runs.
     was_spoken: bool,
+    /// The task itself was given by voice, not only something added to it.
+    began_aloud: bool,
     to_say: Vec<ToSay>,
 }
 
@@ -366,6 +368,7 @@ impl Model {
             voice_is_on: false,
             voice_ends: false,
             was_spoken: false,
+            began_aloud: false,
             to_say: vec![],
         }
     }
@@ -690,6 +693,7 @@ impl Model {
         let aside = self.activity.aside.take().filter(|_| earlier.is_some());
         self.activity = Activity { earlier, aside, ..Activity::default() };
         self.was_spoken = request.origin == TaskOrigin::Spoken;
+        self.began_aloud = self.was_spoken;
         self.wish.clone_from(&request.request);
         self.reported = Phase::Thinking;
         self.show(if self.is_held() { Phase::Paused } else { Phase::Thinking });
@@ -905,6 +909,11 @@ impl Model {
     /// The user spoke to Helios about the task that runs.
     pub fn was_spoken(&self) -> bool {
         self.was_spoken
+    }
+
+    /// Only then may a spoken yes allow something.
+    pub fn began_aloud(&self) -> bool {
+        self.began_aloud
     }
 
     fn could_say(&mut self, what: Reply, phase: &Phase, was_spoken: bool) {

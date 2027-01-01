@@ -94,26 +94,28 @@ export component Pressable inherits Rectangle {
 export component Push inherits Pressable {
     in property <string> text <=> root.name;
     in property <bool> main;
+    // What it does cannot be taken back: money, or something deleted.
+    in property <bool> danger;
     // Shows that Cmd and return, or Ctrl and return, press it too.
     in property <bool> has-keys;
     height: 30px;
     min-width: 64px;
     horizontal-stretch: 0;
     border-radius: Theme.round-control;
-    background: main ? (self.down ? Theme.sun.darker(12%) : self.hovered ? Theme.glow : Theme.sun) : self.down ? Theme.pressed : self.hovered ? Theme.pressed.transparentize(35%) : Theme.raised;
-    border-width: main ? 0px : 1px;
+    background: danger ? (self.down ? #9c231b : self.hovered ? #d8453b : #c4342b) : main ? (self.down ? Theme.sun.darker(12%) : self.hovered ? Theme.glow : Theme.sun) : self.down ? Theme.pressed : self.hovered ? Theme.pressed.transparentize(35%) : Theme.raised;
+    border-width: main || danger ? 0px : 1px;
     border-color: Theme.edge;
     animate background { duration: Theme.quick; }
     HorizontalLayout {
         padding-left: 14px;
         padding-right: 14px;
         spacing: 7px;
-        Text { text: root.text; color: root.main ? Theme.on-sun : Theme.text; font-size: 13px; font-weight: root.main ? 600 : 500; vertical-alignment: center; horizontal-alignment: center; accessible-role: none; }
+        Text { text: root.text; color: root.danger ? #ffffff : root.main ? Theme.on-sun : Theme.text; font-size: 13px; font-weight: root.main || root.danger ? 600 : 500; vertical-alignment: center; horizontal-alignment: center; accessible-role: none; }
         if root.has-keys: HorizontalLayout {
             spacing: 1px;
             opacity: 0.7;
-            Text { text: Platform.os == OperatingSystemType.macos ? "⌘" : "Ctrl "; color: root.main ? Theme.on-sun : Theme.text; font-size: 12px; vertical-alignment: center; accessible-role: none; }
-            VerticalLayout { alignment: center; Icon { source: @image-url("icons/return.svg"); size: 12px; colorize: root.main ? Theme.on-sun : Theme.text; } }
+            Text { text: Platform.os == OperatingSystemType.macos ? "⌘" : "Ctrl "; color: root.danger ? #ffffff : root.main ? Theme.on-sun : Theme.text; font-size: 12px; vertical-alignment: center; accessible-role: none; }
+            VerticalLayout { alignment: center; Icon { source: @image-url("icons/return.svg"); size: 12px; colorize: root.danger ? #ffffff : root.main ? Theme.on-sun : Theme.text; } }
         }
     }
     FocusRing { on: root.focused; }

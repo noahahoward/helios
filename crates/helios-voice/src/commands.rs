@@ -72,6 +72,42 @@ pub(crate) fn called(text: &str) -> Option<String> {
     (is_name(last) && !rest.is_empty() && rest.last().is_some_and(|word| word.ends_with(','))).then(|| trim(rest))
 }
 
+/// What somebody says to a card that may be answered aloud.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Consent {
+    Yes,
+    No,
+    /// No, but do this.
+    Instead(String),
+    /// Neither, or nobody can tell. Helios asks again.
+    Unclear,
+}
+
+/// Only a sentence that is nothing but a yes is one. "Okay" and "go on" are said all day long, and to everybody.
+pub(crate) fn consent(text: &str) -> Consent {
+    const YES: [&str; 5] = ["yes", "yeah", "yep", "yup", "yea"];
+    const NO: [&str; 4] = ["no", "nope", "nah", "dont"];
+    // They may stand beside either and mean nothing of their own.
+    const BESIDE: [&str; 17] =
+        ["please", "do", "it", "that", "this", "send", "allow", "go", "ahead", "thanks", "thank", "you", "now", "just", "helios", "hey", "sure"];
+    let words = plain(text);
+    let all: Vec<&str> = words.iter().map(String::as_str).filter(|word| !FILLERS.contains(word)).collect();
+    let has = |list: &[&str]| all.iter().any(|word| list.contains(word));
+    let only = |list: &[&str]| all.iter().all(|word| list.contains(word) || BESIDE.contains(word));
+    if has(&YES) && only(&YES) {
+        return Consent::Yes;
+    }
+    if has(&NO) && only(&NO) {
+        return Consent::No;
+    }
+    let order = text.trim_start().split_once([',', '.', ' ']).filter(|(first, _)| matches!(plain(first).as_slice(), [one] if NO[..3].contains(&one.as_str())));
+    let order = order.map(|(_, rest)| rest.trim_start_matches([',', '.', ' ']).trim_end_matches(['.', '!', ' '])).filter(|_| !has(&YES));
+    match order.filter(|order| plain(order).len() > 1) {
+        Some(order) => Consent::Instead(order.into()),
+        None => Consent::Unclear,
+    }
+}
+
 /// The words as they sound: no signs, no capitals.
 pub(crate) fn plain(text: &str) -> Vec<String> {
     let text = text.replace(['\'', '’'], "").to_lowercase();
