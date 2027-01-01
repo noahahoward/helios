@@ -25,6 +25,8 @@ mod moment;
 #[cfg(debug_assertions)]
 mod music;
 #[cfg(all(debug_assertions, target_os = "macos"))]
+mod pull;
+#[cfg(all(debug_assertions, target_os = "macos"))]
 mod risks;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod talk;
@@ -87,6 +89,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(debug_assertions)]
     if std::env::args().nth(1).as_deref() == Some("--changes") {
         return changes::run();
+    }
+    #[cfg(debug_assertions)]
+    if std::env::args().nth(1).as_deref() == Some("--pull") {
+        return pull::run();
     }
     #[cfg(debug_assertions)]
     if std::env::args().nth(1).as_deref() == Some("--trial") {

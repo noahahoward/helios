@@ -109,9 +109,20 @@ fn blocked() -> Problem {
     Problem::new(ErrorCode::InputBlocked)
 }
 
+/// For `helios --pull`: 1 as if from the session, 2 as if from a device, 3 from nowhere. Else as always.
+#[cfg(debug_assertions)]
+pub static TRY_SOURCE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 /// Every event carries the mark of Helios. Without the last line macOS would ignore the user's own hand for a moment after it.
 fn source() -> Option<CFRetained<CGEventSource>> {
-    let source = CGEventSource::new(CGEventSourceStateID::Private)?;
+    let state = CGEventSourceStateID::Private;
+    #[cfg(debug_assertions)]
+    let state = match TRY_SOURCE.load(std::sync::atomic::Ordering::SeqCst) {
+        1 => CGEventSourceStateID::CombinedSessionState,
+        2 => CGEventSourceStateID::HIDSystemState,
+        3 => return None,
+        _ => state,
+    };
+    let source = CGEventSource::new(state)?;
     CGEventSource::set_user_data(Some(&source), EVENT_TAG);
     CGEventSource::set_local_events_suppression_interval(Some(&source), 0.0);
     Some(source)

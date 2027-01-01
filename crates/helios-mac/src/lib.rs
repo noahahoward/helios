@@ -53,7 +53,7 @@ pub use film::MacFilms;
 pub use hear::MacHears;
 pub use input::MacInput;
 #[cfg(debug_assertions)]
-pub use input::press_like_the_user;
+pub use input::{TRY_SOURCE, press_like_the_user};
 pub use listen::MacListener;
 #[cfg(debug_assertions)]
 pub use marks::marks_picture;

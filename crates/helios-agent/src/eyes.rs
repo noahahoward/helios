@@ -105,6 +105,12 @@ impl View {
     pub fn place(&self, x: u16, y: u16) -> Point {
         point_in(NormalizedPoint { x: x.into(), y: y.into() }, &self.picture.captured)
     }
+    /// The other way round. None outside the picture.
+    pub(crate) fn thousandths(&self, at: Point) -> Option<(u16, u16)> {
+        let all = &self.picture.captured;
+        let part = |place: f64, start: f64, length: f64| ((place - start) / length * 1000.0).round() as u16;
+        all.contains(at).then(|| (part(at.x, all.x, all.width), part(at.y, all.y, all.height)))
+    }
     /// Whether the window is where it was when the picture was made.
     pub fn is_at(&self, window: &Rect) -> bool {
         is_same(&self.window, window)

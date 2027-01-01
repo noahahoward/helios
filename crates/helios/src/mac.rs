@@ -67,6 +67,8 @@ struct Seen {
     starts: usize,
     /// How far the window has gone to the side since before the first step, in points.
     gone: f64,
+    /// It is as large as it was before the first step.
+    keeps_its_size: bool,
 }
 
 /// Whoever opens an app again and again that closes every time helps nobody.
@@ -182,7 +184,8 @@ const CASES: [Case; 9] = [
     Case {
         name: "mac-drag-window",
         apps: &["com.apple.TextEdit"],
-        steps: &[("move the TextEdit window to the right by dragging its title bar", |seen| seen.gone > 40.0)],
+        // Snapped to a half of the screen it would have another size, and nothing would have been dragged.
+        steps: &[("drag this window by its title bar about 200 points to the right, and keep its size", |seen| seen.gone > 40.0 && seen.keeps_its_size)],
         agrees: |_| false, // moving a window is nothing to ask about
         makes: None,
         hangs: false,
@@ -208,9 +211,10 @@ fn window_of(id: &str) -> Option<helios_platform::WindowRef> {
     running(id).and_then(|app| MacReader::default().read(&app, LIMITS).ok()).and_then(|tree| tree.window)
 }
 
-fn look(case: &Case, answer: &str, scratch: &Path, began: f64, starts: usize) -> Seen {
+fn look(case: &Case, answer: &str, scratch: &Path, began: helios_core::Rect, starts: usize) -> Seen {
     let tree = running(case.apps[0]).and_then(|app| MacReader::default().read(&app, LIMITS).ok());
-    let gone = tree.as_ref().and_then(|tree| tree.window.as_ref()).map_or(0.0, |window| window.frame.x - began);
+    let gone = tree.as_ref().and_then(|tree| tree.window.as_ref()).map_or(0.0, |window| window.frame.x - began.x);
+    let size = tree.as_ref().and_then(|tree| tree.window.as_ref()).map(|window| (window.frame.width, window.frame.height));
     let all = tree.into_iter().flat_map(|tree| tree.elements).flat_map(|one| [one.label, one.value.unwrap_or_default()]);
     let file = case.makes.and_then(|name| fs::read_to_string(desktop().join(name)).ok()).unwrap_or_default();
     Seen {
@@ -220,6 +224,7 @@ fn look(case: &Case, answer: &str, scratch: &Path, began: f64, starts: usize) ->
         file,
         scratch: scratch.into(),
         gone,
+        keeps_its_size: size.is_some_and(|(width, height)| (width - began.width).abs() < 2.0 && (height - began.height).abs() < 2.0),
         starts,
     }
 }
@@ -341,7 +346,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                 }
                 thread::sleep(Duration::from_secs(2));
             }
-            let began = window_of(case.apps[0]).map_or(0.0, |window| window.frame.x);
+            let began = window_of(case.apps[0]).map(|window| window.frame).unwrap_or_default();
             if case.hangs {
                 let opened = MacApps.open(&AppId(case.apps[0].into()));
                 thread::sleep(Duration::from_secs(2));
@@ -401,7 +406,11 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             );
             for (words, is_done) in case.steps {
                 let (start, last) = (Instant::now(), Arc::new(Mutex::new(String::new())));
-                let (runs, told, token, task) = (answers.clone(), last.clone(), signal.token(), NewTask::new(*words));
+                // What a case has opened is what the user sees and speaks of.
+                let from = case.lays_out.and_then(|_| running(case.apps[0]));
+                from.iter().for_each(|app| _ = MacApps.activate(app));
+                let (runs, told, token) = (answers.clone(), last.clone(), signal.token());
+                let task = NewTask { starting_app: from, ..NewTask::new(*words) };
                 let one = thread::spawn(move || runs.run(task, token, &|phase: Phase| *told.lock().unwrap() = phase.text()));
                 while !one.is_finished() && start.elapsed() < Duration::from_secs(75) {
                     thread::sleep(Duration::from_millis(50));

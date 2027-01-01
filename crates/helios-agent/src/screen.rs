@@ -29,6 +29,7 @@ use std::{
 };
 
 pub(crate) mod pointing;
+mod quoted;
 pub(crate) mod submit;
 pub(crate) mod take_back;
 mod wait;
@@ -1295,10 +1296,15 @@ impl Seat<'_> {
     /// Both ends of a drag in the picture. What is taken is looked up like what is clicked. The place it goes to may be told by what stands beside it, such
     /// as "right of the clip", so nothing that lies there has to be called that. What does lie there is judged all the same.
     fn find_drag(&self, scene: &Scene, (what, to): (&str, &str), stop: StopToken) -> Result<std::result::Result<Action, String>> {
-        let from = match self.find_in_picture(scene, what, stop)? {
-            Ok(Action::ClickAt { x, y }) => (x, y),
-            Ok(other) => return Ok(Ok(other)),
-            Err(why) => return Ok(Err(why)),
+        // What is taken has a name in the list more often than not, and then nobody has to look for it in the picture.
+        let named = scene.view.as_ref().and_then(|view| quoted::place(scene, view, what));
+        let from = match named {
+            Some(place) => place,
+            None => match self.find_in_picture(scene, what, stop)? {
+                Ok(Action::ClickAt { x, y }) => (x, y),
+                Ok(other) => return Ok(Ok(other)),
+                Err(why) => return Ok(Err(why)),
+            },
         };
         let (Some(finder), Some(view)) = (&self.screen.finder, &scene.view) else { return Ok(Err("not done: there is no picture to look at.".into())) };
         let to = clean(to);

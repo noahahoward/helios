@@ -943,3 +943,25 @@ fn says_in_words_what_is_dragged_and_where_to() {
         assert!(s.b.asked()[0].contains("drag_at (what, to)"));
     }
 }
+
+/// The name stands in quotes and in the list. The other model would have taken hold of something else, and is asked only where to.
+#[test]
+fn what_is_quoted_by_its_name_is_taken_where_the_list_says_it_is() {
+    let run = |what: &str, places: &[Option<(u16, u16)>]| {
+        let drag = format!(r#"{{"say":"","do":"drag_at","what":"{what}","to":"the empty space below it","expect":""}}"#);
+        let (s, finds) = finding("drags-quoted", &[USE, &drag, &says("Done."), &says("Done.")], places);
+        cards_answered(&s.b, crate::Answer::Once);
+        s.b.last("drag it down");
+        let log = s.b.input.log();
+        let at = log.iter().position(|line| line == "left down").and_then(|at| log[..at].iter().rev().find(|line| line.starts_with("move "))).cloned();
+        (at, lock(&finds.1).clone())
+    };
+    let end = Some((600, 600));
+    let (known, asked) = run("the 'Bold' checkbox in the list", &[end]);
+    assert_eq!(asked, ["the empty space below it"]);
+    assert_eq!(known, run("fat letter B for bold", &[Some((70, 38)), end]).0, "the same place");
+    // A name that only says where something is, one that is not there, and none at all are looked for in the picture.
+    for what in ["the symbol left of 'Bold'", "the 'Italic' checkbox", "the handle of 'Bold'"] {
+        assert_eq!(run(what, &[Some((70, 38)), end]).1[0], what);
+    }
+}
