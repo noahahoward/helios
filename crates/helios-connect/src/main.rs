@@ -3,7 +3,8 @@
 //!
 //! Everything comes through the input, because every program on this computer can read what another one was started with:
 //! one line of JSON, `{"address": …, "key": …, "bytes": …}`, and then that many bytes to send. Without `bytes` it only asks.
-//! With `"token": true` the key also goes in the way some search services want it.
+//! With `"token": true` the key also goes in the way some search services want it, and `"connect"` says how many seconds to
+//! wait for a connection instead of the usual fifteen.
 //!
 //! The first line of the output is one word: `ok`, or what went wrong. After `ok` comes the answer as it arrives.
 use helios_core::{Address, Json, address::is_home};
@@ -28,6 +29,7 @@ use ureq::{
 const LONGEST_HEAD: u64 = 64_000;
 /// A few pictures and a long talk have a tenth of it.
 const LARGEST_REQUEST: u64 = 200_000_000;
+const CONNECT: Duration = Duration::from_secs(15);
 
 fn main() -> ExitCode {
     let mut input = BufReader::new(io::stdin());
@@ -64,6 +66,7 @@ struct Wish {
     address: Address,
     key: String,
     token: bool,
+    connect: Duration,
     body: Option<Vec<u8>>,
 }
 
@@ -89,7 +92,9 @@ impl Wish {
                 Some(body)
             }
         };
-        Ok(Self { address, key, token: head.get("token").and_then(Json::as_bool) == Some(true), body })
+        let seconds = head.get("connect").and_then(Json::as_int).and_then(|seconds| u64::try_from(seconds.max(1)).ok());
+        let connect = seconds.map_or(CONNECT, |seconds| Duration::from_secs(seconds).min(CONNECT));
+        Ok(Self { address, key, token: head.get("token").and_then(Json::as_bool) == Some(true), connect, body })
     }
 
     /// Asks once which numbers the name has, and goes exactly there. A name that means something else a moment later changes
@@ -117,7 +122,7 @@ impl Wish {
             .max_redirects(0)
             .max_redirects_will_error(false)
             .http_status_as_error(false)
-            .timeout_connect(Some(Duration::from_secs(15)))
+            .timeout_connect(Some(self.connect))
             .build();
         let agent = Agent::with_parts(config, DefaultConnector::default(), places);
         let mut names = vec![];

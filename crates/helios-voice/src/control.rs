@@ -177,8 +177,8 @@ pub struct VoiceControl {
     learns: bool,
     /// It only listens to what is said to it by its name, for whoever cannot press anything to begin.
     waits_for_name: bool,
-    /// It was called and has asked what there is. The next sentence is for it.
-    was_called: bool,
+    /// It was called and has asked what there is. Until then the next sentence is for it, and only that one.
+    called_until: Option<Instant>,
     /// So long somebody may be silent in the middle of a sentence.
     patience: Duration,
     /// Until then it listens without the name.
@@ -225,7 +225,7 @@ impl VoiceControl {
             can_judge: false,
             learns: false,
             waits_for_name: false,
-            was_called: false,
+            called_until: None,
             patience: UTTERANCE_PAUSE,
             awake_until: None,
             expects_answer: false,
@@ -330,6 +330,7 @@ impl VoiceControl {
         }
         self.utterances.clear();
         self.before.clear();
+        (self.called_until, self.awake_until) = (None, None);
         self.forget();
         self.fall_silent(now);
         self.let_go();
@@ -349,6 +350,7 @@ impl VoiceControl {
         self.utterances.clear();
         self.before.clear();
         self.ear.take_level();
+        self.called_until = None;
         self.forget();
         self.fall_silent(now);
         self.let_go();
@@ -372,6 +374,7 @@ impl VoiceControl {
 
     /// With this it waits for its name whenever nothing goes on, and never stops listening by itself.
     pub fn set_waits_for_name(&mut self, waits: bool) {
+        self.called_until = None;
         self.waits_for_name = waits;
     }
 
@@ -381,6 +384,7 @@ impl VoiceControl {
 
     /// "Stop" while nothing runs: it says nothing any more and waits for its name again. False if it does not wait for one, and the talk may end.
     pub fn doze(&mut self, now: Instant) -> bool {
+        self.called_until = None;
         if self.waits_for_name {
             self.fall_silent(now);
             self.awake_until = None;
@@ -708,8 +712,10 @@ impl VoiceControl {
         if was_asleep && is_called.is_none() {
             return None; // somebody talks to somebody else. Nothing of it is kept
         }
+        // Taken by whatever is said next, also by a "never mind".
+        let is_awaited = self.called_until.take().is_some_and(|until| now < until);
         // Without a model that can tell what is meant for it, it takes only its name for a beginning, also shortly after an answer.
-        let is_unclear = self.waits_for_name && self.scene == Scene::Idle && !self.can_judge && !self.expects_answer && !self.was_called && !one.is_held;
+        let is_unclear = self.waits_for_name && self.scene == Scene::Idle && !self.can_judge && !self.expects_answer && !is_awaited && !one.is_held;
         if is_unclear && is_called.is_none() && stop.is_none() {
             return None;
         }
@@ -720,7 +726,7 @@ impl VoiceControl {
         }
         let text = match &is_called {
             Some(rest) if rest.is_empty() => {
-                self.was_called = true;
+                self.called_until = Some(now + STAYS_AWAKE);
                 return Some(Order::Called);
             }
             Some(rest) if self.waits_for_name => rest.as_str(),
@@ -749,7 +755,7 @@ impl VoiceControl {
                 Order::Command(command)
             }
             None => {
-                let is_meant = one.is_held || std::mem::take(&mut self.was_called);
+                let is_meant = one.is_held || is_awaited;
                 self.sort(text, cut_off, is_meant, now)
             }
         })
@@ -813,7 +819,7 @@ impl VoiceControl {
             }
         } else if self.waits_for_name {
             if self.awake_until.is_some_and(|until| now >= until) && self.utterances.is_empty() {
-                (self.awake_until, self.was_called) = (None, false);
+                self.awake_until = None;
             }
         } else if self.utterances.is_empty() && now.duration_since(self.last_use) >= LISTEN_IDLE {
             self.end(now);

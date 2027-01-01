@@ -1550,3 +1550,20 @@ fn whoever_speaks_slowly_gets_the_time_for_it() {
     rig.sound(QUIET, 800);
     assert!(rig.log().contains(&"finish".into()), "a stop does not wait");
 }
+
+/// "Helios?" makes the very next sentence its own, for a short while, and nothing after that.
+#[test]
+fn a_call_counts_for_one_sentence_and_not_for_ever() {
+    let is_judged = |orders: Vec<Order>| matches!(orders.as_slice(), [Order::Judge { .. }]);
+    let mut rig = Rig::new(true);
+    rig.control.set_can_judge(true);
+    assert_eq!(rig.says(1, "Helios?"), vec![Order::Called]);
+    rig.sound(QUIET, STAYS_AWAKE.as_millis() as u32 + 1_000);
+    assert!(is_judged(rig.says(2, "we should paint the kitchen")), "a long while later");
+
+    let mut rig = Rig::new(true);
+    rig.control.set_can_judge(true);
+    assert_eq!(rig.says(1, "Helios?"), vec![Order::Called]);
+    assert_eq!(rig.says(2, "never mind"), vec![Order::Command(Command::Stop)]);
+    assert!(is_judged(rig.says(3, "we should paint the kitchen")), "after a never mind");
+}

@@ -171,6 +171,8 @@ mod changing;
 mod files;
 #[path = "habits_tests.rs"]
 mod habits;
+#[path = "own_server_tests.rs"]
+mod own_server;
 #[path = "picture_tests.rs"]
 mod pictures;
 #[path = "pointing_tests.rs"]

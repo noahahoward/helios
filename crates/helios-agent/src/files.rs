@@ -38,7 +38,7 @@ impl Use {
 }
 
 /// What was found in this talk. A number never means another file than before.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Shelf {
     known: Vec<(usize, File)>,
     last: usize,

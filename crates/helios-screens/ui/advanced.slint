@@ -7,6 +7,8 @@ export struct SourceState {
     address: string,
     name: string,
     sees: bool,
+    // The server is the user's own, so the model on it may work in apps.
+    works: bool,
     has-key: bool,
     on: bool,
     // Where it goes, as the user should read it.
@@ -27,6 +29,7 @@ export global Advanced {
     callback set-address(Source, string);
     callback set-name(string);
     callback set-sees(bool);
+    callback set-works(bool);
     // False if it was not taken. Then it stays in the field.
     callback set-key(Source, string) -> bool;
     callback forget-key(Source);
@@ -125,6 +128,19 @@ component Server inherits Group {
             }
             VerticalLayout { alignment: center; Toggle { name: "Sees pictures"; on: root.state.sees; toggled(on) => { Advanced.set-sees(on); } } }
         }
+        if root.source == Source.model: HorizontalLayout {
+            padding: 16px;
+            padding-top: 9px;
+            padding-bottom: 4px;
+            spacing: 16px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Label { text: "This is my own server"; }
+                Quiet { text: root.state.works ? "It sees your windows and works in apps." : "It only talks. Nothing on your screen is sent."; }
+            }
+            VerticalLayout { alignment: center; Toggle { name: "This is my own server"; on: root.state.works; toggled(on) => { Advanced.set-works(on); } } }
+        }
         HorizontalLayout {
             padding: 16px;
             padding-top: 9px;
@@ -187,6 +203,6 @@ export component AdvancedView inherits VerticalLayout {
         Server { source: Source.model; state: Advanced.model; name: "Outside model"; purpose: "It answers in place of the model on this computer."; sends: "On. Everything you ask goes to "; example: "For example https://api.example.com/v1"; }
         Server { source: Source.search; state: Advanced.search; name: "Outside search"; purpose: "It searches in place of the web search on this computer."; sends: "On. Every search goes to "; example: "For example https://search.example.com"; }
         Quiet { text: "A model server has to speak like OpenAI's. A search server has to answer like SearXNG, in JSON."; }
-        Quiet { text: "A key goes only to the server it was entered for. Without https, Helios reaches only servers at home. If a server does not answer, Helios says so and asks nobody else."; }
+        Quiet { text: "A key goes only to the server it was entered for. Without https, Helios reaches only servers at home. If a server does not answer, Helios says so and asks nobody else. Only your own server is stood in for, by the model on this computer."; }
     }
 }

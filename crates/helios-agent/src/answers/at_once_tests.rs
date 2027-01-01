@@ -35,3 +35,35 @@ fn only_a_bare_button_has_an_opposite() {
         assert_eq!(opposite(label), other, "{label}");
     }
 }
+
+/// A server may keep to the schema or not. What goes beyond the local form counts for nothing either.
+#[test]
+fn takes_no_plan_that_goes_beyond_the_form() {
+    let with = |steps: &str, then: &str| format!(r#"{{"kind":"use","say":"x","steps":[{steps}],"then":"{then}"}}"#);
+    let click = |label: &str| format!(r#"{{"do":"click","label":"{label}"}}"#);
+    assert!(read(&with(&vec![click("A"); 10].join(","), "ask")).is_some());
+    let long = "a".repeat(201);
+    for wrong in [
+        with(&vec![click("A"); 11].join(","), "done"),
+        with(&click("A"), "whatever"),
+        with(&click(&long), "done"),
+        with(&click(""), "done"),
+        with(&click("a\\nb"), "done"),
+        with(r#"{"do":"type","into":"","text":"a\tb"}"#, "done"),
+        with(r#"{"do":"type","into":"","text":""}"#, "done"),
+        with(r#"{"do":"scroll","to":"sideways","pages":1}"#, "done"),
+        with(r#"{"do":"open_url","url":"file:///etc"}"#, "done"),
+        with(r#"{"do":"open_app","name":"Mail","force":true}"#, "done"),
+        format!(r#"{{"kind":"use","say":"{long}","steps":[],"then":"done"}}"#),
+    ] {
+        assert_eq!(read(&wrong), None, "{wrong}");
+    }
+}
+
+#[test]
+fn the_schema_says_what_a_step_is() {
+    let schema = Json::parse(SCHEMA.as_bytes()).expect("it is JSON").to_string();
+    for word in ["click", "type", "press", "open_app", "open_url", "scroll", "talk", "game", "maxItems", "^https://", "\"then\""] {
+        assert!(schema.contains(word), "{word}");
+    }
+}

@@ -42,7 +42,7 @@ fn answer(status: &str, body: &str) -> String {
 }
 
 fn wish(address: &str, key: &str, body: Option<&str>) -> Wish {
-    Wish { address: Address::parse(address).unwrap(), key: key.into(), token: false, body: body.map(|body| body.into()) }
+    Wish { address: Address::parse(address).unwrap(), key: key.into(), token: false, connect: CONNECT, body: body.map(|body| body.into()) }
 }
 
 fn usual(name: (&str, u16)) -> io::Result<Vec<SocketAddr>> {
@@ -163,4 +163,16 @@ fn reads_only_a_whole_request() {
     assert_eq!(read("{\"address\":\"https://a@evil.com\"}\n"), Err("blocked"));
     assert_eq!(read("{\"address\":\"https://example.com\",\"key\":\"a\\r\\nX: y\"}\n"), Err("key"));
     assert_eq!(read(""), Err("failed"));
+}
+
+/// A server of the user's own is near. One that cannot be reached is given up on soon.
+#[test]
+fn the_head_may_say_how_long_to_wait_for_a_connection() {
+    let read = |head: &str| Wish::read(&mut format!("{head}\n").as_bytes()).unwrap().connect.as_secs();
+    let address = r#""address":"https://a.example.com""#;
+    assert_eq!(read(&format!("{{{address}}}")), 15);
+    assert_eq!(read(&format!("{{{address},\"connect\":3}}")), 3);
+    for (wrong, becomes) in [("0", 1), ("999", 15), ("-4", 1), ("\"3\"", 15)] {
+        assert_eq!(read(&format!("{{{address},\"connect\":{wrong}}}")), becomes, "{wrong}");
+    }
 }

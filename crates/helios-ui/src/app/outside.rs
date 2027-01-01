@@ -48,6 +48,7 @@ impl Sources {
             address: outside.address().into(),
             name: if source == Source::Model { outside.name() } else { String::new() }.into(),
             sees: source == Source::Model && outside.sees(),
+            works: outside.works(),
             has_key: outside.has_key(),
             on: outside.on().is_some(),
             place: outside.place().map(|place| place.origin()).unwrap_or_default().into(),
@@ -87,6 +88,7 @@ impl App {
             on_set_address => |app, source, text| app.change(source, |outside| outside.set_address(&text).is_ok());
             on_set_name => |app, text| app.change(Source::Model, |outside| outside.set_name(&text).is_ok());
             on_set_sees => |app, sees| app.change(Source::Model, |outside| outside.set_sees(sees).is_ok());
+            on_set_works => |app, works| app.change(Source::Model, |outside| outside.set_works(works).is_ok());
             on_forget_key => |app, source| app.change(source, |outside| outside.forget_key().is_ok());
             on_turn => |app, source, on| app.turn(source, on);
             on_agree => |app, source, notice| app.agree(source, &notice);

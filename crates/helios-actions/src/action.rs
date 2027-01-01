@@ -113,6 +113,33 @@ const RULES: [(&str, &str); 13] = [
     ("path", "\"[\" path-part (\",\" path-part){0,4} \"]\""),
 ];
 
+/// What one field may hold, as a schema, by the name of its rule in the grammar.
+fn value(rule: &str) -> String {
+    let text = |least: u32, most: u32| format!(r#"{{"type":"string","minLength":{least},"maxLength":{most}}}"#);
+    let number = |least: u32, most: u32| format!(r#"{{"type":"integer","minimum":{least},"maximum":{most}}}"#);
+    let one_of = |words: &[&str]| {
+        let words: Vec<_> = words.iter().map(|word| Json::text(*word).to_string()).collect();
+        format!(r#"{{"type":"string","enum":[{}]}}"#, words.join(","))
+    };
+    match rule {
+        "flag" => r#"{"type":"boolean"}"#.into(),
+        "name-60" => text(1, 60),
+        "text-60" => text(0, 60),
+        "text-400" => text(1, 400),
+        "text-1900" => text(0, 1900),
+        "keys" => r#"{"type":"string","pattern":"^([a-z]{1,8}\\+){0,4}[a-z0-9]{1,13}$"}"#.into(),
+        "to-5" => number(1, 5),
+        "to-20" => number(1, 20),
+        "to-30" => number(1, 30),
+        "to-1000" => number(0, 1000),
+        "side" => one_of(&SIDES.map(|(name, _)| name)),
+        "path" => format!(r#"{{"type":"array","minItems":1,"maxItems":5,"items":{}}}"#, text(1, 60)),
+        "look-id" => one_of(&["window", "screen"]),
+        // The lists of controls stand once in `$defs`.
+        list => format!(r##"{{"$ref":"#/$defs/{list}"}}"##),
+    }
+}
+
 const THEN: [&str; 5] = ["click", "type", "press", "scroll", "menu"];
 const MOST_THEN: usize = 3;
 
@@ -195,6 +222,37 @@ impl Choices {
             rules += &format!("{name} ::= {rule}\n");
         }
         rules
+    }
+
+    /// The same actions as JSON schemas, for a server that takes no grammar: one whole reply for each, and nothing that is not
+    /// its own may stand in it. With them what they point to, as the members of `$defs`: the lists of the controls and the form of
+    /// a further action, which would otherwise stand there a dozen times and be read again with every step.
+    pub fn schemas(&self) -> (Vec<String>, String) {
+        let object = |word: &str, fields: &[(&str, &str)], say: bool, then: &str| {
+            let fields = fields.iter().chain(&[("expect", "text-60")]);
+            let say = say.then_some(("say", r#"{"type":"string","maxLength":200}"#.to_string()));
+            let what = ("do", format!(r#"{{"type":"string","enum":["{word}"]}}"#));
+            let all: Vec<_> = say.into_iter().chain([what]).chain(fields.map(|(name, rule)| (*name, value(rule)))).collect();
+            let properties: Vec<_> = all.iter().map(|(name, value)| format!("\"{name}\":{value}")).collect();
+            let required: Vec<_> = all.iter().map(|(name, _)| format!("\"{name}\"")).collect();
+            format!(r#"{{"type":"object","properties":{{{}{then}}},"required":[{}],"additionalProperties":false}}"#, properties.join(","), required.join(","))
+        };
+        let lists = [("press-id", &self.pressable), ("edit-id", &self.editable), ("scroll-id", &self.scrollable), ("any-id", &self.any)];
+        let mut defs: Vec<_> = lists
+            .iter()
+            .filter(|(_, ids)| !ids.is_empty())
+            .map(|(name, ids)| {
+                let ids: Vec<_> = ids.iter().map(|id| Json::text(id.as_str()).to_string()).collect();
+                format!(r#""{name}":{{"type":"string","enum":[{}]}}"#, ids.join(","))
+            })
+            .collect();
+        let known: Vec<_> = self.rows().into_iter().filter(|(word, ..)| THEN.contains(word)).map(|(word, fields, _)| object(word, fields, false, "")).collect();
+        let mut then = String::new();
+        if !known.is_empty() {
+            defs.push(format!(r#""next":{{"anyOf":[{}]}}"#, known.join(",")));
+            then = format!(r##","then":{{"type":"array","maxItems":{MOST_THEN},"items":{{"$ref":"#/$defs/next"}}}}"##);
+        }
+        (self.rows().into_iter().map(|(word, fields, _)| object(word, fields, true, &then)).collect(), defs.join(","))
     }
 
     /// The action in a reply. None if `do` names none. Nothing is repaired: what does not fit exactly does not count.
@@ -373,6 +431,34 @@ mod tests {
             assert!(rules.contains(&format!("{name} ::= ")), "{name}");
         }
         assert!(all().alternatives().iter().all(|row| row.ends_with("\",\\\"expect\\\":\" text-60")));
+    }
+
+    /// A server takes no grammar, so the same has to stand in schemas.
+    #[test]
+    fn every_action_has_a_schema_of_its_own() {
+        let (schemas, defs) = all().schemas();
+        assert_eq!(schemas.len(), all().rows().len());
+        for (schema, (word, fields, _)) in schemas.iter().zip(all().rows()) {
+            let schema = Json::parse(schema.as_bytes()).unwrap_or_else(|_| panic!("{schema}"));
+            let properties = schema.get("properties").unwrap();
+            assert_eq!(properties.get("do").unwrap().to_string(), format!(r#"{{"type":"string","enum":["{word}"]}}"#));
+            assert!(fields.iter().all(|(name, _)| properties.get(name).is_some()) && properties.get("expect").is_some(), "{word}");
+        }
+        assert!(defs.contains(r#""enum":["e1","e3"]"#) && schemas[0].contains(r##""$ref":"#/$defs/press-id""##), "{defs} {}", schemas[0]);
+        assert!(schemas[0].contains(r##""$ref":"#/$defs/next""##) && defs.contains(r#""next":{"anyOf""#), "{defs}");
+        Json::parse(format!("{{{defs}}}").as_bytes()).unwrap();
+        let shown = Choices { only_looks: true, ..all() }.schemas().0;
+        assert!(shown.len() == 3 && !shown.concat().contains(r#"["click"]"#));
+    }
+
+    /// It is sent with every step, so what there is much of stands in it once.
+    #[test]
+    fn the_schemas_of_a_full_window_stay_small() {
+        let ids: Vec<String> = (1..=300).map(|number| format!("e{number}")).collect();
+        let full = Choices { pressable: ids.clone(), editable: ids.clone(), scrollable: ids.clone(), any: ids, ..all() };
+        let (schemas, defs) = full.schemas();
+        let (size, ids) = (schemas.concat().len() + defs.len(), full.any.len() * 7);
+        assert!(size < 4 * ids + 8_000, "{size} letters");
     }
 
     /// The engine refuses rules that repeat something more than 2,000 times.

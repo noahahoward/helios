@@ -49,6 +49,9 @@ const SEARCH: Names = Names {
 };
 const MODEL_NAME: Key<String> = Key { name: "outside.model.name", fallback: String::new };
 const MODEL_SEES: Key<bool> = Key { name: "outside.model.sees", fallback: off };
+const MODEL_WORKS: Key<bool> = Key { name: "outside.model.works", fallback: off };
+/// So long a server of the user's own may take to let somebody in, in seconds. It is near, and a model here may be waiting.
+const OWN_CONNECT: i64 = 3;
 
 /// How often somebody looks whether the user said stop.
 const LOOK: Duration = Duration::from_millis(15);
@@ -108,6 +111,14 @@ impl Outside {
         self.0.settings.set(&MODEL_SEES, &sees)
     }
 
+    /// The user says that the model runs on a server of their own. Then it is shown the screen and works in apps.
+    pub fn works(&self) -> bool {
+        self.0.job == Job::Model && self.0.settings.get(&MODEL_WORKS)
+    }
+    pub fn set_works(&self, works: bool) -> io::Result<()> {
+        self.0.settings.set(&MODEL_WORKS, &works)
+    }
+
     /// There is a key, and it belongs to the server that is entered now.
     pub fn has_key(&self) -> bool {
         self.place().is_some_and(|place| self.0.settings.get(&self.names().key_for) == place.origin())
@@ -144,11 +155,25 @@ impl Outside {
         match self.0.job {
             Job::Search => Some(format!("The words of every web search go to {to}, and nothing else.")),
             Job::Model if self.name().is_empty() => None,
-            Job::Model => Some(format!(
-                "Everything you ask goes to {to}, together with the talk so far, attached files, what Helios found, and your name, notes and \
-                 instructions. {}",
-                if self.sees() { "Pictures are sent too." } else { "Pictures stay here." }
-            )),
+            Job::Model => {
+                let what = match (self.works(), self.sees()) {
+                    (false, true) => "Pictures are sent too.",
+                    (false, false) => "Pictures stay here.",
+                    (true, true) => {
+                        "So that it can work in apps, Helios also sends it the text in your windows and web pages, already while you speak or type, \
+                         pictures of your screen, frames of films you ask about, what is said in a video you ask about, and the names of files it looks for. Only a server of your \
+                         own should get that."
+                    }
+                    (true, false) => {
+                        "So that it can work in apps, Helios also sends it the text in your windows and web pages, already while you speak or type, \
+                         and the names of files it looks for. Pictures stay here. Only a server of your own should get that."
+                    }
+                };
+                Some(format!(
+                    "Everything you ask goes to {to}, together with the talk so far, attached files, what Helios found, and your name, notes and \
+                     instructions. {what}"
+                ))
+            }
         }
     }
 
@@ -193,6 +218,9 @@ impl Outside {
         let mut head = vec![("address".to_string(), Json::text(to.to_string())), ("key".into(), Json::text(self.key(to)?))];
         if self.0.job == Job::Search {
             head.push(("token".into(), Json::Bool(true)));
+        }
+        if self.works() {
+            head.push(("connect".into(), Json::Int(OWN_CONNECT)));
         }
         if let Some(body) = &body {
             head.push(("bytes".into(), Json::Int(body.len() as i64)));

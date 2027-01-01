@@ -72,8 +72,10 @@ history and models stay unless you say otherwise. With `--list` it only shows. I
   - **Web search**, if you have installed it, sends the words of a search to search engines and reads the pages that fit.
   - **Updates**, if you have switched them on or press the button, get the source of Helios from GitHub with `git`, and what
     the build still lacks. Nothing about you is sent.
-  - Under **Advanced** you can choose a model or a web search on another server. Then what you ask goes there, and a model
-    there also gets the pictures of your screen. Both are off until you switch them on.
+  - Under **Advanced** you can choose a model or a web search on another server. Then what you ask goes there. Both are off
+    until you switch them on.
+  - Only if you also say that the model's server is your own does it get what is on your screen, and the names of files it
+    looks for, so that it can work in apps. Camera pictures are never sent.
 - What you ask Helios to do in your browser goes online through your browser, as if you had done it.
 - Helios does not save pictures of your screen or sound.
 - The list of your tasks is kept in one file on your Mac that only your user account can read: what you asked, what
@@ -86,7 +88,7 @@ history and models stay unless you say otherwise. With `--list` it only shows. I
 - Helios remembers single words of what you ask for together with the app where it was done, such as "recipe" and Notes. You can see and
   delete them under **Saved actions**. They stay on your Mac.
 - When you ask for a file, Helios looks through the names, sizes and dates of your files on your Mac. It never searches your Library or hidden
-  folders, and a model that runs elsewhere is not told about any of them.
+  folders. A model that runs elsewhere is not told about any of them, unless it is on a server you have said is your own.
 - **Save a report for a bug** writes a text file you read first. It has no requests, answers or names, and Helios sends
   it nowhere.
 - No account, no analytics.
