@@ -12,8 +12,9 @@ import { Advanced, Source, SourceState, Trial } from "advanced.slint";
 import { Glow } from "sun.slint";
 import { HistoryRow } from "history.slint";
 import { CameraState } from "camera.slint";
+import { AskRow, AskingState } from "asking.slint";
 import { Doings, Running, StepRow, RunningRow, MenuLine } from "activity.slint";
-export { Connected, ActionRow, Palette, Theme, Advanced, Source, SourceState, Trial, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, LanguageRow, OwnWordRow, VoiceRow, SearchState, Fact, TypedPart, KeySign, OrbFace, HistoryRow, CameraState, Leaving, Doings, Running, StepRow, RunningRow, MenuLine }
+export { AskRow, AskingState, Connected, ActionRow, Palette, Theme, Advanced, Source, SourceState, Trial, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, LanguageRow, OwnWordRow, VoiceRow, SearchState, Fact, TypedPart, KeySign, OrbFace, HistoryRow, CameraState, Leaving, Doings, Running, StepRow, RunningRow, MenuLine }
 
 export enum Command { ask, talk, open, settings, about, licences, updates, project, pause, resume, stop, quit }
 
@@ -408,8 +409,6 @@ export component WelcomeWindow inherits Framed {
     in-out property <int> page <=> view.page;
     in property <bool> full-access <=> view.full-access;
     in property <PermissionRow> control <=> view.control;
-    in property <PermissionRow> screen <=> view.screen;
-    in property <string> steps <=> view.steps;
     in property <string> name <=> view.name;
     in property <int> answers <=> view.answers;
     in property <bool> keeps-talks <=> view.keeps-talks;
@@ -422,8 +421,6 @@ export component WelcomeWindow inherits Framed {
     callback pause <=> view.pause;
     callback use <=> view.use;
     callback choose <=> view.choose;
-    callback act <=> view.act;
-    callback help <=> view.help;
     callback finish <=> view.finish;
     view := WelcomeView { }
 }

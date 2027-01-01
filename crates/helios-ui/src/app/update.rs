@@ -191,7 +191,13 @@ impl App {
     fn is_free(&self) -> bool {
         let model = self.model.borrow();
         let talks = self.voice.as_ref().is_some_and(Voice::is_in_use);
-        !model.is_running() && !model.can_stop() && !talks && !self.bar_is_open.get() && !self.asks.get() && self.card_shown.get().is_none()
+        !self.is_asking_all()
+            && !model.is_running()
+            && !model.can_stop()
+            && !talks
+            && !self.bar_is_open.get()
+            && !self.asks.get()
+            && self.card_shown.get().is_none()
     }
 
     fn show_update(&self) {

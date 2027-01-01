@@ -113,7 +113,7 @@ impl Answers {
         }
         let began = Instant::now();
         // The same rules as for every page that is opened.
-        let told = self.carry_out(&call, &Known { by_user: &task.request, outside: false, here: "", clock: None }, stop);
+        let told = self.carry_out(&call, &Known { by_user: &task.request, outside: false, here: "", clock: None }, &|_| (), stop);
         let came = match told {
             Ok(told) if told.is_done => self.results_come(screen, way, &find.what, stop)?,
             Err(problem) if problem.code == ErrorCode::Stopped => return Err(problem),

@@ -1,5 +1,5 @@
 //! Nothing of Helios may lie beside a question of the system, so whoever draws has to hear before one is asked for.
-use crate::{Allowed, AppId, Permission, Permissions};
+use crate::{Allowed, Answer, AppId, Permission, Permissions};
 use std::{
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
@@ -44,6 +44,18 @@ impl Permissions for Announced {
     }
     fn open_settings(&self, what: Permission) {
         self.system.open_settings(what);
+    }
+    fn answer(&self, what: Permission) -> Option<Answer> {
+        self.system.answer(what)
+    }
+    fn look_into(&self, what: Permission) {
+        self.system.look_into(what);
+    }
+    fn is_looking(&self, what: Permission) -> bool {
+        self.system.is_looking(what)
+    }
+    fn reset(&self, what: Permission) -> bool {
+        self.system.reset(what)
     }
     fn about_to_ask(&self) {
         let mut heard = self.heard();

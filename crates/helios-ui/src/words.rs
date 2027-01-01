@@ -230,7 +230,7 @@ fn state(what: Permission, allowed: Allowed, apps: &[&str]) -> String {
     }
 }
 
-/// The permissions this version uses, in the order of the page. The first two are asked for on the first start as well.
+/// The permissions that have a row with a button of their own on the page, in its order. The others are in `crate::asking`.
 pub const PERMISSIONS: [Permission; 4] = [Permission::Control, Permission::Screen, Permission::Microphone, Permission::Camera];
 
 /// `all_wanted` is what the user said on the first page. Only with that is it clear whether single apps are enough.

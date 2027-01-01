@@ -4,13 +4,14 @@ use crate::{
     Approvals,
     approval::{Answer, Fact, Request, is_a_no},
     looks,
+    screen::folders::still_asked,
 };
 use helios_actions::{Assessment, Category, Level, text};
 use helios_core::{ErrorCode, Problem, Result, StopToken, id::TaskId};
 use helios_platform::{
-    AppId,
+    AppId, Permission,
     changes::Step,
-    files::{File, Files, Place, Sort, Wanted},
+    files::{File, Files, Found, Place, Sort, Wanted},
 };
 use std::path::Path;
 
@@ -191,13 +192,25 @@ pub(crate) fn place_of(folder: &Path) -> String {
     }
 }
 
-/// Looks for it and says what there is, with numbers. True if there is something.
-pub(crate) fn find(files: &dyn Files, wanted: &Wanted, shelf: &mut Shelf) -> Result<(String, bool)> {
-    // One more than is told, so that it can be said that there are more.
-    let mut found = files.find(wanted, MOST + 1)?;
+/// What one search gave: what there is, or the folder the system still asks about.
+pub(crate) type Looked = Result<std::result::Result<Found, Permission>>;
+
+/// Looks for it and says what there is, with numbers. True if there is something. `search` does the searching itself, and is
+/// given how many to give back at most.
+pub(crate) fn find(files: &dyn Files, wanted: &Wanted, shelf: &mut Shelf, search: &dyn Fn(&Wanted, usize) -> Looked) -> Result<(String, bool)> {
+    macro_rules! search {
+        ($wanted:expr) => {
+            // One more than is told, so that it can be said that there are more.
+            match search($wanted, MOST + 1)? {
+                Ok(found) => found,
+                Err(folder) => return Ok((still_asked(folder), false)),
+            }
+        };
+    }
+    let mut found = search!(wanted);
     let mut lines = vec![];
     if found.files.is_empty() && !wanted.words.is_empty() && wanted.sort != Sort::Any {
-        let all = files.find(&Wanted { words: vec![], ..wanted.clone() }, MOST + 1)?;
+        let all = search!(&Wanted { words: vec![], ..wanted.clone() });
         if !all.files.is_empty() {
             lines.push(format!("No {} has \"{}\" in its name. These are the newest of that kind:", wanted.sort.word(), wanted.words.join(" ")));
             found = all;
@@ -205,7 +218,7 @@ pub(crate) fn find(files: &dyn Files, wanted: &Wanted, shelf: &mut Shelf) -> Res
     }
     // A model likes to guess a folder. Where it really is, is what the user wants to know.
     if found.files.is_empty() && wanted.place != Place::Anywhere {
-        let all = files.find(&Wanted { place: Place::Anywhere, ..wanted.clone() }, MOST + 1)?;
+        let all = search!(&Wanted { place: Place::Anywhere, ..wanted.clone() });
         if !all.files.is_empty() {
             lines.push(format!("Not in {}, but in other folders, the newest first:", wanted.place.word()));
             found = all;

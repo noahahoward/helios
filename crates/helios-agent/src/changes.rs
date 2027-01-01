@@ -11,6 +11,7 @@ use helios_actions::{Assessment, Category, Level, text};
 use helios_core::{Result, StopToken};
 use helios_fast::music::Piece;
 use helios_platform::{
+    Permission,
     changes::{FileChanges, NotDone, Plan, Rename, Step, TextKind, name_problem, new_content, new_names, plan_into},
     files::{File, Files, Place},
 };
@@ -129,6 +130,16 @@ fn names_place(by_user: &str, place: Place) -> bool {
             _ => here == word && (leads || is_folder) || here == one && is_folder,
         }
     })
+}
+
+/// The folder the system asks about that a change puts something into. What is moved or taken back was found there already.
+pub(crate) fn needs(change: &Change) -> Option<Permission> {
+    match change {
+        Change::Move { place, .. } => place.permission(),
+        // Where nothing else is named, new files go into Documents.
+        Change::Write { place, .. } | Change::Music { place, .. } => place.permission().or(Some(Permission::Documents)),
+        Change::Rename { .. } | Change::Undo => None,
+    }
 }
 
 impl Changer<'_> {

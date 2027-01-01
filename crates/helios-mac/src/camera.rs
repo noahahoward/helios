@@ -5,7 +5,7 @@ use crate::{capture::jpeg, feed::Frame, ffi::*};
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchRetained};
 use helios_core::{ErrorCode, Problem, Rect, Result};
-use helios_platform::{CAMERA_PIXELS, Camera, CameraDevice, Picture, camera::pick, feed::Newest, picture::shrunk};
+use helios_platform::{Answer, CAMERA_PIXELS, Camera, CameraDevice, Picture, camera::pick, feed::Newest, picture::shrunk};
 use objc2::{
     AnyThread, DefinedClass, define_class, msg_send,
     rc::{Retained, autoreleasepool},
@@ -121,6 +121,16 @@ fn video() -> Option<&'static AVMediaType> {
 pub(crate) fn may_see() -> bool {
     // SAFETY: a question about one of the two kinds it takes.
     video().is_some_and(|kind| unsafe { AVCaptureDevice::authorizationStatusForMediaType(kind) } == AVAuthorizationStatus::Authorized)
+}
+
+/// What the user has answered. Only looks.
+pub(crate) fn answer() -> Answer {
+    // SAFETY: a question about one of the two kinds it takes.
+    match video().map(|kind| unsafe { AVCaptureDevice::authorizationStatusForMediaType(kind) }) {
+        Some(AVAuthorizationStatus::Authorized) => Answer::Yes,
+        Some(AVAuthorizationStatus::NotDetermined) => Answer::NotAsked,
+        _ => Answer::No,
+    }
 }
 
 /// macOS shows its question only if it has not been answered yet.

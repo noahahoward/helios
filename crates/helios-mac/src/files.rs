@@ -197,6 +197,21 @@ mod tests {
         fs::remove_dir_all(home).unwrap();
     }
 
+    /// What is asked for before a search is what the search looks into.
+    #[test]
+    fn a_search_says_beforehand_what_it_looks_into() {
+        for sort in Sort::ALL {
+            for place in Place::ALL {
+                let wanted = Wanted { sort, place, words: vec![] };
+                let mut looked: Vec<_> =
+                    folders(&wanted, Path::new("/u"), None).iter().filter_map(|folder| folder.file_name()?.to_str().map(String::from)).collect();
+                looked.retain(|name| !["Movies", "Pictures"].contains(&name.as_str()));
+                let said: Vec<_> = wanted.needs().iter().filter_map(|what| what.folder()).collect();
+                assert_eq!(looked, said, "{sort:?} {place:?}");
+            }
+        }
+    }
+
     #[test]
     fn a_folder_with_an_ending_is_still_a_folder() {
         let home = home("ending");

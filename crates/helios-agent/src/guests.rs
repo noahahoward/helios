@@ -684,7 +684,11 @@ impl Call<'_> {
         let files = self.parts().files.clone().ok_or("Finding files is not possible here.")?;
         self.says("looking for files");
         let began = Instant::now();
-        let found = files::find(files.as_ref(), &files::wanted(sort, place, name), &mut self.inner.shelf);
+        let (screen, token) = (self.screen(), self.token);
+        // While it waits for the answer to a question of the system, the screen says so.
+        let report = |phase: crate::Phase| self.shown.says(phase.text());
+        let search = |wanted: &helios_platform::files::Wanted, most| screen.search_files(&files, wanted, most, &report, token);
+        let found = files::find(files.as_ref(), &files::wanted(sort, place, name), &mut self.inner.shelf, &search);
         self.did(Kind::Find, None, if found.is_ok() { End::Worked } else { End::Failed }, began);
         let (lines, _) = found.map_err(|problem| problem.message())?;
         // What Helios' own model is told to do next is nothing this program can do.

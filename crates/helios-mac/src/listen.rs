@@ -5,7 +5,7 @@ use crate::{
 };
 use block2::RcBlock;
 use helios_core::{ErrorCode, Problem, Result};
-use helios_platform::{Allowed, By, Clip, Listener, Words};
+use helios_platform::{Allowed, Answer, By, Clip, Listener, Words};
 use objc2::{
     AnyThread,
     rc::{Retained, autoreleasepool},
@@ -38,26 +38,52 @@ fn may_recognise() -> bool {
     unsafe { SFSpeechRecognizer::authorizationStatus() == SFSpeechRecognizerAuthorizationStatus::Authorized }
 }
 
-/// The question about the microphone alone.
-pub(crate) fn ask_microphone() {
-    // SAFETY: the block does nothing and may run on any thread.
-    unsafe {
-        if microphone() == AVAudioApplicationRecordPermission::Undetermined {
-            AVAudioApplication::requestRecordPermissionWithCompletionHandler(&RcBlock::new(|_| {}));
-        }
+/// What the user has answered about the microphone. Only looks.
+pub(crate) fn heard() -> Answer {
+    match microphone() {
+        AVAudioApplicationRecordPermission::Granted => Answer::Yes,
+        AVAudioApplicationRecordPermission::Undetermined => Answer::NotAsked,
+        _ => Answer::No,
     }
 }
 
-/// Shows macOS's own questions, each only if it was never answered. Works only in the app, because macOS ends a program that
-/// does not say in its Info.plist what for.
-pub(crate) fn ask() {
-    ask_microphone();
+/// What the user has answered about turning speech into text. Only looks.
+pub(crate) fn recognised() -> Answer {
+    // SAFETY: reads what macOS knows about this program.
+    match unsafe { SFSpeechRecognizer::authorizationStatus() } {
+        SFSpeechRecognizerAuthorizationStatus::Authorized => Answer::Yes,
+        SFSpeechRecognizerAuthorizationStatus::NotDetermined => Answer::NotAsked,
+        _ => Answer::No,
+    }
+}
+
+/// The question about the microphone alone. It opens no microphone.
+pub(crate) fn ask_microphone() {
+    ask_microphone_then(|| {});
+}
+
+fn ask_microphone_then(then: fn()) {
+    if microphone() != AVAudioApplicationRecordPermission::Undetermined {
+        return then();
+    }
+    // SAFETY: the block holds nothing and may run on any thread.
+    unsafe { AVAudioApplication::requestRecordPermissionWithCompletionHandler(&RcBlock::new(move |_| then())) };
+}
+
+/// The question about turning speech into text, if it was never answered. Works only in the app, because macOS ends a program
+/// that does not say in its Info.plist what for.
+pub(crate) fn ask_recognition() {
     // SAFETY: the block does nothing and may run on any thread.
     unsafe {
         if SFSpeechRecognizer::authorizationStatus() == SFSpeechRecognizerAuthorizationStatus::NotDetermined {
             SFSpeechRecognizer::requestAuthorization(&RcBlock::new(|_| {}));
         }
     }
+}
+
+/// Shows macOS's own questions, one after the other: the second only when the first is answered.
+pub(crate) fn ask() {
+    ask_microphone_then(ask_recognition);
 }
 
 /// `works_here` is None if macOS does not know the language at all.

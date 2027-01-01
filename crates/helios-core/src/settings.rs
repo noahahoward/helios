@@ -120,6 +120,11 @@ pub const SPEAKS_SIMPLY: Key<bool> = Key { name: "voice.speaksSimply", fallback:
 pub const VOICE_LANGUAGES: Key<String> = Key { name: "voice.languages", fallback: String::new };
 /// What the user said on the first page about apps: all of them, or only those they choose.
 pub const FULL_ACCESS: Key<bool> = Key { name: "agent.fullAccess", fallback: || true };
+/// macOS says only "yes" or "not yet" for using apps and for seeing the screen, so Helios notes that it has asked.
+pub const ASKED_CONTROL: Key<bool> = Key { name: "permissions.askedControl", fallback: || false };
+pub const ASKED_SCREEN: Key<bool> = Key { name: "permissions.askedScreen", fallback: || false };
+/// Helios was started again in the middle of the first start, which goes on at the page about permissions.
+pub const ASKING_GOES_ON: Key<bool> = Key { name: "general.askingGoesOn", fallback: || false };
 /// The local account: what the user says about themselves. It stays in this file on this computer.
 /// Which camera, by the name the system gives it. Empty: the system's default. Whether the camera is on is never kept.
 pub const CAMERA: Key<String> = Key { name: "camera.device", fallback: String::new };

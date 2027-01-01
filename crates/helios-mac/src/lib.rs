@@ -21,6 +21,7 @@ mod hear;
 mod input;
 mod listen;
 mod marks;
+mod notices;
 mod overlay;
 mod pdf;
 mod permissions;

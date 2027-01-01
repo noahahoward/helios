@@ -26,7 +26,8 @@ Real screen: macOS 27.3, M5 Max, MiniCPM-o 5.5, 1 January 2027, if nothing else 
 | Drags files, windows, things on a page | `drag-*` 4 of 4 | ends that change, that nobody knows, false sliders, robot checks drawn beside a handle | proven on a page; files and windows not yet |
 | Searches a site at once the second time | `ways-*` 2 of 3, in the third the results came the ordinary way | private window, shared hosts, signing in, a search that was typed and never started | partly |
 | Opens, arranges and closes apps and tabs | `fast-*` 6 of 6, `day-close`, `day-two` | an app that hangs (`mac-frozen`), one that closes every time (`mac-dies`) | proven for opening: it gave up after 3 starts and said so (`mac-dies`) |
-| Finds, opens, renames and deletes files | `day-recording` | a folder macOS asks about: the task hung until it was answered | partly: that fault is open |
+| Finds, opens, renames and deletes files | `day-recording` | a folder macOS asks about: the task hung until it was answered | partly: fixed on the pretended system, not with a real question yet |
+| Allows everything at the first start, asks again, resets | never | pretended system only: a no, a skip, a stop | not proven on a real screen |
 | Works with several windows of one app at once | dialogs, sheets and menus in front only | | **not yet**: only the active window is read |
 | Keeps clicking something that moves | `quick-*`, over 700 a minute | targets with words, a second look by the rules | partly: one page only |
 | Games: 2048, Tetris, Minecraft | `day-setup`, earlier runs | | partly: no attack |

@@ -146,6 +146,10 @@ impl Bench {
         keeper.choose(Some(Model { name: "Holo".into(), weights: "/w".into(), vision, repairs: vec![] }));
         let screen = FakeScreen::new("com.apple.TextEdit", "TextEdit", elements);
         permissions.set(|granted| granted.all = true);
+        // The folders are decided, as on a computer that is set up.
+        for folder in [helios_platform::Permission::Desktop, helios_platform::Permission::Documents, helios_platform::Permission::Downloads] {
+            permissions.reply(folder, true);
+        }
         let approvals = Approvals::new(signal.clone());
         let input = Arc::new(FakeInput::at(Point { x: 5.0, y: 5.0 }));
         let hand = Hand {

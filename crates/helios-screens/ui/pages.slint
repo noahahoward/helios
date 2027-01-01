@@ -1,4 +1,5 @@
 import { Leaving } from "leaving.slint";
+import { AskList, AskProgress, AskingState } from "asking.slint";
 import { ScrollView } from "std-widgets.slint";
 import { Theme, Icon, Label, Quiet, Push, IconPush, Toggle, Segments, Keycap, Rule, Group, FocusRing, Field } from "theme.slint";
 import { Sun, Glow } from "sun.slint";
@@ -257,6 +258,15 @@ export component PermissionsView inherits Rectangle {
             Group { VerticalLayout { for row[i] in root.rows: VerticalLayout { if i > 0: Rule { } PermissionLine { entry: row; act => { root.act(i); } help => { root.help(i); } } } } }
             Rectangle { height: 10px; }
             Quiet { text: root.note; }
+            Rectangle { height: 14px; }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                Push { text: "Ask again for what is missing"; main: true; enabled: !AskingState.running; clicked => { AskingState.ask-missing(); } }
+                Push { text: "Reset permissions"; enabled: !AskingState.running; clicked => { AskingState.reset(); } }
+            }
+            Rectangle { height: 10px; }
+            AskProgress { }
             if root.has-app-list: VerticalLayout {
                 padding-top: 30px;
                 HorizontalLayout {
@@ -280,6 +290,10 @@ export component PermissionsView inherits Rectangle {
                     }
                 }
             }
+            Rectangle { height: 30px; }
+            Heading { text: "Also"; }
+            Rectangle { height: 12px; }
+            AskList { only-also: true; }
         }
     }
 }
@@ -1160,8 +1174,6 @@ export component WelcomeView inherits Rectangle {
     in-out property <int> page;
     in property <bool> full-access;
     in property <PermissionRow> control;
-    in property <PermissionRow> screen;
-    in property <string> steps;
     in property <string> name;
     in property <int> answers;
     in property <bool> keeps-talks;
@@ -1175,8 +1187,6 @@ export component WelcomeView inherits Rectangle {
     callback pause(int);
     callback use(int);
     callback choose(bool);
-    callback act(int);
-    callback help(int);
     callback finish;
     background: Theme.floor;
     if root.page == 0: VerticalLayout {
@@ -1222,17 +1232,21 @@ export component WelcomeView inherits Rectangle {
     }
     if root.page == 2: VerticalLayout {
         padding: 30px;
-        padding-top: 26px;
-        Title { text: "Which apps may Helios use?"; }
-        Rectangle { height: 16px; }
+        padding-top: 22px;
+        padding-bottom: 22px;
+        spacing: 9px;
+        Title { text: "Allow what Helios needs"; }
+        Quiet { text: "macOS asks one question at a time, so that none comes up in the middle of a task. Switch off what you do not want."; }
         HorizontalLayout { alignment: start; Segments { name: "Which apps"; choices: ["All apps", "Only apps I choose"]; chosen: root.full-access ? 0 : 1; choose(i) => { root.choose(i == 0); } } }
-        Rectangle { height: 10px; }
-        Quiet { text: root.full-access ? "Helios can help everywhere. It still asks before it sends, buys, deletes or installs anything." : "macOS keeps the list. Helios gets into the apps you allow there and into no others."; }
-        Rectangle { height: 18px; }
-        Group { vertical-stretch: 0; VerticalLayout { PermissionLine { entry: root.control; act => { root.act(0); } help => { root.help(0); } } Rule { } PermissionLine { entry: root.screen; act => { root.act(1); } help => { root.help(1); } } } }
-        Rectangle { height: 10px; }
-        Quiet { text: root.steps; }
-        Rectangle { vertical-stretch: 1; }
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout { alignment: start; AskList { choosing: true; } }
+        }
+        if !AskingState.running && AskingState.missing: HorizontalLayout {
+            alignment: center;
+            Push { text: "Allow everything Helios needs"; main: true; height: 34px; clicked => { AskingState.ask-all(); } }
+        }
+        AskProgress { }
         Steps { words: root.control.good ? "Continue" : "Do this later"; main: root.control.good; back => { root.page = 1; } next => { root.page = 3; } }
     }
 }

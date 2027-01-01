@@ -101,6 +101,10 @@ impl Bench {
         let screen = FakeScreen::new(id, name, elements);
         let permissions = FakePermissions::default();
         permissions.set(|granted| granted.all = true);
+        // The folders are decided, as on a computer that is set up.
+        for folder in [helios_platform::Permission::Desktop, helios_platform::Permission::Documents, helios_platform::Permission::Downloads] {
+            permissions.reply(folder, true);
+        }
         let (signal, arbiter) = (StopSignal::default(), Arbiter::default());
         let approvals = Approvals::new(signal.clone());
         let hand = Hand {

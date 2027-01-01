@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 pub mod access;
 pub mod app;
+pub mod asking;
 pub mod bar;
 pub mod corners;
 pub mod guide;

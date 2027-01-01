@@ -287,6 +287,77 @@ fn camera(dark: bool, scheme: slint::language::ColorScheme) {
     draw("permissions-camera", dark, 400, 900, &main);
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Asked {
+    Nothing,
+    /// Documents is being asked for.
+    Waiting,
+    /// A no in the middle, and one left out.
+    Mixed,
+    All,
+}
+
+fn asks(asked: Asked) -> Vec<AskRow> {
+    [
+        ("Desktop folder", "To find the files you ask for.", true),
+        ("Documents folder", "To find and save files you ask for.", true),
+        ("Downloads folder", "To find the files you ask for.", true),
+        ("Microphone", "So you can talk to Helios.", false),
+        ("Speech", "To turn what you say into text, on this computer.", false),
+        ("Camera", "Only while you switch it on.", false),
+        ("Notifications", "Helios does not send any yet.", true),
+        ("Calendar", "Helios does not use it yet.", true),
+        ("Reminders", "Helios does not use them yet. Its alarms work without.", true),
+        ("Use apps", "To click and type for you.", false),
+        ("See windows", "To see the window it works in.", false),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(at, (name, why, also))| {
+        let (state, good, now) = match (asked, at) {
+            (Asked::All, _) | (Asked::Waiting | Asked::Mixed, 0) => ("Allowed", true, false),
+            (Asked::Waiting, 1) => ("Asking now", false, true),
+            (Asked::Mixed, 1) => ("Not allowed", false, false),
+            (Asked::Mixed, 2 | 3) => ("Allowed", true, false),
+            _ => ("Not asked yet", false, false),
+        };
+        let chosen = !(asked == Asked::Mixed && at == 5);
+        AskRow { name: name.into(), why: why.into(), state: state.into(), good, chosen, choosable: !good, now, also }
+    })
+    .collect()
+}
+
+/// Every permission in one go: at the first start and on the page Permissions, from nothing asked to all of it allowed.
+fn asking(dark: bool, scheme: slint::language::ColorScheme, control: &PermissionRow) {
+    let waits = |state: AskingState, asked| {
+        state.set_rows(list(asks(asked)));
+        state.set_running(asked == Asked::Waiting);
+        state.set_can_go_on(false);
+        state.set_hint("Answer the question of macOS.".into());
+        state.set_restart(asked == Asked::All);
+        state.set_missing(asked != Asked::All);
+    };
+    for (name, asked) in [("asking-waiting", Asked::Waiting), ("asking-mixed", Asked::Mixed), ("asking-done", Asked::All)] {
+        let welcome = WelcomeWindow::new().unwrap();
+        welcome.global::<Palette>().set_color_scheme(scheme);
+        welcome.global::<Theme>().set_still(true);
+        welcome.set_page(2);
+        welcome.set_full_access(true);
+        welcome.set_control(PermissionRow { good: asked == Asked::All, ..control.clone() });
+        waits(welcome.global::<AskingState>(), asked);
+        draw(name, dark, 540, 620, &welcome);
+    }
+    for (name, asked) in [("permissions-ask-again", Asked::Mixed), ("permissions-asking", Asked::Waiting), ("permissions-asked", Asked::All)] {
+        let main = MainWindow::new().unwrap();
+        main.global::<Palette>().set_color_scheme(scheme);
+        main.global::<Theme>().set_still(true);
+        main.set_page(2);
+        main.set_rows(list(vec![control.clone()]));
+        waits(main.global::<AskingState>(), asked);
+        draw(name, dark, 900, 900, &main);
+    }
+}
+
 /// While Helios is replaced by a newer one, and if that did not work.
 fn updates(dark: bool, scheme: slint::language::ColorScheme) {
     for (name, height, failed, detail) in [
@@ -717,6 +788,7 @@ fn every_screen() {
                 screen.clone(),
                 voice.clone(),
             ]));
+            main.global::<AskingState>().set_rows(list(asks(Asked::Mixed)));
             main.set_has_app_list(true);
             main.set_note("macOS shows a small indicator while Helios uses another app. That is normal.".into());
             let app = |name: &str, allowed, waiting| AppRow { name: name.into(), allowed, waiting };
@@ -892,10 +964,11 @@ fn every_screen() {
                 ..Default::default()
             }]));
             welcome.set_control(control.clone());
-            welcome.set_screen(screen.clone());
-            welcome.set_steps("In System Settings: switch Helios on, then choose all apps or the ones you want. Come back here afterwards.".into());
+            welcome.global::<AskingState>().set_rows(list(asks(Asked::Nothing)));
+            welcome.global::<AskingState>().set_missing(true);
             draw(&format!("welcome-{}", page + 1), dark, 540, 620, &welcome);
         }
+        asking(dark, scheme, &control);
     }
     lines::keyboard();
 }

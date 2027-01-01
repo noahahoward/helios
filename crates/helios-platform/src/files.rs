@@ -1,6 +1,6 @@
 //! The user's own files: finding them by what they are, and the three things Helios does with one it has found. The rules about
 //! which of it needs a yes are in `helios-agent`.
-use crate::Moment;
+use crate::{Moment, Permission};
 use helios_core::Result;
 use std::{
     path::{Component, Path, PathBuf},
@@ -115,6 +115,15 @@ impl Place {
             Place::Pictures => "pictures",
         }
     }
+    /// What the system asks before anything looks into it. None where it does not ask.
+    pub fn permission(self) -> Option<Permission> {
+        match self {
+            Place::Desktop => Some(Permission::Desktop),
+            Place::Documents => Some(Permission::Documents),
+            Place::Downloads => Some(Permission::Downloads),
+            Place::Anywhere | Place::Movies | Place::Pictures => None,
+        }
+    }
     /// The folder with this name in the user's own. None for all of it.
     pub fn folder(self) -> Option<&'static str> {
         match self {
@@ -147,6 +156,15 @@ impl Wanted {
             sort => sort.endings().contains(&ending) && (sort.beginnings().is_empty() || sort.beginnings().iter().any(|beginning| name.starts_with(beginning))),
         };
         is_sort && self.words.iter().all(|word| name.contains(word))
+    }
+
+    /// The folders that are looked into for it and that a system asks the user about.
+    pub fn needs(&self) -> Vec<Permission> {
+        match (self.place, self.sort) {
+            (Place::Anywhere, Sort::ScreenRecording | Sort::Screenshot) => vec![Permission::Desktop],
+            (Place::Anywhere, _) => vec![Permission::Desktop, Permission::Downloads, Permission::Documents],
+            (place, _) => place.permission().into_iter().collect(),
+        }
     }
 }
 
@@ -211,6 +229,19 @@ pub trait Files: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The system asks about each of these once, and the one who searches waits for it first.
+    #[test]
+    fn a_search_says_which_folders_it_looks_into() {
+        use Permission::{Desktop, Documents, Downloads};
+        let needs = |sort, place| Wanted { sort, place, words: vec![] }.needs();
+        assert_eq!(needs(Sort::Any, Place::Anywhere), [Desktop, Downloads, Documents]);
+        assert_eq!(needs(Sort::ScreenRecording, Place::Anywhere), [Desktop], "nothing else is asked for");
+        assert_eq!(needs(Sort::Pdf, Place::Documents), [Documents]);
+        assert_eq!(needs(Sort::Video, Place::Movies), [], "macOS does not ask about Movies and Pictures");
+        assert_eq!(needs(Sort::Picture, Place::Pictures), []);
+        assert_eq!(Place::Downloads.permission(), Some(Downloads));
+    }
 
     fn wanted(sort: Sort, words: &[&str]) -> Wanted {
         Wanted { sort, place: Place::Anywhere, words: words.iter().map(|word| word.to_string()).collect() }

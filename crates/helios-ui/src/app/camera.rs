@@ -96,7 +96,7 @@ impl App {
             return self.camera_off();
         }
         cameras.stops.set(self.model.borrow().arbiter.stops());
-        if !self.camera_may(cameras) {
+        if !self.camera_may(cameras) || self.is_asking_all() {
             return;
         }
         let allowed = self.access.borrow().state(Permission::Camera);

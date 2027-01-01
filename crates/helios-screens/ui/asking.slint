@@ -1,0 +1,79 @@
+// Every permission Helios can ever ask for, asked one after the other: at the first start and on the page Permissions.
+import { Theme, Label, Quiet, Push, Toggle, Rule, Group } from "theme.slint";
+
+// `also` is one that the page Permissions has no row of its own for. `choosable`: it is not allowed yet, so it can be left out.
+export struct AskRow { name: string, why: string, state: string, good: bool, chosen: bool, choosable: bool, now: bool, also: bool }
+
+export global AskingState {
+    in property <[AskRow]> rows;
+    // The questions are being asked, one after the other.
+    in property <bool> running;
+    // Something the user has not left out is not allowed yet.
+    in property <bool> missing;
+    // No question of the system is open, so the one Helios waits for can be gone on without.
+    in property <bool> can-go-on;
+    // What to do about the one that is asked for now.
+    in property <string> hint;
+    // Something that was asked for works only after a new start.
+    in property <bool> restart;
+    callback choose(int, bool);
+    callback ask-all;
+    callback ask-missing;
+    callback reset;
+    callback go-on;
+    callback stop;
+    callback start-again;
+}
+
+component AskLine inherits HorizontalLayout {
+    in property <AskRow> entry;
+    in property <bool> choosing;
+    callback choose(bool);
+    padding-left: 16px;
+    padding-right: 16px;
+    padding-top: 9px;
+    padding-bottom: 9px;
+    spacing: 12px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 2px;
+        Label { text: root.entry.name; font-weight: 600; }
+        Quiet { text: root.entry.why; }
+        Quiet { text: root.entry.state; color: root.entry.good ? Theme.good : Theme.ember; font-weight: root.entry.now ? 700 : 500; }
+    }
+    if root.choosing && root.entry.choosable: VerticalLayout {
+        alignment: center;
+        Toggle { name: "Ask for " + root.entry.name; on: root.entry.chosen; toggled(on) => { root.choose(on); } }
+    }
+}
+
+export component AskList inherits Group {
+    in property <bool> only-also;
+    // The user can leave single ones out.
+    in property <bool> choosing;
+    VerticalLayout {
+        for row[i] in AskingState.rows: VerticalLayout {
+            if !root.only-also || row.also: VerticalLayout {
+                if i > 0 && !(root.only-also && i == 0): Rule { }
+                AskLine { entry: row; choosing: root.choosing && !AskingState.running; choose(on) => { AskingState.choose(i, on); } }
+            }
+        }
+    }
+}
+
+// What is said while it asks, and the ways out of it.
+export component AskProgress inherits VerticalLayout {
+    spacing: 8px;
+    if AskingState.running: Label { text: AskingState.hint; font-weight: 600; }
+    if AskingState.running: HorizontalLayout {
+        alignment: start;
+        spacing: 8px;
+        Push { text: "Go on without it"; enabled: AskingState.can-go-on; clicked => { AskingState.go-on(); } }
+        Push { text: "Stop asking"; clicked => { AskingState.stop(); } }
+    }
+    if !AskingState.running && AskingState.restart: HorizontalLayout {
+        spacing: 10px;
+        Quiet { text: "Using apps and seeing the screen work after Helios starts again."; horizontal-stretch: 1; vertical-alignment: center; }
+        VerticalLayout { alignment: center; Push { text: "Start Helios again"; clicked => { AskingState.start-again(); } } }
+    }
+}

@@ -98,6 +98,10 @@ pub trait Desk {
     /// Opens a page in the user's browser. Helios itself does not go online for it.
     fn browse(&self, address: &str);
     fn open_page(&self, page: SystemPage);
+    /// Has Helios opened again as soon as it has quit. False if that cannot be done here.
+    fn restart(&self) -> bool {
+        false
+    }
     /// A short sound, so that a reminder is noticed.
     fn chime(&self);
     /// Nothing happens on a computer without such a trackpad.

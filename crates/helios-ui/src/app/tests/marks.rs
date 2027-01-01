@@ -78,7 +78,7 @@ const THERE: Rect = Rect { x: 600.0, y: 400.0, width: 60.0, height: 20.0 };
 /// What lies on the screen beside Helios. It notes who asks.
 #[derive(Default)]
 pub(super) struct FakeAround {
-    asks: std::sync::atomic::AtomicBool,
+    pub(super) asks: std::sync::atomic::AtomicBool,
     /// While a test holds it, no check ends.
     hangs: Mutex<()>,
     asked_on: Mutex<Vec<std::thread::ThreadId>>,
