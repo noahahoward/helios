@@ -273,6 +273,9 @@ impl Desk for FakeDesk {
     fn chime(&self) {
         self.note("chime");
     }
+    fn tap(&self, _: helios_platform::Tap) {
+        self.note("tap");
+    }
     fn show_about(&self) {}
     fn show_licences(&self) {}
     fn opens_at_login(&self) -> bool {

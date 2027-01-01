@@ -5,7 +5,7 @@ import { StatusView, Line } from "status.slint";
 import { CardView, Fact, TypedPart, KeySign } from "card.slint";
 import { ActionRow } from "actions.slint";
 import { MainView, SettingsView, WelcomeView, AppRow, PermissionRow, KeyRow, LanguageRow, VoiceRow, Sign, ModelRow, Standing, SearchState } from "pages.slint";
-import { OrbView, OrbFace } from "orb.slint";
+import { OrbView, OrbFace, PullView } from "orb.slint";
 import { Theme } from "theme.slint";
 import { UpdateView } from "update.slint";
 import { Advanced, Source, SourceState, Trial } from "advanced.slint";
@@ -166,6 +166,22 @@ export component OrbWindow inherits Window {
     in-out property <float> clock <=> view.clock;
     in-out property <float> turn <=> view.turn;
     view := OrbView { }
+}
+
+// The orb on its way out of the corner. Its lower right corner is that of the screen.
+export component PullWindow inherits Window {
+    title: "Helios voice begins";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    width: 300px;
+    height: 300px;
+    in property <float> reach <=> view.reach;
+    in property <float> size <=> view.size;
+    in property <float> band <=> view.band;
+    in property <length> to-x <=> view.to-x;
+    in property <length> to-y <=> view.to-y;
+    view := PullView { }
 }
 
 export component CardWindow inherits Window {

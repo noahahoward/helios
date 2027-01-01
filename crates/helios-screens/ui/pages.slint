@@ -909,7 +909,7 @@ export component SettingsView inherits Rectangle {
                     Rule { }
                     Setting { name: "Always listen for “Helios”"; detail: "Say “Helios” and then what you want, without pressing anything. What is said without its name is not kept and not acted on."; Toggle { name: "Always listen for Helios"; on: root.waits-for-name; toggled(on) => { root.set-waits-for-name(on); } } }
                     Rule { }
-                    Setting { name: "Bottom right corner"; detail: Platform.os == OperatingSystemType.macos ? "Throw the mouse into it to talk to Helios, and again to end. macOS uses this corner for Quick Note, unless you change that under Desktop & Dock." : "Throw the mouse into it to talk to Helios, and again to end."; Toggle { name: "Bottom right corner starts voice"; on: root.voice-corner; toggled(on) => { root.set-voice-corner(on); } } }
+                    Setting { name: "Bottom right corner"; detail: Platform.os == OperatingSystemType.macos ? "Throw the mouse into it and stay there until the orb comes free, and talk to Helios. Throw it there again to end. macOS uses this corner for Quick Note, unless you change that under Desktop & Dock." : "Throw the mouse into it and stay there until the orb comes free, and talk to Helios. Throw it there again to end."; Toggle { name: "Bottom right corner starts voice"; on: root.voice-corner; toggled(on) => { root.set-voice-corner(on); } } }
                 }
             }
             Rectangle { height: 8px; }

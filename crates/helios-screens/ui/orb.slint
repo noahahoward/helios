@@ -163,3 +163,58 @@ export component OrbView inherits Rectangle {
         }
     }
 }
+
+// The orb while it is still held by the corner: a drop of light on a band that gets thinner until it snaps.
+export component PullView inherits Rectangle {
+    // From the corner (0) to its place (1), its size as a part of that at rest, and how thick the band still is.
+    in property <float> reach;
+    in property <float> size: 1;
+    in property <float> band;
+    // How far the place of the orb is from the corner.
+    in property <length> to-x: 58px;
+    in property <length> to-y: 58px;
+    property <float> far: max(0.01, sqrt((root.to-x / 1px) * (root.to-x / 1px) + (root.to-y / 1px) * (root.to-y / 1px)));
+    // Along the way, and across it. All in points from here on.
+    property <float> ax: -(root.to-x / 1px) / far;
+    property <float> ay: -(root.to-y / 1px) / far;
+    property <float> nx: -ay;
+    property <float> ny: ax;
+    property <float> bx: 300 + ax * far * root.reach;
+    property <float> by: 300 + ay * far * root.reach;
+    property <float> radius: 19 * root.size;
+    // Half as wide as the band is at the corner, in the middle and at the orb.
+    property <float> foot: 10 + 20 * root.band;
+    property <float> waist: 14 * root.band;
+    property <float> top: radius * (0.35 + 0.6 * root.band);
+    property <float> mx: (300 + bx) / 2;
+    property <float> my: (300 + by) / 2;
+    width: 300px;
+    height: 300px;
+    accessible-role: none;
+    Disc {
+        size: 86px * root.size;
+        x: root.bx * 1px - self.width / 2;
+        y: root.by * 1px - self.height / 2;
+        opacity: 0.55;
+        background: @radial-gradient(circle, #f59a2394 0%, #f59a2352 45%, #f59a2300 71%);
+    }
+    Path {
+        visible: root.band > 0.01;
+        width: 300px;
+        height: 300px;
+        viewbox-width: 300;
+        viewbox-height: 300;
+        fill: Theme.sun;
+        MoveTo { x: 300 + root.nx * root.foot; y: 300 + root.ny * root.foot; }
+        QuadraticTo { control-x: root.mx + root.nx * root.waist; control-y: root.my + root.ny * root.waist; x: root.bx + root.nx * root.top; y: root.by + root.ny * root.top; }
+        LineTo { x: root.bx - root.nx * root.top; y: root.by - root.ny * root.top; }
+        QuadraticTo { control-x: root.mx - root.nx * root.waist; control-y: root.my - root.ny * root.waist; x: 300 - root.nx * root.foot; y: 300 - root.ny * root.foot; }
+        Close { }
+    }
+    Disc {
+        size: root.radius * 2px;
+        x: root.bx * 1px - self.width / 2;
+        y: root.by * 1px - self.height / 2;
+        background: @linear-gradient(160deg, #ffd891 0%, Theme.glow 28%, Theme.sun 82%);
+    }
+}

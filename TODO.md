@@ -16,7 +16,7 @@ And:
 - [ ] Use without hands, with a real voice: a yes by voice, simple words, and a word now and then while something takes long. All of it is tested with a pretended
       microphone only. Still missing: the sentences that teach Helios a voice, repeated after it instead of read.
 - [ ] The light around the screen and the cursor in the colour of Helios: look at them on a real screen, and measure whether the light costs the model any speed.
-- [ ] An orb that pulls itself out of the corner, with taps of the trackpad, so that the corner is not hit by accident.
+- [ ] The orb that pulls itself out of the corner: try it with a real hand, and feel whether the taps of the trackpad are strong enough.
 - [ ] After a click that opens a menu or a list, look at it before the next step is chosen. Today the planner sometimes guesses.
 - [ ] Everything the best agents of this kind can do. First: pausing a film at the right picture while it plays, reacting to the camera.
 - [ ] Use the computer like a very fast person, and open no windows of its own. Games such as 2048 are played in the default browser of the user, in

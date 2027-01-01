@@ -4,6 +4,13 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.32.0 — 2027-01-01
+- **A soft light around the screen** while Helios works, in place of the thin line. It slowly moves, unless you have asked your Mac for less motion. Gold means that
+  Helios works, blue that it is your turn, grey that it is paused.
+- **A cursor in the colour of Helios** under your pointer, in place of the blue ring.
+- **The voice corner is no longer hit by accident.** Throw the mouse into the bottom right corner and stay there for half a second: the orb pulls itself out, the
+  trackpad taps faster and faster, and when it comes free, Helios listens. Leave earlier and nothing happens. The microphone stays closed until then.
+
 ## 0.31.0 — 2027-01-01
 - **Yes by voice.** If you began by voice, Helios reads aloud what it wants to do and you can answer "yes" or "no". Only a clear yes counts, not "okay". If nobody
   answers, it asks twice more. With "Only my voice" it asks for a longer sentence, because one word is too short to know you by.

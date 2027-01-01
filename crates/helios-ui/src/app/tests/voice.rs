@@ -122,6 +122,40 @@ fn the_orb_comes_first_and_goes_last() {
     }
 }
 
+/// Nobody begins to talk by accident: the mouse has to stay in the corner until the orb has come free, and until then nothing listens.
+#[test]
+fn the_corner_has_to_be_held_until_the_orb_comes_free() {
+    let throw = |b: &Bench| {
+        for at in [Point::new(500.0, 400.0), Point::new(999.0, 799.0)] {
+            b.desk.mouse_at.set(at);
+            b.desk.tell(DeskNews::Mouse { at, dragging: false });
+        }
+        b.turn();
+    };
+    let taps = |b: &Bench| b.desk.take_log().iter().filter(|line| *line == "tap").count();
+    let b = Bench::known("voice-pull").allowed();
+    throw(&b);
+    assert!(!b.voice.is_open() && !orb_is_shown(), "not yet");
+    sleep(Duration::from_millis(150));
+    b.turn();
+    assert!(!b.voice.is_open());
+    b.until("it has come free", |b| b.voice.is_open());
+    assert_eq!(taps(&b), crate::pull::TAPS.len());
+    b.check();
+    b.app.end_voice();
+    // Somebody was only on the way to something else.
+    let b = Bench::known("voice-pull-away").allowed();
+    throw(&b);
+    sleep(Duration::from_millis(100));
+    b.turn();
+    b.desk.mouse_at.set(Point::new(900.0, 700.0));
+    for _ in 0..40 {
+        b.turn();
+        sleep(Duration::from_millis(20));
+    }
+    assert!(!b.voice.is_open() && !orb_is_shown() && taps(&b) < crate::pull::TAPS.len());
+}
+
 /// The app in front keeps the keyboard, and so does a card that has it.
 #[test]
 fn the_orb_takes_no_keyboard() {
@@ -1291,5 +1325,5 @@ fn half_a_sentence_can_begin_something() {
     b.hear();
     b.voice.understands("Open Mail and write to Anna.", true);
     b.hear();
-    assert_eq!(b.seen().len(), 1, "the whole sentence is the order, as always");
+    b.until("the whole sentence is the order, as always", |b| b.seen().len() == 1);
 }

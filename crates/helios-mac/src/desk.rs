@@ -13,8 +13,9 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy, NSEvent, NSEventMask,
-    NSEventModifierFlags, NSEventType, NSModalResponseOK, NSNormalWindowLevel, NSOpenPanel, NSPasteboard, NSPasteboardTypeString, NSRunningApplication,
-    NSSavePanel, NSScreen, NSSound, NSStatusWindowLevel, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowLevel, NSWorkspace,
+    NSEventModifierFlags, NSEventType, NSHapticFeedbackManager, NSHapticFeedbackPattern, NSHapticFeedbackPerformanceTime, NSHapticFeedbackPerformer,
+    NSModalResponseOK, NSNormalWindowLevel, NSOpenPanel, NSPasteboard, NSPasteboardTypeString, NSRunningApplication, NSSavePanel, NSScreen, NSSound,
+    NSStatusWindowLevel, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowLevel, NSWorkspace,
 };
 use objc2_core_graphics::{CGEvent, CGEventField};
 use objc2_foundation::{NSAppleEventManager, NSBundle, NSError, NSNotification, NSNotificationCenter, NSNumber, NSOperationQueue, NSURL};
@@ -357,6 +358,15 @@ impl Desk for MacDesk {
         self.browse(&format!("x-apple.systempreferences:com.apple.{place}"));
     }
 
+    fn tap(&self, how: helios_platform::Tap) {
+        // The public interface knows these three and no others: the strength is theirs, and only how fast they follow each other is ours.
+        let pattern = match how {
+            helios_platform::Tap::Light => NSHapticFeedbackPattern::Alignment,
+            helios_platform::Tap::Middle => NSHapticFeedbackPattern::Generic,
+            helios_platform::Tap::Strong => NSHapticFeedbackPattern::LevelChange,
+        };
+        NSHapticFeedbackManager::defaultPerformer().performFeedbackPattern_performanceTime(pattern, NSHapticFeedbackPerformanceTime::Now);
+    }
     fn chime(&self) {
         if let Some(sound) = NSSound::soundNamed(&text("Glass")) {
             sound.play();

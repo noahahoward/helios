@@ -34,6 +34,12 @@ fn orb_place(area: Rect, floor: f64) -> Rect {
     Rect::new(area.x + area.width - ORB.0, floor - ORB.1, ORB.0, ORB.1)
 }
 
+/// Where the middle of the orb stands.
+pub(super) fn orb_middle(area: Rect, floor: f64) -> Point {
+    let place = orb_place(area, floor);
+    Point::new(place.x + ORB.0 - ORB_MIDDLE, place.y + ORB.1 - ORB_MIDDLE)
+}
+
 pub struct VoiceParts {
     pub sound: Arc<dyn Sound>,
     pub listener: Box<dyn Listener>,
@@ -61,6 +67,7 @@ pub(super) struct Voice {
     pub(super) control: RefCell<VoiceControl>,
     news: mpsc::Receiver<News>,
     pub(super) orb: OrbWindow,
+    pub(super) pull: super::pull::Pull,
     /// A remark beside the orb, and until when.
     note: RefCell<Option<(String, Instant)>>,
     /// The card that waits for a yes aloud, since when nobody has said anything to it, and how often Helios has asked again.
@@ -159,6 +166,7 @@ impl Voice {
             control: RefCell::new(control),
             news,
             orb: OrbWindow::new()?,
+            pull: super::pull::Pull::new()?,
             asked: Cell::new(None),
             quiet: Cell::new(None),
             note: RefCell::default(),

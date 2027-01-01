@@ -46,6 +46,14 @@ pub enum DeskNews {
 }
 
 /// Everything here belongs to the main thread.
+/// A tap of the trackpad under the finger of the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Tap {
+    Light,
+    Middle,
+    Strong,
+}
+
 pub trait Desk {
     fn listen(&self, tell: Rc<dyn Fn(DeskNews) -> bool>);
     fn watch_mouse(&self, on: bool);
@@ -92,6 +100,8 @@ pub trait Desk {
     fn open_page(&self, page: SystemPage);
     /// A short sound, so that a reminder is noticed.
     fn chime(&self);
+    /// Nothing happens on a computer without such a trackpad.
+    fn tap(&self, _how: Tap) {}
     fn show_about(&self);
     fn show_licences(&self);
     /// Calls `then` once, on the main thread, as soon as it is known whether the system started Helios because somebody

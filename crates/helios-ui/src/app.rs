@@ -204,6 +204,7 @@ mod lines;
 mod marks;
 mod mouth;
 mod outside;
+mod pull;
 mod update;
 mod voice;
 
@@ -468,7 +469,7 @@ impl App {
                 let displays = &self.guide.borrow().displays;
                 let corner = self.corners.borrow_mut().moved(at, self.now(), dragging, displays);
                 if let Some(corner) = corner.filter(|corner| self.may_use_corner(*corner)) {
-                    later_here(self, if corner == Corner::BottomLeft { App::open_bar } else { App::toggle_voice });
+                    later_here(self, if corner == Corner::BottomLeft { App::open_bar } else { App::thrown_for_voice });
                 }
                 false
             }

@@ -118,6 +118,17 @@ fn orbs(dark: bool, scheme: slint::language::ColorScheme) {
     }
 }
 
+/// The orb on its way out of the corner. The numbers are those of `helios_ui::pull` at these moments.
+fn pulls(dark: bool) {
+    for (name, reach, size, band) in [("a", 0.13, 0.61, 0.88), ("b", 0.3, 0.72, 0.6), ("c", 0.44, 0.88, 0.3), ("d", 0.8, 1.05, 0.1), ("e", 1.04, 1.02, 0.0)] {
+        let window = PullWindow::new().unwrap();
+        window.set_reach(reach);
+        window.set_size(size);
+        window.set_band(band);
+        draw_over(&format!("pull-{name}"), dark, 300, 300, &window, |_, _| if dark { Rgb8Pixel::new(28, 34, 60) } else { Rgb8Pixel::new(250, 250, 252) });
+    }
+}
+
 /// Everything that tells the user what leaves this computer.
 fn outside(dark: bool, scheme: slint::language::ColorScheme) {
     let model = SourceState {
@@ -556,6 +567,7 @@ fn every_screen() {
         lines::status(dark, scheme);
         cards(dark, scheme);
         orbs(dark, scheme);
+        pulls(dark);
         updates(dark, scheme);
 
         let line = |words: &str, glow| Line { words: words.into(), glow };

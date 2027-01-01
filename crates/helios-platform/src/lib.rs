@@ -20,7 +20,7 @@ pub mod when;
 pub mod window;
 
 pub use camera::{CAMERA_PIXELS, Camera, CameraDevice};
-pub use desk::{Choice, Desk, DeskNews, SystemPage};
+pub use desk::{Choice, Desk, DeskNews, SystemPage, Tap};
 pub use displays::{Display, Displays, edge_strips, from_bottom_left};
 pub use feed::Feed;
 pub use film::{Films, Reel};
