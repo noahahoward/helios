@@ -37,6 +37,7 @@ feature or a visible change in how something works, the first only for a rewrite
 - Fixed: Helios could press "Spotlight" when it meant "Light", because the one word stands inside the other.
 - Fixed: after a search on a well-known site Helios said that the results are there without having looked. Now it looks, waits for a slow site, and says so if a page wants you first.
 - Fixed: if two cells of a table said the same, Helios read only the first. "Ana is free, Ben is free" looked as if nobody knew about Ben. Rows with more than six columns are read in full.
+- Fixed: a click on the tab that was in front already counted as something done, and Helios could say that it was finished.
 - Fixed: "put it into the basket, but do not order it" was taken for two things to do, and something was added once more.
 - Fixed: what you want changed, such as the street, is no longer written into another field that happens to be there, such as the name.
 - Fixed: "turn off dark mode" asked whether it may, although you had just said so. And right after a page has changed, Helios looks once more for what it wants to press, so that it

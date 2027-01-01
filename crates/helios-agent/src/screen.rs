@@ -924,6 +924,12 @@ impl Seat<'_> {
         }
     }
 
+    /// Whether the tab that is called this is in front.
+    pub(crate) fn is_the_front_tab(&self, label: &str) -> bool {
+        let Some(tab) = self.named(label).and_then(|id| self.scene()?.element(&id).cloned()) else { return false };
+        tab.role == Role::Tab && !tab.in_page && tab.states.iter().any(|state| matches!(state, State::Selected | State::On))
+    }
+
     /// Whether the tab in front is called this.
     pub(crate) fn is_tab_in_front(&self, label: &str) -> bool {
         let Some((scene, ..)) = &self.now else { return false };
