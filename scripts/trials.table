@@ -44,16 +44,18 @@ crates/helios/src/draw.rs               -      # another way to try Helios out
 crates/helios/src/moment.rs             -      # another way to try Helios out
 crates/helios/src/risks.rs              -      # another way to try Helios out
 crates/helios/src/marks.rs              -      # another way to try Helios out
-crates/helios-fast/src/*                2048,tetris,minecraft,long,talk,quick,day-setup   # games and quick clicks, which the model does not play itself
-crates/helios-agent/src/answers/films.rs    film,video                              # what a film shows and says
+# Only the files of one game or of the quick clicks. The rest of helios-fast is not listed: every click goes through it, and the names of the games stand
+# in every request.
+crates/helios-fast/src/tetris.rs        tetris,long-game                            # tetris
+crates/helios-fast/src/well.rs          tetris,long-game                            # tetris
+crates/helios-fast/src/build.rs         minecraft,long-hole,long-tower,long-house,long-wall   # the block game
+crates/helios-fast/src/world.rs         minecraft,long-hole,long-tower,long-house,long-wall   # the block game
+crates/helios-fast/src/follow.rs        quick-                                      # the quick clicks
 crates/helios-ui/src/app.rs             -      # the bar and the menu, which no trial opens
 crates/helios-ui/src/app/*              -      # the bar and the menu, which no trial opens
 crates/helios-ui/src/model.rs           -      # what the windows of Helios show, which no trial opens
 crates/helios-screens/*                 -      # the windows of Helios, which no trial opens
-crates/helios-voice/*                   -      # sound, and a trial hears and says nothing
-crates/helios-voiceprint/*              -      # sound, and a trial hears and says nothing
-crates/helios-engine/src/speech.rs      -      # sound, and a trial hears and says nothing
-crates/helios-engine/src/dictation.rs   -      # sound, and a trial hears and says nothing
-crates/helios-download/*                -      # fetches models and updates, which a trial has already
-crates/helios-connect/*                 -      # outside models, which a trial does not ask
-crates/helios-mcp/*                     -      # what other programs get, see `--guest-trial`
+crates/helios-voice/*                   -      # the voice of Helios and who it listens to; the ear of a film is in helios-engine
+crates/helios-voiceprint/*              -      # knows the user's voice, which a trial never hears
+crates/helios-engine/src/speech.rs      -      # Helios speaking, and in a trial it says nothing
+crates/helios-engine/src/dictation.rs   film,video                                  # writes down what is said in a film

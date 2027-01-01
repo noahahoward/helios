@@ -1101,7 +1101,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                 let before = runner::answers();
                 let end = one(case, round * CASES.len() + at, &mut shared, &keeper, &settings, &input, &folder) + &runner::replayed_since(before);
                 // After a case that went wrong, nothing of the browser is taken over.
-                if !end.starts_with("ok") || end.contains("(stopped)") {
+                if !(end.starts_with("ok") || end.starts_with("not run")) || end.contains("(stopped)") {
                     shared.spoil();
                 }
                 all += usize::from(!end.starts_with("not run"));

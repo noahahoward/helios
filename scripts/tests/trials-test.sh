@@ -33,6 +33,14 @@ done <<< "$files")
 check "every source file is in the table or means everything: $wrong" test -z "$wrong"
 check "a file that nothing names means everything" test "$(bash "$root/scripts/trials.sh" parts crates/helios-new/src/lib.rs)" = all
 
+# What reaches further than it looks. Every click goes through the fingers, the names of the games stand in every request, and a film is heard by dictation.
+due() { bash "$root/scripts/trials.sh" parts "$1"; }
+for file in helios-fast/src/fingers.rs helios-fast/src/games.rs helios-fast/src/takeover.rs helios-fast/src/steer.rs helios-agent/src/act.rs \
+  helios-agent/src/answers/films.rs helios-download/src/main.rs helios-engine/src/keeper.rs; do
+  check "$file means everything" test "$(due "crates/$file")" = all
+done
+check "dictation is the ear of a film" grep -qw film <<< "$(due crates/helios-engine/src/dictation.rs)"
+
 # A small repository of its own.
 repo="$dir/repo"
 mkdir -p "$repo/scripts" "$repo/crates/helios/src" "$repo/Lab" "$repo/docs"
@@ -76,6 +84,7 @@ for name in $(grep -oE 'name: "[a-z0-9-]+"' "$REPO/crates/helios/src/$file" | cu
   case ",$parts," in ,,|*",$name,"*) ;; *) continue ;; esac
   case " ${BAD:-} " in *" $name "*) end=FAILED ;; *) end=ok ;; esac
   [ "$name" != "${SKIPPED:-}" ] || continue
+  [ "$name" != "${SKIPPED_LIVE:-}" ] || { printf '%-18s not run: needs the live page\n' "$name"; continue; }
   printf '%-18s %s   1.0 s\n' "$name" "$end"
 done > "$folder/report.txt"
 echo "${MARK:-}" >> "$folder/report.txt"
@@ -96,6 +105,7 @@ SKIPPED=mac-dark check "one that is missing as well" not run full
 MARK="REPLAYED: 3 answers came from the folder." check "and a replayed run is never a full one" not run full
 MARK="KEPT PAGES: copies stood in." check "nor one with kept pages" not run full
 MARK="REPLAYED: 3 answers came from the folder." check "while quick may replay" run quick HEAD
+SKIPPED_LIVE=kinds-pause check "with kept pages quick says what it did not run" grep -q "not run: kinds-pause$" <<< "$(SKIPPED_LIVE=kinds-pause run quick HEAD~1 2>&1 | tail -1)"
 check "without a yes nothing runs" not env HELIOS_HEAVY_OK= bash "$repo/scripts/trials.sh" quick HEAD
 check "kept answers in the repository are refused" not env HELIOS_REPLAY="$repo/kept" bash "$repo/scripts/trials.sh" quick HEAD
 

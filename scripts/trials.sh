@@ -77,8 +77,9 @@ run() {  # run --trial|--mac <folder> <names to hand over> <names that have to p
       echo "MISSING $name" >&2; bad=1
     elif echo "$lines" | awk '$2 != "ok" && !($2 == "not" && $3 == "run:")' | grep -q .; then
       echo "NOT PASSED $name" >&2; bad=1
-    elif [ "$level" = full ] && echo "$lines" | grep -q "^$name  *not run:"; then
-      echo "NOT RUN $name" >&2; bad=1
+    elif echo "$lines" | grep -q "^$name  *not run:"; then
+      left="$left $name"
+      [ "$level" != full ] || { echo "NOT RUN $name" >&2; bad=1; }
     fi
   done
   if [ "$level" = full ] && grep -qE '^(REPLAYED|KEPT PAGES):' "$folder/report.txt"; then
@@ -117,9 +118,17 @@ stamp="$HELIOS_TRIAL_FOLDER/$(date +%Y%m%d-%H%M%S)-$$"
 everything=0
 [ "$(echo "$selected" | wc -l)" -ne "$(names | wc -l)" ] || everything=1
 failed=0
+# What kept pages cannot stand in for.
+left=""
 # All of them: no names are handed over, so that none can be left out on the way.
 hand() { [ "$everything" = 1 ] || echo "$*" | sed 's/^ *//' | tr ' ' ','; }
 [ -z "$browser" ] || run --trial "$stamp-browser" "$(hand $browser)" $browser || failed=1
 [ -z "$mac" ] || run --mac "$stamp-mac" "$(hand $mac)" $mac || failed=1
-[ "$failed" -eq 0 ] && echo "All of these passed ($level)." || echo "Not passed ($level)."
+if [ "$failed" -ne 0 ]; then
+  echo "Not passed ($level)."
+elif [ -n "$left" ]; then
+  echo "All that ran passed ($level), but these are due and were not run:$left"
+else
+  echo "All of these passed ($level)."
+fi
 exit "$failed"
