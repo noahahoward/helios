@@ -13,6 +13,9 @@
 # The source goes to ~/.helios/source and belongs to the updater alone, so nobody's work is ever in its way. It follows the branch
 # main, which only the owner of the project can change. HELIOS_REPO, HELIOS_SOURCE and HELIOS_BUILD are for tests.
 #
+# READY-MADE. An app that came ready-made (HeliosReadyMade in its Info.plist) is not built here: the newest one is taken from the latest release,
+# checked against the checksum beside it and signed with the certificate of this Mac. That needs nothing but macOS. HELIOS_RELEASE is for tests.
+#
 # SIGNED VERSIONS. If the app carries the owner's public key (Contents/Resources/update-signers), being on main is not enough:
 # only the commit named in signed/version is built, and only if signed/version.sig is that key's signature of the file. So
 # somebody who gets into the GitHub account still cannot put a program on anybody's Mac. The key is read from the installed
@@ -30,11 +33,23 @@ ready=$source/target/ready/Helios.app
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 for tools in "$HOME"/.rustup/toolchains/*-apple-darwin/bin; do PATH="$PATH:$tools"; done   # rustup without its shortcuts
 export GIT_TERMINAL_PROMPT=0                 # nobody is there to answer
-unset $(git rev-parse --local-env-vars 2>/dev/null) || true
 
 say() { printf '› %s\n' "$1"; }
 die() { printf '✗ %s\n' "$1" >&2; exit 1; }
-command -v git > /dev/null || die "git is not installed. It comes with Xcode."
+plist() { /usr/libexec/PlistBuddy -c "Print $2" "$1/Contents/Info.plist" 2>/dev/null || true; }   # plist <app> <entry>
+signers="$app/Contents/Resources/update-signers"
+has_key=""; [ ! -e "$signers" ] || has_key=1
+# What the owner signs is a commit, so an app with the key goes by the source.
+ready_made=""; [ -n "$has_key" ] || [ "$(plist "$app" HeliosReadyMade)" != true ] || ready_made=1
+release=${HELIOS_RELEASE:-https://github.com/noahahoward/helios/releases/latest/download}
+download=$(dirname "$source")/download
+if [ -n "$ready_made" ]; then
+  ready=$download/Helios.app
+else
+  # Not even asked for where it is not needed: without the developer tools, git opens a window.
+  command -v git > /dev/null || die "git is not installed. It comes with Xcode."
+  unset $(git rev-parse --local-env-vars 2>/dev/null) || true
+fi
 
 get() {
   if [ ! -d "$source/.git" ]; then
@@ -51,9 +66,6 @@ at() { git -C "$source" show "$1:$2" 2>/dev/null || true; }        # at <commit>
 version() { at "$1" Config/Version.xcconfig | sed -nE 's/^MARKETING_VERSION = ([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' | head -1; }
 # The two sentences, without the remarks for whoever writes the next ones.
 note() { at "$1" UPDATE-NOTE.md | sed '/<!--/,/-->/d' | grep -vE '^[[:space:]]*(#|$)' | tr '\n' ' ' | tr -s ' ' | sed 's/^ //; s/ $//'; }
-
-signers="$app/Contents/Resources/update-signers"
-has_key=""; [ ! -e "$signers" ] || has_key=1
 
 # Sets signed_version and signed_commit from what the owner has signed, or says in why why there is nothing to take.
 signed() {
@@ -92,7 +104,6 @@ newer() {                                    # newer <version> <than this one>
   [ $((10#$b)) -ne $((10#$y)) ] && { [ $((10#$b)) -gt $((10#$y)) ]; return; }
   [ $((10#$c)) -gt $((10#$z)) ]
 }
-plist() { /usr/libexec/PlistBuddy -c "Print $2" "$1/Contents/Info.plist" 2>/dev/null || true; }   # plist <app> <entry>
 # A signature stays good for ever, so an old version could be handed out again. It has to be newer than what is installed.
 must_be_newer() {
   local here
@@ -100,6 +111,33 @@ must_be_newer() {
   [[ "$here" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "It cannot be told which version is installed."
   newer "$signed_version" "$here" || die "Version $signed_version is not newer than the installed $here."
 }
+
+about() { curl -fsSL "$release/Helios-mac.txt" || die "The newest version could not be looked up. Is there an internet connection?"; }
+if [ -n "$ready_made" ] && [ "$mode" != install ]; then
+  said=$(about)
+  offered=$(sed -nE 's/^version ([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' <<< "$said" | head -1)
+  if [ "$mode" = check ]; then
+    echo "version $offered"
+    echo "note $(sed -n 's/^note //p' <<< "$said" | head -1)"
+    exit 0
+  fi
+  say "fetching…"
+  here=$(plist "$app" CFBundleShortVersionString)
+  [ -n "$offered" ] && [ -n "$here" ] && newer "$offered" "$here" || die "There is no version newer than $here."
+  rm -rf "$download"; mkdir -p "$download"
+  trap '[ -n "${is_ready:-}" ] || rm -rf "$download"' EXIT
+  curl -fsSL -o "$download/zip" "$release/Helios-mac.zip" || die "The new version could not be downloaded. Is there an internet connection?"
+  wanted=$(sed -nE 's/^sha256 ([0-9a-f]{64})$/\1/p' <<< "$said" | head -1)
+  [ -n "$wanted" ] && [ "$(shasum -a 256 "$download/zip" | cut -d' ' -f1)" = "$wanted" ] || die "The download is damaged. Try again."
+  ditto -x -k "$download/zip" "$download" || die "The download could not be unpacked."
+  rm -f "$download/zip"
+  [ "$(plist "$ready" CFBundleIdentifier)" = io.github.noahahoward.helios ] && [ "$(plist "$ready" CFBundleShortVersionString)" = "$offered" ] || die "The download is not Helios $offered."
+  codesign --verify --strict --deep "$ready" 2> /dev/null || die "The download is damaged. Try again."
+  /bin/bash "$ready/Contents/Resources/sign-here.sh" "$ready" || die "The new version could not be signed."
+  is_ready=1
+  say "built"
+  exit 0
+fi
 
 if [ "$mode" = check ]; then
   get
@@ -142,7 +180,7 @@ if [ "$mode" = install ]; then
   fi
   rm -rf "$app.old"
   # Over two gigabytes that nobody needs any more. The next update takes the engine out of the app.
-  rm -rf "$source/target" "$source/Engines/src" "$source/Engines/build" "$source/Engines/out"
+  rm -rf "$download" "$source/target" "$source/Engines/src" "$source/Engines/build" "$source/Engines/out"
   say "opening…"
   [ -n "${HELIOS_BUILD:-}" ] || open -g "$app" --args --quiet
   exit 0

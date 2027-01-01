@@ -28,7 +28,8 @@ When several kinds are in one push, the biggest wins. Then, in the same push:
 2. Rewrite `UPDATE-NOTE.md`: two plain sentences saying what this update is.
 3. Tag the release commit `vX.Y.Z` (annotated) and push the tag with the branch.
 4. Create the GitHub Release for that tag, titled `Helios X.Y.Z`, notes = that changelog entry, marked Latest, with
-   the disk image and its checksum attached. Only after the owner says push.
+   the ready-made app attached (`scripts/pack-ready.sh`: `Helios-mac.zip` and `Helios-mac.txt`). The line that installs Helios gets
+   them from the latest release, so a release without them breaks every install.
 
 `cargo test -p xtask` (`xtask/src/release.rs`) fails if the version, the top changelog entry and the note disagree.
 
@@ -44,6 +45,7 @@ When several kinds are in one push, the biggest wins. Then, in the same push:
 
 ## Rules the code must keep
 
+- Nobody has to install anything for Helios, also not while installing it. What it needs is in macOS, in the app, or fetched by Helios itself.
 - Our code is Rust.
 - No networking code in the app. Only the small programs for downloads, web search and outside models may reach the internet,
   each only for its job and only after the user turned it on or asked for it.

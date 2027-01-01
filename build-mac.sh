@@ -26,7 +26,7 @@ version=$(awk -F' = ' '/^MARKETING_VERSION/ { print $2 }' Config/Version.xcconfi
 commit=$(git rev-parse --short HEAD)
 [ -z "$(git status --porcelain)" ] || commit="$commit-changed"
 # Rust writes the place of every source file into the program. Without this the builder's name would be in every download.
-export RUSTFLAGS="--remap-path-prefix=$HOME/.cargo/registry/src=crates --remap-path-prefix=$PWD=helios --remap-path-prefix=$HOME=home"
+export RUSTFLAGS="--remap-path-prefix=$HOME=home --remap-path-prefix=$PWD=helios --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}/registry/src=crates"
 quiet=(--quiet)
 [ -z "${HELIOS_PROGRESS:-}" ] || { quiet=(); export CARGO_TERM_PROGRESS_WHEN=always CARGO_TERM_PROGRESS_WIDTH=80 CARGO_TERM_COLOR=never; }
 MACOSX_DEPLOYMENT_TARGET=$system cargo build ${quiet[@]+"${quiet[@]}"} --locked --jobs "${HELIOS_JOBS:-6}" -p helios -p helios-guard -p helios-download -p helios-connect ${flags[@]+"${flags[@]}"}
@@ -43,7 +43,7 @@ strip -S "$staged/Contents/MacOS/Helios" "$staged/Contents/Helpers/"*          #
 cp Engines/out/llama-server "$staged/Contents/Helpers/llama-server"
 cp -R App/Resources/ThirdParty "$staged/Contents/Resources/ThirdParty"
 mkdir "$staged/Contents/Resources/Play"; cp Lab/web/2048.html "$staged/Contents/Resources/Play/"   # for playing without the internet
-cp Engines/out/engine-support.json update.sh uninstall.sh "$staged/Contents/Resources/"   # what an update needs, see there, and the way out
+cp Engines/out/engine-support.json update.sh uninstall.sh make-signing-identity.sh scripts/sign-here.sh "$staged/Contents/Resources/"   # what an update needs, see there, and the way out
 [ ! -f App/update-signers ] || cp App/update-signers "$staged/Contents/Resources/"   # with it, updates have to be signed
 # Full paths: the tool goes on running and remembers the folder from which it was called first.
 said=$(xcrun actool "$PWD/App/AppIcon.icon" --compile "$PWD/$staged/Contents/Resources" --app-icon AppIcon --platform macosx \
