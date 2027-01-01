@@ -1911,7 +1911,8 @@ impl Answers {
             Call::FindFiles { sort, place, name } => {
                 let Some(files) = self.hands.files() else { return refused("this is not possible here.") };
                 let mut talk = lock(&self.talk);
-                files::find(&*files, &files::wanted(*sort, *place, name), &mut talk.shelf).map(|(line, is_done)| Told { line, is_done })
+                files::find(&*files, &files::wanted(files::kind_said(known.by_user).unwrap_or(*sort), *place, name), &mut talk.shelf)
+                    .map(|(line, is_done)| Told { line, is_done })
             }
             Call::Arrange { app, to } => {
                 let Some(screen) = &self.screen else { return refused("this is not possible here.") };

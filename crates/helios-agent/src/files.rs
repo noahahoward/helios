@@ -84,6 +84,34 @@ impl Shelf {
 }
 
 /// What the model means, from its two choices and the words it has written. It likes to write the kind and "newest" into the name.
+/// The kind of file the user has named last, if it is one and not two. "My photos" are pictures, whatever a model takes them for.
+pub(crate) fn kind_said(by_user: &str) -> Option<Sort> {
+    let last = by_user.lines().rfind(|line| !line.trim().is_empty())?.to_lowercase();
+    let mut kinds: Vec<Sort> = vec![];
+    if last.contains("screen recording") {
+        kinds.push(Sort::ScreenRecording);
+    }
+    for word in crate::looks::words(&last) {
+        let kind = match word {
+            "photo" | "photos" | "picture" | "pictures" | "pics" | "image" | "images" => Sort::Picture,
+            "screenshot" | "screenshots" => Sort::Screenshot,
+            "video" | "videos" | "movie" | "movies" => Sort::Video,
+            "pdf" | "pdfs" => Sort::Pdf,
+            "song" | "songs" => Sort::Audio,
+            _ => continue,
+        };
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    }
+    // "Into my pictures" and "from my movies" are places.
+    let is_place = ["my pictures", "my movies", "pictures folder", "movies folder"].iter().any(|place| last.contains(place));
+    match kinds[..] {
+        [one] if !is_place => Some(one),
+        _ => None,
+    }
+}
+
 pub(crate) fn wanted(sort: Sort, place: Place, name: &str) -> Wanted {
     const EMPTY: [&str; 31] = [
         "the",

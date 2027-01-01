@@ -213,3 +213,20 @@ fn what_is_not_in_that_folder_is_looked_for_everywhere() {
     b.ask("find the newest screen recording");
     assert!(b.asked()[1].contains("Not in downloads, but in other folders") && b.asked()[1].contains("11.43.58"), "{}", b.asked()[1]);
 }
+
+/// "How many photos are on my desktop?": the model looked for a screen recording, found none, and said that there were no photos.
+#[test]
+fn the_kind_the_user_has_named_counts() {
+    use helios_platform::files::Sort;
+    for (said, kind) in [
+        ("how many photos are on my desktop?", Some(Sort::Picture)),
+        ("move the PDFs on my desktop into a folder", Some(Sort::Pdf)),
+        ("find the photo\nnow the newest screenshot", Some(Sort::Screenshot)),
+        ("delete my newest screen recording", Some(Sort::ScreenRecording)),
+        ("put the videos and the photos together", None),
+        ("what is in my pictures", None),
+        ("find my tax file", None),
+    ] {
+        assert_eq!(crate::files::kind_said(said), kind, "{said}");
+    }
+}

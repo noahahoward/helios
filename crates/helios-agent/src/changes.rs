@@ -275,7 +275,7 @@ impl Changer<'_> {
             Ok(planned) => planned,
             Err(why) => return not(why),
         };
-        let mut facts = vec![Fact { name: "File", value: new.clone() }, Fact { name: "In", value: place_of(&folder) }];
+        let mut facts = vec![Fact { name: "File", value: text::clean(&new) }, Fact { name: "In", value: place_of(&folder) }];
         if content.is_empty() {
             facts.push(Fact { name: "Text", value: "none, the file is empty".into() });
         }
@@ -342,7 +342,7 @@ impl Changer<'_> {
             return not(NotDone::Changed(file.name()));
         }
         let facts = vec![
-            Fact { name: "File", value: file.name() },
+            Fact { name: "File", value: text::clean(&file.name()) },
             Fact { name: "In", value: place_of(folder_of(&file.path)) },
             Fact { name: "Size", value: files::size(file.bytes) },
             Fact { name: "Goes to", value: "the Trash, from where you can put it back".into() },
