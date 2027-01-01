@@ -4,6 +4,18 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.31.0 — 2027-01-01
+- **Yes by voice.** If you began by voice, Helios reads aloud what it wants to do and you can answer "yes" or "no". Only a clear yes counts, not "okay". If nobody
+  answers, it asks twice more. With "Only my voice" it asks for a longer sentence, because one word is too short to know you by.
+- **A red button for what cannot be taken back.** Buying, deleting, passwords, installing, commands, and signing out or turning off take a press on a card with a
+  red button. A voice can only say no to those.
+- **Change your mind while it works.** "Scratch that" drops the task, "after that, open my calendar" is done when the task is over, and "first turn off the music"
+  is done at once, and then the task goes on where it was.
+- **Simple words.** A switch under Settings → Voice for people who only listen: short sentences in everyday words, results always aloud, and a word now and then while
+  something takes long.
+- **Faster.** The first step of an order is done while the model still plans the rest, and an app you name first opens while you are still speaking.
+- All of this is tested with a pretended microphone only so far, not with a real voice.
+
 ## 0.30.0 — 2027-01-01
 - **Helios can wait for its name.** With "Always listen for Helios" under Settings → Voice you say "Helios, open my mail" without pressing anything. What is said
   without its name is not kept and not acted on. It is off until you switch it on, a small light shows that it listens, and the stop key ends it. Tested with calculated

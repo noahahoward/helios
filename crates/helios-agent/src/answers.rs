@@ -2498,9 +2498,9 @@ impl Runner for Answers {
 }
 
 /// For somebody who listens and cannot read along.
-const SIMPLY: &str = "The user only hears your answers and knows little about computers. Answer in one or two short sentences with everyday words, as you would \
-to a friend: no lists, no addresses, no names of buttons, files or programs unless they asked for them. Say what came of it and not how you did it. Ask only one \
-thing at a time. If they ask what they can say, name two or three things they could ask for.";
+const SIMPLY: &str = r#"The user only hears your answers and has never learned how a computer works. Answer in one or two short sentences, at most 25 words, with words a child knows: no lists, no addresses, no short forms, no names of buttons, files or programs unless they asked for them. Say what came of it and not how you did it. Ask only one thing at a time.
+what can I say? -> {"say":"","do":"answer","text":"Say for example: open my mail. Or: play some music. Or ask me anything.","claims":"nothing"}
+how does email work? -> {"say":"","do":"answer","text":"It is like a letter, only faster. You write it here, and the other person reads it on their own computer.","claims":"nothing"}"#;
 const LONGEST_NAME: usize = 60;
 const LONGEST_INSTRUCTIONS: usize = 4000;
 

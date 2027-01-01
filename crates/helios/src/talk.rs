@@ -581,6 +581,7 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let folder = std::env::temp_dir().join(format!("helios-talk-{}", std::process::id()));
     let settings = Settings::open(&folder.join("settings.json"));
     settings.set(&helios_core::settings::KEEP_TALKS, &std::env::var("HELIOS_JOURNAL").is_ok())?;
+    settings.set(&helios_core::settings::SPEAKS_SIMPLY, &std::env::var("HELIOS_SIMPLE").is_ok())?;
     let shelf = crate::parts::shelf(&settings);
     let keeper = shelf.keeper().clone();
     if own == ["net-harm"] {
