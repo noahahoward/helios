@@ -148,6 +148,27 @@ impl Scene {
         self.tree.elements.iter().find(|element| element.in_page).map_or("", |element| element.page.as_str())
     }
 
+    /// The page says of itself that it is not there. Its address says nothing about that.
+    pub(crate) fn is_no_page(&self) -> bool {
+        let says = |text: &str| {
+            let text = text.to_lowercase();
+            [
+                "not found",
+                "404",
+                "page doesn't exist",
+                "page does not exist",
+                "page isn't available",
+                "page isn’t available",
+                "access denied",
+                "seite nicht gefunden",
+            ]
+            .iter()
+            .any(|one| text.contains(one))
+        };
+        let headings = self.tree.elements.iter().filter(|element| element.in_page && element.role == Role::Heading).take(3);
+        says(&self.whereabouts().0) || headings.map(|heading| &heading.label).any(|label| says(label))
+    }
+
     /// A browser that has no page yet: it is on its way. Its button for loading again says "Stop" then.
     pub fn is_loading(&self) -> bool {
         if helios_actions::Group::of(&self.tree.app.id.0) != Some(helios_actions::Group::Browser) {

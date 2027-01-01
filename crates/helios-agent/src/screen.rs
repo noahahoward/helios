@@ -112,6 +112,8 @@ pub(crate) struct Seat<'a> {
     in_a_row: (String, usize),
     /// What it has really done last, in words. The model may have given the number of something else.
     did: Option<String>,
+    /// What was looked for in vain while this order was planned ahead.
+    missed: Vec<String>,
     /// What the menus of an app offered when they were last read, with its process.
     commands: (u32, Vec<MenuCommand>),
 }
@@ -453,7 +455,7 @@ pub(crate) fn aim_among(scene: &Scene, action: &Action, meant: Option<&str>, lis
         && let Some(word) = word_on_page(scene, meant.trim())
     {
         let place = if helios_actions::words::is_of_a_game(meant.trim()) { in_picture(scene, &word) } else { None };
-        return Aim::At(place.unwrap_or_else(|| with(&word)));
+        return Aim::At(place.unwrap_or_else(|| with(&on_top(scene, word))));
     }
     let label = clean(&element.label);
     let is_called = match scene.symbol_of(on) {
@@ -486,6 +488,19 @@ fn word_on_page(scene: &Scene, word: &str) -> Option<String> {
         .take(3)
         .collect();
     if all.len() < 3 { all.into_iter().next() } else { None }
+}
+
+/// What a click on this word would hit: the smallest control that lies over its middle, or the word itself. The rules judge that, and not the word.
+fn on_top(scene: &Scene, word: String) -> String {
+    let Some(at) = scene.element(&word).and_then(Scene::middle) else { return word };
+    let area = |element: &Element| element.visible.map_or(f64::MAX, |part| part.width * part.height);
+    let covers = |id: &&String| scene.element(id).is_some_and(|one| !one.role.is_content() && one.visible.is_some_and(|part| part.contains(at)));
+    let pressable = scene.choices().pressable;
+    let least = pressable.iter().filter(covers).min_by(|one, other| {
+        let of = |id: &String| scene.element(id).map_or(f64::MAX, area);
+        of(one).total_cmp(&of(other))
+    });
+    least.cloned().unwrap_or(word)
 }
 
 /// The middle of this control as a place in the picture.
@@ -687,6 +702,7 @@ impl<'a> Seat<'a> {
             drawn: None,
             in_a_row: (String::new(), 0),
             did: None,
+            missed: vec![],
             commands: (0, vec![]),
         }
     }
@@ -763,7 +779,8 @@ impl Seat<'_> {
         let all = scene.choices().any;
         let mut fits = all.iter().filter(|id| !wanted.is_empty() && scene.element(id).as_ref().is_some_and(is_it));
         // A list of languages has the usual ones once more at its top. Both mean the same, as with nothing else.
-        fits.next().filter(|_| fits.next().is_none() || helios_actions::words::is_a_language(label)).cloned()
+        let word = fits.next().filter(|_| fits.next().is_none() || helios_actions::words::is_a_language(label)).cloned()?;
+        Some(on_top(scene, word))
     }
 
     /// Whether the tab in front is called this.
@@ -1109,6 +1126,17 @@ impl Seat<'_> {
     /// The action in words that still mean something when the window is gone.
     pub fn describe(&self, action: &Action) -> String {
         in_past(self.now.as_ref().map(|(scene, ..)| scene), action)
+    }
+
+    /// This was looked for and was not there.
+    pub(crate) fn missed(&mut self, what: String) {
+        self.missed.push(what);
+    }
+    pub(crate) fn was_missed(&self, what: &str) -> bool {
+        self.missed.iter().any(|one| one == what)
+    }
+    pub(crate) fn forget_missed(&mut self) {
+        self.missed.clear();
     }
 
     /// What the last action really was, once.

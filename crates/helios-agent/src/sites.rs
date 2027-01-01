@@ -207,6 +207,24 @@ pub(crate) fn is_own_list(address: &str) -> bool {
 }
 
 /// The words that go out with an address, as they are read there.
+/// Whether the page that was asked for is the one that is there. Sites lead on to another address of their own: another owner of a project, a longer way
+/// for a map, a language. `before` is where the browser was until then.
+pub(crate) fn has_arrived(wanted: &str, now: &str, before: &str) -> bool {
+    let parts = |address: &str| {
+        let bare = address.trim().trim_start_matches("https://").trim_start_matches("http://").to_lowercase();
+        let (host, rest) = bare.split_once('/').map_or((bare.clone(), String::new()), |(host, rest)| (host.to_string(), rest.to_string()));
+        let path: Vec<String> = rest.split(['?', '#']).next().unwrap_or_default().split('/').filter(|part| !part.is_empty()).map(String::from).collect();
+        (host.trim_start_matches("www.").to_string(), path)
+    };
+    let ((host, path), (is_host, is_path)) = (parts(wanted), parts(now));
+    if host.is_empty() || host != is_host {
+        return false;
+    }
+    let ends_alike = path.last().is_some_and(|last| is_path.last() == Some(last));
+    let begins_alike = path.len() >= 2 && is_path.len() >= 2 && path[..2] == is_path[..2];
+    path == is_path || ends_alike && now != before || begins_alike && now != before || path.is_empty() && now != before
+}
+
 pub(crate) fn in_address(address: &str) -> String {
     decoded(address).unwrap_or_else(|| address.into())
 }
@@ -309,6 +327,23 @@ mod tests {
     }
 
     /// "Find a copyright free version of All Points East" names no site, and the search for it was refused.
+    #[test]
+    fn knows_the_page_it_has_asked_for() {
+        let releases = "https://github.com/ggerganov/llama.cpp/releases";
+        for (wanted, now, before, is) in [
+            (releases, "github.com/ggml-org/llama.cpp/releases", "en.wikipedia.org/wiki/Mars", true),
+            (releases, "https://github.com/ggerganov/llama.cpp/releases", "https://github.com/ggerganov/llama.cpp/releases", true),
+            (releases, "github.com/login", "en.wikipedia.org", false),
+            (releases, "en.wikipedia.org/wiki/Mars", "en.wikipedia.org/wiki/Mars", false),
+            ("https://www.google.com/maps/dir/Boston/New+York", "google.com/maps/dir/Boston,+MA/New+York,+NY/@41.5,-72.5,8z", "", true),
+            ("https://en.wikipedia.org/wiki/Venus", "en.wikipedia.org/wiki/Mars", "en.wikipedia.org/wiki/Mars", false),
+            ("https://youtube.com", "www.youtube.com/", "example.com", true),
+            ("https://example.com", "", "", false),
+        ] {
+            assert_eq!(has_arrived(wanted, now, before), is, "{wanted} {now}");
+        }
+    }
+
     #[test]
     fn a_search_for_the_words_of_the_user_alone_is_their_own() {
         let said = "find a copyright free version of All Points East pro cut";

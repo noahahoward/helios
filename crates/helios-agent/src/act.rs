@@ -969,6 +969,14 @@ impl Hand {
                     return self.fingers.click(at, false, 1, self.puts_back(), epoch);
                 }
                 check()?;
+                // A mere word of a page listens to nothing itself: the click is for whatever lies there by now. That has to be this word.
+                if element.in_page && matches!(element.role, Role::Text | Role::Heading) && !can(element, Native::Press) {
+                    let at = self.place(work, element)?;
+                    let is_other = |found: &Element| !found.role.is_content() && found.role != Role::Group && found.label.trim() != element.label.trim();
+                    if self.reader.at(&work.app, at).is_ok_and(|found| found.as_ref().is_some_and(is_other)) {
+                        return Err(Problem::new(ErrorCode::TargetChanged));
+                    }
+                }
                 match [Native::Press, Native::Pick].into_iter().find(|wanted| can(element, *wanted)) {
                     Some(native) => self.reader.perform(element, native),
                     None if matches!(element.role, Role::Row | Role::Field | Role::TextArea | Role::SecureField) => {

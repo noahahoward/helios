@@ -327,6 +327,20 @@ fn the_name_counts_and_not_the_number_beside_it() {
     }
 }
 
+/// A word can lie under something else. What the click would hit is what the rules have to judge.
+#[test]
+fn what_lies_on_a_word_is_judged_and_not_the_word() {
+    let word = |role: Role, label: &str| Element { in_page: true, page: "https://code.example/a".into(), actions: vec![], ..control(role, label, 1) };
+    let click = r#"{"say":"","do":"click","label":"Deutsch","on":"e1","expect":""}"#;
+    let all = vec![control(Role::Field, "Search languages", 0), word(Role::Text, "Deutsch"), word(Role::Button, "Buy now")];
+    let s = seeing("covered", all, &[USE, click, &says("There.")], true);
+    s.b.screen.world().tree.app.id = AppId("com.google.Chrome".into());
+    let cards = cards_refused(&s.b);
+    s.b.ask("show it");
+    assert_eq!(lock(&cards).len(), 1, "buying is asked about");
+    assert!(!s.b.input.log().contains(&"left down".to_string()));
+}
+
 fn in_a_browser(name: &str, script: &[&str]) -> (Sees, NewTask) {
     let s = seeing(name, bold(), script, true);
     s.b.screen.world().tree.app.id = AppId("com.google.Chrome".into());

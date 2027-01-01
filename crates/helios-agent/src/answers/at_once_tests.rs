@@ -70,6 +70,16 @@ fn the_schema_says_what_a_step_is() {
     }
 }
 
+/// Seen on the real screen: two times three seconds for a "German" that was nowhere.
+#[test]
+fn does_not_wait_for_what_does_not_come() {
+    let ms = Duration::from_millis;
+    assert!(!is_in_vain(APPEARS - ms(1), None, false) && is_in_vain(APPEARS + ms(1), None, false));
+    assert!(is_in_vain(QUIET + ms(10), Some(QUIET + ms(1)), false), "nothing moves any more");
+    assert!(!is_in_vain(QUIET + ms(10), Some(ms(5)), false), "something has just moved");
+    assert!(is_in_vain(ONCE_MORE + ms(1), None, true) && !is_in_vain(ONCE_MORE + ms(1), None, false), "looked for in vain before");
+}
+
 /// Without a list of menus nothing is said of them, or the model would choose from some that it has made up.
 #[test]
 fn a_step_for_the_menus_is_offered_only_where_they_are_known() {

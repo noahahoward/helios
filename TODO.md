@@ -46,8 +46,9 @@ ThinkFlowLab, OpenSkydive of Mars, Linger-Skydive). Only ideas are taken, each b
 
 Speed:
 
-- [ ] Carry out every step of a plan as soon as it is written. Today only clicks, apps and scrolling before the first typed word.
-- [ ] Plan the next round while the last step of this one still runs.
+- [ ] Look at the pages again with the everyday cases: a page is opened once now, and what is not there is not waited for twice. Measured by reading the log of 15 cases: the model decides
+      in 0.6 s on average, and the time went into opening the same page again, waiting for what was not there, and answers that were given back. Carrying out typed steps while the plan is
+      still written would save 0.14 s only, and is left out.
 - [ ] Act in the middle of a sentence, with "not yet" as one of the choices, and never with anything that cannot be undone.
 - [ ] Choose one of several things without writing an answer: the chance of the first word decides, and if two are close, Helios asks.
 - [ ] A small model only for pointing beside the one that thinks. Measure Deixis-4B and Holo-3.1-4B on a Mac against the model there is, and take one only if it is better.

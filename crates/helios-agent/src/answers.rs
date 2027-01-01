@@ -1458,6 +1458,16 @@ impl Answers {
                 // "Done.", and beside it that this claims nothing.
                 let is_silent = matches!(claims, None | Some(Claim::Nothing)) && record.deeds.nothing_was_tried() && !before.has_changed;
                 let claims = if is_silent && (wants_a_deed || looks::only_opens(&order)) && deeds::sounds_done(&text) { Some(Claim::Done) } else { claims };
+                // A question that was answered, and marked as if something had been done. Nothing in it says so, and nobody had asked for a deed.
+                let is_mere_answer = claims == Some(Claim::Done)
+                    && record.deeds.nothing_was_tried()
+                    && !record.deeds.has_gaps()
+                    && !before.has_changed
+                    && !wants_a_deed
+                    && !looks::only_opens(&order)
+                    && !looks::needs_hands(&order)
+                    && !deeds::sounds_done(&text);
+                let claims = if is_mere_answer { Some(Claim::Nothing) } else { claims };
                 // Asked to show it, and it has only told. Once it is asked to draw.
                 if draws
                     && !record.deeds.has_drawn

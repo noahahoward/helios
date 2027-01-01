@@ -86,6 +86,12 @@ const LONGEST: u32 = 600;
 const APPEARS: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 2500 });
 /// So long a button has to say the opposite before it counts.
 const IS_SO: Duration = Duration::from_millis(if cfg!(test) { 60 } else { 350 });
+/// Nothing in the window has moved for so long: then nothing more comes.
+const QUIET: Duration = Duration::from_millis(if cfg!(test) { 120 } else { 1200 });
+/// For what was looked for in vain a moment ago.
+const ONCE_MORE: Duration = Duration::from_millis(if cfg!(test) { 60 } else { 300 });
+/// So long a page may take to be there after it was opened.
+const ARRIVES: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 5000 });
 const NOT_THERE: &str = "not done: nothing on the screen is called that, or several things are.";
 const NOT_CHOSEN: &str = "not done: the choice was not taken.";
 const MENU_OPENS: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 250 });
@@ -375,6 +381,11 @@ impl Ahead {
     }
 }
 
+/// Whether it is time to stop waiting for a control. `quiet`: since when nothing has moved, in a window that loads nothing.
+fn is_in_vain(waited: Duration, quiet: Option<Duration>, was_missed: bool) -> bool {
+    waited > if was_missed { ONCE_MORE } else { APPEARS } || quiet.is_some_and(|quiet| quiet > QUIET)
+}
+
 /// "Closed the other tab", after nothing but a click on one. A click on a tab shows it.
 fn claims_to_have_closed(plan: &Plan) -> bool {
     let say = plan.say.to_lowercase();
@@ -437,6 +448,7 @@ impl Answers {
         let (mut said, mut was_missing) = (String::new(), false);
         // What this order has switched or found as it should be, with the page: "pause" there, "play" here.
         let mut settled: Vec<Switched> = vec![];
+        seat.forget_missed();
         for _ in 0..MOST_ROUNDS {
             let (began, mut was_read) = (Instant::now(), false);
             // For a mere question nobody is asked for a permission, and the user is not asked before it is known what is wanted.
@@ -642,7 +654,7 @@ impl Answers {
         let mut menu: Option<String> = None;
         // Whoever looks once more must not take back what the same order has just brought about. Within one plan it may be meant.
         let before = settled.clone();
-        let mut has_closed = false;
+        let (mut has_closed, mut has_arrived) = (false, false);
         for (number, planned) in steps.enumerate() {
             // What is "typed" into an open menu of choices is one of them, and has to be waited for and checked like one.
             let planned = match (planned, &menu) {
@@ -724,6 +736,12 @@ impl Answers {
                 }),
                 Planned::OpenPage(address) => {
                     let here = seat.page_in_front().unwrap_or_default();
+                    let opened = format!("You opened {address}");
+                    // Once is enough. It is looked at now and not opened again and again.
+                    if done.iter().any(|line| line.starts_with(&opened)) {
+                        self.journal.note("helios", || format!("has opened {address} already"));
+                        return Ok(Round { is_missing: true, ..Round::default() });
+                    }
                     let call = Call::OpenPage(address.clone());
                     // What is done in a window is asked about there. This has none, so whoever wants to see every step is asked here.
                     if seat.hand().approvals.asks_always() {
@@ -738,8 +756,11 @@ impl Answers {
                             return Ok(Round::default());
                         }
                     }
-                    self.carry_out(&call, &Known { by_user, outside: true, here: &here }, stop)
-                        .map(|told| (format!("opened {address}"), told.line, told.is_done))
+                    let told = self.carry_out(&call, &Known { by_user, outside: true, here: &here }, stop);
+                    if told.as_ref().is_ok_and(|told| told.is_done) {
+                        has_arrived = self.waits_for_page(seat, address, &here, report, stop)?;
+                    }
+                    told.map(|told| (format!("opened {address}"), told.line, told.is_done))
                 }
                 _ => {
                     let open = menu.take();
@@ -774,8 +795,7 @@ impl Answers {
                         settled.push((seat.page_in_front().unwrap_or_default(), word.to_string()));
                     }
                     self.journal.note("helios", || format!("{what} after {:.1?}: {line}", began.elapsed()));
-                    // A page that was opened by its address is looked at by nobody yet.
-                    let is_seen = seat.is_settled() && !matches!(planned, Planned::OpenPage(_));
+                    let is_seen = if matches!(planned, Planned::OpenPage(_)) { has_arrived } else { seat.is_settled() };
                     is_clear &= is_seen;
                     done.push(if is_seen { format!("You {what}: done.") } else { format!("You {what}: {line}") });
                 }
@@ -792,6 +812,27 @@ impl Answers {
             }
         }
         Ok(Round { is_whole: true, is_clear, ..Round::default() })
+    }
+
+    /// Whether the page is there that was just opened. Only where the browser is the app at work: nobody goes to another one for this.
+    fn waits_for_page(&self, seat: &mut Seat, address: &str, before: &str, report: &dyn Fn(Phase), stop: StopToken) -> Result<bool, Problem> {
+        if helios_actions::Group::of(&seat.work.app.id.0) != Some(helios_actions::Group::Browser) {
+            return Ok(false);
+        }
+        let end = Instant::now() + ARRIVES;
+        while Instant::now() < end {
+            self.signal.check(stop)?;
+            self.has_seen(&seat.look(report, stop)?);
+            let is_there = |scene: &Scene| {
+                let now = Some(scene.page_in_front()).filter(|page| !page.is_empty()).map_or_else(|| scene.whereabouts().1, str::to_string);
+                !scene.is_loading() && !scene.is_cut_off() && crate::sites::has_arrived(address, &now, before)
+            };
+            if let Some(scene) = seat.scene().filter(|scene| is_there(scene)) {
+                return Ok(!scene.is_no_page());
+            }
+            thread::sleep(BETWEEN);
+        }
+        Ok(false)
     }
 
     /// What a control with a menu still shows, if that is not what was chosen in it. None if it is, or if nobody can tell.
@@ -821,7 +862,9 @@ impl Answers {
         (has_doubts, record, report): (&crate::act::HasDoubts, &mut Record, &dyn Fn(Phase)),
         stop: StopToken,
     ) -> Result<(String, String, bool), Problem> {
-        let end = Instant::now() + APPEARS;
+        let began = Instant::now();
+        // The window as it was read last, and since when it is like that.
+        let mut still: Option<(String, Instant)> = None;
         let mut is_so_since: Option<Instant> = None;
         let mut is_first = number == 0;
         let actions = loop {
@@ -830,6 +873,9 @@ impl Answers {
                 let window = seat.look(report, stop)?;
                 self.has_seen(&window);
                 seat.work.private = self.private();
+                if still.as_ref().is_none_or(|(before, _)| *before != window) || seat.scene().is_some_and(Scene::is_loading) {
+                    still = Some((window, Instant::now()));
+                }
             }
             // First of all whether it is so already: "Play" might also be found in the name of something else.
             if let Planned::Click(label) = planned
@@ -848,7 +894,8 @@ impl Answers {
             if let Some(actions) = bound(seat, planned) {
                 break actions;
             }
-            if Instant::now() > end {
+            if is_in_vain(began.elapsed(), still.as_ref().map(|(_, since)| since.elapsed()), seat.was_missed(&planned.words())) {
+                seat.missed(planned.words());
                 return Ok((format!("looked for {}", planned.words()), NOT_THERE.into(), false));
             }
             self.signal.check(stop)?;

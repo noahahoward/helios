@@ -20,6 +20,8 @@ struct Log(
     Mutex<Option<Box<dyn FnOnce() + Send>>>,
     Mutex<Option<Arc<dyn Files>>>,
     Mutex<Option<Arc<dyn helios_platform::changes::FileChanges>>>,
+    /// What happens when a page is opened.
+    Mutex<Option<Box<dyn FnOnce() + Send>>>,
 );
 impl Log {
     fn note(&self, what: String) -> Result<String, Problem> {
@@ -44,6 +46,9 @@ impl Hands for Log {
         self.note(format!("app {name}"))
     }
     fn open_page(&self, address: &str) -> Result<String, Problem> {
+        if let Some(then) = lock(&self.4).take() {
+            then();
+        }
         self.note(format!("page {address}"))
     }
     fn quit_app(&self, name: &str) -> Result<(), Problem> {
@@ -2553,6 +2558,51 @@ fn a_second_look_does_not_take_back_what_the_order_has_brought_about() {
         from_here(&b, "play the cats");
         assert!(!b.screen.log().contains(&"press pause".into()), "{:?}", b.screen.log());
     }
+}
+
+/// Seen on the real screen: "open the llama.cpp repo and show me its releases" opened the same page four times and took 23 seconds, because nobody had looked
+/// whether it was there. It moves on to another address of the same site.
+#[test]
+fn a_page_that_has_arrived_is_opened_once() {
+    let plan = in_one_go("Opened the releases.", &[r#"{"do":"open_url","url":"https://example.com/old/tool/releases"}"#], "done");
+    let page = |address: &str, title: &str| {
+        let bar = Element { value: Some(address.into()), ..control(Role::Field, "Address and search bar", 0) };
+        vec![bar, Element { in_page: true, page: format!("https://{address}"), ..control(Role::Heading, title, 1) }]
+    };
+    let at = |address: &str, title: &str| {
+        let b = plans("arrives", page("example.com/home", "Home"), &[&plan, &plan, &plan, &plan, &says("I cannot see it.")]);
+        let (screen, then, title) = (b.screen.clone(), page(address, title), format!("{title} - Brave"));
+        *lock(&b.hands.4) = Some(Box::new(move || {
+            let mut world = screen.world();
+            world.tree.elements = then;
+            world.tree.window.as_mut().unwrap().title = title;
+        }));
+        b
+    };
+    let b = at("example.com/new/tool/releases", "Releases");
+    assert_eq!(from_here(&b, "open example.com/old/tool/releases"), done("Opened the releases."));
+    assert_eq!((b.asked().len(), b.did().len()), (1, 1), "one decision, one page");
+    for (address, title) in [("other.org/new/tool/releases", "Releases"), ("example.com/old/tool/releases", "Page not found"), ("example.com/start", "Start")] {
+        let b = at(address, title);
+        assert_ne!(from_here(&b, "open example.com/old/tool/releases"), done("Opened the releases."), "{address} {title}");
+        assert_eq!(b.did().iter().filter(|did| did.starts_with("page ")).count(), 1, "{address} {title}: never the same one twice");
+    }
+}
+
+/// Seen on the real screen: "what is the second tallest building in this list" was answered right, and given back because the model had written that it has
+/// done something. That took four seconds more.
+#[test]
+fn an_answer_to_a_question_is_not_given_back_for_a_wrong_mark() {
+    let b = browser(
+        "marks",
+        "Buildings - Brave",
+        vec![control(Role::Text, "Merdeka Maybank Tower, Kuala Lumpur", 0)],
+        &[&claims("It is the Merdeka Maybank Tower.", "done")],
+    );
+    assert_eq!(from_here(&b, "what is the second tallest building in this list?"), done("It is the Merdeka Maybank Tower."));
+    assert_eq!(b.asked().len(), 1);
+    let b = browser("marks-deed", "Buildings - Brave", bold(), &[&claims("I made it bold.", "done"), &claims("I did not.", "not done")]);
+    assert_ne!(from_here(&b, "can you make it bold?"), done("I made it bold."), "a deed is still looked into");
 }
 
 /// "Asks before every step" holds for a page that was planned ahead as well. It has no window in which it would be asked about.
