@@ -55,6 +55,7 @@ crates/helios/src/draw.rs               -      # another way to try Helios out
 crates/helios/src/moment.rs             -      # another way to try Helios out
 crates/helios/src/risks.rs              -      # another way to try Helios out
 crates/helios/src/marks.rs              -      # another way to try Helios out
+crates/helios/src/pull.rs               -      # another way to try Helios out
 # Only the files of one game or of the quick clicks. The rest of helios-fast is not listed: every click goes through it, and the names of the games stand
 # in every request.
 crates/helios-fast/src/tetris.rs        tetris,long-game                            # tetris
