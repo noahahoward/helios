@@ -203,6 +203,78 @@ pub(crate) fn is_about_files(wish: &str) -> bool {
     is_order && !is_web && !means_here(&wish) && (is_kept || words(&wish).any(|word| KINDS.contains(&word)))
 }
 
+/// Which changes to files the words of the user ask for. A tool for one is only offered then.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Changes {
+    pub rename: bool,
+    pub moves: bool,
+    pub write: bool,
+    pub undo: bool,
+}
+impl Changes {
+    pub fn any(self) -> bool {
+        self.rename || self.moves || self.write || self.undo
+    }
+}
+
+/// `after_files`: the talk was about files just now, so that "them" can mean those.
+pub(crate) fn changes_meant(wish: &str, after_files: bool) -> Changes {
+    const SEVERAL: [&str; 14] = [
+        "files",
+        "photos",
+        "pictures",
+        "pics",
+        "images",
+        "videos",
+        "movies",
+        "screenshots",
+        "recordings",
+        "documents",
+        "pdfs",
+        "folders",
+        "downloads",
+        "songs",
+    ];
+    const ONE: [&str; 10] = ["file", "photo", "picture", "image", "video", "screenshot", "recording", "document", "pdf", "folder"];
+    let wish = wish.to_lowercase().replace('’', "'");
+    let all: Vec<_> = words(&wish).collect();
+    let has = |any: &[&str]| all.iter().any(|word| any.contains(word));
+    let first = orders(&wish).into_iter().next().unwrap_or_default();
+    // "How do I rename a file" is a question, and "remind me to" is for later.
+    if matches!(
+        first.as_str(),
+        "how" | "what" | "why" | "when" | "where" | "did" | "is" | "are" | "does" | "was" | "remind" | "remember" | "search" | "explain"
+    ) {
+        return Changes::default();
+    }
+    // Where one of these verbs stands, without "don't" or "never" before it.
+    let at = |verbs: &[&str]| {
+        all.iter()
+            .enumerate()
+            .find(|(at, word)| verbs.contains(word) && !at.checked_sub(1).is_some_and(|before| matches!(all[before], "not" | "never" | "t" | "without")))
+    };
+    let points = after_files && has(&["it", "them", "these", "those", "all"]);
+    let is_files = has(&SEVERAL) || has(&ONE) || points;
+    let is_in_app = has(&["tab", "tabs", "window", "windows", "cursor", "pointer", "mouse", "website", "browser", "page", "chrome", "safari"]);
+    let rename = at(&["rename", "renaming", "renumber"]).is_some() && is_files
+        || at(&["number", "name"]).is_some_and(|(_, verb)| orders(&wish).iter().any(|order| order == verb)) && is_files;
+    let goes_somewhere = has(&["folder", "folders", "into", "desktop", "documents", "downloads"]) || has(&["to"]) && (has(&SEVERAL) || points);
+    let moves = at(&["move", "put", "organize", "organise", "sort"]).is_some() && is_files && goes_somewhere;
+    let write = at(&["write", "create", "make", "save", "new"]).is_some_and(|(at, verb)| {
+        let mut object = all[at + 1..].iter().filter(|word| !matches!(**word, "a" | "an" | "the" | "me" | "new")).take(2);
+        let is_a_message = object.any(|word| matches!(*word, "email" | "mail" | "message"));
+        let is_named = has(&["file", "files", "textfile", "txt", "csv", "html", "md"]);
+        let is_placed = has(&["note", "list", "document", "text"]) && has(&["desktop", "documents", "downloads"]);
+        // "Save this file" is for the app it stands in.
+        !is_a_message && !(*verb == "save" && has(&["this", "it", "that"])) && (is_named || is_placed)
+    });
+    let undo = at(&["undo", "revert"]).is_some()
+        || ["put them back", "put it back", "move them back", "move it back", "change them back", "change it back", "rename them back"]
+            .iter()
+            .any(|words| wish.contains(words));
+    Changes { rename: rename && !is_in_app, moves: moves && !is_in_app, write, undo }
+}
+
 /// "Pause my video", asked from an app that plays none: the browser that runs is meant.
 pub(crate) fn is_about_a_video(wish: &str) -> bool {
     const PLAYS: [&str; 9] = ["play", "pause", "skip", "resume", "stop", "mute", "unmute", "rewind", "continue"];
@@ -425,6 +497,55 @@ mod tests {
             "open Mail",
         ] {
             assert!(!is_about_files(wish), "{wish}");
+        }
+    }
+
+    #[test]
+    fn knows_when_files_are_to_be_changed() {
+        let of = |wish, after_files| {
+            let changes = changes_meant(wish, after_files);
+            [changes.rename, changes.moves, changes.write, changes.undo]
+        };
+        const RENAME: [bool; 4] = [true, false, false, false];
+        const MOVE: [bool; 4] = [false, true, false, false];
+        const WRITE: [bool; 4] = [false, false, true, false];
+        const UNDO: [bool; 4] = [false, false, false, true];
+        for (wish, expected) in [
+            ("rename these five photos to Beach 1 to 5", RENAME),
+            ("can you number these pictures", RENAME),
+            ("I want to rename my screenshots", RENAME),
+            ("move the PDFs on my desktop into a folder called Receipts", MOVE),
+            ("find the screenshots and put them into a folder called Old", MOVE),
+            ("organize my downloads into folders", MOVE),
+            ("write a text file called shopping list with milk and bread on the desktop", WRITE),
+            ("create a note on my desktop that says call mom", WRITE),
+            ("make a file with the packing list", WRITE),
+            ("undo that", UNDO),
+        ] {
+            assert_eq!(of(wish, false), expected, "{wish}");
+        }
+        for (wish, expected) in [("rename them to Beach", RENAME), ("put them into a folder called Old", MOVE), ("change them back", UNDO)] {
+            assert_eq!(of(wish, true), expected, "{wish}");
+        }
+        for wish in [
+            "what time is it",
+            "write a poem",
+            "text mom",
+            "write a text to mom",
+            "write an email to Ada with the file attached",
+            "move my cursor to the top",
+            "move the window to the left",
+            "move this tab into a new window",
+            "move the video forward ten seconds",
+            "make a note that the door code is in the drawer",
+            "remind me to rename the files",
+            "how do I rename a file?",
+            "don't rename the files",
+            "save this file",
+            "rename this layer",
+            "where is the file I made?",
+        ] {
+            assert_eq!(of(wish, false), [false; 4], "{wish}");
         }
     }
 

@@ -3,6 +3,7 @@ use super::{Call, Record};
 use crate::{
     act::Verdict,
     files::Use,
+    tools::Change,
     trace::{Doing, End, Kind, Step},
 };
 use helios_actions::Action;
@@ -41,6 +42,10 @@ fn kind_of_call(call: &Call) -> Option<Kind> {
         Call::UseFile { to: Use::Open, .. } => Kind::OpenFile,
         Call::UseFile { to: Use::Show, .. } => Kind::ShowFile,
         Call::UseFile { to: Use::Trash, .. } => Kind::Trash,
+        Call::Change(Change::Rename { .. }) => Kind::Rename,
+        Call::Change(Change::Move { .. }) => Kind::Move,
+        Call::Change(Change::Write { .. }) => Kind::NewFile,
+        Call::Change(Change::Undo) => Kind::Undo,
         Call::ReadPage(_) => Kind::Read,
         Call::Think(_) => Kind::Plan,
     })

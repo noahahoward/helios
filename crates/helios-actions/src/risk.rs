@@ -35,6 +35,8 @@ pub enum Category {
     Credential,
     Share,
     NewApp,
+    /// Helios itself renames, moves or writes files. Every such change has a card of its own.
+    Files,
     OwnWindow,
     /// Nobody could find out what it does. A yes to one such thing says nothing about the next.
     Unknown,

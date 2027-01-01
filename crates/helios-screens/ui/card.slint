@@ -146,6 +146,8 @@ export component CardView inherits Rectangle {
     // All of what would be typed.
     in property <[TypedPart]> typed;
     in property <bool> is-command;
+    // The text is not typed anywhere: it is what a new file would hold.
+    in property <bool> is-file;
     // The words on the button that allows it for the whole task. Empty if there is none.
     in property <string> for-task;
     // False until the card has been in front with the keyboard for a moment.
@@ -238,7 +240,7 @@ export component CardView inherits Rectangle {
                     if !root.is-question && root.typed.length > 0: VerticalLayout {
                         spacing: 6px;
                         padding-top: 3px;
-                        Quiet { text: root.is-command ? "Helios would type this command" : "Helios would type this text"; }
+                        Quiet { text: root.is-command ? "Helios would type this command" : root.is-file ? "The file would hold this text" : "Helios would type this text"; }
                         Rectangle {
                             border-radius: Theme.round-group;
                             background: Theme.pressed.transparentize(Theme.dark ? 45% : 40%);

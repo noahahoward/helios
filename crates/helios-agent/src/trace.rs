@@ -34,7 +34,8 @@ macro_rules! kinds {
 kinds! {
     Read "read", Click "click", Write "write", Press "press", Scroll "scroll", Drag "drag", Choose "choose", Point "point",
     Open "open", Use "use", Page "page", Search "search", Calculate "calculate", Reminder "reminder", Note "note", Volume "volume",
-    Window "window", Watch "watch", Play "play", Find "find", OpenFile "open-file", ShowFile "show-file", Trash "trash", Ask "ask", Plan "plan",
+    Window "window", Watch "watch", Play "play", Find "find", OpenFile "open-file", ShowFile "show-file", Trash "trash",
+    Rename "rename", Move "move", NewFile "new-file", Undo "undo", Ask "ask", Plan "plan",
 }
 
 /// How a step ended. A step whose result nobody knows did not work.
@@ -202,6 +203,11 @@ fn phrase(kind: Kind, name: &str, count: usize, tense: Tense) -> String {
         Kind::OpenFile => format!("{} {}", verb("opened", "opening"), things("a file", "files")),
         Kind::ShowFile => format!("{} {}", verb("showed", "showing"), things("a file", "files")),
         Kind::Trash => format!("{} {} to the Trash", verb("moved", "moving"), things("a file", "files")),
+        // One step may be many files, so no number of them is said.
+        Kind::Rename => format!("{} files{often}", verb("renamed", "renaming")),
+        Kind::Move => format!("{} files{often}", verb("moved", "moving")),
+        Kind::NewFile => format!("{} {}", verb("wrote", "writing"), things("a file", "files")),
+        Kind::Undo => format!("{} {}", verb("undid", "undoing"), things("a change", "changes")),
         Kind::Ask => format!("{} you{often}", verb("asked", "asking")),
         Kind::Plan => format!("{} for a plan", verb("asked", "asking")),
     }

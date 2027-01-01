@@ -15,7 +15,12 @@ use std::{
 
 /// Knows two apps and notes everything it is told to do.
 #[derive(Default)]
-struct Log(Mutex<Vec<String>>, Mutex<Option<Box<dyn FnOnce() + Send>>>, Mutex<Option<Arc<dyn Files>>>);
+struct Log(
+    Mutex<Vec<String>>,
+    Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    Mutex<Option<Arc<dyn Files>>>,
+    Mutex<Option<Arc<dyn helios_platform::changes::FileChanges>>>,
+);
 impl Log {
     fn note(&self, what: String) -> Result<String, Problem> {
         lock(&self.0).push(what);
@@ -52,6 +57,9 @@ impl Hands for Log {
     }
     fn files(&self) -> Option<Arc<dyn Files>> {
         lock(&self.2).clone()
+    }
+    fn changes(&self) -> Option<Arc<dyn helios_platform::changes::FileChanges>> {
+        lock(&self.3).clone()
     }
 }
 
@@ -151,6 +159,8 @@ fn allowance(permissions: &FakePermissions) -> crate::Allowance {
     crate::Allowance { permissions: Arc::new(permissions.clone()), every: Duration::from_millis(10), most: Duration::from_millis(300) }
 }
 
+#[path = "changes_tests.rs"]
+mod changing;
 #[path = "files_tests.rs"]
 mod files;
 #[path = "habits_tests.rs"]
