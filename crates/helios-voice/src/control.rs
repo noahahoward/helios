@@ -177,6 +177,10 @@ pub struct VoiceControl {
     learns: bool,
     /// It only listens to what is said to it by its name, for whoever cannot press anything to begin.
     waits_for_name: bool,
+    /// It was called and has asked what there is. The next sentence is for it.
+    was_called: bool,
+    /// So long somebody may be silent in the middle of a sentence.
+    patience: Duration,
     /// Until then it listens without the name.
     awake_until: Option<Instant>,
     expects_answer: bool,
@@ -221,6 +225,8 @@ impl VoiceControl {
             can_judge: false,
             learns: false,
             waits_for_name: false,
+            was_called: false,
+            patience: UTTERANCE_PAUSE,
             awake_until: None,
             expects_answer: false,
             judgements: 0,
@@ -367,6 +373,10 @@ impl VoiceControl {
     /// With this it waits for its name whenever nothing goes on, and never stops listening by itself.
     pub fn set_waits_for_name(&mut self, waits: bool) {
         self.waits_for_name = waits;
+    }
+
+    pub fn set_patience(&mut self, pause: Duration) {
+        self.patience = pause;
     }
 
     /// "Stop" while nothing runs: it says nothing any more and waits for its name again. False if it does not wait for one, and the talk may end.
@@ -535,7 +545,9 @@ impl VoiceControl {
         self.notice_somebody(now);
         let one = self.utterances.last_mut()?;
         one.last = one.last.max(now.checked_sub(self.ear.silent()).unwrap_or(now));
-        if (self.ear.silent() >= UTTERANCE_PAUSE && self.held.is_none()) || now.duration_since(one.began) >= UTTERANCE_LONGEST {
+        // Whoever wants to stop is not kept waiting, however patient Helios is.
+        let pause = if stop_of(&plain(&one.words)).is_some() { UTTERANCE_PAUSE } else { self.patience };
+        if (self.ear.silent() >= pause && self.held.is_none()) || now.duration_since(one.began) >= UTTERANCE_LONGEST {
             one.ended = Some(now);
             one.level = self.ear.take_level();
             one.above_noise = one.level.map(|level| self.ear.above_noise(level));
@@ -696,9 +708,21 @@ impl VoiceControl {
         if was_asleep && is_called.is_none() {
             return None; // somebody talks to somebody else. Nothing of it is kept
         }
-        self.stays_awake(now);
+        // Without a model that can tell what is meant for it, it takes only its name for a beginning, also shortly after an answer.
+        let is_unclear = self.waits_for_name && self.scene == Scene::Idle && !self.can_judge && !self.expects_answer && !self.was_called && !one.is_held;
+        if is_unclear && is_called.is_none() && stop.is_none() {
+            return None;
+        }
+        // What is merely overheard keeps nobody awake, or a family that goes on talking would never be rid of it. What Helios takes up does, when it
+        // works, asks or answers.
+        if is_called.is_some() || one.is_held || self.scene == Scene::Question {
+            self.stays_awake(now);
+        }
         let text = match &is_called {
-            Some(rest) if rest.is_empty() => return Some(Order::Called),
+            Some(rest) if rest.is_empty() => {
+                self.was_called = true;
+                return Some(Order::Called);
+            }
             Some(rest) if self.waits_for_name => rest.as_str(),
             _ => text,
         };
@@ -724,7 +748,10 @@ impl VoiceControl {
                 self.obey(command);
                 Order::Command(command)
             }
-            None => self.sort(text, cut_off, one.is_held, now),
+            None => {
+                let is_meant = one.is_held || std::mem::take(&mut self.was_called);
+                self.sort(text, cut_off, is_meant, now)
+            }
         })
     }
 
@@ -781,12 +808,12 @@ impl VoiceControl {
         if is_busy {
             self.last_use = now;
             // Counted from the end of its answer, and not from the question. What is merely overheard keeps nobody awake.
-            if self.awake_until.is_some() && (self.speech.is_some() || self.pending.is_some() || self.scene != Scene::Idle) {
+            if self.awake_until.is_some() && (self.speech.is_some() || self.scene != Scene::Idle) {
                 self.stays_awake(now);
             }
         } else if self.waits_for_name {
             if self.awake_until.is_some_and(|until| now >= until) && self.utterances.is_empty() {
-                self.awake_until = None;
+                (self.awake_until, self.was_called) = (None, false);
             }
         } else if self.utterances.is_empty() && now.duration_since(self.last_use) >= LISTEN_IDLE {
             self.end(now);

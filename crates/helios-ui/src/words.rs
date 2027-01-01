@@ -12,7 +12,7 @@ use helios_core::{
 use helios_models::Progress;
 use helios_platform::{Allowed, Cursor, Permission, SystemPage};
 use helios_screens::{Glow, Line, OrbFace, PermissionRow, Sign, VoiceSign};
-use helios_voice::{SpokenReplies, State};
+use helios_voice::{Patience, SpokenReplies, State};
 
 pub fn line(phase: &Phase) -> Line {
     let glow = match phase {
@@ -89,6 +89,9 @@ pub const CALLED: &str = "Yes?";
 pub const CONFIRM: &str = "Please confirm on the screen.";
 /// In the order of the settings.
 pub const REPLIES: [SpokenReplies; 4] = [SpokenReplies::Off, SpokenReplies::Automatic, SpokenReplies::ResultsAndQuestions, SpokenReplies::Everything];
+
+/// In the order of the settings.
+pub const PATIENCES: [Patience; 3] = [Patience::Usual, Patience::Patient, Patience::VeryPatient];
 
 /// How the orb looks and what stands beside it. `asks` is true for an open question and false for an open approval; `is_new`
 /// while the user has only just begun to talk to Helios.

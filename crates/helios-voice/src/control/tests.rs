@@ -1455,12 +1455,32 @@ fn it_waits_to_be_called_and_hears_nothing_else() {
     assert_eq!(rig.says(2, "Stop."), vec![], "nothing runs that could be stopped");
     assert_eq!(rig.control.state(), State::Standby);
     assert_eq!(rig.says(3, "Hey Helios, open my mail."), task("open my mail."));
-    // For a while it goes without the name.
+    // For a while it goes without the name, if a model can tell whether it was meant.
     assert_eq!(rig.control.state(), State::Listening);
-    assert_eq!(rig.says(4, "And read me the first one."), task("And read me the first one."));
+    assert_eq!(rig.says(4, "And read me the first one."), vec![], "nobody can tell");
+    rig.control.set_can_judge(true);
+    assert!(matches!(rig.says(5, "And read me the first one.").as_slice(), [Order::Judge { words, .. }] if words == "And read me the first one."));
+    rig.control.judged(1, Judged::Ignore, rig.now);
     rig.sound(QUIET, STAYS_AWAKE.as_millis() as u32 + 200);
     assert_eq!(rig.control.state(), State::Standby);
-    assert_eq!(rig.says(5, "What is for dinner?"), vec![]);
+    assert_eq!(rig.says(6, "What is for dinner?"), vec![]);
+}
+
+/// A family goes on talking after Helios has answered. That must not keep it listening for ever.
+#[test]
+fn what_is_merely_overheard_keeps_it_awake_no_longer() {
+    let mut rig = waiting();
+    rig.control.set_can_judge(true);
+    rig.says(1, "Helios, open my mail");
+    rig.control.judged(1, Judged::Go, rig.now);
+    for number in 2..8 {
+        let orders = rig.says(number, "and then she said that it was far too late");
+        if let [Order::Judge { number, .. }] = orders.as_slice() {
+            rig.control.judged(*number, Judged::Ignore, rig.now);
+        }
+        rig.sound(QUIET, 3_000);
+    }
+    assert_eq!(rig.control.state(), State::Standby);
 }
 
 #[test]
@@ -1509,4 +1529,24 @@ fn the_name_from_somebody_else_wakes_nobody() {
     rig.words_by(1, "Helios, open my mail", true, By::SomebodyElse);
     assert_eq!(std::mem::take(&mut rig.orders), vec![Order::SomebodyElse]);
     assert_eq!(rig.control.state(), State::Standby);
+}
+
+/// Somebody who looks for every word is not cut off, and a stop never waits.
+#[test]
+fn whoever_speaks_slowly_gets_the_time_for_it() {
+    let mut rig = Rig::new(true);
+    rig.control.set_patience(Duration::from_secs(3));
+    rig.sound(VOICE, 400);
+    rig.sound(QUIET, 2_500);
+    rig.sound(VOICE, 400);
+    assert!(!rig.log().contains(&"finish".into()), "two and a half seconds are a pause and no end");
+    rig.sound(QUIET, 3_100);
+    assert!(rig.log().contains(&"finish".into()));
+
+    let mut rig = Rig::new(true);
+    rig.control.set_patience(Duration::from_secs(3));
+    rig.sound(VOICE, 400);
+    rig.words(1, "stop", false);
+    rig.sound(QUIET, 800);
+    assert!(rig.log().contains(&"finish".into()), "a stop does not wait");
 }

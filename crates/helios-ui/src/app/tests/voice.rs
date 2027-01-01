@@ -1049,6 +1049,27 @@ fn it_listens_for_its_name_again_by_itself() {
     assert!(!b.voice.is_open(), "ended by hand");
     b.app.toggle_voice();
     assert!(b.voice.is_open());
+    // The stop key is a hand too.
+    b.app.end_voice_by_hand();
+    b.app.listen_again();
+    assert!(!b.voice.is_open(), "ended with the key");
+}
+
+/// Off is off, also in the middle of a talk. It must not go on listening, and then to everything.
+#[test]
+fn switched_off_it_listens_to_nothing_any_more() {
+    let b = Bench::known("waits-off").allowed();
+    b.app.show_settings();
+    let settings = b.app.windows.borrow().settings.as_ref().unwrap().clone_strong();
+    settings.invoke_set_waits_for_name(true);
+    b.voice.tell(Mic::Open { echo_is_removed: true, device: Default::default() });
+    b.hear();
+    b.says("Helios!");
+    assert!(b.voice.is_open());
+    settings.invoke_set_waits_for_name(false);
+    assert!(!b.voice.is_open());
+    b.app.listen_again();
+    assert!(!b.voice.is_open());
 }
 
 /// Every few seconds a window about a permission would be worse than silence.

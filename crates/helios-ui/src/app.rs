@@ -429,7 +429,7 @@ impl App {
         // A dialog of the system may be open in the middle of something. Whoever opened it looks again afterwards.
         let (any, ends_voice) = self.model.try_borrow_mut().map_or((false, false), |mut model| (model.pump(), model.take_voice_end()));
         if ends_voice {
-            self.end_voice();
+            self.end_voice_by_hand();
         }
         if any {
             self.lead();

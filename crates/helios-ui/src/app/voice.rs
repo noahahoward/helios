@@ -15,7 +15,7 @@ use helios_core::{
 };
 use helios_platform::{Listener, Sound, Speaker};
 use helios_screens::{LanguageRow, OrbWindow, VoiceSign};
-use helios_voice::{Command as Said, News, Order, SPOKEN_REPLIES, Scene, SpokenReplies, State, VoiceControl, speaks};
+use helios_voice::{Command as Said, News, Order, PATIENCE, SPOKEN_REPLIES, Scene, SpokenReplies, State, VoiceControl, speaks};
 use std::sync::mpsc;
 
 /// The window of the orb in points: the orb below, and above it room for words. Before it was shown once, nobody can ask it.
@@ -197,8 +197,12 @@ impl App {
         let Some(voice) = &self.voice else { return self.start_voice(false) };
         // Ended by hand it stays off, also if it would wait for its name, until it is begun by hand again.
         let is_off = voice.state() == State::Off;
-        voice.is_resting.set(!is_off);
-        if is_off { self.start_voice(false) } else { self.end_voice() }
+        if is_off {
+            voice.is_resting.set(false);
+            self.start_voice(false);
+        } else {
+            self.end_voice_by_hand();
+        }
     }
 
     /// The key that opens Helios is held down.
@@ -242,6 +246,7 @@ impl App {
         let started = {
             let mut control = voice.control.borrow_mut();
             control.set_waits_for_name(self.settings.get(&WAITS_FOR_NAME));
+            control.set_patience(self.settings.get(&PATIENCE).pause());
             if for_the_key { control.hold(now) } else { control.start(now) }
         };
         match started {
@@ -263,6 +268,14 @@ impl App {
             voice.control.borrow_mut().end(Instant::now());
             self.refresh_voice();
         }
+    }
+
+    /// The corner, the menu, the button and the stop key. It stays off until somebody begins again by hand, also if it would wait for its name.
+    pub(super) fn end_voice_by_hand(&self) {
+        if let Some(voice) = &self.voice {
+            voice.is_resting.set(true);
+        }
+        self.end_voice();
     }
 
     // News
@@ -682,7 +695,8 @@ impl App {
         voice.is_resting.set(false);
         if on && voice.state() == State::Off {
             self.start_voice(false);
-        } else if !on && voice.state() == State::Standby {
+        } else if !on && voice.is_open() {
+            // Whatever it is in the middle of. Otherwise it would go on listening, and then without its name.
             self.end_voice();
         }
         self.refresh_settings();
@@ -711,6 +725,13 @@ impl App {
         self.connect_mouth(window);
         connect!(self, window,
             on_set_replies => |app, index| app.keep(&SPOKEN_REPLIES, words::REPLIES[index.clamp(0, 3) as usize]);
+            on_set_patience => |app, index| {
+                let patience = words::PATIENCES[index.clamp(0, 2) as usize];
+                app.keep(&PATIENCE, patience);
+                if let Some(voice) = &app.voice {
+                    voice.control.borrow_mut().set_patience(patience.pause());
+                }
+            };
             on_set_waits_for_name => |app, on| app.change_waits_for_name(on);
             on_set_voice_corner => |app, on| { app.keep(&VOICE_CORNER, on); app.watch_corners() };
             on_change_dictation => |app| app.change_dictation();
@@ -781,6 +802,8 @@ impl App {
         self.refresh_known(window);
         let replies: SpokenReplies = self.settings.get(&SPOKEN_REPLIES);
         window.set_replies(words::REPLIES.iter().position(|one| *one == replies).unwrap_or_default() as i32);
+        let patience = self.settings.get(&PATIENCE);
+        window.set_patience(words::PATIENCES.iter().position(|one| *one == patience).unwrap_or(0) as i32);
         window.set_waits_for_name(self.settings.get(&WAITS_FOR_NAME));
         window.set_voice_corner(self.settings.get(&VOICE_CORNER));
         window.set_built_in_microphone(self.settings.get(&BUILT_IN_MICROPHONE));

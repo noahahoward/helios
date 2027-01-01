@@ -12,5 +12,5 @@ pub use commands::{Command, command, wrong_words};
 pub use control::{Judged, News, Order, Scene, State, VoiceControl};
 pub use ear::Ear;
 pub use echo::Echo;
-pub use reply::{Reply, SPOKEN_REPLIES, SpokenReplies, readable, sentences, speaks};
+pub use reply::{PATIENCE, Patience, Reply, SPOKEN_REPLIES, SpokenReplies, readable, sentences, speaks};
 pub use who::{Acquaintance, Knowing};

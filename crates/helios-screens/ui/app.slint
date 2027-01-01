@@ -323,6 +323,8 @@ export component SettingsWindow inherits Framed {
     callback set-replies <=> view.set-replies;
     callback set-voice-corner <=> view.set-voice-corner;
     callback set-waits-for-name <=> view.set-waits-for-name;
+    in property <int> patience <=> view.patience;
+    callback set-patience <=> view.set-patience;
     callback change-voice <=> view.change-voice;
     in property <[VoiceRow]> voices <=> view.voices;
     in property <string> voice-line <=> view.voice-line;

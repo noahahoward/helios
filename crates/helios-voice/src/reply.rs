@@ -2,7 +2,9 @@
 use helios_core::{
     Json,
     settings::{Key, Stored},
+    tunables::UTTERANCE_PAUSE,
 };
+use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpokenReplies {
@@ -25,6 +27,33 @@ impl Stored for SpokenReplies {
     }
 }
 pub const SPOKEN_REPLIES: Key<SpokenReplies> = Key { name: "voice.replies", fallback: || SpokenReplies::Automatic };
+
+/// How long somebody may pause before what they said counts as finished. Some people look for every word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Patience {
+    Usual,
+    Patient,
+    VeryPatient,
+}
+impl Patience {
+    const WORDS: [(Self, &str); 3] = [(Self::Usual, "usual"), (Self::Patient, "patient"), (Self::VeryPatient, "very")];
+    pub fn pause(self) -> Duration {
+        match self {
+            Self::Usual => UTTERANCE_PAUSE,
+            Self::Patient => Duration::from_millis(1500),
+            Self::VeryPatient => Duration::from_secs(3),
+        }
+    }
+}
+impl Stored for Patience {
+    fn write(&self) -> Json {
+        Json::text(Self::WORDS.iter().find(|(choice, _)| choice == self).map_or("", |(_, word)| word))
+    }
+    fn read(json: &Json) -> Option<Self> {
+        Self::WORDS.iter().find(|(_, word)| Some(*word) == json.as_str()).map(|(choice, _)| *choice)
+    }
+}
+pub const PATIENCE: Key<Patience> = Key { name: "voice.patience", fallback: || Patience::Usual };
 
 /// Something Helios could say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

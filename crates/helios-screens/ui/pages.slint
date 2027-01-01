@@ -757,6 +757,8 @@ export component SettingsView inherits Rectangle {
     in property <bool> voice-corner;
     in property <bool> waits-for-name;
     callback set-waits-for-name(bool);
+    in property <int> patience;
+    callback set-patience(int);
     // What keeps voice from working here and how to change that, and the button for it.
     in property <string> voice-problem;
     in property <string> voice-fix;
@@ -886,6 +888,19 @@ export component SettingsView inherits Rectangle {
                     if root.choosing-voice: VerticalLayout {
                         for one[i] in root.voices: VoiceChoice { voice: one; choose => { root.choose-voice(i); } listen => { root.listen-voice(i); } act => { if one.has-clip { root.act-voice(i); } else { root.change-voice(); } } }
                         HorizontalLayout { padding: 16px; padding-top: 7px; Quiet { text: "They run on this computer only and speak English. What is in another language is said by the voice of this computer."; } }
+                    }
+                    Rule { }
+                    HorizontalLayout {
+                        padding: 16px;
+                        VerticalLayout {
+                            spacing: 9px;
+                            VerticalLayout {
+                                spacing: 2px;
+                                Label { text: "Time to speak"; }
+                                Quiet { text: ["A short pause ends what you say.", "You may pause for one and a half seconds.", "You may pause for three seconds. “Stop” works at once all the same."][root.patience]; }
+                            }
+                            HorizontalLayout { alignment: start; Segments { name: "Time to speak"; choices: ["Usual", "Longer", "Much longer"]; chosen: root.patience; choose(i) => { root.set-patience(i); } } }
+                        }
                     }
                     Rule { }
                     Setting { name: "Always listen for “Helios”"; detail: "Say “Helios” and then what you want, without pressing anything. What is said without its name is not kept and not acted on."; Toggle { name: "Always listen for Helios"; on: root.waits-for-name; toggled(on) => { root.set-waits-for-name(on); } } }
