@@ -7,12 +7,13 @@ use crate::{
     allowance::how_to_give,
     eyes::{Eyes, Sight},
     habits::{Done, Trail},
+    offers,
     scene::Scene,
 };
 use helios_actions::{Action, Choices, Group, Step, text::clean};
 use helios_core::{Epoch, ErrorCode, Hold, Problem, Result, StopToken, id::TaskId};
 use helios_fast::Takeover;
-use helios_platform::{Allowed, App, Element, Permission, Permissions, Role, State, Tree, Vault, window::is_own};
+use helios_platform::{Allowed, App, Element, MenuCommand, Permission, Permissions, Role, State, Tree, Vault, window::is_own};
 use std::{
     collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
@@ -109,6 +110,8 @@ pub(crate) struct Seat<'a> {
     drawn: Option<String>,
     /// The last action, and how often in a row it has done something else than was expected.
     in_a_row: (String, usize),
+    /// What the menus of an app offered when they were last read, with its process.
+    commands: (u32, Vec<MenuCommand>),
 }
 /// What came of the wish to work in an app.
 pub(crate) struct Sits<'a> {
@@ -279,6 +282,11 @@ fn in_words(scene: &Scene) -> String {
     scene.tree.window.as_ref().map(|window| format!("window \"{}\"\n", clean(&window.title))).unwrap_or_default() + &scene.outline()
 }
 
+/// Not those of a browser: they say nothing about the page, and list where the user has been.
+fn in_menus(app: &App, commands: &[MenuCommand], with_keys: bool) -> String {
+    if Group::of(&app.id.0) == Some(Group::Browser) { String::new() } else { offers::in_words(commands, with_keys) }
+}
+
 /// The apps that are open besides this one, by name.
 pub(crate) fn others(hand: &Hand, pid: u32) -> Vec<String> {
     let mut names: Vec<String> = hand.apps.running().into_iter().filter(|app| app.pid != pid).map(|app| clean(&app.name)).collect();
@@ -288,6 +296,20 @@ pub(crate) fn others(hand: &Hand, pid: u32) -> Vec<String> {
 }
 
 impl Screen {
+    /// Everything the menus of this app offer. Nothing if it may not be looked at.
+    fn commands(&self, app: &App) -> Vec<MenuCommand> {
+        let hand = &self.hand;
+        if app.pid == hand.own_pid || !hand.may_control(app) || hand.vault(app) != Vault::No {
+            return vec![];
+        }
+        hand.reader.menu_list(app).unwrap_or_default()
+    }
+
+    /// The same in words for the model, without the keys.
+    pub(crate) fn offers(&self, app: &App) -> String {
+        in_menus(app, &self.commands(app), false)
+    }
+
     /// One quiet look at an app, for reading ahead: nothing is asked for, nothing is shown and nothing is waited for. None if it may not be looked at.
     pub(crate) fn glance(&self, app: &App) -> Option<(Scene, String)> {
         let hand = &self.hand;
@@ -624,6 +646,7 @@ impl<'a> Seat<'a> {
             is_brief: false,
             drawn: None,
             in_a_row: (String::new(), 0),
+            commands: (0, vec![]),
         }
     }
 
@@ -933,6 +956,33 @@ impl Seat<'_> {
         Ok(words)
     }
 
+    /// What the app can do by its menus, in words for the model. All of it comes from the app.
+    pub(crate) fn offers(&mut self, with_keys: bool) -> String {
+        self.commands = (self.work.app.pid, self.screen.commands(&self.work.app));
+        in_menus(&self.work.app, &self.commands.1, with_keys)
+    }
+
+    /// Where the command stands that the model means with this. They are read anew if it is not among those that are known.
+    pub(crate) fn command(&mut self, path: &str) -> Option<Vec<String>> {
+        let find = |all: &[MenuCommand]| offers::meant(all, path).map(|one| one.path.clone());
+        let known = if self.commands.0 == self.work.app.pid { find(&self.commands.1) } else { None };
+        known.or_else(|| {
+            self.commands = (self.work.app.pid, self.screen.commands(&self.work.app));
+            find(&self.commands.1)
+        })
+    }
+
+    /// Whether the control with this name has a tick or is pressed in.
+    pub(crate) fn is_on(&self, label: &str) -> bool {
+        self.named(label).and_then(|id| self.scene()?.element(&id)).is_some_and(|element| element.states.contains(&State::On))
+    }
+
+    /// The same for what the menus offer, as it is now.
+    pub(crate) fn is_on_in_menus(&mut self, path: &str) -> bool {
+        self.commands = (self.work.app.pid, self.screen.commands(&self.work.app));
+        offers::meant(&self.commands.1, path).is_some_and(|one| one.is_on)
+    }
+
     /// What the control at this place of the list is called by, counted from one.
     pub fn id_at(&self, place: usize) -> String {
         self.now.as_ref().map_or_else(|| format!("e{place}"), |(scene, ..)| scene.id_at(place.saturating_sub(1)))
@@ -1064,6 +1114,10 @@ impl Seat<'_> {
             }
         };
         let step = named.as_ref().unwrap_or(step);
+        // By the name that stands in the menu, not by what the model has made of it.
+        let chosen = if let Action::Menu(path) = &step.action { self.command(&path.join(" > ")) } else { None };
+        let chosen = chosen.map(|path| Step { action: Action::Menu(path), expect: step.expect.clone() });
+        let step = chosen.as_ref().unwrap_or(step);
         self.pressed_role = if let Action::Click(on) = &step.action { scene.element(on).map(|element| element.role) } else { None };
         // The search field on the page of a new tab is only a picture of the one above.
         let is_new_tab = scene.tree.window.as_ref().is_some_and(|window| window.title.starts_with("New Tab"));

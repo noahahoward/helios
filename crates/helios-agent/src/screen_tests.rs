@@ -2344,6 +2344,98 @@ fn what_is_typed_into_an_open_menu_is_a_choice_and_is_checked() {
     assert!(b.asked()[1].contains("still says \\\"1\\\""), "{}", b.asked()[1]);
 }
 
+fn studio(name: &str, script: &[&str]) -> Bench {
+    let b = plans(name, vec![control(Role::Button, "Track 1", 0)], script);
+    let one = |path: &[&str], keys: &str| helios_platform::MenuCommand {
+        path: path.iter().map(|part| part.to_string()).collect(),
+        keys: keys.into(),
+        is_enabled: true,
+        is_on: false,
+    };
+    let mut world = b.screen.world();
+    let app = App { id: AppId("com.apple.garageband10".into()), name: "GarageBand".into(), ..world.tree.app.clone() };
+    (world.tree.app, world.front) = (app.clone(), app);
+    world.commands = vec![one(&["GarageBand", "About"], ""), one(&["Track", "New Tracks…"], "cmd+opt+n"), one(&["Record", "Count-in", "2 Bars"], "")];
+    drop(world);
+    b
+}
+
+/// The owner: "It needs to be smart enough to know what tools it has to make a song." What an app can do stands in its menus.
+#[test]
+fn knows_from_the_menus_what_an_app_can_do_and_chooses_there() {
+    let plan = in_one_go("It counts two bars.", &[r#"{"do":"menu","path":"Record > Count-in > 2 Bars"}"#], "done");
+    let b = studio("menus", &[&plan]);
+    b.screen.on_press("2 Bars", |world| world.tree.elements.push(control(Role::Text, "Two bars", 1)));
+    assert_eq!(from_here(&b, "I want two bars before it starts"), done("It counts two bars."));
+    assert!(b.screen.log().contains(&"press 2 bars".to_string()));
+    let asked = &b.asked()[0];
+    let (screen, _) = asked.split_once(" ends: the screen]").expect("it stands between the marks");
+    assert!(screen.contains("Track: New Tracks…\\n") && screen.contains("Record: Count-in > 2 Bars"), "{asked}");
+}
+
+#[test]
+fn a_menu_that_is_made_up_presses_nothing() {
+    let plan = in_one_go("It is open.", &[r#"{"do":"menu","path":"View > Keyboard"}"#], "done");
+    let gives_up = r#"{"kind":"use","say":"","steps":[],"then":"look"}"#;
+    let b = studio("menus-none", &[&plan, gives_up, &says("I cannot find it.")]);
+    assert_ne!(from_here(&b, "open the keyboard"), done("It is open."));
+    assert!(!b.screen.log().iter().any(|line| line.starts_with("press ")));
+    assert!(b.asked()[1].contains("nothing on the screen is called that"), "{}", b.asked()[1]);
+}
+
+/// The menus of a browser say nothing about the page, and list where the user has been.
+#[test]
+fn the_menus_of_a_browser_are_not_shown() {
+    let b = studio("menus-browser", &[&in_one_go("Pressed it.", &[r#"{"do":"click","label":"Track 1"}"#], "done")]);
+    b.screen.on_press("Track 1", |world| world.tree.elements.push(control(Role::Text, "Here", 1)));
+    b.screen.world().tree.app.id = AppId("com.brave.Browser".into());
+    from_here(&b, "press track 1");
+    assert!(!b.asked()[0].contains("New Tracks"), "{}", b.asked()[0]);
+}
+
+/// Seen on the real screen: "use the existing track, open the note editor" closed the editor, because it was open already.
+#[test]
+fn what_is_to_be_opened_and_is_open_is_left_alone() {
+    let by_menu = r#"{"do":"menu","path":"View > Editor"}"#;
+    let by_button = r#"{"do":"click","label":"Editors"}"#;
+    for (number, (step, words, is_on, presses)) in [
+        (by_menu, "use the existing track, open the note editor", true, false),
+        (by_button, "use the existing track, open the note editor", true, false),
+        (by_button, "open the note editor", false, true),
+        (by_button, "close the editors", true, true),
+        (by_button, "open the library and then press editors", true, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let b = studio(&format!("menus-on-{number}"), &[&in_one_go("Did it.", &[step], "done"), &says("Well.")]);
+        let mut world = b.screen.world();
+        let states = vec![if is_on { Is::On } else { Is::Off }];
+        let actions = vec![helios_platform::Action::Press];
+        world.tree.elements.push(Element { states, actions, ..control(Role::Checkbox, "Editors", 1) });
+        world.commands.push(helios_platform::MenuCommand { path: vec!["View".into(), "Editor".into()], keys: "e".into(), is_enabled: true, is_on });
+        drop(world);
+        b.screen.on_press("Editors", |world| world.find("Editors").unwrap().states.clear());
+        from_here(&b, words);
+        let (pressed, clicked) = (b.screen.log(), b.input.log());
+        assert_eq!(pressed.iter().any(|line| line.starts_with("press ")), presses, "{words}: {step} {pressed:?} {clicked:?}");
+        assert!(presses || clicked.is_empty(), "{words}: {step} {clicked:?}");
+    }
+}
+
+/// Where every action is decided on its own, the menus are known as well, and a name that is not written quite right is still found.
+#[test]
+fn step_by_step_it_knows_the_menus_as_well() {
+    let opens = r#"{"say":"","do":"open_app","name":"GarageBand"}"#;
+    let chooses = r#"{"say":"","do":"menu","path":["Track","New Tracks (cmd+opt+n)"],"expect":""}"#;
+    let mut b = studio("menus-steps", &[opens, chooses, &says("There it is.")]);
+    Arc::get_mut(&mut b.answers).expect("nothing runs yet").plans_ahead = false;
+    from_here(&b, "add a track");
+    let asked = b.asked();
+    assert!(asked.iter().any(|asked| asked.contains("Track: New Tracks… (cmd+opt+n)")), "{asked:?}");
+    assert!(b.screen.log().contains(&"press new tracks…".to_string()));
+}
+
 /// Seen on the real screen: "Closed the Hacker News tab", after a click on another tab. It was still open.
 #[test]
 fn a_click_on_a_tab_has_closed_nothing() {

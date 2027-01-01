@@ -474,6 +474,7 @@ impl Call<'_> {
         seat.see_from_now(screen.hand.allowance.permissions.state(Permission::Screen) == Allowed::All);
         seat.watch_window();
         let looked = seat.look(&|_| (), self.token);
+        let offers = if looked.is_ok() { seat.offers(true) } else { String::new() };
         let (jpeg, about) = seat.picture();
         seat.see_from_now(false);
         seat.swap(&mut self.inner.kept);
@@ -481,7 +482,7 @@ impl Call<'_> {
         self.did(Kind::Read, Some(name), if looked.is_ok() { End::Worked } else { End::Failed }, began);
         let words = looked.map_err(said)?;
         let words = words.replace(" and click_at.", ".");
-        let mut told = vec![Out::Text(format!("app: {}\n{words}{}", clean(&app.name), if jpeg.is_none() { about } else { "" }))];
+        let mut told = vec![Out::Text(format!("app: {}\n{words}{offers}{}", clean(&app.name), if jpeg.is_none() { about } else { "" }))];
         told.extend(jpeg.map(Out::Jpeg));
         Ok(told)
     }

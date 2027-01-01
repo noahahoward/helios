@@ -27,6 +27,7 @@ pub mod history;
 pub mod journal;
 mod looks;
 pub mod net;
+mod offers;
 mod pages;
 pub mod progress;
 pub mod scene;

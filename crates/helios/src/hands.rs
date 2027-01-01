@@ -388,6 +388,9 @@ impl ScreenReader for Only {
     fn set(&self, element: &Element, value: Value) -> helios_core::Result<()> {
         self.reader.set(element, value)
     }
+    fn menu_list(&self, app: &OtherApp) -> helios_core::Result<Vec<helios_platform::MenuCommand>> {
+        self.allow(app).and_then(|()| self.reader.menu_list(app))
+    }
     fn menu_item(&self, app: &OtherApp, path: &[String]) -> helios_core::Result<Option<Element>> {
         self.allow(app).and_then(|()| self.reader.menu_item(app, path))
     }

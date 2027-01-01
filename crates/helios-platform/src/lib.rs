@@ -42,6 +42,17 @@ pub struct App {
     pub id: AppId,
     pub name: String,
 }
+/// One item of a menu bar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MenuCommand {
+    /// From the title in the bar down to the item.
+    pub path: Vec<String>,
+    /// As a person would press it, such as "cmd+shift+k". Empty if there is none.
+    pub keys: String,
+    pub is_enabled: bool,
+    /// It has a tick, so it is on.
+    pub is_on: bool,
+}
 #[derive(Debug, Clone, PartialEq)]
 pub struct WindowRef {
     pub number: u64,
@@ -185,6 +196,10 @@ pub trait ScreenReader: Send + Sync {
     fn look_again(&self, element: &Element) -> Option<Element>;
     fn perform(&self, element: &Element, action: Action) -> Result<()>;
     fn set(&self, element: &Element, value: Value) -> Result<()>;
+    /// Everything the menu bar of this app offers, without opening a menu. That is what the app can do, in its own words.
+    fn menu_list(&self, _app: &App) -> Result<Vec<MenuCommand>> {
+        Ok(vec![])
+    }
     /// The item of the menu bar with this path, whether the menu is open or not. None if there is none.
     fn menu_item(&self, app: &App, path: &[String]) -> Result<Option<Element>>;
     /// After a right click: remembers the menu that has opened there, so that `read` finds it. False if there is none.

@@ -445,6 +445,13 @@ pub fn read() -> Result<(), Box<dyn Error>> {
             }
             report += "\n";
         }
+        let start = Instant::now();
+        let menus = reader.menu_list(&app).unwrap_or_default();
+        report += &format!("## {name}: {} menu items in {} ms\n", menus.len(), start.elapsed().as_millis());
+        for one in &menus {
+            let (off, on) = (if one.is_enabled { "" } else { " (off)" }, if one.is_on { " (on)" } else { "" });
+            report += &format!("{}  [{}]{off}{on}\n", one.path.join(" > "), one.keys);
+        }
         let mut times = vec![];
         let tree = loop {
             let start = Instant::now();

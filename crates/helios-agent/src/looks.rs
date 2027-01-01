@@ -92,6 +92,21 @@ pub(crate) fn orders(wish: &str) -> Vec<String> {
     wish.split(". ").filter_map(first).collect()
 }
 
+/// "Open the note editor" and a button "Editors": whoever says so wants it open, and not closed if it is open already.
+pub(crate) fn wants_open(wish: &str, name: &str) -> bool {
+    const OPENS: [&str; 5] = ["open", "show", "display", "enable", "activate"];
+    const CLOSES: [&str; 7] = ["close", "hide", "off", "disable", "toggle", "stop", "away"];
+    let wish = wish.to_lowercase().replace(" then ", ". ").replace(" and ", ". ").replace(['!', '?', ',', ';', '\n'], ". ");
+    let name = name.rsplit('>').next().unwrap_or_default().to_lowercase();
+    let is_same = |one: &str, other: &str| one.chars().count() >= 4 && other.chars().count() >= 4 && (one.starts_with(other) || other.starts_with(one));
+    wish.split(". ").any(|part| {
+        let all: Vec<&str> = words(part).collect();
+        let says = |list: &[&str]| all.iter().any(|word| list.contains(word));
+        let opens = says(&OPENS) || says(&["turn", "switch"]) && says(&["on"]);
+        opens && !says(&CLOSES) && words(&name).any(|one| all.iter().any(|word| is_same(one, word)))
+    })
+}
+
 /// "I mean play it. Hit the play button": one of the sentences is an order that words alone cannot fulfil.
 pub(crate) fn needs_hands(wish: &str) -> bool {
     orders(wish).iter().any(|order| HANDS.contains(&order.as_str()))
@@ -564,6 +579,25 @@ pub(crate) fn speaks_of_the_screen(answer: &str, app: &App) -> bool {
 mod tests {
     use super::*;
     use helios_platform::AppId;
+
+    #[test]
+    fn knows_what_is_to_be_open() {
+        for (wish, name) in
+            [("use the existing track, open the note editor", "View > Editor"), ("Show me the library", "Library"), ("turn on the metronome", "Metronome")]
+        {
+            assert!(wants_open(wish, name), "{wish}");
+        }
+        for (wish, name) in [
+            ("close the editor", "Editor"),
+            ("turn off the metronome", "Metronome"),
+            ("open the library and then press editors", "Editors"),
+            ("show or hide the library", "Library"),
+            ("open mail", "Editors"),
+            ("press record", "Record"),
+        ] {
+            assert!(!wants_open(wish, name), "{wish}");
+        }
+    }
 
     #[test]
     fn knows_who_asks_to_be_shown_and_who_wants_it_done() {

@@ -71,6 +71,15 @@ const SCHEMA: &str = r#"{"anyOf":[
 {"type":"object","properties":{"do":{"type":"string","enum":["scroll"]},"to":{"type":"string","enum":["up","down"]},"pages":{"type":"integer","minimum":1,"maximum":9}},"required":["do","to","pages"],"additionalProperties":false}
 ]}},"then":{"type":"string","enum":["done","look","tell","ask"]}},"required":["kind","say","steps","then"],"additionalProperties":false}
 ]}"#;
+/// Only for an app whose menus are known. To all others nothing is said of menus, or the model would choose from some that it has made up.
+const ABOUT_MENUS: &str = r#"
+This app says in its menus what it can do, so look there first: one of these is better than several clicks. For them there is one more step:
+{"do":"menu","path":"View > Show Sidebar"} chooses one by its words as they stand there.
+What is marked (on) is open or switched on already, and choosing it again would close it."#;
+const MENU_RULE: &str = r#"menu ::= "{\"do\":\"menu\",\"path\":\"" text "\"}"
+"#;
+const MENU_SCHEMA: &str = r#"{"type":"object","properties":{"do":{"type":"string","enum":["menu"]},"path":{"type":"string","minLength":1,"maxLength":200}},"required":["do","path"],"additionalProperties":false},
+"#;
 const START: &str = r#"{"kind":""#;
 const LONGEST: u32 = 600;
 /// So long a control may take to appear after the step before it.
@@ -93,11 +102,22 @@ const A_LIST: usize = 3;
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Planned {
     Click(String),
-    Type { into: String, text: String },
-    Press { keys: Combo, times: u8 },
+    /// One of the things the menus offer, as the model has written it.
+    Menu(String),
+    Type {
+        into: String,
+        text: String,
+    },
+    Press {
+        keys: Combo,
+        times: u8,
+    },
     OpenApp(String),
     OpenPage(String),
-    Scroll { to: Side, pages: u8 },
+    Scroll {
+        to: Side,
+        pages: u8,
+    },
 }
 
 /// The steps one after the other, as they become known. As soon as something is wrong with the plan none of the rest comes, also if it waits already.
@@ -116,14 +136,16 @@ impl Planned {
     /// Whether it may be done before all of the plan is there. What types, presses keys or goes to a page waits until the whole was read and makes sense.
     /// A click is judged like any other, with its card if it needs one.
     fn may_begin(&self) -> bool {
-        matches!(self, Self::Click(_) | Self::OpenApp(_) | Self::Scroll { .. })
+        matches!(self, Self::Click(_) | Self::Menu(_) | Self::OpenApp(_) | Self::Scroll { .. })
     }
 
     /// Whether this can close something.
     fn closes(&self) -> bool {
         match self {
             Self::Press { keys, .. } => matches!(keys.to_string().as_str(), "cmd+w" | "cmd+q" | "cmd+shift+w"),
-            Self::Click(label) => label.to_lowercase().split(|sign: char| !sign.is_alphabetic()).any(|word| matches!(word, "close" | "quit" | "remove" | "x")),
+            Self::Click(label) | Self::Menu(label) => {
+                label.to_lowercase().split(|sign: char| !sign.is_alphabetic()).any(|word| matches!(word, "close" | "quit" | "remove" | "x"))
+            }
             _ => false,
         }
     }
@@ -139,7 +161,7 @@ impl Planned {
     /// For the model and for the log. What is typed is not repeated.
     fn words(&self) -> String {
         match self {
-            Self::Click(label) => format!("\"{label}\""),
+            Self::Click(label) | Self::Menu(label) => format!("\"{label}\""),
             Self::Type { into, .. } if into.is_empty() => "a field to type into".into(),
             Self::Type { into, .. } => format!("the field \"{into}\""),
             Self::Scroll { .. } => "something to scroll".into(),
@@ -180,6 +202,7 @@ pub(super) fn read(reply: &str) -> Option<Plan> {
         let Json::Object(members) = json else { return None };
         let (fields, planned): (&[&str], Planned) = match json.get("do")?.as_str()? {
             "click" => (&["label"], Planned::Click(text(json, "label", 1..=200)?)),
+            "menu" => (&["path"], Planned::Menu(text(json, "path", 1..=200)?)),
             "type" => (&["into", "text"], Planned::Type { into: text(json, "into", 0..=80)?, text: text(json, "text", 1..=200)? }),
             "press" => (&["keys", "times"], Planned::Press { keys: Combo::parse(&text(json, "keys", 1..=40)?)?, times: small(json, "times")? }),
             "open_app" => (&["name"], Planned::OpenApp(text(json, "name", 1..=200)?)),
@@ -274,12 +297,25 @@ fn opposite(label: &str) -> Option<&'static str> {
     PAIRS.iter().find_map(|(one, other)| if first == *one { Some(*other) } else { (first == *other).then_some(*one) })
 }
 
+/// The form of the reply, with a step for the menus if there are any.
+fn form(offers: &str) -> Form {
+    if offers.is_empty() {
+        return Form { start: START.into(), rules: GRAMMAR.into(), schema: SCHEMA.into() };
+    }
+    let rules = GRAMMAR.replacen("step ::= click |", "step ::= click | menu |", 1) + MENU_RULE;
+    let first = r#""items":{"anyOf":[
+"#;
+    Form { start: START.into(), rules, schema: SCHEMA.replacen(first, &format!("{first}{MENU_SCHEMA}"), 1) }
+}
+
 /// What the model is shown before it hears what is wanted. The same for the same window, so that the engine has to read it only once.
-fn shown(app: &str, others: &[String], window: &str, mark: &str) -> [Message; 3] {
+/// What the menus offer comes last, because it changes while the window stays the same.
+fn shown(app: &str, others: &[String], (window, offers): (&str, &str), mark: &str) -> [Message; 3] {
+    let about = if offers.is_empty() { "" } else { ABOUT_MENUS };
     let others = if others.is_empty() { String::new() } else { format!("other apps that run: {}\n", others.join(", ")) };
     [
         Message::new(Speaker::System, RULES),
-        Message::new(Speaker::User, format!("[{mark} begins: the screen now]\napp in front: {app}\n{window}{others}[{mark} ends: the screen]")),
+        Message::new(Speaker::User, format!("[{mark} begins: the screen now]\napp in front: {app}\n{window}{others}{offers}[{mark} ends: the screen]{about}")),
         Message::new(Speaker::Model, "I see it."),
     ]
 }
@@ -302,6 +338,8 @@ pub(super) struct Ahead {
     pid: u32,
     place: (String, String, String),
     window: String,
+    /// What the menus of the app offer.
+    offers: String,
     others: Vec<String>,
     /// No page can know it, so none can pretend that the screen ends and the user speaks. It stays the same for one reading, or the engine
     /// would have to read all of it again.
@@ -309,15 +347,22 @@ pub(super) struct Ahead {
 }
 
 impl Ahead {
-    fn of(scene: &Scene, window: &str, others: Vec<String>) -> Self {
+    fn of(scene: &Scene, window: &str, offers: String, others: Vec<String>) -> Self {
         let (title, address) = scene.whereabouts();
         Self {
             pid: scene.tree.app.pid,
             place: (title, address, scene.page_in_front().to_string()),
             window: plain(window),
+            offers,
             others,
             mark: helios_core::id::TaskId::new().0,
         }
+    }
+
+    /// For an app whose window cannot be read.
+    fn unseen(seat: &Seat) -> Self {
+        let mark = helios_core::id::TaskId::new().0;
+        Self { pid: 0, place: Default::default(), window: UNSEEN.into(), offers: String::new(), others: seat.others(), mark }
     }
 
     /// Still the same window and page, but for small things that change all the time, such as a clock. What is pressed is looked up in the window as it
@@ -413,17 +458,17 @@ impl Answers {
                     break;
                 }
             };
-            self.has_seen(&window);
+            let offers = if seat.scene().is_some() { seat.offers(false) } else { String::new() };
+            self.has_seen(&format!("{window}{offers}"));
             seat.work.private = self.private();
-            let mut now = seat.scene().map(|scene| Ahead::of(scene, &window, seat.others()));
+            let mut now = seat.scene().map(|scene| Ahead::of(scene, &window, offers.clone(), seat.others()));
             // The engine has read this one already.
             if let Some(ahead) = lock(&self.ahead).take().filter(|ahead| now.as_ref().is_some_and(|now| ahead.is_still(now))) {
                 was_read = true;
-                now = Some(ahead);
+                now = Some(Ahead { offers, ..ahead }); // what is switched on may have changed
             }
-            let (others, text, mark) =
-                now.map_or_else(|| (seat.others(), UNSEEN.to_string(), helios_core::id::TaskId::new().0), |now| (now.others, now.window, now.mark));
-            let mut messages = shown(&clean(&seat.work.app.name), &others, &text, &mark).to_vec();
+            let now = now.unwrap_or_else(|| Ahead::unseen(seat));
+            let mut messages = shown(&clean(&seat.work.app.name), &now.others, (&now.window, &now.offers), &now.mark).to_vec();
             let so_far = if done.is_empty() {
                 String::new()
             } else {
@@ -434,7 +479,7 @@ impl Answers {
                 )
             };
             messages.push(Message::new(Speaker::User, format!("{before}The user says: {order}{so_far}")));
-            let form = Form { start: START.into(), rules: GRAMMAR.into(), schema: SCHEMA.into() };
+            let form = form(&now.offers);
             let looked = began.elapsed();
             // The first step is carried out while the model still writes the next one.
             let (give, steps) = mpsc::channel::<Planned>();
@@ -557,12 +602,13 @@ impl Answers {
                 && engine.is_ready()
                 && let Some((scene, window)) = screen.glance(app)
             {
-                let now = Ahead::of(&scene, &window, crate::screen::others(&screen.hand, app.pid));
+                let mut now = Ahead::of(&scene, &window, String::new(), crate::screen::others(&screen.hand, app.pid));
                 if !lock(&self.ahead).as_ref().is_some_and(|ahead| ahead.is_still(&now)) {
-                    let mut messages = shown(&clean(&app.name), &now.others, &now.window, &now.mark).to_vec();
+                    now.offers = screen.offers(app);
+                    let mut messages = shown(&clean(&app.name), &now.others, (&now.window, &now.offers), &now.mark).to_vec();
+                    let form = form(&now.offers);
                     messages.push(Message::new(Speaker::User, "The user says:"));
                     *lock(&self.ahead) = Some(now);
-                    let form = Form { start: START.into(), rules: GRAMMAR.into(), schema: SCHEMA.into() };
                     if goes_on() {
                         _ = engine.ask(&messages, 1, &form, (&self.signal, stop), &mut |_| ());
                     }
@@ -618,6 +664,19 @@ impl Answers {
                 let here = seat.page_in_front().unwrap_or_default();
                 if before.iter().any(|(page, word)| *page == here && word == other) {
                     self.journal.note("helios", || format!("leaves it at \"{other}\", which this order has brought about"));
+                    continue;
+                }
+            }
+            // "Open the editor", and it is open: a second press would close it.
+            if let Planned::Click(name) | Planned::Menu(name) = planned
+                && looks::wants_open(by_user, name)
+            {
+                if seat.scene().is_none() {
+                    self.has_seen(&seat.look(report, stop)?);
+                }
+                if if matches!(planned, Planned::Menu(_)) { seat.is_on_in_menus(name) } else { seat.is_on(name) } {
+                    self.journal.note("helios", || format!("\"{name}\" is on already"));
+                    done.push(format!("You wanted to press \"{name}\", but it is on already and nothing had to be pressed: done."));
                     continue;
                 }
             }
@@ -852,7 +911,7 @@ fn target(seat: &Seat, planned: &Planned) -> Option<String> {
 }
 
 /// The step as an action on what is on the screen now. Several for a text that has to be entered key by key. None if what it needs is not there yet.
-fn bound(seat: &Seat, planned: &Planned) -> Option<Vec<(Action, Option<String>)>> {
+fn bound(seat: &mut Seat, planned: &Planned) -> Option<Vec<(Action, Option<String>)>> {
     Some(match planned {
         Planned::Click(label) => {
             let id = seat.named(label).or_else(|| if seat.is_named_exactly(label) { None } else { seat.word(label) });
@@ -867,6 +926,7 @@ fn bound(seat: &Seat, planned: &Planned) -> Option<Vec<(Action, Option<String>)>
                 keys.into_iter().map(|on| (Action::Click(on), None)).collect()
             }
         },
+        Planned::Menu(path) => vec![(Action::Menu(seat.command(path)?), None)],
         Planned::Press { keys, times } => vec![(Action::Press { keys: keys.clone(), times: *times }, None)],
         Planned::Scroll { to, pages } => vec![(Action::Scroll { on: seat.scrollable()?, to: *to, pages: *pages }, None)],
         Planned::OpenApp(_) | Planned::OpenPage(_) => return None,

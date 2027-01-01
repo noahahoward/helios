@@ -1,8 +1,8 @@
 //! A screen with one window that does what the test says, also at the worst moment.
 use helios_core::{ErrorCode, Point, Problem, Rect, Result};
 use helios_platform::{
-    Action, App, AppId, Apps, Element, Limits, NativeElement, Recheck, Role, ScreenReader, State, Surroundings, Tree, Value, Vault, WindowMark, WindowRef,
-    WindowThere,
+    Action, App, AppId, Apps, Element, Limits, MenuCommand, NativeElement, Recheck, Role, ScreenReader, State, Surroundings, Tree, Value, Vault, WindowMark,
+    WindowRef, WindowThere,
 };
 use std::{
     path::{Path, PathBuf},
@@ -74,6 +74,8 @@ pub struct World {
     pub is_waking: bool,
     /// What the whole page says. It can be read once something of the page is listed.
     pub says: String,
+    /// What the menu bar of the app of `tree` offers.
+    pub commands: Vec<MenuCommand>,
     pub log: Vec<String>,
     /// What happens when a control with this name is pressed.
     pub on_press: Vec<(String, Change)>,
@@ -163,6 +165,7 @@ impl FakeScreen {
             asleep: None,
             is_waking: false,
             says: String::new(),
+            commands: vec![],
             log: vec![],
             on_press: vec![],
             before_read: vec![],
@@ -290,6 +293,10 @@ impl ScreenReader for FakeScreen {
             }
         }
         Ok(())
+    }
+    fn menu_list(&self, app: &App) -> Result<Vec<MenuCommand>> {
+        let world = self.world();
+        Ok(if app.pid == world.tree.app.pid { world.commands.clone() } else { vec![] })
     }
     fn menu_item(&self, _: &App, path: &[String]) -> Result<Option<Element>> {
         let last = path.last().cloned().unwrap_or_default();

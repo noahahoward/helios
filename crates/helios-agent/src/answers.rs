@@ -1190,7 +1190,8 @@ impl Answers {
                     Ok(window) => {
                         // From here on everything counts as something from outside, before the model has read a word of it.
                         outside = true;
-                        self.has_seen(&window);
+                        let offers = sits.offers(true);
+                        self.has_seen(&format!("{window}{offers}"));
                         read.page(&window);
                         seen = Some((sits.work.app.name.clone(), window.clone()));
                         let (picture, about) = sits.picture();
@@ -1220,7 +1221,7 @@ impl Answers {
                         let path =
                             if screen::names_a_path(&by_user) { "open_path (path) opens the file or folder the user has named by its path.\n" } else { "" };
                         let hint = screen::hint(&sits.work.app).to_string() + path;
-                        let rest = format!("{window}\n[{mark} ends]\n{hint}{about}{more}{}", wanted(&by_user, said_before, from_here));
+                        let rest = format!("{window}{offers}\n[{mark} ends]\n{hint}{about}{more}{}", wanted(&by_user, said_before, from_here));
                         match picture {
                             Some(picture) => show_more(&mut now, &begins, picture, rest),
                             None => say_more(&mut now, &(begins + &rest)),

@@ -54,6 +54,8 @@ fn takes_no_plan_that_goes_beyond_the_form() {
         with(r#"{"do":"scroll","to":"sideways","pages":1}"#, "done"),
         with(r#"{"do":"open_url","url":"file:///etc"}"#, "done"),
         with(r#"{"do":"open_app","name":"Mail","force":true}"#, "done"),
+        with(r#"{"do":"menu","path":""}"#, "done"),
+        with(r#"{"do":"menu","path":"File > Save","label":"x"}"#, "done"),
         format!(r#"{{"kind":"use","say":"{long}","steps":[],"then":"done"}}"#),
     ] {
         assert_eq!(read(&wrong), None, "{wrong}");
@@ -66,6 +68,20 @@ fn the_schema_says_what_a_step_is() {
     for word in ["click", "type", "press", "open_app", "open_url", "scroll", "talk", "game", "maxItems", "^https://", "\"then\""] {
         assert!(schema.contains(word), "{word}");
     }
+}
+
+/// Without a list of menus nothing is said of them, or the model would choose from some that it has made up.
+#[test]
+fn a_step_for_the_menus_is_offered_only_where_they_are_known() {
+    let (with, without) = (form("File: New (cmd+n)\n"), form(""));
+    let schema = |form: &Form| Json::parse(form.schema.as_bytes()).expect("it is JSON").to_string();
+    assert!(with.rules.contains("click | menu | type") && with.rules.contains("\nmenu ::=") && schema(&with).contains("\"path\""));
+    assert!(!without.rules.contains("menu") && !schema(&without).contains("\"path\""));
+    let words = |offers: &str| match &shown("Notes", &[], ("window \"A\"\n", offers), "task_a")[1].parts[..] {
+        [helios_engine::Part::Text(text)] => text.clone(),
+        _ => String::new(),
+    };
+    assert!(words("File: New (cmd+n)\n").contains("[task_a ends: the screen]\nThis app says in its menus") && !words("").contains("menus"));
 }
 
 /// The first step can begin while the model still writes the second. Only what is complete counts, and nothing if it is for something else.

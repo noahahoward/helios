@@ -3,7 +3,7 @@
 use crate::{capture::asks_to_be_left_alone, ffi::*};
 use helios_core::{ErrorCode, Point, Problem, Rect, Result};
 use helios_platform::{
-    Action, App, Element, Limits, NativeElement, Recheck, Role, ScreenReader, State, Tree, Value, Vault, WindowMark, WindowRef, WindowThere,
+    Action, App, Element, Limits, MenuCommand, NativeElement, Recheck, Role, ScreenReader, State, Tree, Value, Vault, WindowMark, WindowRef, WindowThere,
     tree::{self, Context, EVERYWHERE, Source, Thing},
     vaults,
     window::Area,
@@ -93,6 +93,40 @@ fn text(value: &Answer) -> Option<String> {
 }
 fn flag(value: &Answer) -> Option<bool> {
     value.as_ref()?.downcast_ref::<CFBoolean>().map(CFBoolean::as_bool)
+}
+/// The shortcut of a menu item as it is pressed. The system says which keys are held by leaving out the command key with a bit of its own.
+fn shortcut(letter: Option<&str>, held: Option<f64>, key: Option<f64>) -> String {
+    /// Not in the headers: the key with the globe is held as well. No one here can press that.
+    const GLOBE: u32 = 16;
+    const KEYS: [(u32, &str); 15] = [
+        (36, "return"),
+        (48, "tab"),
+        (49, "space"),
+        (51, "delete"),
+        (53, "esc"),
+        (76, "enter"),
+        (115, "home"),
+        (116, "pageup"),
+        (117, "forwarddelete"),
+        (119, "end"),
+        (121, "pagedown"),
+        (123, "left"),
+        (124, "right"),
+        (125, "down"),
+        (126, "up"),
+    ];
+    let of_key = key.and_then(|key| KEYS.iter().find(|(code, _)| f64::from(*code) == key)).map(|(_, name)| (*name).to_string());
+    let of_letter =
+        letter.map(str::trim).filter(|letter| letter.chars().count() == 1 && letter.chars().all(|letter| letter.is_ascii_graphic())).map(str::to_lowercase);
+    let space = letter.filter(|letter| *letter == " ").map(|_| "space".to_string());
+    let Some(name) = of_key.or(of_letter).or(space) else { return String::new() };
+    let held = held.unwrap_or_default() as u32;
+    let has = |bit: u32| held & bit != 0;
+    if has(GLOBE) {
+        return String::new();
+    }
+    let parts = [(!has(8), "cmd+"), (has(1), "shift+"), (has(2), "opt+"), (has(4), "ctrl+")];
+    parts.iter().filter(|(is_held, _)| *is_held).map(|(_, name)| *name).collect::<String>() + &name
 }
 fn number(value: &Answer) -> Option<f64> {
     value.as_ref()?.downcast_ref::<CFNumber>()?.as_f64()
@@ -1579,6 +1613,37 @@ impl ScreenReader for MacReader {
         None
     }
 
+    fn menu_list(&self, app: &App) -> Result<Vec<MenuCommand>> {
+        const MOST: usize = 600;
+        const DEEP: usize = 4;
+        fn below(item: &Ax) -> Vec<Ax> {
+            item.all("AXChildren", 1).first().map(|menu| menu.all("AXChildren", 200)).unwrap_or_default()
+        }
+        fn walk(item: &Ax, before: &[String], end: Instant, all: &mut Vec<MenuCommand>) {
+            if all.len() >= MOST || before.len() >= DEEP || Instant::now() > end {
+                return;
+            }
+            let names = ["AXTitle", "AXEnabled", "AXMenuItemMarkChar", "AXMenuItemCmdChar", "AXMenuItemCmdModifiers", "AXMenuItemCmdVirtualKey"];
+            let Ok([title, enabled, mark, letter, held, key]) = item.ask(names) else { return };
+            let Some(title) = text(&title).map(|title| title.trim().to_string()).filter(|title| !title.is_empty()) else { return };
+            let path: Vec<String> = before.iter().cloned().chain([title]).collect();
+            let inside = below(item);
+            if inside.is_empty() {
+                let keys = shortcut(text(&letter).as_deref(), number(&held), number(&key));
+                all.push(MenuCommand { path, keys, is_enabled: flag(&enabled) != Some(false), is_on: text(&mark).is_some_and(|mark| !mark.is_empty()) });
+            } else {
+                inside.iter().for_each(|one| walk(one, &path, end, all));
+            }
+        }
+        let Some(root) = Ax::app(app.pid) else { return Ok(vec![]) };
+        let [bar] = root.ask(["AXMenuBar"]).map_err(|status| problem(status, &app.name))?;
+        let Some(titles) = ax(&bar).map(|bar| bar.all("AXChildren", 40)) else { return Ok(vec![]) };
+        let (mut all, end) = (vec![], Instant::now() + std::time::Duration::from_secs(3));
+        // The first one is that of the system.
+        titles.iter().skip(1).for_each(|title| walk(title, &[], end, &mut all));
+        Ok(all)
+    }
+
     fn menu_item(&self, app: &App, path: &[String]) -> Result<Option<Element>> {
         let Some(root) = Ax::app(app.pid) else { return Ok(None) };
         let [bar] = root.ask(["AXMenuBar"]).map_err(|status| problem(status, &app.name))?;
@@ -1729,6 +1794,24 @@ impl ScreenReader for MacReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The system leaves out the command key with a bit of its own, and tells arrows by the number of their key.
+    #[test]
+    fn a_shortcut_is_told_as_it_is_pressed() {
+        for (letter, held, key, is) in [
+            (Some("N"), 0.0, None, "cmd+n"),
+            (Some("N"), 3.0, None, "cmd+shift+opt+n"),
+            (Some("E"), 8.0, None, "e"),
+            (Some("F"), 12.0, None, "ctrl+f"),
+            (Some("F"), 28.0, None, ""),
+            (None, 0.0, Some(126.0), "cmd+up"),
+            (Some(" "), 8.0, None, "space"),
+            (Some("🎤"), 8.0, None, ""),
+            (None, 0.0, None, ""),
+        ] {
+            assert_eq!(shortcut(letter, Some(held), key), is, "{letter:?} {held} {key:?}");
+        }
+    }
 
     /// Seen with TextEdit: a new document was never sure, so Helios asked before it wrote a word into it.
     #[test]
