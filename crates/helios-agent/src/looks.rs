@@ -3,7 +3,7 @@
 use helios_platform::App;
 
 /// What nobody can do by saying something.
-const HANDS: [&str; 36] = [
+pub(crate) const HANDS: [&str; 36] = [
     "dismiss", "accept", "reject", "click", "press", "hit", "tap", "open", "close", "play", "pause", "stop", "resume", "scroll", "type", "select", "move",
     "mute", "unmute", "launch", "switch", "turn", "lower", "raise", "drag", "refresh", "reload", "skip", "send", "delete", "undo", "copy", "paste", "save",
     "zoom", "submit",

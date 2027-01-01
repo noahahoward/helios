@@ -76,6 +76,7 @@ pub fn speaks(setting: SpokenReplies, reply: Reply, was_spoken: bool) -> bool {
 
 /// Without the signs that are only there for the eye. Links and code are named, not read out.
 pub fn readable(answer: &str) -> String {
+    let answer = &without_sources(answer);
     let (mut lines, mut is_code) = (vec![], false);
     for line in answer.lines().map(str::trim) {
         if line.starts_with("```") || line.starts_with("~~~") {
@@ -88,6 +89,27 @@ pub fn readable(answer: &str) -> String {
         }
     }
     lines.join("\n")
+}
+
+/// An answer from research has the numbers of its sources behind its sentences and a list of them under it. Both are for the eye: a listener
+/// only hears that the list is there. An answer without such a list stays as it is.
+fn without_sources(answer: &str) -> String {
+    let is_number = |text: &str| !text.is_empty() && text.chars().all(|sign| sign.is_ascii_digit());
+    let is_entry = |line: &str| line.trim().strip_prefix('[').and_then(|line| line.split_once("] ")).is_some_and(|(number, _)| is_number(number));
+    let lines: Vec<&str> = answer.lines().collect();
+    let begins = lines.iter().rposition(|line| line.trim() == "Sources:");
+    let Some(begins) = begins.filter(|at| at + 1 < lines.len() && lines[at + 1..].iter().all(|line| is_entry(line))) else { return answer.into() };
+    let mut body = lines[..begins].join("\n");
+    // From the end, so that the places before stay where they are.
+    let opens: Vec<usize> = body.match_indices('[').map(|(at, _)| at).collect();
+    for open in opens.into_iter().rev() {
+        let Some(close) = body[open..].find(']').map(|close| open + close) else { continue };
+        if is_number(&body[open + 1..close]) {
+            let from = body[..open].trim_end_matches(' ').len();
+            body.replace_range(from..=close, "");
+        }
+    }
+    format!("{}\nThe sources are on the screen.", body.trim_end())
 }
 
 fn without_bullet(line: &str) -> &str {
@@ -222,6 +244,15 @@ mod tests {
             ("Ärger [mit] Ümlauten 🎉", "Ärger [mit] Ümlauten 🎉"),
         ] {
             assert_eq!(readable(answer), expected, "{answer}");
+        }
+    }
+
+    #[test]
+    fn the_sources_of_research_are_not_read_out() {
+        let answer = "It runs 80 km [1]. It weighs 21 kg. [2][13]\n\nSources:\n[1] Volt test (example.com)\n[2] Volt again (example.org)";
+        assert_eq!(readable(answer), "It runs 80 km. It weighs 21 kg.\nThe sources are on the screen.");
+        for other in ["Take a[0] or press [1].", "Sources:\nThe library, and a book [2]."] {
+            assert_eq!(readable(other), other, "no list of research");
         }
     }
 

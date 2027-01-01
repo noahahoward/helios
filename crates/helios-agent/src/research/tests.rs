@@ -1,6 +1,8 @@
 use super::*;
 
-const WANTED: [&str; 27] = [
+const WANTED: [&str; 29] = [
+    "compare the Brompton and the Tern and tell me which folds smaller",
+    "research heat pumps and show me where you got it",
     "find out which laptop is best for my daughter",
     "Research the best electric bikes for commuting",
     "research heat pumps",
@@ -30,7 +32,19 @@ const WANTED: [&str; 27] = [
     "research this year's best headphones",
 ];
 
-const OTHER: [&str; 40] = [
+const OTHER: [&str; 52] = [
+    "how many pages does the lease have",
+    "how many reviews do I have",
+    "read the first two pages",
+    "find the last few pages of the report",
+    "compare the two contracts and tell me which is better",
+    "compare both and tell me which is cheaper",
+    "research laptops and close Mail",
+    "research laptops and call Sam",
+    "research laptops and share it with Sam",
+    "research laptops and start a timer",
+    "research laptops and snap Brave to the left",
+    "research laptops then show Mail",
     "compare the price here with other shops",
     "compare my salary with the average in Lisbon",
     "compare example.com and example.org in the browser",
@@ -163,4 +177,11 @@ fn numbers_of_no_source_go_and_the_sources_stand_below() {
     assert_eq!(footer("It is far [2].", &two_sources()), "Sources:\n[2] B (b.org)");
     assert_eq!(footer("Nothing named.", &two_sources()), "Sources:\n[1] A (a.com)\n[2] B (b.org)");
     assert!(listed(&two_sources()).starts_with("[1] A (a.com)\nThe range is 80 km."));
+}
+
+#[test]
+fn a_part_of_a_site_is_no_other_site() {
+    let found = vec![page("a", "https://sport.ard.de/a", "one"), page("b", "https://ard.de/b", "two"), page("c", "https://news.bbc.co.uk/c", "three")];
+    let sites: Vec<_> = sources(&[found]).into_iter().map(|source| source.site).collect();
+    assert_eq!(sites, ["ard.de", "ard.de", "bbc.co.uk"]);
 }

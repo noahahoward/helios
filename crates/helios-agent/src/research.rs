@@ -1,6 +1,6 @@
 //! Research over several sources, as far as it needs no model and no search: which wishes are meant, the questions a model has
 //! written, the numbered list of sources and what an answer has to hold. Whoever runs it is in `answers`.
-use crate::checks;
+use crate::{checks, looks};
 use helios_actions::text::{clean, words};
 use helios_core::Json;
 use std::collections::HashSet;
@@ -22,10 +22,11 @@ const MOST_OF_ONE: usize = 1200;
 /// So long a wish is about something else, such as a text that was pasted.
 const LONGEST_WISH: usize = 300;
 const POLITE: [&str; 11] = ["hey", "hi", "helios", "ok", "okay", "please", "now", "so", "then", "also", "just"];
-/// What begins a second order. Research would leave it undone, so such a wish goes the ordinary way, where all of it is seen.
-const SECOND: [&str; 31] = [
-    "open", "write", "send", "save", "email", "mail", "put", "add", "make", "create", "set", "remind", "type", "post", "paste", "copy", "buy", "order", "book",
-    "download", "install", "play", "remember", "note", "delete", "print", "message", "text", "schedule", "draft", "turn",
+/// What begins a second order, beside what only hands can do. Research would leave it undone, so such a wish goes the ordinary way, where all of it
+/// is seen.
+const SECOND: [&str; 32] = [
+    "write", "email", "mail", "put", "add", "make", "create", "set", "remind", "post", "buy", "order", "book", "download", "install", "remember", "note",
+    "print", "message", "text", "schedule", "draft", "call", "share", "start", "go", "snap", "maximize", "rename", "forward", "hide", "show",
 ];
 /// Things of the user's own, on this computer.
 const OWN: [&str; 30] = [
@@ -66,6 +67,8 @@ const THAT_ONE: [&str; 17] =
 /// Who names one of these wants something done in it.
 const BROWSERS: [&str; 7] = ["browser", "safari", "chrome", "brave", "firefox", "edge", "arc"];
 const DOMAINS: [&str; 7] = ["com", "org", "net", "io", "de", "uk", "app"];
+/// Before the two letters of a country, these belong to no one site.
+const SHARED: [&str; 7] = ["co", "com", "org", "net", "gov", "ac", "edu"];
 const ENDINGS: [&str; 10] = ["txt", "pdf", "docx", "xlsx", "pptx", "csv", "png", "jpg", "md", "zip"];
 /// "Research folder", "research paper": a thing and no order.
 const THINGS: [&str; 16] = [
@@ -155,7 +158,9 @@ pub(crate) fn wanted(request: &str) -> bool {
     let at = |place: usize| words.get(place).map_or("", String::as_str);
     let is_second = |clause: &[String]| {
         let clause: Vec<_> = clause.iter().map(String::as_str).skip_while(|word| matches!(*word, "and" | "then" | "please" | "also")).collect();
-        clause.first().is_some_and(|word| SECOND.contains(word))
+        // "And show me where you got it" is about the answer.
+        let is_about_the_answer = matches!(clause[..], ["show", "me" | "where", ..]);
+        clause.first().is_some_and(|word| (SECOND.contains(word) || looks::HANDS.contains(word)) && !is_about_the_answer)
     };
     let after_and = words.iter().enumerate().any(|(place, word)| matches!(word.as_str(), "and" | "then") && is_second(&words[place + 1..]));
     let after_comma = small.split([',', ';', '.', '!', '?']).skip(1).any(|clause| is_second(&bare(clause)));
@@ -178,17 +183,22 @@ pub(crate) fn wanted(request: &str) -> bool {
     }
     let research = at(0) == "research" && words.len() > 1 && !THINGS.contains(&at(1));
     let does_research = at(0) == "do" && words.iter().take(5).any(|word| word == "research") && has(&["on", "into", "about"]);
+    // "Compare the two contracts and tell me" points at two things, and that "and" joins no second one.
+    let has_both = at(1) == "both" || at(1) == "the" && at(2) == "two";
     let compares = at(0) == "compare"
-        && words.iter().skip(2).take(words.len().saturating_sub(3)).any(|word| matches!(word.as_str(), "and" | "vs" | "versus" | "with" | "to" | "against"));
+        && !has_both
+        && (2..words.len().saturating_sub(1)).any(|place| {
+            let joins = matches!(at(place), "and" | "vs" | "versus" | "with" | "to" | "against");
+            joins && !(at(place) == "and" && matches!(at(place + 1), "tell" | "say" | "show" | "give"))
+        });
     let finds = matches!((at(0), at(1)), ("find" | "figure" | "work", "out"))
         && (at(2) == "which" && has(&BEST) || at(2) == "what" && has(&["best", "safest", "cheapest"]))
         && !has(&OWN)
         && !has(&["running", "installed", "using", "memory", "battery", "cpu"]);
     let asks = ASKS.contains(&at(0));
-    let many = words
-        .iter()
-        .enumerate()
-        .any(|(place, word)| MANY.contains(&word.as_str()) && words.iter().skip(place + 1).take(2).any(|next| PLACES.contains(&next.as_str())));
+    // "How many pages" counts something, and "two pages" are pages of a document unless they are on the web.
+    let is_place = |place: usize| PLACES.contains(&at(place)) && (at(place) != "pages" || at(place.wrapping_sub(1)) == "web");
+    let many = (0..words.len()).any(|place| MANY.contains(&at(place)) && at(place.wrapping_sub(1)) != "how" && (is_place(place + 1) || is_place(place + 2)));
     let spoken = words.join(" ");
     let cites = CITE.iter().any(|phrase| spoken.find(phrase).is_some_and(|found| spoken[..found].split_whitespace().count() >= 4));
     research || does_research || compares || finds || asks && (many || cites)
@@ -275,8 +285,8 @@ fn address(address: &str) -> Option<(String, String)> {
     let query: Vec<_> = query.split('&').filter(|part| !part.is_empty() && !tracks(part)).collect();
     let labels: Vec<_> = host.split('.').collect();
     let is_number = labels.iter().all(|label| label.parse::<u8>().is_ok());
-    // "shop.co.uk" is one name, not a shop at "co.uk".
-    let is_country = labels.len() > 2 && labels[labels.len() - 1].len() == 2 && labels[labels.len() - 2].len() <= 3;
+    // "shop.co.uk" is one name, not a shop at "co.uk". "sport.ard.de" is a part of "ard.de".
+    let is_country = labels.len() > 2 && labels[labels.len() - 1].len() == 2 && SHARED.contains(&labels[labels.len() - 2]);
     let many = if is_number { labels.len() } else { 2 + usize::from(is_country) };
     let site = labels[labels.len().saturating_sub(many)..].join(".");
     Some((format!("{host}/{path}?{}", query.join("&")), site))
