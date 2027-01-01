@@ -899,10 +899,16 @@ impl Private {
         self.is_over || words(text).any(|word| Self::counts(&word) && self.words.contains(&word) && !known.contains(&word)) || before.complete(text, theirs())
     }
 
-    /// Whether `text`, alone or together with what went out before, holds a word that stands in the list. Also when the list
-    /// is not all that was read.
-    pub fn is_carried(&self, text: &str, before: &Pieces) -> bool {
-        words(text).any(|word| Self::counts(&word) && self.words.contains(&word)) || before.complete(text, self.words.iter())
+    /// Whether a part of this host name holds a word that stands in the list, alone, inside a longer one or with hyphens
+    /// between its letters, or completes one together with what went out before.
+    pub fn is_hidden_in(&self, host: &str, before: &Pieces) -> bool {
+        let parts: Vec<String> = host.split('.').flat_map(|part| [part.to_string(), part.replace('-', "")]).collect();
+        self.words.iter().any(|word| Self::counts(word) && parts.iter().any(|part| part.contains(word.as_str()))) || before.complete(host, self.words.iter())
+    }
+
+    /// Whether not all that was shown is in the list: there was too much, or something that nobody here can read.
+    pub fn is_incomplete(&self) -> bool {
+        self.is_full
     }
 
     /// Whether every word of `text` that counts stands in the list.

@@ -39,6 +39,8 @@ const PLAYER: &str = "com.apple.QuickTimePlayerX";
 const LONGEST_NAME: usize = 30;
 /// So many letters of addresses go to a host after one yes, and then the user is asked again.
 const MOST_SENT: usize = 2000;
+/// To so many hosts a connection opens pages without a card.
+const MOST_FREE: usize = 5;
 const ENDED: &str = "The user ended this call.";
 const LOCKED: &str = "The screen is locked, so nothing runs.";
 const NOT_ALLOWED: &str = "The user did not allow this.";
@@ -118,6 +120,8 @@ struct Inner {
     steps: Vec<Traced>,
     /// The hosts for which the user has said yes in this connection, each with the letters that have gone to it since.
     hosts: HashMap<String, usize>,
+    /// The hosts of which a page was opened without a card.
+    free_hosts: HashSet<String>,
 }
 
 /// A program that the user has let in.
@@ -256,6 +260,7 @@ impl Guests {
             shelf: files::Shelf::default(),
             steps: vec![],
             hosts: HashMap::new(),
+            free_hosts: HashSet::new(),
         };
         let seated = Seated {
             connection,
@@ -731,8 +736,12 @@ impl Call<'_> {
 
     fn open_page(&mut self, args: &Args) -> Told {
         args.only(&["url"])?;
-        let address = args.needed("url", 1000)?;
-        let host = host_of(address).ok_or("Only a plain address that begins with https:// can be opened.")?;
+        let given = args.needed("url", 1000)?;
+        let host = host_of(given).ok_or("Only a plain address that begins with https:// can be opened.")?;
+        // From here on the host is written in one way only: in the lists, on the card and in what is opened.
+        let after = &given["https://".len()..];
+        let rest = &after[after.find(['/', '?', '#']).unwrap_or(after.len())..];
+        let address = &format!("https://{host}{rest}");
         if is_vault(address) {
             return Err(NEVER_SHOWN.into());
         }
@@ -740,19 +749,23 @@ impl Call<'_> {
         // A user who wants to be asked about everything gets a card for every page.
         let always = self.approvals().asks_always();
         let is_plain = sites::is_plain(address);
-        let letters = address.len().saturating_sub("https://".len() + host.len());
-        let is_free = {
+        let letters = rest.len().max(1);
+        // A yes for a host covers only what carries nothing of what the program was shown.
+        let (is_free, carries, is_incomplete) = {
             let read = lock(&self.guests.read);
-            sites::is_free(address, &read.private, &read.gone)
+            let carries = read.private.has_been_read(&sites::in_address(rest).to_lowercase(), &read.gone, "");
+            (sites::is_free(address, &read.private, &read.gone), carries, read.private.is_incomplete())
         };
-        let sent = self.inner.hosts.get_mut(&host).filter(|sent| is_plain && **sent + letters <= MOST_SENT);
+        let is_free = is_free && (self.inner.free_hosts.contains(&host) || self.inner.free_hosts.len() < MOST_FREE);
+        let sent = self.inner.hosts.get_mut(&host).filter(|sent| is_plain && !carries && **sent + letters <= MOST_SENT);
         match sent {
             _ if always => self.ask_page(address, &host, false).inspect_err(|_| self.did(Kind::Page, None, End::Declined, began))?,
-            _ if is_free => {}
+            _ if is_free => _ = self.inner.free_hosts.insert(host),
             Some(sent) => *sent += letters,
             None => {
-                self.ask_page(address, &host, is_plain).inspect_err(|_| self.did(Kind::Page, None, End::Declined, began))?;
-                if is_plain {
+                let opens_the_host = is_plain && !is_incomplete;
+                self.ask_page(address, &host, opens_the_host).inspect_err(|_| self.did(Kind::Page, None, End::Declined, began))?;
+                if opens_the_host {
                     self.inner.hosts.insert(host, letters);
                 }
             }
@@ -772,7 +785,7 @@ impl Call<'_> {
         self.says("asking to open a page");
         let mut facts = vec![Fact { name: "Address", value: address.into() }];
         if opens_the_host {
-            facts.push(Fact { name: "Then also", value: format!("other pages of {host}, without asking, while it is connected") });
+            facts.push(Fact { name: "Then also", value: format!("other pages of {host} that carry nothing it has seen, while it is connected") });
         }
         let card = Request {
             task: self.inner.kept.work.task.clone(),
@@ -932,16 +945,17 @@ fn end_of(verdict: Option<&Verdict>) -> End {
     }
 }
 
-/// The host of an address that can be shown on a card as it is and opened as it is shown. None for every other.
+/// The host of an address that can be shown on a card as it is and opened as it is shown, in the one form in which it is kept
+/// and shown: small letters and no dot at its end. None for every other, also with a port.
 fn host_of(address: &str) -> Option<String> {
     // Letters of other alphabets can look like these. In an address they can be written with %.
     if !address.chars().all(|sign| sign.is_ascii_graphic()) || clean(address) != address {
         return None;
     }
     let rest = address.strip_prefix("https://")?;
-    let host = rest.split(['/', '?', '#']).next()?;
-    let is_plain = !host.is_empty() && host.bytes().all(|sign| sign.is_ascii_alphanumeric() || b"-.:[]".contains(&sign));
-    is_plain.then(|| host.into())
+    let host = rest.split(['/', '?', '#']).next()?.trim_end_matches('.').to_ascii_lowercase();
+    let is_plain = !host.is_empty() && host.bytes().all(|sign| sign.is_ascii_alphanumeric() || b"-.".contains(&sign));
+    is_plain.then_some(host)
 }
 
 #[cfg(test)]

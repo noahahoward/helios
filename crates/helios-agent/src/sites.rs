@@ -159,7 +159,8 @@ pub(crate) fn is_plain(address: &str) -> bool {
 /// For another program, of which nothing is a word of the user: whether this page may be opened without a card. Anyone who
 /// runs a server reads what stands in an address, so only two kinds are free. A page of a well-known site, as long as nothing
 /// in the address can be from what Helios has shown a program; after a picture nobody can know that. And the bare first page of
-/// any other site, unless its name holds what was shown or has a part before it, which could spell anything.
+/// a site. For one that is not well known only as long as all that was shown can be read, its name holds none of it, and it has
+/// no part before it, which could spell anything.
 pub(crate) fn is_free(address: &str, private: &tools::Private, before: &Pieces) -> bool {
     if !is_plain(address) {
         return false;
@@ -173,9 +174,12 @@ pub(crate) fn is_free(address: &str, private: &tools::Private, before: &Pieces) 
     if is_a_place && !private.has_been_read(rest, before, "") {
         return true;
     }
-    let is_bare = matches!(rest, "" | "/");
+    if !matches!(rest, "" | "/") {
+        return false;
+    }
+    let is_known = PLACES.iter().any(|(_, places)| places.iter().any(|place| lies_at(place.split('/').next().unwrap_or_default(), &host, "")));
     let is_simple = host.strip_prefix("www.").unwrap_or(&host).split('.').count() == 2;
-    is_bare && is_simple && !private.is_carried(&host, before)
+    is_known || !private.is_incomplete() && is_simple && !private.is_hidden_in(&host, before)
 }
 
 fn shows_only(address: &str, by_user: &str, here: &str, private: &tools::Private, before: &Pieces, must_be_named: bool) -> bool {
@@ -495,6 +499,8 @@ mod tests {
             "https://www.google.com/search?q=marzipan",
             "https://en.wikipedia.org/wiki/481516",
             "https://marzipan.com/",
+            "https://themarzipanshop.com/",
+            "https://mar-zipan.com/",
             "https://example.com/?q=hello",
             "https://www.google.com/search?q=aGVsbG8gdGhlcmUgdGhpcyBpcyBzZWNyZXQ",
             "http://example.com",
@@ -509,7 +515,8 @@ mod tests {
         // After a picture nobody knows what was shown.
         private.join(tools::Private::unknown());
         assert!(!is_free("https://en.wikipedia.org/wiki/Lisbon", &private, &Pieces::default()));
-        assert!(is_free("https://example.com/", &private, &Pieces::default()));
+        assert!(!is_free("https://example.com/", &private, &Pieces::default()));
+        assert!(is_free("https://www.wikipedia.org/", &private, &Pieces::default()));
         // What is plain may be opened once the user has said yes to its host, and what is not asks each time.
         for one in ["https://example.com/about/our-team", "https://docs.example.com/?q=hello"] {
             assert!(is_plain(one), "{one}");

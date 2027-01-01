@@ -443,8 +443,10 @@ fn after_a_picture_only_a_bare_first_page_is_free() {
     assert!(told.iter().any(|one| matches!(one, Out::Jpeg(_))), "there is a picture");
     assert!(open(&bench, 1, "https://en.wikipedia.org/wiki/Porto").is_err());
     assert_eq!(bench.asked().len(), 1);
-    open(&bench, 1, "https://example.com/").unwrap();
-    assert_eq!(bench.asked().len(), 1);
+    // A host that is no well-known place could be spelled out of the picture.
+    assert!(open(&bench, 1, "https://example.com/").is_err());
+    open(&bench, 1, "https://www.wikipedia.org/").unwrap();
+    assert_eq!(bench.asked().len(), 2);
 }
 
 /// A password app that no list names is known by what it brings, and is closed like the others.
@@ -953,4 +955,66 @@ fn a_locked_screen_lets_nobody_in_not_even_one_of_always() {
     bench.memory.0.lock().unwrap().push(("code aaaa".into(), WHO.into()));
     bench.arbiter.session(true);
     assert_eq!(bench.admit(1, Some("code aaaa")), Admitted::No);
+}
+
+fn a_note() -> Vec<Element> {
+    vec![control(Role::Text, "Marzipan", 0)]
+}
+
+#[test]
+fn a_yes_for_a_host_does_not_cover_an_address_that_carries_what_was_shown() {
+    let bench = Bench::new(a_note());
+    bench.enter(1);
+    *bench.answers.lock().unwrap() = Some(Answer::Once);
+    open(&bench, 1, "https://news.test/today").unwrap();
+    bench.call(1, "look", "{}").unwrap();
+    open(&bench, 1, "https://news.test/weather").unwrap();
+    assert_eq!(bench.asked().len(), 1);
+    for address in ["https://news.test/Marzipan", "https://news.test/?q=marzipan", "https://news.test/marzipan"] {
+        open(&bench, 1, address).unwrap();
+    }
+    assert_eq!(bench.asked().len(), 4, "a card each time");
+    let seeing = Bench::made("com.apple.TextEdit", "TextEdit", a_note(), true);
+    seeing.enter(1);
+    *seeing.answers.lock().unwrap() = Some(Answer::Once);
+    open(&seeing, 1, "https://news.test/today").unwrap();
+    seeing.call(1, "look", "{}").unwrap();
+    open(&seeing, 1, "https://news.test/weather").unwrap();
+    assert_eq!(seeing.asked().len(), 2, "after a picture any word may be from it");
+}
+
+#[test]
+fn a_host_is_one_host_however_it_is_written() {
+    let bench = Bench::new(buttons());
+    bench.enter(1);
+    assert!(open(&bench, 1, "https://example.com/one").is_err());
+    for address in ["https://Example.COM/two", "https://example.com./three", "https://EXAMPLE.com../four", "https://example.com:443/five"] {
+        assert!(open(&bench, 1, address).is_err(), "{address}");
+    }
+    assert_eq!((bench.asked().len(), bench.screen.log().len()), (1, 0));
+    *bench.answers.lock().unwrap() = Some(Answer::Once);
+    open(&bench, 1, "https://News.Test./today").unwrap();
+    let Asks::Approval(request) = &bench.asked()[1].asks else { panic!() };
+    assert_eq!(request.host.as_deref(), Some("news.test"));
+    open(&bench, 1, "https://news.test/more").unwrap();
+    assert_eq!(bench.asked().len(), 2);
+}
+
+#[test]
+fn a_host_that_has_a_seen_word_inside_asks_and_only_five_hosts_open_without_a_card() {
+    let bench = Bench::new(a_note());
+    bench.enter(1);
+    bench.call(1, "look", "{}").unwrap();
+    for address in ["https://getmarzipannow.com/", "https://mar-zipan.com/"] {
+        assert!(open(&bench, 1, address).is_err(), "{address}");
+    }
+    assert_eq!(bench.asked().len(), 2);
+    for host in ["one", "two", "three", "four", "five"] {
+        open(&bench, 1, &format!("https://{host}.com/")).unwrap();
+    }
+    open(&bench, 1, "https://one.com/").unwrap();
+    for address in ["https://six.com/", "https://en.wikipedia.org/wiki/Lisbon"] {
+        assert!(open(&bench, 1, address).is_err(), "{address}");
+    }
+    assert_eq!(bench.asked().len(), 4);
 }
