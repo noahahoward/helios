@@ -307,6 +307,8 @@ pub enum TextKind {
     Md,
     Html,
     Csv,
+    /// Music. It is no text, so only `write_music` makes one.
+    Midi,
 }
 impl TextKind {
     pub fn ending(self) -> &'static str {
@@ -315,6 +317,7 @@ impl TextKind {
             TextKind::Md => "md",
             TextKind::Html => "html",
             TextKind::Csv => "csv",
+            TextKind::Midi => "mid",
         }
     }
 }
@@ -422,7 +425,7 @@ fn active_part(page: &str) -> Option<String> {
 /// have written it.
 pub fn new_content(text: &str, kind: TextKind) -> std::result::Result<String, NotDone> {
     const RULE: &str = "<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'\">";
-    if text.contains('\0') {
+    if text.contains('\0') || kind == TextKind::Midi {
         return Err(NotDone::NotText);
     }
     let all = match kind {
@@ -438,6 +441,15 @@ pub fn new_content(text: &str, kind: TextKind) -> std::result::Result<String, No
         _ => text.to_string(),
     };
     if all.len() > MOST_TEXT { Err(NotDone::TooMuch) } else { Ok(all) }
+}
+
+/// A file that says of itself that it is music, and is not too large.
+pub fn new_music(midi: &[u8]) -> std::result::Result<&[u8], NotDone> {
+    match midi {
+        _ if !midi.starts_with(b"MThd\0\0\0\x06") => Err(NotDone::NotText),
+        _ if midi.len() > MOST_TEXT => Err(NotDone::TooMuch),
+        _ => Ok(midi),
+    }
 }
 
 /// Carries out what was planned. Every change is all or nothing.
@@ -460,6 +472,8 @@ pub trait FileChanges: Send + Sync {
     fn undo_copy(&self, copies: &[File]) -> Result<(), NotDone>;
     /// A new text file in Desktop, Documents or Downloads.
     fn write(&self, place: Place, name: &str, kind: TextKind, text: &str) -> Result<File, NotDone>;
+    /// The same for a MIDI file. Anything else is refused.
+    fn write_music(&self, place: Place, name: &str, midi: &[u8]) -> Result<File, NotDone>;
 }
 
 #[cfg(test)]
@@ -585,6 +599,8 @@ mod tests {
         assert_eq!(new_content(&"x".repeat(MOST_TEXT), TextKind::Txt).map(|text| text.len()), Ok(MOST_TEXT));
         assert_eq!(new_content(&"x".repeat(MOST_TEXT + 1), TextKind::Txt), Err(NotDone::TooMuch));
         assert_eq!(new_content("a\0", TextKind::Md), Err(NotDone::NotText));
+        assert_eq!(new_content("MThd", TextKind::Midi), Err(NotDone::NotText), "no model writes one as text");
+        assert!(new_music(b"MThd\0\0\0\x06rest").is_ok() && new_music(b"#!/bin/sh").is_err());
         let page = new_content("<!DOCTYPE html>\n<h1>Fish</h1>", TextKind::Html).unwrap();
         assert!(page.starts_with("<!DOCTYPE html><meta charset") && page.contains("default-src 'none'"), "{page}");
         assert!(new_content("<h1>ä</h1>", TextKind::Html).unwrap().starts_with("<meta charset"));

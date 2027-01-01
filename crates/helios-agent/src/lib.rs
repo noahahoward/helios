@@ -12,6 +12,7 @@ mod changes;
 mod checks;
 #[cfg(unix)]
 mod coach;
+mod composer;
 mod deeds;
 #[cfg(unix)]
 pub mod doubt;

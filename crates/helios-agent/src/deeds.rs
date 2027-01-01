@@ -60,6 +60,7 @@ fn deed(call: &Call) -> Option<&'static str> {
         Call::Change(Change::Rename { .. }) => Some("renaming the files"),
         Call::Change(Change::Move { .. }) => Some("moving the files"),
         Call::Change(Change::Write { .. }) => Some("writing the file"),
+        Call::Change(Change::Music { .. }) => Some("making the music file"),
         Call::Change(Change::Undo) => Some("undoing the change"),
         Call::Answer(_)
         | Call::Calculate(_)

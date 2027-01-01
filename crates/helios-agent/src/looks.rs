@@ -244,11 +244,13 @@ pub(crate) struct Changes {
     pub rename: bool,
     pub moves: bool,
     pub write: bool,
+    /// A piece of music as a file.
+    pub music: bool,
     pub undo: bool,
 }
 impl Changes {
     pub fn any(self) -> bool {
-        self.rename || self.moves || self.write || self.undo
+        self.rename || self.moves || self.write || self.music || self.undo
     }
 }
 
@@ -299,12 +301,14 @@ pub(crate) fn changes_meant(wish: &str, after_files: bool) -> Changes {
     // "Sort my downloads by date" only changes the order in which they are shown.
     let sorts_into = at(&["organize", "organise", "sort"]).is_some() && has(&["into", "folder", "folders"]);
     let moves = is_files && (at(&["move", "put"]).is_some() && goes_somewhere || sorts_into);
-    let write = asks_for_a_new_file(&wish, &all, is_placed);
+    // Only if they say that they want it as a file. In a music app a beat is made there.
+    let music = at(&["make", "write", "create", "compose", "generate", "give", "save"]).is_some() && has(&["midi"]);
+    let write = !music && asks_for_a_new_file(&wish, &all, is_placed);
     let undo = at(&["undo", "revert"]).is_some()
         || ["put them back", "put it back", "move them back", "move it back", "change them back", "change it back", "rename them back"]
             .iter()
             .any(|words| wish.contains(words));
-    Changes { rename: rename && !is_in_app, moves: moves && !is_in_app, write, undo }
+    Changes { rename: rename && !is_in_app, moves: moves && !is_in_app, write, music, undo }
 }
 
 fn is_order(wish: &str, any: &[&str]) -> bool {
@@ -774,6 +778,19 @@ mod tests {
     }
 
     #[test]
+    fn knows_when_music_is_wanted_as_a_file() {
+        for (wish, is_it) in [
+            ("make me a midi of a dark trap beat", true),
+            ("write a sad piano melody as a MIDI file on my desktop", true),
+            ("make me a fire beat", false),
+            ("what is a midi file", false),
+            ("don't make a midi", false),
+        ] {
+            assert_eq!(changes_meant(wish, false).music, is_it, "{wish}");
+        }
+    }
+
+    #[test]
     fn knows_when_files_are_to_be_changed() {
         let of = |wish, after_files| {
             let changes = changes_meant(wish, after_files);
@@ -798,6 +815,7 @@ mod tests {
             ("save a note on my desktop that says milk", WRITE),
             ("move the video to my documents", MOVE),
             ("undo that", UNDO),
+            ("make me a midi file of a dark trap beat", [false; 4]),
         ] {
             assert_eq!(of(wish, false), expected, "{wish}");
         }

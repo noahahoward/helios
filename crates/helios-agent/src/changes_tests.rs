@@ -131,6 +131,12 @@ impl FileChanges for Home {
         fs::write(&path, text).unwrap();
         Ok(file(&path).unwrap())
     }
+    fn write_music(&self, place: Place, name: &str, midi: &[u8]) -> Result<File, NotDone> {
+        let folder = self.folder(place).ok_or_else(|| NotDone::BadFolder(place.word().into()))?;
+        let path = new_names(name, TextKind::Midi)?.map(|name| folder.join(name)).find(|path| !is_there(path)).unwrap();
+        fs::write(&path, helios_platform::changes::new_music(midi)?).unwrap();
+        Ok(file(&path).unwrap())
+    }
 }
 const PICTURES: &str = r#"{"say":"","do":"find_files","kind":"picture","place":"desktop","name":""}"#;
 const PDFS: &str = r#"{"say":"","do":"find_files","kind":"pdf","place":"desktop","name":""}"#;
@@ -297,6 +303,32 @@ fn a_new_file_never_replaces_one_and_undo_trashes_only_the_new_one() {
     assert_eq!(b.last("undo that"), done("It is gone."));
     assert_eq!(home.names("Desktop"), ["shopping list.txt"]);
     assert_eq!(home.names("Trash"), ["shopping list 2.txt"]);
+}
+
+/// The model that talks says what is wanted, then the same one fills in the notes, and one card says what it is before anything is written.
+#[test]
+fn music_becomes_a_file_after_a_yes() {
+    let tool = r#"{"say":"","do":"write_music","about":"a dark trap beat","place":"desktop"}"#;
+    let notes = r#"{"name":"Night","what":"beat","bpm":140,"root":"A","mode":"minor","kick":"x......x..x.....","snare":"........x.......","hat":"x.x.x.x.x.x.x.x.","chords":[1,6,3,7],"bass":["1------1..1-----","1------1..6-5---"],"lead":["................","................"]}"#;
+    let (b, home) = bench("music", &[tool, notes, &claims("It is on your desktop.", "done"), UNDO, &claims("It is gone.", "done")], &[]);
+    let seen = cards(&b, crate::Answer::Once, || ());
+    assert_eq!(b.last("make me a midi of a dark trap beat"), done("It is on your desktop."));
+    assert_eq!(home.names("Desktop"), ["Night.mid"]);
+    let card = lock(&seen)[0].clone();
+    assert!(card.contains("Night.mid") && card.contains("drums, bass, chords at 140 beats per minute"), "{card}");
+    assert!(b.asked()[1].contains("You compose short pieces") && b.asked()[1].contains("a dark trap beat"));
+    assert_eq!(b.last("undo that"), done("It is gone."));
+    assert!(home.names("Desktop").is_empty());
+}
+
+#[test]
+fn music_that_cannot_be_played_writes_nothing() {
+    let tool = r#"{"say":"","do":"write_music","about":"a melody","place":"desktop"}"#;
+    let silent = r#"{"name":"Night","what":"melody","bpm":140,"root":"A","mode":"minor","kick":"x......x..x.....","snare":"........x.......","hat":"x.x.x.x.x.x.x.x.","chords":[1,6,3,7],"bass":["1------1..1-----","1------1..6-5---"],"lead":["................","................"]}"#;
+    let (b, home) = bench("music-none", &[tool, silent, silent, &claims("It did not work.", "not done")], &[]);
+    let seen = cards(&b, crate::Answer::Once, || ());
+    b.last("make me a midi of a melody");
+    assert!(home.names("Desktop").is_empty() && lock(&seen).is_empty());
 }
 
 #[test]

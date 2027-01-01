@@ -5,7 +5,7 @@ use crate::{
     files::{MacFiles, read},
 };
 use helios_platform::{
-    changes::{FileChanges, NotDone, Plan, Rename, TextKind, name_problem, new_content, new_names, plan_into, plan_rename},
+    changes::{FileChanges, NotDone, Plan, Rename, TextKind, name_problem, new_content, new_music, new_names, plan_into, plan_rename},
     files::{File, Files, Place, is_the_users},
 };
 use std::{
@@ -184,11 +184,15 @@ fn undo_copy(copies: &[File], remove: &dyn Fn(&File) -> bool) -> Result<(), NotD
 }
 
 fn write(home: &Path, place: Place, wanted: &str, kind: TextKind, text: &str) -> Result<File, NotDone> {
+    put(home, place, wanted, kind, new_content(text, kind)?.as_bytes())
+}
+
+/// A new file with what was looked at before.
+fn put(home: &Path, place: Place, wanted: &str, kind: TextKind, content: &[u8]) -> Result<File, NotDone> {
     let folder = match place {
         Place::Desktop | Place::Documents | Place::Downloads => home.join(place.folder().unwrap_or_default()),
         _ => return Err(NotDone::BadFolder(place.word().into())),
     };
-    let content = new_content(text, kind)?;
     for new in new_names(wanted, kind)? {
         let path = folder.join(&new);
         // Never one that is there, and never one that can be run.
@@ -197,7 +201,7 @@ fn write(home: &Path, place: Place, wanted: &str, kind: TextKind, text: &str) ->
             Err(problem) if problem.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(problem) => return Err(NotDone::Failed(format!("{new}: {}", problem.kind()))),
         };
-        let written = file.write_all(content.as_bytes()).and_then(|()| file.sync_all()).and_then(|()| read(&path));
+        let written = file.write_all(content).and_then(|()| file.sync_all()).and_then(|()| read(&path));
         return written.map_err(|problem| {
             _ = fs::remove_file(&path);
             NotDone::Failed(format!("{new}: {}", problem.kind()))
@@ -271,6 +275,9 @@ impl FileChanges for MacChanges {
     }
     fn write(&self, place: Place, name: &str, kind: TextKind, text: &str) -> Result<File, NotDone> {
         write(&home()?, place, name, kind, text)
+    }
+    fn write_music(&self, place: Place, name: &str, midi: &[u8]) -> Result<File, NotDone> {
+        put(&home()?, place, name, TextKind::Midi, new_music(midi)?)
     }
 }
 

@@ -45,7 +45,9 @@ pub enum Tool {
     MoveFiles,
     /// A new text file.
     WriteFile,
-    /// Takes back the last of these three.
+    /// A piece of music as a file.
+    WriteMusic,
+    /// Takes back the last of these.
     Undo,
     /// Asks a stronger model for a plan.
     Think,
@@ -129,9 +131,25 @@ impl Spot {
 /// A change to the files. Files are only ever their numbers, and a folder is only a name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
-    Rename { files: Vec<usize>, pattern: String },
-    Move { files: Vec<usize>, place: Place, folder: String },
-    Write { name: String, place: Place, content: String },
+    Rename {
+        files: Vec<usize>,
+        pattern: String,
+    },
+    Move {
+        files: Vec<usize>,
+        place: Place,
+        folder: String,
+    },
+    Write {
+        name: String,
+        place: Place,
+        content: String,
+    },
+    /// Composed when it is carried out. `about` is what the user wants to hear.
+    Music {
+        about: String,
+        place: Place,
+    },
     Undo,
 }
 
@@ -253,6 +271,7 @@ impl Call {
             Call::Change(Change::Move { files, place, folder }) => format!("move_files {} to {} {folder}", numbered(files), place.word()).trim_end().into(),
             // Without the text: it is the user's own and may be long.
             Call::Change(Change::Write { name, place, .. }) => format!("write_file {} {name}", place.word()),
+            Call::Change(Change::Music { about, place }) => format!("write_music {} {about}", place.word()),
             Call::Change(Change::Undo) => "undo_changes".into(),
             Call::Think(question) => format!("think {question}"),
             Call::Draw(marks) => {
@@ -289,6 +308,7 @@ impl Call {
             Call::Change(Change::Rename { .. }) => "rename the files".into(),
             Call::Change(Change::Move { .. }) => "move the files".into(),
             Call::Change(Change::Write { .. }) => "write a file".into(),
+            Call::Change(Change::Music { .. }) => "make a music file".into(),
             Call::Change(Change::Undo) => "undo the last change".into(),
             Call::Draw(_) => "show it on the screen".into(),
         }
@@ -365,6 +385,7 @@ impl Tool {
             Tool::RenameFiles => "rename_files",
             Tool::MoveFiles => "move_files",
             Tool::WriteFile => "write_file",
+            Tool::WriteMusic => "write_music",
             Tool::Undo => "undo_changes",
             Tool::Think => "think",
             Tool::Draw => "draw",
@@ -409,6 +430,9 @@ impl Tool {
                 "move_files (files, place, folder) moves found files. place: where the folder is. folder: its name as the user said it, or empty for the place itself. Helios asks the user itself"
             }
             Tool::WriteFile => "write_file (name, place, content) writes a new text file with this content. Helios asks the user itself",
+            Tool::WriteMusic => {
+                "write_music (about, place) composes a piece of music and writes it as a MIDI file, which every music app opens. about: what the user wants to hear, with the style and the instruments they have named. Helios composes it and asks the user itself"
+            }
             Tool::Undo => "undo_changes takes back your last rename, move or new file. Helios asks the user itself",
             Tool::Pointer => {
                 "move_pointer (to) moves the user's mouse pointer or cursor to a part of the screen: top, bottom, left, right, middle, top left and so on. To move it onto a button or a link, work in the app instead"
@@ -449,6 +473,7 @@ impl Tool {
             Tool::RenameFiles => &[("files", "filelist"), ("pattern", "short")],
             Tool::MoveFiles => &[("files", "filelist"), ("place", "folders"), ("folder", "part")],
             Tool::WriteFile => &[("name", "short"), ("place", "folders"), ("content", "content")],
+            Tool::WriteMusic => &[("about", "short"), ("place", "folders")],
             Tool::Undo => &[],
             Tool::Think => &[("question", "long")],
             Tool::Draw => &[("marks", "marks")],
@@ -698,6 +723,7 @@ pub fn parse(text: &str, tools: &[Tool]) -> Result<Reply> {
         Tool::RenameFiles => Call::Change(Change::Rename { files: numbers(&word("files")?)?, pattern: word("pattern")? }),
         Tool::MoveFiles => Call::Change(Change::Move { files: numbers(&word("files")?)?, place: place(&word("place")?)?, folder: word("folder")? }),
         Tool::WriteFile => Call::Change(Change::Write { name: word("name")?, place: place(&word("place")?)?, content: word("content")? }),
+        Tool::WriteMusic => Call::Change(Change::Music { about: word("about")?, place: place(&word("place")?)? }),
         Tool::Undo => Call::Change(Change::Undo),
         Tool::Timer => {
             let minutes = json.get("minutes").and_then(Json::as_int).and_then(|minutes| u32::try_from(minutes).ok());
@@ -874,7 +900,8 @@ impl Private {
 mod tests {
     use super::*;
 
-    const ALL: [Tool; 21] = [
+    const ALL: [Tool; 22] = [
+        Tool::WriteMusic,
         Tool::RenameFiles,
         Tool::MoveFiles,
         Tool::WriteFile,
@@ -960,6 +987,8 @@ mod tests {
         let written = Change::Write { name: "list".into(), place: Place::Documents, content: long.clone() };
         assert_eq!(call(&format!(r#""write_file","name":"list","place":"documents","content":"{long}""#)), Ok(Call::Change(written.clone())));
         assert!(!Call::Change(written).words().contains("xxx"), "the text does not go into the journal");
+        let music = Change::Music { about: "a dark beat".into(), place: Place::Desktop };
+        assert_eq!(call(r#""write_music","about":"a dark beat","place":"desktop""#), Ok(Call::Change(music)));
         assert_eq!(call(r#""undo_changes""#), Ok(Call::Change(Change::Undo)));
         for bad in [
             r#""rename_files","files":"/etc/hosts","pattern":"a""#,

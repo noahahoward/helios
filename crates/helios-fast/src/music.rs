@@ -31,6 +31,17 @@ impl Voice {
     }
 }
 
+/// Which parts a kind of piece has. Asked for the parts themselves, a model leaves the drums out of a trap beat.
+const KINDS: [(&str, &[Voice]); 7] = [
+    ("beat", &[Voice::Drums, Voice::Bass, Voice::Chords]),
+    ("song", &[Voice::Drums, Voice::Bass, Voice::Chords, Voice::Lead]),
+    ("melody", &[Voice::Lead]),
+    ("bass", &[Voice::Bass]),
+    ("drums", &[Voice::Drums]),
+    ("chords", &[Voice::Chords]),
+    ("chords and melody", &[Voice::Chords, Voice::Lead]),
+];
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Piece {
     pub name: String,
@@ -54,12 +65,7 @@ impl Piece {
         let root = ROOTS.iter().position(|root| Some(*root) == json.get("root").and_then(Json::as_str))? as i32;
         let (_, scale) = MODES.iter().find(|(mode, _)| Some(*mode) == json.get("mode").and_then(Json::as_str))?;
         let pitch = |base: i32, step: i32| u8::try_from(base + root + 12 * step.div_euclid(7) + scale[step.rem_euclid(7) as usize]).ok();
-        let voices: Vec<Voice> = json
-            .get("parts")?
-            .as_list()?
-            .iter()
-            .map(|part| VOICES.iter().find(|(word, _)| Some(*word) == part.as_str()).map(|one| one.1))
-            .collect::<Option<_>>()?;
+        let (_, voices) = KINDS.iter().find(|(kind, _)| Some(*kind) == json.get("what").and_then(Json::as_str))?;
         // Two bars that repeat. A number is a step of the scale, a dash holds the note before it, a dot is silence. Models write such rows with a rhythm.
         // As lists of times and lengths the same tunes were slow and stiff.
         let line = |key: &str, base: i32| -> Option<Vec<Note>> {
@@ -246,7 +252,7 @@ mod tests {
     use super::*;
 
     fn form() -> String {
-        r#"{"name":"Night drive","parts":["drums","bass","chords","lead"],"bpm":120,"root":"A","mode":"minor","kick":"x...x...x...x...","snare":"....x.......x...",
+        r#"{"name":"Night drive","what":"song","bpm":120,"root":"A","mode":"minor","kick":"x...x...x...x...","snare":"....x.......x...",
         "hat":"..x...x...x...x.","chords":[1,6,3,7],"bass":["1---..5-........","................"],"lead":["8---............","..............7-"]}"#
             .into()
     }
@@ -273,7 +279,7 @@ mod tests {
 
     #[test]
     fn only_what_was_wanted_is_in_it() {
-        let only = read(&form().replace(r#"["drums","bass","chords","lead"]"#, r#"["lead"]"#)).unwrap();
+        let only = read(&form().replace(r#""what":"song""#, r#""what":"melody""#)).unwrap();
         assert_eq!(only.parts.iter().map(|(voice, _)| *voice).collect::<Vec<_>>(), [Voice::Lead]);
     }
 
@@ -291,8 +297,7 @@ mod tests {
             ("1---..5-........", "1---..0-........"),
             ("1---..5-........", "1---..é-......."),
             (r#"["8---............","..............7-"]"#, r#"["8---............"]"#),
-            (r#"["drums","bass","chords","lead"]"#, "[]"),
-            (r#"["drums","bass","chords","lead"]"#, r#"["choir"]"#),
+            (r#""what":"song""#, r#""what":"choir""#),
         ] {
             assert!(form().contains(right), "{right}");
             assert_eq!(read(&form().replace(right, wrong)), None, "{wrong}");

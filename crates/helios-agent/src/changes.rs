@@ -3,11 +3,13 @@
 use crate::{
     Approvals,
     approval::Fact,
+    composer,
     files::{self, Outcome, ask, place_of},
     tools::{self, Change},
 };
 use helios_actions::{Assessment, Category, Level, text};
 use helios_core::{Result, StopToken};
+use helios_fast::music::Piece;
 use helios_platform::{
     changes::{FileChanges, NotDone, Plan, Rename, Step, TextKind, name_problem, new_content, new_names, plan_into},
     files::{File, Files, Place},
@@ -32,6 +34,8 @@ pub(crate) struct Changer<'a> {
     pub approvals: &'a Approvals,
     /// All that the user has said, and nothing else.
     pub by_user: &'a str,
+    /// What was composed, if that is what it is about.
+    pub music: Option<&'a Piece>,
     pub stop: StopToken,
 }
 
@@ -156,6 +160,10 @@ impl Changer<'_> {
             Change::Rename { pattern: written, .. } => self.rename(picked, written, last),
             Change::Move { place, folder, .. } => self.move_into(picked, *place, folder, folders, last),
             Change::Write { name, place, content } => self.write(name, *place, content, last),
+            Change::Music { place, .. } => match self.music {
+                Some(piece) => self.write_music(piece, *place, last),
+                None => not("no music came out that can be played. Say it in another way"),
+            },
             Change::Undo => self.undo(last),
         })
     }
@@ -290,6 +298,33 @@ impl Changer<'_> {
                 let line = format!("Written: \"{}\" in {}. The user can say \"undo that\".", text::clean(&file.name()), text::clean(&place_of(&folder)));
                 *last = Some(Done::Wrote(file));
                 Outcome::Done(line).into()
+            }
+            Err(why) => not(why),
+        }
+    }
+
+    fn write_music(&self, piece: &Piece, place: Place, last: &mut Option<Done>) -> Came {
+        let place = if matches!(place, Place::Desktop | Place::Downloads) { place } else { Place::Documents };
+        let name = if name_problem(&piece.name).is_some() { "Music" } else { piece.name.trim() };
+        let planned = self.changes.folder(place).ok_or_else(|| NotDone::BadFolder(place.word().into()));
+        let (new, folder) = match planned.and_then(|folder| Ok((self.free_name(&folder, name, TextKind::Midi)?, folder))) {
+            Ok(planned) => planned,
+            Err(why) => return not(why),
+        };
+        let about = composer::in_words(piece);
+        let facts =
+            vec![Fact { name: "File", value: text::clean(&new) }, Fact { name: "In", value: place_of(&folder) }, Fact { name: "Music", value: about.clone() }];
+        if let Some(no) = ask(self.approvals, assessment("Write this file"), facts, None, self.stop) {
+            return no.into();
+        }
+        if self.files.look(&folder.join(&new)).is_ok() {
+            return not(NotDone::Taken(new));
+        }
+        match self.changes.write_music(place, &new, &piece.midi()) {
+            Ok(file) => {
+                let (name, place) = (text::clean(&file.name()), text::clean(&place_of(&folder)));
+                *last = Some(Done::Wrote(file));
+                Outcome::Done(format!("Written: \"{name}\" in {place}, with {about}. Every music app opens it. The user can say \"undo that\".")).into()
             }
             Err(why) => not(why),
         }
