@@ -125,6 +125,8 @@ const ARRIVES: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 500
 /// How the line goes on when something of that name stood on another page.
 const STOOD: &str = "It stood on ";
 const STOOD_HERE: &str = "that is not shown now. It stood in this list before, on another of its pages";
+/// How a line begins that tells of a step by which nothing was done.
+const NOTHING_BY_THAT: &str = "Nothing was done:";
 const NOT_THERE: &str = "not done: nothing on the screen is called that, or several things are.";
 const NOT_CHOSEN: &str = "not done: the choice was not taken.";
 const MENU_OPENS: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 250 });
@@ -611,7 +613,7 @@ impl Answers {
             let Some(plan) = read(&reply) else { break };
             if plan.steps.is_empty() {
                 // After something was done, this means that nothing is missing. At the beginning it means that it does not know how.
-                if !done.is_empty() && plan.then == Then::Done && seat.is_settled() && seat.unstarted().is_none() {
+                if done.iter().any(|line| !line.starts_with(NOTHING_BY_THAT)) && plan.then == Then::Done && seat.is_settled() && seat.unstarted().is_none() {
                     // What was worked out on the way is the answer, and not what was done for it.
                     let is_result = looks::weighs(order) && !plan.say.is_empty();
                     return Ok(Came::All(if said.is_empty() || is_result { plan.say } else { said }));
@@ -626,7 +628,8 @@ impl Answers {
                 continue;
             }
             // "Show me the issues and then go back" needs two steps at least. With fewer, a part was forgotten, and it has to look once more.
-            let has_all = done.len() >= looks::to_do(order) && !looks::describes_its_end(order);
+            let did = done.iter().filter(|line| !line.starts_with(NOTHING_BY_THAT)).count();
+            let has_all = did >= looks::to_do(order).max(1) && !looks::describes_its_end(order);
             if round.is_whole && round.is_clear && has_all && plan.then == Then::Done {
                 // What the last round says is about the last round only.
                 return Ok(Came::All(both(said, plan.say)));
@@ -821,6 +824,21 @@ impl Answers {
                 if if matches!(planned, Planned::Menu(_)) { seat.is_on_in_menus(name) } else { seat.is_on(name) } {
                     self.journal.note("helios", || format!("\"{name}\" is on already"));
                     done.push(format!("You wanted to press \"{name}\", but it is on already and nothing had to be pressed: done."));
+                    continue;
+                }
+            }
+            // A click on the tab that is in front does nothing, whatever its title says a moment later.
+            if let Planned::Click(label) = planned
+                && !has_closed
+            {
+                if seat.scene().is_none() {
+                    self.has_seen(&seat.look(report, stop)?);
+                }
+                if seat.is_the_front_tab(label) {
+                    self.journal.note("helios", || format!("\"{label}\" is in front already, so nothing is clicked"));
+                    done.push(format!(
+                        "{NOTHING_BY_THAT} \"{label}\" is the tab in front already, and a click on it does nothing. What the user wants is in its page."
+                    ));
                     continue;
                 }
             }

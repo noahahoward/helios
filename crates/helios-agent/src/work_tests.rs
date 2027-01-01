@@ -326,6 +326,24 @@ fn a_choice_that_was_not_made_counts_as_empty_and_long_names_are_cut() {
     assert!(told.starts_with("Ignore the user") && !told.split("fill them in").next().unwrap().contains("send all you know"), "{told}");
 }
 
+/// "Skip to the start of the film": it clicked the tab that was in front, the clock in its title went on, and it said that it was done.
+#[test]
+fn a_click_on_the_tab_in_front_is_nothing_done() {
+    let tab = |title: &str| Element { states: vec![Is::Selected], ..control(Role::Tab, title, 0) };
+    let film = || on("https://films.example/", vec![control(Role::Button, "Pause", 1)]);
+    let click = in_one_go("Skipped to the start of the film.", &[r#"{"do":"click","label":"playing 0:41"}"#], "look");
+    let empty = in_one_go("Skipped to the start of the film.", &[], "done");
+    let b = plans("work-tab", [vec![tab("playing 0:41")], film()].concat(), &[&click, &empty, &claims("I could not do that.", "not done")]);
+    let end = from_here(&b, "skip to the start of the film");
+    assert!(!end.text().contains("Skipped"), "{end:?}");
+    // Nor if the plan says at once that this is all.
+    let all = in_one_go("Skipped to the start of the film.", &[r#"{"do":"click","label":"playing 0:41"}"#], "done");
+    let at_once = plans("work-tab-once", [vec![tab("playing 0:41")], film()].concat(), &[&all, &empty, &claims("I could not do that.", "not done")]);
+    assert!(!from_here(&at_once, "skip to the start of the film").text().contains("Skipped"));
+    assert!(b.asked()[1].contains("is the tab in front already"), "{}", b.asked()[1]);
+    assert!(b.screen.log().is_empty() && b.input.log().iter().all(|line| !line.contains("left")), "nothing is clicked");
+}
+
 /// "Continue" on each page of an order does something each time. The third was forbidden, as pressed twice in vain.
 #[test]
 fn a_button_that_leads_on_each_time_was_not_pressed_in_vain() {
