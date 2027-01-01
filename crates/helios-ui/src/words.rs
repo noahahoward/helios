@@ -12,7 +12,7 @@ use helios_core::{
 use helios_models::Progress;
 use helios_platform::{Allowed, Cursor, Permission, SystemPage};
 use helios_screens::{Glow, Line, OrbFace, PermissionRow, Sign, VoiceSign};
-use helios_voice::{Patience, SpokenReplies, State};
+use helios_voice::{Patience, Refused, SpokenReplies, State};
 
 pub fn line(phase: &Phase) -> Line {
     let glow = match phase {
@@ -86,6 +86,16 @@ pub const LISTENING: &str = "Listening";
 pub const AGAIN: &str = "Please say that again.";
 /// What it says when it was called by its name and nothing else.
 /// Simple words: somebody who only listens hears that it goes on.
+/// Why a word of the user was not taken.
+pub fn refused(why: Refused) -> &'static str {
+    match why {
+        Refused::Empty => "Write both: what is heard, and what you mean.",
+        Refused::TooLong => "That is too long. 60 letters at most.",
+        Refused::Signs => "Only plain text can be used.",
+        Refused::Stops => "Words that stop or pause Helios cannot be changed.",
+        Refused::Full => "The list is full. Remove one first.",
+    }
+}
 /// "Say that again" before Helios has said anything.
 pub const NOTHING_SAID: &str = "I have not said anything yet.";
 pub const STILL_AT_IT: &str = "I am still working on it.";

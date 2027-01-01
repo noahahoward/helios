@@ -4,7 +4,7 @@ import { BarView, FileChip } from "bar.slint";
 import { StatusView, Line } from "status.slint";
 import { CardView, Fact, TypedPart, KeySign } from "card.slint";
 import { ActionRow } from "actions.slint";
-import { MainView, SettingsView, WelcomeView, AppRow, PermissionRow, KeyRow, LanguageRow, VoiceRow, Sign, ModelRow, Standing, SearchState, Connected } from "pages.slint";
+import { MainView, SettingsView, WelcomeView, AppRow, PermissionRow, KeyRow, LanguageRow, OwnWordRow, VoiceRow, Sign, ModelRow, Standing, SearchState, Connected } from "pages.slint";
 import { OrbView, OrbFace, PullView } from "orb.slint";
 import { Theme } from "theme.slint";
 import { UpdateView } from "update.slint";
@@ -13,7 +13,7 @@ import { Glow } from "sun.slint";
 import { HistoryRow } from "history.slint";
 import { CameraState } from "camera.slint";
 import { Doings, Running, StepRow, RunningRow, MenuLine } from "activity.slint";
-export { Connected, ActionRow, Palette, Theme, Advanced, Source, SourceState, Trial, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, LanguageRow, VoiceRow, SearchState, Fact, TypedPart, KeySign, OrbFace, HistoryRow, CameraState, Leaving, Doings, Running, StepRow, RunningRow, MenuLine }
+export { Connected, ActionRow, Palette, Theme, Advanced, Source, SourceState, Trial, Glow, Sign, ModelRow, Standing, Line, FileChip, AppRow, PermissionRow, KeyRow, LanguageRow, OwnWordRow, VoiceRow, SearchState, Fact, TypedPart, KeySign, OrbFace, HistoryRow, CameraState, Leaving, Doings, Running, StepRow, RunningRow, MenuLine }
 
 export enum Command { ask, talk, open, settings, about, licences, updates, project, pause, resume, stop, quit }
 
@@ -340,6 +340,13 @@ export component SettingsWindow inherits Framed {
     in property <[LanguageRow]> languages <=> view.languages;
     in-out property <bool> choosing-languages <=> view.choosing-languages;
     callback toggle-language <=> view.toggle-language;
+    in property <[OwnWordRow]> own-words <=> view.own-words;
+    in property <string> own-words-problem <=> view.own-words-problem;
+    in-out property <bool> choosing-own-words <=> view.choosing-own-words;
+    in-out property <string> own-heard <=> view.own-heard;
+    in-out property <string> own-meant <=> view.own-meant;
+    callback add-own-word <=> view.add-own-word;
+    callback remove-own-word <=> view.remove-own-word;
     callback set-replies <=> view.set-replies;
     callback set-voice-corner <=> view.set-voice-corner;
     callback set-waits-for-name <=> view.set-waits-for-name;

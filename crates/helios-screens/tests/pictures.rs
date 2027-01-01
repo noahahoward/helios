@@ -807,6 +807,21 @@ fn every_screen() {
         settings.invoke_show_voice();
         draw("settings-languages", dark, 860, 560, &settings);
         settings.set_choosing_languages(false);
+        let word = |heard: &str, meant: &str| OwnWordRow { heard: heard.into(), meant: meant.into() };
+        settings.set_own_words(list(vec![
+            word("versus code", "VS Code"),
+            word("anna lee", "Annaliese"),
+            word("the very long name that is always heard in some other way now", "Donaudampfschifffahrtsgesellschaftskapitaensmuetzenhalterung"),
+        ]));
+        settings.set_choosing_own_words(true);
+        settings.set_own_heard("stop".into());
+        settings.set_own_meant("go".into());
+        settings.set_own_words_problem("Words that stop or pause Helios cannot be changed.".into());
+        settings.show().unwrap();
+        settings.window().set_size(slint::LogicalSize::new(560.0, 860.0));
+        settings.invoke_show_voice();
+        draw("settings-own-words", dark, 860, 560, &settings);
+        settings.set_choosing_own_words(false);
         settings.set_voice_line("Helios speaks as Heart, made on this computer.".into());
         let voice = |name: &str, detail: &str, button: &str, place: i32| VoiceRow {
             name: name.into(),

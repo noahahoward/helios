@@ -7,7 +7,7 @@ use helios_core::settings::{PUSH_TO_TALK, VOICE_LANGUAGES};
 use helios_engine::{Keeper, Model};
 use helios_platform::{Computer, Mic};
 use helios_screens::{OrbFace, VoiceSign};
-use helios_voice::{SPOKEN_REPLIES, SpokenReplies};
+use helios_voice::{OWN_WORDS, Refused, SPOKEN_REPLIES, SpokenReplies};
 use std::thread::sleep;
 
 const ESCAPE: Keys = Keys { code: keys::ESCAPE, modifiers: 0 };
@@ -194,7 +194,7 @@ fn a_spoken_request_goes_to_the_model_and_is_answered_aloud() {
 
 #[test]
 fn say_that_again_gives_the_last_answer_once_more() {
-    let b = Bench::known("voice-again").talking();
+    let b = Bench::known("voice-repeat").talking();
     b.says("How many files are there?");
     b.until("it runs", |b| b.seen().len() == 1);
     b.end.send(Phase::Done("There are three.".into())).unwrap();
@@ -223,7 +223,7 @@ fn say_that_again_gives_the_last_answer_once_more() {
 /// What was typed and answered on the screen is said aloud only to somebody who asks by voice.
 #[test]
 fn what_was_typed_is_said_again_aloud_only_to_a_voice() {
-    let b = Bench::known("voice-again-typed").allowed();
+    let b = Bench::known("voice-repeat-typed").allowed();
     b.send("first");
     b.until("it runs", |b| b.seen().len() == 1);
     b.end.send(Phase::Done("Done it.".into())).unwrap();
@@ -242,7 +242,7 @@ fn what_was_typed_is_said_again_aloud_only_to_a_voice() {
 
 #[test]
 fn say_that_again_when_nothing_was_said() {
-    let b = Bench::known("voice-again-nothing").talking();
+    let b = Bench::known("voice-repeat-nothing").talking();
     b.says("come again");
     assert_eq!((b.status().as_str(), b.hears_out().as_str(), b.seen().len()), (words::NOTHING_SAID, words::NOTHING_SAID, 0));
 }
@@ -250,7 +250,7 @@ fn say_that_again_when_nothing_was_said() {
 /// The task goes on, and the answer before it is given beside it.
 #[test]
 fn say_that_again_while_a_task_runs() {
-    let b = Bench::known("voice-again-running").talking();
+    let b = Bench::known("voice-repeat-running").talking();
     b.says("first");
     b.until("it runs", |b| b.seen().len() == 1);
     b.end.send(Phase::Done("There.".into())).unwrap();
@@ -267,7 +267,7 @@ fn say_that_again_while_a_task_runs() {
 
 #[test]
 fn a_question_on_a_card_is_asked_again() {
-    let b = Bench::known("voice-again-question").talking();
+    let b = Bench::known("voice-repeat-question").talking();
     b.says("open the report");
     b.until("it runs", |b| b.seen().len() == 1);
     let asked = b.question(&["The old one", "The new one"]);
@@ -1003,6 +1003,34 @@ fn the_languages_are_chosen_in_the_settings() {
     assert_eq!(b.app.settings.get(&VOICE_LANGUAGES), "en\nde\nfr");
     settings.invoke_toggle_language(french as i32);
     assert_eq!(ticked(), ["English", "German"]);
+}
+
+#[test]
+fn the_words_of_the_user_are_kept_in_the_settings_and_count_for_the_next_sentence() {
+    let b = Bench::known("voice-own-words").talking();
+    b.app.show_settings();
+    let settings = b.app.windows.borrow().settings.as_ref().unwrap().clone_strong();
+    let listed = || settings.get_own_words().iter().map(|one| format!("{} > {}", one.heard, one.meant)).collect::<Vec<_>>();
+    let add = |heard: &str, meant: &str| {
+        settings.set_own_heard(heard.into());
+        settings.set_own_meant(meant.into());
+        settings.invoke_add_own_word();
+    };
+    assert_eq!(listed(), Vec::<String>::new());
+    add(" versus code ", "VS Code");
+    add("anna", "Ana");
+    assert_eq!(listed(), ["versus code > VS Code", "anna > Ana"]);
+    assert_eq!((settings.get_own_heard().as_str(), settings.get_own_meant().as_str()), ("", ""), "ready for the next one");
+    add("Stop", "go");
+    assert_eq!((listed().len(), settings.get_own_words_problem().as_str()), (2, words::refused(Refused::Stops)));
+    assert_eq!(settings.get_own_heard(), "Stop", "still there to be changed");
+    settings.invoke_remove_own_word(1);
+    assert_eq!((listed(), settings.get_own_words_problem().as_str()), (vec!["versus code > VS Code".to_string()], ""));
+    assert_eq!(b.app.settings.get(&OWN_WORDS).all(), [("versus code".to_string(), "VS Code".to_string())]);
+    // Changed while it listens, it counts from the next sentence.
+    b.says("open versus code");
+    b.until("it runs", |b| b.seen().len() == 1);
+    assert_eq!(b.seen()[0], ("run", "open VS Code".into()));
 }
 
 /// The model of better listening, as if it were downloaded: the files have their size and take no room.

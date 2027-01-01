@@ -14,6 +14,8 @@ export struct ModelRow { name: string, line: string, facts: string, standing: St
 export struct AppRow { name: string, allowed: bool, waiting: bool }
 export struct PermissionRow { name: string, why: string, state: string, good: bool, button: string, help: bool, sign: Sign }
 export struct LanguageRow { name: string, on: bool }
+// A word that is often misheard, and what the user means by it.
+export struct OwnWordRow { heard: string, meant: string }
 // A voice Helios can speak with. The button is empty if there is nothing to do with it but to choose it.
 export struct VoiceRow { name: string, detail: string, chosen: bool, warns: bool, button: string, has-clip: bool, plays: bool }
 export struct KeyRow { name: string, keys: string, problem: string, listening: bool }
@@ -706,6 +708,25 @@ component Setting inherits HorizontalLayout {
     VerticalLayout { alignment: center; @children }
 }
 
+// Each side on a line of its own that is cut off where it ends: up to 60 letters must never push the button out of the window.
+component OwnWord inherits HorizontalLayout {
+    in property <OwnWordRow> word;
+    callback remove;
+    padding-left: 16px;
+    padding-right: 16px;
+    padding-top: 7px;
+    padding-bottom: 7px;
+    spacing: 16px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        spacing: 2px;
+        Label { text: root.word.heard; wrap: no-wrap; overflow: elide; min-width: 0px; }
+        Quiet { text: "→ " + root.word.meant; wrap: no-wrap; overflow: elide; min-width: 0px; }
+    }
+    VerticalLayout { alignment: center; Push { text: "Remove"; accessible-label: "Remove " + root.word.heard; clicked => { root.remove(); } } }
+}
+
 export component SettingsView inherits Rectangle {
     in property <bool> open-at-login;
     in property <bool> menu-bar;
@@ -786,6 +807,14 @@ export component SettingsView inherits Rectangle {
     in property <[LanguageRow]> languages;
     in-out property <bool> choosing-languages;
     callback toggle-language(int);
+    in property <[OwnWordRow]> own-words;
+    // Why the last one was not taken.
+    in property <string> own-words-problem;
+    in-out property <bool> choosing-own-words;
+    in-out property <string> own-heard;
+    in-out property <string> own-meant;
+    callback add-own-word;
+    callback remove-own-word(int);
     callback set-replies(int);
     callback set-voice-corner(bool);
     callback change-voice;
@@ -885,6 +914,22 @@ export component SettingsView inherits Rectangle {
                                 if Math.mod(i, 3) == column: Choice { name: language.name; on: language.on; clicked => { root.toggle-language(i); } }
                             }
                         }
+                    }
+                    Rule { }
+                    Setting { name: "Your words"; detail: "Names and words that are often heard wrong, and what you mean by them."; Push { text: root.choosing-own-words ? "Done" : "Change…"; accessible-label: root.choosing-own-words ? "Done changing your words" : "Change your words"; clicked => { root.choosing-own-words = !root.choosing-own-words; } } }
+                    if root.choosing-own-words: VerticalLayout {
+                        for word[i] in root.own-words: OwnWord { word: word; remove => { root.remove-own-word(i); } }
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            padding-top: 6px;
+                            padding-bottom: 12px;
+                            spacing: 8px;
+                            Field { name: "Heard"; example: "Heard"; text <=> root.own-heard; accepted => { root.add-own-word(); } horizontal-stretch: 1; }
+                            Field { name: "Meant"; example: "Meant"; text <=> root.own-meant; accepted => { root.add-own-word(); } horizontal-stretch: 1; }
+                            VerticalLayout { alignment: center; Push { text: "Add"; accessible-label: "Add to your words"; clicked => { root.add-own-word(); } } }
+                        }
+                        if root.own-words-problem != "": HorizontalLayout { padding-left: 16px; padding-right: 16px; padding-bottom: 10px; Quiet { text: root.own-words-problem; color: Theme.bad; } }
                     }
                     Rule { }
                     VerticalLayout {

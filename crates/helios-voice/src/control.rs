@@ -2,7 +2,7 @@
 //! `Scene::Consent`, which the interface enters for cards that may be answered aloud: in a talk that began by voice, and never about money,
 //! deleting or secrets. It has to begin after the card was there, and a voice that is known to be somebody else's never gives it.
 use crate::{
-    Acquaintance, Command, Ear, Echo, command,
+    Acquaintance, Command, Ear, Echo, OwnWords, command,
     commands::{Consent, called, consent, is_filler, plain, stop_of},
     ear::{FAR_TO_BEGIN, FAR_TO_GO_ON},
 };
@@ -223,6 +223,8 @@ pub struct VoiceControl {
     has_heard: bool,
     /// It was called and has asked what there is. Until then the next sentence is for it, and only that one.
     called_until: Option<Instant>,
+    /// Put into everything that was said, before it is looked at.
+    own_words: OwnWords,
     /// So long somebody may be silent in the middle of a sentence.
     patience: Duration,
     /// Until then it listens without the name.
@@ -273,6 +275,7 @@ impl VoiceControl {
             waits_for_name: false,
             has_heard: false,
             called_until: None,
+            own_words: OwnWords::default(),
             patience: UTTERANCE_PAUSE,
             awake_until: None,
             expects_answer: false,
@@ -311,7 +314,8 @@ impl VoiceControl {
         let name = called(&one.words);
         let is_first = !self.waits_for_name && !self.has_heard && !self.echo.is_near(one.began);
         let is_meant = one.is_held || !self.knows.tells_apart() && (name.is_some() || is_first || self.called_until.is_some_and(|until| one.last < until));
-        is_meant.then(|| name.unwrap_or_else(|| one.words.trim().to_string())).filter(|words| !words.is_empty())
+        let words = is_meant.then(|| name.unwrap_or_else(|| one.words.trim().to_string())).filter(|words| !words.is_empty());
+        words.map(|words| self.own_words.mend(&words))
     }
 
     /// The microphone is open or opening, whatever else goes on.
@@ -434,6 +438,10 @@ impl VoiceControl {
     pub fn set_waits_for_name(&mut self, waits: bool) {
         self.called_until = None;
         self.waits_for_name = waits;
+    }
+
+    pub fn set_own_words(&mut self, words: OwnWords) {
+        self.own_words = words;
     }
 
     pub fn set_patience(&mut self, pause: Duration) {
@@ -796,13 +804,18 @@ impl VoiceControl {
             self.go_on(now);
             return None;
         }
+        // From here on with the words of the user put in. A stop, a pause, the other commands and a yes to a card are still looked for in what was
+        // really said, so nothing in that list can switch off a stop or make a yes.
+        let said = text;
+        let mended = self.own_words.mend(said);
+        let text = mended.as_str();
         // A filler is nothing to act on, unless Helios waits for an answer.
         if stop.is_none() && !one.is_held && !one.saw_approval && self.scene != Scene::Question && !self.expects_answer && is_filler(text) {
             self.hesitates(now);
             self.go_on(now);
             return None;
         }
-        let is_called = called(text);
+        let is_called = called(text).or_else(|| called(said));
         let was_asleep = self.is_asleep() && !one.is_held;
         if was_asleep && is_called.is_none() {
             return None; // somebody talks to somebody else. Nothing of it is kept
@@ -819,6 +832,7 @@ impl VoiceControl {
         if is_called.is_some() || one.is_held || self.scene == Scene::Question {
             self.stays_awake(now);
         }
+        let really = called(said).filter(|rest| self.waits_for_name && !rest.is_empty()).unwrap_or_else(|| said.to_string());
         let text = match &is_called {
             Some(rest) if rest.is_empty() => {
                 self.called_until = Some(now + STAYS_AWAKE);
@@ -827,7 +841,12 @@ impl VoiceControl {
             Some(rest) if self.waits_for_name => rest.as_str(),
             _ => text,
         };
-        let stop = stop.or_else(|| stop_of(&plain(text)).filter(|_| is_called.is_some()));
+        let stop = stop.or_else(|| {
+            [said, mended.as_str()].into_iter().find_map(|words| {
+                let rest = called(words)?;
+                stop_of(&plain(if self.waits_for_name { &rest } else { words }))
+            })
+        });
         let cut_off = std::mem::take(&mut self.cut_off);
         let is_person = clear.is_some_and(|clear| clear.saturating_duration_since(one.began) <= VOICE_MIXED);
         self.fall_silent(now);
@@ -840,22 +859,22 @@ impl VoiceControl {
         }
         if let Scene::Hand(number) = self.scene {
             let is_for_it = one.for_card == Some(number) && !(is_near && !is_person);
-            return Some(match consent(text) {
+            return Some(match consent(&really) {
                 Consent::No if is_for_it => Order::Refused(number, None),
-                Consent::Instead(words) if is_for_it => Order::Refused(number, Some(words)),
+                Consent::Instead(words) if is_for_it => Order::Refused(number, Some(self.own_words.mend(&words))),
                 _ => Order::ConfirmOnScreen,
             });
         }
         if let Scene::Consent(number) = self.scene {
             let is_for_it = one.for_card == Some(number) && !(is_near && !is_person);
-            return Some(match consent(text) {
+            return Some(match consent(&really) {
                 _ if !is_for_it => Order::YesOrNo,
                 Consent::Yes if !is_final => Order::YesOrNo,
                 // The user wants only their own voice to count, and one word is too short to know it by.
                 Consent::Yes if self.knows.has_user() && !one.is_held && !matches!(by, By::User | By::CertainlyUser) => Order::LongerYes,
                 Consent::Yes => Order::Allowed(number),
                 Consent::No => Order::Refused(number, None),
-                Consent::Instead(words) => Order::Refused(number, Some(words)),
+                Consent::Instead(words) => Order::Refused(number, Some(self.own_words.mend(&words))),
                 Consent::Unclear => Order::YesOrNo,
             });
         }
@@ -870,8 +889,8 @@ impl VoiceControl {
             return Some(Order::SayAgain);
         }
         // Also with its name, which stays on the words unless Helios waits for it.
-        let again = || called(text).and_then(|rest| command(&rest)).filter(|command| *command == Command::Repeat);
-        Some(match command(text).or_else(again) {
+        let found = |words: &str| command(words).or_else(|| called(words).and_then(|rest| command(&rest)).filter(|command| *command == Command::Repeat));
+        Some(match found(&really).or_else(|| found(text)) {
             Some(command) => {
                 self.obey(command);
                 Order::Command(command)

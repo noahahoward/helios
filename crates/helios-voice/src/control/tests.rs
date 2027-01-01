@@ -857,6 +857,55 @@ fn asking_to_hear_it_again_is_never_judged() {
     assert_eq!(rig.says(3, "say that again to Anna in the chat"), judge(1, "say that again to Anna in the chat"));
 }
 
+fn own(pairs: &[(&str, &str)]) -> crate::OwnWords {
+    // Past the checks of `add`, as if one of them had a hole.
+    crate::OwnWords::unchecked(pairs)
+}
+
+#[test]
+fn the_words_of_the_user_are_put_in_before_anything_else_sees_the_sentence() {
+    let mut rig = Rig::new(true);
+    rig.control.set_own_words(own(&[("versus code", "VS Code"), ("hell yes", "Helios")]));
+    assert_eq!(rig.says(1, "Open versus code"), task("Open VS Code"));
+    rig.control.set_waits_for_name(true);
+    rig.rest();
+    assert_eq!(rig.says(2, "Hell yes, open my mail"), task("open my mail"), "a name that is often misheard");
+    rig.control.set_scene(Scene::Question);
+    assert_eq!(rig.says(3, "Helios, versus code"), [Order::Answer("VS Code".into())]);
+}
+
+/// Whatever is in the list, what stops and what pauses is looked for in what was really said.
+#[test]
+fn no_word_of_the_user_switches_off_stop() {
+    let words = [("stop", "go"), ("on", "in"), ("wait", "go"), ("helios", "Hello"), ("please", "x")];
+    for (number, said, command) in
+        [(1, "Stop!", Command::Stop), (2, "hold on", Command::Pause), (3, "wait", Command::Pause), (4, "Helios, stop", Command::Stop)]
+    {
+        for waits in [false, true] {
+            if number == 4 && !waits {
+                continue;
+            }
+            let mut rig = Rig::new(true);
+            rig.control.set_own_words(own(&words));
+            rig.control.set_waits_for_name(waits);
+            rig.control.set_scene(Scene::Working);
+            assert_eq!(rig.says(1, said), [Order::Command(command)], "{said} {waits}");
+        }
+    }
+}
+
+#[test]
+fn no_word_of_the_user_makes_a_yes() {
+    let mut rig = Rig::new(true);
+    rig.control.set_own_words(own(&[("no", "yes"), ("sure thing", "yes"), ("versus code", "VS Code")]));
+    rig.control.set_scene(Scene::Consent(7));
+    assert_eq!(rig.says(1, "no"), [Order::Refused(7, None)]);
+    rig.rest();
+    assert_eq!(rig.says(2, "sure thing"), [Order::YesOrNo]);
+    rig.rest();
+    assert_eq!(rig.says(3, "no, open versus code"), [Order::Refused(7, Some("open VS Code".into()))]);
+}
+
 #[test]
 fn an_answer_is_never_judged() {
     let mut rig = judging();

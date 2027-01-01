@@ -14,8 +14,8 @@ use helios_core::{
     settings::{BUILT_IN_MICROPHONE, SPEAKS_SIMPLY, VOICE_CORNER, WAITS_FOR_NAME},
 };
 use helios_platform::{Listener, Sound, Speaker};
-use helios_screens::{LanguageRow, OrbWindow, VoiceSign};
-use helios_voice::{Command as Said, Heard, News, Order, PATIENCE, SPOKEN_REPLIES, Scene, SpokenReplies, State, VoiceControl, speaks};
+use helios_screens::{LanguageRow, OrbWindow, OwnWordRow, VoiceSign};
+use helios_voice::{Command as Said, Heard, News, OWN_WORDS, Order, OwnWords, PATIENCE, SPOKEN_REPLIES, Scene, SpokenReplies, State, VoiceControl, speaks};
 use std::sync::mpsc;
 
 /// The window of the orb in points: the orb below, and above it room for words. Before it was shown once, nobody can ask it.
@@ -267,6 +267,7 @@ impl App {
             let mut control = voice.control.borrow_mut();
             control.set_waits_for_name(self.settings.get(&WAITS_FOR_NAME));
             control.set_patience(self.settings.get(&PATIENCE).pause());
+            control.set_own_words(self.settings.get(&OWN_WORDS));
             if for_the_key { control.hold(now) } else { control.start(now) }
         };
         match started {
@@ -923,6 +924,8 @@ impl App {
             on_change_known => |app| app.change_known();
             on_use_usual_microphone => |app| app.use_built_in_microphone(false);
             on_toggle_language => |app, index| app.toggle_language(index);
+            on_add_own_word => |app| app.add_own_word();
+            on_remove_own_word => |app, index| app.remove_own_word(index);
             on_fix_voice => |app| if let Some(page) = app.voice_fix().and_then(|fix| fix.page) { app.desk.open_page(page) };
         );
     }
@@ -955,6 +958,37 @@ impl App {
         }
     }
 
+    /// The fields are emptied only if it was taken.
+    fn add_own_word(&self) {
+        let Some(window) = self.windows.borrow().settings.as_ref().map(ComponentHandle::clone_strong) else { return };
+        let mut words = self.settings.get(&OWN_WORDS);
+        let added = words.add(&window.get_own_heard(), &window.get_own_meant());
+        window.set_own_words_problem(added.err().map(words::refused).unwrap_or_default().into());
+        if added.is_ok() {
+            window.set_own_heard("".into());
+            window.set_own_meant("".into());
+            self.keep_own_words(words);
+        }
+    }
+
+    fn remove_own_word(&self, index: i32) {
+        let mut words = self.settings.get(&OWN_WORDS);
+        words.remove(usize::try_from(index).unwrap_or(usize::MAX));
+        if let Some(window) = &self.windows.borrow().settings {
+            window.set_own_words_problem("".into());
+        }
+        self.keep_own_words(words);
+    }
+
+    /// It counts from the next sentence on, also while Helios listens.
+    fn keep_own_words(&self, words: OwnWords) {
+        if let Some(voice) = &self.voice {
+            voice.control.borrow_mut().set_own_words(words.clone());
+        }
+        self.keep(&OWN_WORDS, words);
+        self.refresh_settings();
+    }
+
     fn refresh_languages(&self, window: &SettingsWindow) {
         let Some(voice) = &self.voice else { return };
         let spoken = languages::spoken(&self.settings, &voice.computer_speaks);
@@ -983,6 +1017,8 @@ impl App {
 
     pub(super) fn refresh_voice_settings(&self, window: &SettingsWindow) {
         self.refresh_languages(window);
+        let own = self.settings.get(&OWN_WORDS);
+        window.set_own_words(list(own.all().iter().map(|(heard, meant)| OwnWordRow { heard: heard.as_str().into(), meant: meant.as_str().into() })));
         self.refresh_mouth(window);
         self.refresh_known(window);
         let replies: SpokenReplies = self.settings.get(&SPOKEN_REPLIES);
