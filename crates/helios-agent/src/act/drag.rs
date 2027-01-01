@@ -105,6 +105,13 @@ impl Hand {
             && self.reader.at_surely(&scene.tree.app, at).is_ok_and(|hit| hit.is_none_or(|hit| is_name(&hit)))
     }
 
+    /// Where the window can be taken by its title bar. None if no part of it is free.
+    pub(crate) fn title_bar_of(&self, scene: &Scene) -> Option<Point> {
+        let frame = scene.tree.window.as_ref()?.frame;
+        let places = [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8].map(|part| Point { x: frame.x + frame.width * part, y: frame.y + TITLE_BAR / 2.0 });
+        places.into_iter().find(|at| self.is_title_bar(scene, *at) && self.around.owner_at(*at) == Some(scene.tree.app.pid))
+    }
+
     /// Takes hold where `scene` was judged for it and lets go at `to`. Whatever stops it says which look that was.
     pub(super) fn drag_places(&self, work: &Work, scene: &Scene, to: (u16, u16), epoch: Epoch) -> Result<()> {
         let (spot, view) = scene.spot.as_ref().zip(scene.view.as_ref()).ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;

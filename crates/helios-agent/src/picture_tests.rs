@@ -965,3 +965,20 @@ fn what_is_quoted_by_its_name_is_taken_where_the_list_says_it_is() {
         assert_eq!(run(what, &[Some((70, 38)), end]).1[0], what);
     }
 }
+
+/// Nobody has to point at a title bar, and a distance is counted. So the other model is not asked at all.
+#[test]
+fn a_window_is_dragged_by_its_title_bar_for_so_many_points() {
+    let drag = r#"{"say":"","do":"drag_at","what":"the title bar of this window","to":"about 200 points to the right","expect":""}"#;
+    let (s, finds) = finding("drags-window", &[USE, drag, &says("Done."), &says("Done.")], &[]);
+    let (screen, cards) = (s.b.screen.clone(), cards_answered(&s.b, crate::Answer::No));
+    let start = screen.world().tree.window.as_ref().unwrap().frame;
+    s.b.input.on_drag(move |from, now, _| {
+        let mut world = screen.world();
+        world.tree.window.as_mut().unwrap().frame.x = start.x + now.x - from.x;
+    });
+    s.b.last("move this window 200 points to the right");
+    let moved = s.b.screen.world().tree.window.as_ref().unwrap().frame;
+    assert!(((moved.x - start.x) - 200.0).abs() < 2.0 && moved.width == start.width, "{start:?} {moved:?} {:?}", s.b.input.log());
+    assert!(lock(&finds.1).is_empty() && lock(&cards).is_empty(), "{:?} {:?}", lock(&finds.1), lock(&cards));
+}

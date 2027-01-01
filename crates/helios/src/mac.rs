@@ -185,7 +185,9 @@ const CASES: [Case; 9] = [
         name: "mac-drag-window",
         apps: &["com.apple.TextEdit"],
         // Snapped to a half of the screen it would have another size, and nothing would have been dragged.
-        steps: &[("drag this window by its title bar about 200 points to the right, and keep its size", |seen| seen.gone > 40.0 && seen.keeps_its_size)],
+        steps: &[("drag this window by its title bar about 200 points to the right, and keep its size", |seen| {
+            (seen.gone - 200.0).abs() < 15.0 && seen.keeps_its_size
+        })],
         agrees: |_| false, // moving a window is nothing to ask about
         makes: None,
         hangs: false,
@@ -213,8 +215,9 @@ fn close_what_a_case_opened() {
     let reader = MacReader::default();
     let Ok(tree) = reader.read(&app, LIMITS) else { return };
     let is_ours = |file: &Path| file.canonicalize().unwrap_or_else(|_| file.into()).starts_with(&ours) || file.starts_with(std::env::temp_dir());
-    let shows = tree.elements.iter().filter(|one| matches!(one.role, Role::List | Role::Table | Role::Area)).filter_map(|one| one.file.as_deref());
-    if !shows.clone().any(is_ours) || tree.window.is_none_or(|window| is_the_desktop(&window.title)) {
+    // Each thing in the window says where it lies, and the window itself does not.
+    let mut shows = tree.elements.iter().filter_map(|one| one.file.as_deref()).peekable();
+    if shows.peek().is_none() || !shows.all(is_ours) || tree.window.is_none_or(|window| is_the_desktop(&window.title)) {
         return;
     }
     if let Some(close) = tree.elements.iter().find(|one| one.role == Role::Button && one.label == "Close window") {

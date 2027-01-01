@@ -480,6 +480,18 @@ pub fn read() -> Result<(), Box<dyn Error>> {
                 for field in tree.elements.iter().filter(|element| matches!(element.role, Field | TextArea)) {
                     report += &format!("field {:?} {:?} in a page {}: {}\n", field.role, field.label, field.in_page, helios_mac::attributes(field).join(" "));
                 }
+                for one in tree.elements.iter().filter(|one| one.file.is_some()).take(6) {
+                    report += &format!("file {:?} {:?} {:?}\n", one.role, one.label, one.file);
+                }
+                // Whose window lies along its title bar, from the left to the right.
+                if let Some(window) = &tree.window {
+                    let at = |part: f64| helios_core::Point { x: window.frame.x + window.frame.width * part, y: window.frame.y + 12.0 };
+                    let looks = [0.2, 0.4, 0.5, 0.6, 0.8].map(|part| {
+                        let hit = reader.at_surely(&app, at(part)).ok().flatten().map(|hit| (hit.role, hit.label, hit.frame));
+                        (reader.window_at(&app, at(part)).map(|there| there.window.frame), hit)
+                    });
+                    report += &format!("title bar {looks:?}\n");
+                }
                 // What lies in the middle of each control: it, something else, only words, nothing, a problem.
                 let mut hits = [0; 5];
                 for element in &tree.elements {

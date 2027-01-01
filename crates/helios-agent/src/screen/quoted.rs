@@ -1,3 +1,5 @@
+//! What can be said exactly is not left to a model that points: a name in quotes, the title bar, and a distance.
+//!
 //! "The 'Water the plants' card in the To do column": whoever quotes the very name of something in the list means that thing, and the list knows where it
 //! is. A model that points once took the middle of the column instead, where nothing was to be taken hold of.
 use crate::{eyes::View, scene::Scene};
@@ -78,9 +80,72 @@ pub(super) fn place(scene: &Scene, view: &View, what: &str) -> Option<(u16, u16)
     all.iter().all(|part| part.contains(smallest.center())).then(|| view.thousandths(smallest.center())).flatten()
 }
 
+/// Whether the bar at the top of the window is meant, by which a window is moved, and nothing in it.
+pub(super) fn is_title_bar(what: &str) -> bool {
+    let words: Vec<String> = what.to_lowercase().split(|sign: char| !sign.is_alphanumeric()).filter(|word| !word.is_empty()).map(String::from).collect();
+    let is_named = words.windows(2).any(|two| two == ["title", "bar"]) || words.iter().any(|word| word == "titlebar");
+    is_named && !words.iter().any(|word| ["button", "icon", "symbol", "menu", "close", "below", "under", "tab"].contains(&word.as_str()))
+}
+
+/// "200 points to the right", "50 px down and 20 left": how far from where it is taken. None if it says anything else, such as what lies there.
+pub(super) fn distance(to: &str) -> Option<(f64, f64)> {
+    const SMALL: [&str; 16] = ["about", "around", "roughly", "by", "to", "the", "and", "its", "further", "more", "from", "here", "there", "where", "it", "is"];
+    const UNITS: [&str; 7] = ["points", "point", "pixels", "pixel", "px", "pt", "pts"];
+    let text = to.to_lowercase().replace("px", " px").replace("pt", " pt");
+    let words = text.split(|sign: char| !sign.is_alphanumeric()).filter(|word| !word.is_empty() && !SMALL.contains(word));
+    let (mut number, mut way) = (None, (0.0, 0.0));
+    let mut is_any = false;
+    for word in words {
+        if let Ok(points) = word.parse::<u16>() {
+            number = Some(f64::from(points));
+            continue;
+        }
+        let side = match word {
+            _ if UNITS.contains(&word) => continue,
+            "right" => (1.0, 0.0),
+            "left" => (-1.0, 0.0),
+            "down" | "downwards" | "lower" => (0.0, 1.0),
+            "up" | "upwards" | "higher" => (0.0, -1.0),
+            _ => return None,
+        };
+        let points = number.take()?;
+        way = (way.0 + side.0 * points, way.1 + side.1 * points);
+        is_any = true;
+    }
+    (is_any && number.is_none()).then_some(way)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_distance_is_only_a_distance() {
+        for (to, way) in [
+            ("200 points right", Some((200.0, 0.0))),
+            ("about 200 points to the right", Some((200.0, 0.0))),
+            ("50px down and 20 px to the left", Some((-20.0, 50.0))),
+            ("30 points up from where it is", Some((0.0, -30.0))),
+            ("the right", None),
+            ("200 points right of bar 5", None),
+            ("the empty space on the right", None),
+            ("right 200", None),
+            ("200", None),
+            ("", None),
+        ] {
+            assert_eq!(distance(to), way, "{to}");
+        }
+    }
+
+    #[test]
+    fn a_title_bar_and_what_lies_in_it() {
+        for what in ["the title bar", "title bar of window.txt", "the TextEdit window's titlebar"] {
+            assert!(is_title_bar(what), "{what}");
+        }
+        for what in ["the close button in the title bar", "the title", "the bar with the title", "the tab below the title bar"] {
+            assert!(!is_title_bar(what), "{what}");
+        }
+    }
 
     #[test]
     fn what_is_quoted() {

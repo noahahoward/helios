@@ -1297,7 +1297,10 @@ impl Seat<'_> {
     /// as "right of the clip", so nothing that lies there has to be called that. What does lie there is judged all the same.
     fn find_drag(&self, scene: &Scene, (what, to): (&str, &str), stop: StopToken) -> Result<std::result::Result<Action, String>> {
         // What is taken has a name in the list more often than not, and then nobody has to look for it in the picture.
-        let named = scene.view.as_ref().and_then(|view| quoted::place(scene, view, what));
+        let named = scene.view.as_ref().and_then(|view| match quoted::is_title_bar(what) {
+            true => view.thousandths(self.screen.hand.title_bar_of(scene)?),
+            false => quoted::place(scene, view, what),
+        });
         let from = match named {
             Some(place) => place,
             None => match self.find_in_picture(scene, what, stop)? {
@@ -1308,6 +1311,14 @@ impl Seat<'_> {
         };
         let (Some(finder), Some(view)) = (&self.screen.finder, &scene.view) else { return Ok(Err("not done: there is no picture to look at.".into())) };
         let to = clean(to);
+        // A distance is counted and not pointed at.
+        if let Some((x, y)) = quoted::distance(&to) {
+            let start = view.place(from.0, from.1);
+            return Ok(match view.thousandths(helios_core::Point { x: start.x + x, y: start.y + y }) {
+                Some(to) => Ok(Action::DragAt { from, to }),
+                None => Err(format!("not done: \"{to}\" ends outside the picture. Say a shorter way, or look at the whole screen first.")),
+            });
+        }
         Ok(match finder.find(&view.jpeg, &to, stop) {
             Err(problem) if problem.code == ErrorCode::Stopped => return Err(problem),
             Ok(Some(to)) => Ok(Action::DragAt { from, to }),
