@@ -685,6 +685,21 @@ impl Answers {
                 (Planned::Type { into, text }, Some(name)) if into.is_empty() || into.trim().eq_ignore_ascii_case(name.trim()) => Planned::Click(text),
                 (planned, _) => planned,
             };
+            // "The comments of the top story", and the plan clicks the story: what is called comments stands right beside it.
+            let planned = match planned {
+                Planned::Click(label) if number == 0 && done.is_empty() => {
+                    let part = looks::part_of(by_user).filter(|part| !looks::names_part(&label, part));
+                    if part.is_some() && seat.scene().is_none() {
+                        self.has_seen(&seat.look(report, stop)?);
+                    }
+                    let beside = part.and_then(|part| seat.part_beside(&label, &part));
+                    if let Some(beside) = &beside {
+                        self.journal.note("helios", || format!("\"{beside}\" is what the user has named, and not \"{label}\""));
+                    }
+                    Planned::Click(beside.unwrap_or(label))
+                }
+                planned => planned,
+            };
             let planned = &planned;
             self.signal.check(stop)?;
             if seat.work.was_told_no() || seat.instead(by_user).is_some() || !seat.may_go_on(stop) {

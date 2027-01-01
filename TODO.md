@@ -103,7 +103,6 @@ described picture, checking facts beside a video.
 - [ ] Force quitting an app that hangs: try it with a real one.
 - [ ] "Make me a beat" in GarageBand: composing, a track and a sound for each part, playing it in and seeing the notes are built and tested with a pretended app. One bar was really played
       and recorded there. What is missing: the whole way on a real screen.
-- [ ] "Open the comments of the top story" sometimes opens the story itself and says that it was the comments. Offline, with the same page, the right link is chosen.
 - [ ] Composing: melodies often follow the examples in the rules (`composer.rs`), and "a hard rock riff" becomes a whole song. 9 of 11 wishes get the right kind of piece.
 - [ ] Try the microphone of the Mac with Bluetooth headphones on, and with the lid closed.
 - [ ] Judging what was said (`helios --talk MODEL REPORT judge`): of 48 new sentences MiniCPM-o 5.5 gets 45 right and Qwen3.5 4B 43. The small one reacts to

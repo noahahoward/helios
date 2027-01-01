@@ -810,6 +810,30 @@ impl Seat<'_> {
         Some(on_top(scene, word))
     }
 
+    /// The control beside the one with this label that is called like the part the user has named. On a page with many things each has its own, and the one
+    /// that belongs to it stands close by. None if there is none, or two as close.
+    pub(crate) fn part_beside(&self, label: &str, part: &str) -> Option<String> {
+        const CLOSE: f64 = 90.0;
+        let (scene, ..) = self.now.as_ref()?;
+        let of = scene.element(&self.named(label)?).filter(|one| one.in_page)?.visible?.center();
+        let far = |element: &Element| element.visible.map(|part| (part.center().y - of.y).abs());
+        let mut all: Vec<_> = scene
+            .choices()
+            .pressable
+            .iter()
+            .filter_map(|id| scene.element(id))
+            .filter(|one| one.in_page && one.label.chars().count() <= 40 && crate::looks::names_part(&one.label, part))
+            .filter_map(|one| Some((far(one)?, one.label.clone())))
+            .filter(|(far, _)| *far <= CLOSE)
+            .collect();
+        all.sort_by(|one, other| one.0.total_cmp(&other.0));
+        match &all[..] {
+            [(_, label)] => Some(label.clone()),
+            [(near, label), (next, _), ..] if near + 4.0 < *next => Some(label.clone()),
+            _ => None,
+        }
+    }
+
     /// Whether the tab in front is called this.
     pub(crate) fn is_tab_in_front(&self, label: &str) -> bool {
         let Some((scene, ..)) = &self.now else { return false };

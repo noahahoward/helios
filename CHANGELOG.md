@@ -17,6 +17,7 @@ feature or a visible change in how something works, the first only for a rewrite
 - **"Make me a beat" in GarageBand** makes a track and a sound for each part and plays it in. Tried there with one bar only so far.
 - The trackpad taps faster and faster until the orb is in its place.
 - Faster: a page is opened once and not again and again, and what is not there is not waited for twice.
+- Fixed: "open the comments of the top story" sometimes opened the story and said that it was the comments. What you name is opened now, and not the thing it belongs to.
 - Fixed: a word on a page is clicked as itself, and never the control whose number was given by mistake.
 - Fixed: a word in a list that had opened over a page, such as the languages of Wikipedia, was refused or a link behind it was clicked. Switching an article to German took 46 seconds and
   now takes 10.

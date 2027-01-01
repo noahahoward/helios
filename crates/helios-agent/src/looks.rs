@@ -121,6 +121,48 @@ pub(crate) fn is_elsewhere(wish: &str) -> bool {
     orders(wish).first().is_some_and(|order| ELSEWHERE.contains(&order.as_str())) || !apps_for(wish).is_empty()
 }
 
+/// "Open the comments of the top story": the comments, and not the story. None if the wish is not put like that, or if the word names anything at all.
+pub(crate) fn part_of(wish: &str) -> Option<String> {
+    const SHOWS: [&[&str]; 9] = [&["open"], &["show", "me"], &["show"], &["go", "to"], &["take", "me", "to"], &["view"], &["see"], &["read"], &["click"]];
+    const ANYTHING: [&str; 22] = [
+        "page",
+        "site",
+        "website",
+        "link",
+        "button",
+        "window",
+        "list",
+        "name",
+        "picture",
+        "image",
+        "video",
+        "story",
+        "article",
+        "post",
+        "first",
+        "last",
+        "rest",
+        "start",
+        "beginning",
+        "middle",
+        "part",
+        "version",
+    ];
+    let wish = wish.trim().lines().last().unwrap_or_default().to_lowercase();
+    let words: Vec<_> = words(&wish).skip_while(|word| matches!(*word, "please" | "can" | "could" | "you" | "now" | "and" | "then" | "helios")).collect();
+    let rest = SHOWS.iter().find_map(|verb| words.strip_prefix(*verb))?;
+    match rest {
+        ["the", part, "of" | "for" | "on" | "about" | "under" | "to", _, ..] if part.chars().count() > 3 && !ANYTHING.contains(part) => Some(part.to_string()),
+        _ => None,
+    }
+}
+
+/// Whether these words name it, in the singular or in the plural.
+pub(crate) fn names_part(label: &str, part: &str) -> bool {
+    let bare = |word: &str| word.strip_suffix('s').unwrap_or(word).to_string();
+    words(&label.to_lowercase()).any(|word| bare(word) == bare(part))
+}
+
 /// "Keep clicking the blue square", "tap the mole whenever it comes up": something in the picture is meant to be hit many times, and the list of controls
 /// knows nothing of it.
 pub(crate) fn wants_many_clicks(wish: &str) -> bool {
@@ -610,6 +652,29 @@ pub(crate) fn speaks_of_the_screen(answer: &str, app: &App) -> bool {
 mod tests {
     use super::*;
     use helios_platform::AppId;
+
+    #[test]
+    fn knows_which_part_of_a_thing_is_meant() {
+        for (wish, part) in [
+            ("open the comments of the top story", "comments"),
+            ("Please show me the reviews for this hotel", "reviews"),
+            ("go to the lyrics of this song", "lyrics"),
+            ("can you open the issues of the first project?", "issues"),
+        ] {
+            assert_eq!(part_of(wish).as_deref(), Some(part), "{wish}");
+        }
+        for wish in [
+            "open the top story",
+            "open the page of the first story",
+            "show me this article in german",
+            "open the comments",
+            "what are the comments of the story about?",
+        ] {
+            assert_eq!(part_of(wish), None, "{wish}");
+        }
+        assert!(names_part("50 comments", "comments") && names_part("1 comment", "comments") && !names_part("TRELLIS.3", "comments"));
+        assert!(!names_part("commentary", "comments"));
+    }
 
     #[test]
     fn knows_when_something_is_to_be_hit_many_times() {

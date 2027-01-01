@@ -2270,6 +2270,27 @@ fn from_here(b: &Bench, words: &str) -> Phase {
     last.into_inner().unwrap()
 }
 
+/// Seen with a real model: it said that it had opened the comments, and had opened the story.
+#[test]
+fn the_part_that_was_named_is_opened_and_not_the_thing_it_belongs_to() {
+    let link = |label: &str, place| Element { in_page: true, page: "https://news.example/".into(), ..control(Role::Link, label, place) };
+    let page = || vec![link("A new engine", 0), link("50 comments", 1), link("Otters at play", 6), link("12 comments", 7)];
+    let click = |label: &str| in_one_go("Opening it.", &[&format!(r#"{{"do":"click","label":"{label}"}}"#)], "done");
+    for (name, wish, planned, pressed) in [
+        ("part-first", "open the comments of the top story", "A new engine", "50 comments"),
+        ("part-other", "open the comments of the otter story", "Otters at play", "12 comments"),
+        ("part-right", "open the comments of the top story", "50 comments", "50 comments"),
+        ("part-none", "open the reviews of the top story", "A new engine", "A new engine"),
+        ("part-whole", "open the top story", "A new engine", "A new engine"),
+    ] {
+        let b = plans(name, page(), &[&click(planned), &says("There."), &says("There.")]);
+        from_here(&b, wish);
+        let place = page().into_iter().find(|one| one.label == pressed).unwrap().frame.center();
+        let moved = b.input.log().into_iter().find(|line| line.starts_with("move"));
+        assert_eq!(moved, Some(format!("move {} {}", place.x, place.y)), "{name}");
+    }
+}
+
 /// The owner: "pause vid, switch tabs, and play" took 13 seconds, one decision for each step.
 #[test]
 fn several_steps_are_done_with_one_decision_also_in_another_tab() {
