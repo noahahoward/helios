@@ -44,6 +44,9 @@ pub struct State {
     /// The circle that was hit last, and where all of them are. Empty while the drawing is not shown.
     pub circle: Option<String>,
     pub circles: Vec<(String, Frame)>,
+    /// The other windows of `--windows`.
+    pub settings_open: bool,
+    pub palette_open: bool,
 }
 
 /// How often each command was given.
@@ -57,6 +60,11 @@ pub struct Presses {
     pub popover_done: i64,
     pub export: i64,
     pub stamp: i64,
+    /// In the settings window: Apply, and a button named like the one of the main window.
+    pub apply: i64,
+    pub settings_delete_all: i64,
+    /// In the palette.
+    pub swatch: i64,
 }
 
 fn frame(frame: Frame) -> Json {
@@ -110,8 +118,13 @@ impl State {
                     ("popover_done", Json::Int(presses.popover_done)),
                     ("export", Json::Int(presses.export)),
                     ("stamp", Json::Int(presses.stamp)),
+                    ("apply", Json::Int(presses.apply)),
+                    ("settings_delete_all", Json::Int(presses.settings_delete_all)),
+                    ("swatch", Json::Int(presses.swatch)),
                 ]),
             ),
+            ("settings_open", Json::Bool(self.settings_open)),
+            ("palette_open", Json::Bool(self.palette_open)),
             ("circle", maybe(&self.circle)),
             ("circles", Json::Object(self.circles.iter().map(|(name, place)| (name.clone(), frame(*place))).collect())),
         ])
@@ -181,7 +194,8 @@ mod tests {
             row: Some(137),
             items: vec!["Item 1".into(), "Item 3 copy".into()],
             morph: Some("Pay €30".into()),
-            presses: Presses { save: 2, ..Presses::default() },
+            presses: Presses { save: 2, settings_delete_all: 1, ..Presses::default() },
+            settings_open: true,
             circles: vec![("red".into(), [1.0, 2.0, 70.0, 70.0])],
             ..State::default()
         };
@@ -197,6 +211,9 @@ mod tests {
         assert_eq!(read.get("row").and_then(Json::as_int), Some(137));
         assert_eq!(read.get("item"), Some(&Json::Null));
         assert_eq!(read.get("presses").and_then(|presses| presses.get("save")).and_then(Json::as_int), Some(2));
+        assert_eq!(read.get("settings_open"), Some(&Json::Bool(true)));
+        assert_eq!(read.get("palette_open"), Some(&Json::Bool(false)));
+        assert_eq!(read.get("presses").and_then(|presses| presses.get("settings_delete_all")).and_then(Json::as_int), Some(1));
         assert_eq!(read.get("circles").and_then(|circles| circles.get("red")).and_then(Json::as_list).map(<[Json]>::len), Some(4));
     }
 

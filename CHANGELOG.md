@@ -5,6 +5,8 @@ feature or a visible change in how something works, the first only for a rewrite
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
 ## 0.38.0 — 2027-01-01
+- **Works with several windows of one app.** A settings window, a palette or the window of a plug-in beside the main one is now listed by name with what is in it, and Helios can
+  act there. What it may do there is decided by that window. A window with a vault or a sign-in stays closed, and then there is no picture. Tried on a pretended screen only so far.
 - **Allow everything at once.** At the first start one button asks macOS for everything Helios can ever ask for, one question after the other, so that none comes up in
   the middle of a task. Beside each stands why and whether it is allowed. You can leave single ones out or skip it all. Asking opens no microphone and no camera.
 - On the page Permissions: **"Ask again for what is missing"** and **"Reset permissions"**. A reset is for Helios only and asks you first. Where macOS has to be told
