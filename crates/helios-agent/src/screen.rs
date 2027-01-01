@@ -412,6 +412,16 @@ pub(crate) fn is_about_a_text(line: &str) -> bool {
     line.starts_with("not done: ") && (line.contains(NOWHERE) || line.starts_with("not done: the user speaks of "))
 }
 
+/// What a menu of choices shows before anything was chosen: "Choose", "Please select…", "--".
+fn is_no_choice(value: &str) -> bool {
+    let words = value.to_lowercase();
+    let mut words = words.split(|sign: char| !sign.is_alphanumeric()).filter(|word| !word.is_empty() && *word != "please");
+    match words.next() {
+        None => !value.trim().is_empty(),
+        Some(first) => matches!(first, "choose" | "select" | "pick"),
+    }
+}
+
 fn is_browser(scene: &Scene) -> bool {
     Group::of(&scene.tree.app.id.0) == Some(Group::Browser)
 }
@@ -1203,15 +1213,21 @@ impl Seat<'_> {
         let scene = self.scene()?;
         let pressed = scene.element(&self.named(button)?).filter(|one| one.role == Role::Button)?;
         let is_empty = |element: &&Element| {
-            element.role == Role::Field
+            let value = element.value.as_deref().unwrap_or_default();
+            let holds_nothing = match element.role {
+                Role::Field => value.trim().is_empty(),
+                Role::Popup => is_no_choice(value),
+                _ => false,
+            };
+            holds_nothing
                 && !element.is_search
                 && element.in_page == pressed.in_page
                 && element.visible.is_some()
                 && !element.states.contains(&State::Disabled)
                 && !element.label.trim().is_empty()
-                && element.value.as_deref().is_none_or(|value| value.trim().is_empty())
         };
-        let names: Vec<String> = scene.tree.elements.iter().filter(is_empty).map(|field| clean(&field.label)).take(8).collect();
+        let cut = |field: &Element| clean(&field.label).chars().take(memory::LONGEST_NAME).collect::<String>();
+        let names: Vec<String> = scene.tree.elements.iter().filter(is_empty).map(cut).take(8).collect();
         (!names.is_empty() && !std::mem::replace(&mut self.memory.has_told_empty, true)).then(|| names.join(", "))
     }
 

@@ -507,7 +507,7 @@ impl Answers {
         stop: StopToken,
     ) -> Result<Came, Problem> {
         let mut done: Vec<String> = vec![];
-        let (mut said, mut was_missing) = (String::new(), false);
+        let (mut said, mut missed) = (String::new(), 0);
         // What this order has switched or found as it should be, with the page: "pause" there, "play" here.
         let mut settled: Vec<Switched> = vec![];
         seat.forget_missed();
@@ -632,7 +632,8 @@ impl Answers {
                 return Ok(Came::All(both(said, plan.say)));
             }
             // Twice in a row: then the slower way, where every control has its number.
-            let is_lost = round.is_missing && std::mem::replace(&mut was_missing, round.is_missing);
+            missed = if round.is_missing { missed + 1 } else { 0 };
+            let is_lost = missed > if weighs { 2 } else { 1 };
             if is_lost || !round.is_whole && !round.is_missing || round.is_whole && plan.then == Then::Tell {
                 break;
             }

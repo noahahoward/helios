@@ -6,6 +6,8 @@ use crate::checks::Read;
 const PAGES: usize = 4;
 const LINES: usize = 80;
 const LONGEST_LINE: usize = 240;
+/// Of a name that a page has chosen, where it stands among words of ours.
+pub(crate) const LONGEST_NAME: usize = 60;
 
 #[derive(Default)]
 pub(super) struct Memory {
@@ -79,7 +81,7 @@ impl Memory {
         let holds = |lines: &[String]| !label.is_empty() && lines.iter().any(|line| line.to_lowercase() == label);
         let (at, page) = self.pages.iter().enumerate().rev().find(|(_, page)| holds(&page.lines))?;
         match at + 1 < self.pages.len() {
-            true => Some(Stood::Elsewhere(clean(&page.title))),
+            true => Some(Stood::Elsewhere(clean(&page.title).chars().take(LONGEST_NAME).collect())),
             false => (!holds(&page.shown)).then_some(Stood::Here),
         }
     }
