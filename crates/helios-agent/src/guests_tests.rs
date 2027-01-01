@@ -118,7 +118,7 @@ impl Bench {
         };
         let seen = Arc::new(Seen::default());
         let guests = Guests::new(Parts {
-            screen: Screen { hand, takeover: None, eyes: None },
+            screen: Screen { hand, takeover: None, eyes: None, finder: None },
             files: Some(Arc::new(Films)),
             moments: Some(Arc::new(Films)),
             shows: seen.clone(),

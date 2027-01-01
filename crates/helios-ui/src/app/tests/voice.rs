@@ -1053,6 +1053,36 @@ fn better_listening(name: &str, on: bool) -> (Shelf, std::path::PathBuf) {
     (Shelf::dictation(library, keeper, Arc::new(FakeComputer), fetch, settings), folder)
 }
 
+/// The model that finds places stands below those that talk, and is switched on and off and deleted there.
+#[test]
+fn the_model_that_finds_places_is_offered_on_the_page_of_the_models() {
+    let folder = std::env::temp_dir().join(format!("helios-pointer-{}", std::process::id()));
+    let library = helios_models::Library { own: folder.clone(), shared: None };
+    let entry = helios_models::catalog::pointing();
+    for file in &entry.files {
+        let place = library.place(file);
+        std::fs::create_dir_all(place.parent().unwrap()).unwrap();
+        std::fs::File::create(place).unwrap().set_len(file.bytes).unwrap();
+    }
+    let cages = Arc::new(ScriptedServer::default());
+    let keeper = Keeper::new(cages.clone(), "/engine".into(), folder.join("run"), |_| Ok(1));
+    let fetch = Arc::new(helios_models::CagedFetch { cages, program: "/none".into() });
+    let settings = Settings::open(&folder.join("settings.json"));
+    POINTER.set(Some(Shelf::pointing(library, keeper.clone(), Arc::new(FakeComputer), fetch, settings)));
+    let b = Bench::known("pointer");
+    b.app.show_main(Some(1));
+    let standing = || b.app.windows.borrow().main.as_ref().unwrap().get_pointer().row_data(0).unwrap().standing;
+    assert_eq!(standing(), helios_screens::Standing::Here);
+    let change = |what| b.app.windows.borrow().main.as_ref().unwrap().invoke_change_pointer(what);
+    change(2);
+    assert_eq!((standing(), keeper.model().map(|model| model.name)), (helios_screens::Standing::On, Some("Deixis 4B".into())));
+    change(3);
+    assert!(standing() == helios_screens::Standing::Here && keeper.model().is_none());
+    change(4);
+    b.until("it is gone", |_| standing() == helios_screens::Standing::Away);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
 /// With better listening on, this computer's own dictation has nothing to do, so nobody is asked to allow it.
 #[test]
 fn with_better_listening_only_the_microphone_is_asked_for() {

@@ -46,6 +46,7 @@ enum Store {
     Dictation,
     Voices,
     VoicePrint,
+    Pointer,
 }
 
 /// Something that goes on and, mostly, can be stopped.
@@ -206,6 +207,7 @@ impl App {
             (Store::Models, self.shelf.as_ref()),
             (Store::Dictation, voice.and_then(|voice| voice.dictation.as_ref())),
             (Store::Voices, voice.and_then(|voice| voice.mouth.as_ref())),
+            (Store::Pointer, self.pointer.as_ref()),
             (Store::VoicePrint, voice.and_then(|voice| voice.know.as_ref()).map(|know| know.shelf())),
         ]
         .into_iter()

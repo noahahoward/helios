@@ -223,7 +223,7 @@ mod tests {
             };
             let bridge = Arc::new(Bridge::default());
             bridge.open(Guests::new(Parts {
-                screen: helios_agent::Screen { hand, takeover: None, eyes: None },
+                screen: helios_agent::Screen { hand, takeover: None, eyes: None, finder: None },
                 files: None,
                 moments: None,
                 shows: Arc::new(Quiet),

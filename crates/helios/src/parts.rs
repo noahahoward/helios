@@ -104,6 +104,7 @@ pub fn system(settings: &Settings) -> Result<System, &'static str> {
         reader: Some(Arc::new(MacReader::default())),
         // Making them opens nothing and asks for nothing.
         voice: Some(voice(settings)),
+        pointer: Some(pointer(settings)),
         camera: Some(Arc::new(MacCamera::default())),
         updater: updater(),
         leaver: leaver(),
@@ -140,6 +141,19 @@ pub fn shelf(settings: &Settings) -> Shelf {
     let keeper = Keeper::new(cages.clone(), helper("llama-server"), paths::run(), move |model| shelf::fits(&MacComputer, &kept, model)).with_beside();
     let fetch = Arc::new(CagedFetch { cages, program: helper("helios-download") });
     Shelf::new(Library::usual(), keeper, Arc::new(MacComputer), fetch, settings.clone()).with_thinking(thinker())
+}
+
+/// The model that finds places in a picture. There is one engine for it, whoever asks.
+pub fn pointer(settings: &Settings) -> Shelf {
+    static POINTER: std::sync::OnceLock<Shelf> = std::sync::OnceLock::new();
+    let new = || {
+        let cages = Arc::new(MacCages::new(helper("helios-guard")));
+        let fits = |model: &helios_engine::Model| shelf::fits_beside(&MacComputer, model).map(|context| context.min(shelf::POINTING_CONTEXT));
+        let keeper = Keeper::new(cages.clone(), helper("llama-server"), paths::run().join("p"), fits);
+        let fetch = Arc::new(CagedFetch { cages, program: helper("helios-download") });
+        Shelf::pointing(Library::usual(), keeper, Arc::new(MacComputer), fetch, settings.clone())
+    };
+    POINTER.get_or_init(new).clone()
 }
 
 /// Holds the model that is asked about hard jobs. It loads only what fits, and with no more memory for talk than it needs.
@@ -220,6 +234,7 @@ pub fn screen(
     approvals.free_if(move || kept.get(&helios_core::settings::FULL_AUTONOMY));
     let kept = settings.clone();
     approvals.ask_always_if(move || kept.get(&helios_core::settings::ASKS_ALWAYS));
+    let finds_with = settings.clone();
     let settings = settings.clone();
     let hand = Hand {
         cursor,
@@ -234,7 +249,8 @@ pub fn screen(
         own_pid: std::process::id(),
         allowance: helios_agent::Allowance::new(helios_mac::permissions()),
     };
-    Screen { hand, takeover: Some(Arc::new(takeover)), eyes: Some(Arc::new(eyes)) }
+    let finder = helios_agent::finder::Pointer::new(pointer(&finds_with).keeper().clone(), signal.clone());
+    Screen { hand, takeover: Some(Arc::new(takeover)), eyes: Some(Arc::new(eyes)), finder: Some(Arc::new(finder)) }
 }
 
 /// What finds a moment in a film file.

@@ -284,6 +284,7 @@ impl Scene {
             has_menu: !self.tree.menu.is_empty(),
             can_look: true,
             can_point: self.view.is_some(),
+            names_places: false,
             can_drag_at: self.view.as_ref().is_some_and(|view| view.is_screen),
             can_open_path: false,
             only_looks: false,
@@ -301,6 +302,7 @@ impl Scene {
             // In an open menu the chosen item has the keyboard, whatever the window behind it says.
             Action::Press { .. } if self.tree.menu_is_open => (self.chosen_item(), None),
             Action::Press { .. } | Action::Menu(_) => (self.focused(), None),
+            Action::ClickSeen(_) => (None, None),
             Action::ClickAt { .. } | Action::DragAt { .. } => (self.spot.as_ref().and_then(|spot| spot.hit.as_ref()), None),
             Action::Look(_) | Action::Wait { .. } | Action::OpenApp(_) | Action::OpenPath(_) => (None, None),
         })

@@ -73,6 +73,11 @@ pub fn dictation(machine: Memory) -> Entry {
     all.into_iter().find(|entry| entry.first == is_large).expect("there is one of each")
 }
 
+/// The model that finds places in a picture, beside the one that talks: `docs/findings/models.md`. None is needed.
+pub fn pointing() -> Entry {
+    read(include_bytes!("../pointing.json")).and_then(|all| all.into_iter().next()).expect("the catalogue is part of the program and tested")
+}
+
 /// Models that speak. None is needed: without one the voice of the system speaks.
 pub fn voices() -> Vec<Entry> {
     read(include_bytes!("../voices.json")).expect("the catalogue is part of the program and tested")

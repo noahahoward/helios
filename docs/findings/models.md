@@ -41,3 +41,16 @@ Two different models of the same architecture and size, so this is only a hint: 
 | Most memory | 21.4 GB | 25.9 GB |
 
 MLX reads about 1.7 times as fast and writes about 1.1 times as fast. Before a second engine is built, the same model has to be measured in both.
+
+## A model only for pointing (2027-01-01, M5 Max)
+
+41 buttons that have only a symbol: 8 in GarageBand, 33 on public web pages whose place the page itself told. And 5 things that are not there.
+
+| Model | Right | "Not there" noticed | For one place |
+|---|---|---|---|
+| Deixis 4B Games, Q4_K_M | 28 of 41 | 5 of 5 | 0.85 s |
+| Deixis 0.8B Games, Q8_0 | 20 of 41 | 2 of 5 | 0.26 s |
+| MiniCPM-o 5.5 itself | 9 of 41 | 5 of 5 | 0.54 s |
+
+A second look at a close-up made both the small one and MiniCPM-o worse. So Helios offers Deixis 4B beside the model that talks. A third of its
+places are still wrong: a control with another name is not clicked, and one without a name only after the usual checks.

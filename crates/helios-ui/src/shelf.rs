@@ -42,6 +42,9 @@ pub const KNOWS_WITH: Key<String> = Key { name: "models.voiceprint", fallback: S
 pub const SPEAKING_CONTEXT: u64 = 4096;
 /// The longest thing somebody says at once has about 1100 tokens, with its text.
 pub const DICTATION_CONTEXT: u64 = 4096;
+/// The model that finds places, and what it keeps in mind: one picture and one line.
+pub const POINTS_WITH: Key<String> = Key { name: "models.pointing", fallback: String::new };
+pub const POINTING_CONTEXT: u64 = 4096;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Standing {
@@ -105,6 +108,11 @@ impl Shelf {
     pub fn dictation(library: Library, keeper: Keeper, computer: Arc<dyn Computer>, fetch: Arc<dyn Fetch>, settings: Settings) -> Self {
         let entry = catalog::dictation(computer.memory());
         Self::with((vec![entry], &DICTATION), library, keeper, computer, fetch, settings, Duration::from_secs(1))
+    }
+
+    /// The one model that finds places in a picture.
+    pub fn pointing(library: Library, keeper: Keeper, computer: Arc<dyn Computer>, fetch: Arc<dyn Fetch>, settings: Settings) -> Self {
+        Self::with((vec![catalog::pointing()], &POINTS_WITH), library, keeper, computer, fetch, settings, Duration::from_secs(1))
     }
 
     /// The network that tells the user from others. It never runs in an engine, so its keeper only remembers where it is.

@@ -53,6 +53,56 @@ fn gets_the_newest_picture_with_every_turn_and_clicks_in_it() {
     assert!(asked.contains("You clicked a place in the picture") && !asked.contains("data:image"), "{asked}");
 }
 
+/// Says these places one after the other, and remembers what it was asked for.
+struct Finds(Mutex<Vec<Option<(u16, u16)>>>, Mutex<Vec<String>>);
+impl crate::finder::Finder for Finds {
+    fn is_there(&self) -> bool {
+        true
+    }
+    fn find(&self, jpeg: &[u8], what: &str, _: StopToken) -> helios_core::Result<Option<(u16, u16)>> {
+        assert!(!jpeg.is_empty());
+        lock(&self.1).push(what.into());
+        Ok(lock(&self.0).remove(0))
+    }
+}
+fn finding(name: &str, script: &[&str], places: &[Option<(u16, u16)>]) -> (Sees, Arc<Finds>) {
+    let mut s = seeing(name, vec![control(Role::Checkbox, "Bold", 0), control(Role::Checkbox, "Wrap", 1)], script, true);
+    let finds = Arc::new(Finds(Mutex::new(places.to_vec()), Mutex::default()));
+    Arc::get_mut(&mut s.b.answers).unwrap().screen.as_mut().unwrap().finder = Some(finds.clone());
+    ticks(&s.b);
+    (s, finds)
+}
+const SEEN: &str = r#"{"say":"","do":"click_at","what":"fat letter B for bold","expect":""}"#;
+
+#[test]
+fn says_in_words_what_it_means_and_another_model_finds_the_place() {
+    let (s, finds) = finding("finds", &[USE, SEEN, &says("It is bold."), &says("Gladly.")], &[Some((70, 38))]);
+    // Whether the change is seen in time is not what this is about.
+    assert!(matches!(s.b.last("make it bold"), Phase::Done(_) | Phase::Unconfirmed(_)));
+    assert_eq!(*lock(&finds.1), ["fat letter B for bold"]);
+    assert!(s.b.screen.world().tree.elements[0].states.contains(&helios_platform::State::On), "it was pressed");
+    let asked = s.b.asked();
+    assert!(asked[0].contains("click_at (what)") && asked[0].contains("say what it is, how it looks and where") && !asked[0].contains("click_at (x, y)"));
+    assert!(asked.iter().all(|one| system(one) == system(&asked[0])), "the engine reads the rules only once");
+}
+
+#[test]
+fn clicks_nothing_that_is_not_in_the_picture_or_is_called_something_else() {
+    let trash = r#"{"say":"","do":"click_at","what":"red trash can","expect":""}"#;
+    let (s, finds) = finding("finds-not", &[USE, SEEN, trash, &says("I did not find it.")], &[None, Some((70, 38))]);
+    s.b.ask("make it bold");
+    assert_eq!(lock(&finds.1).len(), 2);
+    let all = s.b.screen.world().tree.elements.clone();
+    assert!(
+        all.iter().all(|one| !one.states.contains(&helios_platform::State::On)) && s.b.input.log().iter().all(|line| !line.contains("down")),
+        "{:?}",
+        s.b.input.log()
+    );
+    let asked = s.b.asked();
+    assert!(asked[2].contains(r#"\"fat letter B for bold\" is not in the picture"#), "{}", asked[2]);
+    assert!(asked[3].contains(r#"what lies there is e1 \"Bold\""#), "{}", asked[3]);
+}
+
 /// Everything a model without eyes is asked stays as it was, also if the user has allowed pictures.
 #[test]
 fn a_model_that_does_not_see_works_as_before() {

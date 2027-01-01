@@ -12,7 +12,7 @@ use std::time::Instant;
 /// None for what only looks or waits.
 fn kind_of(action: &Action, clicked: Option<Role>) -> Option<Kind> {
     Some(match action {
-        Action::Click(_) | Action::DoubleClick(_) | Action::RightClick(_) | Action::ClickAt { .. } => Kind::click_on(clicked),
+        Action::Click(_) | Action::DoubleClick(_) | Action::RightClick(_) | Action::ClickAt { .. } | Action::ClickSeen(_) => Kind::click_on(clicked),
         Action::Type { .. } => Kind::Write,
         Action::Press { .. } => Kind::Press,
         Action::Scroll { .. } => Kind::Scroll,

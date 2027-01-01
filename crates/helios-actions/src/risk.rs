@@ -273,6 +273,8 @@ fn effects<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
         Action::Click(_) => press(facts, target),
         // Between two places in the picture only a slider is dragged, and that is pressing it.
         Action::DragAt { .. } if target.is_some_and(|target| target.role == Role::Slider) => press(facts, target),
+        // Nobody has looked yet where that is.
+        Action::ClickSeen(_) => vec![Anything],
         Action::ClickAt { .. } if is_drawn_for_a_game(facts) => vec![Game],
         Action::ClickAt { .. } => {
             let mut all = press(facts, target);

@@ -74,6 +74,8 @@ pub struct System {
     pub reader: Option<Arc<dyn ScreenReader>>,
     /// None where nobody can talk to Helios.
     pub voice: Option<VoiceParts>,
+    /// The model that finds places in a picture, to get and to switch on. None where it is not offered.
+    pub pointer: Option<Shelf>,
     /// None where there is no camera to offer.
     pub camera: Option<Arc<dyn Camera>>,
     /// None if this copy cannot renew itself.
@@ -106,6 +108,7 @@ pub struct App {
     permissions: Arc<dyn Permissions>,
     settings: Settings,
     shelf: Option<Shelf>,
+    pointer: Option<Shelf>,
     search: Option<Search>,
     talks: OnceCell<PathBuf>,
     actions: actions::Actions,
@@ -250,6 +253,9 @@ impl App {
                 }
             });
         }
+        if let Some(pointer) = &system.pointer {
+            pointer.on_news(|| later(App::refresh_models));
+        }
         if let Some(search) = &search {
             search.on_news(|| later(App::refresh_search));
         }
@@ -294,6 +300,7 @@ impl App {
             permissions: system.permissions.clone(),
             settings,
             shelf,
+            pointer: system.pointer,
             search,
             sources: OnceCell::new(),
             talks: OnceCell::new(),
@@ -641,7 +648,7 @@ impl App {
         if let Some(reader) = &self.reader {
             reader.rest(Duration::ZERO);
         }
-        if let Some(shelf) = &self.shelf {
+        for shelf in self.shelf.iter().chain(&self.pointer) {
             shelf.end();
         }
         if let Some(dictation) = self.voice.as_ref().and_then(|voice| voice.dictation.as_ref()) {
@@ -1273,6 +1280,7 @@ impl App {
                 on_use => |app, row| app.with_model(row, Shelf::choose);
                 on_remove => |app, row| app.with_model(row, Shelf::remove);
                 on_think => |app, row| app.with_model(row, Shelf::think);
+                on_change_pointer => |app, what| app.change_pointer(what);
                 on_dismiss_suggestion => |app| { if let Some(shelf) = &app.shelf { shelf.stop_suggesting() } };
                 on_set_name => |app, name| { app.keep(&USER_NAME, name.to_string()); app.refresh_account() };
                 on_set_answers => |app, index| app.set_answers(index);
@@ -1682,6 +1690,20 @@ impl App {
 
     // Models
 
+    /// The one model that finds places: get it, wait, switch it on or off, delete it.
+    fn change_pointer(&self, what: i32) {
+        let Some(shelf) = &self.pointer else { return };
+        let Some(name) = shelf.rows().into_iter().next().map(|row| row.entry.name) else { return };
+        match what {
+            0 => shelf.download(&name),
+            1 => shelf.pause(&name),
+            2 => shelf.choose(&name),
+            3 => shelf.switch_off(),
+            _ => shelf.remove(&name),
+        }
+        self.refresh_models();
+    }
+
     fn with_model(&self, row: i32, run: fn(&Shelf, &str)) {
         if let Some(shelf) = &self.shelf
             && let Some(row) = shelf.rows().get(row as usize)
@@ -1707,7 +1729,6 @@ impl App {
     fn refresh_models(&self) {
         self.refresh_running();
         let windows = self.windows.borrow();
-        let Some(shelf) = &self.shelf else { return };
         let row = |row: shelf::Row| {
             let (standing, progress, words) = match row.standing {
                 Standing::Away => (helios_screens::Standing::Away, None, ""),
@@ -1735,6 +1756,10 @@ impl App {
                 },
             }
         };
+        if let (Some(main), Some(pointer)) = (&windows.main, &self.pointer) {
+            main.set_pointer(list(pointer.rows().into_iter().map(row)));
+        }
+        let Some(shelf) = &self.shelf else { return };
         let rows: Vec<_> = shelf.rows().into_iter().map(row).collect();
         if let Some(welcome) = &windows.welcome {
             welcome.set_models(list(rows.clone()));
@@ -1977,6 +2002,7 @@ mod tests {
     thread_local!(static CAMERA_THERE: RefCell<Option<Arc<FakeCamera>>> = const { RefCell::new(None) });
     thread_local!(static UPDATER: RefCell<Option<crate::update::Updater>> = const { RefCell::new(None) });
     thread_local!(static LEAVER: RefCell<Option<Leaver>> = const { RefCell::new(None) });
+    thread_local!(static POINTER: RefCell<Option<Shelf>> = const { RefCell::new(None) });
     thread_local!(static EARS: RefCell<Option<Shelf>> = const { RefCell::new(None) });
     thread_local!(static KNOWS: RefCell<Option<Knows>> = const { RefCell::new(None) });
     thread_local!(static MOUTH: RefCell<Option<Shelf>> = const { RefCell::new(None) });
@@ -2130,6 +2156,7 @@ mod tests {
                     knows,
                     languages: vec!["en-US".into(), "de-DE".into()],
                 }),
+                pointer: POINTER.take(),
                 camera: CAMERA_THERE.take().map(|camera| camera as Arc<dyn Camera>),
                 reader: PAGES.take(),
                 updater: UPDATER.take(),

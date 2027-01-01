@@ -20,6 +20,8 @@ pub mod doubt;
 pub mod eyes;
 pub mod files;
 #[cfg(unix)]
+pub mod finder;
+#[cfg(unix)]
 pub mod guests;
 #[cfg(unix)]
 pub mod habits;

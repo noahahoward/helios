@@ -6,6 +6,7 @@ use crate::{
     act::{Hand, Verdict, Work, point},
     allowance::how_to_give,
     eyes::{Eyes, Sight},
+    finder::Finder,
     habits::{Done, Trail},
     offers,
     scene::Scene,
@@ -58,6 +59,8 @@ pub struct Screen {
     pub takeover: Option<Arc<Takeover>>,
     /// For models that see. Without them every model works from the list of controls alone.
     pub eyes: Option<Arc<Eyes>>,
+    /// Finds in the picture what the model means. Without one the model says itself where it is.
+    pub finder: Option<Arc<dyn Finder>>,
 }
 
 /// One task that works in an app. While it exists, the user's hands are watched.
@@ -140,7 +143,7 @@ impl Drop for Seat<'_> {
 }
 
 /// The actions there are, for the instructions. They are the same for the whole talk, so the engine has to read them only once.
-pub(crate) fn lines(sees: bool) -> Vec<&'static str> {
+pub(crate) fn lines(sees: bool, names_places: bool) -> Vec<&'static str> {
     let one = || vec!["e1".to_string()];
     let any = vec!["e1".to_string(), "e2".to_string()];
     Choices {
@@ -151,6 +154,7 @@ pub(crate) fn lines(sees: bool) -> Vec<&'static str> {
         has_menu: true,
         can_look: true,
         can_point: sees,
+        names_places,
         can_drag_at: sees,
         can_open_path: false,
         only_looks: false,
@@ -159,6 +163,11 @@ pub(crate) fn lines(sees: bool) -> Vec<&'static str> {
 }
 
 impl Screen {
+    /// Whether another model finds the places in the picture.
+    pub(crate) fn finds_places(&self) -> bool {
+        self.finder.as_ref().is_some_and(|finder| finder.is_there())
+    }
+
     /// Begins to work in the app with this name. The app from which the user asked needs nothing opened. `find` knows the real
     /// names of all others. Without a seat it was not to be, and the line says why. The verdict is about opening the app, if that was
     /// tried. A model that `sees` gets the picture as well.
@@ -536,6 +545,7 @@ fn in_past(scene: Option<&Scene>, action: &Action) -> String {
         Action::Menu(path) => format!("chose {} from the menu", path.join(" > ")),
         Action::OpenApp(what) | Action::OpenPath(what) => format!("opened {what}"),
         Action::ClickAt { .. } => "clicked a place in the picture".into(),
+        Action::ClickSeen(what) => format!("clicked \"{}\" in the picture", clean(what)),
         Action::Look(_) | Action::Wait { .. } | Action::DragAt { .. } => "looked and waited".into(),
     }
 }
@@ -1114,7 +1124,12 @@ impl Seat<'_> {
     }
 
     pub fn choices(&self) -> Option<Choices> {
-        let own = |scene: &Scene| Choices { can_open_path: names_a_path(&self.work.by_user), only_looks: self.only_shows, ..scene.choices() };
+        let own = |scene: &Scene| Choices {
+            can_open_path: names_a_path(&self.work.by_user),
+            only_looks: self.only_shows,
+            names_places: self.screen.finds_places(),
+            ..scene.choices()
+        };
         self.now.as_ref().map(|(scene, ..)| own(scene))
     }
 
@@ -1154,6 +1169,42 @@ impl Seat<'_> {
         self.did.take()
     }
 
+    /// Where that is in the picture the model has seen, as a click. Otherwise why not, for the model.
+    fn find_in_picture(&self, scene: &Scene, what: &str, stop: StopToken) -> Result<std::result::Result<Action, String>> {
+        let (Some(finder), Some(view)) = (&self.screen.finder, &scene.view) else {
+            return Ok(Err("not done: there is no picture to look at. Choose from the list.".into()));
+        };
+        let what = clean(what);
+        let found = match finder.find(&view.jpeg, &what, stop) {
+            Err(problem) if problem.code == ErrorCode::Stopped => return Err(problem),
+            // Such as too little memory for a second model right now.
+            Err(_) => return Ok(Err("not done: nothing can be looked up in the picture right now. Choose from the list.".into())),
+            Ok(found) => found,
+        };
+        let Some((x, y)) = found else {
+            return Ok(Err(format!(
+                "not done: \"{what}\" is not in the picture. Choose from the list, or say in other words what it looks like and where it is."
+            )));
+        };
+        // It may have taken something else for it. A control that has a name says so itself.
+        let at = view.place(x, y);
+        let is_ours = !view.is_screen || self.screen.hand.around.owner_at(at) == Some(scene.tree.app.pid);
+        let hit = scene.pressable_at(at).filter(|hit| is_ours && helios_actions::is_known_control(&crate::scene::as_target(hit)));
+        let meant = telling(&what);
+        let fits = |hit: &Element| {
+            let known: Vec<_> = std::iter::once(&hit.label).chain(&hit.names).chain(&hit.identifier).flat_map(|name| telling(name)).collect();
+            meant.iter().any(|word| known.iter().any(|known| known == word || word.len() > 3 && known.contains(word.as_str())))
+        };
+        if let Some(other) = hit.filter(|hit| !hit.label.trim().is_empty() && !fits(hit)) {
+            let id = scene.choices().pressable.into_iter().find(|id| scene.element(id).is_some_and(|one| std::ptr::eq(one, other))).unwrap_or_default();
+            let label: String = clean(&other.label).chars().take(60).collect();
+            return Ok(Err(format!(
+                "not done: what lies there is {id} \"{label}\". If you mean that, click it by its id. Otherwise say in other words what \"{what}\" looks like and where it is."
+            )));
+        }
+        Ok(Ok(Action::ClickAt { x, y }))
+    }
+
     /// One action on the window the model has just seen. The line is for the model.
     /// `has_doubts` says of the app, the names on a control and what stands beside it whether the user should rather be asked.
     pub fn act(&mut self, step: &Step, stop: StopToken, has_doubts: &crate::act::HasDoubts) -> Result<String> {
@@ -1164,6 +1215,19 @@ impl Seat<'_> {
             self.last = Some(Verdict::Refused);
             return Ok("not done: the user only wants to be shown. Mark it with draw.".into());
         }
+        let found = match &step.action {
+            Action::ClickSeen(what) => match self.find_in_picture(&scene, what, stop)? {
+                Ok(action) => Some(Step { action, expect: step.expect.clone() }),
+                Err(why) => {
+                    self.failures += if self.last_wrong.as_ref() == Some(&why) { SAME_AGAIN } else { 1 };
+                    self.last_wrong = Some(why.clone());
+                    self.last = Some(Verdict::Refused);
+                    return Ok(why);
+                }
+            },
+            _ => None,
+        };
+        let step = found.as_ref().unwrap_or(step);
         // Nobody writes into the address of a browser to leave it there, and small models forget the return key. With a line break at
         // its end the text is judged, written and sent as one action.
         // The number has to be that of what the model has named. Otherwise it presses "Products" and says "Play".

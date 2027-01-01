@@ -19,18 +19,43 @@ pub enum Action {
     Click(String),
     DoubleClick(String),
     RightClick(String),
-    Type { on: String, text: String, replace: bool },
-    Press { keys: Combo, times: u8 },
-    Scroll { on: String, to: Side, pages: u8 },
-    Drag { from: String, to: String },
+    Type {
+        on: String,
+        text: String,
+        replace: bool,
+    },
+    Press {
+        keys: Combo,
+        times: u8,
+    },
+    Scroll {
+        on: String,
+        to: Side,
+        pages: u8,
+    },
+    Drag {
+        from: String,
+        to: String,
+    },
     Hover(String),
     Menu(Vec<String>),
     OpenApp(String),
     OpenPath(String),
     Look(String),
-    Wait { seconds: u8, text: String },
-    ClickAt { x: u16, y: u16 },
-    DragAt { from: (u16, u16), to: (u16, u16) },
+    Wait {
+        seconds: u8,
+        text: String,
+    },
+    ClickAt {
+        x: u16,
+        y: u16,
+    },
+    /// What is meant in the picture, in words. Whoever carries it out finds the place first and makes `ClickAt` of it.
+    ClickSeen(String),
+    DragAt {
+        from: (u16, u16),
+        to: (u16, u16),
+    },
 }
 
 /// An action, and what should be on the screen afterwards.
@@ -52,6 +77,8 @@ pub struct Choices {
     pub can_look: bool,
     /// The model has the picture that belongs to this list.
     pub can_point: bool,
+    /// Another model finds places, so this one says in words what it means.
+    pub names_places: bool,
     /// And it may drag from one place in it to another.
     pub can_drag_at: bool,
     /// The user has named a path. Otherwise a model only makes one up.
@@ -91,15 +118,21 @@ const CLICK_AT: Row = (
     &[("x", "to-1000"), ("y", "to-1000")],
     "click_at (x, y) clicks a place in the picture. x runs from 0 at its left edge to 1000 at its right edge, y from 0 at the top to 1000 at the bottom",
 );
+const CLICK_SEEN: Row = (
+    "click_at",
+    &[("what", "name-100")],
+    "click_at (what) clicks something in the picture that is not in the list. what: what it is, how it looks and where, as in \"round plus button at the top left\"",
+);
 const DRAG_AT: Row = (
     "drag_at",
     &[("x", "to-1000"), ("y", "to-1000"), ("x2", "to-1000"), ("y2", "to-1000")],
     "drag_at (x, y, x2, y2) drags a volume or brightness slider in the picture from one place on it to another",
 );
 
-const RULES: [(&str, &str); 13] = [
+const RULES: [(&str, &str); 14] = [
     ("flag", "\"true\" | \"false\""),
     ("name-60", "\"\\\"\" char{1,60} \"\\\"\""),
+    ("name-100", "\"\\\"\" char{3,100} \"\\\"\""),
     ("text-60", "\"\\\"\" char{0,60} \"\\\"\""),
     ("text-400", "\"\\\"\" char{1,400} \"\\\"\""),
     ("text-1900", "\"\\\"\" char{0,1900} \"\\\"\""),
@@ -124,6 +157,7 @@ fn value(rule: &str) -> String {
     match rule {
         "flag" => r#"{"type":"boolean"}"#.into(),
         "name-60" => text(1, 60),
+        "name-100" => text(3, 100),
         "text-60" => text(0, 60),
         "text-400" => text(1, 400),
         "text-1900" => text(0, 1900),
@@ -159,7 +193,7 @@ impl Choices {
             (self.can_open_path, OPEN_PATH),
             (self.can_look, LOOK),
             (true, WAIT),
-            (self.can_point, CLICK_AT),
+            (self.can_point, if self.names_places { CLICK_SEEN } else { CLICK_AT }),
             (self.can_drag_at, DRAG_AT),
         ];
         let changes_nothing = |row: &Row| !self.only_looks || [SCROLL.0, LOOK.0, WAIT.0].contains(&row.0);
@@ -258,8 +292,9 @@ impl Choices {
     /// The action in a reply. None if `do` names none. Nothing is repaired: what does not fit exactly does not count.
     pub fn read(&self, reply: &Json) -> Option<Result<Step>> {
         let word = reply.get("do").and_then(Json::as_str)?;
+        let click_at = if self.names_places { CLICK_SEEN } else { CLICK_AT };
         let (word, fields, _) =
-            [CLICK, DOUBLE, RIGHT, TYPE, PRESS, SCROLL, DRAG, HOVER, MENU, OPEN_PATH, LOOK, WAIT, CLICK_AT, DRAG_AT].into_iter().find(|row| row.0 == word)?;
+            [CLICK, DOUBLE, RIGHT, TYPE, PRESS, SCROLL, DRAG, HOVER, MENU, OPEN_PATH, LOOK, WAIT, click_at, DRAG_AT].into_iter().find(|row| row.0 == word)?;
         Some(self.step(word, fields, reply).ok_or_else(|| Problem::new(ErrorCode::BadReply).because("an action that is not possible")))
     }
 
@@ -304,6 +339,9 @@ impl Choices {
             "open_path" => Action::OpenPath(text("path", 400).filter(|path| path.starts_with('/') || path.starts_with("~/"))?),
             "look" => Action::Look(text("at", 8).filter(|at| at == "window" || at == "screen")?),
             "wait" => Action::Wait { seconds: small("seconds", 30)?, text: text("for", 60)? },
+            "click_at" if self.names_places => {
+                Action::ClickSeen(text("what", 100).map(|what| what.trim().to_string()).filter(|what| what.chars().count() >= 3)?)
+            }
             "click_at" => {
                 let (x, y) = place("x", "y")?;
                 Action::ClickAt { x, y }
@@ -329,6 +367,7 @@ mod tests {
             has_menu: true,
             can_look: true,
             can_point: true,
+            names_places: false,
             can_drag_at: true,
             can_open_path: true,
             only_looks: false,
@@ -376,6 +415,18 @@ mod tests {
         for (fields, action) in cases {
             assert_eq!(read(&all(), fields), Some(Step { action, expect: "Saved".into() }), "{fields}");
         }
+    }
+
+    /// With a model that finds places, this one only says what it means, and no number of its own is taken.
+    #[test]
+    fn says_what_it_means_if_somebody_else_finds_the_place() {
+        let named = Choices { names_places: true, ..all() };
+        let plus = r#""do":"click_at","what":"round plus button""#;
+        assert_eq!(read(&named, plus).unwrap().action, Action::ClickSeen("round plus button".into()));
+        assert_eq!((read(&all(), plus), read(&named, r#""do":"click_at","x":1,"y":2"#)), (None, None));
+        assert_eq!(read(&named, r#""do":"click_at","what":"    ""#), None);
+        assert!(named.rules().contains("name-100 ::= ") && named.alternatives().iter().any(|row| row.contains("what") && row.contains("name-100")));
+        assert_eq!(read(&Choices { can_point: false, ..named }, plus), None, "without a picture nobody points");
     }
 
     #[test]

@@ -1,0 +1,30 @@
+[
+ {
+  "name": "Deixis 4B",
+  "line": "Finds what you mean in a picture. Helios then hits buttons that have no name, only a symbol.",
+  "maker": "Eschatia Labs",
+  "sees": true,
+  "hears": false,
+  "licence": "Apache-2.0",
+  "first": true,
+  "architecture": "qwen35",
+  "files": [
+   {
+    "role": "weights",
+    "repo": "eschatialabs/Deixis-4B-Games-GGUF",
+    "revision": "c679a948471b824ff0c7dbf9aef3adcad1b1445e",
+    "path": "Deixis-4B-Games-Q4_K_M.gguf",
+    "bytes": 2741243008,
+    "sha256": "7a1ca57d2e3f96791f946504884abee5f5bc30495fc0fe738cb5d59a1da2c811"
+   },
+   {
+    "role": "vision",
+    "repo": "eschatialabs/Deixis-4B-Games-GGUF",
+    "revision": "c679a948471b824ff0c7dbf9aef3adcad1b1445e",
+    "path": "mmproj-Deixis-4B-Games-F16.gguf",
+    "bytes": 672424288,
+    "sha256": "32cc650cf527fa3bb7daa0194ed4d6bd9132cd8a99a772abe6dcfaf417280dee"
+   }
+  ]
+ }
+]
