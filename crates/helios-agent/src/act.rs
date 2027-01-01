@@ -964,10 +964,11 @@ impl Hand {
                 let element = element.ok_or_else(gone)?;
                 if work.wants_mouse.contains(&work.app.id)
                     && self.may_click_instead(scene, action)
-                    && let Some(at) = self.stands_free(work, element)
+                    && let Some(at) = self.stands_free(work, element)?
                 {
                     return self.fingers.click(at, false, 1, self.puts_back(), epoch);
                 }
+                check()?;
                 match [Native::Press, Native::Pick].into_iter().find(|wanted| can(element, *wanted)) {
                     Some(native) => self.reader.perform(element, native),
                     None if matches!(element.role, Role::Row | Role::Field | Role::TextArea | Role::SecureField) => {
@@ -1138,8 +1139,13 @@ impl Hand {
     }
 
     /// Where a real click hits just this control, in this very moment. A click goes to a place and not to a name, so what was judged has to be what lies there.
-    fn stands_free(&self, work: &Work, element: &Element) -> Option<Point> {
-        self.place(work, element).ok().filter(|at| self.lands_in(work, element, *at))
+    /// An error if the app had to be brought to the front for it: then everything is looked at and judged anew.
+    fn stands_free(&self, work: &Work, element: &Element) -> Result<Option<Point>> {
+        match self.place(work, element) {
+            Ok(at) => Ok(Some(at).filter(|at| self.lands_in(work, element, *at))),
+            Err(problem) if work.came_up.get() || problem.code == ErrorCode::Stopped => Err(problem),
+            Err(_) => Ok(None),
+        }
     }
 
     /// Only if the window is still exactly what it was before the press.
@@ -1154,11 +1160,12 @@ impl Hand {
     ) -> Result<Outcome> {
         let now = self.again(work, scene)?;
         let same = moved(scene, &now, action).filter(|_| Seen::of(&now) == *before.0);
-        let Some(Action::Click(on)) = &same else { return self.look(work, action, expect, before, stop) };
+        let Some(same @ Action::Click(on)) = &same else { return self.look(work, action, expect, before, stop) };
         let element = now.element(on).ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;
         // Something else may lie there by now, or the rules may say something else to it. Then it stays with the press that has done nothing.
-        if self.judge(work, &now, action)?.level == Level::Low
-            && let Some(at) = self.stands_free(work, element)
+        if self.judge(work, &now, same)?.level == Level::Low
+            && self.may_click_instead(&now, same)
+            && let Some(at) = self.stands_free(work, element)?
         {
             self.fingers.click(at, false, 1, self.puts_back(), epoch)?;
         }
