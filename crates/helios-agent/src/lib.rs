@@ -8,6 +8,7 @@ pub mod answers;
 pub mod approval;
 #[cfg(unix)]
 pub mod aside;
+mod changes;
 mod checks;
 #[cfg(unix)]
 mod coach;

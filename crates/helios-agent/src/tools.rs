@@ -38,6 +38,14 @@ pub enum Tool {
     OpenFile,
     ShowFile,
     TrashFile,
+    /// New names for found files.
+    RenameFiles,
+    /// Found files into a folder.
+    MoveFiles,
+    /// A new text file.
+    WriteFile,
+    /// Takes back the last of these three.
+    Undo,
     /// Asks a stronger model for a plan.
     Think,
 }
@@ -115,6 +123,15 @@ impl Spot {
     }
 }
 
+/// A change to the files. Files are only ever their numbers, and a folder is only a name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Change {
+    Rename { files: Vec<usize>, pattern: String },
+    Move { files: Vec<usize>, place: Place, folder: String },
+    Write { name: String, place: Place, content: String },
+    Undo,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Call {
     Answer(String),
@@ -147,6 +164,7 @@ pub enum Call {
         file: usize,
         to: Use,
     },
+    Change(Change),
     Think(String),
 }
 
@@ -170,6 +188,11 @@ impl Call {
             Call::ReadPage(about) => format!("read_page {about}"),
             Call::FindFiles { sort, place, name } => format!("find_files {} {} {name}", sort.word(), place.word()).trim_end().into(),
             Call::UseFile { file, to } => format!("{} f{file}", to.word()),
+            Call::Change(Change::Rename { files, pattern }) => format!("rename_files {} {pattern}", numbered(files)),
+            Call::Change(Change::Move { files, place, folder }) => format!("move_files {} to {} {folder}", numbered(files), place.word()).trim_end().into(),
+            // Without the text: it is the user's own and may be long.
+            Call::Change(Change::Write { name, place, .. }) => format!("write_file {} {name}", place.word()),
+            Call::Change(Change::Undo) => "undo_changes".into(),
             Call::Think(question) => format!("think {question}"),
         }
     }
@@ -195,6 +218,10 @@ impl Call {
             Call::UseFile { to: Use::Open, .. } => "open the file".into(),
             Call::UseFile { to: Use::Show, .. } => "show the file in its folder".into(),
             Call::UseFile { to: Use::Trash, .. } => "move the file to the Trash".into(),
+            Call::Change(Change::Rename { .. }) => "rename the files".into(),
+            Call::Change(Change::Move { .. }) => "move the files".into(),
+            Call::Change(Change::Write { .. }) => "write a file".into(),
+            Call::Change(Change::Undo) => "undo the last change".into(),
         }
     }
 }
@@ -235,6 +262,14 @@ pub struct Reply {
 }
 
 pub const MOST_MINUTES: u32 = 1440;
+/// The most letters of a new text file. It has to fit into one reply, and the engine takes no larger repetition.
+pub const MOST_WRITTEN: usize = 1500;
+/// The most files that one change names.
+const MOST_NAMED: usize = 60;
+
+fn numbered(files: &[usize]) -> String {
+    files.iter().map(|number| format!("f{number}")).collect::<Vec<_>>().join(", ")
+}
 
 impl Tool {
     fn word(self) -> &'static str {
@@ -258,6 +293,10 @@ impl Tool {
             Tool::OpenFile => "open_file",
             Tool::ShowFile => "show_file",
             Tool::TrashFile => "move_to_trash",
+            Tool::RenameFiles => "rename_files",
+            Tool::MoveFiles => "move_files",
+            Tool::WriteFile => "write_file",
+            Tool::Undo => "undo_changes",
             Tool::Think => "think",
         }
     }
@@ -293,6 +332,14 @@ impl Tool {
             Tool::OpenFile => "open_file (file) opens a file that find_files has found. file is its number, such as f1",
             Tool::ShowFile => "show_file (file) shows such a file in its folder",
             Tool::TrashFile => "move_to_trash (file) deletes such a file. Helios asks the user itself, so do not ask",
+            Tool::RenameFiles => {
+                "rename_files (files, pattern) renames found files. files: their numbers, such as \"f1, f2\". pattern: the new name without its ending, {n} counts from 1. Helios asks the user itself"
+            }
+            Tool::MoveFiles => {
+                "move_files (files, place, folder) moves found files. place: where the folder is. folder: its name as the user said it, or empty for the place itself. Helios asks the user itself"
+            }
+            Tool::WriteFile => "write_file (name, place, content) writes a new text file with this content. Helios asks the user itself",
+            Tool::Undo => "undo_changes takes back your last rename, move or new file. Helios asks the user itself",
             Tool::Pointer => {
                 "move_pointer (to) moves the user's mouse pointer or cursor to a part of the screen: top, bottom, left, right, middle, top left and so on. To move it onto a button or a link, work in the app instead"
             }
@@ -326,6 +373,10 @@ impl Tool {
             Tool::ReadPage => &[("about", "short")],
             Tool::FindFiles => &[("kind", "kinds"), ("place", "folders"), ("name", "part")],
             Tool::OpenFile | Tool::ShowFile | Tool::TrashFile => &[("file", "files")],
+            Tool::RenameFiles => &[("files", "filelist"), ("pattern", "short")],
+            Tool::MoveFiles => &[("files", "filelist"), ("place", "folders"), ("folder", "part")],
+            Tool::WriteFile => &[("name", "short"), ("place", "folders"), ("content", "content")],
+            Tool::Undo => &[],
             Tool::Think => &[("question", "long")],
         }
     }
@@ -354,8 +405,14 @@ pub fn grammar(tools: &[Tool], screen: Option<&Choices>, files: &[usize]) -> Str
     rules += &format!("kinds ::= {}\n", Sort::ALL.map(|sort| format!("\"\\\"{}\\\"\"", sort.word())).join(" | "));
     rules += &format!("folders ::= {}\n", Place::ALL.map(|place| format!("\"\\\"{}\\\"\"", place.word())).join(" | "));
     rules += "part ::= \"\\\"\" char{0,60} \"\\\"\"\n";
+    // Only with its tool: a long repetition is work for the engine.
+    if tools.contains(&Tool::WriteFile) {
+        rules += &format!("content ::= \"\\\"\" char{{0,{MOST_WRITTEN}}} \"\\\"\"\n");
+    }
     if !files.is_empty() {
         rules += &format!("files ::= {}\n", files.iter().map(|number| format!("\"\\\"f{number}\\\"\"")).collect::<Vec<_>>().join(" | "));
+        rules += &format!("filelist ::= \"\\\"\" file-word (\", \" file-word){{0,{}}} \"\\\"\"\n", MOST_NAMED - 1);
+        rules += &format!("file-word ::= {}\n", files.iter().map(|number| format!("\"f{number}\"")).collect::<Vec<_>>().join(" | "));
     }
     rules += "volumes ::= \"\\\"\" (\"up\" | \"down\" | \"mute\" | \"unmute\" | \"100\" | [1-9]? [0-9]) \"\\\"\"\n";
     rules += "char ::= [^\"\\\\\\x7F\\x00-\\x1F] | [\\\\] ([\"\\\\bfnrt] | \"u\" [0-9a-fA-F]{4})\n";
@@ -389,6 +446,12 @@ fn file_number(word: &str) -> Option<usize> {
     word.strip_prefix('f')?.parse().ok()
 }
 
+/// "f1, f2", and nothing else.
+fn file_numbers(words: &str) -> Option<Vec<usize>> {
+    let all: Option<Vec<_>> = words.split(',').map(|word| file_number(word.trim())).collect();
+    all.filter(|all| all.len() <= MOST_NAMED)
+}
+
 /// What the engine here enforces while the model writes. A server outside may not, so it is looked at again.
 fn fits(json: &Json, tool: Tool) -> bool {
     let Json::Object(members) = json else { return false };
@@ -405,6 +468,8 @@ fn fits(json: &Json, tool: Tool) -> bool {
             (_, Some((_, "kinds"))) => value.as_str().is_some_and(|word| Sort::ALL.iter().any(|sort| sort.word() == word)),
             (_, Some((_, "folders"))) => value.as_str().is_some_and(|word| Place::ALL.iter().any(|place| place.word() == word)),
             (_, Some((_, "files"))) => value.as_str().is_some_and(|word| file_number(word).is_some()),
+            (_, Some((_, "filelist"))) => value.as_str().is_some_and(|words| file_numbers(words).is_some()),
+            (_, Some((_, "content"))) => value.as_str().is_some() && length <= MOST_WRITTEN,
             (_, Some((_, "part"))) => length <= 60,
             (_, Some((_, "volumes"))) => value.as_str().is_some_and(|word| Loud::read(word).is_some()),
             (_, Some((_, "claims"))) => *value == Json::Null || value.as_str().is_some_and(|word| Claim::read(word).is_some()),
@@ -463,6 +528,8 @@ pub fn parse(text: &str, tools: &[Tool]) -> Result<Reply> {
     if !fits(&json, *tool) {
         return Err(bad("another form"));
     }
+    let numbers = |words: &str| file_numbers(words).ok_or_else(|| bad("no such file"));
+    let place = |word: &str| Place::ALL.into_iter().find(|one| one.word() == word).ok_or_else(|| bad("no such place"));
     let call = match tool {
         Tool::Answer => Call::Answer(word("text")?),
         Tool::Calculate => Call::Calculate(word("expression")?),
@@ -488,10 +555,10 @@ pub fn parse(text: &str, tools: &[Tool]) -> Result<Reply> {
         }
         Tool::ReadPage => Call::ReadPage(word("about")?),
         Tool::FindFiles => {
-            let (kind, place) = (word("kind")?, word("place")?);
+            let kind = word("kind")?;
             Call::FindFiles {
                 sort: Sort::ALL.into_iter().find(|sort| sort.word() == kind).ok_or_else(|| bad("no such kind"))?,
-                place: Place::ALL.into_iter().find(|one| one.word() == place).ok_or_else(|| bad("no such place"))?,
+                place: place(&word("place")?)?,
                 name: word("name")?,
             }
         }
@@ -503,6 +570,10 @@ pub fn parse(text: &str, tools: &[Tool]) -> Result<Reply> {
             };
             Call::UseFile { file: file_number(&word("file")?).ok_or_else(|| bad("no such file"))?, to }
         }
+        Tool::RenameFiles => Call::Change(Change::Rename { files: numbers(&word("files")?)?, pattern: word("pattern")? }),
+        Tool::MoveFiles => Call::Change(Change::Move { files: numbers(&word("files")?)?, place: place(&word("place")?)?, folder: word("folder")? }),
+        Tool::WriteFile => Call::Change(Change::Write { name: word("name")?, place: place(&word("place")?)?, content: word("content")? }),
+        Tool::Undo => Call::Change(Change::Undo),
         Tool::Timer => {
             let minutes = json.get("minutes").and_then(Json::as_int).and_then(|minutes| u32::try_from(minutes).ok());
             let minutes = minutes.filter(|minutes| (1..=MOST_MINUTES).contains(minutes)).ok_or_else(|| bad("minutes"))?;
@@ -655,7 +726,11 @@ impl Private {
 mod tests {
     use super::*;
 
-    const ALL: [Tool; 17] = [
+    const ALL: [Tool; 21] = [
+        Tool::RenameFiles,
+        Tool::MoveFiles,
+        Tool::WriteFile,
+        Tool::Undo,
         Tool::OpenFile,
         Tool::ShowFile,
         Tool::TrashFile,
@@ -693,6 +768,32 @@ mod tests {
         assert!(call(r#""move_to_trash","file":"/etc/hosts""#).is_err(), "never a path");
         assert_eq!(call(r#""ask","question":"Which one?""#), Ok(Call::Ask("Which one?".into())));
         assert_eq!(call(r#""think","question":"How?""#), Ok(Call::Think("How?".into())));
+    }
+
+    #[test]
+    fn reads_the_changes_to_files() {
+        let call = |rest: &str| parse(&format!("{{\"say\":\"ok\",\"do\":{rest}}}"), &ALL).map(|reply| reply.call);
+        let renamed = Change::Rename { files: vec![1, 12], pattern: "Beach {n}".into() };
+        assert_eq!(call(r#""rename_files","files":"f1, f12","pattern":"Beach {n}""#), Ok(Call::Change(renamed)));
+        let moved = Change::Move { files: vec![2], place: Place::Desktop, folder: String::new() };
+        assert_eq!(call(r#""move_files","files":"f2","place":"desktop","folder":"""#), Ok(Call::Change(moved)));
+        let long = "x".repeat(MOST_WRITTEN);
+        let written = Change::Write { name: "list".into(), place: Place::Documents, content: long.clone() };
+        assert_eq!(call(&format!(r#""write_file","name":"list","place":"documents","content":"{long}""#)), Ok(Call::Change(written.clone())));
+        assert!(!Call::Change(written).words().contains("xxx"), "the text does not go into the journal");
+        assert_eq!(call(r#""undo_changes""#), Ok(Call::Change(Change::Undo)));
+        for bad in [
+            r#""rename_files","files":"/etc/hosts","pattern":"a""#,
+            r#""rename_files","files":"","pattern":"a""#,
+            r#""rename_files","files":"f1, x","pattern":"a""#,
+            &format!(r#""write_file","name":"list","place":"documents","content":"x{long}""#),
+        ] {
+            assert!(call(bad).is_err(), "{bad}");
+        }
+        let rules = grammar(&ALL, None, &[1, 2]);
+        assert!(rules.contains(r#"filelist ::= "\"" file-word (", " file-word){0,59} "\"""#), "{rules}");
+        assert!(rules.contains(r#"file-word ::= "f1" | "f2""#), "{rules}");
+        assert!(rules.contains("content ::=") && !grammar(&[Tool::Answer], None, &[1]).contains("content ::="));
     }
 
     #[test]

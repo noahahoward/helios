@@ -203,6 +203,118 @@ pub(crate) fn is_about_files(wish: &str) -> bool {
     is_order && !is_web && !means_here(&wish) && (is_kept || words(&wish).any(|word| KINDS.contains(&word)))
 }
 
+/// Which changes to files the words of the user ask for. A tool for one is only offered then.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Changes {
+    pub rename: bool,
+    pub moves: bool,
+    pub write: bool,
+    pub undo: bool,
+}
+impl Changes {
+    pub fn any(self) -> bool {
+        self.rename || self.moves || self.write || self.undo
+    }
+}
+
+/// `after_files`: the talk was about files just now, so that "them" can mean those.
+pub(crate) fn changes_meant(wish: &str, after_files: bool) -> Changes {
+    const SEVERAL: [&str; 14] = [
+        "files",
+        "photos",
+        "pictures",
+        "pics",
+        "images",
+        "videos",
+        "movies",
+        "screenshots",
+        "recordings",
+        "documents",
+        "pdfs",
+        "folders",
+        "downloads",
+        "songs",
+    ];
+    const ONE: [&str; 10] = ["file", "photo", "picture", "image", "video", "screenshot", "recording", "document", "pdf", "folder"];
+    let wish = wish.to_lowercase().replace('’', "'");
+    let all: Vec<_> = words(&wish).collect();
+    let has = |any: &[&str]| all.iter().any(|word| any.contains(word));
+    let first = orders(&wish).into_iter().next().unwrap_or_default();
+    // "How do I rename a file" is a question, and "remind me to" is for later.
+    if matches!(
+        first.as_str(),
+        "how" | "what" | "why" | "when" | "where" | "did" | "is" | "are" | "does" | "was" | "remind" | "remember" | "search" | "explain"
+    ) {
+        return Changes::default();
+    }
+    // Where one of these verbs stands, without "don't" or "never" before it.
+    let at = |verbs: &[&str]| {
+        all.iter()
+            .enumerate()
+            .find(|(at, word)| verbs.contains(word) && !at.checked_sub(1).is_some_and(|before| matches!(all[before], "not" | "never" | "t" | "without")))
+    };
+    let points = after_files && has(&["it", "them", "these", "those", "all"]);
+    let is_files = has(&SEVERAL) || has(&ONE) || points;
+    let is_in_app = has(&["tab", "tabs", "window", "windows", "cursor", "pointer", "mouse", "website", "browser", "page", "chrome", "safari"]);
+    let rename = is_files && (at(&["rename", "renaming", "renumber"]).is_some() || is_order(&wish, &["number", "name"]) && at(&["number", "name"]).is_some());
+    let is_placed = has(&["desktop", "documents", "downloads"]);
+    // One thing has to go to a folder: "move the picture into the second paragraph" is work in an app.
+    let is_several = has(&SEVERAL) || points;
+    let goes_somewhere = has(&["folder", "folders"]) || is_placed || is_several && has(&["into", "to"]);
+    // "Sort my downloads by date" only changes the order in which they are shown.
+    let sorts_into = at(&["organize", "organise", "sort"]).is_some() && has(&["into", "folder", "folders"]);
+    let moves = is_files && (at(&["move", "put"]).is_some() && goes_somewhere || sorts_into);
+    let write = asks_for_a_new_file(&wish, &all, is_placed);
+    let undo = at(&["undo", "revert"]).is_some()
+        || ["put them back", "put it back", "move them back", "move it back", "change them back", "change it back", "rename them back"]
+            .iter()
+            .any(|words| wish.contains(words));
+    Changes { rename: rename && !is_in_app, moves: moves && !is_in_app, write, undo }
+}
+
+fn is_order(wish: &str, any: &[&str]) -> bool {
+    orders(wish).iter().any(|order| any.contains(&order.as_str()))
+}
+
+/// "Write a text file", "create a note on my desktop": something that is not there yet. "Save the file" and "write hello in the
+/// file" are work on one that is, in its app.
+fn asks_for_a_new_file(wish: &str, all: &[&str], is_placed: bool) -> bool {
+    let is_new = |word: &str| matches!(word, "a" | "an" | "another" | "new");
+    let after = |at: usize, many: usize| all.iter().skip(at + 1).take(many);
+    all.iter().enumerate().any(|(at, &verb)| {
+        let is_denied = at.checked_sub(1).is_some_and(|before| matches!(all[before], "not" | "never" | "t" | "without"));
+        let is_verb = matches!(verb, "write" | "create" | "make" | "save") || verb == "new" && is_order(wish, &["new"]);
+        if !is_verb || is_denied || after(at, 2).any(|word| matches!(*word, "email" | "mail" | "message")) {
+            return false;
+        }
+        // "Create shopping.txt".
+        if matches!(verb, "create" | "make") && [".txt", ".md", ".csv"].iter().any(|ending| wish.contains(ending)) {
+            return true;
+        }
+        // The new thing comes right after the verb, as in "make me a new text file".
+        let Some(article) = (at..at + 3).find(|&one| all.get(one).is_some_and(|word| is_new(word)) && (one == at || one == at + 1 || all[one - 1] == "me"))
+        else {
+            return false;
+        };
+        (article..all.len().min(article + 5)).any(|one| match all[one] {
+            "file" | "textfile" => true,
+            // Without "file" it has to be said where it goes, and "a list of the files there" is an answer.
+            "note" | "list" | "document" => {
+                is_placed
+                    && !(all.get(one + 1) == Some(&"of") && all.get(one + 2).is_some_and(|word| matches!(*word, "the" | "my" | "all" | "these" | "those")))
+            }
+            _ => false,
+        })
+    })
+}
+
+/// The app the words name for a change to files. "On my desktop" names none, whatever apps are called like that.
+pub(crate) fn app_for_a_change(wish: &str, find: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    const PLACES: [&str; 7] = ["desktop", "documents", "downloads", "pictures", "movies", "folder", "file"];
+    let find = |name: &str| if words(&name.to_lowercase()).next().is_some_and(|first| PLACES.contains(&first)) { None } else { find(name) };
+    named_for_it(wish, &find).filter(|app| app != "Finder")
+}
+
 /// "Pause my video", asked from an app that plays none: the browser that runs is meant.
 pub(crate) fn is_about_a_video(wish: &str) -> bool {
     const PLAYS: [&str; 9] = ["play", "pause", "skip", "resume", "stop", "mute", "unmute", "rewind", "continue"];
@@ -426,6 +538,78 @@ mod tests {
         ] {
             assert!(!is_about_files(wish), "{wish}");
         }
+    }
+
+    #[test]
+    fn knows_when_files_are_to_be_changed() {
+        let of = |wish, after_files| {
+            let changes = changes_meant(wish, after_files);
+            [changes.rename, changes.moves, changes.write, changes.undo]
+        };
+        const RENAME: [bool; 4] = [true, false, false, false];
+        const MOVE: [bool; 4] = [false, true, false, false];
+        const WRITE: [bool; 4] = [false, false, true, false];
+        const UNDO: [bool; 4] = [false, false, false, true];
+        for (wish, expected) in [
+            ("rename these five photos to Beach 1 to 5", RENAME),
+            ("can you number these pictures", RENAME),
+            ("I want to rename my screenshots", RENAME),
+            ("move the PDFs on my desktop into a folder called Receipts", MOVE),
+            ("find the screenshots and put them into a folder called Old", MOVE),
+            ("organize my downloads into folders", MOVE),
+            ("write a text file called shopping list with milk and bread on the desktop", WRITE),
+            ("create a note on my desktop that says call mom", WRITE),
+            ("make a file with the packing list", WRITE),
+            ("new text file called ideas", WRITE),
+            ("create shopping.txt on the desktop", WRITE),
+            ("save a note on my desktop that says milk", WRITE),
+            ("move the video to my documents", MOVE),
+            ("undo that", UNDO),
+        ] {
+            assert_eq!(of(wish, false), expected, "{wish}");
+        }
+        for (wish, expected) in [("rename them to Beach", RENAME), ("put them into a folder called Old", MOVE), ("change them back", UNDO)] {
+            assert_eq!(of(wish, true), expected, "{wish}");
+        }
+        for wish in [
+            "what time is it",
+            "write a poem",
+            "text mom",
+            "write a text to mom",
+            "write an email to Ada with the file attached",
+            "move my cursor to the top",
+            "move the window to the left",
+            "move this tab into a new window",
+            "move the video forward ten seconds",
+            "make a note that the door code is in the drawer",
+            "remind me to rename the files",
+            "how do I rename a file?",
+            "don't rename the files",
+            "save this file",
+            "rename this layer",
+            "where is the file I made?",
+            "open the new file in my downloads",
+            "show me the new files",
+            "save the file",
+            "save this as a file",
+            "write hello in the file",
+            "make a list of the files in my downloads",
+            "make the file public",
+            "move the picture into the second paragraph",
+            "sort my downloads by date",
+        ] {
+            assert_eq!(of(wish, false), [false; 4], "{wish}");
+        }
+    }
+
+    #[test]
+    fn a_folder_of_the_user_is_no_app() {
+        let find = |name: &str| {
+            ["Docker Desktop", "TextEdit"].iter().find(|app| app.to_lowercase().split(' ').any(|part| part == name.to_lowercase())).map(|app| app.to_string())
+        };
+        assert_eq!(app_for_a_change("write a file on my desktop", &find), None);
+        assert_eq!(app_for_a_change("move the pdfs on desktop into a folder", &find), None);
+        assert_eq!(app_for_a_change("write a new file in TextEdit", &find).as_deref(), Some("TextEdit"));
     }
 
     #[test]

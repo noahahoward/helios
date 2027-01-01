@@ -5,7 +5,7 @@ use crate::{
     files::{MacFiles, read},
 };
 use helios_platform::{
-    changes::{FileChanges, NotDone, Plan, Rename, TextKind, new_content, new_names, plan_into, plan_rename},
+    changes::{FileChanges, NotDone, Plan, Rename, TextKind, name_problem, new_content, new_names, plan_into, plan_rename},
     files::{File, Files, Place, is_the_users},
 };
 use std::{
@@ -206,11 +206,45 @@ fn write(home: &Path, place: Place, wanted: &str, kind: TextKind, text: &str) ->
     Err(NotDone::Taken(wanted.into()))
 }
 
+fn make_folder(home: &Path, path: &Path) -> Result<File, NotDone> {
+    let new = name(path);
+    if let Some(why) = name_problem(&new) {
+        return Err(NotDone::BadName(new, why));
+    }
+    if !is_a_users_folder(home, path.parent().unwrap_or(path)) {
+        return Err(NotDone::BadFolder(new));
+    }
+    fs::create_dir(path).map_err(|problem| said(&problem, path, path))?;
+    // A name such as "x.key" would make a document of it, and nothing goes into one.
+    if !is_a_users_folder(home, path) {
+        _ = fs::remove_dir(path);
+        return Err(NotDone::BadFolder(new));
+    }
+    read(path).map_err(|problem| said(&problem, path, path))
+}
+
+/// Only empty folders go, which the system itself makes sure of.
+fn remove_folder(folder: &File) -> Result<(), NotDone> {
+    if which(&folder.path) != Some(folder.which) {
+        return Err(NotDone::Changed(folder.name()));
+    }
+    fs::remove_dir(&folder.path).map_err(|problem| NotDone::Failed(format!("{}: {}", folder.name(), problem.kind())))
+}
+
 fn home() -> Result<PathBuf, NotDone> {
     std::env::home_dir().ok_or_else(|| NotDone::Failed("there is no home folder".into()))
 }
 
 impl FileChanges for MacChanges {
+    fn folder(&self, place: Place) -> Option<PathBuf> {
+        Some(home().ok()?.join(place.folder()?))
+    }
+    fn make_folder(&self, path: &Path) -> Result<File, NotDone> {
+        make_folder(&home()?, path)
+    }
+    fn remove_folder(&self, folder: &File) -> Result<(), NotDone> {
+        remove_folder(folder)
+    }
     fn plan_rename(&self, files: &[File], how: &Rename) -> Result<Plan, NotDone> {
         plan_rename(files, how, &crate::computer::moment, &is_there)
     }
@@ -383,6 +417,24 @@ mod tests {
         assert_eq!(home.names("Documents/Old").len(), 2, "nothing goes if one was changed");
         undo_copy(&made[..1], &remove).unwrap();
         assert_eq!(home.names("Documents/Old"), ["b.txt"]);
+    }
+
+    #[test]
+    fn a_folder_is_made_once_and_only_goes_while_empty() {
+        let home = Home::new("make");
+        let path = home.0.join("Desktop/Receipts");
+        let made = make_folder(&home.0, &path).unwrap();
+        assert_eq!(make_folder(&home.0, &path), Err(NotDone::Taken("Receipts".into())));
+        home.put("Desktop/Receipts/a.txt");
+        assert!(remove_folder(&made).is_err() && path.is_dir(), "not with something in it");
+        fs::remove_file(path.join("a.txt")).unwrap();
+        remove_folder(&made).unwrap();
+        assert!(home.names("Desktop").is_empty());
+        for never in [".hidden", "Slides.key", "a/b"] {
+            assert!(make_folder(&home.0, &home.0.join("Desktop").join(never)).is_err(), "{never}");
+        }
+        assert!(make_folder(&home.0, &home.0.join("Library/Nothing")).is_err());
+        assert!(home.names("Desktop").is_empty());
     }
 
     #[test]

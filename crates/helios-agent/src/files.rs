@@ -9,8 +9,10 @@ use helios_actions::{Assessment, Category, Level, text};
 use helios_core::{ErrorCode, Problem, Result, StopToken, id::TaskId};
 use helios_platform::{
     AppId,
+    changes::Step,
     files::{File, Files, Place, Sort, Wanted},
 };
+use std::path::Path;
 
 /// Files the model is told of at once, and of one talk together.
 const MOST: usize = 10;
@@ -53,7 +55,22 @@ impl Shelf {
         let line = |(number, file): &(usize, File)| format!("f{number} \"{}\" in {}", text::clean(&file.name()), text::clean(&folder(file)));
         self.known[self.known.len().saturating_sub(MOST)..].iter().map(line).collect::<Vec<_>>().join("\n")
     }
-    fn keep(&mut self, file: File) -> usize {
+    /// Those that are folders, by their names.
+    pub fn folders(&self) -> impl Iterator<Item = &File> {
+        self.known.iter().map(|(_, file)| file).filter(|file| file.is_folder)
+    }
+    /// Files that Helios has moved keep their numbers.
+    pub fn moved(&mut self, steps: &[Step], files: &dyn Files) {
+        for step in steps {
+            for (_, known) in self.known.iter_mut().filter(|(_, known)| known.which == step.which && known.path == step.from) {
+                match files.look(&step.to) {
+                    Ok(now) => *known = now,
+                    Err(_) => known.path = step.to.clone(),
+                }
+            }
+        }
+    }
+    pub fn keep(&mut self, file: File) -> usize {
         if let Some((number, known)) = self.known.iter_mut().find(|(_, known)| known.path == file.path && known.which == file.which) {
             *known = file;
             return *number;
@@ -122,7 +139,7 @@ pub(crate) fn wanted(sort: Sort, place: Place, name: &str) -> Wanted {
     Wanted { sort, place, words }
 }
 
-fn size(bytes: u64) -> String {
+pub(crate) fn size(bytes: u64) -> String {
     match bytes {
         0..1_000 => format!("{bytes} bytes"),
         1_000..1_000_000 => format!("{} KB", bytes / 1_000),
@@ -133,7 +150,11 @@ fn size(bytes: u64) -> String {
 
 /// The folder it lies in, from the user's own on.
 fn folder(file: &File) -> String {
-    let folder = file.path.parent().unwrap_or(&file.path);
+    place_of(file.path.parent().unwrap_or(&file.path))
+}
+
+/// A folder, from the user's own on.
+pub(crate) fn place_of(folder: &Path) -> String {
     let below = std::env::home_dir().and_then(|home| folder.strip_prefix(home).ok().map(|below| below.to_string_lossy().into_owned()));
     match below {
         Some(below) if below.is_empty() => "your home folder".into(),
@@ -144,10 +165,11 @@ fn folder(file: &File) -> String {
 
 /// Looks for it and says what there is, with numbers. True if there is something.
 pub(crate) fn find(files: &dyn Files, wanted: &Wanted, shelf: &mut Shelf) -> Result<(String, bool)> {
-    let mut found = files.find(wanted, MOST)?;
+    // One more than is told, so that it can be said that there are more.
+    let mut found = files.find(wanted, MOST + 1)?;
     let mut lines = vec![];
     if found.files.is_empty() && !wanted.words.is_empty() && wanted.sort != Sort::Any {
-        let all = files.find(&Wanted { words: vec![], ..wanted.clone() }, MOST)?;
+        let all = files.find(&Wanted { words: vec![], ..wanted.clone() }, MOST + 1)?;
         if !all.files.is_empty() {
             lines.push(format!("No {} has \"{}\" in its name. These are the newest of that kind:", wanted.sort.word(), wanted.words.join(" ")));
             found = all;
@@ -155,7 +177,7 @@ pub(crate) fn find(files: &dyn Files, wanted: &Wanted, shelf: &mut Shelf) -> Res
     }
     // A model likes to guess a folder. Where it really is, is what the user wants to know.
     if found.files.is_empty() && wanted.place != Place::Anywhere {
-        let all = files.find(&Wanted { place: Place::Anywhere, ..wanted.clone() }, MOST)?;
+        let all = files.find(&Wanted { place: Place::Anywhere, ..wanted.clone() }, MOST + 1)?;
         if !all.files.is_empty() {
             lines.push(format!("Not in {}, but in other folders, the newest first:", wanted.place.word()));
             found = all;
@@ -165,12 +187,17 @@ pub(crate) fn find(files: &dyn Files, wanted: &Wanted, shelf: &mut Shelf) -> Res
     if is_there && lines.is_empty() {
         lines.push("Found, the newest first:".into());
     }
+    let has_more = found.files.len() > MOST;
+    found.files.truncate(MOST);
     for file in found.files {
         let (name, made, bytes) = (text::clean(&file.name()), files.moment(file.made), size(file.bytes));
         let of = if file.is_folder { "a folder".to_string() } else { bytes };
         let place = text::clean(&folder(&file));
         let number = shelf.keep(file);
         lines.push(format!("f{number} \"{name}\" in {place}, {of}, made {made}"));
+    }
+    if has_more {
+        lines.push(format!("There are more than these {MOST}. If the user meant all of them, tell them that only these are listed."));
     }
     if !is_there {
         lines.push("Nothing like that was found. Try another kind, another place or fewer words, or say that you did not find it.".into());
@@ -197,11 +224,23 @@ pub(crate) fn asks_to_delete(wish: &str) -> bool {
     is_order && !has(&["not", "never", "without", "nicht"]) && !wish.contains("don't")
 }
 
+/// A card of the Finder with these facts. None after a yes. `always_asks` of the assessment holds with full autonomy too.
+pub(crate) fn ask(approvals: &Approvals, assessment: Assessment, facts: Vec<Fact>, typed: Option<String>, stop: StopToken) -> Option<Outcome> {
+    let request =
+        Request { task: TaskId::new(), assessment, app: AppId(FINDER.into()), app_name: "Finder".into(), in_web_page: false, host: None, facts, typed };
+    match approvals.ask(request, stop) {
+        Answer::Once | Answer::ForTask => None,
+        Answer::Instead(words) if !is_a_no(&words) => Some(Outcome::Instead(words)),
+        Answer::Expired => Some(Outcome::Declined("the user did not answer.")),
+        Answer::No | Answer::Instead(_) => Some(Outcome::Declined("the user said no to this. Do not try it again, and answer.")),
+    }
+}
+
 /// Moves it to the trash after the user's yes. In words for the model.
-pub(crate) fn trash(files: &dyn Files, file: &File, approvals: &Approvals, stop: StopToken) -> Result<Trashed> {
+pub(crate) fn trash(files: &dyn Files, file: &File, approvals: &Approvals, stop: StopToken) -> Result<Outcome> {
     let now = files.look(&file.path)?;
     if now.which != file.which {
-        return Ok(Trashed::Not("another file has this name now. Look for it again.".into()));
+        return Ok(Outcome::Not("another file has this name now. Look for it again.".into()));
     }
     // It asks with full autonomy as well: small models mix files up, and the name of a file or a page may have made one want this.
     // Whether the user has meant this very file cannot be read from their words with certainty.
@@ -213,27 +252,22 @@ pub(crate) fn trash(files: &dyn Files, file: &File, approvals: &Approvals, stop:
         Fact { name: "Size", value: if now.is_folder || now.holds_more { "a folder with all that is in it".into() } else { size(now.bytes) } },
         Fact { name: "Goes to", value: "the Trash, from where you can put it back".into() },
     ];
-    let request =
-        Request { task: TaskId::new(), assessment, app: AppId(FINDER.into()), app_name: "Finder".into(), in_web_page: false, host: None, facts, typed: None };
-    match approvals.ask(request, stop) {
-        Answer::Once | Answer::ForTask => {}
-        Answer::Instead(words) if !is_a_no(&words) => return Ok(Trashed::Instead(words)),
-        Answer::Expired => return Ok(Trashed::Declined("the user did not answer.")),
-        Answer::No | Answer::Instead(_) => return Ok(Trashed::Declined("the user said no to this. Do not try it again, and answer.")),
+    if let Some(no) = ask(approvals, assessment, facts, None, stop) {
+        return Ok(no);
     }
     // The card may have been open for minutes.
     if !files.look(&file.path)?.is_still(&now) {
-        return Ok(Trashed::Not("the file has changed while the user was asked. Look for it again.".into()));
+        return Ok(Outcome::Not("the file has changed while the user was asked. Look for it again.".into()));
     }
     files.trash(&now)?;
     if files.look(&now.path).is_ok_and(|there| there.which == now.which) {
         return Err(Problem::about(ErrorCode::PathNotAllowed, now.name()));
     }
-    Ok(Trashed::Done(format!("\"{}\" is in the Trash now. The user can put it back from there.", text::clean(&now.name()))))
+    Ok(Outcome::Done(format!("\"{}\" is in the Trash now. The user can put it back from there.", text::clean(&now.name()))))
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Trashed {
+pub(crate) enum Outcome {
     Done(String),
     Not(String),
     Declined(&'static str),

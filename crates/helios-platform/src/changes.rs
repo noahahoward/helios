@@ -442,6 +442,12 @@ pub fn new_content(text: &str, kind: TextKind) -> std::result::Result<String, No
 
 /// Carries out what was planned. Every change is all or nothing.
 pub trait FileChanges: Send + Sync {
+    /// Where that folder of the user is. None for "anywhere".
+    fn folder(&self, place: Place) -> Option<PathBuf>;
+    /// A new empty folder inside of one of the user's. Never over something that is there.
+    fn make_folder(&self, path: &Path) -> Result<File, NotDone>;
+    /// Takes away a folder that `make_folder` has made, only if it is still that one and empty.
+    fn remove_folder(&self, folder: &File) -> Result<(), NotDone>;
     fn plan_rename(&self, files: &[File], how: &Rename) -> Result<Plan, NotDone>;
     /// For moving or copying into a folder of the user.
     fn plan_into(&self, files: &[File], folder: &Path) -> Result<Plan, NotDone>;

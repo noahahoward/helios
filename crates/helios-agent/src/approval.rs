@@ -85,6 +85,8 @@ impl Request {
             Category::Terminal => "Run this in Terminal?",
             Category::Share => "Share this?",
             Category::NewApp => return format!("Use {}?", short(&self.app_name)),
+            // What is to be done to the files stands in the rule.
+            Category::Files => return format!("{}?", self.assessment.rule),
             Category::Unknown => "Allow this anyway?",
             Category::Nothing => "Do this?",
             Category::Credential | Category::OwnWindow => "Allow this?",

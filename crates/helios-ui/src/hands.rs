@@ -6,7 +6,7 @@ use helios_agent::{
 };
 use helios_core::{ErrorCode, Problem, Result, Settings, settings::USER_NOTES};
 use helios_models::{Search, search::Hit};
-use helios_platform::{AppId, Apps, Computer, files::Files};
+use helios_platform::{AppId, Apps, Computer, changes::FileChanges, files::Files};
 use std::{
     sync::{Arc, Mutex},
     thread,
@@ -68,12 +68,18 @@ pub struct AppHands {
     /// So that two notes at once do not overwrite each other.
     notes: Mutex<()>,
     files: Option<Arc<dyn Files>>,
+    changes: Option<Arc<dyn FileChanges>>,
 }
 
 impl AppHands {
     /// So that it can find the user's files.
     pub fn with_files(self, files: Arc<dyn Files>) -> Self {
         Self { files: Some(files), ..self }
+    }
+
+    /// So that it can rename, move and write them, each time after a yes.
+    pub fn with_changes(self, changes: Arc<dyn FileChanges>) -> Self {
+        Self { changes: Some(changes), ..self }
     }
 
     pub fn new(apps: Arc<dyn Apps>, computer: Arc<dyn Computer>, search: Search, settings: Settings, ring: impl Fn(String) + Send + Sync + 'static) -> Self {
@@ -87,6 +93,7 @@ impl AppHands {
             minute: Duration::from_secs(60),
             notes: Mutex::default(),
             files: None,
+            changes: None,
         }
     }
 
@@ -204,6 +211,9 @@ impl Hands for AppHands {
 
     fn files(&self) -> Option<Arc<dyn Files>> {
         self.files.clone()
+    }
+    fn changes(&self) -> Option<Arc<dyn FileChanges>> {
+        self.changes.clone()
     }
 
     fn search(&self, query: &str, is_stopped: &dyn Fn() -> bool) -> Result<String> {

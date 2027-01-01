@@ -113,6 +113,7 @@ impl App {
                     TypedPart { text: part.text.into(), sign, count }
                 })));
                 window.set_is_command(request.category() == Category::Terminal);
+                window.set_is_file(request.category() == Category::Files);
                 window.set_for_task(request.for_task().unwrap_or_default().into());
             }
             Asks::Question(question) => {

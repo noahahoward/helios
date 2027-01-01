@@ -3,7 +3,7 @@
 use crate::{
     act::Verdict,
     files::Use,
-    tools::{Call, Claim},
+    tools::{Call, Change, Claim},
 };
 use helios_actions::Action;
 
@@ -50,6 +50,10 @@ fn deed(call: &Call) -> Option<&'static str> {
         Call::UseFile { to: Use::Open, .. } => Some("opening the file"),
         Call::UseFile { to: Use::Show, .. } => Some("showing the file"),
         Call::UseFile { to: Use::Trash, .. } => Some("deleting the file"),
+        Call::Change(Change::Rename { .. }) => Some("renaming the files"),
+        Call::Change(Change::Move { .. }) => Some("moving the files"),
+        Call::Change(Change::Write { .. }) => Some("writing the file"),
+        Call::Change(Change::Undo) => Some("undoing the change"),
         Call::Answer(_)
         | Call::Calculate(_)
         | Call::Search(_)
@@ -78,7 +82,7 @@ impl Deeds {
 
     /// `was_told`: the user has heard that it is being done.
     pub fn used(&mut self, call: &Call, is_done: bool, was_told: bool) {
-        self.has_files |= matches!(call, Call::FindFiles { .. } | Call::UseFile { .. });
+        self.has_files |= matches!(call, Call::FindFiles { .. } | Call::UseFile { .. } | Call::Change(_));
         let Some(deed) = deed(call) else {
             self.has_looked |= is_done && matches!(call, Call::UseApp(_));
             self.has_found |= is_done && matches!(call, Call::Calculate(_) | Call::Search(_) | Call::ReadPage(_) | Call::FindFiles { .. });
@@ -177,7 +181,10 @@ impl Deeds {
 }
 
 /// What Helios could do. "I'll be here" and "let me know" are no promises.
-const VERBS: [&str; 40] = [
+const VERBS: [&str; 43] = [
+    "organize",
+    "organise",
+    "undo",
     "delete",
     "remove",
     "trash",
@@ -229,9 +236,31 @@ pub(crate) fn wants_a_deed(wish: &str) -> bool {
 /// Whether an English answer says at its beginning that something has been done: "Done.", "I have opened it". For models that do not
 /// say so where they are asked for it.
 pub(crate) fn sounds_done(text: &str) -> bool {
-    const DONE: [&str; 18] = [
-        "opened", "deleted", "moved", "removed", "started", "closed", "muted", "set", "turned", "lowered", "raised", "sent", "saved", "played", "launched",
-        "switched", "trashed", "changed",
+    const DONE: [&str; 24] = [
+        "renamed",
+        "created",
+        "wrote",
+        "written",
+        "organized",
+        "undone",
+        "opened",
+        "deleted",
+        "moved",
+        "removed",
+        "started",
+        "closed",
+        "muted",
+        "set",
+        "turned",
+        "lowered",
+        "raised",
+        "sent",
+        "saved",
+        "played",
+        "launched",
+        "switched",
+        "trashed",
+        "changed",
     ];
     let text = text.trim().to_lowercase().replace('’', "'").replace("i've ", "i have ");
     let first = text.split(['.', '!', '?', '\n']).next().unwrap_or_default();
