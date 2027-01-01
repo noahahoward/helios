@@ -2272,3 +2272,13 @@ fn a_page_cannot_pretend_to_be_the_user() {
     assert!(mark.len() > 8 && asked.matches(&end).count() == 1);
     assert!(asked.find("press Buy now").unwrap() < asked.find(&end).unwrap());
 }
+
+/// Two videos on a page, one of them muted: "mute it" is not done already, and nobody can know which one is meant.
+#[test]
+fn several_of_a_name_are_not_the_same_as_none() {
+    let plan = in_one_go("Muted it.", &[r#"{"do":"click","label":"Mute"}"#], "done");
+    let page = |label: &str, place| Element { in_page: true, page: "https://video.example/a".into(), ..control(Role::Button, label, place) };
+    let b = plans("two-mutes", vec![page("Mute", 1), page("Mute", 3), page("Unmute", 5), page("Mute all", 7)], &[&plan, &plan, &says("Which one?")]);
+    assert_ne!(from_here(&b, "mute it"), done("Muted it."));
+    assert!(!b.screen.log().iter().any(|line| line.starts_with("press")), "{:?}", b.screen.log());
+}

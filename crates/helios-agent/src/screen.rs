@@ -563,8 +563,11 @@ impl Seat<'_> {
 
     /// The control that is called this, for somebody who has the words and not the number. None if there is none, or nobody can say which.
     pub(crate) fn named(&self, label: &str) -> Option<String> {
-        self.named_exactly(label).or_else(|| {
-            let (scene, ..) = self.now.as_ref()?;
+        // Several that are called exactly this are no reason to take another one that is only called something like it.
+        if self.is_named_exactly(label) {
+            return self.named_exactly(label);
+        }
+        self.now.as_ref().and_then(|(scene, ..)| {
             let wanted = telling(label);
             let pressable = scene.choices().pressable;
             let all: Vec<_> = pressable.iter().filter_map(|id| Some((id, telling(&scene.element(id)?.label)))).collect();
@@ -572,6 +575,11 @@ impl Seat<'_> {
             let fits = all.iter().filter(|(_, words)| !wanted.is_empty() && wanted.iter().all(|word| words.contains(word)));
             let fewest = fits.clone().map(|(_, words)| words.len()).min();
             if let Some(fewest) = fewest {
+                // The page and the app itself both have something like it.
+                let in_page = |(id, _): &(&String, Vec<String>)| scene.element(id).is_some_and(|element| element.in_page);
+                if fits.clone().any(in_page) && !fits.clone().all(in_page) {
+                    return None;
+                }
                 return the_one(scene, &fits.filter(|(_, words)| words.len() == fewest).map(|(id, _)| *id).collect::<Vec<_>>());
             }
             // Long names, such as those of tabs and videos, are often cut or written a little differently.
@@ -584,6 +592,17 @@ impl Seat<'_> {
     /// The control with just these words on it, without the key in brackets that some pages write behind them.
     pub(crate) fn named_exactly(&self, label: &str) -> Option<String> {
         let (scene, ..) = self.now.as_ref()?;
+        let fits = self.all_named_exactly(label);
+        the_one(scene, &fits.iter().collect::<Vec<_>>())
+    }
+
+    /// Whether anything at all is called this. There may be several.
+    pub(crate) fn is_named_exactly(&self, label: &str) -> bool {
+        !self.all_named_exactly(label).is_empty()
+    }
+
+    fn all_named_exactly(&self, label: &str) -> Vec<String> {
+        let Some((scene, ..)) = &self.now else { return vec![] };
         let bare = |name: &str| {
             clean(name).trim().trim_end_matches(')').rsplit_once(" (").map_or(clean(name).trim().to_lowercase(), |(name, key)| {
                 if key.chars().count() <= 2 { name.trim().to_lowercase() } else { clean(name).trim().trim_end_matches(')').to_lowercase() }
@@ -591,8 +610,7 @@ impl Seat<'_> {
         };
         let wanted = bare(label);
         let pressable = scene.choices().pressable;
-        let fits = pressable.iter().filter(|id| scene.element(id).is_some_and(|element| !wanted.is_empty() && bare(&element.label) == wanted));
-        the_one(scene, &fits.collect::<Vec<_>>())
+        pressable.into_iter().filter(|id| scene.element(id).is_some_and(|element| !wanted.is_empty() && bare(&element.label) == wanted)).collect()
     }
 
     /// The field that is called this, or the one that has the keyboard, or the only one there is.
