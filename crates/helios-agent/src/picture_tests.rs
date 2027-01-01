@@ -555,6 +555,8 @@ fn a_word_is_only_clicked_if_it_is_known_to_lie_there() {
     let click = r#"{"say":"","do":"click","label":"Deutsch","on":"e1","expect":""}"#;
     for (name, over, is_mute, clicks) in [
         ("lies-free", None, false, true),
+        ("lies-seen", Some(word(Role::SeenText, "Deutsch", "")), false, true),
+        ("lies-seen-other", Some(word(Role::SeenText, "Dansk", "")), false, false),
         ("lies-mute", None, true, false),
         ("lies-same", Some(word(Role::Link, "Deutsch", "https://de.wikipedia.org/wiki/Mars")), false, true),
         ("lies-away", Some(word(Role::Link, "Deutsch", "https://evil.example.com/a")), false, false),

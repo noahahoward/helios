@@ -1368,7 +1368,8 @@ fn is_this_word(word: &Element, found: &Element) -> bool {
     let name = word.label.trim();
     let is_named_so = found.is_sure && found.label.trim() == name && found.names.iter().all(|one| one.trim() == name);
     let is_one = match found.role {
-        Role::Text | Role::Heading => found.leads_to.is_empty() || crate::sites::is_same_host(&found.leads_to, &word.page),
+        // `SeenText` is how a Mac calls words of which it knows that nothing else lies there.
+        Role::Text | Role::Heading | Role::SeenText => found.leads_to.is_empty() || crate::sites::is_same_host(&found.leads_to, &word.page),
         Role::Link => crate::sites::is_same_host(&found.leads_to, &word.page),
         _ => false,
     };
