@@ -449,7 +449,12 @@ impl VoiceControl {
     /// Says this after what is still being said. Nothing while somebody else speaks; it is on the screen too.
     /// Ask `speaks` first whether it should be said at all.
     pub fn say(&mut self, answer: &str, now: Instant) {
-        let sentences = crate::sentences(&crate::readable(answer));
+        self.say_exactly(&crate::readable(answer), now);
+    }
+
+    /// The same without leaving anything out, for what somebody is to allow.
+    pub fn say_exactly(&mut self, text: &str, now: Instant) {
+        let sentences = crate::sentences(text);
         if sentences.is_empty() || self.somebody_speaks() || self.microphone == Microphone::Opening {
             return;
         }

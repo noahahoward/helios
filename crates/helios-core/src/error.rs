@@ -405,6 +405,47 @@ impl Problem {
         }
     }
 
+    /// The same for somebody who only listens and knows little about computers: what it means for them, and what happens now. No names of parts, no codes.
+    pub fn aloud(&self) -> String {
+        const SOMEBODY: &str = "Somebody has to help with that on the screen.";
+        match self.code {
+            ErrorCode::Stopped => "I stopped.".into(),
+            ErrorCode::SessionLocked => "The screen was locked, so I waited. Say continue, and I go on.".into(),
+            ErrorCode::ControlNotAllowed => format!("I may not use {} yet. {SOMEBODY}", self.the("this app")),
+            ErrorCode::ElevatedApp | ErrorCode::InputBlocked => format!("I may not use {}.", self.the("this app")),
+            ErrorCode::SecureField => "A password is needed here, and I never type those. Somebody has to type it.".into(),
+            ErrorCode::BlockedByRule => "I am not allowed to do that.".into(),
+            ErrorCode::VaultInFront => "There are passwords on the screen, so I do not look at it.".into(),
+            ErrorCode::UserDeclined => "You said no, so I did not do it.".into(),
+            ErrorCode::AppNotFound => format!("I did not find {} on this computer.", self.the("that")),
+            ErrorCode::AppDidNotOpen => format!("{} did not open. We can try it again.", self.the("The app")),
+            ErrorCode::AppQuit => format!("{} has closed.", self.the("The app")),
+            ErrorCode::AppFrozen => format!("{} does not answer right now. Let us wait a little and try again.", self.the("The app")),
+            ErrorCode::FileNotFound => format!("I did not find {}.", self.the("the file")),
+            ErrorCode::FileNotReadable | ErrorCode::PathNotAllowed => "I cannot read that file.".into(),
+            ErrorCode::ModelCannotSee | ErrorCode::OutsideNoPictures | ErrorCode::CameraStaysHere => "I cannot look at pictures right now.".into(),
+            ErrorCode::NoInternet => "There is no internet right now. Let us try again later.".into(),
+            ErrorCode::SearchFailed => "I could not look that up. Let us try again later.".into(),
+            ErrorCode::Stuck
+            | ErrorCode::BadReply
+            | ErrorCode::EngineRefused
+            | ErrorCode::ControllerStuck
+            | ErrorCode::HandoffNoResult
+            | ErrorCode::HandoffTimeout
+            | ErrorCode::HandoffFailed => "I did not manage that. Please say it again in other words.".into(),
+            ErrorCode::TargetChanged | ErrorCode::TargetGone => "The screen changed while I worked. Please say it again.".into(),
+            ErrorCode::ContextTooLong => "That was too much at once. Please ask for a smaller part of it.".into(),
+            ErrorCode::ListeningFailed => "I did not understand that. Please say it again.".into(),
+            ErrorCode::NotEnoughMemory | ErrorCode::MemoryPressure => "The computer has too much to do right now. Let us try again in a moment.".into(),
+            ErrorCode::EngineLoadTimeout | ErrorCode::OutsideUnreachable | ErrorCode::OutsideLimit => {
+                "I cannot think right now. Let us try again in a moment.".into()
+            }
+            ErrorCode::Unsupported | ErrorCode::LanguageNotSupported => "That does not work on this computer.".into(),
+            // All the rest is about setting Helios up.
+            _ => format!("Something about me has to be set up first. {SOMEBODY}"),
+        }
+    }
+
     pub fn button(&self) -> Option<ErrorButton> {
         let (title, action) = match self.code {
             ErrorCode::StopIncomplete => ("Quit Helios".into(), ErrorAction::Quit),
@@ -477,6 +518,19 @@ mod tests {
     use super::*;
 
     /// Every message must read well with a name in it and without one.
+    /// Everybody who only listens gets a whole sentence, without a word only a technician knows.
+    #[test]
+    fn can_be_said_in_simple_words() {
+        for code in ErrorCode::ALL {
+            let words = Problem::new(*code).aloud();
+            assert!(words.ends_with('.') && words.len() > 9 && words.len() < 130, "{words}");
+            let lower = words.to_lowercase();
+            for word in ["model", "server", "gguf", "file of", "settings", "administrator", "https", "error", "key ", "disk", "helper"] {
+                assert!(!lower.contains(word), "{word}: {words}");
+            }
+        }
+    }
+
     #[test]
     fn every_code_has_a_message() {
         for &code in ErrorCode::ALL {

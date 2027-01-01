@@ -822,6 +822,19 @@ impl Private {
         self.words.is_empty() && !self.is_full
     }
 
+    /// What either of them has read.
+    pub fn join(&mut self, other: Self) {
+        self.is_full |= other.is_full;
+        self.is_over |= other.is_over;
+        for word in other.words {
+            if self.words.len() >= MOST_PRIVATE && !self.words.contains(&word) {
+                (self.is_full, self.is_over) = (true, true);
+                return;
+            }
+            self.words.insert(word);
+        }
+    }
+
     /// Whether `text`, together with everything typed before, is enough to put a private word together.
     pub fn is_completed(&self, text: &str, typed: &Pieces, known: &str) -> bool {
         let known: HashSet<_> = words(known).collect();

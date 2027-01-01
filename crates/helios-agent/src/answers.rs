@@ -36,7 +36,7 @@ use helios_actions::{
 };
 use helios_core::{
     Arbiter, ErrorCode, Problem, Settings, StopSignal, StopToken,
-    settings::{AnswerLength, KEEP_HISTORY, KeepHistory, SAVE_ACTIONS, USER_ANSWERS, USER_INSTRUCTIONS, USER_NAME, USER_NOTES},
+    settings::{AnswerLength, KEEP_HISTORY, KeepHistory, SAVE_ACTIONS, SPEAKS_SIMPLY, USER_ANSWERS, USER_INSTRUCTIONS, USER_NAME, USER_NOTES},
 };
 use helios_engine::{
     Engine, Engines, Keeper,
@@ -300,6 +300,24 @@ struct Talk {
     recipient: Option<String>,
     /// A model outside has written some of it. Its words were written elsewhere, like those of a page.
     is_from_outside: bool,
+}
+
+impl Talk {
+    /// A task was done while this one waited. What this one has read stays private, whatever the other did with the talk, and what the other has read
+    /// is private from now on as well. What was said there goes along only if it was said to the same model.
+    fn go_on_after(self, between: Self) -> Self {
+        let mut talk = self;
+        if between.recipient == talk.recipient {
+            talk.turns = between.turns;
+        }
+        talk.private.join(between.private);
+        talk.gone.join(between.gone);
+        talk.outside += &between.outside;
+        talk.has_files |= between.has_files;
+        talk.is_from_outside |= between.is_from_outside;
+        talk.last = talk.last.max(between.last);
+        talk
+    }
 }
 
 pub struct Answers {
@@ -1999,7 +2017,14 @@ impl Answers {
         let mut done = vec![];
         while let Some(task) = next() {
             self.journal.note("helios", || format!("first this, then it goes on: {}", task.request));
-            let text = match self.in_turn(&task, stop, report) {
+            let waits = lock(&self.talk).clone();
+            let end = self.in_turn(&task, stop, report);
+            {
+                let mut talk = lock(&self.talk);
+                let between = std::mem::take(&mut *talk);
+                *talk = waits.go_on_after(between);
+            }
+            let text = match end {
                 Ok(Phase::Done(text) | Phase::Unconfirmed(text) | Phase::NotDone(text)) => text,
                 Ok(_) => String::new(),
                 Err(problem) if problem.code == ErrorCode::Stopped => return Err(problem),
@@ -2472,6 +2497,10 @@ impl Runner for Answers {
     }
 }
 
+/// For somebody who listens and cannot read along.
+const SIMPLY: &str = "The user only hears your answers and knows little about computers. Answer in one or two short sentences with everyday words, as you would \
+to a friend: no lists, no addresses, no names of buttons, files or programs unless they asked for them. Say what came of it and not how you did it. Ask only one \
+thing at a time. If they ask what they can say, name two or three things they could ask for.";
 const LONGEST_NAME: usize = 60;
 const LONGEST_INSTRUCTIONS: usize = 4000;
 
@@ -2494,6 +2523,7 @@ fn rules(settings: &Settings, tools: &[Tool], sees: bool) -> String {
     }
     rules += "\n";
     rules += match settings.get(&USER_ANSWERS) {
+        _ if settings.get(&SPEAKS_SIMPLY) => SIMPLY,
         AnswerLength::Short => "Be brief: a few short sentences, unless more is asked for.",
         AnswerLength::Normal => "Answer in a paragraph or two, unless more or less is asked for.",
         AnswerLength::Detailed => "Answer in detail and explain your reasons, unless less is asked for.",

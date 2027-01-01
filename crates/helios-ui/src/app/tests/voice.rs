@@ -996,6 +996,67 @@ fn a_request_goes_and_an_unfinished_one_waits() {
     b.until("it runs", |b| b.seen().last() == Some(&("run", "open the browser".into())));
 }
 
+/// For somebody who only listens: what went wrong in everyday words, and never a long silence.
+#[test]
+fn with_simple_words_nobody_is_left_in_silence() {
+    let simple = |name: &str| {
+        let b = Bench::known(name).talking();
+        b.app.settings.set(&helios_core::settings::SPEAKS_SIMPLY, &true).unwrap();
+        b.says("play some music");
+        b.until("it runs", |b| b.seen().len() == 1);
+        b.said();
+        b
+    };
+    let b = simple("voice-simple-works");
+    let (voice, mut now) = (b.app.voice.as_ref().unwrap(), Instant::now());
+    let mut heard = vec![];
+    for second in 0..50 {
+        b.app.mind_long_work(voice, now);
+        if b.hears_out() == "I am still working on it." {
+            heard.push(second);
+        }
+        now += Duration::from_secs(1);
+    }
+    assert!(heard.len() == 2 && heard[0] == 8 && (38..42).contains(&heard[1]), "{heard:?}");
+    let asked = b.request(Category::Send);
+    b.hears_out();
+    b.app.mind_long_work(voice, now + Duration::from_secs(90));
+    assert_eq!(b.hears_out(), "", "a card waits for the user and not the other way round");
+    b.says("no");
+    assert_eq!(b.answer(asked), Answer::No);
+
+    let b = simple("voice-simple-fails");
+    b.end.send(Phase::Failed(helios_core::Problem::about(ErrorCode::ControlNotAllowed, "Music"))).unwrap();
+    b.until("it is over", |b| !b.app.model.borrow().is_running());
+    assert_eq!(b.hears_out(), "I may not use Music yet. Somebody has to help with that on the screen.");
+    assert_eq!(b.status(), "Helios is not allowed to use Music yet.", "whoever reads gets the exact words");
+
+    // Without it everything is as before.
+    let b = Bench::known("voice-not-simple").talking();
+    b.says("play some music");
+    b.until("it runs", |b| b.seen().len() == 1);
+    b.app.mind_long_work(b.app.voice.as_ref().unwrap(), Instant::now());
+    b.app.mind_long_work(b.app.voice.as_ref().unwrap(), Instant::now() + Duration::from_secs(60));
+    assert_eq!(b.hears_out(), "");
+}
+
+/// "Yes?" is what it says when it is called, and "yes" is what it waits for now.
+#[test]
+fn called_beside_a_card_it_never_says_yes_itself() {
+    let b = Bench::known("voice-called-card").talking();
+    b.says("write to Anna");
+    b.until("it runs", |b| b.seen().len() == 1);
+    let asked = b.request(Category::Send);
+    b.hears_out();
+    sleep(NO_ECHO);
+    b.says("Helios");
+    assert_eq!(b.hears_out(), "Please say yes or no.");
+    b.still_asks(&asked, "nobody has said anything about it");
+    sleep(NO_ECHO);
+    b.says("no");
+    assert_eq!(b.answer(asked), Answer::No);
+}
+
 /// Three ways to change one's mind while a task runs.
 #[test]
 fn what_is_said_at_work_waits_comes_first_or_ends_it() {

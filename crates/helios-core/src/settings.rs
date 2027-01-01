@@ -113,6 +113,9 @@ pub const WAITS_FOR_NAME: Key<bool> = Key { name: "voice.waitsForName", fallback
 pub const BUILT_IN_MICROPHONE: Key<bool> = Key { name: "voice.builtInMicrophone", fallback: || false };
 /// Holding the key that opens Helios talks to it, and letting go sends.
 pub const PUSH_TO_TALK: Key<bool> = Key { name: "voice.pushToTalk", fallback: || true };
+/// For somebody who only listens and knows little about computers: short sentences in everyday words, results always aloud, and a word now and then
+/// while something takes long.
+pub const SPEAKS_SIMPLY: Key<bool> = Key { name: "voice.speaksSimply", fallback: || false };
 /// The languages the user speaks, a code on each line, like "de". The first one first. Empty for those of this computer.
 pub const VOICE_LANGUAGES: Key<String> = Key { name: "voice.languages", fallback: String::new };
 /// What the user said on the first page about apps: all of them, or only those they choose.
@@ -253,6 +256,7 @@ mod tests {
             (&KEEP_IN_MENU_BAR, true),
             (&HOT_CORNERS, false),
             (&WAITS_FOR_NAME, false),
+            (&SPEAKS_SIMPLY, false),
             (&VOICE_CORNER, true),
             (&BUILT_IN_MICROPHONE, false),
             (&PUSH_TO_TALK, true),

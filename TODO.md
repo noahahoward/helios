@@ -13,7 +13,8 @@ Ideas from [BUA Dive](https://github.com/AliSharjeell/BUADive) (MIT), to be buil
 
 And:
 
-- [ ] Use without hands: everything said in simple words, and never waiting silently for a click. A yes by voice works, tested with a pretended microphone only.
+- [ ] Use without hands, with a real voice: a yes by voice, simple words, and a word now and then while something takes long. All of it is tested with a pretended
+      microphone only. Still missing: the sentences that teach Helios a voice, repeated after it instead of read.
 - [ ] How it looks at work: a soft glow in the colour of Helios around the whole screen in place of the line around the window, a cursor of its own, and an orb
       that pulls itself out of the corner, with taps of the trackpad, so that the corner is not hit by accident.
 - [ ] After a click that opens a menu or a list, look at it before the next step is chosen. Today the planner sometimes guesses.

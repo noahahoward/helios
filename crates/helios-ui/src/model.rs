@@ -56,6 +56,8 @@ impl Default for Activity {
 pub struct ToSay {
     pub what: Reply,
     pub words: String,
+    /// The same in simple words.
+    pub simply: String,
     /// The user spoke to Helios about this task.
     pub was_spoken: bool,
 }
@@ -917,7 +919,12 @@ impl Model {
     }
 
     fn could_say(&mut self, what: Reply, phase: &Phase, was_spoken: bool) {
-        self.to_say.push(ToSay { what, words: phase.text(), was_spoken });
+        let simply = match phase {
+            Phase::Failed(problem) => problem.aloud(),
+            Phase::Unconfirmed(text) if text.trim().is_empty() => "I think it worked, but I am not sure.".into(),
+            _ => phase.text(),
+        };
+        self.to_say.push(ToSay { what, words: phase.text(), simply, was_spoken });
     }
 
     /// What came since the last time, also if something newer is on the screen already.

@@ -757,6 +757,8 @@ export component SettingsView inherits Rectangle {
     in property <bool> voice-corner;
     in property <bool> waits-for-name;
     callback set-waits-for-name(bool);
+    in property <bool> speaks-simply;
+    callback set-speaks-simply(bool);
     in property <int> patience;
     callback set-patience(int);
     // What keeps voice from working here and how to change that, and the button for it.
@@ -902,6 +904,8 @@ export component SettingsView inherits Rectangle {
                             HorizontalLayout { alignment: start; Segments { name: "Time to speak"; choices: ["Usual", "Longer", "Much longer"]; chosen: root.patience; choose(i) => { root.set-patience(i); } } }
                         }
                     }
+                    Rule { }
+                    Setting { name: "Simple words"; detail: "For people who only listen: short sentences in everyday words, results always aloud, and a word now and then while something takes long."; Toggle { name: "Simple words"; on: root.speaks-simply; toggled(on) => { root.set-speaks-simply(on); } } }
                     Rule { }
                     Setting { name: "Always listen for “Helios”"; detail: "Say “Helios” and then what you want, without pressing anything. What is said without its name is not kept and not acted on."; Toggle { name: "Always listen for Helios"; on: root.waits-for-name; toggled(on) => { root.set-waits-for-name(on); } } }
                     Rule { }

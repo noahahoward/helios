@@ -11,7 +11,7 @@ use crate::languages;
 use helios_agent::{Asks, NewTask, Reply, TaskOrigin};
 use helios_core::{
     Arbiter,
-    settings::{BUILT_IN_MICROPHONE, VOICE_CORNER, WAITS_FOR_NAME},
+    settings::{BUILT_IN_MICROPHONE, SPEAKS_SIMPLY, VOICE_CORNER, WAITS_FOR_NAME},
 };
 use helios_platform::{Listener, Sound, Speaker};
 use helios_screens::{LanguageRow, OrbWindow, VoiceSign};
@@ -65,6 +65,8 @@ pub(super) struct Voice {
     note: RefCell<Option<(String, Instant)>>,
     /// The card that waits for a yes aloud, since when nobody has said anything to it, and how often Helios has asked again.
     asked: Cell<Option<(u64, Instant, u32)>>,
+    /// Since when Helios works without a word, and whether it has said already that it does.
+    quiet: Cell<Option<(Instant, bool)>>,
     ticking: Timer,
     began: Cell<Instant>,
     /// The stops that voice knows of. If there are more, it has to end.
@@ -158,6 +160,7 @@ impl Voice {
             news,
             orb: OrbWindow::new()?,
             asked: Cell::new(None),
+            quiet: Cell::new(None),
             note: RefCell::default(),
             ticking: Timer::default(),
             began: Cell::new(Instant::now()),
@@ -348,6 +351,7 @@ impl App {
         let order = voice.control.borrow_mut().tick(now);
         self.carry_out(voice, order);
         self.mind_silent_card(voice, now);
+        self.mind_long_work(voice, now);
         self.refresh_voice();
         self.mind_microphone(voice);
         self.feel_for_the_pointer(voice);
@@ -364,6 +368,25 @@ impl App {
             self.ask_yes_or_no(voice);
         } else {
             voice.asked.set(Some((card, since, times)));
+        }
+    }
+
+    /// Nobody is left alone with a silent computer: with simple words Helios says now and then that it goes on.
+    pub(super) fn mind_long_work(&self, voice: &Voice, now: Instant) {
+        let works = voice.state() == State::Working
+            && self.settings.get(&SPEAKS_SIMPLY)
+            && self.approvals.card().is_none()
+            && self.model.borrow().was_spoken()
+            && self.model.borrow().activity().phase != Phase::Paused;
+        let Some((since, has_said)) = voice.quiet.get().filter(|_| works) else {
+            // What Helios or the user has just said counts as well, so it begins anew after that, and a task that goes on is not announced so soon again.
+            let has_said = self.model.borrow().is_running() && voice.quiet.get().is_some_and(|(_, has_said)| has_said);
+            return voice.quiet.set((works || self.model.borrow().is_running()).then_some((now, has_said)));
+        };
+        let after = if has_said { tunables::STILL_AT_IT_EVERY } else { tunables::STILL_AT_IT_AFTER };
+        if now.saturating_duration_since(since) >= after {
+            voice.quiet.set(Some((now, true)));
+            self.say(helios_voice::Reply::Result, words::STILL_AT_IT, true);
         }
     }
 
@@ -472,11 +495,19 @@ impl App {
                     note(words::AGAIN);
                 }
             }
+            // Not "Yes?": that is the word it waits for now.
+            Order::Called if self.card_for_voice().is_some() => self.ask_yes_or_no(voice),
+            Order::Called if self.card_aloud().is_some() => self.say(helios_voice::Reply::Question, words::TAKES_A_HAND, true),
             Order::Called => {
                 note(words::CALLED);
                 self.say(helios_voice::Reply::Question, words::CALLED, true);
             }
-            Order::SayAgain => note(words::AGAIN),
+            Order::SayAgain => {
+                note(words::AGAIN);
+                if self.settings.get(&SPEAKS_SIMPLY) {
+                    self.say(helios_voice::Reply::Question, words::AGAIN, true);
+                }
+            }
             Order::SomebodyElse => note(words::NOT_YOU),
             Order::Read(words) => self.was_read(&words),
             // Words from before the card was there.
@@ -553,6 +584,9 @@ impl App {
             self.show_main(Some(2));
         }
         *voice.problem.borrow_mut() = Some(problem.clone());
+        if self.settings.get(&SPEAKS_SIMPLY) {
+            self.say(helios_voice::Reply::Result, &problem.aloud(), true); // the loudspeaker may still work
+        }
         self.model.borrow_mut().tell_aside(problem);
         self.refresh();
         self.refresh_settings();
@@ -568,17 +602,27 @@ impl App {
     pub(super) fn say_replies(&self) {
         let all = self.model.borrow_mut().take_to_say();
         for one in all {
-            self.say(one.what, &one.words, one.was_spoken);
+            self.say(one.what, if self.settings.get(&SPEAKS_SIMPLY) { &one.simply } else { &one.words }, one.was_spoken);
         }
     }
 
     pub(super) fn say(&self, what: helios_voice::Reply, words: &str, was_spoken: bool) {
+        self.say_exactly(what, &helios_voice::readable(words), was_spoken);
+    }
+
+    /// Without leaving out an address or a sign: what somebody is to allow.
+    pub(super) fn say_exactly(&self, what: helios_voice::Reply, words: &str, was_spoken: bool) {
         let Some(voice) = &self.voice else { return };
-        let may = speaks(self.settings.get(&SPOKEN_REPLIES), what, was_spoken) && !self.model.borrow().arbiter.is_locked();
+        let replies = match self.settings.get(&SPOKEN_REPLIES) {
+            // Whoever needs simple words hears every result, also after somebody else has typed something for them.
+            SpokenReplies::Automatic if self.settings.get(&SPEAKS_SIMPLY) => SpokenReplies::ResultsAndQuestions,
+            replies => replies,
+        };
+        let may = speaks(replies, what, was_spoken) && !self.model.borrow().arbiter.is_locked();
         // Whoever types or answers a dialog needs the Escape key and quiet.
         let writes = self.bar_is_open.get() && !(self.bar_stays.get() && self.bar_window.get_words().trim().is_empty());
         if may && !writes && !self.asks.get() && self.show_orb(voice, false) {
-            voice.control.borrow_mut().say(words, Instant::now());
+            voice.control.borrow_mut().say_exactly(words, Instant::now());
             self.refresh_voice();
         }
     }
@@ -822,6 +866,7 @@ impl App {
                     voice.control.borrow_mut().set_patience(patience.pause());
                 }
             };
+            on_set_speaks_simply => |app, on| app.keep(&SPEAKS_SIMPLY, on);
             on_set_waits_for_name => |app, on| app.change_waits_for_name(on);
             on_set_voice_corner => |app, on| { app.keep(&VOICE_CORNER, on); app.watch_corners() };
             on_change_dictation => |app| app.change_dictation();
@@ -894,6 +939,7 @@ impl App {
         window.set_replies(words::REPLIES.iter().position(|one| *one == replies).unwrap_or_default() as i32);
         let patience = self.settings.get(&PATIENCE);
         window.set_patience(words::PATIENCES.iter().position(|one| *one == patience).unwrap_or(0) as i32);
+        window.set_speaks_simply(self.settings.get(&SPEAKS_SIMPLY));
         window.set_waits_for_name(self.settings.get(&WAITS_FOR_NAME));
         window.set_voice_corner(self.settings.get(&VOICE_CORNER));
         window.set_built_in_microphone(self.settings.get(&BUILT_IN_MICROPHONE));

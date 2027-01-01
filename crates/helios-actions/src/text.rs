@@ -201,6 +201,10 @@ impl Pieces {
         self.0.extend(words(text));
     }
 
+    pub fn join(&mut self, other: Self) {
+        self.0.extend(other.0);
+    }
+
     /// Whether `text` together with what was typed before is enough to put one of these words together.
     pub fn complete<'a>(&self, text: &str, among: impl IntoIterator<Item = &'a String>) -> bool {
         let new: HashSet<_> = words(text).collect();

@@ -146,7 +146,7 @@ fn the_key_goes_from_the_field_to_the_keychain_and_never_back() {
         window.window().dispatch_event(WindowEvent::KeyReleased { text });
     };
     // The way of the keyboard: through everything until something takes the letters as a key. Going on to the next one is enough.
-    for _ in 0..40 {
+    for _ in 0..80 {
         press(slint::platform::Key::Tab.into());
         p.bench.turn();
         if p.model().has_key {

@@ -90,7 +90,7 @@ impl App {
         if let Asks::Approval(request) = &card.asks
             && self.model.borrow().began_aloud()
         {
-            self.say(helios_voice::Reply::Question, &words::card_aloud(request), true);
+            self.say_exactly(helios_voice::Reply::Question, &words::card_aloud(request), true);
         }
         if let Asks::Question(question) = &card.asks {
             let words = std::iter::once(&question.text).chain(&question.options).map(String::as_str).collect::<Vec<_>>().join("\n");

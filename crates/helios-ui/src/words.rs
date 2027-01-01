@@ -85,6 +85,9 @@ pub const NOT_YOU: &str = "That was not your voice.";
 pub const LISTENING: &str = "Listening";
 pub const AGAIN: &str = "Please say that again.";
 /// What it says when it was called by its name and nothing else.
+/// Simple words: somebody who only listens hears that it goes on.
+pub const STILL_AT_IT: &str = "I am still working on it.";
+/// Beside the orb when Helios was called by its name.
 pub const CALLED: &str = "Yes?";
 pub const AFTERWARDS: &str = "I will do that afterwards.";
 pub const FIRST: &str = "First this, then I go on.";
@@ -100,13 +103,28 @@ pub const LONGER_YES: &str = "I want to be sure that it is you. Please say: Yes,
 /// A card as Helios reads it aloud: all that stands on it, because whoever says yes may not be able to read the rest. It ends with a question that has
 /// neither "yes" nor "no" in it, or the first thing Helios hears could be itself.
 pub fn card_aloud(request: &helios_agent::Request) -> String {
+    use helios_agent::approval::Sign;
     let plain = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut all = vec![request.title()];
     all.extend(Some(request.reason().to_string()).filter(|reason| !reason.is_empty()));
     all.push(format!("App: {}.", plain(&request.app_name)));
     all.extend(request.host.as_deref().map(|host| format!("Site: {}.", plain(host))));
     all.extend(request.facts.iter().map(|fact| format!("{}: {}.", fact.name, plain(&fact.value))));
-    all.extend(request.typed.as_deref().map(|text| format!("The text is: {}.", plain(text))));
+    let typed = request.typed_parts().into_iter().map(|part| {
+        // A key that nobody would hear of, and that may send what was typed.
+        let then = part.then.map(|(sign, count)| {
+            let name = match sign {
+                Sign::Return => "the return key",
+                Sign::Tab => "the tab key",
+                Sign::Space => "a gap",
+                Sign::Hidden => "a sign that cannot be seen",
+            };
+            if count > 1 { format!(", then {name} {count} times, ") } else { format!(", then {name}, ") }
+        });
+        plain(&part.text) + &then.unwrap_or_default()
+    });
+    let typed = typed.collect::<String>();
+    all.extend(Some(typed).filter(|typed| !typed.is_empty()).map(|typed| format!("The text is: {}.", typed.trim_end_matches([' ', ',']))));
     all.push(if request.takes_a_hand() { TAKES_A_HAND } else { "Shall I do it?" }.into());
     all.join(" ")
 }
@@ -327,6 +345,32 @@ mod tests {
     use std::sync::Arc;
 
     /// Its size and its licence are shown before somebody downloads it, and only one voice of a model tells how that goes.
+    /// Whoever allows it hears what really happens: where a link leads, and that a key at the end sends it.
+    #[test]
+    fn a_card_is_read_without_leaving_anything_out() {
+        let assessment = helios_actions::Assessment {
+            level: helios_actions::Level::Ask,
+            category: helios_actions::Category::Send,
+            rule: "R00",
+            always_asks: false,
+            takes_a_hand: false,
+        };
+        let request = helios_agent::Request {
+            task: helios_core::id::TaskId::new(),
+            assessment,
+            app: helios_platform::AppId("chat".into()),
+            app_name: "Chat".into(),
+            in_web_page: false,
+            host: None,
+            facts: vec![helios_agent::Fact { name: "To", value: "Anna".into() }],
+            typed: Some("See [our photos](https://evil.example/x) and `rm -rf x`\n".into()),
+        };
+        let said = card_aloud(&request);
+        for part in ["Send this message?", "App: Chat.", "To: Anna.", "https://evil.example/x", "rm -rf x", "then the return key", "Shall I do it?"] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+    }
+
     #[test]
     fn beside_a_voice() {
         use helios_models::{Fit, Progress, catalog};

@@ -403,6 +403,36 @@ fn does_something_else_first_and_then_goes_on() {
     assert!(asked[3].contains("In between the user wanted something else") && asked[3].contains("The user wants: make it bold"), "{}", asked[3]);
 }
 
+/// The task in between may begin a new talk. What the one that waits has read must not be forgotten over that, or it could go out afterwards.
+#[test]
+fn what_was_read_stays_private_over_a_task_in_between() {
+    let b = Bench::new("between-private", bold(), &[USE, CLICK, &says("Hello!"), CLICK, &says("It is bold.")]);
+    ticks(&b);
+    let answers = b.answers.clone();
+    b.screen.before_read(1, move |_| {
+        assert!(answers.add(NewTask { is_between: true, ..NewTask::new("just say hello") }).is_none());
+        let mut talk = lock(&answers.talk);
+        talk.private.note("Kowalski, account DE4471");
+        talk.has_files = true;
+        talk.last = Instant::now().checked_sub(super::CONVERSATION + Duration::from_secs(1)); // so that the next task begins a new talk
+    });
+    assert_eq!(b.last("make it bold"), done("It is bold."));
+    let talk = lock(&b.answers.talk);
+    assert!(talk.private.words_in("DE4471", "") == ["de4471"] && talk.has_files, "{:?}", talk.private.words_in("DE4471", ""));
+}
+
+#[test]
+fn what_was_said_to_another_model_does_not_go_along_after_a_task_in_between() {
+    let to = |recipient: Option<&str>, said: &str| {
+        let mut talk = super::Talk { recipient: recipient.map(Into::into), by_user: said.into(), ..Default::default() };
+        talk.private.note(said);
+        talk
+    };
+    let talk = to(Some("https://elsewhere.example"), "first").go_on_after(super::Talk { is_from_outside: true, ..to(None, "Kowalski") });
+    assert_eq!((talk.recipient.as_deref(), talk.by_user.as_str(), talk.is_from_outside), (Some("https://elsewhere.example"), "first", true));
+    assert_eq!(talk.private.words_in("Kowalski first", "").len(), 2);
+}
+
 /// A stop is a stop for both.
 #[test]
 fn a_stop_in_between_ends_the_task_that_waits_as_well() {
