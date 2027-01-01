@@ -99,6 +99,8 @@ described picture, checking facts beside a video.
 
 ## Smaller faults
 
+- [ ] **First:** text put into a rich editor of a page (a part that can be edited, as many mail and chat sites have it) is seen there, but the page is never told, so it may be
+      missing in what is sent. Seen with `back-rich`. Such a field has to be written into by the keyboard, and "done" must not be said before the page has taken it.
 - [ ] Prove everything in `docs/proof.md` that is not proven yet, the attacks first: for each feature one case that tries to break it.
 - [ ] While macOS asks whether Helios may read a folder, the task hangs, and a stop does not end it. It should say what it waits for, and let go at once when it is stopped.
 - [ ] A text field without a name, such as the page of a new document, cannot be named by a model. It tried to press "New" in it instead and gave up.
