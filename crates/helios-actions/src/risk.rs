@@ -709,16 +709,22 @@ fn only_shows(facts: &Facts) -> bool {
     }
 }
 
+/// The sentence by which the system explains light and dark: it says "appearance", and no word in it is about anything else.
+fn is_about_looks(sentence: &str) -> bool {
+    const WORDS: &str = "use|uses|a|an|the|light|dark|auto|appearance|for|of|and|buttons|menus|windows|automatically|adjust|adjusts|throughout|day|night";
+    says(sentence, "appearance") && crate::words::plain(sentence).split_whitespace().all(|word| is(word, WORDS))
+}
+
 /// Light or dark, on the page for it, for a user who has asked for just that. It changes nothing but colours and goes back with one click.
 fn is_look_asked_for(facts: &Facts) -> bool {
     facts.wants_look
         && !facts.in_dialog
-        && matches!(facts.action, Action::Click(_))
+        && matches!(facts.action, Action::Click(_) | Action::ClickAt { .. })
         && facts.settings_page.is_some_and(|page| is(page, "appearance"))
         && facts.target.is_some_and(|target| {
             matches!(target.role, Role::Button | Role::Radio | Role::Checkbox | Role::Tab)
                 && is(&target.label, "light|dark|auto")
-                && target.names.iter().all(|name| is(name, "light|dark|auto"))
+                && target.names.iter().all(|name| is(name, "light|dark|auto") || is_about_looks(name))
         })
 }
 

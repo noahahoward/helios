@@ -475,6 +475,12 @@ pub fn read() -> Result<(), Box<dyn Error>> {
             Ok(tree) => {
                 let words = helios_platform::tree::outline(&tree.menu, &tree.elements, 12_000, &helios_actions::text::clean);
                 let same = tree.elements.iter().filter(|element| reader.recheck(element) == helios_platform::Recheck::Same).count();
+                // What else a control is called is not in the list of the model, but the rules go by it.
+                let other = |element: &&helios_platform::Element| element.names.iter().any(|name| *name != element.label);
+                report += &format!("window: {:?}\n", tree.window);
+                for element in tree.elements.iter().filter(other) {
+                    report += &format!("  {:?} {:?} is also called {:?}\n", element.role, element.label, element.names);
+                }
                 let agree = tree.elements.iter().filter(|element| reader.agrees(element)).count();
                 use helios_platform::Role::{Field, TextArea};
                 for field in tree.elements.iter().filter(|element| matches!(element.role, Field | TextArea)) {

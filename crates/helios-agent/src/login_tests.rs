@@ -46,6 +46,13 @@ fn cards(b: &Bench, answer: Answer, before: impl Fn() + Send + Sync + 'static) -
     });
     seen
 }
+/// The window belongs to another app.
+fn becomes(b: &Bench, id: &str) -> App {
+    let mut world = b.screen.world();
+    let app = App { id: AppId(id.into()), name: "Chat".into(), ..world.tree.app.clone() };
+    (world.tree.app, world.front) = (app.clone(), app.clone());
+    app
+}
 fn keys(b: &Bench) -> Vec<String> {
     b.input.log().into_iter().filter(|line| !line.starts_with("move")).collect()
 }
@@ -88,6 +95,72 @@ fn it_is_offered_only_when_switched_on_with_a_manager_that_runs_and_at_a_sign_in
     }
 }
 
+/// A site that was made an app of its own is a page like any other, whatever the app is called. So is an app that shows a page in its window.
+#[test]
+fn a_page_in_an_app_has_to_be_as_safe_as_one_in_a_browser() {
+    for app in ["com.google.Chrome.app.abcdefgh", "com.apple.Safari.WebApp.1234", "com.example.notes"] {
+        for (address, is_offered) in [("https://bank.example/in", true), ("http://bank.example/in", false), ("", false)] {
+            let elements = sign_in().into_iter().map(|one| Element { in_page: true, page: address.into(), ..one }).collect();
+            let b = bank("login-webapp", elements, true, MANAGER);
+            let shown = becomes(&b, app);
+            let hand = b.answers.screen.as_ref().unwrap().hand.clone();
+            let scene = hand.read(&shown).unwrap();
+            let login = hand.logins.here(&*hand.apps, &scene);
+            assert_eq!(login.is_some(), is_offered, "{app} {address}");
+            if let Some(login) = login {
+                let card = login.request(&helios_core::id::TaskId::new(), &scene);
+                assert_eq!((card.in_web_page, card.host.as_deref()), (true, Some("bank.example")), "{app}");
+            }
+        }
+    }
+}
+
+/// A page can hold the field of another site in a frame. The card would name the one, and the password would go to the other.
+#[test]
+fn a_field_from_another_site_in_the_page_is_not_filled_in() {
+    let framed = |field: &str| {
+        let mut all = page(vec![control(Role::Heading, "Welcome", 0), control(Role::SecureField, "Password", 1)]);
+        all[1].page = field.into();
+        all
+    };
+    for (name, field, is_offered) in [
+        ("login-frame", "https://evil.example/in", false),
+        ("login-frame-below", "https://bank.example.evil.example/in", false),
+        ("login-frame-plain", "http://bank.example/in", false),
+        ("login-frame-unknown", "", false),
+        ("login-frame-same", "https://bank.example/frame", true),
+    ] {
+        let b = bank(name, framed(field), true, MANAGER);
+        let seen = cards(&b, Answer::Once, || ());
+        waits(&b, |_| ());
+        assert_eq!((lock(&seen).len(), keys(&b).is_empty()), (usize::from(is_offered), !is_offered), "{name}");
+    }
+    // What could not be read for certain is no ground to stand on.
+    let mut unsure = page(sign_in());
+    unsure[1].is_sure = false;
+    let b = bank("login-unsure-field", unsure, true, MANAGER);
+    let seen = cards(&b, Answer::Once, || ());
+    waits(&b, |_| ());
+    assert!(lock(&seen).is_empty());
+}
+
+/// An app without pages has no address to tell two sign-ins apart. There the window has to be the very same one.
+#[test]
+fn another_window_of_an_ordinary_app_gets_no_key() {
+    for (name, is_changed) in [("login-app", false), ("login-app-window", true)] {
+        let b = bank(name, sign_in(), true, MANAGER);
+        let app = becomes(&b, "com.example.chat");
+        let hand = b.answers.screen.as_ref().unwrap().hand.clone();
+        let scene = hand.read(&app).unwrap();
+        let login = hand.logins.here(&*hand.apps, &scene).expect("an app can ask for a password too");
+        let card = login.request(&helios_core::id::TaskId::new(), &scene);
+        let title = scene.tree.window.as_ref().unwrap().title.clone();
+        assert!(!title.is_empty() && card.facts.iter().any(|fact| fact.name == "Window" && fact.value == title), "{card:?}");
+        b.screen.world().window_mark += u64::from(is_changed);
+        assert_eq!((login.fill(&hand, &app, |_| true), keys(&b).is_empty()), (!is_changed, is_changed), "{name}");
+    }
+}
+
 #[test]
 fn a_no_is_the_ordinary_wait_and_it_is_not_asked_again() {
     let b = bank("login-no", page(sign_in()), true, MANAGER);
@@ -100,7 +173,8 @@ fn a_no_is_the_ordinary_wait_and_it_is_not_asked_again() {
 #[test]
 fn what_is_no_longer_the_same_sign_in_gets_no_key() {
     type Change = fn(&mut helios_test::World);
-    let changes: [(&str, Change); 6] = [
+    let changes: [(&str, Change); 7] = [
+        ("login-field", |world| world.tree.elements[1].page = "https://evil.example/in".into()),
         ("login-page", |world| world.tree.elements.iter_mut().for_each(|one| one.page = "https://evil.example/in".into())),
         ("login-window", |world| world.window_mark += 1),
         ("login-gone", |world| world.tree.elements.retain(|one| one.role != Role::SecureField)),

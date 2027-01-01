@@ -121,7 +121,7 @@ impl Answers {
             Some((request, login)) => match hand.approvals.ask(request, stop) {
                 answer if answer.is_yes() => {
                     self.signal.check(stop)?;
-                    login.fill(&hand, &app, |scene| scene.page_in_front() == place.page && place.is(scene))
+                    login.fill(&hand, &app, |scene| place.is(scene))
                 }
                 // They want something else, which the task has to hear.
                 approval::Answer::Instead(words) => {

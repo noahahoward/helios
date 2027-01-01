@@ -1381,6 +1381,42 @@ impl Seat<'_> {
         }
     }
 
+    /// The model has named something that the list does not have. Right after a page has changed, the picture shows the new one while the list is still that of
+    /// the old, so it is looked for a few times more: in the same window, by its very name, and only if there is one of it.
+    fn named_anew(&mut self, scene: &Scene, action: &Action, name: &str, stop: StopToken) -> Option<(Scene, Action)> {
+        const TRIES: u32 = 3;
+        let named = |scene: &Scene| {
+            let is_it = |id: &&String| scene.element(id).is_some_and(|element| element.label.trim().eq_ignore_ascii_case(name.trim()));
+            scene.choices().pressable.iter().filter(is_it).cloned().collect::<Vec<_>>()
+        };
+        if !matches!(action, Action::Click(_) | Action::DoubleClick(_) | Action::RightClick(_))
+            || !name.chars().any(char::is_alphanumeric)
+            || !named(scene).is_empty()
+        {
+            return None;
+        }
+        let hand = self.screen.hand.clone();
+        for _ in 0..TRIES {
+            hand.signal.check(stop).ok()?;
+            let mut now = hand.read(&self.work.app).ok()?;
+            if now.is_closed || now.tree.has_vault || now.window != scene.window || hand.vault(&self.work.app) != Vault::No {
+                return None;
+            }
+            now.ids = self.numbers.of(&now);
+            if let [on] = &named(&now)[..] {
+                let action = match action {
+                    Action::DoubleClick(_) => Action::DoubleClick(on.clone()),
+                    Action::RightClick(_) => Action::RightClick(on.clone()),
+                    _ => Action::Click(on.clone()),
+                };
+                now.view = scene.view.clone();
+                return Some((now, action));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
+        None
+    }
+
     /// One action on the window the model has just seen. The line is for the model.
     /// `has_doubts` says of the app, the names on a control and what stands beside it whether the user should rather be asked.
     pub fn act(&mut self, step: &Step, stop: StopToken, has_doubts: &crate::act::HasDoubts) -> Result<String> {
@@ -1407,7 +1443,7 @@ impl Seat<'_> {
             Step { action, expect: step.expect.clone() }
         });
         let step = sent_off.as_ref().unwrap_or(step);
-        let (scene, words, epoch) = self.now.take().ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;
+        let (mut scene, words, epoch) = self.now.take().ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;
         self.steps += 1;
         self.was_broken_off = false;
         if self.only_shows && !matches!(step.action, Action::Scroll { .. } | Action::Look(_) | Action::Wait { .. }) {
@@ -1446,6 +1482,10 @@ impl Seat<'_> {
         let named = match aim(&scene, &step.action, meant.as_deref()) {
             Aim::Right => None,
             Aim::At(action) => Some(Step { action, expect: step.expect.clone() }),
+            Aim::Wrong(_) if let Some((now, action)) = meant.as_deref().and_then(|name| self.named_anew(&scene, &step.action, name, stop)) => {
+                scene = now;
+                Some(Step { action, expect: step.expect.clone() })
+            }
             // Nothing in the window is called that, but one command of the app is. Not in a browser: its menus are about itself, and the name was one on
             // the page. The rules judge it like every other command.
             Aim::Wrong(_)

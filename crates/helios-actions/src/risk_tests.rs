@@ -1088,6 +1088,21 @@ fn light_and_dark_need_no_question_for_who_has_asked_for_them() {
     for label in ["Show scroll bars", "", "Turn off FileVault", "Dark and delete"] {
         assert_ne!(check(SETTINGS, click(), on(Role::Checkbox, label), asked), LOW, "{label}");
     }
+    // Chosen by its place in the picture it is the same button, if what lies there is known.
+    let place = || Action::ClickAt { x: 500, y: 500 };
+    assert_eq!(check(SETTINGS, place(), on(Role::Button, "Light"), asked), LOW);
+    assert_ne!(check(SETTINGS, place(), None, asked), LOW);
+    assert_ne!(check(SETTINGS, place(), on(Role::Button, "FileVault"), asked), LOW);
+    // macOS explains the three in a sentence, which counts as a name of theirs. Any word that is not about looks asks.
+    let explained = |names: &str| Some(Target { names: vec![names.into()], ..on(Role::Button, "Light").unwrap_or_default() });
+    for (sentence, is_fine) in [
+        ("Use a light appearance for buttons, menus, and windows.", true),
+        ("Automatically adjusts the appearance of buttons, menus and windows throughout the day.", true),
+        ("Use a light appearance and delete all windows.", false),
+        ("Turn off the firewall.", false),
+    ] {
+        assert_eq!(check(SETTINGS, click(), explained(sentence), asked) == LOW, is_fine, "{sentence}");
+    }
     assert_ne!(check(SETTINGS, Action::Type { on: "e1".into(), text: "Dark".into(), replace: true }, on(Role::Field, "Dark"), asked), LOW);
 }
 

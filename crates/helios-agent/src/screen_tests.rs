@@ -2112,6 +2112,37 @@ fn the_second_look_is_at_what_is_really_pressed() {
     assert!(b.screen.log().is_empty() && lock(&looked).iter().all(|names| names.contains("Partition Disk")), "{:?}", lock(&looked));
 }
 
+/// Right after a page has changed, the picture shows the new one and the list is still that of the old. The model names what it has seen, with a number
+/// from the list. So it is looked for once more, before the model is asked again.
+#[test]
+fn what_is_named_and_not_yet_in_the_list_is_looked_for_again() {
+    type Comes = fn() -> Vec<Element>;
+    let all: [(&str, u64, Comes, &[&str]); 5] = [
+        ("anew", 0, || vec![control(Role::Button, "Light", 5)], &["press light"]),
+        // Nobody knows which one is meant.
+        ("anew-two", 0, || vec![control(Role::Button, "Light", 5), control(Role::Button, "Light", 6)], &[]),
+        ("anew-other", 0, || vec![control(Role::Button, "Lighting", 5)], &[]),
+        ("anew-off", 0, || vec![Element { states: vec![Is::Disabled], ..control(Role::Button, "Light", 5) }], &[]),
+        // Another window has come up, and the model has not seen that one.
+        ("anew-window", 1, || vec![control(Role::Button, "Light", 5)], &[]),
+    ];
+    for (name, window, comes, pressed) in all {
+        let b = Bench::new(name, vec![control(Role::Button, "Spotlight", 0), control(Role::Button, "Sound", 1)], &[]);
+        let task = NewTask { starting_app: Some(b.screen.world().tree.app.clone()), ..NewTask::new("x") };
+        let screen = b.answers.screen.as_ref().unwrap();
+        let mut seat = screen.sit("TextEdit", &|_| None, &task, "x", false, b.signal.token()).unwrap().seat.unwrap();
+        seat.look(&|_| (), b.signal.token()).unwrap();
+        seat.meant = Some("Light".into());
+        let mut world = b.screen.world();
+        world.tree.elements.extend(comes());
+        world.window_mark += window;
+        drop(world);
+        let step = helios_actions::Step { action: helios_actions::Action::Click("e1".into()), expect: String::new() };
+        let told = seat.act(&step, b.signal.token(), &|_, _, _| false).unwrap();
+        assert_eq!(b.screen.log(), pressed, "{name}: {told}");
+    }
+}
+
 /// Bold ticks Wrap, Next ticks Smart. The model knows both steps at once.
 fn in_a_row(b: &Bench) {
     ticks(b);

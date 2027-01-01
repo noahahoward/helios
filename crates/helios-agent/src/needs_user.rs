@@ -142,11 +142,11 @@ pub(crate) fn needed(elements: &[Element]) -> Option<Need> {
 }
 
 /// A password the user has already, and not one that they are to think up: only one field for it, and nothing says that it is new.
-pub(crate) fn has_a_login(elements: &[Element]) -> bool {
+pub(crate) fn login(elements: &[Element]) -> Option<&Element> {
     const NEW: &str = "new|create|choose|confirm|repeat|retype|again|re-enter|set|register|sign up|signup";
     let mut fields = elements.iter().zip(secrets(elements)).filter(|(element, is_secret)| of(element, *is_secret) == Some(Need::Password));
-    let (Some((field, _)), None) = (fields.next(), fields.next()) else { return false };
-    !is_called(field, NEW)
+    let (Some((field, _)), None) = (fields.next(), fields.next()) else { return None };
+    (!is_called(field, NEW)).then_some(field)
 }
 
 /// A field for a secret, also one that cannot be seen or used just now: scrolled out of sight, or greyed out while it is sent. A

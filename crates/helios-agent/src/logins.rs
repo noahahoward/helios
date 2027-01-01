@@ -6,9 +6,9 @@ use crate::{
     needs_user,
     scene::Scene,
 };
-use helios_actions::{Assessment, Category, Combo, Group, Level};
+use helios_actions::{Assessment, Category, Combo, Group, Level, vaults::shows_pages};
 use helios_core::id::TaskId;
-use helios_platform::{App, Apps, Vault};
+use helios_platform::{App, Apps, Element, Vault, WindowMark};
 use std::sync::Arc;
 
 /// A password manager that fills in a login when a shortcut is pressed, whatever app is in front.
@@ -38,10 +38,37 @@ impl Default for Logins {
     }
 }
 
-/// A login that could be filled in.
+/// A login that could be filled in, and all that the user agrees to with it.
+#[derive(Clone, PartialEq)]
 pub(crate) struct Login {
     manager: &'static str,
     keys: Combo,
+    /// Where the field for the password is. None: in a window of an app, and not on a page.
+    site: Option<Site>,
+    window: WindowMark,
+}
+
+/// The address of the page or the frame that holds the field, and its host.
+#[derive(Clone, PartialEq)]
+struct Site {
+    page: String,
+    host: String,
+}
+
+/// Where this field is. Err: nobody can say it for certain, or somebody could listen in there, or it is the field of another site in a frame of this one: the
+/// card would name the one, and the password would go to the other.
+fn site(scene: &Scene, field: &Element) -> Result<Option<Site>, ()> {
+    let app = &scene.tree.app.id.0;
+    // By what it shows, and not by what it is called: a site can be made an app of its own.
+    let shows_pages = field.in_page || Group::of(app) == Some(Group::Browser) || shows_pages(app);
+    if !field.is_sure {
+        return Err(());
+    }
+    if !shows_pages {
+        return Ok(None);
+    }
+    let host = host(&field.page).filter(|own| host(scene.page_in_front()).as_ref() == Some(own)).ok_or(())?;
+    Ok(Some(Site { page: field.page.clone(), host }))
 }
 
 impl Logins {
@@ -67,22 +94,18 @@ impl Logins {
 
     /// What could be filled in here. None: switched off, no manager runs, or this is no sign-in with a password the user has already.
     pub(crate) fn here(&self, apps: &dyn Apps, scene: &Scene) -> Option<Login> {
-        let is_open = !is_browser(&scene.tree.app) || host(scene).is_some();
-        if !(self.is_on)() || !is_open || !needs_user::has_a_login(&scene.tree.elements) {
+        if !(self.is_on)() {
             return None;
         }
+        let site = site(scene, needs_user::login(&scene.tree.elements)?).ok()?;
         let manager = manager(apps)?;
-        Some(Login { manager: manager.name, keys: Self::keys(&(self.named)(), manager)? })
+        Some(Login { manager: manager.name, keys: Self::keys(&(self.named)(), manager)?, site, window: scene.window? })
     }
 }
 
-fn is_browser(app: &App) -> bool {
-    Group::of(&app.id.0) == Some(Group::Browser)
-}
-
-/// The site, from the address. Only one that nobody can listen in to.
-fn host(scene: &Scene) -> Option<String> {
-    let rest = scene.page_in_front().strip_prefix("https://")?;
+/// The host in an address. Only of one that nobody can listen in to.
+fn host(address: &str) -> Option<String> {
+    let rest = address.strip_prefix("https://")?;
     rest.split(['/', '?', '#']).next().filter(|host| !host.is_empty() && !host.contains(['@', ':'])).map(String::from)
 }
 
@@ -90,6 +113,8 @@ impl Login {
     pub fn request(&self, task: &TaskId, scene: &Scene) -> Request {
         let app = &scene.tree.app;
         let fact = |name, value: &str| Fact { name, value: value.into() };
+        // A page has its site. In an app the window says where this is.
+        let title = scene.tree.window.as_ref().map(|window| window.title.as_str()).filter(|title| self.site.is_none() && !title.trim().is_empty());
         Request {
             task: task.clone(),
             // Also with full autonomy, and by hand, but for a voice that is certainly the user's.
@@ -102,9 +127,13 @@ impl Login {
             },
             app: app.id.clone(),
             app_name: app.name.clone(),
-            in_web_page: is_browser(app),
-            host: host(scene),
-            facts: vec![fact(FILLS, self.manager), fact("After that", "It may sign in by itself")],
+            in_web_page: self.site.is_some(),
+            host: self.site.as_ref().map(|site| site.host.clone()),
+            facts: title
+                .map(|title| fact("Window", title))
+                .into_iter()
+                .chain([fact(FILLS, self.manager), fact("After that", "It may sign in by itself")])
+                .collect(),
             typed: None,
         }
     }
@@ -119,8 +148,8 @@ impl Login {
         let epoch = hand.arbiter.epoch();
         let is_there = || hand.apps.front().is_some_and(|front| front.pid == app.pid) && matches!(hand.vault(app), Vault::No | Vault::NoPicture);
         let Ok(scene) = hand.read(app) else { return false };
-        // Switched off meanwhile, another manager or another shortcut: then the yes was for something else.
-        let is_as_agreed = hand.logins.here(&*hand.apps, &scene).is_some_and(|now| now.manager == self.manager && now.keys == self.keys);
+        // Switched off meanwhile, another manager, another shortcut, another window or a field of another page: then the yes was for something else.
+        let is_as_agreed = hand.logins.here(&*hand.apps, &scene).is_some_and(|now| now == *self);
         is_as_agreed && is_same(&scene) && is_there() && hand.fingers.press_kept(&self.keys, epoch).is_ok()
     }
 }
