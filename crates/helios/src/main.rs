@@ -28,6 +28,8 @@ mod music;
 mod pull;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod risks;
+#[cfg(all(target_os = "macos", debug_assertions))]
+mod runner;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod talk;
 #[cfg(all(debug_assertions, target_os = "macos"))]

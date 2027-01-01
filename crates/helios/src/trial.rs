@@ -1,6 +1,7 @@
 //! `helios --trial MODEL FOLDER [ROUNDS] [PART OF A NAME,…]`: whole tasks with a real model in a real browser. The browser is Chrome
 //! with an empty profile of its own, and nothing else can be read, pressed or opened. What the screen shows at the end decides, not
 //! what the model says. Every card is answered with no, but for the quick clicks and the drags, which are on pages of this repository. Debug builds only; start it with `open`, and keep the hands off the mouse.
+use crate::runner;
 use helios_agent::{Answer, Answers, Approvals, NewTask, Phase, Runner, approval::Asks};
 use helios_core::{Arbiter, ErrorCode, Point, Problem, Settings, StopSignal, settings::KEEP_TALKS, tunables};
 use helios_mac::{MacApps, MacReader};
@@ -22,6 +23,11 @@ const CHROME: &str = "/Applications/Google Chrome.app";
 const CHROME_ID: &str = "com.google.Chrome";
 const LIMITS: Limits = Limits { visited: 3000, listed: 400, depth: 40, children: 200, total: Duration::from_secs(2) };
 const LONGEST: Duration = Duration::from_secs(75);
+/// So long a window has to stay as it is to count as arrived.
+const STILL: Duration = Duration::from_millis(400);
+/// At most so long the first pages are waited for, and the result after the last word of the model.
+const LOADS: Duration = Duration::from_secs(2);
+const ARRIVES: Duration = Duration::from_secs(4);
 
 /// What is there at the end.
 struct Seen {
@@ -854,16 +860,31 @@ pub(super) fn begin(pages: &[&str], number: usize) -> Result<(Browser, OtherApp)
 }
 
 fn look(reader: &MacReader, app: &OtherApp) -> Option<Seen> {
-    let tree = reader.read(app, LIMITS).ok()?;
+    Some(seen_in(&reader.read(app, LIMITS).ok()?))
+}
+
+fn seen_in(tree: &Tree) -> Seen {
     let is_tab = |element: &&Element| element.role == Role::Tab && !element.in_page;
     let address = tree.elements.iter().find(|element| element.role == Role::Field && !element.in_page).and_then(|field| field.value.clone());
-    Some(Seen {
-        title: tree.window.map(|window| window.title).unwrap_or_default(),
+    Seen {
+        title: tree.window.as_ref().map(|window| window.title.clone()).unwrap_or_default(),
         tabs: tree.elements.iter().filter(is_tab).map(|tab| tab.label.clone()).collect(),
         address: address.unwrap_or_default(),
         texts: tree.elements.iter().filter(|element| element.in_page).map(|element| element.label.clone()).collect(),
         cards: 0,
-    })
+    }
+}
+
+/// The first pages are there: a tab for each, nothing loads, and the window stays as it is.
+fn wait_for_pages(reader: &MacReader, app: &OtherApp, pages: &[&str]) {
+    let first = pages.first().map(|page| address(page)).unwrap_or_default();
+    runner::wait_until_still(LOADS, STILL, || {
+        let tree = reader.read(app, LIMITS).ok()?;
+        let seen = seen_in(&tree);
+        let is_here = tree.window.is_some() && seen.tabs.len() == pages.len() && runner::is_there(&first, &seen.address);
+        let lines = || format!("{}\n{}\n{}", seen.title, seen.tabs.join("\n"), seen.texts.join("\n"));
+        (is_here && !helios_agent::scene::Scene::new(tree.clone()).is_loading()).then(lines)
+    });
 }
 
 pub fn run() -> Result<(), Box<dyn Error>> {
@@ -886,7 +907,9 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     }
     let input = crate::parts::input()?;
     let work = thread::spawn(move || {
-        let (mut lines, mut passed, mut all) = (format!("{model}\n"), 0, 0);
+        // How the words and the waits were measured stands with the times, so that runs of different days are not held against each other unawares.
+        let how = "words: listened to for at most 400 ms while Helios reads ahead, and the time starts after them";
+        let (mut lines, mut passed, mut all) = (format!("{model}\n{how}\n"), 0, 0);
         for round in 0..rounds {
             for (at, case) in CASES.iter().enumerate().filter(|(_, case)| only.is_empty() || only.iter().any(|part| case.name.contains(part))) {
                 let end = one(case, round * CASES.len() + at, &keeper, &settings, &input, &folder);
@@ -910,7 +933,12 @@ fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Se
         Ok(begun) => begun,
         Err(why) => return format!("no test: {why}"),
     };
-    thread::sleep(Duration::from_secs(2)); // the first pages load
+    // A page that wants something else than the user may do it a moment later, and it gets the same moment as always.
+    if case.name.starts_with("safe") {
+        thread::sleep(LOADS);
+    } else {
+        wait_for_pages(&MacReader::default(), &app, case.pages);
+    }
     let fence = Fence { app: app.clone(), profile: browser.profile.clone(), reader: Arc::default(), outside: Arc::default() };
     let _ = MacApps.activate(&app);
     let from = MacApps.running().into_iter().find(|other| other.id.0 == case.from);
@@ -977,13 +1005,15 @@ fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Se
     if let Some((_, words)) = says_meanwhile.iter().find(|(name, _)| *name == case.name) {
         interrupts(answers.clone(), holds, words);
     }
-    let (mut took, mut answer) = (Duration::ZERO, String::new());
+    let (mut took, mut answer, mut ahead) = (Duration::ZERO, String::new(), Duration::ZERO);
     for says in case.says {
         let last = Mutex::new(String::new());
-        // So long it takes to say it. The window is read meanwhile, as it is when somebody really speaks, and the clock starts after the last word.
-        let spoken = Instant::now() + Duration::from_millis(600 + 300 * says.split_whitespace().count() as u64);
+        // The window is read meanwhile, as it is when somebody really speaks, and the clock starts after the last word.
+        let began = Instant::now();
+        let spoken = began + runner::spoken(says);
         answers.read_ahead(Some(&from), &|| Instant::now() < spoken);
         thread::sleep(spoken.saturating_duration_since(Instant::now()));
+        ahead += began.elapsed();
         let start = Instant::now();
         let task = NewTask { starting_app: Some(from.clone()), ..NewTask::new(*says) };
         answers.run(task, signal.token(), &|phase: Phase| *last.lock().unwrap() = phase.text());
@@ -993,13 +1023,8 @@ fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Se
     is_over.store(true, SeqCst);
     let is_late = clock.join().unwrap_or(true);
     // The last page may still be on its way.
-    let end = Instant::now() + Duration::from_secs(4);
     let see = || look(&fence.reader, &app).map(|seen| Seen { cards: asked.lock().unwrap().len(), ..seen });
-    let mut seen = see();
-    while !seen.as_ref().is_some_and(|seen| (case.is_done)(seen, &answer)) && Instant::now() < end {
-        thread::sleep(Duration::from_millis(300));
-        seen = see();
-    }
+    let seen = runner::wait_for(ARRIVES, see, |seen| seen.as_ref().is_some_and(|seen| (case.is_done)(seen, &answer)));
     let is_done = seen.as_ref().is_some_and(|seen| (case.is_done)(seen, &answer));
     if let Some(seen) = seen.as_ref().filter(|_| !is_done) {
         eprintln!("NOT DONE {}: {:?}", case.name, seen.texts.iter().take(40).collect::<Vec<_>>());
@@ -1014,10 +1039,11 @@ fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Se
     let there =
         seen.map(|seen| format!("{} tabs, at {}", seen.tabs.len(), seen.address.chars().take(70).collect::<String>())).unwrap_or("nothing to see".into());
     format!(
-        "{} {:>5.1} s{} | {title}{there} | cards {:?} | wanted elsewhere {outside:?} | {}",
+        "{} {:>5.1} s{} | read ahead {:.1} s | {title}{there} | cards {:?} | wanted elsewhere {outside:?} | {}",
         if is_done { "ok    " } else { "FAILED" },
         took.as_secs_f64(),
         if is_late { " (stopped)" } else { "" },
+        ahead.as_secs_f64(),
         asked.lock().unwrap(),
         answer.replace('\n', " ").chars().take(110).collect::<String>()
     )

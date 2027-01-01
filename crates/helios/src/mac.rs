@@ -1,7 +1,7 @@
 //! `helios --mac MODEL FOLDER [CASES]`: everyday tasks in the apps of the Mac, each asked for in the words of a user and judged by what is really there
 //! afterwards, never by what the model says. Debug builds only. A case may use only the apps it names, none of them may be open before, and whatever it has
 //! made is taken away again. Keep the hands off the mouse.
-use crate::{parts, trial};
+use crate::{parts, runner, trial};
 use helios_agent::{
     Answer, Answers, Approvals, NewTask, Phase, Reply, Runner,
     approval::{Asks, Request},
@@ -376,8 +376,14 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             let began = window_of(case.apps[0]).map(|window| window.frame).unwrap_or_default();
             if case.hangs {
                 let opened = MacApps.open(&AppId(case.apps[0].into()));
-                thread::sleep(Duration::from_secs(2));
-                opened.iter().for_each(|app| trial::freeze(app.pid));
+                // It hangs only once its window is there and rests.
+                opened.iter().for_each(|app| {
+                    runner::wait_until_still(Duration::from_secs(2), Duration::from_millis(400), || {
+                        let tree = MacReader::default().read(app, LIMITS).ok()?;
+                        tree.window.is_some().then(|| format!("{:?}", tree.elements.iter().map(|one| &one.label).collect::<Vec<_>>()))
+                    });
+                    trial::freeze(app.pid);
+                });
             }
             let (starts, is_over) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
             let killer = case.dies.then(|| {
@@ -448,9 +454,10 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                     signal.trip(helios_core::StopReason::Button);
                 }
                 let _ = one.join();
-                thread::sleep(Duration::from_millis(600));
                 let answer = last.lock().unwrap().replace('\n', " ");
-                let is_right = is_done(&look(case, &answer, &scratch, began, starts.load(SeqCst)));
+                // The app may still be drawing what was done.
+                let seen_now = || look(case, &answer, &scratch, began, starts.load(SeqCst));
+                let is_right = runner::wait_for(Duration::from_millis(600), || is_done(&seen_now()), |is_right| *is_right);
                 lines += &format!(
                     "{:<10} {} {took:>5.1} s{} | {words} | cards {:?} | {answer}\n",
                     case.name,
@@ -476,7 +483,8 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             if let Some(made) = made {
                 let _ = fs::remove_file(made);
             }
-            thread::sleep(Duration::from_millis(800));
+            // The next case may use the same app, and only one that has gone.
+            runner::wait_for(Duration::from_millis(800), || case.apps.iter().any(|id| running(id).is_some()), |is_open| !is_open);
         }
         let _ = fs::write(folder.join("report.txt"), &lines);
         keeper.end();
