@@ -791,3 +791,11 @@ fn a_clock_in_the_title_of_a_page_does_not_make_it_another_page() {
         assert!(!is_the_same(&control(role, "Level 1", 0), &control(role, "Level 2", 0)), "there the number says which one it is");
     }
 }
+
+#[test]
+fn reads_where_a_player_stands() {
+    for (value, seconds) in [("214.6", 214.6), ("3:34", 214.0), ("1:02:03", 3723.0), ("3 minutes 34 seconds", 214.0), ("1 hour, 2 minutes", 3720.0)] {
+        assert_eq!(seconds_in(value), Some(seconds), "{value}");
+    }
+    assert!(["", "loud", "3 dogs", "a:b"].iter().all(|value| seconds_in(value).is_none()));
+}

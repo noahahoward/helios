@@ -3,6 +3,8 @@
 use crate::coach;
 mod ears;
 mod films;
+mod moments;
+pub use moments::Cinema;
 
 use crate::{
     Attachment, AttachmentKind, CameraPicture, NewTask, Phase, Question, Runner, TaskOrigin,
@@ -246,6 +248,8 @@ struct Talk {
     has_files: bool,
     /// What stood in files and windows. It must not get into a search or into a page.
     private: Private,
+    /// The film that was looked through last. Only in memory, and gone with the talk.
+    shown: Option<moments::Shown>,
     /// The words of the addresses that were opened, so that nothing goes out in pieces.
     gone: Pieces,
     by_user: String,
@@ -267,6 +271,8 @@ pub struct Answers {
     screen: Option<Screen>,
     /// For the sound of a film. Without them it is only watched.
     ears: Option<ears::Ears>,
+    /// For finding a moment in a film file.
+    cinema: Option<Cinema>,
     /// The model the user has chosen for hard jobs.
     thinker: Option<Thinker>,
     /// What the user has added to the running task. None if nothing runs that would look for it.
@@ -295,6 +301,7 @@ impl Answers {
             settings,
             screen: None,
             ears: None,
+            cinema: None,
             thinker: None,
             added: Mutex::default(),
             talk: Mutex::default(),
@@ -345,6 +352,12 @@ impl Answers {
     /// `keeper` has the model for better listening, if the user has it. `arbiter` is the one of the screen.
     pub fn with_ears(mut self, hears: Arc<dyn Hears>, keeper: Keeper, arbiter: &Arbiter) -> Self {
         self.ears = Some(ears::Ears::new(hears, keeper, arbiter, &self.signal));
+        self
+    }
+
+    /// So that it can look through films that are open in a player.
+    pub fn with_cinema(mut self, cinema: Cinema) -> Self {
+        self.cinema = Some(cinema);
         self
     }
 
@@ -555,6 +568,14 @@ impl Answers {
         {
             lock(&self.talk).by_user += &format!("{}\n", task.request);
             return self.play((screen, arcade, &engine), wish, task, stop, report, record);
+        }
+        // "Find the frame where he jumps": in a film file that is open in a player.
+        if let (Some(screen), Some(wanted)) = (apps, moments::wanted(&task.request))
+            && task.origin != TaskOrigin::Handoff
+            && !task.brings_more()
+            && let Some(end) = self.find_moment(&wanted, (screen, &engine), task, report, record, stop)?
+        {
+            return Ok(end);
         }
         // Watching is no work in the app. A model that sees gets many pictures, and nothing is pressed.
         if let (Some(screen), Some(film)) = (apps, films::meant(&task.request))

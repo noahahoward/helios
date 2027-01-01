@@ -329,6 +329,40 @@ impl Hand {
         }
     }
 
+    /// The film file that is open in this player.
+    pub fn film_in(&self, app: &App) -> Option<PathBuf> {
+        let may_look = self.allowance.permissions.may_control(&app.id) && Group::of(&app.id.0) != Some(Group::Browser) && !self.is_closed(app);
+        self.reader.document(app).filter(|_| may_look).filter(|path| path.is_file())
+    }
+
+    /// Stops the player and puts it at this second, by its time line. False if it has none, or did not go there.
+    pub fn show_moment(&self, app: &App, at: f64, stop: StopToken) -> Result<bool> {
+        self.signal.check(stop)?;
+        let _ = self.apps.activate(app);
+        self.reader.wake(app);
+        let line = |scene: &Scene| {
+            let sliders = scene.tree.elements.iter().filter(|element| element.role == Role::Slider && !element.label.to_lowercase().contains("volume"));
+            sliders.max_by(|one, other| one.frame.width.total_cmp(&other.frame.width)).cloned()
+        };
+        let scene = self.read(app)?;
+        let pause = scene.tree.elements.iter().find(|element| element.role == Role::Button && element.label.to_lowercase().starts_with("pause"));
+        if let Some(pause) = pause {
+            self.reader.perform(pause, Native::Press)?;
+        }
+        let Some(slider) = line(&scene) else { return Ok(false) };
+        self.reader.set(&slider, Value::Number(at))?;
+        let end = Instant::now() + GOES_THERE;
+        while Instant::now() < end {
+            self.signal.check(stop)?;
+            thread::sleep(Duration::from_millis(40));
+            let now = self.reader.look_again(&slider).and_then(|slider| slider.value).and_then(|value| seconds_in(&value));
+            if now.is_some_and(|now| (now - at).abs() < 0.6) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// All that the page in front says. With the permission for this app, and never next to a password vault.
     pub fn page_text(&self, app: &App) -> Result<String> {
         if !self.allowance.permissions.may_control(&app.id) {
@@ -1142,10 +1176,9 @@ fn is_the_same(one: &Element, other: &Element) -> bool {
     // "Pause (k)" and "Pause keyboard shortcut k" take turns as the name of one button. The name of a page is its title, and in that a clock may
     // run or a number of messages grow. On buttons and tabs a number says which one it is.
     let called = |element: &Element| {
-        let without_numbers = |name: &str| name.chars().filter(|sign| !sign.is_ascii_digit()).collect::<String>();
         let names = std::iter::once(&element.label).chain(&element.names).map(|name| {
             let name = helios_actions::words::without_key(name);
-            if element.role == Role::Area { without_numbers(name) } else { name.to_string() }
+            if element.role == Role::Area { point::without_clock(name) } else { name.to_string() }
         });
         names.collect::<std::collections::BTreeSet<_>>()
     };
@@ -1322,6 +1355,30 @@ impl Seen {
     }
 }
 
+/// How long a player may take to go to another second.
+const GOES_THERE: Duration = Duration::from_millis(1500);
+/// "214.6", "3:34" or "3 minutes 34 seconds".
+fn seconds_in(value: &str) -> Option<f64> {
+    let value = value.trim().to_lowercase();
+    if let Ok(seconds) = value.parse() {
+        return Some(seconds);
+    }
+    if value.contains(':') {
+        return value.split(':').try_fold(0.0, |all, part| Some(all * 60.0 + part.trim().parse::<f64>().ok()?));
+    }
+    let mut words = value.split(|sign: char| sign.is_whitespace() || sign == ',').filter(|word| !word.is_empty());
+    let (mut all, mut any) = (0.0, false);
+    while let (Some(number), Some(unit)) = (words.next(), words.next()) {
+        let each = match unit.trim_end_matches('s') {
+            "hour" => 3600.0,
+            "minute" => 60.0,
+            "second" => 1.0,
+            _ => return None,
+        };
+        (all, any) = (all + number.parse::<f64>().ok()? * each, true);
+    }
+    any.then_some(all)
+}
 /// After a click on a tab of a browser.
 const ONLY_SHOWN: &str = ". A click on a tab only shows it. To close the tab in front, press cmd+w";
 /// So many new things are named. If nearly everything is new, it is another page, and its title says more.

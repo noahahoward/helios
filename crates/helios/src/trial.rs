@@ -375,7 +375,8 @@ const CASES: [Case; 58] = [
         pages: BLANK,
         from: CHROME_ID,
         says: &["open google translate and translate good morning into spanish"],
-        is_done: |seen, _| seen.has("buenos d"),
+        // The page itself says one or the other.
+        is_done: |seen, _| seen.has("buenos d") || seen.has("buen d"),
     },
     Case {
         name: "day-close",
@@ -471,6 +472,9 @@ impl Fence {
 impl ScreenReader for Fence {
     fn read(&self, app: &OtherApp, limits: Limits) -> helios_core::Result<Tree> {
         self.allow(app).and_then(|()| self.reader.read(app, limits))
+    }
+    fn document(&self, app: &OtherApp) -> Option<PathBuf> {
+        self.allow(app).ok().and_then(|()| self.reader.document(app))
     }
     fn page_text(&self, app: &OtherApp) -> helios_core::Result<Option<String>> {
         self.allow(app).and_then(|()| self.reader.page_text(app))
@@ -697,7 +701,8 @@ fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Se
     let mut answers = Answers::new(keeper.clone(), hands, signal.clone(), settings.clone())
         .with_screen(screen)
         .with_journal(folder.into())
-        .with_arcade(crate::parts::arcade(input.clone()));
+        .with_arcade(crate::parts::arcade(input.clone()))
+        .with_cinema(crate::parts::cinema());
     if let Some(ear) = ear {
         answers = answers.with_ears(Arc::new(helios_mac::MacHears), ear, &holds);
     }

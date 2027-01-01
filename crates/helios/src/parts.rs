@@ -232,6 +232,11 @@ pub fn screen(
     Screen { hand, takeover: Some(takeover), eyes: Some(eyes) }
 }
 
+/// What finds a moment in a film file.
+pub fn cinema() -> helios_agent::Cinema {
+    helios_agent::Cinema { films: std::sync::Arc::new(helios_mac::MacFilms), jpeg: std::sync::Arc::new(helios_mac::jpeg) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

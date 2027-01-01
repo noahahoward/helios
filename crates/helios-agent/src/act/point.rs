@@ -14,8 +14,8 @@ use std::time::Instant;
 const LOOK_AGAIN: &str = "Look at it again.";
 
 /// Whether nothing has changed that could make the same place mean something else: the window, whether it asks something, the
-/// button that return presses, and whether a menu is open. In the title of a page a clock may run, or messages be counted: "playing 0:47". So the
-/// numbers in it do not count as long as it is the same window of a browser with the same address, and nothing asks there.
+/// button that return presses, and whether a menu is open. In the title of a page a clock may run, or messages be counted: "playing 0:47",
+/// "(3) Inbox". Those do not count as long as it is the same window of a browser with the same address, and nothing asks there.
 pub(super) fn is_same_screen(one: &Scene, other: &Scene) -> bool {
     let is_dialog = |scene: &Scene| scene.tree.window.as_ref().is_some_and(|window| window.is_dialog);
     let is_same_page = Group::of(&one.tree.app.id.0) == Some(Group::Browser)
@@ -25,9 +25,24 @@ pub(super) fn is_same_screen(one: &Scene, other: &Scene) -> bool {
         && one.whereabouts().1 == other.whereabouts().1
         && !is_dialog(one)
         && !is_dialog(other);
-    let called = |title: &str| if is_same_page { title.chars().filter(|sign| !sign.is_ascii_digit()).collect() } else { title.to_string() };
+    let called = |title: &str| if is_same_page { without_clock(title) } else { title.to_string() };
     let facts = |scene: &Scene| scene.tree.window.as_ref().map(|window| (called(&window.title), window.is_dialog));
     facts(one) == facts(other) && one.tree.default_button == other.tree.default_button && one.tree.menu_is_open == other.tree.menu_is_open
+}
+
+/// A title without what changes in it by itself: a clock such as "0:47" or "1:02:33", and a number in brackets at its beginning. Every other number
+/// may say what this is about, such as an amount.
+pub(super) fn without_clock(title: &str) -> String {
+    let counted = title.strip_prefix('(').and_then(|rest| rest.split_once(')'));
+    let title = counted
+        .filter(|(count, _)| (1..=5).contains(&count.len()) && count.bytes().all(|sign| sign.is_ascii_digit() || sign == b'+'))
+        .map_or(title, |(_, rest)| rest);
+    let is_clock = |word: &str| {
+        let parts: Vec<_> = word.split(':').collect();
+        let is_number = |part: &&str| !part.is_empty() && part.len() <= 2 && part.bytes().all(|sign| sign.is_ascii_digit());
+        (2..=3).contains(&parts.len()) && parts.iter().all(is_number) && parts[1..].iter().all(|part| part.len() == 2)
+    };
+    title.split(' ').filter(|word| !is_clock(word)).collect::<Vec<_>>().join(" ").trim().to_string()
 }
 
 /// Whether the same lies under the place as before. Two unknown things are the same here; whether they look the same is

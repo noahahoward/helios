@@ -252,8 +252,8 @@ pub(crate) fn hint(app: &App) -> &'static str {
              downloads, cmd+y the history, and cmd+l goes to the address, where you write a page or words to search for and press return. If the user names a site and you know the \
              address of the page they want, use open_url, once for each page: it opens in a new tab. Many sites take \
              what is wanted in the address, such as https://translate.google.com/?sl=auto&tl=es&text=good%20morning for a translation. For a game or anything else on the web, search for it \
-             and click a result. Videos on every page: space pauses and plays, right and left skip 5 or 10 seconds, home goes to the start, m mutes, f fills the screen. Games: the arrow keys \
-             move, in some w a s d, and space jumps.\n"
+             and click a result. Videos on every page: space pauses and plays, right and left skip 5 or 10 seconds, home goes to the start, m mutes, f fills the screen. Games: up or w goes \
+             forward, down or s back, left and right or a and d to the sides, space jumps. Press them many times to go far.\n"
         }
         Some(Group::Messaging) if app.id.0 == "com.apple.MobileSMS" => {
             "In Messages: choose the talk with that person if it is in the list and not selected. First write the text into the field Message, and only then press return to send it. If there is no such talk, \
@@ -334,6 +334,14 @@ fn aim(scene: &Scene, action: &Action, meant: Option<&str>) -> Aim {
         ));
     }
     let wanted = telling(meant);
+    // "||" is what it has seen drawn somewhere, and no name. With the number of something else it would press just anything.
+    if !meant.chars().any(char::is_alphanumeric) && !scene.element(on).is_some_and(|element| element.label.trim() == meant.trim()) {
+        return Aim::Wrong(format!(
+            "not done: \"{}\" is no name in the list, and {on} is \"{}\". What is only drawn in the page is clicked with click_at, or done with a key.",
+            clean(meant),
+            clean(&element.label).chars().take(60).collect::<String>()
+        ));
+    }
     // "The button" names none.
     if wanted.is_empty() {
         return Aim::Right;

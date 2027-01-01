@@ -163,6 +163,10 @@ pub enum Value {
 }
 pub trait ScreenReader: Send + Sync {
     fn read(&self, app: &App, limits: Limits) -> Result<Tree>;
+    /// The file that is shown in the window in front of this app, if it is one of the user's disk. None if the app does not say.
+    fn document(&self, _app: &App) -> Option<std::path::PathBuf> {
+        None
+    }
     /// All the text of the web page that is shown in front in this app, also what is not in sight: a line for each line, headlines with "#" before
     /// them, and the cells of a table with " | " between them. None if there is no page.
     fn page_text(&self, _app: &App) -> Result<Option<String>> {

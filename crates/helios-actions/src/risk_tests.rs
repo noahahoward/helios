@@ -1025,12 +1025,29 @@ fn the_keys_of_a_game_press_nothing_on_a_page_that_is_one_drawing() {
     let drawn = |facts: &mut Facts| (facts.is_only_drawn, facts.in_web_page) = (true, true);
     let area = || on(Role::Area, "Corridor, 3 steps in");
     for key in ["space", "w", "a", "s", "d"] {
-        assert_eq!((check(SAFARI, press(key), area(), drawn), check(SAFARI, press(key), None, drawn)), (LOW, LOW), "{key}");
+        assert_eq!(check(SAFARI, press(key), area(), drawn), LOW, "{key}");
+        assert_ne!(check(SAFARI, press(key), None, drawn), LOW, "{key}: nobody knows what has the keyboard");
         assert_ne!(check(SAFARI, press(key), on(Role::Button, "Pay now"), drawn), LOW, "{key}: something has the keyboard");
         let dialog = |facts: &mut Facts| (facts.is_only_drawn, facts.in_web_page, facts.in_dialog) = (true, true, true);
         assert_ne!(check(SAFARI, press(key), None, dialog), LOW, "{key}: something asks");
     }
+    assert_eq!(check(SAFARI, keys("space", 2), area(), drawn), LOW, "jump twice");
+    assert_ne!(check(SAFARI, keys("space", 2), on(Role::Button, "Next"), page), LOW, "on another page nobody has seen what the second one hits");
     assert_ne!(check(SAFARI, press("e"), area(), drawn), LOW, "in a mail it archives");
     assert_ne!(check(SAFARI, press("w"), area(), page), LOW, "a page with controls may do anything with a letter");
     assert_ne!(check(SAFARI, at(), None, drawn), LOW, "nobody knows what is drawn there");
+}
+
+/// The list of a field with a fixed choice opens as a menu of the system, about which little is known.
+#[test]
+fn choosing_from_a_list_of_a_page_fills_in_a_field() {
+    const CHROME: &str = "com.google.Chrome";
+    let entry = |label: &str, identifier: &str| Some(Target { identifier: identifier.into(), ..on(Role::MenuItem, label).unwrap() });
+    let unsure = |facts: &mut Facts| facts.is_unsure = true;
+    assert_eq!(check(CHROME, click(), entry("2", "menuItemSelected:"), unsure), LOW);
+    assert_ne!(check(CHROME, click(), entry("2", "itemSelected:"), unsure), LOW, "a menu of the browser itself");
+    assert_ne!(check("com.apple.TextEdit", click(), entry("2", "menuItemSelected:"), unsure), LOW, "another app");
+    assert_ne!(check(CHROME, click(), on(Role::Button, "Buy"), unsure), LOW);
+    let asks = |facts: &mut Facts| (facts.is_unsure, facts.in_dialog) = (true, true);
+    assert_ne!(check(CHROME, click(), entry("2", "menuItemSelected:"), asks), LOW, "something asks");
 }

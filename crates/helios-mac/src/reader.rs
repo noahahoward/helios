@@ -1055,8 +1055,8 @@ impl Lines {
                 self.line += &text(&value).unwrap_or_default();
                 self.line.push(' ');
             }
-            // A frame inside the page may be a password vault. Whatever it is, it is another page.
-            "AXWebArea" if depth > 0 => {}
+            // A frame inside the page may be a password vault, and one whose address nobody knows too. Chrome itself puts every page into another one.
+            "AXWebArea" if depth > 0 && !Reading.look(node).is_some_and(|thing| !thing.is_broken && !vaults::is_vault(&thing.leads_to)) => {}
             "AXImage" | "AXButton" | "AXTextField" | "AXTextArea" | "AXPopUpButton" | "AXMenu" | "AXMenuBar" | "AXColumn" | "AXScrollBar" => {}
             "AXHeading" => {
                 self.break_line();
@@ -1411,6 +1411,12 @@ impl ScreenReader for MacReader {
         Ok(tree)
     }
 
+    fn document(&self, app: &App) -> Option<std::path::PathBuf> {
+        let [window] = Ax::app(app.pid)?.ask(["AXFocusedWindow"]).ok()?;
+        let [document] = ax(&window)?.ask(["AXDocument"]).ok()?;
+        let address = text(&document).filter(|address| address.starts_with("file://"))?;
+        CFURL::from_string(None, &CFString::from_str(&address), None)?.to_file_path()
+    }
     fn page_text(&self, app: &App) -> Result<Option<String>> {
         let Some(page) = page_shown(app.pid) else { return Ok(None) };
         let known = Reading.look(&page).filter(|thing| !thing.is_broken && !thing.leads_to.is_empty() && !vaults::is_vault(&thing.leads_to));

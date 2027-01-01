@@ -423,11 +423,24 @@ fn a_clock_in_the_title_is_the_same_screen() {
     assert!(is_same_screen(&before, &scene(chrome, "playing 0:48", film, 1, false)));
     for (now, why) in [
         (scene(chrome, "PAUSED 0:48", film, 1, false), "it says something else"),
+        (scene(chrome, "playing 0:48 for $5", film, 1, false), "an amount"),
         (scene(chrome, "playing 0:48", "film.example/b", 1, false), "another page"),
         (scene(chrome, "playing 0:48", film, 2, false), "another window"),
         (scene(chrome, "playing 0:48", film, 1, true), "it asks something"),
     ] {
         assert!(!is_same_screen(&before, &now), "{why}");
+    }
+    for (one, other, is_same) in [
+        ("(3) Inbox", "(12) Inbox", true),
+        ("Film 1:02:33 - Chrome", "Film 1:02:34 - Chrome", true),
+        ("Pay 10", "Pay 1000", false),
+        ("Order 1:5", "Order 1:6", false),
+        ("Level 1", "Level 2", false),
+        ("(abc) x", "(abd) x", false),
+        ("2026 12", "2026 13", false),
+    ] {
+        let page = |title: &str| scene(chrome, title, film, 1, false);
+        assert_eq!(is_same_screen(&page(one), &page(other)), is_same, "{one} | {other}");
     }
     let asks = |number: u32| scene(chrome, &format!("Delete file {number}?"), film, 1, true);
     assert!(!is_same_screen(&asks(1), &asks(2)), "in a question every sign counts");

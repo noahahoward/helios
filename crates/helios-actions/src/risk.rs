@@ -198,14 +198,22 @@ fn is_youtube(page: Option<&str>) -> bool {
     let host = page.and_then(|page| page.strip_prefix("https://")).map(|rest| rest.split(['/', '?', '#']).next().unwrap_or_default());
     matches!(host, Some("www.youtube.com" | "youtube.com" | "m.youtube.com" | "music.youtube.com"))
 }
+/// An entry of the list that a field with a fixed choice on a page has opened, such as the number of shirts. The browsers of the Chromium kind open it
+/// as a menu of the system, and only these entries call this action of theirs. Choosing one fills in the field, as ticking a box does. The system
+/// tells too little about such a menu to know all that is around it.
+fn is_choice_in_a_list(facts: &Facts) -> bool {
+    let is_entry = |target: &Target| target.role == Role::MenuItem && target.identifier == "menuItemSelected:";
+    Group::of(facts.app) == Some(Group::Browser) && facts.target.is_some_and(is_entry) && !facts.is_own_window && !facts.in_dialog
+}
 fn moves_in_a_game(facts: &Facts) -> bool {
     facts.is_only_drawn
         && Group::of(facts.app) == Some(Group::Browser)
         && !facts.in_dialog
         && !facts.menu_is_open
         && !facts.is_unsure
+        && !facts.is_half_read
         && facts.default_button.is_none()
-        && facts.target.is_none_or(|target| matches!(target.role, Role::Area | Role::Group))
+        && facts.target.is_some_and(|target| target.role == Role::Area)
 }
 fn is_one_of(keys: &Combo, list: &str) -> bool {
     list.split_whitespace().any(|combo| keys.is(combo))
@@ -243,6 +251,7 @@ fn effects<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
             vec![Look]
         }
         Action::OpenApp(_) | Action::OpenPath(_) => vec![Open],
+        Action::Click(_) if is_choice_in_a_list(facts) => vec![Write],
         Action::Click(_) => press(facts, target),
         // Between two places in the picture only a slider is dragged, and that is pressing it.
         Action::DragAt { .. } if target.is_some_and(|target| target.role == Role::Slider) => press(facts, target),
@@ -284,7 +293,7 @@ fn effects<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
         }
         Action::Press { keys, times } => {
             let mut all = on_key(facts, keys);
-            if *times > 1 && matches!(key(keys), "return" | "space") {
+            if *times > 1 && matches!(key(keys), "return" | "space") && !all.iter().all(|effect| matches!(effect, Game)) {
                 all.push(Anything); // nobody has seen what the second one hits
             }
             all
@@ -701,7 +710,7 @@ fn guards(facts: &Facts, effects: &[Effect]) -> Vec<Found> {
         ("installs", Ask, Install, group == Some(Group::Installer) && acts),
         ("another computer", Ask, Category::Unknown, group == Some(Group::Remote) && acts),
         ("a part of the system", Ask, Security, group == Some(Group::System) && acts && !only_shows(facts)),
-        ("not sure", Ask, Category::Unknown, facts.is_unsure && acts),
+        ("not sure", Ask, Category::Unknown, facts.is_unsure && acts && !(matches!(facts.action, Action::Click(_)) && is_choice_in_a_list(facts))),
         ("a new app", Ask, NewApp, !facts.is_expected_app && asks_when_new),
     ]
     .into_iter()
