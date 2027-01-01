@@ -230,9 +230,21 @@ pub fn read<S: Source>(source: &S, roots: Vec<S::Node>, seen: Rect, within: Cont
     (found, is_cut)
 }
 
+/// One thing by itself, without what is in it, to look at it again.
+/// A whole page is read last, after everything around it, and that must not leave it out here.
+pub fn alone<S: Source>(source: &S, node: &S::Node, seen: Rect, within: Context, limits: Limits) -> Option<Element> {
+    let limits = Limits { visited: 1, listed: 1, ..limits };
+    walked(source, vec![node.clone()], seen, within, limits, true).0.pop()
+}
+
 /// As `read`. The third value is true if a frame with a password vault was left out, the fourth if something was left out because
 /// it is not on the screen.
 pub fn read_noting_vaults<S: Source>(source: &S, roots: Vec<S::Node>, seen: Rect, within: Context, limits: Limits) -> (Vec<Element>, bool, bool, bool) {
+    walked(source, roots, seen, within, limits, false)
+}
+
+/// `is_put_off`: a page among the roots is read at once.
+fn walked<S: Source>(source: &S, roots: Vec<S::Node>, seen: Rect, within: Context, limits: Limits, is_put_off: bool) -> (Vec<Element>, bool, bool, bool) {
     let mut walk = Walk {
         source,
         limits,
@@ -245,7 +257,7 @@ pub fn read_noting_vaults<S: Source>(source: &S, roots: Vec<S::Node>, seen: Rect
         found: vec![],
         pages: vec![],
     };
-    let place = Place { depth: 0, indent: 0, seen, within, said: None, is_put_off: false };
+    let place = Place { depth: 0, indent: 0, seen, within, said: None, is_put_off };
     for root in roots {
         walk.visit(&root, place.clone());
     }
@@ -736,6 +748,14 @@ mod tests {
     }
 
     /// Seen by the owner: a full page left no room for the tabs of the browser, and the model pressed something else for "New Tab".
+    /// Looked at again by itself, a web page is still listed: a whole page is read last, which must not leave it out.
+    #[test]
+    fn a_page_can_be_looked_at_by_itself() {
+        let page = with(fake(Role::Area, "Board", vec![fake(Role::Button, "Add", vec![])]), |page| page.is_page = true);
+        let found = alone(&(&Pretend::default(), std::marker::PhantomData), &&page, WINDOW, Context::window(), LIMITS);
+        assert_eq!(found.map(|element| element.label), Some("Board".into()));
+    }
+
     #[test]
     fn a_long_page_does_not_push_out_what_is_around_it() {
         let links = (0..50).map(|i| fake(Role::Link, &format!("Link {i}"), vec![])).collect();

@@ -116,7 +116,10 @@ impl View {
     /// The words drawn at this place, and the others around it. None if it could not be read, or if nobody can tell which words are
     /// meant. That nothing was read at the place itself is an answer: letters in a drawing are not always recognised.
     pub(crate) fn words_at(&self, at: Point) -> Option<(Option<String>, Vec<String>)> {
-        let mut lines = self.feed.read_text(&cut_out(&self.picture, at, READS)?).ok()?;
+        self.words_in(&self.picture, at)
+    }
+    fn words_in(&self, picture: &Picture, at: Point) -> Option<(Option<String>, Vec<String>)> {
+        let mut lines = self.feed.read_text(&cut_out(picture, at, READS)?).ok()?;
         let is_there = |(_, sure, frame): &(String, f32, Rect)| {
             let wide = Rect::new(frame.x - BESIDE, frame.y - BESIDE, frame.width + 2.0 * BESIDE, frame.height + 2.0 * BESIDE);
             *sure >= SURE && wide.contains(at)
@@ -125,12 +128,20 @@ impl View {
         let (one, None) = (here.next(), here.next()) else { return None };
         Some((one, lines.into_iter().map(|(text, ..)| text).collect()))
     }
-    /// Whether everything that was read by `words_at` still looks the same. If nobody can say, it does not.
-    pub(crate) fn still_says(&self, at: Point, since: Instant) -> bool {
+    /// Whether what `words_at` read there still stands there, `since` then or later. Colours change with a hover and say nothing: then it is read again,
+    /// and the very same words have to be there. Where no word was read, only the looks can say. If nobody can say, it does not.
+    pub(crate) fn still_says(&self, at: Point, (drawn, beside): (&Option<String>, &[String]), since: Instant) -> bool {
         let print = |picture: &Picture| cut_out(picture, at, READS).as_ref().and_then(Fingerprint::of);
-        self.feed
-            .newest(since)
-            .is_ok_and(|now| now.captured == self.picture.captured && print(&self.picture).zip(print(&now)).is_some_and(|(before, now)| !before.differs(&now)))
+        let sorted = |mut words: Vec<String>| {
+            words.sort();
+            words
+        };
+        self.feed.newest(since).is_ok_and(|now| {
+            now.captured == self.picture.captured
+                && (print(&self.picture).zip(print(&now)).is_some_and(|(before, now)| !before.differs(&now))
+                    || (drawn.is_some() || !beside.is_empty())
+                        && self.words_in(&now, at).is_some_and(|(here, around)| here == *drawn && sorted(around) == sorted(beside.to_vec())))
+        })
     }
     /// Whether this place surely looks different now. If nobody can say, it does not.
     pub(crate) fn shows_another(&self, at: Point) -> bool {

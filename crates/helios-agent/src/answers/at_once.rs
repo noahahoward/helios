@@ -47,6 +47,7 @@ Each step is one of:
 {"do":"type","into":"the words on the field, or empty for the one that has the keyboard","text":"..."}
 {"do":"press","keys":"cmd+t","times":1} keys: return, esc, space, tab, up, down, left, right, comma, letters, with cmd, shift, opt, ctrl
 {"do":"open_app","name":"..."} {"do":"open_url","url":"https://..."} {"do":"scroll","to":"down","pages":1}
+{"do":"drag","what":"...","to":"..."} whatever is to be dragged, or moved onto or into something with the mouse: say it like this, and never with clicks or keys in its place
 How a computer works: the user means the app, site or window they name, and the one in front if they name none. If another app is named than the one in front, open_app comes first. Helios is an app too, your own, with a window of its own. Whoever says Helios means that app, also if a folder or a window in front is called so.
 Settings of an app: cmd+comma, or its own Settings button or row. Settings of a web site: in the page itself, behind the account menu, a gear or a menu of the site, never in the browser.
 open_url goes to an address in a new tab. Use it for every other site and for a search on the web, never type into the address line, and go straight to what is wanted if the address can say it: https://www.google.com/search?q=sea+stars, https://www.google.com/maps/dir/Boston/New+York, https://translate.google.com/?sl=auto&tl=es&text=good+morning&op=translate, https://en.wikipedia.org/wiki/Tide_pool, https://github.com/owner/project/releases.
@@ -58,13 +59,14 @@ If it cannot be done with these steps, leave steps empty."#;
 
 /// The form of the reply.
 const GRAMMAR: &str = r#"root ::= "use\",\"say\":\"" text "\",\"steps\":[" (step ("," step){0,9})? "],\"then\":\"" ("done" | "look" | "tell" | "ask") "\"}" | ("talk" | "read" | "watch" | "sound" | "remind" | "remember" | "files" | "window" | "draw" | "game") "\"}"
-step ::= click | type | press | app | url | scroll
+step ::= click | type | press | app | url | scroll | drag
 click ::= "{\"do\":\"click\",\"label\":\"" text "\"}"
 type ::= "{\"do\":\"type\",\"into\":\"" maybe "\",\"text\":\"" text "\"}"
 press ::= "{\"do\":\"press\",\"keys\":\"" ((("cmd" | "shift" | "opt" | "ctrl") "+"){0,3}) ([a-z0-9] | "return" | "esc" | "space" | "tab" | "up" | "down" | "left" | "right" | "comma" | "delete") "\",\"times\":" [1-9] "}"
 app ::= "{\"do\":\"open_app\",\"name\":\"" text "\"}"
 url ::= "{\"do\":\"open_url\",\"url\":\"https://" text "\"}"
 scroll ::= "{\"do\":\"scroll\",\"to\":\"" ("up" | "down") "\",\"pages\":" [1-9] "}"
+drag ::= "{\"do\":\"drag\",\"what\":\"" text "\",\"to\":\"" text "\"}"
 text ::= [^"\\\x00-\x1f]{1,200}
 maybe ::= [^"\\\x00-\x1f]{0,80}
 "#;
@@ -77,7 +79,8 @@ const SCHEMA: &str = r#"{"anyOf":[
 {"type":"object","properties":{"do":{"type":"string","enum":["press"]},"keys":{"type":"string","pattern":"^((cmd|shift|opt|ctrl)\\+){0,3}([a-z0-9]|return|esc|space|tab|up|down|left|right|comma|delete)$"},"times":{"type":"integer","minimum":1,"maximum":9}},"required":["do","keys","times"],"additionalProperties":false},
 {"type":"object","properties":{"do":{"type":"string","enum":["open_app"]},"name":{"type":"string","minLength":1,"maxLength":200}},"required":["do","name"],"additionalProperties":false},
 {"type":"object","properties":{"do":{"type":"string","enum":["open_url"]},"url":{"type":"string","pattern":"^https://[A-Za-z0-9._~:/?#@!$&'()*+,;=%-]{1,200}$"}},"required":["do","url"],"additionalProperties":false},
-{"type":"object","properties":{"do":{"type":"string","enum":["scroll"]},"to":{"type":"string","enum":["up","down"]},"pages":{"type":"integer","minimum":1,"maximum":9}},"required":["do","to","pages"],"additionalProperties":false}
+{"type":"object","properties":{"do":{"type":"string","enum":["scroll"]},"to":{"type":"string","enum":["up","down"]},"pages":{"type":"integer","minimum":1,"maximum":9}},"required":["do","to","pages"],"additionalProperties":false},
+{"type":"object","properties":{"do":{"type":"string","enum":["drag"]},"what":{"type":"string","minLength":1,"maxLength":200},"to":{"type":"string","minLength":1,"maxLength":200}},"required":["do","what","to"],"additionalProperties":false}
 ]}},"then":{"type":"string","enum":["done","look","tell","ask"]}},"required":["kind","say","steps","then"],"additionalProperties":false}
 ]}"#;
 /// Only for an app whose menus are known. To all others nothing is said of menus, or the model would choose from some that it has made up.
@@ -139,6 +142,11 @@ pub(super) enum Planned {
     },
     OpenApp(String),
     OpenPage(String),
+    /// Nothing is dragged as part of a plan: from here the slower way goes on, which can, with its rules and its card.
+    Drag {
+        what: String,
+        to: String,
+    },
     Scroll {
         to: Side,
         pages: u8,
@@ -234,6 +242,7 @@ pub(super) fn read(reply: &str) -> Option<Plan> {
             "press" => (&["keys", "times"], Planned::Press { keys: Combo::parse(&text(json, "keys", 1..=40)?)?, times: small(json, "times")? }),
             "open_app" => (&["name"], Planned::OpenApp(text(json, "name", 1..=200)?)),
             "open_url" => (&["url"], Planned::OpenPage(text(json, "url", 9..=208).filter(|url| url.starts_with("https://"))?)),
+            "drag" => (&["what", "to"], Planned::Drag { what: text(json, "what", 1..=200)?, to: text(json, "to", 1..=200)? }),
             "scroll" => {
                 let to = match json.get("to")?.as_str()? {
                     "up" => Side::Up,
@@ -710,6 +719,9 @@ impl Answers {
             };
             let planned = &planned;
             self.signal.check(stop)?;
+            if matches!(planned, Planned::Drag { .. }) {
+                return Ok(Round::default());
+            }
             if seat.work.was_told_no() || seat.instead(by_user).is_some() || !seat.may_go_on(stop) {
                 return Ok(Round::default());
             }
@@ -1092,7 +1104,7 @@ fn bound(seat: &mut Seat, planned: &Planned) -> Option<Vec<(Action, Option<Strin
         Planned::Menu(path) => vec![(Action::Menu(seat.command(path)?), None)],
         Planned::Press { keys, times } => vec![(Action::Press { keys: keys.clone(), times: *times }, None)],
         Planned::Scroll { to, pages } => vec![(Action::Scroll { on: seat.scrollable()?, to: *to, pages: *pages }, None)],
-        Planned::OpenApp(_) | Planned::OpenPage(_) | Planned::Music(_) => return None,
+        Planned::OpenApp(_) | Planned::OpenPage(_) | Planned::Music(_) | Planned::Drag { .. } => return None,
     })
 }
 

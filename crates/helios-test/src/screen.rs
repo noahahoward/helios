@@ -57,6 +57,8 @@ pub struct World {
     pub skips_boxes: bool,
     /// What lies in this part cannot be read, while the window there still can be.
     pub unreadable_at: Option<Rect>,
+    /// What lies at a place that is only words or a picture is told as seen words, as a Mac does. Asked about again, it is what it is.
+    pub words_are_seen: bool,
     /// Another window of the same app lies over its own part of the first one.
     pub window_above: Option<WindowRef>,
     /// Which window it is that is read.
@@ -171,6 +173,7 @@ impl FakeScreen {
             lies_there: None,
             skips_boxes: false,
             unreadable_at: None,
+            words_are_seen: false,
             window_above: None,
             window_mark: 1,
             window_is_unsure: false,
@@ -388,7 +391,11 @@ impl ScreenReader for FakeScreen {
         }
         let elements = world.other(app.pid).map_or(&world.tree.elements, |other| &other.elements);
         let is_box = |element: &Element| matches!(element.role, Role::Group | Role::Area | Role::List | Role::Table);
-        Ok(elements.iter().find(|element| element.frame.contains(point) && !(world.skips_boxes && is_box(element))).cloned())
+        let mut found = elements.iter().find(|element| element.frame.contains(point) && !(world.skips_boxes && is_box(element))).cloned();
+        if let Some(words) = found.as_mut().filter(|found| world.words_are_seen && matches!(found.role, Role::Text | Role::Heading | Role::Image)) {
+            words.role = Role::SeenText;
+        }
+        Ok(found)
     }
     fn window_read(&self, app: &App) -> Option<WindowMark> {
         let world = self.world();

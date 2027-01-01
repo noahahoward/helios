@@ -115,3 +115,14 @@ fn steps_are_known_as_soon_as_they_are_complete() {
     }
     assert_eq!(begun(r#"{"kind":"use","say":"x","steps":[{"do":"delete_all"}"#), None, "what makes no sense ends it");
 }
+
+/// Dragging is a step that can be said in every form, whatever the menus offer.
+#[test]
+fn a_drag_can_be_said_in_a_plan() {
+    let plan = r#"{"kind":"use","say":"x","steps":[{"do":"drag","what":"the clip","to":"bar 5"}],"then":"done"}"#;
+    assert_eq!(read(plan).map(|plan| plan.steps), Some(vec![Planned::Drag { what: "the clip".into(), to: "bar 5".into() }]));
+    for offers in ["", "File: New (cmd+n)\n"] {
+        let form = form(offers);
+        assert!(form.rules.contains("scroll | drag\n") && form.rules.contains("\ndrag ::=") && form.schema.contains(r#"["drag"]"#), "{offers}");
+    }
+}

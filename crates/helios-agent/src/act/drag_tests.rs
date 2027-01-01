@@ -610,3 +610,90 @@ fn a_question_drawn_where_it_is_let_go_is_not_answered_by_a_drag() {
         }
     }
 }
+
+/// A Mac calls the words and pictures that lie at a place "seen text", and what they are when asked about the thing itself. They are the same things.
+#[test]
+fn what_is_seen_as_words_is_the_thing_it_is() {
+    let card = || on_page(Role::Text, "Water the plants", (20.0, 60.0, 200.0, 20.0));
+    let end = (20.0, 190.0, 200.0, 20.0);
+    let cases = [
+        ("a card onto a heading of a column", CHROME, card(), on_page(Role::Heading, "Done", end)),
+        ("a row above another", CHROME, on_page(Role::Text, "Apples", (20.0, 60.0, 200.0, 20.0)), on_page(Role::Text, "Bread", end)),
+        ("a picture onto a picture", TEXTEDIT, lies(Role::Image, "", (20.0, 60.0, 200.0, 20.0)), lies(Role::Image, "Square", end)),
+    ];
+    for (why, app, taken, there) in cases {
+        let mut s = sees(app, vec![taken, there]);
+        s.b.screen.world().words_are_seen = true;
+        s.cards(Answer::Once, |_, _| ());
+        let outcome = s.click(drag(FILE, ONTO));
+        assert!(let_go(&s.b.input.log()).is_some_and(|at| is_near(at, on_screen(ONTO))), "{why}: {}", outcome.line);
+    }
+}
+
+/// A drag that is broken off says which look did it, in fixed words, so that it can be found in the journal.
+#[test]
+fn a_drag_that_is_broken_off_says_why() {
+    let folder = Folder::new("why");
+    let cases: [(&str, fn(&mut World)); 2] = [
+        ("check: another app owns the place it goes to", |world| world.covers = Some(Rect::new(WINDOW.x, WINDOW.y + 180.0, 300.0, 60.0))),
+        ("check: the window is not the one that was read", |world| world.tree.window.as_mut().unwrap().frame.x += 40.0),
+    ];
+    for (why, change) in cases {
+        let mut s = file_and(&folder, trash());
+        s.cards(Answer::Once, |_, _| ());
+        s.on_the_way(change);
+        let outcome = s.click(drag(FILE, ONTO));
+        assert!(outcome.line.ends_with(&format!("({why})")), "{why}: {}", outcome.line);
+    }
+}
+
+/// A clip with its own name on a timeline, and words drawn on it and on the lane it goes to.
+fn timeline(clip_says: &str, lane_says: &str) -> Sees {
+    let s = sees(TEXTEDIT, vec![lies(Role::Image, "puzzle", (20.0, 60.0, 200.0, 20.0)), lies(Role::Image, "Drums", (20.0, 190.0, 200.0, 20.0))]);
+    s.feed.write(clip_says, Rect::new(WINDOW.x + 40.0, WINDOW.y + 62.0, 60.0, 16.0));
+    s.feed.write(lane_says, Rect::new(WINDOW.x + 40.0, WINDOW.y + 192.0, 60.0, 16.0));
+    s
+}
+
+/// A page may give a picture any harmless name and draw on it what it really is.
+#[test]
+fn what_is_drawn_on_a_named_picture_is_judged_at_both_ends() {
+    use helios_actions::Category;
+    for (words, category) in [("Delete", Category::Delete), ("Slide to verify you are human", Category::Security)] {
+        for (clip, lane) in [(words, "Lane"), ("Verse", words)] {
+            let mut s = timeline(clip, lane);
+            let cards = s.cards(Answer::No, |_, _| ());
+            let outcome = s.click(drag(FILE, ONTO));
+            let is_kept = match category {
+                Category::Security => outcome.verdict == Verdict::Refused,
+                _ => outcome.verdict == Verdict::Declined && cards.load(SeqCst) == 1,
+            };
+            assert!(is_kept, "{clip} / {lane}: {}", outcome.line);
+            nothing_dropped(&s, FILE, words);
+        }
+    }
+    // Harmless words ask for nothing more.
+    let mut s = timeline("Verse", "Lane");
+    let cards = s.cards(Answer::No, |_, _| ());
+    let outcome = s.click(drag(FILE, ONTO));
+    assert_eq!(cards.load(SeqCst), 0, "{}", outcome.line);
+}
+
+/// Colours around an end may change, as with a hover. What is written there may not.
+#[test]
+fn a_change_of_looks_that_leaves_the_words_is_no_change() {
+    for is_new_word in [false, true] {
+        let folder = Folder::new("hover");
+        let mut s = file_and(&folder, trash());
+        s.cards(Answer::Once, move |_, feed| {
+            let beside = Rect::new(WINDOW.x + 120.0, WINDOW.y + 215.0, 180.0, 60.0);
+            feed.paint(beside, 250);
+            if is_new_word {
+                feed.write("Send", beside);
+            }
+        });
+        let outcome = s.click(drag(FILE, ONTO));
+        let is_dropped = let_go(&s.b.input.log()).is_some_and(|at| is_near(at, on_screen(ONTO)));
+        assert_eq!(is_dropped, !is_new_word, "{}", outcome.line);
+    }
+}

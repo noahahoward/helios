@@ -9,7 +9,7 @@ pub struct Problem {
     pub code: ErrorCode,
     /// The app, model or file named in the message.
     pub subject: Option<String>,
-    /// For developers, never shown and never logged.
+    /// For developers, never shown and never logged. Except what begins with "check: ", which is fixed words of our own and goes into the journal.
     pub detail: String,
 }
 

@@ -2930,3 +2930,21 @@ fn what_stands_only_in_the_menu_is_chosen_there() {
     // The menus of a browser are about the browser, and the name was one on the page.
     assert!(run("com.brave.Browser", "New", all()).0.is_empty());
 }
+
+/// A plan has no way to drag. It says what is to be dragged, so that no clicks are planned in its place, and from there the slower way goes on, which
+/// has one, with the same rules and the same card. What the plan had before it is done.
+#[test]
+fn a_plan_that_wants_to_drag_goes_the_slower_way() {
+    let button = |label: &str, place| control(Role::Button, label, place);
+    let steps = [r#"{"do":"click","label":"Bold"}"#, r#"{"do":"drag","what":"Verse","to":"Drums"}"#, r#"{"do":"click","label":"Italic"}"#];
+    let plan = in_one_go("Dragging it.", &steps, "done");
+    let page = vec![button("Bold", 0), button("Verse", 1), button("Drums", 2), button("Italic", 3)];
+    let b = plans("drags-slowly", page, &[&plan, &says("I would drag it."), &says("I would drag it.")]);
+    from_here(&b, "make it bold and put the verse onto the drums");
+    let asked = b.asked();
+    // Once for the plan, then the slower way: the drag is not passed over, and it does not end the order.
+    assert!(asked.len() >= 2 && asked[0].contains("whatever is to be dragged") && !asked[1].contains("whatever is to be dragged"), "{asked:?}");
+    assert!(b.input.log().iter().any(|line| line.starts_with("move ")), "what came before is done: {:?}", b.input.log());
+    let place = b.screen.world().tree.elements[3].frame.center();
+    assert!(!b.input.log().contains(&format!("move {} {}", place.x, place.y)), "nothing after it is done: {:?}", b.input.log());
+}

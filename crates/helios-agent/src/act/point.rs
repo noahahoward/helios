@@ -1,7 +1,7 @@
 //! Clicks on a place in the picture. The model has seen something there and does not know what it is. So first the app is asked
 //! what lies there, and the rules judge that. If the app does not know either, the user is asked, and the place has to look as
 //! it did in the picture the model has seen.
-use super::{Hand, Outcome, Verdict, Work, is_at, is_the_same, stands_as_before};
+use super::{Hand, Outcome, Verdict, Work, is_at, is_the_same, refuses, stands_as_before};
 use crate::{
     eyes::{View, is_same as is_same_frame},
     scene::{Scene, Spot, as_target},
@@ -110,7 +110,7 @@ impl Hand {
         // What is in the list only now, the model has never seen there.
         let found = self.spot(now, spot.at)?;
         // What was read there only counts as long as all of it looks as it did, also what stands beside the button.
-        if spot.was_read && !view.still_says(spot.at, Instant::now()) {
+        if spot.was_read && !view.still_says(spot.at, (&spot.drawn, &spot.beside), Instant::now()) {
             return Err(format!("what is there looks different now. {LOOK_AGAIN}"));
         }
         now.spot =
@@ -118,7 +118,7 @@ impl Hand {
         now.view = Some(view.clone());
         if let Some(landing) = &before.landing {
             let found = self.landing(now, landing.at)?;
-            if landing.was_read && !view.still_says(landing.at, Instant::now()) {
+            if landing.was_read && !view.still_says(landing.at, (&landing.drawn, &landing.beside), Instant::now()) {
                 return Err(format!("what is there looks different now. {LOOK_AGAIN}"));
             }
             let (is_known, drawn, beside) = (found.is_known && landing.is_known, landing.drawn.clone(), landing.beside.clone());
@@ -170,16 +170,17 @@ impl Hand {
     /// this and the click some milliseconds remain in which something may still come up. No system offers a click that is bound to
     /// what lies there, so this cannot be closed.
     pub(super) fn click_spot(&self, work: &Work, scene: &Scene, epoch: Epoch) -> Result<()> {
-        let changed = || Problem::new(ErrorCode::TargetChanged);
         let spot = scene.spot.as_ref().ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;
         self.to_front(work, Some(spot.at))?;
         let start = Instant::now();
-        looks_the_same(scene, start).map_err(|_| changed())?;
-        if !is_same_hit(spot, &self.spot(scene, spot.at).map_err(|_| changed())?) {
-            return Err(changed());
+        let looks_different = |_| refuses("check: what is clicked looks different");
+        looks_the_same(scene, start).map_err(looks_different)?;
+        let now = self.spot(scene, spot.at).map_err(|_| refuses("check: the place cannot be looked up again"))?;
+        if !is_same_hit(spot, &now) {
+            return Err(refuses("check: something else lies where it is clicked"));
         }
         let at = self.free(work, spot.at)?;
-        looks_the_same(scene, start).map_err(|_| changed())?;
+        looks_the_same(scene, start).map_err(looks_different)?;
         self.fingers.click(at, false, 1, self.puts_back(), epoch)
     }
 }

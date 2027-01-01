@@ -317,6 +317,9 @@ fn effects<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
         Action::Drag { .. } | Action::DragAt { .. } => {
             let mut all = vec![Land];
             all.extend(target.into_iter().chain(facts.end).map(|target| Press(name(target))));
+            // What is drawn where something is taken hold of is as good as its name. It adds to the name and stands in for none.
+            let drawn = facts.drawn.filter(|_| matches!(facts.action, Action::DragAt { .. }));
+            all.extend(drawn.map(|label| Press(Name { label, others: &[], role: Role::SeenText, leads_to: "" })));
             // In a picture anything may be taken hold of and let go anywhere. What has no name, or is a whole list from which a frame begins, nobody
             // knows, and neither does anybody know an end that nothing names.
             let is_unknown = |target: &Target| matches!(target.role, Role::List | Role::Table | Role::Area) || is_nameless(target);
@@ -819,7 +822,10 @@ fn passes_for_a_person(facts: &Facts, effects: &[Effect]) -> bool {
     };
     let claims = |text: &str| words::claims_to_be_human(text) || words::asks_if_human(text) || says(text, words::ROBOT_CHECKS);
     // Where something is let go is a place, whatever it is called.
+    // Only a real control says itself what it is. What is drawn on anything else, named or not, counts where it is pressed or taken.
+    let is_drawn_on = facts.target.is_none_or(|target| !is_known_control(target));
     facts.drawn_at_end.iter().any(|text| claims(text))
+        || is_drawn_on && facts.drawn.is_some_and(claims)
         || facts.target.into_iter().chain(facts.end).any(is_target)
         || effects.iter().any(is_pressed)
         || is_beside && beside.into_iter().any(claims)

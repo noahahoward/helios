@@ -1577,7 +1577,7 @@ impl ScreenReader for MacReader {
     fn look_again(&self, element: &Element) -> Option<Element> {
         let node = native(element).ok()?;
         let alone = Limits { visited: 1, listed: 1, depth: 2, children: 80, total: std::time::Duration::from_millis(300) };
-        tree::read(&Reading, vec![node.clone()], EVERYWHERE, context(node), alone).0.pop().filter(|now| !vaults::is_vault(&now.page))
+        tree::alone(&Reading, node, EVERYWHERE, context(node), alone).filter(|now| !vaults::is_vault(&now.page))
     }
 
     fn whole_text(&self, element: &Element) -> Option<String> {

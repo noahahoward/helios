@@ -223,6 +223,11 @@ pub struct Hand {
 const SYMBOLS_TAKE: Duration = Duration::from_millis(150);
 const MOST_SYMBOLS: usize = 20;
 
+/// How the fixed words begin by which a look before an action says that it was the one to refuse. Nothing from the screen is ever put into them.
+const CHECK: &str = "check: ";
+fn refuses(why: &'static str) -> Problem {
+    Problem::new(ErrorCode::TargetChanged).because(why)
+}
 /// Why something was not done, for the model.
 fn closed(scene: Scene) -> Outcome {
     refused(scene, crate::sign_ins::CLOSED.trim_end())
@@ -804,6 +809,8 @@ impl Hand {
                     self.show_where(&now, &action, epoch, stop)?; // it was covered before
                 }
                 Err(problem) if matches!(problem.code, ErrorCode::Stopped | ErrorCode::ControlNotAllowed | ErrorCode::SessionLocked) => return Err(problem),
+                // Which look has refused is in words of our own, and belongs in the journal.
+                Err(problem) if problem.detail.starts_with(CHECK) => return Ok(refused(now, format!("{} ({})", problem.message(), problem.detail))),
                 Err(problem) => return Ok(refused(now, problem.message())),
             }
         };
@@ -1168,9 +1175,9 @@ impl Hand {
                 if puts_in_order && let Some(row) = end.visible {
                     to.y = if from.y > to.y { row.y + 2.0 } else { row.y + row.height - 2.0 };
                 }
-                let may_drop = || self.lands_in(work, end, to);
-                if !may_drop() {
-                    return Err(Problem::new(ErrorCode::TargetChanged));
+                let may_drop = || self.lands_in(work, end, to).is_ok();
+                if let Err(why) = self.lands_in(work, end, to) {
+                    return Err(refuses(why));
                 }
                 self.fingers.drag(from, to, self.puts_back(), false, epoch, &may_drop)
             }
@@ -1216,7 +1223,7 @@ impl Hand {
             thread::sleep(Duration::from_millis(10));
         }
         work.came_up.set(true);
-        Err(Problem::new(ErrorCode::TargetChanged))
+        Err(refuses("check: the app had to be brought to the front first"))
     }
 
     /// Where the pointer has to go. Refused if another app would get the click: a question of the system may have come up.
@@ -1225,7 +1232,12 @@ impl Hand {
     }
     fn free(&self, work: &Work, at: Point) -> Result<Point> {
         self.to_front(work, Some(at))?;
-        if self.around.owner_at(at) == Some(work.app.pid) { Ok(at) } else { Err(Problem::new(ErrorCode::TargetChanged)) }
+        match self.around.owner_at(at) {
+            Some(pid) if pid == work.app.pid => Ok(at),
+            Some(pid) if pid == self.own_pid => Err(refuses("check: a window of Helios lies over the place")),
+            Some(_) => Err(refuses("check: another app owns the place")),
+            None => Err(refuses("check: nobody can say whose the place is")),
+        }
     }
 
     /// A track has its name twice: on its head with all the knobs, and on the lane where things are put. If something else lies on the one that was named,
@@ -1234,7 +1246,7 @@ impl Hand {
     fn where_it_lands(&self, work: &Work, scene: &Scene, step: &Step) -> Option<Step> {
         let Action::Drag { from, to } = &step.action else { return None };
         let end = scene.element(to)?;
-        let lands = |one: &Element| Scene::middle(one).is_some_and(|at| self.lands_in(work, one, at));
+        let lands = |one: &Element| Scene::middle(one).is_some_and(|at| self.lands_in(work, one, at).is_ok());
         if end.label.trim().is_empty() || lands(end) {
             return None;
         }
@@ -1247,7 +1259,7 @@ impl Hand {
 
     /// Whether what is dropped at `at` lands in this control: it still stands there, and what lies at that place is the control
     /// itself or a mere part of it, like the words in a row.
-    fn lands_in(&self, work: &Work, end: &Element, at: Point) -> bool {
+    fn lands_in(&self, work: &Work, end: &Element, at: Point) -> std::result::Result<(), &'static str> {
         let is_part = |found: &Element| {
             let (inner, outer) = (found.frame, end.frame);
             let is_inside =
@@ -1260,7 +1272,15 @@ impl Hand {
         // Some apps say nothing about a place. Then the control itself has to do.
         let is_free = self.reader.at_surely(&work.app, at).is_ok_and(|found| found.is_none_or(|found| is_the_same(end, &found) || is_part(&found)));
         let stands = self.fresh(end).is_some_and(|now| is_the_same(end, &now) && is_at(end, &now));
-        self.around.owner_at(at) == Some(work.app.pid) && is_free && stands
+        if self.around.owner_at(at) != Some(work.app.pid) {
+            Err("check: another app owns the place it goes to")
+        } else if !is_free {
+            Err("check: something else lies where it goes")
+        } else if !stands {
+            Err("check: what it goes to no longer stands there")
+        } else {
+            Ok(())
+        }
     }
 
     /// A button of an app itself that can be pressed by name and seen. Not in a page, where a press by name is a click. And nothing that is on or off: if the
@@ -1301,7 +1321,7 @@ impl Hand {
     /// An error if the app had to be brought to the front for it: then everything is looked at and judged anew.
     fn stands_free(&self, work: &Work, element: &Element) -> Result<Option<Point>> {
         match self.place(work, element) {
-            Ok(at) => Ok(Some(at).filter(|at| self.lands_in(work, element, *at))),
+            Ok(at) => Ok(Some(at).filter(|at| self.lands_in(work, element, *at).is_ok())),
             Err(problem) if work.came_up.get() || problem.code == ErrorCode::Stopped => Err(problem),
             Err(_) => Ok(None),
         }
@@ -1436,7 +1456,12 @@ impl Hand {
     }
 
     fn fresh(&self, element: &Element) -> Option<Element> {
-        self.reader.look_again(element)
+        let mut now = self.reader.look_again(element)?;
+        // Found at a place, words and pictures are told as "seen text". Asked about again, they say what they are: the very same thing.
+        if element.role == Role::SeenText && matches!(now.role, Role::Text | Role::Heading | Role::Image) {
+            now.role = Role::SeenText;
+        }
+        Some(now)
     }
 
     // Looking what has happened
