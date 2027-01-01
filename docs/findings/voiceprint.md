@@ -29,3 +29,23 @@ It uses a lower threshold than that, because not being heard is worse than one s
 
 People who sound alike reach about 0.35. A copy of a voice made by a speaking model reaches 0.7 and more and is taken for the person. That is no way
 around an approval: those are given on the screen only.
+
+## Through a bad microphone
+
+Measured on 2026-12-31 with the same 40 people: eight sentences learned on the good recording, other sentences made to sound like bad microphones by
+calculation. **No real cheap microphone was used.** Cheap: thin, with a hump, hiss 18 dB below the speech and a little distortion. Bluetooth: as in
+a phone call, 300 to 3400 Hz. Awful: narrower, hiss 9 dB below the speech, strongly distorted.
+
+Share of the right person's sentences that are turned away at the threshold of 0.20, and how many strangers are found:
+
+| Microphone | Speech | Learned as today | Also learned from two worsened copies | Also 3 sentences on that microphone |
+|---|---|---|---|---|
+| Cheap | 1.5 s | 0.4 % (88 %) | 0 % (75 %) | 0 % (73 %) |
+| Bluetooth | 1.5 s | 0.4 % (88 %) | 0 % (80 %) | 0 % (63 %) |
+| Awful | 3 s | 1.7 % (90 %) | 0 % (76 %) | 0 % (67 %) |
+| Awful | 1.5 s | **10 %** (92 %) | 0.8 % (82 %) | 0.4 % (74 %) |
+
+So the sound of a voice survives most bad microphones, and only a really bad one makes Helios deaf to its user. Two worsened copies, made while the eight
+sentences are read, mend that, without a profile for each microphone. They let more strangers through at the same threshold, so with them it can be higher:
+losing 1 in 100 of the user's sentences they find 93 to 99 % of strangers through a cheap one or Bluetooth, and 84 to 94 % through an awful one. How loud somebody is does
+depend on the microphone and has to be learned for each.
