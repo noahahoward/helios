@@ -4,6 +4,14 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.27.0 — 2026-12-31
+Still in progress, and still no app to download.
+- **Helios shows you where.** Ask "where do I click to share this?", "circle the total" or "show me how to print this, step by step", and it draws boxes, rings, arrows
+  and short labels at the right places on the screen and says it in words. The marks follow when the window moves, take no clicks, and go after a while, with Escape, or
+  when you say "remove the marks".
+- While you only ask to be shown something, Helios can press nothing.
+- While macOS asks you something, for example for a permission, Helios draws nothing, so that nothing of it can be taken for a part of that question. It says so.
+
 ## 0.26.0 — 2026-12-31
 Still in progress, and still no app to download.
 - **Helios finds a moment in a film.** Open a film file in QuickTime Player and say "find the frame where he drinks from the yellow carton" or "go to the

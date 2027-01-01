@@ -230,3 +230,49 @@ fn what_the_windows_could_not_draw_is_not_called_drawn() {
     assert!(!asked[1].contains("Drawn on the screen"), "{}", asked[1]);
     assert!(!history(&b).to_lowercase().contains("show"));
 }
+
+/// Seen on the real screen: it drew the same box three times before it said a word.
+#[test]
+fn after_drawing_there_is_only_the_answer_left() {
+    let share = draw(&[("Share", "e1", "ring", "Press here")]);
+    let (b, shown) = bench("drawn-once", &[&share, &says("Press Share.")]);
+    assert_eq!(b.last("where do I click to share this?"), done("Press Share."));
+    let asked = b.asked();
+    assert_eq!((asked.len(), shown.what().len()), (2, 1));
+    assert!(asked[1].contains("It is drawn on the screen now"), "{}", asked[1]);
+}
+
+/// "Print the report" for the button "Print" is good enough to point at it, and something else is not.
+#[test]
+fn a_name_that_is_nearly_right_is_enough_to_point() {
+    let (b, shown) = bench("nearly", &[&draw(&[("1. Share with somebody", "e1", "step", ""), ("2. Print the report", "e2", "step", "")]), &says("Like this.")]);
+    b.last("show me how to share this and then print it, step by step");
+    assert_eq!(shown.what().iter().map(|one| one.0).collect::<Vec<_>>(), [Shape::Step(1), Shape::Step(2)]);
+    let (b, shown) = bench("not-nearly", &[&draw(&[("Delete everything", "e1", "ring", "")]), &says("I do not see it."), &says("I do not see it.")]);
+    b.last("where do I click to delete this?");
+    assert!(shown.what().is_empty());
+}
+
+#[test]
+fn words_that_only_repeat_what_stands_there_are_left_out() {
+    let (b, shown) = bench("repeats", &[&draw(&[("Total", "e3", "ring", "Total"), ("Share", "e1", "box", "Share it here")]), &says("There.")]);
+    b.last("circle the total and point at where to share it");
+    assert_eq!(shown.what().into_iter().map(|one| one.1).collect::<Vec<_>>(), ["", "Share it here"]);
+}
+
+/// Seen on the real screen: nothing was drawn, and the model said "I have circled the total".
+#[test]
+fn a_model_cannot_say_that_it_has_drawn_what_is_not_there() {
+    let claims = r#"{"say":"","do":"answer","text":"I have circled the total.","claims":"done"}"#;
+    let (b, _) = bench("claims", &[&draw(&[("Total", "e3", "ring", "")]), claims, claims, claims]);
+    b.screen.world().system_asks = true;
+    let last = b.last("circle the total");
+    let Phase::NotDone(text) = &last else { panic!("{last:?}") };
+    assert!(text.ends_with("Not done: drawing on the screen, because macOS is asking you something. Answer that first."), "{text}");
+    assert!(b.asked()[1].contains("Nothing is drawn, and nothing can be now"), "{}", b.asked()[1]);
+    // Drawn at the second try, and nothing of it is left.
+    let ring = draw(&[("Total", "e3", "ring", "")]);
+    let (b, shown) = bench("claims-later", &[&draw(&[("Nothing like it", "e1", "ring", "")]), &ring, claims]);
+    assert_eq!(b.last("circle the total"), done("I have circled the total."));
+    assert_eq!(shown.what().len(), 1);
+}

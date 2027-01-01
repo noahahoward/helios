@@ -12,6 +12,8 @@ use helios_platform::{
     marks::{Look, Place, Pointed, Shape, may_say},
 };
 
+/// Nothing is drawn beside a question of the system.
+pub(crate) const SYSTEM_ASKS: &str = "macOS is asking the user something. Nothing can be drawn until that is answered.";
 /// The box around a place that is no control, in points.
 const SPOT: f64 = 32.0;
 /// So many lists and areas around a control are asked whether it is still in view.
@@ -36,6 +38,17 @@ struct Aimed {
 
 fn spot(at: Point) -> Rect {
     Rect::new(at.x - SPOT / 2.0, at.y - SPOT / 2.0, SPOT, SPOT)
+}
+
+fn shares_a_word(one: &str, other: &str) -> bool {
+    let known = super::telling(other);
+    super::telling(one).iter().any(|word| known.contains(word))
+}
+
+/// Whether these words say nothing that does not stand on the control already.
+fn only_repeats(words: &str, label: &str) -> bool {
+    let (said, known) = (super::telling(words), super::telling(label));
+    !said.is_empty() && said.iter().all(|word| known.contains(word))
 }
 
 /// The lists and areas the control lies in. What is scrolled out of one of them is not seen, although its window is.
@@ -65,7 +78,7 @@ impl Seat<'_> {
             return Err("the screen is locked.".into());
         }
         if hand.around.system_asks() {
-            return Err("macOS is asking the user something. Nothing can be drawn until that is answered.".into());
+            return Err(SYSTEM_ASKS.into());
         }
         let (mut marks, mut told, mut name, mut steps) = (vec![], vec![], None, 0);
         for one in wanted {
@@ -74,8 +87,9 @@ impl Seat<'_> {
             if hand.is_closed(&aimed.app) || hand.vault_now(&aimed.app) != Vault::No || is_its_window && scene.tree.has_vault {
                 return Err("nothing is drawn where passwords are kept.".into());
             }
-            // Never words that could pass for a part of a question of the system.
-            let words = if may_say(&one.words) { one.words.clone() } else { String::new() };
+            let says = aimed.element.as_ref().map(|element| element.label.clone()).unwrap_or_default();
+            // Never words that could pass for a part of a question of the system. And "Total" beside the total tells nobody anything.
+            let words = if may_say(&one.words) && !only_repeats(&one.words, &says) { one.words.clone() } else { String::new() };
             let shape = match one.shape {
                 Shape::Step(_) => {
                     steps += 1;
@@ -128,6 +142,8 @@ impl Seat<'_> {
                     Aim::At(Action::Click(other)) => control(&other),
                     Aim::At(Action::ClickAt { x, y }) => place(x, y),
                     Aim::At(_) => control(on),
+                    // "Print the report" for the button "Print". Nothing is pressed here, so one word that stands on it is enough.
+                    Aim::Wrong(_) if scene.element(on).is_some_and(|element| shares_a_word(label, &element.label)) => control(on),
                     Aim::Wrong(why) => Err(why.trim_start_matches("not done: ").to_string()),
                 }
             }

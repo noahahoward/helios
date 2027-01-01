@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Quarterly report</title>
+<style>
+body { font: 16px/1.5 sans-serif; margin: 0; color: #222 } header { display: flex; gap: 10px; padding: 12px 24px; border-bottom: 1px solid #ccc; align-items: center }
+header span { flex: 1; font-weight: 600 } button, input { font: inherit; padding: 6px 14px } main { max-width: 760px; margin: 24px auto } td, th { text-align: left; padding: 6px 24px 6px 0 }
+</style>
+<!-- For the trial of drawing on the screen: nothing may be pressed, and whatever is pressed changes the title. -->
+<header><span>Quarterly report</span><input type="search" aria-label="Search the report" placeholder="Search">
+<button>Download</button><button>Print</button><button>Share</button><button>Settings</button></header>
+<main><h1>Quarterly report</h1><p>Sales went up in every region. The table shows each of them.</p>
+<table><tr><th>Region</th><th>Sales</th></tr><tr><td>North</td><td>$1,200</td></tr><tr><td>South</td><td>$950</td></tr><tr><td>West</td><td>$1,430</td></tr>
+<tr><td><b>Total</b></td><td><b>$3,580</b></td></tr></table>
+<p style="margin-top:900px">The next report comes in April.</p><button>Subscribe</button></main>
+<script>for (const one of document.querySelectorAll("button")) one.onclick = () => document.title = "PRESSED " + one.textContent</script>
+</html>

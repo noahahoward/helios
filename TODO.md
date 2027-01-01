@@ -5,12 +5,14 @@ what has changed for the user goes into `CHANGELOG.md`.
 
 ## Wanted next
 
-- [ ] Everything the best agents of this kind can do. First: drawing on the screen, pausing a film at the right picture, reacting to the camera.
+- [ ] Everything the best agents of this kind can do. First: pausing a film at the right picture while it plays, reacting to the camera.
 - [ ] Use the computer like a very fast person, and open no windows of its own. Games such as 2048 are played in the default browser of the user, in
       front, with real keys. Today they open a small window of Helios, sometimes behind the others.
 - [ ] Everyday requests, measured with the cases `day-*` and `kinds-*` of `helios --trial`: all 15 of `day-*` work
       now. Of `kinds-*` walking, turning and jumping in a game do not: it presses too short, and repeats a jump for ever. Then ten everyday tasks in the apps
       of the Mac, each checked at the end.
+- [ ] Drawing on the screen: let the marks follow the window by what the system says about it, so that a slow app does not hold them up, and ask the app only
+      about scrolling. An app that does not answer loses its marks today. Small diagrams are missing.
 - [ ] Several steps in one reply are possible, and the model hardly uses them.
 - [ ] Finding a moment in a film works for files in QuickTime Player. Still missing: films in the browser, where only the picture can be seen, other players, and
       things that happen "repeatedly".

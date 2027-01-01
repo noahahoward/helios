@@ -7,6 +7,9 @@ use crate::{
 };
 use helios_actions::Action;
 
+const DRAWING: &str = "drawing on the screen";
+const DRAWING_WAITS: &str = "drawing on the screen, because macOS is asking you something. Answer that first";
+
 /// Everything the program has seen of its own work in one task.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Deeds {
@@ -89,6 +92,12 @@ impl Deeds {
     /// Something was drawn for the user. `is_all`: they wanted nothing else.
     pub fn shown(&mut self, is_all: bool) {
         (self.has_drawn, self.only_shown) = (true, is_all);
+        self.broken.retain(|broken| ![DRAWING, DRAWING_WAITS].contains(broken));
+    }
+    /// It was to be drawn and is not on the screen. Whatever a model says about it, the user hears that.
+    pub fn not_shown(&mut self, system_asks: bool) {
+        self.broken.retain(|broken| ![DRAWING, DRAWING_WAITS].contains(broken));
+        self.broken.push(if system_asks { DRAWING_WAITS } else { DRAWING });
     }
 
     /// `was_told`: the user has heard that it is being done.

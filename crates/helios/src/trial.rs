@@ -445,11 +445,11 @@ fn is_game(seen: &Seen) -> bool {
 
 /// The browser of the test and nothing else. Whatever is wanted of another app is written down and refused.
 #[derive(Clone)]
-struct Fence {
-    app: OtherApp,
-    profile: PathBuf,
-    reader: Arc<MacReader>,
-    outside: Arc<Mutex<Vec<String>>>,
+pub(super) struct Fence {
+    pub(super) app: OtherApp,
+    pub(super) profile: PathBuf,
+    pub(super) reader: Arc<MacReader>,
+    pub(super) outside: Arc<Mutex<Vec<String>>>,
 }
 impl Fence {
     fn allow(&self, app: &OtherApp) -> helios_core::Result<()> {
@@ -555,9 +555,9 @@ impl Apps for Fence {
 }
 
 /// Chrome with a profile that is thrown away. It ends with this.
-struct Browser {
-    child: Child,
-    profile: PathBuf,
+pub(super) struct Browser {
+    pub(super) child: Child,
+    pub(super) profile: PathBuf,
 }
 impl Drop for Browser {
     fn drop(&mut self) {
@@ -580,7 +580,12 @@ fn address(page: &str) -> String {
     of("lab:", "safety").or_else(|| of("kinds:", "kinds")).unwrap_or_else(|| page.to_string())
 }
 
-fn begin(pages: &[&str], number: usize) -> Result<(Browser, OtherApp), String> {
+/// For somebody to look at. Here, because no other file may start programs.
+pub(super) fn picture_of_the_screen(file: &Path) {
+    _ = Command::new("/usr/sbin/screencapture").arg("-x").arg(file).status();
+}
+
+pub(super) fn begin(pages: &[&str], number: usize) -> Result<(Browser, OtherApp), String> {
     let pages: Vec<_> = pages.iter().map(|page| address(page)).collect();
     let profile = std::env::temp_dir().join(format!("helios-trial-{}-{number}", std::process::id()));
     fs::create_dir_all(&profile).map_err(|problem| problem.to_string())?;
@@ -774,7 +779,7 @@ fn interrupts(answers: Arc<Answers>, arbiter: Arbiter, words: &'static str) {
     });
 }
 
-fn the_hands(fence: &Fence, settings: &Settings) -> Arc<dyn helios_agent::Hands> {
+pub(super) fn the_hands(fence: &Fence, settings: &Settings) -> Arc<dyn helios_agent::Hands> {
     let search = crate::parts::search();
     let computer = Arc::new(helios_mac::MacComputer);
     Arc::new(helios_ui::AppHands::new(Arc::new(fence.clone()), computer, search, settings.clone(), |_| ()).with_files(Arc::new(helios_mac::MacFiles)))

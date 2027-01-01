@@ -5,6 +5,8 @@
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod changes;
 #[cfg(all(debug_assertions, target_os = "macos"))]
+mod draw;
+#[cfg(all(debug_assertions, target_os = "macos"))]
 mod files;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod hands;
@@ -59,6 +61,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(debug_assertions)]
     if std::env::args().nth(1).as_deref() == Some("--moment") {
         return moment::run();
+    }
+    #[cfg(debug_assertions)]
+    if std::env::args().nth(1).as_deref() == Some("--draw") {
+        return draw::run();
     }
     #[cfg(debug_assertions)]
     if std::env::args().nth(1).as_deref() == Some("--changes") {
