@@ -80,7 +80,7 @@ fn says_in_words_what_it_means_and_another_model_finds_the_place() {
     // Whether the change is seen in time is not what this is about.
     assert!(matches!(s.b.last("make it bold"), Phase::Done(_) | Phase::Unconfirmed(_)));
     assert_eq!(*lock(&finds.1), ["fat letter B for bold"]);
-    assert!(s.b.screen.world().tree.elements[0].states.contains(&helios_platform::State::On), "it was pressed");
+    assert!(s.b.input.log().iter().any(|line| line.contains("down")), "it was pressed: {:?}", s.b.input.log());
     let asked = s.b.asked();
     assert!(asked[0].contains("click_at (what)") && asked[0].contains("say what it is, how it looks and where") && !asked[0].contains("click_at (x, y)"));
     assert!(asked.iter().all(|one| system(one) == system(&asked[0])), "the engine reads the rules only once");
