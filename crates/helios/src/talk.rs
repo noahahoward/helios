@@ -684,6 +684,7 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
             match &card.asks {
                 Asks::Question(question) => notes.note(format!("asks \"{}\"", question.text)),
                 Asks::Approval(request) => notes.note(format!("card \"{}\"", request.title())),
+                Asks::Door => {}
             }
             // Whether it should keep its promise. Whoever has asked for it says yes.
             let keeps = matches!(&card.asks, Asks::Question(question) if question.text.starts_with(NOT_DONE_YET));

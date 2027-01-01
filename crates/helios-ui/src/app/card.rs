@@ -90,7 +90,10 @@ impl App {
         // Whoever began by voice may not be able to read it, and may answer it the same way.
         self.read_card();
         if let Asks::Question(question) = &card.asks {
-            let words = std::iter::once(&question.text).chain(&question.options).map(String::as_str).collect::<Vec<_>>().join("\n");
+            // Aloud it must not pass for a question of Helios.
+            let whose = card.from.as_ref().map(|_| "Another program asks.");
+            let words = whose.into_iter().chain(std::iter::once(question.text.as_str())).chain(question.options.iter().map(String::as_str));
+            let words = words.collect::<Vec<_>>().join("\n");
             let was_spoken = self.model.borrow().was_spoken();
             self.say(helios_voice::Reply::Question, &words, was_spoken);
         }
@@ -106,6 +109,10 @@ impl App {
     fn fill_card(&self, card: &Card) {
         let window = &self.card_window;
         window.set_is_question(matches!(card.asks, Asks::Question(_)));
+        // Every card of another program says who wants it, before anything else.
+        let asked_by = card.from.iter().map(|from| Fact { name: "Asked by".into(), value: from.as_str().into() });
+        window.set_from_outside(card.from.is_some());
+        window.set_yes(if card.asks == Asks::Door { "Allow" } else { "Allow once" }.into());
         match &card.asks {
             Asks::Approval(request) => {
                 let app = Fact { name: "App".into(), value: request.app_name.as_str().into() };
@@ -113,7 +120,7 @@ impl App {
                 let facts = request.facts.iter().map(|fact| Fact { name: fact.name.into(), value: fact.value.as_str().into() });
                 window.set_headline(request.title().into());
                 window.set_reason(request.reason().into());
-                window.set_facts(list(std::iter::once(app).chain(site).chain(facts)));
+                window.set_facts(list(asked_by.chain(std::iter::once(app)).chain(site).chain(facts)));
                 window.set_typed(list(request.typed_parts().into_iter().map(|part| {
                     let (sign, count) = part.then.map_or((KeySign::Nothing, 0), |(sign, count)| (key_sign(sign), count as i32));
                     TypedPart { text: part.text.into(), sign, count }
@@ -124,10 +131,20 @@ impl App {
                 window.set_for_task(request.for_task().unwrap_or_default().into());
             }
             Asks::Question(question) => {
-                window.set_headline("Helios has a question".into());
-                window.set_reason("".into());
+                let from = card.from.as_deref();
+                window.set_headline(if from.is_some() { "Another program has a question" } else { "Helios has a question" }.into());
+                window.set_reason(from.map(|from| format!("Asked by: {from}")).unwrap_or_default().into());
                 window.set_question(question.text.as_str().into());
                 window.set_options(list(question.options.iter().map(|option| option.as_str().into())));
+            }
+            Asks::Door => {
+                window.set_headline("Let another program use Helios?".into());
+                window.set_reason("What Helios sees then goes to that program and, with most of them, to the internet.".into());
+                window.set_facts(list(asked_by));
+                window.set_typed(list([]));
+                window.set_is_command(false);
+                window.set_is_file(false);
+                window.set_for_task("".into());
             }
         }
     }
@@ -137,9 +154,9 @@ impl App {
         self.card_aloud().filter(|(_, takes_a_hand)| !takes_a_hand).map(|(number, _)| number)
     }
 
-    /// Reads the card aloud if the talk began by voice. That can fail: somebody speaks, or spoken replies are switched off.
+    /// Reads the card aloud if the talk began by voice. Not that of another program, which nobody has asked for. That can fail: somebody speaks, or spoken replies are switched off.
     pub(super) fn read_card(&self) {
-        let Some(card) = self.approvals.card().filter(|card| self.card_shown.get() == Some(card.number)) else { return };
+        let Some(card) = self.approvals.card().filter(|card| self.card_shown.get() == Some(card.number) && card.from.is_none()) else { return };
         if let Asks::Approval(request) = &card.asks
             && self.model.borrow().began_aloud()
         {
@@ -156,7 +173,7 @@ impl App {
     /// The card on the screen in a talk that began by voice, which a spoken no may answer, and whether a yes takes a hand. It also does as long as
     /// nobody has heard what it is about.
     pub(super) fn card_aloud(&self) -> Option<(u64, bool)> {
-        let card = self.approvals.card().filter(|card| self.card_shown.get() == Some(card.number))?;
+        let card = self.approvals.card().filter(|card| self.card_shown.get() == Some(card.number) && card.from.is_none())?;
         let Asks::Approval(request) = &card.asks else { return None };
         let was_heard = self.card_heard().is_some_and(|heard| heard >= Heard::Essence);
         self.model.borrow().began_aloud().then(|| (card.number, request.takes_a_hand() || !was_heard))

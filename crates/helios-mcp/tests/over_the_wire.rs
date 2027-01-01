@@ -25,16 +25,21 @@ struct Pretended {
     asked: AtomicU32,
     waits: AtomicU32,
     stopped: AtomicU32,
-    /// Lets `play_game` end, which takes its time about a stop.
+    /// Lets `open_page` end, which takes its time about a stop.
     is_released: AtomicBool,
     /// The question stays open while this is set.
     is_held: AtomicBool,
     seen: Mutex<Vec<Who>>,
+    gone: Mutex<Vec<u64>>,
 }
 
 impl Serves for Pretended {
+    fn gone(&self, connection: u64) {
+        self.gone.lock().unwrap().push(connection);
+    }
+
     fn tools(&self) -> Vec<Tool> {
-        tools(&["2048"])
+        tools()
     }
 
     fn ask(&self, _who: &Who, _stop: &Stop) -> Allow {
@@ -53,11 +58,11 @@ impl Serves for Pretended {
                 self.stopped.fetch_add(1, SeqCst);
                 Ok(vec![Content::Text("seen".into())])
             }
-            "play_game" => {
+            "open_page" => {
                 self.waits.fetch_add(1, SeqCst);
                 until(|| self.is_released.load(SeqCst));
                 self.stopped.fetch_add(u32::from(stop.stopped()), SeqCst);
-                Ok(vec![Content::Text("played".into())])
+                Ok(vec![Content::Text("opened".into())])
             }
             "open_app" => Err("There is no such app.".into()),
             _ => Ok(vec![Content::Text(arguments.to_string())]),
@@ -102,6 +107,7 @@ fn helios(folder: &Folder, limits: Limits) -> (Arc<Pretended>, Server) {
         is_released: AtomicBool::new(false),
         is_held: AtomicBool::new(false),
         seen: Mutex::default(),
+        gone: Mutex::default(),
     });
     let server = Server::new(pretended.clone(), Box::new(|_| Some(claude())), folder.socket(), limits);
     server.switch(true).unwrap();
@@ -125,7 +131,7 @@ impl Client {
         let (input, to) = std::io::pipe().unwrap();
         let (from, output) = std::io::pipe().unwrap();
         let socket = folder.socket();
-        let relay = thread::spawn(move || relay(BufReader::new(input), output, &socket, &tools(&["2048"])));
+        let relay = thread::spawn(move || relay(BufReader::new(input), output, &socket, &tools()));
         let (send, receive) = mpsc::channel();
         thread::spawn(move || {
             for line in BufReader::new(from).lines().map_while(Result::ok) {
@@ -243,7 +249,6 @@ fn a_cancelled_call_is_stopped_and_gets_no_reply() {
     let waiting = client.start_waiting();
     until(|| pretended.waits.load(SeqCst) == 1);
     assert!(at(&client.request("ping", "{}"), "result").is_some(), "a ping gets through during a call");
-    assert!(!server.take_screen());
     client.line(&format!(r#"{{"jsonrpc":"2.0","method":"notifications/cancelled","params":{{"requestId":{waiting}}}}}"#));
     until(|| pretended.stopped.load(SeqCst) == 1);
     // The next reply is that of the next call.
@@ -251,6 +256,55 @@ fn a_cancelled_call_is_stopped_and_gets_no_reply() {
     assert!(server.take_screen());
     assert_eq!(client.call("look"), (true, Refusal::Busy.sentence().into()));
     server.give_screen();
+}
+
+#[test]
+fn a_task_of_helios_ends_the_outside_call_and_takes_the_screen() {
+    let folder = Folder::new();
+    let (pretended, server) = helios(&folder, Limits::default());
+    let mut client = Client::new(&folder);
+    let waiting = client.start_waiting();
+    until(|| pretended.waits.load(SeqCst) == 1);
+    assert!(!server.take_screen(), "not before the call has returned");
+    let reply = client.reply();
+    assert_eq!(reply.get("id"), Some(&Json::Int(waiting)));
+    assert!(said(&reply).0);
+    until(|| server.take_screen());
+    assert_eq!(client.call("look"), (true, Refusal::Busy.sentence().into()));
+    server.give_screen();
+    assert!(!client.call("look").0, "the program is not thrown out");
+}
+
+/// The screen is free then, but a card is up: the task of Helios must not begin under it.
+#[test]
+fn a_task_of_helios_ends_an_open_question_before_it_takes_the_screen() {
+    let folder = Folder::new();
+    let (pretended, server) = helios(&folder, Limits::default());
+    pretended.is_held.store(true, SeqCst);
+    let mut client = Client::new(&folder);
+    client.send("tools/call", r#"{"name":"find_files","arguments":{}}"#);
+    until(|| pretended.asked.load(SeqCst) == 1);
+    assert!(!server.take_screen(), "the question is still open");
+    assert!(said(&client.reply()).0, "its call has been ended");
+    until(|| server.take_screen());
+    server.give_screen();
+}
+
+#[test]
+fn what_is_kept_for_a_connection_is_let_go_when_it_ends() {
+    let folder = Folder::new();
+    let (pretended, server) = helios(&folder, Limits::default());
+    let mut client = Client::new(&folder);
+    assert!(!client.call("look").0);
+    let first = server.connected()[0].connection;
+    drop(client);
+    until(|| *pretended.gone.lock().unwrap() == [first]);
+    let mut client = Client::new(&folder);
+    assert!(!client.call("look").0);
+    server.switch(false).unwrap();
+    until(|| pretended.gone.lock().unwrap().len() == 2);
+    thread::sleep(Duration::from_millis(50));
+    assert_eq!(pretended.gone.lock().unwrap().len(), 2, "said once each");
 }
 
 #[test]
@@ -313,7 +367,8 @@ fn a_client_that_goes_away_ends_its_call() {
     client.start_waiting();
     until(|| pretended.waits.load(SeqCst) == 1);
     drop(client);
-    until(|| pretended.stopped.load(SeqCst) == 1 && server.take_screen());
+    until(|| pretended.stopped.load(SeqCst) == 1);
+    until(|| server.take_screen());
 }
 
 #[test]
@@ -411,7 +466,7 @@ fn a_stop_reaches_a_call_whose_client_has_left() {
     let folder = Folder::new();
     let (pretended, server) = helios(&folder, Limits::default());
     let mut client = Client::new(&folder);
-    client.send("tools/call", r#"{"name":"play_game","arguments":{"game":"2048"}}"#);
+    client.send("tools/call", r#"{"name":"open_page","arguments":{"game":"2048"}}"#);
     until(|| pretended.waits.load(SeqCst) == 1);
     drop(client);
     until(|| server.connected().is_empty());
@@ -431,7 +486,7 @@ fn without_helios_it_still_answers_and_says_what_to_do() {
     let folder = Folder::new();
     let mut client = Client::new(&folder);
     let listed = client.request("tools/list", "{}");
-    assert_eq!(at(&listed, "result.tools").and_then(Json::as_list).map(<[Json]>::len), Some(tools(&[]).len()));
+    assert_eq!(at(&listed, "result.tools").and_then(Json::as_list).map(<[Json]>::len), Some(tools().len()));
     assert_eq!(client.call("look"), (true, AWAY.into()));
 }
 

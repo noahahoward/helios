@@ -23,5 +23,8 @@ slint = { version = "1.19", default-features = false, features = ["accessibility
 helios-mac = { path = "../helios-mac" }
 objc2 = "0.6"
 
+[dev-dependencies]
+helios-test = { path = "../helios-test" }
+
 [lints]
 workspace = true

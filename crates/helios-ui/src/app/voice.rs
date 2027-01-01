@@ -436,7 +436,7 @@ impl App {
         control.set_expects_answer(asked_back);
         control.set_can_judge(self.beside.get().is_some_and(Beside::is_ready));
         // The card itself and not what the windows know of it: it counts from the moment in which it is there.
-        control.set_scene(match self.approvals.card().map(|card| matches!(card.asks, Asks::Question(_))) {
+        control.set_scene(match self.approvals.card().map(|card| matches!(card.asks, Asks::Question(_)) && card.from.is_none()) {
             Some(true) => Scene::Question,
             Some(false) => match aloud {
                 Some((number, false)) => Scene::Consent(number),
@@ -513,7 +513,7 @@ impl App {
                 self.model.borrow_mut().add(task);
             }
             Order::Answer(words) => {
-                let card = self.approvals.card().filter(|card| matches!(card.asks, Asks::Question(_)));
+                let card = self.approvals.card().filter(|card| matches!(card.asks, Asks::Question(_)) && card.from.is_none());
                 if !card.is_some_and(|card| self.approvals.reply(card.number, Reply::Words(words))) {
                     note(words::AGAIN);
                 }
@@ -726,7 +726,7 @@ impl App {
         let model = self.model.borrow();
         let is_paused = model.activity().phase == Phase::Paused;
         let card = self.approvals.card();
-        let asks = card.as_ref().map(|card| matches!(card.asks, Asks::Question(_)));
+        let asks = card.as_ref().map(|card| matches!(card.asks, Asks::Question(_)) && card.from.is_none());
         let note = voice.note.borrow().as_ref().filter(|(_, until)| *until > Instant::now()).map(|(words, _)| words.clone());
         // A card that may be answered aloud is a question like any other.
         let may_say = self.card_for_voice().is_some();
@@ -755,7 +755,7 @@ impl App {
         let is_near = (at.x - place.x - ORB.0 + ORB_MIDDLE).hypot(at.y - place.y - ORB.1 + ORB_MIDDLE) <= ORB_REACH;
         let works = {
             let model = self.model.borrow();
-            model.is_running() && model.arbiter.current().is_none_or(|hold| hold == Hold::Voice)
+            (model.is_running() || model.guest().is_some()) && model.arbiter.current().is_none_or(|hold| hold == Hold::Voice)
         };
         let on = is_near && !works;
         if voice.is_touchable.replace(on) != on {

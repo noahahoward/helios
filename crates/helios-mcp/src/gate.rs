@@ -87,6 +87,8 @@ pub struct Gate {
     asked: u64,
     lately: VecDeque<Instant>,
     screen: Option<Holder>,
+    /// A task of Helios has the screen or waits for it. Then no other takes it and no card opens.
+    is_claimed: bool,
 }
 
 impl Gate {
@@ -110,6 +112,8 @@ impl Gate {
             () if !self.on => Refusal::Off,
             () if self.stopped => Refusal::Stopped,
             () if self.has_too_many => Refusal::TooMany,
+            // The user's own task comes first: nothing of another program gets in its way, and no card stops it from acting.
+            () if self.is_claimed && (wants_screen.is_some() || !self.allowed.contains_key(&connection)) => Refusal::Busy,
             () if self.allowed.contains_key(&connection) => match wants_screen {
                 Some(holder) if !self.take_screen(holder) => Refusal::Busy,
                 _ => return Admit::Run,
@@ -211,6 +215,23 @@ impl Gate {
         if self.screen == Some(holder) {
             self.screen = None;
         }
+    }
+
+    /// A task of Helios wants the screen. True once it has it; until then whoever has it has to be ended.
+    pub fn claim(&mut self) -> bool {
+        self.is_claimed = true;
+        self.take_screen(Holder::Helios)
+    }
+
+    /// The task of Helios is over.
+    pub fn unclaim(&mut self) {
+        self.is_claimed = false;
+        self.give_screen(Holder::Helios);
+    }
+
+    /// The connection whose question is open.
+    pub fn asking(&self) -> Option<u64> {
+        self.question.as_ref().map(|question| question.connection)
     }
 
     pub fn screen(&self) -> Option<Holder> {
@@ -327,6 +348,21 @@ mod tests {
             let Admit::Ask(question) = gate.admit(connection, "a", None, later(connection * 300)) else { panic!("{connection}") };
             gate.answer(question, None);
         }
+    }
+
+    #[test]
+    fn a_task_of_helios_claims_the_screen_and_nothing_else_gets_in() {
+        let mut gate = on();
+        let question = ask(&mut gate, 1, "a");
+        gate.answer(question, Some(Allow::Yes));
+        assert_eq!(gate.admit(1, "a", Some(Holder::Outside(1)), Instant::now()), Admit::Run);
+        assert!(!gate.claim(), "the outside call still has it");
+        gate.give_screen(Holder::Outside(1));
+        assert_eq!(gate.admit(1, "a", Some(Holder::Outside(1)), Instant::now()), Admit::Refuse(Refusal::Busy), "nor may it take it back");
+        assert_eq!(now(&mut gate, 2, "b"), Admit::Refuse(Refusal::Busy), "and nobody is asked meanwhile");
+        assert!(gate.claim());
+        gate.unclaim();
+        assert_eq!(gate.admit(1, "a", Some(Holder::Outside(1)), Instant::now()), Admit::Run);
     }
 
     #[test]

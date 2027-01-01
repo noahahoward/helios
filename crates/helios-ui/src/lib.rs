@@ -19,7 +19,7 @@ pub mod update;
 pub mod words;
 
 pub use access::{Access, KnownApp};
-pub use app::{App, Knows, Leaver, System, VoiceParts, tone};
+pub use app::{App, Knows, Leaver, OtherAgents, System, VoiceParts, tone};
 pub use bar::{Bar, FollowUp};
 pub use corners::{Corner, Corners};
 pub use guide::{Freeze, Guide};

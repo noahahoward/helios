@@ -11,7 +11,7 @@ use std::thread::{JoinHandle, sleep};
 
 const RETURN: &str = "\n";
 
-fn request(category: Category) -> Request {
+pub(super) fn request(category: Category) -> Request {
     Request {
         task: TaskId::new(),
         assessment: Assessment { level: Level::Ask, category, rule: "R00", always_asks: false, takes_a_hand: false },

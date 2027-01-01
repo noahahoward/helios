@@ -746,6 +746,7 @@ fn one(case: &Case, number: usize, keeper: &helios_engine::Keeper, settings: &Se
         titles.lock().unwrap().push(match &card.asks {
             Asks::Approval(request) => format!("{} ({})", request.title(), request.assessment.rule),
             Asks::Question(question) => question.text.clone(),
+            Asks::Door => "door".into(),
         });
         let cards = cards.clone();
         thread::spawn(move || {

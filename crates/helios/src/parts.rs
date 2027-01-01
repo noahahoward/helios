@@ -234,7 +234,7 @@ pub fn screen(
         own_pid: std::process::id(),
         allowance: helios_agent::Allowance::new(helios_mac::permissions()),
     };
-    Screen { hand, takeover: Some(takeover), eyes: Some(eyes) }
+    Screen { hand, takeover: Some(Arc::new(takeover)), eyes: Some(Arc::new(eyes)) }
 }
 
 /// What finds a moment in a film file.

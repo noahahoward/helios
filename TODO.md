@@ -29,8 +29,7 @@ And:
 - [ ] Finding a moment in a film works for files in QuickTime Player. Still missing: films in the browser, where only the picture can be seen, other players, and
       things that happen "repeatedly".
 - [ ] Working from the picture alone, as in iPhone Mirroring: find by what is written or drawn, press long, drag, and look after every step whether it worked.
-- [ ] A switch in the settings that lets other agents (Claude Code, Codex) use the tools of Helios over MCP: started by them, no open port, off by default,
-      with the same rules, questions and stop key, and a plain word about what then leaves the computer.
+- [ ] Other agents over MCP: try it with the real Claude Code and Codex, and with `helios --guest-trial FOLDER` on a real screen.
 - [ ] "Only my voice" with a real microphone: does it still know the user on another day, with noise, with headphones? See `docs/findings/voiceprint.md`.
 - [ ] The voice of the user out of a mix, when somebody talks at the same time. A filter that gets the voiceprint could do it.
 - [ ] The net, second step: kinds of things and not only single words. All video players pause with the space bar, first person games move with

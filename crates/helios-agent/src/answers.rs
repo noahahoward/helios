@@ -4,6 +4,8 @@ use crate::coach;
 mod at_once;
 mod ears;
 mod films;
+#[cfg(unix)]
+mod for_guests;
 mod moments;
 mod steps_done;
 pub use moments::Cinema;

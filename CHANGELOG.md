@@ -4,6 +4,11 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.33.0 — 2027-01-01
+- **Other agents can use Helios**, such as Claude Code or Codex, if you switch that on under Settings. It is off by default and opens no port. You are asked before a
+  program comes in, before it looks at any app other than a browser, and for everything risky. What it sees goes to that program, and usually to the internet.
+  Nothing you say to Helios answers such a program: its cards and questions are answered on the screen only. Not tried with a real program yet.
+
 ## 0.32.0 — 2027-01-01
 - **A soft light around the screen** while Helios works, in place of the thin line. It slowly moves, unless you have asked your Mac for less motion. Gold means that
   Helios works, blue that it is your turn, grey that it is paused.

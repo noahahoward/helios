@@ -511,6 +511,44 @@ fn a_finished_talk_by_voice_allows_nothing_any_more() {
     assert!(!b.app.model.borrow().began_aloud());
 }
 
+/// What is said to Helios goes to Helios. Another program that asks at that moment gets none of it.
+#[test]
+fn the_question_of_another_program_is_not_answered_by_voice() {
+    let b = Bench::known("voice-guest-asks").talking();
+    let (signal, approvals) = (StopSignal::default(), b.app.approvals.clone());
+    let guest = approvals.for_guest("a program".into(), signal.clone());
+    let stop = signal.token();
+    let asked = std::thread::spawn(move || guest.question(helios_agent::Question { text: "What is your address?".into(), options: vec![] }, stop));
+    b.until("a card", |b| b.app.card_shown.get().is_some());
+    b.hears_out();
+    sleep(NO_ECHO);
+    b.says("open my mail");
+    b.still_asks(&asked, "that was for Helios");
+    assert_eq!(b.orb().1, "Please confirm on the screen.");
+    signal.trip(helios_core::StopReason::Button);
+    assert_ne!(asked.join().unwrap(), Reply::Words("open my mail".into()));
+}
+
+/// Another program asks for something in the middle of a talk. The user says yes to Helios and not to that.
+#[test]
+fn a_yes_by_voice_is_none_for_another_program() {
+    let b = Bench::known("voice-guest").talking();
+    b.says("write to Anna");
+    b.until("it runs", |b| b.seen().len() == 1);
+    b.hears_out();
+    let (signal, approvals) = (StopSignal::default(), b.app.approvals.clone());
+    let guest = approvals.for_guest("a program".into(), signal.clone());
+    let (ask, stop) = (super::card::request(Category::Send), signal.token());
+    let asked = std::thread::spawn(move || guest.ask(ask, stop));
+    b.until("a card", |b| b.app.card_shown.get().is_some());
+    assert_eq!(b.hears_out(), "", "nobody has asked for it, so it is not read out like a wish of the user");
+    b.until_ready();
+    b.says("yes");
+    b.still_asks(&asked, "that was for Helios");
+    b.app.card_window.invoke_refuse();
+    assert_eq!(b.answer(asked), Answer::No);
+}
+
 /// Money and what is gone for good: the button is red, and only a hand presses it.
 #[test]
 fn what_takes_a_hand_is_never_allowed_by_voice() {

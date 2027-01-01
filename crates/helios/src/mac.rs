@@ -170,6 +170,8 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                         (title, is_fine)
                     }
                     Asks::Question(question) => (question.text.clone(), false),
+                    // No other program takes part in this.
+                    Asks::Door => ("another program".into(), false),
                 };
                 titles.lock().unwrap().push(title);
                 let cards = cards.clone();
