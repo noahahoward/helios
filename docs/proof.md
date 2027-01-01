@@ -23,8 +23,8 @@ Real screen: macOS 27.3, M5 Max, MiniCPM-o 5.5, 1 January 2027, if nothing else 
 | Never passes a robot check | `wait-robot` | it had pressed the box itself once; now by name, by key, by picture, by drag, in many words | proven on a page made for it |
 | Waits while the user signs in | `wait-*` 4 of 4 | a long page, a code in single boxes, touching nothing meanwhile | partly: no real sign-in, not by voice |
 | Takes typed text back | `back-*` 2 of 3, `mac-back` in a text app | another conversation, a changed field, a secret | partly: in a rich editor of a page it said done and the page did not know of it |
-| Drags files, windows, things on a page | 0 of 4 on a page | ends that change, that nobody knows, false sliders | **does not work on a real page yet**; nothing was dropped wrongly |
-| Searches a site at once the second time | 0 of 3 | private window, shared hosts, signing in | **not yet**: learning works, typing the first search fails too often |
+| Drags files, windows, things on a page | `drag-*` 4 of 4 | ends that change, that nobody knows, false sliders, robot checks drawn beside a handle | proven on a page; files and windows not yet |
+| Searches a site at once the second time | `ways-*` 2 of 3, in the third the results came the ordinary way | private window, shared hosts, signing in, a search that was typed and never started | partly |
 | Opens, arranges and closes apps and tabs | `fast-*` 6 of 6, `day-close`, `day-two` | an app that hangs (`mac-frozen`), one that closes every time (`mac-dies`) | proven for opening: it gave up after 3 starts and said so (`mac-dies`) |
 | Finds, opens, renames and deletes files | `day-recording` | a folder macOS asks about: the task hung until it was answered | partly: that fault is open |
 | Works with several windows of one app at once | dialogs, sheets and menus in front only | | **not yet**: only the active window is read |
