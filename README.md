@@ -2,25 +2,24 @@
 
 Helios runs AI models on your Mac and can use your apps for you. Press a shortcut, type or say what you want, and watch it work step by step. It asks before it sends, buys, deletes or installs anything (you can tell it to ask only before it spends money), and Escape stops it at once.
 
-**Not released yet.** The download steps are for the first release. Until then there is no disk image: build Helios
-yourself, with the line further down.
-
-## What it can do today
-
-- Work in your browser and apps: open, search, click, type, scroll, and answer questions about what is on the screen.
-- Find, open and delete your files: "delete my newest screen recording". It moves them to the Trash, after you said yes.
-- Watch: "What happens in this video?", "What does he say?", "Tell me when the game starts".
-- Play: 2048 in about two seconds, Tetris by looking at it, and towers, holes, walls and small houses in Minecraft Classic.
-- Listen and speak, remember what has worked, look things up on the web without a browser, and look through the camera if you switch it on.
-
-How well that works is measured with real tasks and written down in [docs/findings/trials.md](docs/findings/trials.md), also what does not.
-
 ## Install
 
-1. Download `Helios-X.Y.Z.dmg` from the [latest release](https://github.com/noahahoward/helios/releases/latest).
-2. Open it and drag **Helios** into **Applications**.
+Paste this into Terminal and press Return:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/noahahoward/helios/main/install.sh | bash
+```
+
+It downloads Helios, checks it, puts it into the Applications folder of your user and opens it. It needs a Mac with Apple silicon and macOS 27.3
+or later, and nothing else. Run it again to bring Helios up to date.
+
+What is new in each version stands under [Releases](https://github.com/noahahoward/helios/releases).
 
 ### The first time you open it
+
+Installed with the line above, Helios simply opens.
+
+There is no disk image to download yet. These steps are for when there is one:
 
 macOS will say it could not verify Helios. That is expected. Helios is free and not part of Apple's paid developer
 program, so Apple has not checked it. You only do this once.
@@ -34,27 +33,40 @@ To check your download first, compare this with the checksum on the release page
 
     shasum -a 256 ~/Downloads/Helios-X.Y.Z.dmg
 
-Prefer to build it yourself? macOS does not block that. You need Xcode from the App Store (the command line tools alone
-are not enough), [Rust](https://rustup.rs) and two tools from [Homebrew](https://brew.sh). This line builds Helios into the
-Applications folder of your user; if something is missing, it says what. Run it again to bring Helios up to date.
-
-    brew install cmake ninja
-    curl -fsSL https://raw.githubusercontent.com/noahahoward/helios/main/install.sh | bash
-
 ### Then
 
 Press **Download** on a model, then **Switch on**, and press ⌃Space anywhere to ask for something. macOS asks you to allow
 Helios to see and control your apps first.
 
+## What it can do today
+
+- Work in your browser and apps: open, search, click, type, scroll, and answer questions about what is on the screen.
+- Find, open and delete your files: "delete my newest screen recording". It moves them to the Trash, after you said yes.
+- Watch: "What happens in this video?", "What does he say?", "Tell me when the game starts".
+- Play: 2048 in about two seconds, Tetris by looking at it, and towers, holes, walls and small houses in Minecraft Classic.
+- Listen and speak, remember what has worked, look things up on the web without a browser, and look through the camera if you switch it on.
+
+How well that works is measured with real tasks and written down in [docs/findings/trials.md](docs/findings/trials.md), also what does not.
+
 ## Updates
 
 Helios can keep itself up to date. It asks once whether it may, and you can change that under **Settings** or press
 **Check for updates** there. It then looks here on GitHub, once a day, whether there is a new version, tells you in two
-sentences what it brings, builds it on your Mac from the source and restarts when you are not using it. That needs the same
-tools as building it yourself. If anything goes wrong, the Helios you have stays.
+sentences what it brings, downloads it, checks it and restarts when you are not using it. If anything goes wrong, the Helios you have stays.
 
-A Helios that carries the owner's public key builds only versions signed with the matching private key. No key is in the
-project yet, so for now updates follow the branch `main` unchecked.
+The download is compared with the checksum that stands beside it on GitHub. It is not signed by the owner yet, so for now you trust this page on
+GitHub, as you do with the line that installs Helios.
+
+### Building it yourself
+
+You need this only if you want to change Helios or would rather build what you run. It takes Xcode from the App Store, [Rust](https://rustup.rs)
+and `brew install cmake ninja`, and says what is missing:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/noahahoward/helios/main/install.sh | bash -s -- --source
+```
+
+A Helios that was built like this also builds its updates.
 
 ## Uninstall
 
@@ -70,8 +82,7 @@ history and models stay unless you say otherwise. With `--list` it only shows. I
 - The models run on your Mac. The app itself contains no networking code. Small separate programs go online, each only for its own job:
   - **Download** fetches the model you picked from huggingface.co and sends nothing about you.
   - **Web search**, if you have installed it, sends the words of a search to search engines and reads the pages that fit.
-  - **Updates**, if you have switched them on or press the button, get the source of Helios from GitHub with `git`, and what
-    the build still lacks. Nothing about you is sent.
+  - **Updates**, if you have switched them on or press the button, get the newest Helios from GitHub. Nothing about you is sent.
   - Under **Advanced** you can choose a model or a web search on another server. Then what you ask goes there. Both are off
     until you switch them on.
   - Only if you also say that the model's server is your own does it get what is on your screen, and the names of files it

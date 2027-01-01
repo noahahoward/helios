@@ -2299,3 +2299,23 @@ fn a_second_look_does_not_take_back_what_the_order_has_brought_about() {
         assert!(!b.screen.log().contains(&"press pause".into()), "{:?}", b.screen.log());
     }
 }
+
+/// "Asks before every step" holds for a page that was planned ahead as well. It has no window in which it would be asked about.
+#[test]
+fn a_planned_page_asks_too_if_every_step_is_to_be_asked_about() {
+    let plan = in_one_go("Opened the page.", &[r#"{"do":"open_url","url":"https://example.com"}"#], "done");
+    let bench = |name: &str, answer: crate::Answer| {
+        let b = plans(name, bold(), &[&plan, &says("It was not opened.")]);
+        b.approvals.ask_always_if(|| true);
+        let seen = all_cards(&b, vec![answer]);
+        let end = from_here(&b, "go to example.com and wait there");
+        (b.did(), lock(&seen).clone(), b.asked(), end)
+    };
+    let (did, seen, asked, end) = bench("plan-low-no", crate::Answer::No);
+    assert_eq!((did, seen), (vec![], vec!["Do this? open the page https://example.com".to_string()]));
+    assert!(asked[1].contains(NOT_THIS_STEP) && end != done("Opened the page."));
+    let (did, seen, ..) = bench("plan-low-yes", crate::Answer::Once);
+    assert_eq!((did, seen.len()), (vec!["page https://example.com".to_string()], 1));
+    let (did, _, asked, _) = bench("plan-low-instead", crate::Answer::Instead("open example.org".into()));
+    assert!(did.is_empty() && asked[1..].iter().any(|body| body.contains("open example.org")), "{asked:?}");
+}

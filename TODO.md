@@ -5,6 +5,21 @@ what has changed for the user goes into `CHANGELOG.md`.
 
 ## Wanted next
 
+Three ideas from [BUA Dive](https://github.com/AliSharjeell/BUADive) (MIT), to be built our own way on the planner:
+
+- [ ] **Begin while the user still speaks.** "Open YouTube and…" can open YouTube before the sentence is over. Only what is certain by then and does no harm:
+      opening an app, a site or a tab. Never a click, a text or anything a rule asks about, and if the sentence ends differently, nothing of it counts.
+- [ ] **Do the first step while the second is still being written.** The steps of a plan come one after the other, so each can start as soon as it is
+      complete, by the same rules and checks as today. Saves about 0.3 s with every order of several steps.
+- [ ] **Change one's mind.** "Scratch that" drops what runs, "after that…" puts something behind it, and an order in between is done first and then the
+      old one goes on where it was, after a new look at the screen.
+
+And:
+
+- [ ] Use without hands: a clear yes by voice, everything said in simple words, and never waiting silently for a click.
+- [ ] How it looks at work: a soft glow in the colour of Helios around the whole screen in place of the line around the window, a cursor of its own, and an orb
+      that pulls itself out of the corner, with taps of the trackpad, so that the corner is not hit by accident.
+- [ ] After a click that opens a menu or a list, look at it before the next step is chosen. Today the planner sometimes guesses.
 - [ ] Everything the best agents of this kind can do. First: pausing a film at the right picture while it plays, reacting to the camera.
 - [ ] Use the computer like a very fast person, and open no windows of its own. Games such as 2048 are played in the default browser of the user, in
       front, with real keys. Today they open a small window of Helios, sometimes behind the others.
@@ -13,7 +28,6 @@ what has changed for the user goes into `CHANGELOG.md`.
       of the Mac, each checked at the end.
 - [ ] Drawing on the screen: let the marks follow the window by what the system says about it, so that a slow app does not hold them up, and ask the app only
       about scrolling. An app that does not answer loses its marks today. Small diagrams are missing.
-- [ ] Several steps in one reply are possible, and the model hardly uses them.
 - [ ] Finding a moment in a film works for files in QuickTime Player. Still missing: films in the browser, where only the picture can be seen, other players, and
       things that happen "repeatedly".
 - [ ] Working from the picture alone, as in iPhone Mirroring: find by what is written or drawn, press long, drag, and look after every step whether it worked.

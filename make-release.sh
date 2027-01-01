@@ -13,7 +13,7 @@ set -euo pipefail
 first_open_steps() {                         # first_open_steps <README>: the part under its heading, as plain text
   echo "Drag Helios into Applications. Then, the first time:"
   echo
-  sed -n '/^### The first time you open it/,/^To check your download/p' "$1" | sed '1d;$d' | sed 's/\*\*//g'
+  sed -n '/^### The first time you open it/,/^To check your download/p' "$1" | sed -n '/^macOS will say/,$p' | sed '$d' | sed 's/\*\*//g'
 }
 
 say() { printf '› %s\n' "$1"; }

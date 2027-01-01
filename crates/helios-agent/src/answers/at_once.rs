@@ -486,6 +486,19 @@ impl Answers {
                 Planned::OpenPage(address) => {
                     let here = seat.page_in_front().unwrap_or_default();
                     let call = Call::OpenPage(address.clone());
+                    // What is done in a window is asked about there. This has none, so whoever wants to see every step is asked here.
+                    if seat.hand().approvals.asks_always() {
+                        let answer = seat.hand().approvals.ask(super::step_request(&call), stop);
+                        self.signal.check(stop)?;
+                        if !answer.is_yes() {
+                            self.journal.note("helios", || format!("{}: the user did not want this step", call.words()));
+                            if let crate::approval::Answer::Instead(words) = answer {
+                                seat.work.heard(&words);
+                            }
+                            done.push(super::NOT_THIS_STEP.into());
+                            return Ok(Round::default());
+                        }
+                    }
                     self.carry_out(&call, &Known { by_user, outside: true, here: &here }, stop)
                         .map(|told| (format!("opened {address}"), told.line, told.is_done))
                 }

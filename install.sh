@@ -1,17 +1,20 @@
 #!/bin/bash
-# Builds Helios on this Mac from its source and installs it into ~/Applications. macOS does not block what was built here.
+# Installs Helios into ~/Applications: gets the ready-made app of the latest release, checks it, signs it for this Mac and opens it. It needs
+# nothing but macOS, and macOS does not block it, because no browser has downloaded it.
 #
 #   curl -fsSL https://raw.githubusercontent.com/noahahoward/helios/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/noahahoward/helios/main/install.sh | bash -s -- --source
 #
-# Running it again brings Helios up to date. If anything fails, what was there before stays.
-# The source goes to ~/.helios/source, which the updates from inside Helios use as well.
-# HELIOS_REPO, HELIOS_SOURCE, HELIOS_OUT, HELIOS_TOOLS and HELIOS_BUILD are for tests.
+# With --source it builds Helios on this Mac instead, which needs Xcode, Rust, cmake, ninja and jq. That source goes to ~/.helios/source, which
+# the updates from inside Helios use as well. Running either again brings Helios up to date. If anything fails, what was there before stays.
+# HELIOS_RELEASE, HELIOS_REPO, HELIOS_SOURCE, HELIOS_OUT, HELIOS_TOOLS, HELIOS_BUILD and HELIOS_KEEP_CLOSED are for tests.
 
 # Everything is inside main, which is called on the last line: of a download that broke off, nothing runs.
 main() {
   set -euo pipefail
   needs_macos=27.3
   id=io.github.noahahoward.helios
+  release=${HELIOS_RELEASE:-https://github.com/noahahoward/helios/releases/latest/download}
   repo=${HELIOS_REPO:-https://github.com/noahahoward/helios.git}
   source=${HELIOS_SOURCE:-$HOME/.helios/source}
   out=${HELIOS_OUT:-$HOME/Applications}
@@ -19,6 +22,8 @@ main() {
   say() { printf '› %s\n' "$1"; }
   die() { printf '✗ %s\n' "$1" >&2; exit 1; }
 
+  from_source=""
+  case "${1:-}" in "") ;; --source) from_source=1 ;; *) die "Unknown: $1. There is only --source." ;; esac
   [ -n "${HOME:-}" ] || die "HOME is not set."
   [ "$(id -u)" -ne 0 ] || die "Run this without sudo. Helios is installed for one user."
   find_tools
@@ -28,18 +33,27 @@ main() {
     [ "$there" = "$id" ] || die "$target is another app ($there). Move it away first."
   fi
 
-  unset $(git rev-parse --local-env-vars 2>/dev/null) || true
-  export GIT_TERMINAL_PROMPT=0
-  fresh=""; before=""; made_home=""; was_running=""; installed=""
+  fresh=""; before=""; made_home=""; was_running=""; installed=""; fetched=""
+  is_first=""; [ -e "$target" ] || is_first=1
   trap tidy EXIT
   trap 'exit 130' INT TERM HUP
-  get_source
-  build
+  if [ -n "$from_source" ]; then
+    unset $(git rev-parse --local-env-vars 2>/dev/null) || true
+    export GIT_TERMINAL_PROMPT=0
+    get_source
+    build
+  else
+    get_ready_made
+  fi
   put_in_place
   installed=1
   if [ -n "$was_running" ]; then open -g "$target" --args --quiet; fi
   echo
-  echo "Helios is in $out. Open it from there."
+  if [ -n "$is_first" ] && [ -z "${HELIOS_KEEP_CLOSED:-}" ] && open "$target"; then
+    echo "Helios is in $out, and opens now."
+  else
+    echo "Helios is in $out. Open it from there."
+  fi
 }
 
 # An app or a shell may not know where tools are installed.
@@ -58,6 +72,10 @@ check_this_mac() {
   local have
   have=$(sw_vers -productVersion 2>/dev/null) || have=0
   at_least "$have" "$needs_macos" || need "macOS $needs_macos or later (this one is $have): System Settings → General → Software Update"
+  if [ -z "$from_source" ]; then
+    [ -z "$missing" ] || die "This is missing:"$'\n'"${missing%$'\n'}"
+    return
+  fi
   # Asked in this order: without any developer tools, the stand-ins of macOS for git and xcrun open a window.
   if ! xcode-select -p > /dev/null 2>&1; then
     need "Xcode: get it from the App Store (or run xcode-select --install first, and then get Xcode too)"
@@ -77,6 +95,23 @@ at_least() {                                 # at_least <version> <wanted>: two 
   IFS=. read -r have_major have_minor _ <<< "$1"
   IFS=. read -r want_major want_minor _ <<< "$2"
   [ "${have_major:-0}" -gt "$want_major" ] || { [ "${have_major:-0}" -eq "$want_major" ] && [ "${have_minor:-0}" -ge "${want_minor:-0}" ]; }
+}
+
+# The app of the latest release. What came has to be what the release says, or nothing is done with it.
+get_ready_made() {
+  local offline="Helios could not be downloaded. Is there an internet connection?"
+  fetched=$(mktemp -d "${TMPDIR:-/tmp}/helios-install.XXXXXX")
+  staged="$fetched"
+  say "downloading…"
+  curl -fsSL -o "$fetched/about" "$release/Helios-mac.txt" || die "$offline"
+  curl -fL --progress-bar -o "$fetched/zip" "$release/Helios-mac.zip" || die "$offline"
+  local wanted; wanted=$(sed -nE 's/^sha256 ([0-9a-f]{64})$/\1/p' "$fetched/about")
+  [ -n "$wanted" ] && [ "$(shasum -a 256 "$fetched/zip" | cut -d' ' -f1)" = "$wanted" ] || die "The download is damaged. Try again."
+  ditto -x -k "$fetched/zip" "$fetched" || die "The download could not be unpacked."
+  [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$fetched/Helios.app/Contents/Info.plist" 2>/dev/null)" = "$id" ] || die "The download is not Helios."
+  codesign --verify --strict --deep "$fetched/Helios.app" 2> /dev/null || die "The download is damaged. Try again."
+  say "signing it for this Mac…"
+  /bin/bash "$fetched/Helios.app/Contents/Resources/sign-here.sh" "$fetched/Helios.app" || die "Helios could not be signed."
 }
 
 get_source() {
@@ -139,12 +174,13 @@ put_in_place() {
   mv "$target.new" "$target" || die "Helios could not be put in place."
   rm -rf "$target.old"
   # Over two gigabytes that nobody needs any more. The next update takes the engine out of the app and builds only what is Helios.
-  rm -rf "$source/target" "$source/Engines/src" "$source/Engines/build" "$source/Engines/out"
+  [ -z "$from_source" ] || rm -rf "$source/target" "$source/Engines/src" "$source/Engines/build" "$source/Engines/out"
 }
 
 # Runs however this ends. After a failure everything goes back to how it was.
 tidy() {
   local code=$?
+  if [ -n "$fetched" ]; then rm -rf "$fetched"; fi
   if [ -z "$installed" ]; then
     if [ -e "$target.old" ] && [ ! -e "$target" ]; then mv "$target.old" "$target"; fi
     rm -rf "$target.new"

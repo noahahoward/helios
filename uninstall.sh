@@ -109,6 +109,8 @@ find_program() {
     if [ -d "$app" ] && [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist" 2>/dev/null)" = "$id" ]; then ours+=("$app"); program+=("$app"); fi
     add "$app.new" "$app.old"                # left by an update that was broken off
   done
+  # An update that was fetched and never installed.
+  [ "$(basename "$(dirname "$source")")" != .helios ] || add "$(dirname "$source")/download"
   # The search is a program that can be installed again, the rest is worth nothing without the app.
   add "$support/Search" "$support/run" "$support/running.lock" "$support/signing.pass" "$support/no-signing-identity"
   # The certificate that builds on this Mac are signed with. Whoever has it could sign another program as Helios.

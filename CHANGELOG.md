@@ -4,20 +4,39 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
-## 0.28.0 — 2026-12-31
-Still in progress, and still no app to download.
+## 0.29.1 — 2027-01-01
+- Fixed: with autonomy on **Low**, where Helios asks before every step, a web page could still open without a question when it was part of a longer order. With
+  Medium and High nothing changes.
+
+## 0.29.0 — 2027-01-01
+- **Much faster with several things at once.** "Pause this, switch tabs and play" is planned as a whole and done in one go. In our tests such an order takes one
+  and a half seconds after your last word. Before, Helios stopped to think before every single step, which took ten seconds and more.
+- **Helios looks at the window while you are still speaking or typing**, so it does not have to begin with that when you are done.
+- **It understands what an order is for from the window you are at**, in any app or site: "open YouTube settings" means those of the site, "Brave settings"
+  those of the browser, and "go to settings" in Helios its own. In its own window it can only turn the pages. Your permissions, its cards and its
+  switches stay yours.
+- It no longer waits eight seconds after it has brought a browser to the front.
+- It never makes up what you want to write to somebody. If you have not said it, it asks.
+- "Done" means more: after choosing from a menu the field has to show the choice, and an order with two parts is not done after one.
 - **"Only my voice" works with worse microphones too.** You read the eight sentences once, and Helios also learns how you sound through cheap headphones and in a
   Bluetooth call, and how loud you usually are, for each microphone. Faint voices from the next room are not listened to then. "Stop" always works, from anybody
   and however quiet. If a microphone is too poor, Helios says so once and offers the one of your Mac. Tested with recordings only, not with a real microphone yet.
   Who has read the sentences before should read them again.
 - "Turn on dark mode" goes straight to the settings and switches it, without a question. Every other setting still asks.
 - An app that hangs is told by name: Helios waits for it a little, and then tells you how to force quit it.
-- **Helios knows its own windows.** "Open your settings", "go to Helios settings", "show me your models" and "learn my voice" open them at once. Before, it opened the
-  settings of the Mac, or said that there is no app called Helios settings. Right after you have opened Helios, "go to settings" means its own.
+- **Safety:** "Accept all" in a question about cookies was always pressed without a card, also when a subscription stood beside it. Now it asks then.
+- Fixed: "what is on my screen?" opened Screen Sharing. One word of a name now stands for an app only if it really says which one.
 - "Quit Spotify" asks that app to quit, and "close System Settings" closes it.
 - Fixed: when a window was gone, Helios looked for it up to five times before it said a word.
 - Fixed: "on my desktop" could open GitHub Desktop, a new document in TextEdit needed a yes before the first word, and a small web page was not written
   as a file.
+
+## 0.28.0 — 2026-12-31
+- **Helios installs with one line, and needs nothing else.** The line now gets a ready-made app, checks it and opens it. Before, it built Helios on
+  your Mac and wanted Xcode, Rust and two more tools for that.
+- Updates of such an app are downloaded ready-made as well, and need no tools either.
+- Versions have a page of their own on GitHub, under Releases.
+- Whoever wants to build Helios from its source still can: the page of the project says how.
 
 ## 0.27.0 — 2026-12-31
 Still in progress, and still no app to download.

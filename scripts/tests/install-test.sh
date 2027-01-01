@@ -17,6 +17,7 @@ pretend "$fake" sysctl 'echo "${FAKE_ARM:-1}"'
 pretend "$fake" xcode-select '[ -z "${FAKE_NO_TOOLS:-}" ] && echo /Developer'
 pretend "$fake" xcrun '[ -z "${FAKE_NO_XCODE:-}" ]'
 for name in cargo cmake ninja; do pretend "$tools" "$name" true; done
+export HELIOS_KEEP_CLOSED=1
 export PATH="$fake:/usr/bin:/bin:/usr/sbin:/sbin"
 export HOME="$work/home" HELIOS_TOOLS="$tools" HELIOS_REPO="$work/origin" HELIOS_SOURCE="$work/home/source" HELIOS_OUT="$work/out" HELIOS_BUILD="$work/build"
 mkdir -p "$HOME"
@@ -37,7 +38,7 @@ chmod +x "$work/build"
 git init -q --initial-branch=main "$work/origin"
 publish() { echo "$1" > "$work/origin/VERSION"; git -C "$work/origin" add . && git -C "$work/origin" commit -qm "$1"; }
 publish one
-install() { /bin/bash "$root/install.sh" 2>&1; }
+install() { /bin/bash "$root/install.sh" --source 2>&1; }
 what() { cat "$HELIOS_OUT/Helios.app/Contents/what" 2>/dev/null; }
 left() { ls -A "$HELIOS_OUT" 2>/dev/null | tr '\n' ' '; }
 nothing_there() { [ -e "$HELIOS_SOURCE" ] || [ -e "$HELIOS_OUT" ] || [ -e "$HELIOS_SOURCE.new" ] && echo "something" || echo nothing; }
@@ -80,11 +81,43 @@ rm -rf "$HELIOS_SOURCE"
 out=$(HELIOS_REPO="$work/nowhere" install); check "without a connection" "$? $(grep -c 'internet' <<< "$out") $(nothing_there)" "1 1 nothing"
 
 # The one line in the README pipes it into bash.
-out=$(/bin/bash < "$root/install.sh" 2>&1); check "works when piped" "$? $(what)" "0 three"
+out=$(/bin/bash -s -- --source < "$root/install.sh" 2>&1); check "works when piped" "$? $(what)" "0 three"
 rm -rf "$HELIOS_OUT" "$HELIOS_SOURCE"
-for lines in 20 60 100; do head -$lines "$root/install.sh" | /bin/bash > /dev/null 2>&1; done
+for lines in 20 60 100 160; do head -$lines "$root/install.sh" | /bin/bash -s -- --source > /dev/null 2>&1; done
 check "half a download does nothing" "$(nothing_there)" nothing
 out=$(unset HELIOS_OUT; install); check "into the Applications of the user if nothing is said" "$? $(cat "$HOME/Applications/Helios.app/Contents/what")" "0 three"
+
+# The ready-made app of a release, which is what the one line gets.
+mkdir -p "$work/release"
+pretend "$fake" open "echo \"\$*\" >> \"$work/opened\""
+release() {                                  # release <what is in it> [identifier]: signed by nobody in particular, like the real one
+  rm -rf "$work/made"; app_of "$work/made" "${2:-io.github.noahahoward.helios}" "$1"
+  mkdir -p "$work/made/Helios.app/Contents/MacOS" "$work/made/Helios.app/Contents/Resources"
+  cp /usr/bin/true "$work/made/Helios.app/Contents/MacOS/Helios"
+  /usr/libexec/PlistBuddy -c "Add CFBundleExecutable string Helios" "$work/made/Helios.app/Contents/Info.plist" > /dev/null
+  printf '#!/bin/bash\n[ ! -e "%s" ] || exit 1\necho "signed $(basename "$1")" >> "%s"\n' "$work/cannot-sign" "$work/signed" > "$work/made/Helios.app/Contents/Resources/sign-here.sh"
+  mv "$work/made/Helios.app/Contents/what" "$work/made/Helios.app/Contents/Resources/what"
+  codesign --force --sign - "$work/made/Helios.app" 2> /dev/null
+  ditto -c -k --norsrc --noextattr --keepParent "$work/made/Helios.app" "$work/release/Helios-mac.zip"
+  printf 'version 1.0.0\nnote A. B.\nsha256 %s\n' "$(shasum -a 256 "$work/release/Helios-mac.zip" | cut -d' ' -f1)" > "$work/release/Helios-mac.txt"
+}
+unset HELIOS_KEEP_CLOSED
+export HELIOS_RELEASE="file://$work/release" TMPDIR="$work/temp"; mkdir -p "$TMPDIR"
+what() { cat "$HELIOS_OUT/Helios.app/Contents/Resources/what" 2>/dev/null; }
+ready() { /bin/bash "$root/install.sh" 2>&1; }
+rm -rf "$HELIOS_OUT" "$HELIOS_SOURCE" "$HOME/Applications"; rm "$tools"/*
+release first
+out=$(FAKE_NO_TOOLS=1 FAKE_NO_XCODE=1 ready); check "a ready-made one needs no tools at all" "$? $(what) $(left) $(cat "$work/signed") $(grep -c 'opens now' <<< "$out")" "0 first Helios.app  signed Helios.app 1"
+check "and opens the first time" "$(cat "$work/opened")" "$HELIOS_OUT/Helios.app"
+check "fetches no source and leaves nothing behind" "$([ -e "$HELIOS_SOURCE" ] && echo source) $(ls -A "$TMPDIR" | wc -l | tr -d ' ')" " 0"
+release second; rm "$work/opened"; out=$(/bin/bash < "$root/install.sh" 2>&1); check "piped, again brings it up to date" "$? $(what) $(left) $(cat "$work/opened" 2>/dev/null)" "0 second Helios.app  "
+release third; echo more >> "$work/release/Helios-mac.zip"; out=$(ready); check "a damaged download is not installed" "$? $(what) $(grep -c damaged <<< "$out") $(ls -A "$TMPDIR" | wc -l | tr -d ' ')" "1 second 1 0"
+release third; sed -i '' '/^sha256/d' "$work/release/Helios-mac.txt"; out=$(ready); check "nor one without a checksum" "$? $(what)" "1 second"
+release third com.example.other; out=$(ready); check "nor one that is another app" "$? $(what) $(grep -c 'not Helios' <<< "$out")" "1 second 1"
+release third; touch "$work/cannot-sign"; out=$(ready); check "nor one that cannot be signed" "$? $(what)" "1 second"; rm "$work/cannot-sign"
+out=$(HELIOS_RELEASE="file://$work/nowhere" ready); check "without a connection the old one stays" "$? $(what) $(grep -c internet <<< "$out")" "1 second 1"
+out=$(FAKE_MACOS=26.4 ready); check "an older macOS, ready-made" "$? $(grep -c 'macOS 27.3' <<< "$out")" "1 1"
+out=$(/bin/bash "$root/install.sh" --sauce 2>&1); check "an unknown word is refused" "$? $(what)" "1 second"
 
 echo "$passed passed, $failed failed"
 [ "$failed" -eq 0 ]

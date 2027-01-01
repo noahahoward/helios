@@ -44,10 +44,16 @@ the old one:
 
 5. Tag the release commit (not the signature commit): `git tag -a vX.Y.Z -m "Helios X.Y.Z" HEAD~1`
 6. Try the disk image in `releases/` on another account or Mac: download it, open it, follow the first-open steps.
-7. Push `main` with the tag, and create the GitHub Release `Helios X.Y.Z` with the changelog entry as notes, the disk image
+7. Pack the ready-made app, which the one line in the README and the updates get. Build it with `HELIOS_OUT=<folder> ./build-mac.sh release`, then
+   `scripts/pack-ready.sh <folder>/Helios.app <folder>`. Attach `Helios-mac.zip` and `Helios-mac.txt` to the release, **in the moment it is made and
+   under these names**: the newest release without them cannot be installed.
+8. Push `main` with the tag, and create the GitHub Release `Helios X.Y.Z` with the changelog entry as notes, the disk image
    and its `.sha256`, marked Latest.
 
-Every push that is meant to reach users as an update needs steps 1, 2, 4 and 7: what is pushed without a new signature is
+Before the owner's key goes into the app, `signed/version` has to name the checksum of the ready-made app too, and `update.sh` has to check it. As
+it is, an app with the key builds its updates from the source, which needs tools that hardly anybody has.
+
+Every push that is meant to reach users as an update needs steps 1, 2, 4, 7 and 8: what is pushed without a new signature is
 not offered to anybody.
 
 ## Open before the first release
