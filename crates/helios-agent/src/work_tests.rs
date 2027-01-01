@@ -272,6 +272,40 @@ fn what_stood_on_an_earlier_page_of_the_same_list_is_gone_back_to() {
     assert_eq!(b.screen.world().tree.window.as_ref().unwrap().title, "Called Silva");
 }
 
+/// It looked at two pages of four, and marked the one who owed the most there.
+#[test]
+fn nobody_is_chosen_before_the_list_has_ended() {
+    let click = |label: &str| format!(r#"{{"do":"click","label":"{label}"}}"#);
+    let (next, mark) = (click("Next page"), click("Mark Silva"));
+    let chosen = || in_one_go("Marked Silva.", &[&mark], "done");
+    let run = |name: &str, script: &[String], wish: &str| {
+        let script: Vec<&str> = script.iter().map(String::as_str).collect();
+        let b = plans(name, customers(1, ["Silva", "Tran"]), &script);
+        b.screen.on_press("Next page", |world| world.tree.elements = customers(2, ["Silva", "Young"]));
+        b.screen.on_press("Mark Silva", |world| world.tree.window.as_mut().unwrap().title = "Called Silva".into());
+        agrees(&b, crate::Answer::Once);
+        from_here(&b, wish);
+        let marks = b.screen.log().iter().filter(|line| line.contains("mark silva")).count();
+        (b.asked(), marks)
+    };
+    let most = "mark the customer who owes the most";
+    // Sent back once, and on the last page it may choose.
+    let (asked, marks) = run("work-ends", &[chosen(), in_one_go("Looked further.", &[&next], "look"), chosen()], most);
+    assert!(asked[1].contains("this list goes on"), "{}", asked[1]);
+    assert_eq!((asked.len(), marks), (3, 1));
+    // Whoever does the same again on the same page has a reason: the list may be sorted.
+    let (asked, marks) = run("work-ends-again", &[chosen(), chosen()], most);
+    assert_eq!((asked.len(), marks), (2, 1));
+    // Nothing has to be compared here.
+    let (asked, marks) = run("work-ends-named", &[chosen()], "mark the customer Silva");
+    assert_eq!((asked.len(), marks), (1, 1));
+    // The slower way hears the same.
+    let press = r#"{"say":"","do":"click","on":"e2","label":"Mark Silva","expect":""}"#;
+    let b = Bench::new("work-ends-slow", customers(1, ["Silva", "Tran"]), &[USE, press, &claims("No.", "not done")]);
+    b.last(most);
+    assert!(b.asked()[2].contains("this list goes on"), "{}", b.asked()[2]);
+}
+
 /// The slower way, with a picture, goes on where the plan has ended, and has to know the same.
 #[test]
 fn the_slower_way_knows_what_was_seen_on_the_way() {

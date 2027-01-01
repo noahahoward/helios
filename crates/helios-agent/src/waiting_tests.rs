@@ -63,6 +63,21 @@ fn went_on(b: &Bench, end: &Phase) {
     assert!(b.asked()[2].contains("has done their part"), "{}", b.asked()[2]);
 }
 
+/// "I cannot see your mail, the page wants a code." It was right about that, and then it has to wait, and not to leave the user alone with it.
+#[test]
+fn a_model_that_gives_up_at_a_sign_in_waits_there_all_the_same() {
+    let cannot = claims("I cannot see your mail. The page asks for your password.", "not done");
+    for claim in ["not done", "nothing"] {
+        let cannot = cannot.replace("\"not done\"", &format!("\"{claim}\""));
+        let b = Bench::new("wait-gives-up", sign_in(), &[USE, &cannot, &claims("Here is your mail.", "nothing")]);
+        let end = waits(&b, |user| user.shows(inbox()));
+        went_on(&b, &end);
+    }
+    // A plain answer about such a page is an answer.
+    let b = Bench::new("wait-plain", sign_in(), &[USE, &claims("It is a page to sign in.", "nothing")]);
+    assert_eq!(b.last("what is this page?"), Phase::Done("It is a page to sign in.".into()));
+}
+
 #[test]
 fn goes_on_by_itself_once_the_sign_in_is_gone_and_presses_nothing() {
     let b = waiting("wait-signed-in", sign_in());

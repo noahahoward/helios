@@ -1697,6 +1697,27 @@ impl Answers {
                 // "I cannot do that", before it has tried any of what it could use. Asked in other words, it often can.
                 // The same after a false "it is done" to an order: "then I did not do it" is no way out. It may only have looked by then.
                 let is_way_out = returns > 0 && wants_a_deed;
+                // It is right that it cannot, because something there is for the user alone. Then it waits for them, whatever it has made of it.
+                let is_unable = claims == Some(Claim::NotDone) || claims != Some(Claim::Done) && deeds::sounds_unable(&text);
+                if is_unable
+                    && waits == 0 // whoever has said "go on" since is not kept waiting again
+                    && !record.deeds.is_declined
+                    && !was_told_no
+                    && let Some(sits) = seat.as_mut().filter(|sits| sits.needs_user().is_some())
+                {
+                    waits += 1;
+                    record.has_begun = true;
+                    let told = match self.wait_for_user(sits, record, stop, report)? {
+                        Ok(told) => told,
+                        Err(end) => {
+                            self.keep(question, record, (end.clone(), Claim::NotDone), None);
+                            return Ok(Phase::NotDone(end));
+                        }
+                    };
+                    messages.push(Message::new(Speaker::Model, reply.text));
+                    messages.push(self::result(told));
+                    continue;
+                }
                 let gives_up = (returns == 0 || is_way_out)
                     && !has_drawn
                     && did.iter().all(|(call, _)| is_way_out && matches!(call, Call::UseApp(_)))
