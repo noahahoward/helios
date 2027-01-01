@@ -593,6 +593,16 @@ impl Hand {
         if is_wanted && matches!(action, Action::Type { .. }) {
             known += &format!("\n{address}");
         }
+        // The user's own text, back into the very field it came from: whoever reads it there has had it before. `write` looks at all of this once more.
+        let goes_back = work.restores.as_ref().is_some_and(|old| {
+            matches!(action, Action::Type { text, replace: true, .. } if text == old.before())
+                && old.is_window(scene)
+                && old.is_place(scene)
+                && target.is_some_and(|field| old.is_field(field))
+        });
+        if let (true, Action::Type { text, .. }) = (goes_back, action) {
+            known += &format!("\n{text}");
+        }
         let carries_private = match action {
             // Together with what stands there already: a word in two halves is still the word.
             Action::Type { text, .. } if text.trim().chars().count() == 1 => !work.private.is_empty(),

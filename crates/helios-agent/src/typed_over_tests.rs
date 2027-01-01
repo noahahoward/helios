@@ -259,3 +259,51 @@ fn what_was_typed_into_a_field_for_a_code_is_not_remembered() {
     assert_eq!(holds(&b, "Code"), "hello");
     assert!(b.answers.screen.as_ref().unwrap().hand.typed_over.is_empty());
 }
+
+/// A page of a browser: what stands there was read by Helios, so writing it somewhere else is asked about. Back into the field it came from it tells nobody
+/// anything new.
+#[test]
+fn the_users_own_text_goes_back_into_its_field_of_a_page_without_a_question() {
+    let old = "Kowalski brings the tent and the stove";
+    let page = || {
+        let of = |label: &str, value: &str, place| Element {
+            in_page: true,
+            page: "https://trip.example/list".into(),
+            value: Some(value.into()),
+            ..control(Role::TextArea, label, place)
+        };
+        vec![of("Packing list", old, 0), of("Comment", "", 1)]
+    };
+    let b = browser("back-page", "Trip - Brave", page(), &[USE_BRAVE, &types("hello"), &says("Written.")]);
+    allows(&b);
+    b.last("replace the packing list with hello");
+    assert_eq!(holds(&b, "Packing list"), "hello");
+    let (cards, seen) = (b.approvals.clone(), Arc::new(Mutex::new(vec![])));
+    let asked = seen.clone();
+    b.approvals.on_change(move || {
+        if let Some(card) = cards.card() {
+            lock(&asked).push(card.number);
+            let cards = cards.clone();
+            thread::spawn(move || cards.answer(card.number, approval::Answer::No));
+        }
+    });
+    let end = b.last("undo that");
+    assert!(matches!(end, Phase::Done(_)), "{end:?}");
+    assert_eq!((holds(&b, "Packing list").as_str(), lock(&seen).len()), (old, 0));
+    // Once they are gone from the page, a model that writes them into another field of it is asked about them.
+    let write = format!(r#"{{"say":"","do":"type","on":"e2","text":"{old}","replace":true,"expect":""}}"#);
+    let b = browser("back-elsewhere", "Trip - Brave", page(), &[USE_BRAVE, &types("hello"), &says("Written."), USE_BRAVE, &write, &says("No.")]);
+    allows(&b);
+    b.last("replace the packing list with hello");
+    let (cards, seen) = (b.approvals.clone(), Arc::new(Mutex::new(vec![])));
+    let asked = seen.clone();
+    b.approvals.on_change(move || {
+        if let Some(card) = cards.card() {
+            lock(&asked).push(card.number);
+            let cards = cards.clone();
+            thread::spawn(move || cards.answer(card.number, approval::Answer::No));
+        }
+    });
+    b.last("fill in the comment");
+    assert_eq!((holds(&b, "Comment").as_str(), lock(&seen).is_empty()), ("", false));
+}
