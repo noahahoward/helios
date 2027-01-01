@@ -124,6 +124,7 @@ fn facts<'a>(action: &'a Action, app: &'a str, target: &'a Target, nearby: &'a [
         is_unsure: false,
         end: None,
         moves_window: false,
+        is_end_unknown: false,
         files: &[],
         place: None,
         save: None,

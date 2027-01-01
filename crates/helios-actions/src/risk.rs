@@ -148,6 +148,9 @@ pub struct Facts<'a> {
     pub is_english: bool,
     /// What is dragged is the window itself, by its title bar, so nothing is taken and nothing is dropped.
     pub moves_window: bool,
+    /// Nobody can say what lies where something is dragged to in a picture: nothing listed is there, the app could not say, or nothing names it and what
+    /// is drawn there could not be read.
+    pub is_end_unknown: bool,
 }
 
 /// What an action really does.
@@ -298,13 +301,12 @@ fn effects<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
         Action::Drag { .. } | Action::DragAt { .. } => {
             let mut all = vec![Land];
             all.extend(target.into_iter().chain(facts.end).map(|target| Press(name(target))));
-            // In a picture anything may be taken hold of. What has no name, or is a whole list from which a frame begins, nobody knows. Where it ends
-            // unknown, `Land` asks.
-            let is_unknown = |target: &Target| {
-                matches!(target.role, Role::List | Role::Table | Role::Area)
-                    || std::iter::once(&target.label).chain(&target.names).all(|name| name.trim().is_empty())
-            };
-            if matches!(facts.action, Action::DragAt { .. }) && target.is_none_or(is_unknown) {
+            // In a picture anything may be taken hold of and let go anywhere. What has no name, or is a whole list from which a frame begins, nobody
+            // knows, and neither does anybody know an end that nothing names.
+            let is_nameless = |target: &Target| std::iter::once(&target.label).chain(&target.names).all(|name| name.trim().is_empty());
+            let is_unknown = |target: &Target| matches!(target.role, Role::List | Role::Table | Role::Area) || is_nameless(target);
+            let is_blind = target.is_none_or(is_unknown) || facts.is_end_unknown || facts.end.is_none_or(is_nameless);
+            if matches!(facts.action, Action::DragAt { .. }) && is_blind {
                 all.push(Anything);
             }
             all
@@ -548,8 +550,12 @@ fn judge(facts: &Facts, effect: &Effect) -> Vec<Found> {
             Some(place) if !files::is_for_documents(place) => ask("lands where things get started", Install),
             Some(place) if files::is_shared(place) => ask("lands where others see it", Share),
             Some(_) if is_finder(facts) => vec![],
-            // Perhaps a file, perhaps only a card on a board. A slider is neither.
-            _ if (facts.in_web_page || group.is_some()) && !is_finder(facts) && facts.target.is_none_or(|target| target.role != Role::Slider) => {
+            // Perhaps a file, perhaps only a card on a board. A slider is neither, but in a picture a page may call anything one, and what stays on its
+            // own slider does not come here.
+            _ if (facts.in_web_page || group.is_some())
+                && !is_finder(facts)
+                && (matches!(facts.action, Action::DragAt { .. }) || facts.target.is_none_or(|target| target.role != Role::Slider)) =>
+            {
                 ask("a file goes out", Share)
             }
             None if is_finder(facts) => ask("lands somewhere", Install),

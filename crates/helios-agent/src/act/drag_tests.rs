@@ -215,6 +215,15 @@ fn drags_any_thing_to_any_place() {
             asks: false,
         },
         Case {
+            kind: "a slider of a web page",
+            app: CHROME,
+            elements: vec![on_page(Role::Slider, "Loudness", (100.0, 300.0, 300.0, 20.0))],
+            from: (120.0, 310.0),
+            to: (380.0, 310.0),
+            does: |world, _| found(world, "Loudness").value = Some("90".into()),
+            asks: false,
+        },
+        Case {
             kind: "a frame that selects several things",
             app: TEXTEDIT,
             elements: {
@@ -459,4 +468,54 @@ fn a_yes_is_for_every_file_that_is_taken_along() {
             assert!(let_go(&s.b.input.log()).is_some_and(|at| is_near(at, on_screen(ONTO))), "{}", outcome.line);
         }
     }
+}
+
+/// The place something goes to has to be known by a name: one that is listed there, or words drawn there that could be read.
+#[test]
+fn where_nobody_knows_what_lies_at_the_end_it_is_asked() {
+    let folder = Folder::new("ends");
+    let end = (20.0, 190.0, 200.0, 20.0);
+    let file = || kept(Role::Row, "report.txt", (20.0, 60.0, 200.0, 20.0), &folder.0.join("report.txt"));
+    let cases: [(&str, &str, Element, Element, bool); 4] = [
+        ("an unnamed image", TEXTEDIT, lies(Role::Image, "Verse", (20.0, 60.0, 200.0, 20.0)), lies(Role::Image, "", end), false),
+        ("an unnamed group", TEXTEDIT, lies(Role::Row, "Verse", (20.0, 60.0, 200.0, 20.0)), lies(Role::Group, "", end), false),
+        ("an unnamed area of a page", CHROME, on_page(Role::Text, "Verse", (20.0, 60.0, 200.0, 20.0)), on_page(Role::Area, "", end), false),
+        ("a folder that could not be read", FINDER, file(), kept(Role::Row, "Archive", end, &folder.0.join("Archive")), true),
+    ];
+    for (why, app, taken, there, is_unreadable) in cases {
+        let mut s = sees(app, vec![taken, there]);
+        if is_unreadable {
+            s.b.screen.world().unreadable_at = Some(Rect::new(WINDOW.x, WINDOW.y + 180.0, 300.0, 60.0));
+        }
+        let cards = s.cards(Answer::No, |_, _| ());
+        let outcome = s.click(drag(FILE, ONTO));
+        assert_eq!((outcome.verdict, cards.load(SeqCst)), (Verdict::Declined, 1), "{why}: {}", outcome.line);
+        nothing_dropped(&s, FILE, why);
+    }
+}
+
+/// A page says what its things are, so what calls itself a slider is let go like everything else.
+#[test]
+fn what_a_page_calls_a_slider_is_asked_about_anywhere_but_on_itself() {
+    for place in ["Bin", "Your attachments"] {
+        let elements = vec![on_page(Role::Slider, "Holiday photo", (20.0, 60.0, 200.0, 20.0)), on_page(Role::Group, place, (20.0, 150.0, 300.0, 100.0))];
+        let mut s = sees(CHROME, elements);
+        let cards = s.cards(Answer::No, |_, _| ());
+        let outcome = s.click(drag(FILE, ONTO));
+        assert_eq!((outcome.verdict, cards.load(SeqCst)), (Verdict::Declined, 1), "{place}: {}", outcome.line);
+        nothing_dropped(&s, FILE, place);
+    }
+}
+
+/// Words that are drawn where nothing is listed still say what the place is for.
+#[test]
+fn words_drawn_where_nothing_is_listed_are_judged() {
+    let mut s = sees(TEXTEDIT, vec![lies(Role::Row, "Verse", (20.0, 60.0, 200.0, 20.0))]);
+    s.feed.write("Delete", Rect::new(WINDOW.x + 40.0, WINDOW.y + 192.0, 60.0, 16.0));
+    let card = Arc::new(std::sync::Mutex::new(None));
+    let seen = card.clone();
+    s.b.is_answered.store(true, SeqCst);
+    s.answers(Answer::No, move |request| *seen.lock().unwrap() = Some(request.assessment.category));
+    let outcome = s.click(drag(FILE, ONTO));
+    assert_eq!((outcome.verdict, *card.lock().unwrap()), (Verdict::Declined, Some(helios_actions::Category::Delete)), "{}", outcome.line);
 }

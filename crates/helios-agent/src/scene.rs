@@ -360,8 +360,8 @@ impl Scene {
         let (target, mut end) = (element.map(as_target), end_element.map(as_target));
         // A place to drop on may be drawn and not listed, and what is written there says what it does.
         let drawn = self.landing.as_ref().filter(|_| matches!(action, Action::DragAt { .. })).and_then(|spot| spot.drawn.clone());
-        if let (Some(end), Some(drawn)) = (&mut end, drawn) {
-            end.names.push(drawn);
+        if let Some(drawn) = drawn {
+            end.get_or_insert_with(|| Target { role: Role::SeenText, ..Target::default() }).names.push(drawn);
         }
         let files = match (action, &moment.opens) {
             (Action::OpenApp(_), opens) => opens.iter().filter_map(|(_, path)| on_disk(path)).collect(),
@@ -412,6 +412,8 @@ impl Scene {
             is_expected_app: moment.is_expected_app,
             is_english: moment.is_english,
             moves_window: self.moves_window,
+            is_end_unknown: matches!(action, Action::DragAt { .. })
+                && self.landing.as_ref().is_none_or(|spot| spot.is_unread || spot.hit.as_ref().is_none_or(|hit| hit.label.trim().is_empty() && !spot.was_read)),
         };
         Ok(judge(&facts))
     }
@@ -473,8 +475,9 @@ impl Scene {
     /// The folder that takes what is let go at `landing`: the smallest listed thing there that stands for a file, and for a plain file the folder around
     /// it. None if nobody knows, also where the list is not whole.
     fn lies_in(&self, end: Option<&Element>) -> Option<Found> {
-        let at = self.landing.as_ref()?.at;
-        if self.tree.truncated {
+        let landing = self.landing.as_ref()?;
+        let at = landing.at;
+        if self.tree.truncated || landing.is_unread {
             return None;
         }
         let area = |one: &Element| one.visible.map_or(f64::MAX, |part| part.width * part.height);

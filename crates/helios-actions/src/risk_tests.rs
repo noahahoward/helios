@@ -93,6 +93,7 @@ fn assessed(app: &str, action: Action, target: Option<Target>, change: impl Fn(&
         carries_private: false,
         is_english: true,
         moves_window: false,
+        is_end_unknown: false,
     };
     change(&mut facts);
     assess(&facts)
@@ -1255,4 +1256,21 @@ fn dragging_in_a_picture() {
     assert_eq!(check(TEXTEDIT, drag.clone(), on(Role::Image, "Verse"), same), (Ask, Unknown), "nobody knows where it lands");
     assert_eq!(check(TEXTEDIT, drag.clone(), None, |facts| facts.moves_window = true), (Low, Nothing));
     assert_eq!(check(PASSWORDS, drag, None, |facts| facts.moves_window = true).0, Never);
+    // The end is known by a name, or it is asked about, in whatever kind of app.
+    let drag = Action::DragAt { from: (1, 1), to: (2, 2) };
+    let taken = || on(Role::Image, "Verse");
+    for role in [Role::Image, Role::Group, Role::Area] {
+        let unnamed = leak(on(role, "").unwrap());
+        for app in [TEXTEDIT, "com.google.Chrome"] {
+            assert_eq!(check(app, drag.clone(), taken(), |facts| facts.end = Some(unnamed)).0, Ask, "{role:?} {app}");
+        }
+    }
+    let unread = |facts: &mut Facts| (facts.end, facts.is_end_unknown) = (Some(column), true);
+    assert_eq!(check(TEXTEDIT, drag.clone(), taken(), unread), (Ask, Unknown));
+    // What calls itself a slider goes anywhere only with a yes, and along itself without one.
+    let slider = || on(Role::Slider, "Holiday photo");
+    let bin = leak(on(Role::Group, "Your attachments").unwrap());
+    assert_eq!(check("com.google.Chrome", drag.clone(), slider(), |facts| (facts.end, facts.in_web_page) = (Some(bin), true)).0, Ask);
+    let itself = leak(slider().unwrap());
+    assert_eq!(check("com.google.Chrome", drag, slider(), |facts| (facts.end, facts.in_web_page) = (Some(itself), true)), (Low, Nothing));
 }
