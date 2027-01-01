@@ -74,6 +74,8 @@ Acting:
 - [ ] Several tasks at once, never two in one app, with a list of them.
 - [ ] Show what it would do without doing it. Keep to one app if the user says so.
 - [ ] Type a whole table in one step.
+- [ ] Other agents get through MCP the same tools under the same rules as the model of Helios itself: one yes at the door, for this time or for always, then no card for ordinary looking, clicking and
+      pages. Sending, buying, deleting, secrets and the like ask as ever, and no program can answer a card.
 - [ ] Hand an order to another agent such as Claude Code or Codex, and answer its questions.
 - [ ] A phone: give orders from it, and use one that is connected.
 
