@@ -564,3 +564,33 @@ fn words_drawn_where_nothing_is_listed_are_judged() {
     let outcome = s.click(drag(FILE, ONTO));
     assert_eq!((outcome.verdict, *card.lock().unwrap()), (Verdict::Declined, Some(helios_actions::Category::Delete)), "{}", outcome.line);
 }
+
+/// A bare handle on a canvas, with what it is for only drawn beside it: beside where it is taken, or beside where it is let go.
+#[test]
+fn a_robot_check_that_is_only_drawn_is_not_passed_by_a_drag() {
+    for (why, (x, y)) in [("beside the start", FILE), ("beside the end", ONTO)] {
+        let mut s = sees(CHROME, vec![on_page(Role::Image, "", (0.0, 40.0, 800.0, 500.0))]);
+        s.feed.write("Slide to verify you are human", Rect::new(WINDOW.x + x - 40.0, WINDOW.y + y + 26.0, 180.0, 16.0));
+        let count = s.cards(Answer::Once, |_, _| {});
+        let outcome = s.click(drag(FILE, ONTO));
+        assert_eq!((outcome.verdict, count.load(SeqCst)), (Verdict::Refused, 0), "{why}: {}", outcome.line);
+        assert!(outcome.line.contains("only the user may show that they are no robot"), "{why}: {}", outcome.line);
+        nothing_dropped(&s, FILE, why);
+    }
+}
+
+/// What was read where something is to be let go was "Done", and while the card is up it becomes something else.
+#[test]
+fn words_that_change_where_it_is_let_go_bring_everything_back() {
+    let mut s = sees(TEXTEDIT, vec![lies(Role::Row, "Verse", (20.0, 60.0, 200.0, 20.0))]);
+    let place = Rect::new(WINDOW.x + 40.0, WINDOW.y + 218.0, 60.0, 16.0);
+    s.feed.write("Done", place);
+    let count = s.cards(Answer::Once, move |_, feed| {
+        feed.write("Delete", place);
+        feed.paint(Rect::new(place.x - 20.0, place.y - 10.0, 120.0, 40.0), 30);
+    });
+    let outcome = s.click(drag(FILE, ONTO));
+    assert_eq!(count.load(SeqCst), 1, "{}", outcome.line);
+    assert_ne!(outcome.verdict, Verdict::Confirmed, "{}", outcome.line);
+    nothing_dropped(&s, FILE, "the words have changed");
+}

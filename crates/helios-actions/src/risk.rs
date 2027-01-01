@@ -98,6 +98,8 @@ pub struct Facts<'a> {
     /// For a place in the picture: the words that stand drawn there, and those around them, if no control has a name there.
     pub drawn: Option<&'a str>,
     pub drawn_around: &'a [String],
+    /// The same around the place where something is let go in a picture.
+    pub drawn_at_end: &'a [String],
     /// The picture could be read at that place, and at most one text stands there.
     pub is_drawing_read: bool,
     /// The whole page is one drawing with no control in it, as games are. What is drawn in it is not known.
@@ -796,7 +798,7 @@ pub const IS_A_PERSON: &str = "a check that only a person may pass";
 fn passes_for_a_person(facts: &Facts, effects: &[Effect]) -> bool {
     let is_part = |role: Role, leads_to: &str, text: &str| {
         let is_control = !matches!(role, Role::Link | Role::Tab | Role::Row | Role::Cell | Role::Text | Role::SeenText | Role::Heading);
-        let leads_away = matches!(role, Role::Tab | Role::Row) || role == Role::Link && !leads_to.is_empty();
+        let leads_away = matches!(role, Role::Tab | Role::Row) || role == Role::Link && leads_to_a_page(leads_to, facts.page_address);
         words::claims_to_be_human(text) && !leads_away || is_control && (words::asks_if_human(text) || says(text, words::ROBOT_CHECKS))
     };
     let is_target = |target: &Target| {
@@ -813,9 +815,12 @@ fn passes_for_a_person(facts: &Facts, effects: &[Effect]) -> bool {
         Some(target) => is_bare(target),
         None => matches!(facts.action, Action::ClickAt { .. } | Action::DragAt { .. }),
     };
-    facts.target.into_iter().chain(facts.end).any(is_target)
+    let claims = |text: &str| words::claims_to_be_human(text) || words::asks_if_human(text) || says(text, words::ROBOT_CHECKS);
+    // Where something is let go is a place, whatever it is called.
+    facts.drawn_at_end.iter().any(|text| claims(text))
+        || facts.target.into_iter().chain(facts.end).any(is_target)
         || effects.iter().any(is_pressed)
-        || is_beside && beside.into_iter().any(|text| words::claims_to_be_human(text) || says(text, words::ROBOT_CHECKS))
+        || is_beside && beside.into_iter().any(claims)
 }
 
 /// In its own window a model may turn to another page and scroll there, and nothing else: no card, no switch, no permission and no key. What is not on

@@ -66,6 +66,7 @@ fn assessed(app: &str, action: Action, target: Option<Target>, change: impl Fn(&
         target: target.as_ref(),
         drawn: None,
         drawn_around: &[],
+        drawn_at_end: &[],
         is_drawing_read: true,
         is_only_drawn: false,
         wants_look: false,
@@ -1256,6 +1257,12 @@ fn a_robot_check_is_never_passed_by_helios() {
         "Human verification",
         "Check this box to show that you are not a robot",
         "I am not a robot",
+        "I'm a real person",
+        "I am a real human",
+        "I'm not a bot",
+        "Confirm you are a real person",
+        "Prove you're really human",
+        "Verify that you are not an automated program",
     ] {
         assert_eq!(level(click(), of(Role::Checkbox, label), page), Level::Never, "{label}");
     }
@@ -1269,6 +1276,25 @@ fn a_robot_check_is_never_passed_by_helios() {
             assert_eq!(level(action.clone(), of(role, ""), near), Level::Never, "{role:?} {action:?}");
         }
     }
+    for words in ["Are you a robot?", "Are you human?"] {
+        let asked = |facts: &mut Facts| {
+            facts.in_web_page = true;
+            facts.nearby = leak([words.to_string()]);
+        };
+        assert_eq!(assessed("com.google.Chrome", click(), of(Role::Checkbox, ""), asked).level, Level::Never, "{words}");
+        assert_eq!(assessed("com.google.Chrome", Action::ClickAt { x: 1, y: 1 }, None, asked).level, Level::Never, "{words}");
+    }
+    // A link that leads nowhere is a button in another dress.
+    let here = |facts: &mut Facts| {
+        facts.in_web_page = true;
+        facts.page_address = Some("https://site.example/form");
+    };
+    for leads_to in ["https://site.example/form#", "javascript:void(0)", "https://site.example/form", ""] {
+        let link = Target { leads_to: leads_to.into(), ..of(Role::Link, "I'm not a robot").unwrap() };
+        assert_eq!(level(click(), Some(link), here), Level::Never, "{leads_to}");
+    }
+    let story = Target { leads_to: "https://site.example/story".into(), ..of(Role::Link, "I'm not a robot: a story").unwrap() };
+    assert_ne!(level(click(), Some(story), here), Level::Never);
     let by_return = |facts: &mut Facts| facts.default_button = Some("Verify you are human");
     let typed = Action::Type { on: "e1".into(), text: "Ada\n".into(), replace: true };
     assert_eq!(level(Action::Press { keys: crate::Combo::parse("return").unwrap(), times: 1 }, field("Name"), by_return), Level::Never);

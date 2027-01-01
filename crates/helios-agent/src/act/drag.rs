@@ -40,10 +40,18 @@ impl Hand {
         if !lies_in_window(scene, &view.window, at) {
             return Err("nothing of this window lies where it should be taken.".into());
         }
-        let spot = self.spot(scene, at)?;
+        let mut spot = self.spot(scene, at)?;
         if !spot.is_ours {
             return Err("nobody knows whose place it is where it should be taken.".into());
         }
+        // What has no name is known by what is drawn there, at both ends alike.
+        let read_if_unnamed = |spot: &mut Spot| {
+            if spot.hit.as_ref().is_none_or(is_unnamed) {
+                let read = view.words_at(spot.at);
+                spot.was_read = read.is_some();
+                (spot.drawn, spot.beside) = read.unwrap_or_default();
+            }
+        };
         scene.moves_window = self.is_title_bar(scene, at);
         if !scene.moves_window {
             if !lies_in_window(scene, &view.window, end) {
@@ -59,12 +67,8 @@ impl Hand {
             if spot.hit.as_ref().zip(landing.hit.as_ref()).is_some_and(|(one, two)| is_button(one) && is_the_same(one, two) && is_at(one, two)) {
                 return Err("both ends lie on one button. That would be a click.".into());
             }
-            // Where nothing with a name lies, what is drawn there says what the place is for.
-            if landing.hit.as_ref().is_none_or(is_unnamed) {
-                let read = view.words_at(end);
-                landing.was_read = read.is_some();
-                (landing.drawn, landing.beside) = read.unwrap_or_default();
-            }
+            read_if_unnamed(&mut spot);
+            read_if_unnamed(&mut landing);
             scene.landing = Some(landing);
         }
         scene.spot = Some(Spot { is_known: spot.is_known && !view.is_unlisted, ..spot });
@@ -115,6 +119,10 @@ impl Hand {
             // Never held: a title that is held can be picked up as the file it names. And if it was no title bar after all, the window stays where it is,
             // and everything goes back.
             return self.fingers.drag(from, end, self.puts_back(), false, epoch, &|| self.has_moved_window(work, scene, end));
+        }
+        // What was read at either end counts only as long as it still stands there.
+        if [Some(spot), scene.landing.as_ref()].into_iter().flatten().any(|spot| spot.was_read && !view.still_says(spot.at, Instant::now())) {
+            return Err(changed());
         }
         let holds = work.wants_hold.contains(&work.app.id);
         let end = self.free(work, end)?;

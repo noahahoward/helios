@@ -158,6 +158,7 @@ impl<'a> Gate<'a> {
             target: here.target.as_ref(),
             drawn: None,
             drawn_around: &[],
+            drawn_at_end: &[],
             is_drawing_read: false,
             is_only_drawn: false,
             wants_look: false,

@@ -383,8 +383,9 @@ impl Scene {
             action,
             app: moment.opens.as_ref().map_or(&self.tree.app.id.0, |(id, _)| &id.0),
             target: target.as_ref(),
-            drawn: self.spot.as_ref().filter(|_| matches!(action, Action::ClickAt { .. })).and_then(|spot| spot.drawn.as_deref()),
+            drawn: self.spot.as_ref().filter(|_| matches!(action, Action::ClickAt { .. } | Action::DragAt { .. })).and_then(|spot| spot.drawn.as_deref()),
             drawn_around: self.spot.as_ref().map_or(&[], |spot| &spot.beside),
+            drawn_at_end: self.landing.as_ref().filter(|_| matches!(action, Action::DragAt { .. })).map_or(&[], |spot| &spot.beside),
             // Only if all of the window is known, and nothing in it was left out.
             is_only_drawn: self.is_only_drawn() && !self.tree.truncated && !self.tree.has_vault && !self.tree.is_unsure,
             wants_look: moment.wants_look,

@@ -118,6 +118,9 @@ impl Hand {
         now.view = Some(view.clone());
         if let Some(landing) = &before.landing {
             let found = self.landing(now, landing.at)?;
+            if landing.was_read && !view.still_says(landing.at, Instant::now()) {
+                return Err(format!("what is there looks different now. {LOOK_AGAIN}"));
+            }
             let (is_known, drawn, beside) = (found.is_known && landing.is_known, landing.drawn.clone(), landing.beside.clone());
             now.landing = Some(Spot { is_known, drawn, beside, was_read: landing.was_read, ..found });
         }

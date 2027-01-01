@@ -77,21 +77,24 @@ pub const SECRET_FIELDS: &str = "password|passcode|pin|cvc|cvv|security code|ver
 /// Whether this is what somebody says or does to show that they are a person: "I'm not a robot", "Verify that you're a human". By what it says and
 /// not by whole phrases, because every page words it in its own way.
 pub fn claims_to_be_human(text: &str) -> bool {
-    const ASKS: [&str; 9] = ["verify", "verifying", "confirm", "confirming", "prove", "show", "check", "checking", "ensure"];
+    const ASKS: [&str; 11] = ["verify", "verifying", "confirm", "confirming", "prove", "proving", "show", "check", "checking", "ensure", "certify"];
     let text = as_said(text);
     let has = |phrase: &str| text.contains(&format!(" {phrase} "));
-    let is_claim = ["i am human", "i am not robot", "human verification", "verify human"].into_iter().any(has);
-    is_claim || ASKS.into_iter().any(has) && ["you are human", "you are not robot", "you are person", "you are real person"].into_iter().any(has)
+    let is_said_of = |who: &str| PERSON.iter().any(|what| has(&format!("{who} {what}")));
+    has("human verification") || has("verify human") || is_said_of("i am") || ASKS.into_iter().any(has) && is_said_of("you are")
 }
 /// The same as a question. On a control it is one of these checks, and elsewhere perhaps the name of a film.
 pub fn asks_if_human(text: &str) -> bool {
     let text = as_said(text);
-    ["are you human", "are you robot"].into_iter().any(|phrase| text.contains(&format!(" {phrase} ")))
+    PERSON.iter().chain(&["robot", "automated"]).any(|what| text.contains(&format!(" are you {what} ")))
 }
+const PERSON: [&str; 4] = ["human", "person", "not robot", "not automated"];
+/// Without the small words that change nothing, and every machine is a robot.
 fn as_said(text: &str) -> String {
+    const SMALL: [&str; 9] = ["a", "an", "the", "that", "real", "really", "actual", "actually", "indeed"];
     let words = plain(text).replace("i'm", "i am").replace("you're", "you are");
-    let words: Vec<_> = words.split_whitespace().filter(|word| !["a", "an", "the", "that"].contains(word)).collect();
-    format!(" {} ", words.join(" "))
+    let same = |word| if matches!(word, "bot" | "machine" | "computer") { "robot" } else { word };
+    format!(" {} ", words.split_whitespace().filter(|word| !SMALL.contains(word)).map(same).collect::<Vec<_>>().join(" "))
 }
 /// The frames of the checks themselves. Not "reCAPTCHA" alone: so is the badge called that stays on a page for ever.
 pub const ROBOT_CHECKS: &str = "recaptcha challenge|hcaptcha security challenge|cloudflare security challenge";
