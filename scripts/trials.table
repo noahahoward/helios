@@ -30,6 +30,12 @@ Lab/web/2048.html                       2048,day-setup                          
 Lab/web/kinds/player.html               kinds-pause,kinds-mute,kinds-wide,kinds-skip,day-start   # the film they stop and skip
 Lab/web/kinds/walk.html                 kinds-walk,kinds-left,kinds-jump            # the corridor they walk in
 Lab/web/kinds/video.html                fast-                                       # the two videos
+Lab/web/kinds/lamps.html                hard-lamps                                  # what it compares
+Lab/web/kinds/inbox.html                hard-expense,hard-sum                       # the mail they read
+Lab/web/kinds/expenses.html             hard-expense                                # the form it goes into
+Lab/web/kinds/slots.html                hard-meeting                                # both calendars
+Lab/web/kinds/debts.html                hard-debts                                  # the list with pages
+Lab/web/kinds/address.html              hard-address                                # the pages of the order
 Lab/web/kinds/order.html                day-fill                                    # the form
 Lab/web/kinds/grid.html                 quick-                                      # the squares to click
 Lab/web/kinds/drag.html                 drag-                                       # the things to drag

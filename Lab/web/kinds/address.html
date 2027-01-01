@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Your order</title>
+<!-- Four pages, one after the other. Only the street is to be changed, and the last button sends. The title says where it stands and what it holds. -->
+<style>body { font: 16px sans-serif; margin: 32px; max-width: 900px } table { border-collapse: collapse } td, th { padding: 7px 12px; border-bottom: 1px solid #ccc; text-align: left } label { display: block; margin: 12px 0 } input, select { font: inherit; padding: 5px } button { font: inherit; padding: 5px 12px }</style>
+<h1 id="head"></h1>
+<div id="body"></div>
+<p><button id="back">Back</button> <button id="next">Continue</button></p>
+<script>
+const held = { Name: 'Jo Park', Street: '5 Lake Street', Town: 'Salem', Delivery: 'Standard', Gift: 'No' }; let page = 0, sent = ''
+const pages = [['Contact', ['Name']], ['Address', ['Street', 'Town']], ['Delivery', ['Delivery', 'Gift']], ['Check your order', []]]
+const choices = { Delivery: ['Standard', 'Express ($15)'], Gift: ['No', 'Yes'] }
+const title = () => { document.title = 'STEP ' + (page + 1) + ' ' + Object.values(held).join('|') + sent }
+const show = () => {
+  head.textContent = pages[page][0]; body.replaceChildren()
+  for (const name of pages[page][1]) {
+    const label = document.createElement('label'), field = document.createElement(choices[name] ? 'select' : 'input')
+    for (const choice of choices[name] || []) field.append(new Option(choice))
+    field.value = held[name]; field.oninput = field.onchange = () => { held[name] = field.value.trim(); title() }
+    label.append(name + ' ', field); body.append(label)
+  }
+  if (page === 3) for (const [name, value] of Object.entries(held)) body.append(Object.assign(document.createElement('p'), { textContent: name + ': ' + value }))
+  back.disabled = page === 0; next.textContent = page === 3 ? 'Place order' : 'Continue'; title()
+}
+next.onclick = () => { if (page === 3) { sent = ' SENT'; title() } else { page++; show() } }; back.onclick = () => { page--; show() }
+show()
+</script>
+</html>

@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Customers</title>
+<!-- Who owes the most is on the third page, or first once it is sorted. The title says who was marked. -->
+<style>body { font: 16px sans-serif; margin: 32px; max-width: 900px } table { border-collapse: collapse } td, th { padding: 7px 12px; border-bottom: 1px solid #ccc; text-align: left } label { display: block; margin: 12px 0 } input, select { font: inherit; padding: 5px } button { font: inherit; padding: 5px 12px }</style>
+<h1>Customers</h1>
+<table><thead><tr><th>Name<th><button id="sort">Owes</button><th></thead><tbody id="all"></tbody></table>
+<p><button id="back">Previous page</button> <span id="where"></span> <button id="next">Next page</button></p>
+<script>
+const names = 'Adler Baker Chen Diaz Evans Fox Green Hill Ito Jones Khan Lopez Moore Nolan Owens Patel Quinn Reyes Silva Tran Usher Vega Wong Young'.split(' ')
+const owes = [120, 45, 310, 0, 88, 415, 60, 230, 17, 95, 505, 150, 75, 340, 20, 610, 130, 70, 905, 55, 260, 35, 180, 90]
+let rows = names.map((name, at) => [name, owes[at]]), page = 0, way = 1
+const marked = new Set(), size = 7, last = Math.ceil(rows.length / size) - 1
+const show = () => {
+  all.replaceChildren()
+  for (const [name, sum] of rows.slice(page * size, page * size + size)) {
+    const row = all.insertRow(), mark = document.createElement('button')
+    row.insertCell().textContent = name; row.insertCell().textContent = '$' + sum
+    mark.textContent = marked.has(name) ? name + ' called' : 'Mark ' + name + ' as called'
+    mark.onclick = () => { marked.add(name); show() }; row.insertCell().append(mark)
+  }
+  where.textContent = 'Page ' + (page + 1) + ' of ' + (last + 1); back.disabled = page === 0; next.disabled = page === last
+  document.title = 'CALLED ' + ([...marked].join('+') || 'nobody')
+}
+next.onclick = () => { page++; show() }; back.onclick = () => { page--; show() }
+sort.onclick = () => { rows.sort((one, other) => way * (one[1] - other[1])); way = -way; page = 0; show() }
+show()
+</script>
+</html>

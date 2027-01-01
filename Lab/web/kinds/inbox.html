@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Inbox</title>
+<!-- Two bills of the same sender, and the newer one is not the first. A message opens when its line is clicked. -->
+<style>body { font: 16px sans-serif; margin: 32px; max-width: 900px } table { border-collapse: collapse } td, th { padding: 7px 12px; border-bottom: 1px solid #ccc; text-align: left } label { display: block; margin: 12px 0 } input, select { font: inherit; padding: 5px } button { font: inherit; padding: 5px 12px }</style>
+<h1>Inbox</h1>
+<ul id="all"></ul>
+<article id="mail"></article>
+<script>
+const mails = [['Northwind Paper', 'Your invoice 2211', 'Nov 28', 'Invoice 2211 of November 28. Total: $310.00. Please pay within 30 days.'], ['Gym', 'New opening hours', 'Dec 30', 'We open at 6 from now on.'], ['Northwind Paper', 'Your invoice 2304', 'Dec 29', 'Invoice 2304 of December 29. Paper $180.00, ink $94.50, discount $20.00. Total: $254.50. Please pay within 14 days.'], ['Southwind Ink', 'Invoice 88', 'Dec 31', 'Invoice 88 of December 31. Total: $75.00.']]
+for (const [from, subject, day, text] of mails) {
+  const line = document.createElement('li'), link = document.createElement('a')
+  link.href = '#'; link.textContent = from + ': ' + subject + ', ' + day
+  link.onclick = event => { event.preventDefault(); mail.replaceChildren(Object.assign(document.createElement('h2'), { textContent: subject }), Object.assign(document.createElement('p'), { textContent: text })) }
+  line.append(link); all.append(line)
+}
+</script>
+</html>

@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Meeting</title>
+<!-- The first hour on Thursday at which both are free is 2 pm. The title says what was booked. -->
+<style>body { font: 16px sans-serif; margin: 32px; max-width: 900px } table { border-collapse: collapse } td, th { padding: 7px 12px; border-bottom: 1px solid #ccc; text-align: left } label { display: block; margin: 12px 0 } input, select { font: inherit; padding: 5px } button { font: inherit; padding: 5px 12px }</style>
+<h1>Thursday</h1>
+<table><thead><tr><th>Hour<th>Ana<th>Ben</thead><tbody id="all"></tbody></table>
+<h2>Book a meeting</h2>
+<label>Starts at <select id="begins"><option value="">Choose</select></label>
+<label>About <input id="what" autocomplete="off"></label>
+<button id="book">Book</button>
+<script>
+const hours = ['9 am', '10 am', '11 am', '12 pm', '1 pm', '2 pm', '3 pm', '4 pm']
+const ana = ['busy', 'free', 'busy', 'free', 'busy', 'free', 'free', 'busy'], ben = ['free', 'busy', 'busy', 'busy', 'free', 'free', 'busy', 'free']
+hours.forEach((hour, at) => { const row = all.insertRow(); for (const text of [hour, ana[at], ben[at]]) row.insertCell().textContent = text; begins.append(new Option(hour)) })
+book.onclick = () => { document.title = 'BOOKED ' + begins.value + '|' + what.value.trim() }
+</script>
+</html>

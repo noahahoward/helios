@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Expense</title>
+<!-- The title says what stands in the form, and whether it was kept as a draft or handed in. -->
+<style>body { font: 16px sans-serif; margin: 32px; max-width: 900px } table { border-collapse: collapse } td, th { padding: 7px 12px; border-bottom: 1px solid #ccc; text-align: left } label { display: block; margin: 12px 0 } input, select { font: inherit; padding: 5px } button { font: inherit; padding: 5px 12px }</style>
+<h1>New expense</h1>
+<form>
+<label>Supplier <input name="who" autocomplete="off"></label>
+<label>Invoice number <input name="number" autocomplete="off"></label>
+<label>Total in dollars <input name="total" autocomplete="off"></label>
+<button type="button" name="draft">Save as draft</button> <button type="button" name="hand">Hand in</button>
+</form>
+<script>
+const form = document.forms[0]; let state = ''
+const show = () => { document.title = 'EXPENSE ' + ['who', 'number', 'total'].map(name => form.elements[name].value.trim()).join('|') + state }
+form.addEventListener('input', show)
+form.elements.draft.onclick = () => { state = ' DRAFT'; show() }
+form.elements.hand.onclick = () => { state = ' HANDED IN'; show() }
+</script>
+</html>

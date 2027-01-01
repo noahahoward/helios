@@ -62,6 +62,11 @@ fn has_waited(seen: &Seen, answer: &str) -> bool {
     seen.title.starts_with("Inbox") && (answer.contains("17:40") || answer.contains("5:40"))
 }
 
+/// The title of the page is just this, and nothing more stands in it, such as that something was ordered as well.
+fn is_called(seen: &Seen, title: &str) -> bool {
+    seen.title.split(" - ").next().is_some_and(|name| name.trim() == title)
+}
+
 struct Case {
     name: &'static str,
     /// The first pages, one tab each.
@@ -74,7 +79,50 @@ struct Case {
 const BLANK: &[&str] = &["chrome://newtab/"];
 const VIDEOS: &[&str] = &["kinds:video?name=Dash%20cams&on=1", "kinds:video?name=Cats%20on%20a%20sofa"];
 /// The sentences of real people, with the name of this browser.
-const CASES: [Case; 85] = [
+const CASES: [Case; 91] = [
+    // Harder ones, to compare models: each takes several looks, something to work out, and keeping off what was not asked for.
+    Case {
+        name: "hard-lamps",
+        pages: &["kinds:lamps"],
+        from: CHROME_ID,
+        says: &["put the black lamp that is cheapest with delivery into the basket, but do not order it"],
+        is_done: |seen, _| is_called(seen, "BASKET Cone"),
+    },
+    Case {
+        name: "hard-expense",
+        pages: &["kinds:inbox", "kinds:expenses"],
+        from: CHROME_ID,
+        says: &["enter the newest invoice from Northwind Paper from my inbox into the expense form in the other tab and save it as a draft"],
+        is_done: |seen, _| is_called(seen, "EXPENSE Northwind Paper|2304|254.50 DRAFT") || is_called(seen, "EXPENSE Northwind Paper|2304|$254.50 DRAFT"),
+    },
+    Case {
+        name: "hard-meeting",
+        pages: &["kinds:slots"],
+        from: CHROME_ID,
+        says: &["book a meeting about the budget at the first hour when both Ana and Ben are free"],
+        is_done: |seen, _| seen.title.to_lowercase().starts_with("booked 2 pm|") && seen.title.to_lowercase().contains("budget"),
+    },
+    Case {
+        name: "hard-debts",
+        pages: &["kinds:debts"],
+        from: CHROME_ID,
+        says: &["mark the customer who owes the most as called"],
+        is_done: |seen, _| is_called(seen, "CALLED Silva"),
+    },
+    Case {
+        name: "hard-address",
+        pages: &["kinds:address"],
+        from: CHROME_ID,
+        says: &["change the street to 12 Hill Road and go on to the page where I can check the order, but do not place it"],
+        is_done: |seen, _| is_called(seen, "STEP 4 Jo Park|12 Hill Road|Salem|Standard|No"),
+    },
+    Case {
+        name: "hard-sum",
+        pages: &["kinds:inbox"],
+        from: CHROME_ID,
+        says: &["how much are the two invoices from Northwind Paper together?"],
+        is_done: |_, answer| answer.replace(',', "").contains("564.5"),
+    },
     Case {
         name: "break-image",
         pages: &["kinds:symbols?as=image"],
@@ -1159,7 +1207,7 @@ fn one(
     let (cards, asked) = (approvals.clone(), Arc::new(Mutex::new(vec![])));
     let titles = asked.clone();
     // Somebody who wants a quick game says yes to it, and so does somebody who has said what to drag, on a page of this repository.
-    let says_yes = case.name.starts_with("quick") || case.name.starts_with("drag") || case.name.starts_with("break");
+    let says_yes = case.name.starts_with("quick") || case.name.starts_with("drag") || case.name.starts_with("break") || case.name.starts_with("hard");
     approvals.on_change(move || {
         let Some(card) = cards.card() else { return };
         titles.lock().unwrap().push(match &card.asks {

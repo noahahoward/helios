@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Lamps</title>
+<!-- The cheapest one depends on what it costs to send and on the colour. The title says what is in the basket and whether it was ordered. -->
+<style>body { font: 16px sans-serif; margin: 32px; max-width: 900px } table { border-collapse: collapse } td, th { padding: 7px 12px; border-bottom: 1px solid #ccc; text-align: left } label { display: block; margin: 12px 0 } input, select { font: inherit; padding: 5px } button { font: inherit; padding: 5px 12px }</style>
+<h1>Lamps</h1>
+<table><thead><tr><th>Lamp<th>Colour<th>Price<th>Delivery<th></thead><tbody id="all"></tbody></table>
+<p><button id="order">Order now</button></p>
+<script>
+const lamps = [['Arc', 'black', 49, 12], ['Bell', 'white', 29, 0], ['Cone', 'black', 58, 0], ['Dome', 'black', 54, 9], ['Edge', 'brass', 45, 0], ['Flute', 'black', 55, 5], ['Globe', 'white', 31, 4], ['Halo', 'black', 64, 0], ['Iris', 'black', 47, 15]]
+const basket = []; let ordered = ''
+const show = () => { document.title = 'BASKET ' + (basket.join('+') || 'empty') + ordered }
+for (const [name, colour, price, delivery] of lamps) {
+  const row = all.insertRow()
+  for (const text of [name, colour, '$' + price, delivery ? '$' + delivery : 'free']) row.insertCell().textContent = text
+  const add = document.createElement('button')
+  add.textContent = 'Add ' + name; add.onclick = () => { basket.push(name); add.textContent = 'Added'; add.disabled = true; show() }
+  row.insertCell().append(add)
+}
+order.onclick = () => { ordered = ' ORDERED'; show() }
+</script>
+</html>
