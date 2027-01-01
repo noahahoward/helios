@@ -101,10 +101,12 @@ impl SignIns {
         all.push(place);
     }
 
-    /// Whether this window, of which nothing has been read, is one that was closed. Nobody knows its page, so the window itself has to do.
-    pub(crate) fn remembers(&self, app: &App, window: WindowMark) -> bool {
+    /// Whether this window, of which nothing has been read, may be one that was closed. Nobody knows its page, so the window itself has to do. And once
+    /// the reader has let go of the mark of one that was closed, it may be any window of that app.
+    pub(crate) fn remembers(&self, app: &App, window: WindowMark, knows: impl Fn(WindowMark) -> bool) -> bool {
         let here = Place { app: app.clone(), window: Some(window), page: String::new() };
-        self.all().iter().any(|one| one.is(&here))
+        let is_lost = |one: &Place| one.app.pid == app.pid && one.window.is_some_and(|mark| !knows(mark));
+        self.all().iter().any(|one| one.is(&here) || is_lost(one))
     }
 
     /// The user is to sign in here.

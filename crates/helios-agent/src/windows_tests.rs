@@ -176,3 +176,36 @@ fn a_closed_sign_in_window_stays_closed_when_it_is_no_longer_read() {
         assert!(!scene.outline().contains("Bank of Anna"), "{}", scene.outline());
     }
 }
+
+/// What was read only in part may hold what nobody has seen, so a picture may not show it either.
+#[test]
+fn a_window_that_was_read_in_part_keeps_pictures_away() {
+    let parts: [fn(&mut helios_platform::Beside); 3] = [|one| one.truncated = true, |one| one.skipped = true, |one| one.is_unsure = true];
+    for (number, part) in parts.into_iter().enumerate() {
+        let b = seeing(&format!("windows-part-{number}"), &[USE, &says("Done.")]);
+        b.screen.world().open_beside(2, "Colours", vec![control(Role::Button, "Vermilion", 0)]);
+        part(b.screen.world().beside(2));
+        assert!(!first_look(&b).contains("data:image"), "{number}");
+    }
+}
+
+/// The reader keeps only so many windows in mind, and one it has let go gets a new mark. Then nobody can tell which of the windows that are not read
+/// was the sign-in.
+#[test]
+fn a_sign_in_whose_window_the_reader_no_longer_knows_closes_what_is_not_read() {
+    for (name, shown) in [("windows-forgotten-away", Shown::PutAway), ("windows-forgotten-unread", Shown::Unread)] {
+        let b = seeing(name, &[]);
+        b.screen.world().open_beside(2, "Bank of Anna", vec![code("482913")]);
+        let hand = &b.answers.screen.as_ref().unwrap().hand;
+        let app = b.screen.world().tree.app.clone();
+        assert_eq!(hand.read(&app).unwrap().tree.beside[0].shown, Shown::Closed);
+        let mut world = b.screen.world();
+        world.close_beside(2);
+        world.forgotten.push(2);
+        world.open_beside(3, "Bank of Anna", vec![]);
+        world.beside(3).shown = shown;
+        drop(world);
+        let scene = hand.read(&app).unwrap();
+        assert_eq!((scene.tree.beside[0].shown, scene.tree.beside[0].window.title.as_str()), (Shown::Closed, ""), "{name}");
+    }
+}

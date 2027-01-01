@@ -69,6 +69,8 @@ pub struct World {
     pub window_mark: u64,
     /// A floating panel among the windows beside: it lies above all others, and raising it does not make it the active one.
     pub floats: Option<u64>,
+    /// Marks the reader has let go.
+    pub forgotten: Vec<u64>,
     /// Whether the uppermost window asks something cannot be read.
     pub window_is_unsure: bool,
     /// The system has a question of its own on the screen.
@@ -187,6 +189,7 @@ impl FakeScreen {
             window_above: None,
             window_mark: 1,
             floats: None,
+            forgotten: vec![],
             window_is_unsure: false,
             system_asks: false,
             covers: None,
@@ -523,6 +526,9 @@ impl ScreenReader for FakeScreen {
         }
         let (mark, window, _) = world.uppermost(point).filter(|_| !world.is_mute)?;
         Some(WindowThere { mark, window, is_unsure: world.window_is_unsure })
+    }
+    fn knows_window(&self, mark: WindowMark) -> bool {
+        !self.world().forgotten.contains(&mark.0)
     }
     fn raise_window(&self, _: &App, mark: WindowMark) -> bool {
         let mut world = self.world();

@@ -64,6 +64,11 @@ pub struct WindowRef {
 /// Tells one window from every other for as long as Helios runs, also from one of the same name at the same place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct WindowMark(pub u64);
+
+impl WindowMark {
+    /// For windows of which nobody knows which they are, or how many. No reader gives it to a window.
+    pub const UNLISTED: Self = Self(0);
+}
 #[derive(Debug, Clone, PartialEq)]
 pub struct WindowThere {
     pub mark: WindowMark,
@@ -257,6 +262,10 @@ pub trait ScreenReader: Send + Sync {
     fn window_read(&self, app: &App) -> Option<WindowMark>;
     /// The window of this app that lies uppermost there, as it is now. A sheet belongs to its window. None if nobody knows.
     fn window_at(&self, app: &App, point: Point) -> Option<WindowThere>;
+    /// Whether a window with this mark can still be told from others. One that the reader has let go gets a new mark when it is met again.
+    fn knows_window(&self, _window: WindowMark) -> bool {
+        true
+    }
     /// Makes exactly this window the active one and brings it above the others. False if it is not there.
     fn raise_window(&self, _app: &App, _window: WindowMark) -> bool {
         false

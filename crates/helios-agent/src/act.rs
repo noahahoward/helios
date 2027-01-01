@@ -375,7 +375,8 @@ impl Hand {
         let windows: Vec<_> = scene.tree.beside.iter().filter(|one| one.shown != Shown::Closed).map(|one| (one.mark, one.shown)).collect();
         for (window, shown) in windows {
             let is_closed = if shown != Shown::Read {
-                self.signed_in.remembers(app, window) // what was closed does not open by not being read
+                // What was closed does not open by not being read.
+                self.signed_in.remembers(app, window, |mark| self.reader.knows_window(mark))
             } else if scene.turn(window) {
                 let menu = scene.tree.menu.clone();
                 self.judge_window(app, scene);
@@ -1940,8 +1941,10 @@ impl Seen {
         let window = scene.tree.window.as_ref().map(|window| window.title.clone()).unwrap_or_default();
         let address = if Group::of(&scene.tree.app.id.0) == Some(Group::Browser) { scene.whereabouts().1 } else { String::new() };
         let active = scene.window.map(|mark| Open { mark, title: window.clone() });
-        let mut windows: Vec<_> =
-            active.into_iter().chain(scene.tree.beside.iter().map(|one| Open { mark: one.mark, title: one.window.title.clone() })).collect();
+        let mut windows: Vec<_> = active
+            .into_iter()
+            .chain(scene.tree.beside.iter().filter(|one| one.mark != WindowMark::UNLISTED).map(|one| Open { mark: one.mark, title: one.window.title.clone() }))
+            .collect();
         windows.sort_by_key(|window| window.mark.0);
         let mut others: Vec<_> = scene.tree.beside.iter().flat_map(|other| other.elements.iter().map(line)).collect();
         others.sort();

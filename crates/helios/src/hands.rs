@@ -412,6 +412,12 @@ impl ScreenReader for Only {
     fn window_at(&self, app: &OtherApp, point: Point) -> Option<WindowThere> {
         self.allow(app).ok().and_then(|()| self.reader.window_at(app, point))
     }
+    fn knows_window(&self, mark: WindowMark) -> bool {
+        self.reader.knows_window(mark)
+    }
+    fn raise_window(&self, app: &OtherApp, mark: WindowMark) -> bool {
+        self.allow(app).is_ok() && self.reader.raise_window(app, mark)
+    }
     fn window_read(&self, app: &OtherApp) -> Option<WindowMark> {
         self.reader.window_read(app)
     }

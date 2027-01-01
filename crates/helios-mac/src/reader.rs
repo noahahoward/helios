@@ -925,6 +925,33 @@ const BESIDE_TIME: Duration = Duration::from_millis(150);
 /// So many other windows are looked into at all. The rest are told as not read.
 const WINDOWS_TOLD: usize = 12;
 
+/// The windows of a list, and whether they are surely all: it was read, and it did not run up to the limit.
+fn all_of<T>(list: Option<Vec<T>>, most: u32) -> (Vec<T>, bool) {
+    let is_all = list.as_ref().is_some_and(|list| list.len() < most as usize);
+    (list.unwrap_or_default(), is_all)
+}
+
+/// Whether a window has closed. Only a list that holds all of them can say so.
+fn is_gone<T: PartialEq>(list: Option<Vec<T>>, window: &T, most: u32) -> bool {
+    let (list, is_all) = all_of(list, most);
+    is_all && !list.contains(window)
+}
+
+/// Stands for the windows of which nothing is known, not even how many. It may lie anywhere, so no picture is allowed.
+fn nobody_knows() -> Beside {
+    Beside {
+        mark: WindowMark::UNLISTED,
+        window: WindowRef { number: 0, title: String::new(), frame: Rect::default(), is_dialog: false },
+        shown: Shown::Unread,
+        elements: vec![],
+        default_button: None,
+        truncated: false,
+        skipped: false,
+        is_unsure: false,
+        has_vault: false,
+    }
+}
+
 /// What may be known of a window beside the active one. `is_put_away`: None if the app does not say.
 fn shown_as(is_left_alone: bool, holds: Holds, is_put_away: Option<bool>) -> Shown {
     match (holds, is_put_away) {
@@ -1592,7 +1619,8 @@ impl MacReader {
         let end = Instant::now() + BESIDE_TIME;
         let mut room = limits.listed.saturating_sub(u32::try_from(listed).unwrap_or(u32::MAX));
         let mut all: Vec<Beside> = vec![];
-        for window in root.all("AXWindows", MOST_WINDOWS_ASKED).into_iter().filter(|window| window != front) {
+        let (windows, is_all) = all_of(root.try_all("AXWindows", MOST_WINDOWS_ASKED), MOST_WINDOWS_ASKED);
+        for window in windows.into_iter().filter(|window| window != front) {
             // One that does not say where it is may be anywhere, and is told as one that was not read.
             let frame = frame(&window);
             // Helpers that no one can see.
@@ -1600,17 +1628,8 @@ impl MacReader {
                 continue;
             }
             let (frame, is_placed) = (frame.unwrap_or_default(), frame.is_some());
-            let mut one = Beside {
-                mark: self.windows().mark(&window.0),
-                window: WindowRef { number: 0, title: String::new(), frame, is_dialog: false },
-                shown: Shown::Unread,
-                elements: vec![],
-                default_button: None,
-                truncated: false,
-                skipped: false,
-                is_unsure: false,
-                has_vault: false,
-            };
+            let mut one = Beside { mark: self.windows().mark(&window.0), ..nobody_knows() };
+            one.window.frame = frame;
             if Instant::now() < end && is_placed && all.len() < WINDOWS_TOLD {
                 let left = end.saturating_duration_since(Instant::now());
                 // A window that hangs does not hold up the read for longer than the others.
@@ -1620,11 +1639,14 @@ impl MacReader {
                 match read {
                     Some(()) => room = room.saturating_sub(u32::try_from(one.elements.len()).unwrap_or(u32::MAX)),
                     // It gave no answer. One that has closed meanwhile is no fault of the app, and one that is still there has not been read.
-                    None if !root.all("AXWindows", MOST_WINDOWS_ASKED).contains(&window) => continue,
+                    None if is_gone(root.try_all("AXWindows", MOST_WINDOWS_ASKED), &window, MOST_WINDOWS_ASKED) => continue,
                     None => (one.shown, one.window.title, one.default_button) = (Shown::Unread, String::new(), None),
                 }
             }
             all.push(one);
+        }
+        if !is_all {
+            all.push(nobody_knows());
         }
         all
     }
@@ -1910,6 +1932,10 @@ impl ScreenReader for MacReader {
         is_there
     }
 
+    fn knows_window(&self, mark: WindowMark) -> bool {
+        self.windows().met.iter().any(|(_, met)| *met == mark)
+    }
+
     fn raise_window(&self, app: &App, mark: WindowMark) -> bool {
         let window = self.windows().met.iter().find(|(_, met)| *met == mark).map(|(window, _)| Ax(window.clone()));
         let mut pid = 0;
@@ -2074,6 +2100,20 @@ mod tests {
             );
             assert_eq!((told.unwrap_err().code, tries), (code, 1));
         }
+    }
+
+    /// A list that was not read, or that may go on, says nothing about what else there is.
+    #[test]
+    fn a_list_of_windows_that_is_not_sure_to_be_all_of_them_is_told() {
+        assert_eq!(all_of(Some(vec![1, 2]), 3), (vec![1, 2], true));
+        assert_eq!(all_of(Some(vec![1, 2, 3]), 3), (vec![1, 2, 3], false));
+        assert_eq!(all_of::<u8>(None, 3), (vec![], false));
+        assert!(is_gone(Some(vec![1]), &2, 3));
+        for list in [None, Some(vec![2]), Some(vec![1, 3, 4])] {
+            assert!(!is_gone(list.clone(), &2, 3), "{list:?}");
+        }
+        let one = nobody_knows();
+        assert_eq!((one.mark, one.shown, one.window.frame), (WindowMark::UNLISTED, Shown::Unread, Rect::default()));
     }
 
     /// Whoever cannot tell keeps it closed, and closed counts before everything else: not even the title of such a window is told.
