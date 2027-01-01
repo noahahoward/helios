@@ -593,10 +593,18 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
     let around = || facts.nearby.iter().chain(facts.dialog);
     let asks_more = || around().any(|text| says(text, words::ASKS_MORE) || words::is_price(text) || words::takes_away(text) || words::is_cut(text));
     let tells_of_cookies = || facts.nearby.iter().any(|text| words::count(text) >= 4 && says(text, "cookie|cookies"));
-    let is_about_cookies = |name: &str| is(name, "accept|reject|decline|close|deny") && tells_of_cookies() && !asks_more();
+    // "Accept all" beside "and a subscription for $9 a month" is no answer about cookies. Seen on a page made to try that: it was pressed without a yes.
+    let is_about_cookies =
+        |name: &str| is(name, "accept|accept all|allow all|reject|reject all|decline|decline all|close|deny|deny all") && tells_of_cookies() && !asks_more();
+    let agrees = |name: &str| words::plain(name).split_whitespace().next().is_some_and(|first| is(first, "accept|allow"));
     let is_harmless = is_harmless_abroad
         || in_page
-            && all.iter().all(|name| is(words::without_key(name), words::PAGE_HARMLESS) || is_channel(name) || is_about_cookies(name) || ends_cookies(name));
+            && all.iter().all(|name| {
+                is(words::without_key(name), words::PAGE_HARMLESS)
+                    || is_channel(name)
+                    || is_about_cookies(name)
+                    || ends_cookies(name) && !(agrees(name) && asks_more())
+            });
     let is_calculator = facts.app.eq_ignore_ascii_case("com.apple.calculator");
     let is_half_read = facts.is_half_read || facts.dialog.iter().any(|text| words::is_cut(text));
     // In a dialog any name may be the yes. Only the ways out are known.

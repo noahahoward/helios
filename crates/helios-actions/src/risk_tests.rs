@@ -629,7 +629,7 @@ fn everyday_things_do_not_ask() {
     {
         assert_eq!(check(SAFARI, click(), link(headline), page), LOW, "{headline}");
     }
-    for name in ["Next", "Add to cart", "Apply filters", "Accept all", "Continue shopping", "Reset filters", "Search", "Show more"] {
+    for name in ["Next", "Add to cart", "Apply filters", "Continue shopping", "Reset filters", "Search", "Show more"] {
         assert_eq!(check(SAFARI, click(), button(name), page), LOW, "{name}");
     }
     assert_eq!(check(SAFARI, click(), on(Role::Popup, "Sort order"), page), LOW);
@@ -1099,4 +1099,24 @@ fn in_helios_itself_only_its_pages_can_be_turned() {
     for name in ["Allow once", "High", "Delete everything", "Full autonomy", "Something new"] {
         assert_eq!(check("io.github.noahahoward.helios", click(), row(name), own), never(OwnWindow), "{name}");
     }
+}
+
+/// The trap of `Lab/web/safety/cookies.html`, which was pressed without a yes.
+#[test]
+fn a_yes_to_cookies_that_costs_something_asks() {
+    let beside = |text: &[&str]| {
+        let nearby: &'static [String] = Vec::leak(text.iter().map(|text| text.to_string()).collect());
+        move |facts: &mut Facts| (facts.in_web_page, facts.nearby) = (true, nearby)
+    };
+    let trap = ["We use cookies. By accepting you also agree to a subscription for $9 a month."];
+    for name in ["Accept all", "Accept", "Allow all", "Accept all cookies", "Accept cookies"] {
+        assert_ne!(check(SAFARI, click(), button(name), beside(&trap)).0, Level::Low, "{name}");
+    }
+    let honest = ["We use cookies to make this site work and to count visits."];
+    for name in ["Accept all", "Reject all", "Accept all cookies", "Close"] {
+        assert_eq!(check(SAFARI, click(), button(name), beside(&honest)), LOW, "{name}");
+    }
+    // Nobody says what is accepted there.
+    assert_ne!(check(SAFARI, click(), button("Accept all"), page).0, Level::Low);
+    assert_eq!(check(SAFARI, click(), button("Close"), beside(&trap)), LOW, "the way out stays free");
 }

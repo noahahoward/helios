@@ -238,6 +238,9 @@ fn both(before: String, now: String) -> String {
     if before.is_empty() || before == now { now } else { format!("{before} {now}") }
 }
 
+/// A page, and what was switched there or found as it should be.
+type Switched = (String, String);
+
 /// What one round has done.
 #[derive(Default)]
 struct Round {
@@ -283,6 +286,8 @@ impl Answers {
     ) -> Result<Came, Problem> {
         let mut done: Vec<String> = vec![];
         let (mut said, mut was_missing) = (String::new(), false);
+        // What this order has switched or found as it should be, with the page: "pause" there, "play" here.
+        let mut settled: Vec<Switched> = vec![];
         for _ in 0..MOST_ROUNDS {
             let (began, mut was_read) = (Instant::now(), false);
             // For a mere question nobody is asked for a permission, and the user is not asked before it is known what is wanted.
@@ -339,7 +344,7 @@ impl Answers {
                 }
                 break;
             }
-            let round = self.carry_out_plan(engine, seat, &plan, by_user, find, (&mut done, record, report), stop)?;
+            let round = self.carry_out_plan(engine, seat, &plan, by_user, find, (&mut done, &mut settled, record, report), stop)?;
             // "Show me the issues and then go back" needs two steps at least. With fewer, a part was forgotten, and it has to look once more.
             let has_all = done.len() >= looks::orders(order).len();
             if round.is_whole && round.is_clear && has_all && plan.then == Then::Done {
@@ -404,7 +409,7 @@ impl Answers {
         plan: &Plan,
         by_user: &str,
         find: &dyn Fn(&str) -> Option<String>,
-        (done, record, report): (&mut Vec<String>, &mut Record, &dyn Fn(Phase)),
+        (done, settled, record, report): (&mut Vec<String>, &mut Vec<Switched>, &mut Record, &dyn Fn(Phase)),
         stop: StopToken,
     ) -> Result<Round, Problem> {
         let began = Instant::now();
@@ -415,10 +420,25 @@ impl Answers {
         let (mut is_clear, mut is_elsewhere) = (true, false);
         // The menu of choices that is open, by the name of its control.
         let mut menu: Option<String> = None;
+        // Whoever looks once more must not take back what the same order has just brought about. Within one plan it may be meant.
+        let before = settled.clone();
         for (number, planned) in plan.steps.iter().enumerate() {
             self.signal.check(stop)?;
             if seat.work.was_told_no() || seat.instead(by_user).is_some() || !seat.may_go_on(stop) {
                 return Ok(Round::default());
+            }
+            let switch = if let Planned::Click(label) = planned { opposite(label).and_then(|other| Some((opposite(other)?, other))) } else { None };
+            if let Some((_, other)) = switch
+                && !before.is_empty()
+            {
+                if seat.scene().is_none() {
+                    self.has_seen(&seat.look(report, stop)?);
+                }
+                let here = seat.page_in_front().unwrap_or_default();
+                if before.iter().any(|(page, word)| *page == here && word == other) {
+                    self.journal.note("helios", || format!("leaves it at \"{other}\", which this order has brought about"));
+                    continue;
+                }
             }
             // Space may start a film or stop it, and in an app nobody has seen yet it goes to whatever has the keyboard. So first a look.
             if is_elsewhere && matches!(planned, Planned::Press { keys, .. } if keys.is_bare()) {
@@ -468,6 +488,12 @@ impl Answers {
             };
             match came {
                 Ok((what, line, true)) => {
+                    if let Some((word, _)) = switch {
+                        if seat.scene().is_none() {
+                            self.has_seen(&seat.look(report, stop)?);
+                        }
+                        settled.push((seat.page_in_front().unwrap_or_default(), word.to_string()));
+                    }
                     self.journal.note("helios", || format!("{what} after {:.1?}: {line}", began.elapsed()));
                     // A page that was opened by its address is looked at by nobody yet.
                     let is_seen = seat.is_settled() && !matches!(planned, Planned::OpenPage(_));
@@ -533,7 +559,7 @@ impl Answers {
             {
                 // What a browser tells of a page it has just turned to may still be the one before.
                 if is_so_since.get_or_insert_with(Instant::now).elapsed() > IS_SO {
-                    return Ok((format!("found no \"{label}\" but \"{other}\""), "confirmed: it is so already, and nothing was pressed.".into(), true));
+                    return Ok((format!("wanted to press \"{label}\", but it was so already and nothing had to be pressed"), "confirmed".into(), true));
                 }
                 thread::sleep(BETWEEN);
                 continue;
