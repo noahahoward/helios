@@ -7,6 +7,7 @@ pub mod fingers;
 pub mod games;
 pub mod gate;
 pub mod grid;
+pub mod music;
 pub mod own;
 pub mod parts;
 pub mod reading;

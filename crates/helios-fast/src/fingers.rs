@@ -1,5 +1,8 @@
 //! Moves the mouse and presses keys, the same way on every system. Whatever happens in between, nothing stays pressed.
-use crate::takeover::{FAR, Pull, SETTLES};
+use crate::{
+    music::Stroke,
+    takeover::{FAR, Pull, SETTLES},
+};
 use helios_actions::{Combo, Side};
 use helios_core::{Arbiter, Epoch, ErrorCode, Glide, Hold, Point, Problem, Result};
 use helios_platform::{Held, Input};
@@ -19,6 +22,10 @@ const PRESSED: Duration = ms(35);
 const BETWEEN_CLICKS: Duration = ms(70);
 const KEY_PRESSED: Duration = ms(20);
 const BETWEEN_LETTERS: Duration = ms(8);
+/// Music that is later than this is no music any more.
+const TOO_LATE: Duration = ms(90);
+/// So often somebody is asked while it plays whether it may go on.
+const ASKS: Duration = ms(150);
 const BEFORE_DRAG: Duration = ms(80);
 /// The place where something is dropped has to notice first that something is coming.
 const BEFORE_DROP: Duration = ms(120);
@@ -216,6 +223,37 @@ impl Fingers {
             grip.wait(BETWEEN_LETTERS)?;
         }
         Ok(())
+    }
+
+    /// Keys down and up, each at its time after `start`. All of them go by the same beginning, so a small delay never adds up. How late the latest one
+    /// was: if that is too much, it has ended there, and does not hurry after the music. `goes_on` is asked again and again, and has to be quick.
+    pub fn play(&self, strokes: &[Stroke], start: Instant, epoch: Epoch, goes_on: &dyn Fn() -> bool) -> Result<Duration> {
+        let code = |stroke: &Stroke| self.input.key_code(stroke.key).map(|code| (stroke.at, stroke.is_down, Held::Key(code)));
+        // Nothing sounds if a part of it cannot.
+        let all = strokes.iter().map(code).collect::<Option<Vec<_>>>().ok_or_else(|| Problem::new(ErrorCode::Unsupported).because("no such key"))?;
+        let grip = self.begin(epoch)?;
+        let (mut latest, mut asked) = (Duration::ZERO, None::<Instant>);
+        for (at, is_down, key) in all {
+            loop {
+                if asked.is_none_or(|asked| asked.elapsed() > ASKS) {
+                    if !goes_on() {
+                        return Err(Problem::new(ErrorCode::Stopped));
+                    }
+                    asked = Some(Instant::now());
+                }
+                let left = (start + at).saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    break;
+                }
+                grip.wait(left.min(ASKS))?;
+            }
+            latest = latest.max(Instant::now().saturating_duration_since(start + at));
+            if latest > TOO_LATE {
+                return Ok(latest);
+            }
+            if is_down { grip.down(key)? } else { grip.up(key)? }
+        }
+        Ok(latest)
     }
 
     /// One letter after the other. A new line is the return key; whether that may be pressed has been decided before.
@@ -468,6 +506,48 @@ mod tests {
         assert_eq!(input.log().len(), 6);
         assert_eq!(fingers.press(&Combo::parse("cmd+f20").unwrap(), 1, arbiter.epoch()).unwrap_err().code, ErrorCode::Unsupported);
         assert!(input.log().is_empty(), "not even the modifier");
+    }
+
+    fn stroke(at: u64, is_down: bool, key: &'static str) -> Stroke {
+        Stroke { at: ms(at), is_down, key }
+    }
+
+    #[test]
+    fn plays_every_key_at_its_time() {
+        let (fingers, input, arbiter) = fingers();
+        let music =
+            [stroke(40, true, "a"), stroke(40, true, "t"), stroke(90, false, "a"), stroke(90, false, "t"), stroke(120, true, "a"), stroke(160, false, "a")];
+        let start = Instant::now();
+        let latest = fingers.play(&music, start, arbiter.epoch(), &|| true).unwrap();
+        assert!(start.elapsed() >= ms(160) && latest < TOO_LATE, "{latest:?}");
+        assert_eq!(input.log(), ["a down", "t down", "a up", "t up", "a down", "a up"]);
+        assert_eq!(fingers.play(&[stroke(0, true, "a"), stroke(5, true, "f20")], start, arbiter.epoch(), &|| true).unwrap_err().code, ErrorCode::Unsupported);
+        assert!(input.log().is_empty(), "not even the part that it could play");
+    }
+
+    /// In another app the same keys would be shortcuts.
+    #[test]
+    fn music_ends_at_once_with_a_stop_or_when_it_may_not_go_on() {
+        let music = [stroke(0, true, "a"), stroke(2000, false, "a")];
+        let (one, input, arbiter) = fingers();
+        let asked = std::cell::Cell::new(0);
+        let goes_on = || asked.replace(asked.get() + 1) == 0;
+        let start = Instant::now();
+        assert_eq!(one.play(&music, start, arbiter.epoch(), &goes_on).unwrap_err().code, ErrorCode::Stopped);
+        assert_eq!((start.elapsed() < ms(800), input.log(), input.held().len()), (true, vec!["a down".to_string(), "a up".into()], 0));
+        let (one, input, arbiter) = fingers();
+        let stopper = arbiter.clone();
+        input.then_after(1, move || stopper.hold(Hold::Stopped));
+        assert_eq!(one.play(&music, Instant::now(), arbiter.epoch(), &|| true).unwrap_err().code, ErrorCode::Stopped);
+        assert_eq!((input.log(), input.held().len()), (vec!["a down".to_string(), "a up".into()], 0));
+    }
+
+    #[test]
+    fn music_that_is_late_does_not_hurry() {
+        let (fingers, input, arbiter) = fingers();
+        let Some(start) = Instant::now().checked_sub(ms(500)) else { return };
+        assert!(fingers.play(&[stroke(0, true, "a"), stroke(20, false, "a")], start, arbiter.epoch(), &|| true).unwrap() > TOO_LATE);
+        assert!(input.log().is_empty());
     }
 
     #[test]
