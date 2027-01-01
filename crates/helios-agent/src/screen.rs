@@ -507,11 +507,18 @@ fn word_on_page(scene: &Scene, word: &str) -> Option<String> {
     if all.len() < 3 { all.into_iter().next() } else { None }
 }
 
-/// What a click on this word would hit: the smallest control that lies over its middle, or the word itself. The rules judge that, and not the word.
+/// What a click on this word would hit, if the list can say: the smallest control over its middle that is called this as well. The rules judge that, and
+/// not the word. A control of another name may just as well lie behind a list that has opened over it, and the list cannot tell which. Then it is the
+/// word itself, which is only clicked if the app says at that moment that the word lies there.
 fn on_top(scene: &Scene, word: String) -> String {
-    let Some(at) = scene.element(&word).and_then(Scene::middle) else { return word };
+    let Some((at, wanted)) = scene.element(&word).and_then(|one| Some((Scene::middle(one)?, telling(&one.label)))) else { return word };
     let area = |element: &Element| element.visible.map_or(f64::MAX, |part| part.width * part.height);
-    let covers = |id: &&String| scene.element(id).is_some_and(|one| !one.role.is_content() && one.visible.is_some_and(|part| part.contains(at)));
+    let is_called = |one: &Element| {
+        let known: Vec<_> = std::iter::once(&one.label).chain(&one.names).flat_map(|name| telling(name)).collect();
+        wanted.iter().all(|word| known.contains(word))
+    };
+    let covers =
+        |id: &&String| scene.element(id).is_some_and(|one| !one.role.is_content() && one.visible.is_some_and(|part| part.contains(at)) && is_called(one));
     let pressable = scene.choices().pressable;
     let least = pressable.iter().filter(covers).min_by(|one, other| {
         let of = |id: &String| scene.element(id).map_or(f64::MAX, area);

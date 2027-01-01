@@ -183,6 +183,14 @@ const QUICK: u32 = 120;
 
 /// The feed while something is followed. It ends with it.
 pub(crate) struct Follows(Arc<dyn Feed>);
+impl Follows {
+    /// Whether nothing is written at this place. Every line counts, however unsure it is, and if it cannot be read there may be something.
+    pub fn has_no_words(&self, picture: &Picture, at: Point) -> bool {
+        let wide = |frame: &Rect| Rect::new(frame.x - BESIDE, frame.y - BESIDE, frame.width + 2.0 * BESIDE, frame.height + 2.0 * BESIDE);
+        let lines = cut_out(picture, at, READS).ok_or(()).and_then(|part| self.0.read_text(&part).map_err(|_| ()));
+        lines.is_ok_and(|lines| lines.iter().all(|(words, _, frame)| words.trim().is_empty() || !wide(frame).contains(at)))
+    }
+}
 impl helios_fast::blocks::Eyes for Follows {
     fn newest(&self, since: Instant) -> Result<Picture, Problem> {
         self.0.newest(since)

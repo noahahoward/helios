@@ -14,6 +14,11 @@ const BEYOND: f64 = 0.12;
 /// The mean difference of one colour up to which it is the same thing, of 255. And of its middle alone, which decides most places at once.
 const ALIKE: i32 = 16;
 const ALIKE_MIDDLE: i32 = 36;
+/// Inside it is compared dot by dot, at so many places across and down. So few of them may look otherwise, or something else is drawn on it, such as a
+/// word: the mean of all of it would hardly change.
+const DOTS: usize = 28;
+const OTHER_DOT: i32 = 56;
+const OTHER_DOTS: usize = 24;
 /// Side of what has no surface of its own, such as a symbol, in points.
 const SYMBOL: f64 = 28.0;
 /// Something larger than this part of the picture is its ground.
@@ -30,6 +35,7 @@ pub struct Look {
     middle: [usize; 4],
     wide: f64,
     high: f64,
+    dots: Vec<(i32, i32, [u8; 3])>,
 }
 
 fn size(picture: &Picture) -> (i32, i32) {
@@ -93,7 +99,16 @@ impl Look {
         }
         let mut nearest: Vec<usize> = (0..places.len()).collect();
         nearest.sort_by_key(|place| places[*place].0.pow(2) + places[*place].1.pow(2));
-        let look = Self { middle: nearest.get(..4)?.try_into().ok()?, places, wide, high };
+        let mut dots = vec![];
+        for row in 0..DOTS {
+            for column in 0..DOTS {
+                // Not the edge itself, which falls between two pixels.
+                let part = |number: usize| (number as f64 / (DOTS - 1) as f64 - 0.5) * 0.84;
+                let (x, y) = ((part(column) * wide) as i32, (part(row) * high) as i32);
+                dots.extend(colour(picture, middle.0 as i32 + x, middle.1 as i32 + y).map(|colour| (x, y, colour)));
+            }
+        }
+        let look = Self { middle: nearest.get(..4)?.try_into().ok()?, places, wide, high, dots };
         let all = look.all(picture);
         let here = all.iter().find(|(x, y, _)| f64::from((x - middle.0 as i32).abs()) < wide && f64::from((y - middle.1 as i32).abs()) < high)?;
         (all.len() <= MOST_ALIKE).then(|| (look.clone(), on_screen(picture, here.0, here.1)))
@@ -118,6 +133,16 @@ impl Look {
         Some(sum / count.max(1))
     }
 
+    /// Whether nothing else is drawn on it, give or take one pixel.
+    fn has_same_dots(&self, picture: &Picture, x: i32, y: i32) -> bool {
+        let others = |(x, y): (i32, i32)| {
+            let is_other =
+                |(right, down, known): &&(i32, i32, [u8; 3])| colour(picture, x + right, y + down).is_none_or(|there| gap(*known, there) > OTHER_DOT);
+            self.dots.iter().filter(is_other).count()
+        };
+        (-1..=1).flat_map(|right| (-1..=1).map(move |down| (x + right, y + down))).any(|place| others(place) <= OTHER_DOTS)
+    }
+
     /// Every place that looks like it, in pixels, the most alike first.
     fn all(&self, picture: &Picture) -> Vec<(i32, i32, i32)> {
         let (width, height) = size(picture);
@@ -140,7 +165,7 @@ impl Look {
                     }
                 }
                 // Only now: a little beside its middle nothing looks like it.
-                if best.2 > ALIKE {
+                if best.2 > ALIKE || !self.has_same_dots(picture, best.0, best.1) {
                     continue;
                 }
                 let is_same = |known: &(i32, i32, i32)| f64::from((known.0 - best.0).abs()) < self.wide && f64::from((known.1 - best.1).abs()) < self.high;
@@ -186,6 +211,8 @@ pub struct Chase {
     pub reactions: Vec<Duration>,
     /// It was not seen any more, or did not go away.
     pub is_lost: bool,
+    /// The latter.
+    pub is_stuck: bool,
 }
 
 /// Clicks it wherever it is, until `goes_on` says no or it is gone for longer than `patience`. `click` may refuse, and then it is over. What was done until then
@@ -223,7 +250,7 @@ pub fn chase(
             chase.missed += 1;
         }
         if again >= IN_VAIN {
-            chase.is_lost = true;
+            (chase.is_lost, chase.is_stuck) = (true, true);
             break;
         }
         click(at)?;
@@ -302,6 +329,25 @@ mod tests {
         println!("{found} found, {:?} for each look at 1600 x 1600", start.elapsed() / 200);
     }
 
+    /// The colour stays, and a few thin strokes come on it.
+    #[test]
+    fn with_a_word_on_it_it_is_something_else() {
+        let (look, _) = Look::learn(&grid(Some((3, 4))), middle((3, 4))).unwrap();
+        let mut picture = grid(Some((7, 2)));
+        // Three upright strokes and one across, as in a small "Buy" of white letters.
+        let strokes = [(725, 235, 6, 30), (745, 235, 6, 30), (765, 235, 6, 30), (725, 247, 46, 5)];
+        for (left, top, wide, high) in strokes {
+            for y in top..top + high {
+                for x in left..left + wide {
+                    let at = (y * 1600 + x) * 4;
+                    picture.rgba[at..at + 3].copy_from_slice(&[255, 255, 255]);
+                }
+            }
+        }
+        assert!(look.find(&picture).is_empty());
+        assert_eq!(look.find(&grid(Some((7, 2)))).len(), 1);
+    }
+
     #[test]
     fn what_looks_like_everything_else_is_not_learned() {
         assert!(Look::learn(&grid(Some((3, 4))), middle((9, 9))).is_none(), "one empty cell of many");
@@ -348,7 +394,7 @@ mod tests {
         let window = window(&[(3, 4)]);
         let (look, _) = Look::learn(&window.pictures[0].1, middle((3, 4))).unwrap();
         let (stuck, _) = run(&window, &look, 1000, &mut |_| true, &mut |_| Ok(()));
-        assert!(stuck.is_lost && stuck.clicks == IN_VAIN, "{stuck:?}");
+        assert!(stuck.is_lost && stuck.is_stuck && stuck.clicks == IN_VAIN, "{stuck:?}");
         let (refused, is_ok) = run(&window, &look, 1000, &mut |_| true, &mut |_| Err(Problem::new(ErrorCode::Stopped)));
         assert!(refused.clicks == 0 && !is_ok);
         let (over, _) = run(&window, &look, 1000, &mut |chase| chase.clicks < 1, &mut |_| Ok(()));

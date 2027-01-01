@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 /// So long it may be out of sight.
 const OUT_OF_SIGHT: Duration = Duration::from_millis(if cfg!(test) { 400 } else { 700 });
+const HAS_WORDS: &str = "there are words on it, or nobody can tell. Click it with click_at, once at a time";
 const EVERY_ONE: &str = "clicks again and again";
 
 /// What came of it, or why not, for the model. `is_no`: the user did not want it.
@@ -77,7 +78,7 @@ impl Hand {
             view.words_at(spot.at).is_some_and(|(words, _)| words.is_none_or(|words| words.trim().is_empty()))
         };
         if !says_itself && !has_no_words(&scene) {
-            return not("there are words on it, or nobody can tell. Click it with click_at, once at a time");
+            return not(HAS_WORDS);
         }
         let assessed = self.weigh(work, &scene, first, has_doubts);
         let doubted = std::mem::take(&mut work.has_doubts);
@@ -124,6 +125,10 @@ impl Hand {
         if !now.view.as_ref().is_some_and(|view| alike_around(&view.picture, &first_frame, at)) {
             return not("what the user agreed to looks different now. Look at it again.");
         }
+        // It is learned from this one, so this one is read as strictly as can be. What has other dots on it later is something else for the eye.
+        if !says_itself && !eyes.has_no_words(&first_frame, at) {
+            return not(HAS_WORDS);
+        }
         let Some((look, _)) = Look::learn(&first_frame, at) else {
             return not("it cannot be told from what is around it. Click it with click_at");
         };
@@ -164,6 +169,7 @@ pub(crate) fn told(chase: &Chase, time: Duration, is_other: bool) -> String {
     let mean = chase.reactions.iter().sum::<Duration>().as_millis() / u128::from(many);
     let why = match chase.is_lost {
         _ if is_other => "It ended because something else lay there. Look again.",
+        true if chase.is_stuck => "It ended because the last clicks changed nothing: what it was for is probably over. Do not go on by yourself.",
         true => "It ended because it did not come up any more.",
         false => "The time was over.",
     };
@@ -177,13 +183,15 @@ mod tests {
 
     #[test]
     fn tells_what_came_of_it() {
-        let chase = |clicks, missed, is_lost| Chase { clicks, missed, reactions: vec![Duration::from_millis(30); clicks as usize], is_lost };
+        let chase =
+            |clicks, missed, is_lost| Chase { clicks, missed, reactions: vec![Duration::from_millis(30); clicks as usize], is_lost, ..Chase::default() };
         let time = Duration::from_millis(10_040);
         assert_eq!(told(&chase(53, 0, false), time, false), "clicked it 53 times in 10.0 seconds, each 30 ms after it was seen. The time was over.");
         assert!(
             told(&chase(3, 2, true), Duration::from_secs(2), false)
                 .ends_with("After 2 of them it was still there. It ended because it did not come up any more.")
         );
+        assert!(told(&Chase { is_stuck: true, ..chase(300, 4, true) }, time, false).contains("probably over"));
         assert!(told(&chase(0, 0, true), time, false).starts_with("not done"));
     }
 }

@@ -507,17 +507,38 @@ fn the_name_counts_and_not_the_number_beside_it() {
     }
 }
 
-/// A word can lie under something else. What the click would hit is what the rules have to judge.
+/// A list cannot tell what lies over what: a word in a list that has opened lies over links of the page, and a button may lie over a word. The app is
+/// asked right before the click, and only if the word itself lies there it is clicked.
 #[test]
-fn what_lies_on_a_word_is_judged_and_not_the_word() {
+fn a_word_is_clicked_over_something_else_and_never_under_it() {
     let word = |role: Role, label: &str| Element { in_page: true, page: "https://code.example/a".into(), actions: vec![], ..control(role, label, 1) };
     let click = r#"{"say":"","do":"click","label":"Deutsch","on":"e1","expect":""}"#;
-    let all = vec![control(Role::Field, "Search languages", 0), word(Role::Text, "Deutsch"), word(Role::Button, "Buy now")];
+    for (name, lies_there, clicks) in [("over", word(Role::Text, "Deutsch"), true), ("under", word(Role::Button, "Buy now"), false)] {
+        let all = vec![control(Role::Field, "Search languages", 0), word(Role::Text, "Deutsch"), word(Role::Button, "Buy now")];
+        let s = seeing(name, all, &[USE, click, &says("There.")], true);
+        {
+            let mut world = s.b.screen.world();
+            world.tree.app.id = AppId("com.google.Chrome".into());
+            world.lies_there = Some(lies_there);
+        }
+        let cards = cards_refused(&s.b);
+        s.b.ask("show it");
+        assert!(lock(&cards).is_empty() && s.b.screen.log().is_empty(), "{name}: nobody has spoken of buying");
+        assert_eq!(s.b.input.log().contains(&"left down".to_string()), clicks, "{name}");
+    }
+}
+
+/// A control that is called like the word and lies over it is what the click would hit, so the rules judge it.
+#[test]
+fn a_button_with_that_word_on_it_is_judged_and_not_the_word() {
+    let word = |role: Role, label: &str| Element { in_page: true, page: "https://code.example/a".into(), actions: vec![], ..control(role, label, 1) };
+    let click = r#"{"say":"","do":"click","label":"Delete","on":"e1","expect":""}"#;
+    let all = vec![control(Role::Field, "Search", 0), word(Role::Text, "Delete"), word(Role::Button, "Delete account")];
     let s = seeing("covered", all, &[USE, click, &says("There.")], true);
     s.b.screen.world().tree.app.id = AppId("com.google.Chrome".into());
     let cards = cards_refused(&s.b);
     s.b.ask("show it");
-    assert_eq!(lock(&cards).len(), 1, "buying is asked about");
+    assert_eq!(lock(&cards).len(), 1, "deleting is asked about");
     assert!(!s.b.input.log().contains(&"left down".to_string()));
 }
 
