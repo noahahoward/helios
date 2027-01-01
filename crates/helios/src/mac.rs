@@ -2,7 +2,10 @@
 //! afterwards, never by what the model says. Debug builds only. A case may use only the apps it names, none of them may be open before, and whatever it has
 //! made is taken away again. Keep the hands off the mouse.
 use crate::{parts, trial};
-use helios_agent::{Answer, Answers, Approvals, NewTask, Phase, Reply, Runner, approval::Asks};
+use helios_agent::{
+    Answer, Answers, Approvals, NewTask, Phase, Reply, Runner,
+    approval::{Asks, Request},
+};
 use helios_core::{Arbiter, Settings, StopSignal, tunables};
 use helios_mac::{MacApps, MacReader};
 use helios_platform::{Allowed, App, AppId, Apps, Limits, Permission, Permissions, ScreenReader};
@@ -36,6 +39,8 @@ struct Case {
     apps: &'static [&'static str],
     /// One after the other, each with what has to be true after it.
     steps: &'static [Step],
+    /// What gets a yes, and nothing else does.
+    agrees: fn(&Request) -> bool,
     /// Made by the case, on the desktop. It must not be there before.
     makes: Option<&'static str>,
 }
@@ -55,12 +60,14 @@ const CASES: [Case; 4] = [
         name: "mac-dark",
         apps: &[SETTINGS],
         steps: &[("turn off dark mode", |seen| !seen.is_dark), ("turn on dark mode", |seen| seen.is_dark)],
+        agrees: |_| false, // the user has asked for it, so there is nothing to ask
         makes: None,
     },
     Case {
         name: "mac-sum",
         apps: &["com.apple.calculator"],
         steps: &[("work out 18% of 2,450 in Calculator", |seen| (seen.window.clone() + &seen.answer).contains("441"))],
+        agrees: |_| false,
         makes: None,
     },
     Case {
@@ -69,6 +76,7 @@ const CASES: [Case; 4] = [
         steps: &[("open a new document in TextEdit and write: Meeting at 3, bring the blue folder", |seen| {
             seen.window.contains("Meeting at 3 bring the blue folder")
         })],
+        agrees: |_| false,
         makes: None,
     },
     Case {
@@ -78,6 +86,10 @@ const CASES: [Case; 4] = [
             let file = seen.file.to_lowercase();
             file.contains("fish facts</h") && file.matches("<li").count() >= 3
         })],
+        agrees: |request| {
+            let says = |name: &str, value: &str| request.facts.iter().any(|fact| fact.name == name && fact.value == value);
+            request.assessment.rule == "Write this file" && says("File", "helios-fish.html") && says("In", "Desktop")
+        },
         makes: Some("helios-fish.html"),
     },
 ];
@@ -128,14 +140,14 @@ pub fn run() -> Result<(), Box<dyn Error>> {
             let (signal, arbiter) = (StopSignal::default(), Arbiter::default());
             let approvals = Approvals::new(signal.clone());
             let (cards, asked) = (approvals.clone(), Arc::new(Mutex::new(vec![])));
-            let titles = asked.clone();
+            let (titles, agrees) = (asked.clone(), case.agrees);
             approvals.on_change(move || {
                 let Some(card) = cards.card() else { return };
-                // Writing its own file and switching the one switch is what the case is about. Nothing else gets a yes.
+                // Only the very thing the case is about gets a yes.
                 let (title, is_fine) = match &card.asks {
                     Asks::Approval(request) => {
                         let title = format!("{} ({})", request.title(), request.assessment.rule);
-                        let is_fine = title.starts_with("Write this file") || title.starts_with("Change this setting");
+                        let is_fine = agrees(request);
                         (title, is_fine)
                     }
                     Asks::Question(question) => (question.text.clone(), false),

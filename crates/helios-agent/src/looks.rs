@@ -164,6 +164,17 @@ pub(crate) fn apps_for(wish: &str) -> &'static [&'static str] {
     }
 }
 
+/// "Turn on dark mode": said by the user as something to be done, and not "what is dark mode".
+pub(crate) fn wants_dark_or_light(by_user: &str) -> bool {
+    by_user.lines().any(|line| {
+        let line = line.to_lowercase();
+        ["dark mode", "light mode"].iter().any(|look| line.contains(look))
+            && sets_the_look(&line, &orders(&line))
+            && !line.contains("don't")
+            && !line.contains("not ")
+    })
+}
+
 /// "Turn on dark mode", "change my wallpaper": only the settings of the system do that, so the user has as good as named them.
 fn sets_the_look(wish: &str, orders: &[String]) -> bool {
     let sets = orders
@@ -785,6 +796,8 @@ mod tests {
         for wish in ["turn on dark mode", "can you switch to light mode", "change my wallpaper", "please turn off night shift"] {
             assert_eq!(apps_for(wish), ["System Settings"], "{wish}");
         }
+        assert!(wants_dark_or_light("find my notes\nturn on dark mode") && wants_dark_or_light("switch to light mode, please"));
+        assert!(!["what is dark mode?", "don't turn on dark mode", "change my wallpaper"].iter().any(|wish| wants_dark_or_light(wish)));
         for wish in ["what is dark mode?", "turn on the lamp", "is dark mode better for my eyes?"] {
             assert!(apps_for(wish).is_empty(), "{wish}");
         }

@@ -466,6 +466,7 @@ impl Hand {
             is_expected_app: work.used.contains(id)
                 || crate::tools::is_named(name, &work.by_user)
                 || crate::looks::apps_for(&work.by_user).contains(&name.as_str()),
+            wants_look: crate::looks::wants_dark_or_light(&work.by_user),
             has_typed_here: work.typed.contains(&work.window(scene)),
             is_known_address: is_wanted
                 || is_line && crate::sites::is_own_list(&address)

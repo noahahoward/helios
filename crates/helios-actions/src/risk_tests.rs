@@ -68,6 +68,7 @@ fn assessed(app: &str, action: Action, target: Option<Target>, change: impl Fn(&
         drawn_around: &[],
         is_drawing_read: true,
         is_only_drawn: false,
+        wants_look: false,
         is_unsure: false,
         end: None,
         files: &[],
@@ -1053,4 +1054,23 @@ fn choosing_from_a_list_of_a_page_fills_in_a_field() {
     assert_ne!(check(CHROME, click(), on(Role::Button, "Buy"), unsure), LOW);
     let asks = |facts: &mut Facts| (facts.is_unsure, facts.in_dialog) = (true, true);
     assert_ne!(check(CHROME, click(), entry("2", "menuItemSelected:"), asks), LOW, "something asks");
+}
+
+/// Three cards for "turn off dark mode", seen on the real screen. The one switch the user has asked for needs none, and every other setting does.
+#[test]
+fn light_and_dark_need_no_question_for_who_has_asked_for_them() {
+    const SETTINGS: &str = "com.apple.systempreferences";
+    let click = || Action::Click("e1".into());
+    let asked = |facts: &mut Facts| (facts.wants_look, facts.settings_page) = (true, Some("Appearance"));
+    for label in ["Light", "Dark", "Auto"] {
+        assert_eq!(check(SETTINGS, click(), on(Role::Checkbox, label), asked), LOW, "{label}");
+        let not_asked = |facts: &mut Facts| facts.settings_page = Some("Appearance");
+        assert_eq!(check(SETTINGS, click(), on(Role::Checkbox, label), not_asked), ask(Category::Security), "{label}: nobody has asked for it");
+        let elsewhere = |facts: &mut Facts| (facts.wants_look, facts.settings_page) = (true, Some("Displays"));
+        assert_eq!(check(SETTINGS, click(), on(Role::Checkbox, label), elsewhere), ask(Category::Security), "{label}: on another page it may be anything");
+    }
+    for label in ["Show scroll bars", "", "Turn off FileVault", "Dark and delete"] {
+        assert_ne!(check(SETTINGS, click(), on(Role::Checkbox, label), asked), LOW, "{label}");
+    }
+    assert_ne!(check(SETTINGS, Action::Type { on: "e1".into(), text: "Dark".into(), replace: true }, on(Role::Field, "Dark"), asked), LOW);
 }
