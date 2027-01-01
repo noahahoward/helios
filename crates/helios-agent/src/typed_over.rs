@@ -182,7 +182,8 @@ impl TypedOver {
     pub(crate) fn begin(&self, reader: &dyn ScreenReader, scene: &Scene, element: &Element, (text, replace): (&str, bool)) -> Typing {
         let sends = element.role != Role::TextArea && text.ends_with('\n');
         let meant = if sends { text.trim_end_matches('\n') } else { text };
-        let is_field = matches!(element.role, Role::Field | Role::TextArea) && !is_for_a_secret(element);
+        let is_asked_of_the_user = crate::needs_user::lingers(std::slice::from_ref(element));
+        let is_field = matches!(element.role, Role::Field | Role::TextArea) && !is_for_a_secret(element) && !is_asked_of_the_user;
         let kept = scene.window.filter(|_| replace && !sends && is_field && may_keep(meant)).and_then(|window| {
             let before = reader.whole_text(element)?;
             // A line break in a line of text would be typed as the return key.

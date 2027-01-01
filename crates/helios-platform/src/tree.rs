@@ -120,6 +120,7 @@ struct Walk<'a, S: Source> {
     is_blurred: bool,
     /// A frame with a password vault was met.
     has_vault: bool,
+    has_skipped: bool,
     found: Vec<Element>,
     /// Web pages are read last. A long one would leave no room for the tabs and buttons of the browser around it.
     pages: Vec<(S::Node, Place)>,
@@ -177,8 +178,18 @@ fn is_closed(role: Role) -> bool {
 pub fn again<S: Source>(source: &S, node: &S::Node) -> Option<(Thing, String)> {
     let total = std::time::Duration::from_millis(500);
     let limits = Limits { visited: 1, listed: 1, depth: 1, children: ROW_LOOKS, total };
-    let mut walk =
-        Walk { source, limits, end: Instant::now() + total, visited: 0, is_cut: false, is_blurred: false, has_vault: false, found: vec![], pages: vec![] };
+    let mut walk = Walk {
+        source,
+        limits,
+        end: Instant::now() + total,
+        visited: 0,
+        is_cut: false,
+        is_blurred: false,
+        has_vault: false,
+        has_skipped: false,
+        found: vec![],
+        pages: vec![],
+    };
     let mut thing = source.look(node)?;
     let inside = source.inside(node, &thing, limits.children).map(|(inside, _)| inside);
     let label = walk.label(&thing, inside.as_deref());
@@ -215,12 +226,13 @@ pub fn unseen(thing: Thing, label: String) -> Element {
 
 /// Reads from the first root to the last. The second value is true if not everything could be read.
 pub fn read<S: Source>(source: &S, roots: Vec<S::Node>, seen: Rect, within: Context, limits: Limits) -> (Vec<Element>, bool) {
-    let (found, is_cut, _) = read_noting_vaults(source, roots, seen, within, limits);
+    let (found, is_cut, ..) = read_noting_vaults(source, roots, seen, within, limits);
     (found, is_cut)
 }
 
-/// As `read`. The third value is true if a frame with a password vault was left out.
-pub fn read_noting_vaults<S: Source>(source: &S, roots: Vec<S::Node>, seen: Rect, within: Context, limits: Limits) -> (Vec<Element>, bool, bool) {
+/// As `read`. The third value is true if a frame with a password vault was left out, the fourth if something was left out because
+/// it is not on the screen.
+pub fn read_noting_vaults<S: Source>(source: &S, roots: Vec<S::Node>, seen: Rect, within: Context, limits: Limits) -> (Vec<Element>, bool, bool, bool) {
     let mut walk = Walk {
         source,
         limits,
@@ -229,6 +241,7 @@ pub fn read_noting_vaults<S: Source>(source: &S, roots: Vec<S::Node>, seen: Rect
         is_cut: false,
         is_blurred: false,
         has_vault: false,
+        has_skipped: false,
         found: vec![],
         pages: vec![],
     };
@@ -239,7 +252,7 @@ pub fn read_noting_vaults<S: Source>(source: &S, roots: Vec<S::Node>, seen: Rect
     for (page, place) in std::mem::take(&mut walk.pages) {
         walk.visit(&page, Place { is_put_off: true, ..place });
     }
-    (walk.found, walk.is_cut, walk.has_vault)
+    (walk.found, walk.is_cut, walk.has_vault, walk.has_skipped)
 }
 
 impl<S: Source> Walk<'_, S> {
@@ -283,6 +296,7 @@ impl<S: Source> Walk<'_, S> {
         let frame = thing.frame.filter(|frame| frame.width > 0.0 && frame.height > 0.0);
         let visible = frame.and_then(|frame| frame.overlap(&place.seen));
         if frame.is_some() && visible.is_none() {
+            self.has_skipped = true;
             return; // scrolled away, with everything in it
         }
         if place.depth >= self.limits.depth {
@@ -295,6 +309,7 @@ impl<S: Source> Walk<'_, S> {
             self.source.inside(node, &thing, self.limits.children).map_or((None, 0), |(inside, hidden)| (Some(inside), hidden))
         };
         self.is_cut |= inside.as_ref().is_none_or(|inside| inside.len() >= self.limits.children as usize);
+        self.has_skipped |= hidden_rows > 0;
         // The title of a video, a hit or an article: the link lies in the heading, and only the link can be pressed.
         let holds_link = thing.role == Role::Heading && self.holds_control(inside.as_deref().unwrap_or_default(), HEADING_LOOKS);
         let label = self.label(&thing, inside.as_deref());

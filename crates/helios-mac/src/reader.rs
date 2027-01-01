@@ -1394,6 +1394,7 @@ impl ScreenReader for MacReader {
             default_button: None,
             menu_is_open: false,
             truncated: false,
+            skipped: false,
             has_vault: false,
             is_unsure: is_broken(&bar) || is_broken(&focused),
         };
@@ -1463,8 +1464,11 @@ impl ScreenReader for MacReader {
         windows.read = Some((app.pid, mark));
         drop(windows);
         // Behind a sheet nothing can be pressed.
-        roots.push(sheet.unwrap_or(window));
-        let (below, is_cut, has_vault) = tree::read_noting_vaults(&Reading, roots, frame, Context::window(), limits);
+        let (root, is_in_place) = read_instead(sheet, window);
+        roots.push(root);
+        let (below, is_cut, has_vault, skipped) = tree::read_noting_vaults(&Reading, roots, frame, Context::window(), limits);
+        // Whoever reads a sheet has not seen the window behind it.
+        tree.skipped = skipped || is_in_place;
         {
             let mut known = self.known();
             known.skipped.retain(|pid| *pid != app.pid);
@@ -1505,7 +1509,8 @@ impl ScreenReader for MacReader {
             {
                 let within = context(&opened);
                 let room = Limits { listed: 100, visited: 800, total: limits.total / 2, ..limits };
-                let (found, is_cut, has_vault) = tree::read_noting_vaults(&Reading, vec![opened], frame, within, room);
+                let (found, is_cut, has_vault, skipped) = tree::read_noting_vaults(&Reading, vec![opened], frame, within, room);
+                tree.skipped |= skipped;
                 tree.truncated |= is_cut;
                 if has_vault {
                     let mut known = self.known();
@@ -1860,9 +1865,21 @@ impl ScreenReader for MacReader {
     }
 }
 
+/// What is read of a window: the sheet over it, if there is one. The second value is true if it is read instead of the window.
+fn read_instead<T>(sheet: Option<T>, window: T) -> (T, bool) {
+    let is_in_place = sheet.is_some();
+    (sheet.unwrap_or(window), is_in_place)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sheet_is_read_in_place_of_its_window_and_that_is_told() {
+        assert_eq!(read_instead(Some("sheet"), "window"), ("sheet", true));
+        assert_eq!(read_instead(None, "window"), ("window", false));
+    }
 
     #[test]
     fn a_window_or_an_old_file_is_no_command() {

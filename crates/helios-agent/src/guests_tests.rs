@@ -115,6 +115,7 @@ impl Bench {
             goes_along: Arc::new(|| true),
             own_pid: 1,
             typed_over: Default::default(),
+            signed_in: Default::default(),
             allowance: crate::Allowance { permissions: Arc::new(permissions.clone()), every: Duration::from_millis(10), most: Duration::from_millis(300) },
         };
         let seen = Arc::new(Seen::default());
@@ -700,4 +701,26 @@ fn quitting_an_app_from_outside_is_an_action_like_any_other() {
     }
     assert!(bench.pressed().is_empty(), "{:?}", bench.screen.log());
     assert_eq!(bench.call(1, "open_app", r#"{"name":"Helios"}"#).unwrap_err(), ITSELF);
+}
+
+/// The window is open when it looks, and closed once a code stands there: for the step, the next look and the wait for a text.
+#[test]
+fn a_window_with_a_filled_code_is_closed_to_a_guest() {
+    let code = control(Role::Field, "Verification code", 0);
+    let bench = Bench::new(vec![code, control(Role::Button, "Next", 1)]);
+    bench.enter(1);
+    let seen = bench.call(1, "look", r#"{"app":"TextEdit"}"#).unwrap();
+    let id = Bench::id(&seen, "Next");
+    bench.screen.world().find("Verification code").unwrap().value = Some("482913".into());
+    bench.screen.world().tree.window.as_mut().unwrap().title = "482913 is your code".into();
+    let pressed = bench.call(1, "act", &format!(r#"{{"app":"TextEdit","action":"click","on":"{id}","label":"Next"}}"#));
+    let told = pressed.unwrap_or_else(|why| why);
+    assert!(told.contains("A sign-in is open") && !told.contains("482913"), "{told}");
+    assert_eq!(bench.pressed(), Vec::<String>::new());
+    let seen = bench.call(1, "look", r#"{"app":"TextEdit"}"#).unwrap();
+    assert!(seen.contains("A sign-in is open") && !seen.contains("482913") && !seen.contains("Next"), "{seen}");
+    for text in ["482913", "Next"] {
+        let found = bench.call(1, "wait_for", &format!(r#"{{"app":"TextEdit","text":"{text}","seconds":1}}"#)).unwrap();
+        assert!(found.contains("not appear"), "{text}: {found}");
+    }
 }

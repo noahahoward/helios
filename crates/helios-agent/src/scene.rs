@@ -30,6 +30,8 @@ const SAVE_NAME: &str = "saveAsNameTextField";
 
 pub struct Scene {
     pub tree: Tree,
+    /// Nothing of it is told and nothing is done in it, and the tree holds almost nothing. See `sign_ins`.
+    pub(crate) is_closed: bool,
     /// Which window it is. None if nobody knows.
     pub window: Option<WindowMark>,
     /// The picture the model got with it, if any.
@@ -121,7 +123,7 @@ fn gap(one: Rect, other: Rect) -> f64 {
 
 impl Scene {
     pub fn new(tree: Tree) -> Self {
-        Self { ids: (1..=tree.elements.len()).collect(), tree, window: None, view: None, spot: None, others: vec![] }
+        Self { ids: (1..=tree.elements.len()).collect(), tree, is_closed: false, window: None, view: None, spot: None, others: vec![] }
     }
 
     /// Whoever adds `others` or numbers of its own keeps `ids` as long as both lists together. Without it they are counted.
@@ -657,6 +659,7 @@ mod tests {
             default_button: None,
             menu_is_open: false,
             truncated: false,
+            skipped: false,
             has_vault: false,
             is_unsure: false,
         })

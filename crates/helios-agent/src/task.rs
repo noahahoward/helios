@@ -141,6 +141,8 @@ pub trait Runner: Send + Sync {
     fn shortcut(&self) {}
     /// The user has deleted history. What is held in memory of what they had written goes with it.
     fn forget(&self) {}
+    /// The user has said or pressed "go on" while the task runs. A task that waits for them goes on.
+    fn go_on(&self) {}
     /// What the user has said so far, in the middle of a sentence that is certainly for Helios. True if something was begun for it already. It has to be
     /// harmless and certain, because the sentence may still end in another way.
     fn begins(&self, _so_far: &str) -> bool {

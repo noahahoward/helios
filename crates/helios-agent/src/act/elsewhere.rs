@@ -2,7 +2,7 @@
 //! the rules for that app and that control judge it. A window of another app, or another window, goes the usual way once it is
 //! the one that is read. The Dock, the menu bar and Control Center have their own way here, because nothing there is brought to
 //! the front.
-use super::{Answer, COMES_UP, Hand, HasDoubts, LOOKS, Outcome, Verdict, Work, declined, is_the_same, never, point, refused};
+use super::{Answer, COMES_UP, Hand, HasDoubts, LOOKS, Outcome, Verdict, Work, closed, declined, is_the_same, never, point, refused};
 use crate::{
     eyes::View,
     scene::{Scene, Spot},
@@ -85,6 +85,9 @@ impl Hand {
         } else if let Some(there) = &window {
             self.wake(&owner, stop)?;
             let mut theirs = self.read(&owner)?;
+            if theirs.is_closed {
+                return done(closed(scene));
+            }
             if theirs.window != Some(there.mark) {
                 theirs.view = Some(view);
                 return done(self.bring_forward(work, theirs, owner, at, epoch, stop)?);
@@ -299,6 +302,7 @@ impl Hand {
             default_button: None,
             menu_is_open: false,
             truncated: false,
+            skipped: false,
             has_vault: false,
             is_unsure: false,
         };

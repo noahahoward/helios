@@ -35,7 +35,7 @@ fn kind_of_call(call: &Call) -> Option<Kind> {
         Call::Timer { .. } => Kind::Reminder,
         Call::Remember(_) => Kind::Note,
         Call::Search(_) => Kind::Search,
-        Call::Ask(_) => Kind::Ask,
+        Call::Ask(_) | Call::WaitForUser => Kind::Ask,
         Call::Volume(_) => Kind::Volume,
         Call::Pointer(_) => Kind::Point,
         Call::Arrange { .. } => Kind::Window,

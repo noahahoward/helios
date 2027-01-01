@@ -341,3 +341,20 @@ fn what_lies_elsewhere_gets_a_second_look_too() {
         assert_eq!(outcome.verdict == Verdict::Declined, looks == 1, "{}", element.label);
     }
 }
+
+/// In a picture of the whole screen the click may land in the window of another app in which a code stands.
+#[test]
+fn nothing_is_clicked_in_another_app_s_closed_window() {
+    let button = item(Role::Button, "Send again", -100.0, 300.0);
+    let code = Element { value: Some("482913".into()), ..item(Role::Field, "Verification code", -100.0, 200.0) };
+    let mut s = sees(vec![]);
+    let mut scene = s.b.hand.read(&s.b.work.app).unwrap();
+    let mut sight = s.eyes.open();
+    scene.view = sight.see_screen(&scene, (DISPLAY, s.b.hand.hides()), Instant::now(), &s.b.hand.arbiter).0;
+    s.b.screen.world().others = vec![beside("com.apple.Notes", "Notes", vec![code, button.clone()])];
+    let (epoch, stop) = (s.b.hand.arbiter.epoch(), s.b.hand.signal.token());
+    let outcome = s.b.hand.act(&mut s.b.work, scene, &Step { action: at(&button), expect: String::new() }, epoch, stop).unwrap();
+    assert!(outcome.line.contains("A sign-in is open") && !outcome.line.contains("482913"), "{}", outcome.line);
+    assert!(s.pressed().is_empty() && !s.has_clicked());
+    assert_eq!(s.app(), "TextEdit");
+}

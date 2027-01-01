@@ -160,6 +160,7 @@ impl Bench {
             goes_along: Arc::new(|| true),
             own_pid: 1,
             typed_over: Default::default(),
+            signed_in: Default::default(),
             allowance: allowance(&permissions),
         };
         let eyes = eyes(&arbiter, &signal);
@@ -216,8 +217,11 @@ mod pointing;
 mod short_orders;
 #[path = "typed_over_tests.rs"]
 mod typed_over;
+#[path = "waiting_tests.rs"]
+mod waiting;
 
 const USE: &str = r#"{"say":"","do":"open_app","name":"TextEdit"}"#;
+const USE_BRAVE: &str = r#"{"say":"","do":"open_app","name":"Brave Browser"}"#;
 const CLICK: &str = r#"{"say":"Making it bold.","do":"click","on":"e1","expect":""}"#;
 fn says(text: &str) -> String {
     format!(r#"{{"say":"","do":"answer","text":"{text}"}}"#)

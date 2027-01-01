@@ -14,6 +14,8 @@ mod short_done;
 mod steps_done;
 #[cfg(unix)]
 mod take_back;
+#[cfg(unix)]
+mod waiting;
 pub use moments::Cinema;
 
 use crate::{
@@ -392,6 +394,8 @@ pub struct Answers {
     changed: Mutex<Option<Done>>,
     /// When that was. A lock of its own: the one above is held while a card is open.
     changed_at: Mutex<Option<Instant>>,
+    /// The user has pressed or said "go on".
+    goes_on: std::sync::atomic::AtomicBool,
     journal: Journal,
     habits: Option<Habits>,
     /// Where the user's wishes belong.
@@ -422,6 +426,7 @@ impl Answers {
             talk: Mutex::default(),
             changed: Mutex::default(),
             changed_at: Mutex::default(),
+            goes_on: Default::default(),
             plans_ahead: false,
             ahead: Mutex::default(),
             short: Mutex::default(),
@@ -972,6 +977,7 @@ impl Answers {
         let bad = || Problem::about(ErrorCode::BadReply, &name);
         let (mut steps, mut failures, mut circles, mut questions) = (0, 0, 0, 0);
         let mut searches = if has_no_search { MOST_SEARCHES } else { 0 };
+        let mut waits = 0;
         let mut did: Vec<(Call, bool)> = vec![];
         let (mut returns, mut may) = (0, May::Act);
         // It has announced the same thing twice and done nothing. Now it can only choose a tool.
@@ -1250,7 +1256,7 @@ impl Answers {
             // Then nothing but looking, scrolling and drawing is there to choose.
             let only_shows = draws && !is_to_be_done && looks::only_wants_to_be_shown(&order);
             let changes = if can_change && !only_shows { self.changes_wanted(&order, after_files, &find) } else { Changes::default() };
-            let for_words: Vec<Tool> = [
+            let mut for_words: Vec<Tool> = [
                 (changes.rename, Tool::RenameFiles),
                 (changes.moves, Tool::MoveFiles),
                 (changes.write, Tool::WriteFile),
@@ -1286,6 +1292,14 @@ impl Answers {
                         self.has_seen(&format!("{window}{offers}"));
                         read.page(&window);
                         seen = Some((sits.work.app.name.clone(), window.clone()));
+                        // Offered only where the program itself sees that there is something only the user may do.
+                        if waits < waiting::MOST_WAITS && sits.needs_user().is_some() {
+                            for_words.push(Tool::WaitForUser);
+                            if !named.contains(&Tool::WaitForUser) {
+                                named.push(Tool::WaitForUser);
+                                say_more(&mut messages, &format!("You can also use: {}", Tool::WaitForUser.line()));
+                            }
+                        }
                         let (picture, about) = sits.picture();
                         if picture.is_some() {
                             lock(&self.talk).private.note_unknown(); // nobody here knows which words are in it
@@ -1376,8 +1390,12 @@ impl Answers {
             let is_awaited = strong.is_some() && thoughts.is_awaited(&wish(&by_user, said_before));
             let numbers = lock(&self.talk).shelf.numbers();
             let is_offered = |tool: &Tool| match tool {
-                Tool::Answer => !has_to_act,
+                Tool::Answer => !has_to_act || seat.as_ref().is_some_and(Seat::is_closed),
                 _ if may == May::Answer => false,
+                // Also a model that is not held to the list cannot choose it in front of an ordinary window.
+                Tool::WaitForUser => waits < waiting::MOST_WAITS && seat.as_ref().and_then(Seat::needs_user).is_some(),
+                // For a closed window there is nothing else: it can be waited at, or answered about.
+                _ if seat.as_ref().is_some_and(Seat::is_closed) => false,
                 // It needs the list of a window to point into.
                 Tool::Draw => choices.is_some() && circles < MOST_CIRCLES && steps < MOST_STEPS,
                 Tool::ReadPage | Tool::UseApp if only_shows && seat.is_some() => {
@@ -1679,6 +1697,25 @@ impl Answers {
                 }
                 messages.push(Message::new(Speaker::Model, reply.text));
                 messages.push(Message::new(Speaker::User, told.0));
+                continue;
+            }
+            if call == Call::WaitForUser
+                && let Some(sits) = &mut seat
+            {
+                if !say.is_empty() {
+                    report(Phase::Saying(say));
+                }
+                waits += 1;
+                record.has_begun = true;
+                let told = match self.wait_for_user(sits, record, stop, report)? {
+                    Ok(told) => told,
+                    Err(end) => {
+                        self.keep(question, record, (end.clone(), Claim::NotDone), None);
+                        return Ok(Phase::NotDone(end));
+                    }
+                };
+                messages.push(Message::new(Speaker::Model, reply.text));
+                messages.push(self::result(told));
                 continue;
             }
             has_to_act = false;
@@ -2354,7 +2391,7 @@ impl Answers {
         let refused = |why: &str| Ok(Told::not(format!("Not done: {why}")));
         match call {
             Call::Answer(text) => Ok(Told::done(text)),
-            Call::UseApp(_) | Call::Ask(_) | Call::Think(_) => refused("this is not possible here."),
+            Call::UseApp(_) | Call::Ask(_) | Call::WaitForUser | Call::Think(_) => refused("this is not possible here."),
             Call::Calculate(sum) => {
                 let bad = || Told::not("This cannot be calculated. Write it with numbers and + - * / ^ ( ) %.");
                 Ok(sums::calculate(sum).map_or_else(bad, |value| Told::done(format!("{sum} = {value}"))))
@@ -2458,6 +2495,7 @@ fn is_a_step(call: &Call) -> bool {
         | Call::Calculate(_)
         | Call::UseApp(_)
         | Call::Ask(_)
+        | Call::WaitForUser
         | Call::ReadPage(_)
         | Call::FindFiles { .. }
         | Call::Change(_)
@@ -2602,7 +2640,12 @@ impl Runner for Answers {
         while let Some(task) = next.take() {
             let result = match self.unmark(&task) {
                 Some(end) => Ok(end),
-                None => self.in_turn(&task, stop, report),
+                None => {
+                    if let Some(screen) = &self.screen {
+                        screen.hand.signed_in.next_task();
+                    }
+                    self.in_turn(&task, stop, report)
+                }
             };
             let was_stopped = result.as_ref().is_err_and(|problem| problem.code == ErrorCode::Stopped);
             {
@@ -2654,6 +2697,10 @@ impl Runner for Answers {
 
     fn read_ahead(&self, from: Option<&App>, is_wanted: &dyn Fn() -> bool) {
         self.keep_reading(from, is_wanted);
+    }
+
+    fn go_on(&self) {
+        self.goes_on.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     fn forget(&self) {

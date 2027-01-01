@@ -68,6 +68,7 @@ fn deed(call: &Call) -> Option<&'static str> {
         | Call::ReadPage(_)
         | Call::UseApp(_)
         | Call::Ask(_)
+        | Call::WaitForUser
         | Call::Think(_)
         // A drawing changes nothing. See `shown`.
         | Call::Draw(_)

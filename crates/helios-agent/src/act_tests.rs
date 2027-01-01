@@ -45,6 +45,7 @@ impl Bench {
             goes_along: Arc::new(|| true),
             own_pid: 1,
             typed_over: Default::default(),
+            signed_in: Default::default(),
             allowance: {
                 let permissions = helios_test::FakePermissions::default();
                 permissions.set(|granted| granted.all = true);
@@ -933,4 +934,64 @@ fn nothing_that_may_have_worked_is_clicked_once_more() {
     let mut b = Bench::new(vec![control(Role::Button, "Send", 0)]);
     b.answers(Answer::Once);
     assert_eq!((b.act(click("e1")).unwrap().verdict, clicks(&b)), (Verdict::NoEffect, 0), "the user has said yes to one of them");
+}
+
+fn code_page() -> Vec<Element> {
+    vec![control(Role::Field, "Verification code", 0), control(Role::Button, "Delete", 1)]
+}
+fn types_the_code(screen: &FakeScreen) {
+    screen.world().find("Verification code").unwrap().value = Some("482913".into());
+}
+fn is_refused(b: &Bench, outcome: &Outcome) {
+    assert_eq!(outcome.verdict, Verdict::Refused, "{}", outcome.line);
+    assert!(outcome.line.contains("A sign-in is open") && b.input.log().is_empty() && b.screen.log().is_empty(), "{} {:?}", outcome.line, b.input.log());
+}
+
+/// The hand refuses by itself, whoever calls it: with a scene that is closed, and with one that was open when it was read.
+#[test]
+fn nothing_is_done_in_a_closed_window() {
+    let keys = Action::Press { keys: Combo::parse("return").unwrap(), times: 1 };
+    for is_typed_before_the_look in [true, false] {
+        let mut b = Bench::new(code_page());
+        b.answers(Answer::Once); // the return key may ask, about the window as it was
+        if is_typed_before_the_look {
+            types_the_code(&b.screen);
+        }
+        let scene = b.hand.read(&b.work.app).unwrap();
+        types_the_code(&b.screen);
+        let (epoch, stop) = (b.hand.arbiter.epoch(), b.hand.signal.token());
+        let outcome = b.hand.act(&mut b.work, scene, &Step { action: keys.clone(), expect: String::new() }, epoch, stop).unwrap();
+        is_refused(&b, &outcome);
+    }
+}
+
+#[test]
+fn nor_if_the_code_is_typed_while_a_card_is_open() {
+    let mut b = Bench::new(code_page());
+    b.is_answered.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (approvals, screen) = (b.hand.approvals.clone(), b.screen.clone());
+    b.hand.approvals.on_change(move || {
+        let Some(card) = approvals.card() else { return };
+        let (approvals, screen) = (approvals.clone(), screen.clone());
+        thread::spawn(move || {
+            approvals.shown(card.number);
+            types_the_code(&screen);
+            thread::sleep(helios_core::tunables::ALLOW_WAITS + Duration::from_millis(20));
+            approvals.answer(card.number, Answer::Once);
+        });
+    });
+    let outcome = b.act(click("e2")).unwrap();
+    is_refused(&b, &outcome);
+}
+
+/// Nor is it clicked again and again.
+#[test]
+fn nothing_is_followed_in_a_closed_window() {
+    let mut b = Bench::new(code_page());
+    types_the_code(&b.screen);
+    let scene = b.hand.read(&b.work.app).unwrap();
+    let mut sight = |_: &App, _: &helios_platform::WindowRef| unreachable!("nothing is looked at");
+    let (stop, action) = (b.hand.signal.token(), Action::ClickAt { x: 500, y: 500 });
+    let came = b.hand.keep_clicking(&mut b.work, scene, (&action, 5), stop, &mut sight, &|_, _, _| false).unwrap();
+    assert!(matches!(&came, follow::Followed::Not { why, .. } if why.contains("A sign-in is open")));
 }

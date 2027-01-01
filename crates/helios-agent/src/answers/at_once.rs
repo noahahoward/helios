@@ -494,6 +494,10 @@ impl Answers {
                     break;
                 }
             };
+            // A closed window is not planned for, and where only the user may go on, the slower way knows how to wait.
+            if seat.is_closed() || !done.is_empty() && seat.needs_user().is_some() {
+                break;
+            }
             let offers = if seat.scene().is_some() { seat.offers(false) } else { String::new() };
             self.has_seen(&format!("{window}{offers}"));
             seat.work.private = self.private();

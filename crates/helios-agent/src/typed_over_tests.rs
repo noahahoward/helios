@@ -251,3 +251,11 @@ fn another_conversation_opened_while_the_card_is_open_is_left_alone() {
     assert!(matches!(end, Phase::NotDone(_)), "{end:?}");
     assert_eq!(holds(&b, "Body"), "hello");
 }
+
+/// Also a field that only `needs_user` holds for a secret's: its window closes once it is filled.
+#[test]
+fn what_was_typed_into_a_field_for_a_code_is_not_remembered() {
+    let b = typed_over("code-field", vec![control(Role::TextArea, "Code", 0)], &["no", "no", "no"]);
+    assert_eq!(holds(&b, "Code"), "hello");
+    assert!(b.answers.screen.as_ref().unwrap().hand.typed_over.is_empty());
+}

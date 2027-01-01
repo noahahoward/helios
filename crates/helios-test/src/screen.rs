@@ -85,6 +85,8 @@ pub struct World {
     pub song: Option<(Instant, u32)>,
     /// Values are told as the reader tells them: one line, and cut. Only `whole_text` has all of it.
     pub cuts: bool,
+    /// Fields of these names do not say what they hold.
+    pub unreadable: Vec<String>,
     pub log: Vec<String>,
     /// What happens when a control with this name is pressed.
     pub on_press: Vec<(String, Change)>,
@@ -140,6 +142,7 @@ impl FakeScreen {
             default_button: None,
             menu_is_open: false,
             truncated: false,
+            skipped: false,
             is_unsure: false,
             has_vault: false,
         };
@@ -179,6 +182,7 @@ impl FakeScreen {
             beside: None,
             song: None,
             cuts: false,
+            unreadable: vec![],
             log: vec![],
             on_press: vec![],
             before_read: vec![],
@@ -315,7 +319,8 @@ impl ScreenReader for FakeScreen {
     fn whole_text(&self, element: &Element) -> Option<String> {
         let mut world = self.world();
         let is_field = matches!(element.role, Role::Field | Role::TextArea);
-        let found = world.very(element).filter(|found| is_field && found.role != Role::SecureField);
+        let is_mute = world.unreadable.iter().any(|one| one == name(element));
+        let found = world.very(element).filter(|found| is_field && found.role != Role::SecureField && !is_mute);
         found.map(|found| found.value.clone().unwrap_or_default())
     }
     fn window_named(&self, _: &App, title: &str) -> Option<Vec<Element>> {

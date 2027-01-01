@@ -248,6 +248,7 @@ pub fn screen(
         goes_along: Arc::new(move || settings.get(&helios_core::settings::POINTER_GOES_ALONG)),
         own_pid: std::process::id(),
         typed_over: Default::default(),
+        signed_in: Default::default(),
         allowance: helios_agent::Allowance::new(helios_mac::permissions()),
     };
     let finder = helios_agent::finder::Pointer::new(pointer(&finds_with).keeper().clone(), signal.clone());

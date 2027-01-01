@@ -15,6 +15,7 @@ use crate::{
     offers,
     scene::Scene,
 };
+use crate::{needs_user, sign_ins::CLOSED};
 use helios_actions::{Action, Choices, Group, Step, text::clean};
 use helios_core::{Epoch, ErrorCode, Hold, Problem, Result, StopToken, id::TaskId};
 use helios_fast::Takeover;
@@ -28,6 +29,7 @@ use std::{
 
 pub(crate) mod pointing;
 pub(crate) mod take_back;
+mod wait;
 
 /// As the pages of a scroll: less than one. No model can ask for it, whose pages begin at one.
 pub(crate) const A_BIT: u8 = 0;
@@ -240,6 +242,7 @@ impl Screen {
             default_button: None,
             menu_is_open: false,
             truncated: false,
+            skipped: false,
             is_unsure: false,
             has_vault: false,
         };
@@ -341,7 +344,7 @@ impl Screen {
         // A browser tells what is in its page only after it was asked to, and takes two seconds for it the first time. Nobody waits for that here: a
         // later glance finds the page.
         hand.stir(app);
-        let mut scene = hand.read(app).ok().filter(|scene| !scene.tree.has_vault && !scene.is_loading())?;
+        let mut scene = hand.read(app).ok().filter(|scene| !scene.tree.has_vault && !scene.is_closed && !scene.is_loading())?;
         scene.ids = Numbers::default().of(&scene);
         let words = in_words(&scene);
         Some((scene, words))
@@ -938,6 +941,7 @@ impl Seat<'_> {
             default_button: None,
             menu_is_open: false,
             truncated: false,
+            skipped: false,
             is_unsure: false,
             has_vault: false,
         };
@@ -1022,13 +1026,13 @@ impl Seat<'_> {
         let hand = &self.screen.hand;
         // The other browsers in a picture of the whole screen.
         let mut beside = vec![];
-        if let Some(sight) = self.sight.as_mut().filter(|_| !self.is_brief)
+        if let Some(sight) = self.sight.as_mut().filter(|_| !self.is_brief && !scene.is_closed)
             && hand.vault(&self.work.app) == Vault::No
             && !scene.tree.has_vault
         {
             // The display the window is on, or else the one with the pointer.
             let at = scene.tree.window.as_ref().map_or_else(|| hand.fingers.pointer(), |window| window.frame.center());
-            let display = hand.around.display_at(at).filter(|_| closer.as_deref() != Some("window"));
+            let display = hand.around.display_at(at).filter(|_| closer.as_deref() != Some("window") && !hand.signed_in.is_narrow(&hand.apps.running()));
             (scene.view, self.about_picture) = match display {
                 Some(display) => {
                     beside = hand.shown_browsers(display, self.work.app.pid);
@@ -1036,6 +1040,20 @@ impl Seat<'_> {
                 }
                 None => sight.see(&scene, since, &hand.arbiter),
             };
+        }
+        // A code may have been typed while the picture was made. Then the window is closed, and nothing is kept of what was read before.
+        if scene.view.is_some() && needs_user::lingers(&scene.tree.elements) {
+            let mut now = hand.read(&self.work.app)?;
+            if now.is_closed {
+                now.ids = self.numbers.of(&now);
+                (scene, self.about_picture) = (now, "");
+            }
+        }
+        if scene.is_closed {
+            if let Some(sight) = &mut self.sight {
+                sight.close();
+            }
+            (scene.view, self.about_picture) = (None, "");
         }
         // Also after the picture: a tab may have been changed while it was made.
         let vault = if scene.view.is_some() { hand.vault_now(&self.work.app) } else { hand.vault(&self.work.app) };
@@ -1050,7 +1068,7 @@ impl Seat<'_> {
             sight.close();
             (scene.view, self.about_picture) = (None, VAULT_OPEN);
         }
-        let mut words = in_words(&scene);
+        let mut words = if scene.is_closed { CLOSED.into() } else { in_words(&scene) };
         if closer.as_deref() == Some("screen") && scene.others.is_empty() {
             words += "The Dock and the menu bar could not be read.\n";
         }
@@ -1068,6 +1086,9 @@ impl Seat<'_> {
 
     /// What the app can do by its menus, in words for the model. All of it comes from the app.
     pub(crate) fn offers(&mut self, with_keys: bool) -> String {
+        if self.is_closed() {
+            return String::new(); // the menus can name its window
+        }
         self.commands = (self.work.app.pid, self.screen.commands(&self.work.app));
         in_menus(&self.work.app, &self.commands.1, with_keys)
     }
@@ -1160,6 +1181,11 @@ impl Seat<'_> {
         }
     }
 
+    /// Whether the window it has just looked at is closed to the model. See `sign_ins`.
+    pub(crate) fn is_closed(&self) -> bool {
+        self.scene().is_some_and(|scene| scene.is_closed)
+    }
+
     pub fn choices(&self) -> Option<Choices> {
         let own = |scene: &Scene| Choices {
             can_open_path: names_a_path(&self.work.by_user),
@@ -1167,7 +1193,7 @@ impl Seat<'_> {
             names_places: self.screen.finds_places(),
             ..scene.choices()
         };
-        self.now.as_ref().map(|(scene, ..)| own(scene))
+        self.now.as_ref().filter(|(scene, ..)| !scene.is_closed).map(|(scene, ..)| own(scene))
     }
 
     /// Which app it looks at, and how many controls it sees there.
@@ -1465,6 +1491,11 @@ impl Seat<'_> {
         let done_by_hand = hand.act_unless(&mut self.work, scene, step, (epoch, stop), has_doubts);
         match done_by_hand {
             Ok(mut outcome) => {
+                // The step has brought up a window of which nothing is told, also not by what came of it.
+                if outcome.scene.is_closed {
+                    let is_done = matches!(outcome.verdict, Verdict::Confirmed | Verdict::Unexpected);
+                    outcome.line = format!("{}: {}", if is_done { "done" } else { "not done" }, CLOSED.trim_end());
+                }
                 if let Some((at, view)) = pointed {
                     point::weigh(&mut outcome, &view, at);
                 }

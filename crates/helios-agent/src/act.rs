@@ -211,6 +211,8 @@ pub struct Hand {
     pub allowance: crate::Allowance,
     /// What was typed over last, so that it can be taken back.
     pub typed_over: crate::TypedOver,
+    /// Where it has waited for the user to sign in.
+    pub signed_in: crate::SignIns,
 }
 
 /// For the symbols of all other apps together, and so many of them at most.
@@ -218,6 +220,9 @@ const SYMBOLS_TAKE: Duration = Duration::from_millis(150);
 const MOST_SYMBOLS: usize = 20;
 
 /// Why something was not done, for the model.
+fn closed(scene: Scene) -> Outcome {
+    refused(scene, crate::sign_ins::CLOSED.trim_end())
+}
 fn refused(scene: Scene, why: impl Into<String>) -> Outcome {
     Outcome { verdict: Verdict::Refused, line: format!("not done: {}", why.into()), scene }
 }
@@ -308,7 +313,20 @@ impl Hand {
             return Err(Problem::new(ErrorCode::BlockedByRule));
         }
         let named = |tree| Scene { window: self.reader.window_read(app), ..Scene::new(tree) };
-        self.reader.read(app, LIMITS).map(named).map_err(|problem| {
+        // Every reading of a window comes this way, so a closed one is closed for whoever reads it.
+        let judged = |tree| {
+            let mut scene = named(tree);
+            // A field without a value is an empty one. Only a field that does not say what it holds counts as filled.
+            let secrets = crate::needs_user::secrets(&scene.tree.elements);
+            for (element, is_secret) in scene.tree.elements.iter_mut().zip(secrets) {
+                if is_secret && element.value.is_none() && element.role != Role::SecureField {
+                    element.value = self.reader.whole_text(element);
+                }
+            }
+            self.signed_in.judge(app, &mut scene);
+            scene
+        };
+        self.reader.read(app, LIMITS).map(judged).map_err(|problem| {
             // What macOS says about an app that has quit is of no use to anybody, and neither is what it says about one that hangs.
             if !self.apps.running().iter().any(|running| running.pid == app.pid) {
                 Problem::about(ErrorCode::AppQuit, &app.name)
@@ -463,14 +481,21 @@ impl Hand {
         }
         self.wake(app, stop)?;
         let scene = self.read(app)?;
+        let scene_closed = scene.is_closed;
         if (scene.is_loading() || scene.is_cut_off()) && self.calm(app, scene, stop)?.is_cut_off() {
             return Err(Problem::new(ErrorCode::TargetGone).because("the browser could not reach the page"));
+        }
+        if scene_closed {
+            return Ok(crate::sign_ins::CLOSED.into());
         }
         // What came while it was waited for may be a vault.
         if self.vault_now(app) == Vault::InFront {
             return Err(Problem::new(ErrorCode::VaultInFront));
         }
-        self.reader.page_text(app)?.filter(|text| !text.trim().is_empty()).ok_or_else(|| Problem::new(ErrorCode::TargetGone).because("no text in the page"))
+        let text = self.reader.page_text(app)?.filter(|text| !text.trim().is_empty());
+        let text = text.ok_or_else(|| Problem::new(ErrorCode::TargetGone).because("no text in the page"))?;
+        // A code may have been typed while the page was read.
+        Ok(if self.read(app)?.is_closed { crate::sign_ins::CLOSED.into() } else { text })
     }
 
     /// The first change is not the end of it: a page comes up piece by piece. Whoever judges it too early takes it for empty, and
@@ -645,6 +670,9 @@ impl Hand {
         if self.approvals.is_open() {
             return Err(Problem::new(ErrorCode::Stopped)); // nothing moves while the user is being asked
         }
+        if scene.is_closed && !matches!(action, Action::OpenApp(_)) {
+            return Ok(closed(scene));
+        }
         if let Action::OpenApp(name) = action
             && self.installed(name).is_none()
         {
@@ -697,6 +725,10 @@ impl Hand {
             } else {
                 self.again(work, &scene)?
             };
+            // It may have been filled since, also while a card was open.
+            if now.is_closed && !matches!(action, Action::OpenApp(_)) {
+                return Ok(closed(now));
+            }
             if let Err(why) = self.aim_again(&scene, &mut now) {
                 return Ok(refused(now, why));
             }
@@ -778,7 +810,7 @@ impl Hand {
         let mut outcome = self.look(work, &action, &step.expect, (&before, front, leaves_menu), stop);
         // Some apps, such as GarageBand, say yes to a press by name and do nothing. Then it is clicked like a person would do it.
         if first.level == Level::Low
-            && outcome.as_ref().is_ok_and(|outcome| outcome.verdict == Verdict::NoEffect)
+            && outcome.as_ref().is_ok_and(|outcome| outcome.verdict == Verdict::NoEffect && !outcome.scene.is_closed)
             && !work.wants_mouse.contains(&work.app.id)
             && self.may_click_instead(&now, &action)
             && self.arbiter.epoch() == epoch
@@ -937,7 +969,8 @@ impl Hand {
     fn again(&self, work: &Work, before: &Scene) -> Result<Scene> {
         let now = self.read(&work.app)?;
         if !point::is_same_screen(before, &now) {
-            return Ok(Scene { window: now.window, ..Scene::new(helios_platform::Tree { elements: vec![], ..now.tree }) }); // nothing in it is what was meant
+            let tree = helios_platform::Tree { elements: vec![], ..now.tree };
+            return Ok(Scene { window: now.window, is_closed: now.is_closed, ..Scene::new(tree) }); // nothing in it is what was meant
         }
         Ok(now)
     }

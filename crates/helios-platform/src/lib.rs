@@ -149,6 +149,9 @@ pub struct Tree {
     /// A menu is open. It takes every key, and its items are among the controls.
     pub menu_is_open: bool,
     pub truncated: bool,
+    /// Something of it was not listed because it is not on the screen: scrolled away, or rows that are out of sight. Not seeing a
+    /// thing then is no proof that it is not there.
+    pub skipped: bool,
     /// Whether it is a dialog, or whether a menu is open, could not be found out. The rules have to ask.
     pub is_unsure: bool,
     /// A vault in a frame of a page was left out. No picture may show this window.

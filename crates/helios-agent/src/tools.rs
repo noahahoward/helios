@@ -25,6 +25,8 @@ pub enum Tool {
     /// Works in an app: reads its window and acts in it.
     UseApp,
     Ask,
+    /// Gives mouse and keyboard back until the user has done what only they may do.
+    WaitForUser,
     Pointer,
     Volume,
     /// Moves a whole window.
@@ -224,6 +226,7 @@ pub enum Call {
     Search(String),
     UseApp(String),
     Ask(String),
+    WaitForUser,
     Pointer(Spot),
     Volume(Loud),
     Arrange {
@@ -260,6 +263,7 @@ impl Call {
             Call::Search(query) => format!("search {query}"),
             Call::UseApp(name) => format!("You worked in {name}"),
             Call::Ask(question) => format!("You asked the user \"{question}\""),
+            Call::WaitForUser => "wait_for_user".into(),
             Call::Pointer(to) => format!("move_pointer {}", to.word()),
             Call::Volume(to) => format!("set_volume {}", to.word()),
             Call::Arrange { app, to } => format!("move_window {app}: {}", to.word()),
@@ -288,6 +292,7 @@ impl Call {
     pub fn plain(&self) -> String {
         match self {
             Call::Answer(_) | Call::Ask(_) => "answer".into(),
+            Call::WaitForUser => "wait for you".into(),
             Call::Think(question) => format!("think about {question}"),
             Call::Calculate(what) => format!("calculate {what}"),
             Call::OpenApp(name) => format!("open {name}"),
@@ -373,6 +378,7 @@ impl Tool {
             // Asked without any list, every model writes "open_app" for both, so there is never more than one of the two.
             Tool::UseApp => "open_app",
             Tool::Ask => "ask",
+            Tool::WaitForUser => "wait_for_user",
             Tool::Pointer => "move_pointer",
             Tool::Volume => "set_volume",
             Tool::Arrange => "move_window",
@@ -403,6 +409,9 @@ impl Tool {
             Tool::OpenPage => "open_url (url) opens a web page for the user, beginning with https://, only if the user wants to see it. You cannot read it",
             Tool::UseApp => {
                 "open_app (name) opens an app or brings it to the front, shows you its window and lets you work in it: read, click, type. Only if the user wants that app, or to know or have done something there. name is the name of an app, never of a field, a button or a menu: for those use the app in front"
+            }
+            Tool::WaitForUser => {
+                "wait_for_user waits while the user signs in, types a password or a code, or passes a check that they are no robot, and then you go on. Use it instead of ask for these, and never type them yourself"
             }
             Tool::Ask => {
                 "ask (question) only while you work in an app and cannot go on: the user has to choose between things you see there, or to type a password. Never to ask what they want"
@@ -474,7 +483,7 @@ impl Tool {
             Tool::MoveFiles => &[("files", "filelist"), ("place", "folders"), ("folder", "part")],
             Tool::WriteFile => &[("name", "short"), ("place", "folders"), ("content", "content")],
             Tool::WriteMusic => &[("about", "short"), ("place", "folders")],
-            Tool::Undo => &[],
+            Tool::Undo | Tool::WaitForUser => &[],
             Tool::Think => &[("question", "long")],
             Tool::Draw => &[("marks", "marks")],
         }
@@ -685,6 +694,7 @@ pub fn parse(text: &str, tools: &[Tool]) -> Result<Reply> {
         Tool::Search => Call::Search(word("query")?),
         Tool::UseApp => Call::UseApp(word("name")?),
         Tool::Ask => Call::Ask(word("question")?),
+        Tool::WaitForUser => Call::WaitForUser,
         Tool::Volume => Call::Volume(Loud::read(&word("level")?).ok_or_else(|| bad("no such volume"))?),
         Tool::Pointer => {
             let to = word("to")?;

@@ -64,6 +64,10 @@ impl Hand {
         if self.approvals.is_open() {
             return Err(Problem::new(ErrorCode::Stopped));
         }
+        let closed = || not(crate::sign_ins::CLOSED.trim_end());
+        if scene.is_closed {
+            return closed();
+        }
         if let Err(why) = self.aim(&mut scene, first) {
             return not(&why);
         }
@@ -98,6 +102,9 @@ impl Hand {
             return not(&why);
         }
         let mut now = self.again(work, &scene)?;
+        if now.is_closed {
+            return closed();
+        }
         if let Err(why) = self.aim_again(&scene, &mut now) {
             return not(&why);
         }

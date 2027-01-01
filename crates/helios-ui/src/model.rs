@@ -844,6 +844,11 @@ impl Model {
 
     /// Also ends the pause after the user took the mouse, and after unlocking the screen.
     pub fn resume(&mut self) {
+        // "Go on" is also what is said to a task that waits for the user to sign in.
+        // Not while something holds: then the words only end that.
+        if let Some(runner) = self.runner.as_ref().filter(|_| !self.is_held() && self.takes_additions()) {
+            runner.go_on();
+        }
         self.let_go(Hold::Locked);
     }
 
@@ -1324,6 +1329,8 @@ mod tests {
         tokens: Mutex<Vec<StopToken>>,
         /// It has said its last word, and the news of that is still on the way.
         is_over: std::sync::atomic::AtomicBool,
+        /// How often it was told to go on.
+        went_on: std::sync::atomic::AtomicUsize,
         /// How often it was told to forget what it holds of the user's texts.
         forgot: std::sync::atomic::AtomicUsize,
     }
@@ -1362,9 +1369,23 @@ mod tests {
             self.added.lock().unwrap().push(addition);
             None
         }
+        fn go_on(&self) {
+            self.went_on.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
         fn forget(&self) {
             self.forgot.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
+    }
+
+    #[test]
+    fn go_on_reaches_the_running_task() {
+        let mut b = Bench::working();
+        b.model.resume();
+        assert_eq!(b.script.went_on.load(std::sync::atomic::Ordering::SeqCst), 1);
+        b.model.pause();
+        b.model.resume();
+        assert_eq!(b.script.went_on.load(std::sync::atomic::Ordering::SeqCst), 1, "that only ended the pause");
+        b.script.finish(None);
     }
 
     #[test]

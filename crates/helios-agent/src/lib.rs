@@ -30,6 +30,12 @@ pub mod history;
 pub mod journal;
 mod looks;
 mod musician;
+#[cfg(unix)]
+mod needs_user;
+#[cfg(unix)]
+mod sign_ins;
+#[cfg(unix)]
+pub use sign_ins::SignIns;
 pub mod net;
 mod offers;
 mod pages;
