@@ -191,7 +191,7 @@ fn declined(scene: Scene, why: impl Into<String>) -> Outcome {
 
 impl Hand {
     /// Not even looking is allowed there: a model would have the passwords in its text.
-    fn is_closed(&self, app: &App) -> bool {
+    pub(crate) fn is_closed(&self, app: &App) -> bool {
         (self.never_shown())(app.pid, &app.id.0)
     }
 

@@ -29,6 +29,10 @@ pub(crate) struct Deeds {
     has_found: bool,
     /// The user has said no to something, and nothing came of anything after that.
     pub is_declined: bool,
+    /// Something was marked on the screen.
+    pub has_drawn: bool,
+    /// And the user had asked for nothing but that, so a "done" is about the drawing.
+    only_shown: bool,
     /// What the user was told and what then failed.
     broken: Vec<&'static str>,
     /// Before the user changed their mind in the middle of it. It proves nothing for what they want now.
@@ -61,6 +65,8 @@ fn deed(call: &Call) -> Option<&'static str> {
         | Call::UseApp(_)
         | Call::Ask(_)
         | Call::Think(_)
+        // A drawing changes nothing. See `shown`.
+        | Call::Draw(_)
         | Call::FindFiles { .. } => None,
     }
 }
@@ -78,6 +84,11 @@ impl Deeds {
     /// The user wants something else from here on.
     pub fn begin_anew(&mut self) {
         *self = Self { had_changed: self.had_changed || self.has_changed, had_timer: self.had_timer || self.has_timer, ..Self::default() };
+    }
+
+    /// Something was drawn for the user. `is_all`: they wanted nothing else.
+    pub fn shown(&mut self, is_all: bool) {
+        (self.has_drawn, self.only_shown) = (true, is_all);
     }
 
     /// `was_told`: the user has heard that it is being done.
@@ -128,7 +139,9 @@ impl Deeds {
             None | Some(Claim::NotDone) => true,
             Some(Claim::Nothing) => self.broken.is_empty(),
             // "I have looked it up" is true as well, but not of a window: there it could just as well say that it has written.
-            Some(Claim::Done) => (self.has_changed || self.has_found && !self.has_looked) && !self.is_declined && self.broken.is_empty(),
+            Some(Claim::Done) => {
+                (self.has_changed || self.has_found && !self.has_looked || self.has_drawn && self.only_shown) && !self.is_declined && self.broken.is_empty()
+            }
             // Only a reminder still comes when the answer is given.
             Some(Claim::Will) => self.has_timer && self.broken.is_empty(),
         }

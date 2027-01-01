@@ -122,6 +122,27 @@ pub struct Sheet {
     pub items: Vec<Item>,
 }
 
+/// Looks where what a mark points at is now. None: it is gone. It may wait for the app it asks, so it never runs on the
+/// thread of the windows.
+pub type Look = Box<dyn FnMut() -> Option<Place> + Send>;
+
+/// One mark as a task asks for it.
+pub struct Pointed {
+    pub shape: Shape,
+    pub words: String,
+    /// Where it is when it is asked for.
+    pub at: Place,
+    pub look: Look,
+}
+
+/// How a task shows the user where something is. The windows belong to the thread of the interface, so this only hands over.
+pub trait Pointing: Send + Sync {
+    /// Takes the place of all marks that are up.
+    fn show(&self, marks: Vec<Pointed>);
+    fn clear(&self);
+    fn is_up(&self) -> bool;
+}
+
 /// The windows that show marks, one for each display.
 pub trait Slate {
     /// Shows these sheets and nothing else. With none, no window is left on the screen.

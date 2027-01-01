@@ -8,6 +8,7 @@ use helios_actions::{
 use helios_core::{ErrorCode, Json, Point, Problem, Rect, Result};
 use helios_platform::{
     files::{Place, Sort},
+    marks::{MOST_WORDS, Shape},
     window::Area,
 };
 use std::collections::HashSet;
@@ -48,6 +49,8 @@ pub enum Tool {
     Undo,
     /// Asks a stronger model for a plan.
     Think,
+    /// Marks something on the screen for the user, who asked to be shown. Nothing is pressed.
+    Draw,
 }
 
 /// What the user wants of the sound.
@@ -132,6 +135,63 @@ pub enum Change {
     Undo,
 }
 
+/// What one mark points at, as the model says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Where {
+    /// A control of the list, by its name and its id, as for a click.
+    Control { label: String, on: String },
+    /// A place in the picture, from 0 to 1000 each way.
+    Place { x: u16, y: u16 },
+}
+
+/// One mark the model wants. The number of a step is given by the program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wanted {
+    pub at: Where,
+    pub shape: Shape,
+    pub words: String,
+}
+
+/// So many marks in one reply.
+pub const MOST_DRAWN: usize = 6;
+const SHAPES: [(&str, Shape); 6] =
+    [("ring", Shape::Ring), ("box", Shape::Box), ("arrow", Shape::Arrow), ("underline", Shape::Underline), ("step", Shape::Step(0)), ("label", Shape::Label)];
+
+fn shape_word(shape: Shape) -> &'static str {
+    let same = |other: &Shape| std::mem::discriminant(other) == std::mem::discriminant(&shape);
+    SHAPES.iter().find(|(_, other)| same(other)).map_or("ring", |(word, _)| word)
+}
+
+fn wanted(json: &Json) -> Option<Wanted> {
+    let Json::Object(members) = json else { return None };
+    let text = |name: &str| json.get(name).and_then(Json::as_str);
+    let short = |name: &str| text(name).filter(|text| text.chars().count() <= MOST_WORDS).map(String::from);
+    let place = |name: &str| json.get(name).and_then(Json::as_int).and_then(|place| u16::try_from(place).ok()).filter(|place| *place <= 1000);
+    let at = if text("on").is_some() {
+        Where::Control { label: short("label")?, on: text("on").filter(|on| on.len() <= 8)?.into() }
+    } else {
+        Where::Place { x: place("x")?, y: place("y")? }
+    };
+    let own: &[&str] = if matches!(at, Where::Control { .. }) { &["label", "on"] } else { &["x", "y"] };
+    if !members.iter().all(|(name, _)| ["shape", "words"].contains(&name.as_str()) || own.contains(&name.as_str())) {
+        return None;
+    }
+    let shape = SHAPES.iter().find(|(word, _)| Some(*word) == text("shape"))?.1;
+    Some(Wanted { at, shape, words: short("words")? })
+}
+
+/// The rules of the list of marks. It points at what this window has.
+fn mark_rules(screen: &Choices) -> String {
+    let control = (!screen.any.is_empty()).then_some(r#""\"label\":" name-60 ",\"on\":" any-id"#);
+    let place = screen.can_point.then_some(r#""\"x\":" to-1000 ",\"y\":" to-1000"#);
+    let at = [control, place].into_iter().flatten().collect::<Vec<_>>().join(" | ");
+    let shapes = SHAPES.map(|(word, _)| format!("\"\\\"{word}\\\"\"")).join(" | ");
+    format!(
+        "marks ::= \"[\" mark (\",\" mark){{0,{}}} \"]\"\nmark ::= \"{{\" ({at}) \",\\\"shape\\\":\" shapes \",\\\"words\\\":\" text-60 \"}}\"\nshapes ::= {shapes}\n",
+        MOST_DRAWN - 1
+    )
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Call {
     Answer(String),
@@ -166,6 +226,7 @@ pub enum Call {
     },
     Change(Change),
     Think(String),
+    Draw(Vec<Wanted>),
 }
 
 impl Call {
@@ -194,6 +255,13 @@ impl Call {
             Call::Change(Change::Write { name, place, .. }) => format!("write_file {} {name}", place.word()),
             Call::Change(Change::Undo) => "undo_changes".into(),
             Call::Think(question) => format!("think {question}"),
+            Call::Draw(marks) => {
+                let one = |mark: &Wanted| match &mark.at {
+                    Where::Control { on, .. } => format!("{} at {on}", shape_word(mark.shape)),
+                    Where::Place { x, y } => format!("{} at {x} {y}", shape_word(mark.shape)),
+                };
+                format!("draw {}", marks.iter().map(one).collect::<Vec<_>>().join(", "))
+            }
         }
     }
 
@@ -222,6 +290,7 @@ impl Call {
             Call::Change(Change::Move { .. }) => "move the files".into(),
             Call::Change(Change::Write { .. }) => "write a file".into(),
             Call::Change(Change::Undo) => "undo the last change".into(),
+            Call::Draw(_) => "show it on the screen".into(),
         }
     }
 }
@@ -298,6 +367,7 @@ impl Tool {
             Tool::WriteFile => "write_file",
             Tool::Undo => "undo_changes",
             Tool::Think => "think",
+            Tool::Draw => "draw",
         }
     }
 
@@ -343,6 +413,9 @@ impl Tool {
             Tool::Pointer => {
                 "move_pointer (to) moves the user's mouse pointer or cursor to a part of the screen: top, bottom, left, right, middle, top left and so on. To move it onto a button or a link, work in the app instead"
             }
+            Tool::Draw => {
+                "draw (marks) shows the user where something is by drawing on their screen. Nothing is pressed. marks: up to 6, each with label and on as for click, or with x and y for what is only in the picture; shape: ring, box, arrow, underline, step or label; words: a few words to write beside it, or empty. Several steps go in their order with shape step. Then say it in words as well"
+            }
             Tool::Think => {
                 "think (question) asks a stronger and slower model for a plan or an answer. Only for a hard job: many steps, careful analysis, or when what you try does not work. question says what you need to know"
             }
@@ -378,6 +451,7 @@ impl Tool {
             Tool::WriteFile => &[("name", "short"), ("place", "folders"), ("content", "content")],
             Tool::Undo => &[],
             Tool::Think => &[("question", "long")],
+            Tool::Draw => &[("marks", "marks")],
         }
     }
 }
@@ -396,6 +470,10 @@ pub fn grammar(tools: &[Tool], screen: Option<&Choices>, files: &[usize]) -> Str
     if let Some(screen) = screen {
         rules += &format!("action ::= {}\n", screen.alternatives().join(" | "));
         rules += &(screen.then_rules() + &screen.rules());
+        // Only with its tool, as it names rules of this window.
+        if tools.contains(&Tool::Draw) {
+            rules += &mark_rules(screen);
+        }
     }
     rules += "short ::= \"\\\"\" char{1,120} \"\\\"\"\nlong ::= \"\\\"\" char{1,400} \"\\\"\"\nminutes ::= [1-9] [0-9]{0,3}\n";
     rules += &format!("claims ::= {}\n", Claim::ALL.map(|claim| format!("\"\\\"{}\\\"\"", claim.word())).join(" | "));
@@ -471,6 +549,9 @@ fn fits(json: &Json, tool: Tool) -> bool {
             (_, Some((_, "filelist"))) => value.as_str().is_some_and(|words| file_numbers(words).is_some()),
             (_, Some((_, "content"))) => value.as_str().is_some() && length <= MOST_WRITTEN,
             (_, Some((_, "part"))) => length <= 60,
+            (_, Some((_, "marks"))) => {
+                value.as_list().is_some_and(|marks| (1..=MOST_DRAWN).contains(&marks.len()) && marks.iter().all(|one| wanted(one).is_some()))
+            }
             (_, Some((_, "volumes"))) => value.as_str().is_some_and(|word| Loud::read(word).is_some()),
             (_, Some((_, "claims"))) => *value == Json::Null || value.as_str().is_some_and(|word| Claim::read(word).is_some()),
             (_, Some(_)) => true,
@@ -545,6 +626,10 @@ pub fn parse(text: &str, tools: &[Tool]) -> Result<Reply> {
             Call::Pointer(Spot::ALL.into_iter().find(|spot| spot.word() == to).ok_or_else(|| bad("no such place"))?)
         }
         Tool::Think => Call::Think(word("question")?),
+        Tool::Draw => {
+            let marks = json.get("marks").and_then(Json::as_list).and_then(|marks| marks.iter().map(wanted).collect());
+            Call::Draw(marks.ok_or_else(|| bad("no such mark"))?)
+        }
         Tool::Arrange => {
             let to = word("position")?;
             Call::Arrange { app: word("app")?, to: Area::ALL.into_iter().find(|area| area.word() == to).ok_or_else(|| bad("no such place"))? }
@@ -768,6 +853,37 @@ mod tests {
         assert!(call(r#""move_to_trash","file":"/etc/hosts""#).is_err(), "never a path");
         assert_eq!(call(r#""ask","question":"Which one?""#), Ok(Call::Ask("Which one?".into())));
         assert_eq!(call(r#""think","question":"How?""#), Ok(Call::Think("How?".into())));
+    }
+
+    #[test]
+    fn reads_marks_and_only_such_as_the_form_allows() {
+        let read = |marks: &str| parse(&format!(r#"{{"say":"","do":"draw","marks":[{marks}]}}"#), &[Tool::Draw]).map(|reply| reply.call);
+        let ring = r#"{"label":"Share","on":"e3","shape":"ring","words":"here"}"#;
+        let step = r#"{"x":10,"y":1000,"shape":"step","words":""}"#;
+        let wanted = vec![
+            Wanted { at: Where::Control { label: "Share".into(), on: "e3".into() }, shape: Shape::Ring, words: "here".into() },
+            Wanted { at: Where::Place { x: 10, y: 1000 }, shape: Shape::Step(0), words: String::new() },
+        ];
+        assert_eq!(read(&format!("{ring},{step}")), Ok(Call::Draw(wanted.clone())));
+        assert_eq!(Call::Draw(wanted).words(), "draw ring at e3, step at 10 1000", "no words of the screen");
+        for bad in [
+            String::new(),
+            [ring; 7].join(","),
+            ring.replace("ring", "star"),
+            ring.replace("\"on\":\"e3\"", "\"on\":3"),
+            step.replace("1000", "1001"),
+            ring.replace("}", ",\"x\":1}"),
+            ring.replace("here", &"x".repeat(MOST_WORDS + 1)),
+        ] {
+            assert!(read(&bad).is_err(), "{bad}");
+        }
+        let screen = Choices { any: vec!["e1".into(), "e3".into()], ..Choices::default() };
+        let rules = grammar(&[Tool::Answer, Tool::Draw], Some(&screen), &[]);
+        assert!(rules.contains(r#"mark ::= "{" ("\"label\":" name-60 ",\"on\":" any-id) ",\"shape\":" shapes ",\"words\":" text-60 "}""#), "{rules}");
+        assert!(rules.contains(r#"marks ::= "[" mark ("," mark){0,5} "]""#) && rules.contains(r#"shapes ::= "\"ring\"" | "\"box\"""#), "{rules}");
+        let seen = grammar(&[Tool::Draw], Some(&Choices { can_point: true, ..screen.clone() }), &[]);
+        assert!(seen.contains(r#"| "\"x\":" to-1000 ",\"y\":" to-1000)"#), "{seen}");
+        assert!(!grammar(&[Tool::Answer], Some(&screen), &[]).contains("marks"));
     }
 
     #[test]

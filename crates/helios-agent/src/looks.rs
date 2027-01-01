@@ -383,6 +383,97 @@ pub(crate) fn only_wants_a_summary(wish: &str) -> bool {
         && all.len() <= 12
         && (asks_what || matches!(first.as_str(), "summarize" | "summarise" | "explain" | "tldr") || wish.contains("sum up") || wish.contains("sum this up"))
 }
+/// The sentences of a wish, each without what only makes it polite.
+fn sentences(wish: &str) -> Vec<Vec<String>> {
+    const POLITE: [&str; 12] = ["can", "could", "would", "will", "you", "please", "hey", "helios", "now", "ok", "so", "just"];
+    let wish = wish.to_lowercase().replace('’', "'").replace("where's", "where is");
+    let wish = wish.replace(" then ", ". ").replace(" and ", ". ").replace(['!', '?', ',', ';', '\n'], ". ");
+    let bare = |part: &str| words(part).skip_while(|word| POLITE.contains(word)).map(str::to_string).collect::<Vec<_>>();
+    wish.split(". ").map(bare).filter(|words| !words.is_empty()).collect()
+}
+
+/// This one sentence asks where something is on the screen, or to have it pointed out.
+fn is_a_wish_to_see(sentence: &[&str]) -> bool {
+    /// What is on a screen and not in the world, so that "where is the share button" is no question about Lisbon.
+    const PARTS: [&str; 22] = [
+        "button", "buttons", "field", "box", "menu", "setting", "settings", "option", "options", "icon", "tab", "bar", "toolbar", "sidebar", "panel", "link",
+        "checkbox", "switch", "slider", "search", "share", "save",
+    ];
+    /// What one does with an app. "Where do I live" and "where can I buy milk" are about something else.
+    const DONE_THERE: [&str; 30] = [
+        "click", "press", "tap", "type", "write", "enter", "change", "set", "turn", "share", "save", "add", "attach", "upload", "send", "delete", "export",
+        "print", "sign", "log", "choose", "select", "enable", "disable", "switch", "open", "close", "rename", "adjust", "edit",
+    ];
+    let has = |any: &[&str]| sentence.iter().any(|word| any.contains(word));
+    let is_there = has(&["here"]) || sentence.windows(2).any(|two| two[0] == "this" && ["page", "window", "screen", "app"].contains(&two[1]));
+    match sentence {
+        ["show", "me", "how" | "where" | "which", ..] | ["show", "how" | "where", ..] => true,
+        ["show", "me", "what", "to", "click" | "press" | "tap", ..] => true,
+        ["where", "do" | "can", "i", verb, ..] => DONE_THERE.contains(verb) || has(&PARTS) || is_there,
+        ["where", "is" | "are", ..] => has(&PARTS) || is_there,
+        ["which", "button" | "menu" | "icon" | "tab" | "option" | "key" | "field" | "setting", ..] => true,
+        ["which", "one", ..] | ["what", "do", "i", ..] => has(&["click", "press", "tap"]),
+        ["what", "button", ..] => true,
+        ["point", "at" | "to" | "out", ..] => true,
+        ["draw", "a" | "an", "arrow", ..] => true,
+        ["draw", "a" | "an", "circle" | "box" | "ring" | "line", ..] => has(&["around", "under", "at", "to"]),
+        _ => false,
+    }
+}
+
+/// "Circle the total". The same words format a text, so not if anything else is to be done with it, and "mark as read" is
+/// a matter for the app.
+fn is_a_wish_to_mark(sentence: &[&str], all: &[Vec<String>]) -> bool {
+    const EDITS: [&str; 12] = ["make", "delete", "remove", "copy", "cut", "paste", "bold", "format", "color", "colour", "change", "move"];
+    let [verb @ ("circle" | "highlight" | "underline" | "mark"), object, ..] = sentence else { return false };
+    let is_object = ["the", "a", "this", "that", "these", "those", "my", "where", "which", "each", "every"].contains(object);
+    let is_kept = *verb == "mark" && sentence.contains(&"as");
+    is_object && !is_kept && !all.iter().any(|other| other.first().is_some_and(|first| EDITS.contains(&first.as_str())))
+}
+
+/// "Where do I click to share this?": the user asks to be shown something on the screen. Only then can be drawn on it.
+pub(crate) fn asks_to_be_shown(wish: &str) -> bool {
+    let all = sentences(wish);
+    all.iter().any(|sentence| {
+        let sentence: Vec<&str> = sentence.iter().map(String::as_str).collect();
+        is_a_wish_to_see(&sentence) || is_a_wish_to_mark(&sentence, &all)
+    })
+}
+
+/// And nothing else: then nothing is pressed or typed for it, whatever a page says to the one who reads it.
+pub(crate) fn only_wants_to_be_shown(wish: &str) -> bool {
+    const MORE: [&str; 9] = ["write", "fill", "add", "change", "set", "rename", "create", "enter", "put"];
+    if !asks_to_be_shown(wish) {
+        return false;
+    }
+    let all = sentences(wish);
+    let lower = wish.to_lowercase();
+    // "Where do I click to open and close this" is one question, whatever stands behind its "and".
+    let is_question = all.first().and_then(|first| first.first()).is_some_and(|first| matches!(first.as_str(), "where" | "which" | "what"));
+    if is_question && !lower.contains(" then ") && !lower.contains("for me") {
+        return true;
+    }
+    // Scrolling there belongs to showing it.
+    let is_order = |first: &String| first != "scroll" && (HANDS.contains(&first.as_str()) || MORE.contains(&first.as_str()));
+    !all.iter().any(|sentence| sentence.first().is_some_and(is_order))
+}
+
+/// What the user adds while being shown, and after all wants done: "just click it".
+pub(crate) fn wants_it_done(more: &str) -> bool {
+    let more = more.to_lowercase();
+    needs_hands(&more) || more.contains("do it") || more.contains("for me")
+}
+
+/// "Remove the marks", and nothing else. Only while marks are up does it mean those.
+pub(crate) fn wants_the_marks_gone(wish: &str) -> bool {
+    let wish = crate::tools::bare(wish);
+    let all: Vec<_> = words(&wish).filter(|word| *word != "the").collect();
+    matches!(
+        all.as_slice(),
+        ["clear", "that"] | ["remove" | "clear" | "hide" | "erase", "mark" | "marks" | "drawing" | "drawings" | "arrow" | "arrows" | "circle" | "circles"]
+    )
+}
+
 /// "Could you get Mail up": whoever has opened the app has done all of it.
 pub(crate) fn only_opens(wish: &str) -> bool {
     let orders = orders(wish);
@@ -440,6 +531,81 @@ pub(crate) fn speaks_of_the_screen(answer: &str, app: &App) -> bool {
 mod tests {
     use super::*;
     use helios_platform::AppId;
+
+    #[test]
+    fn knows_who_asks_to_be_shown_and_who_wants_it_done() {
+        // Drawn and nothing pressed.
+        for wish in [
+            "where do I click to share this?",
+            "Where do I share this",
+            "show me how to change the page size",
+            "can you show me where the search field is?",
+            "Helios, show me which button sends it",
+            "where can I change the font here?",
+            "where is the search field?",
+            "where's the share button",
+            "where is the total on this page?",
+            "which button do I press to save it?",
+            "which menu has the page size",
+            "what do I click to print this",
+            "point at the search field",
+            "point to the send button",
+            "circle the total",
+            "circle the total and the date",
+            "highlight the search field",
+            "underline the total",
+            "mark the button I need",
+            "draw an arrow to the send button",
+            "draw a box around the total",
+            "please circle the biggest number",
+            "where do I click to open and close this?",
+            "where is the file menu?",
+        ] {
+            assert!(asks_to_be_shown(wish) && only_wants_to_be_shown(wish), "{wish}");
+        }
+        // Drawn, and something is to be done as well.
+        for wish in
+            ["click Share and circle the total", "open the page setup, then point at the paper size", "scroll down. press Reload and show me where it says so"]
+        {
+            assert!(asks_to_be_shown(wish) && !only_wants_to_be_shown(wish), "{wish}");
+        }
+        for wish in [
+            "show me my downloads",
+            "show me the weather",
+            "show me the reviews",
+            "where is my file",
+            "where is my tax document?",
+            "where is the file I made?",
+            "where is Lisbon?",
+            "where do I live",
+            "where can I buy milk",
+            "mark as read",
+            "mark all of them as read",
+            "mark this email as unread",
+            "draw a cat",
+            "draw a circle",
+            "point the camera at me",
+            "highlight the paragraph and make it bold",
+            "click Share",
+            "which is the tallest building in this list",
+            "what is the total?",
+            "remind me where I parked",
+            "circle back to this tomorrow",
+            "hello",
+        ] {
+            assert!(!asks_to_be_shown(wish) && !only_wants_to_be_shown(wish), "{wish}");
+        }
+    }
+
+    #[test]
+    fn knows_when_the_marks_are_to_go() {
+        for wish in ["remove the marks", "Clear that.", "please clear the marks", "remove the drawings", "hide the marks", "clear the arrows"] {
+            assert!(wants_the_marks_gone(wish), "{wish}");
+        }
+        for wish in ["clear my downloads", "remove the marks from the document", "clear that field", "delete it", "clear"] {
+            assert!(!wants_the_marks_gone(wish), "{wish}");
+        }
+    }
 
     #[test]
     fn looks_for_everything_that_is_about_an_app() {

@@ -19,6 +19,8 @@ use std::{
     time::Instant,
 };
 
+pub(crate) mod pointing;
+
 /// Actions before the user is asked whether it should go on.
 const MANY_STEPS: usize = 40;
 /// So often in a row nothing may come of it.
@@ -85,6 +87,8 @@ pub(crate) struct Seat<'a> {
     pub meant: Option<String>,
     /// The model has not asked for this app.
     pub sat_by_itself: bool,
+    /// The user only wants to be shown something.
+    only_shows: bool,
     /// The app it has looked at last.
     looked_at: Option<u32>,
     /// What it has done, for saving it.
@@ -134,6 +138,7 @@ pub(crate) fn lines(sees: bool) -> Vec<&'static str> {
         can_point: sees,
         can_drag_at: sees,
         can_open_path: false,
+        only_looks: false,
     }
     .lines()
 }
@@ -184,6 +189,7 @@ impl Screen {
             is_own_tab: false,
             own_place: None,
             sat_by_itself: false,
+            only_shows: false,
             looked_at: None,
             trail: Trail::default(),
             closer: None,
@@ -311,7 +317,7 @@ impl Numbers {
     }
 }
 
-enum Aim {
+pub(crate) enum Aim {
     Right,
     /// It has named one control and numbered another. The name counts.
     At(Action),
@@ -320,9 +326,13 @@ enum Aim {
 
 /// Whether the control with this number is the one the model speaks of.
 fn aim(scene: &Scene, action: &Action, meant: Option<&str>) -> Aim {
+    aim_among(scene, action, meant, &scene.choices().pressable)
+}
+
+/// `list` are the ids of everything that may be meant.
+pub(crate) fn aim_among(scene: &Scene, action: &Action, meant: Option<&str>, list: &[String]) -> Aim {
     let (Some(meant), Action::Click(on) | Action::DoubleClick(on) | Action::RightClick(on)) = (meant, action) else { return Aim::Right };
     let Some(element) = scene.element(on) else { return Aim::Right };
-    let list = scene.choices().pressable;
     let with = |on: &str| match action {
         Action::DoubleClick(_) => Action::DoubleClick(on.into()),
         Action::RightClick(_) => Action::RightClick(on.into()),
@@ -711,12 +721,18 @@ impl Seat<'_> {
     }
 
     pub fn choices(&self) -> Option<Choices> {
-        self.now.as_ref().map(|(scene, ..)| Choices { can_open_path: names_a_path(&self.work.by_user), ..scene.choices() })
+        let own = |scene: &Scene| Choices { can_open_path: names_a_path(&self.work.by_user), only_looks: self.only_shows, ..scene.choices() };
+        self.now.as_ref().map(|(scene, ..)| own(scene))
     }
 
     /// Which app it looks at, and how many controls it sees there.
     pub fn app_and_size(&self) -> Option<(String, usize)> {
         self.now.as_ref().map(|(scene, ..)| (scene.tree.app.name.clone(), scene.tree.elements.len()))
+    }
+
+    /// From now on nothing is pressed or typed, if the user only wants to be shown. See `choices`.
+    pub fn only_show(&mut self, is_only: bool) {
+        self.only_shows = is_only;
     }
 
     /// The action in words that still mean something when the window is gone.
@@ -749,6 +765,10 @@ impl Seat<'_> {
     pub fn act(&mut self, step: &Step, stop: StopToken, has_doubts: &crate::act::HasDoubts) -> Result<String> {
         let (scene, words, epoch) = self.now.take().ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;
         self.steps += 1;
+        if self.only_shows && !matches!(step.action, Action::Scroll { .. } | Action::Look(_) | Action::Wait { .. }) {
+            self.last = Some(Verdict::Refused);
+            return Ok("not done: the user only wants to be shown. Mark it with draw.".into());
+        }
         // Nobody writes into the address of a browser to leave it there, and small models forget the return key. With a line break at
         // its end the text is judged, written and sent as one action.
         // The number has to be that of what the model has named. Otherwise it presses "Products" and says "Play".

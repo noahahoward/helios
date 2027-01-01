@@ -409,3 +409,29 @@ fn nothing_is_saved_beside_a_password_field_or_after_the_user_took_over() {
     assert_eq!(b.last("pause the video"), done("Done."));
     assert_eq!((b.screen.log().len(), saved(&b).as_str()), (1, ""));
 }
+
+/// Nothing at all can be pressed for such words, also if the very same words have pressed something before.
+#[test]
+fn a_saved_action_is_not_done_for_who_only_asks_where() {
+    let click = does(r#""do":"click","on":"e1""#);
+    let circle = r#"{"say":"","do":"draw","marks":[{"label":"Pause","on":"e1","shape":"ring","words":""}]}"#;
+    let mut b = Bench::new("habit-shown", vec![], &[USE, &click, &says_done(), circle, &says("There.")]);
+    film(&b);
+    // Saved while nothing could be drawn.
+    assert_eq!(b.last("Highlight the pause button, please."), done("Done."));
+    assert_eq!(b.screen.log(), ["press pause (k)"]);
+    assert!(saved(&b).contains("highlight pause button"), "{}", saved(&b));
+    b.screen.world().tree.elements[0] = player("Pause (k)");
+    Arc::get_mut(&mut b.answers).unwrap().pointing = Some(Arc::new(NoMarks));
+    b.last("highlight the pause button");
+    assert!(b.screen.log().is_empty(), "not pressed again");
+}
+
+struct NoMarks;
+impl helios_platform::marks::Pointing for NoMarks {
+    fn show(&self, _: Vec<helios_platform::marks::Pointed>) {}
+    fn clear(&self) {}
+    fn is_up(&self) -> bool {
+        false
+    }
+}

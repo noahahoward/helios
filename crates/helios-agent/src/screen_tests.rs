@@ -167,6 +167,8 @@ mod files;
 mod habits;
 #[path = "picture_tests.rs"]
 mod pictures;
+#[path = "pointing_tests.rs"]
+mod pointing;
 
 const USE: &str = r#"{"say":"","do":"open_app","name":"TextEdit"}"#;
 const CLICK: &str = r#"{"say":"Making it bold.","do":"click","on":"e1","expect":""}"#;

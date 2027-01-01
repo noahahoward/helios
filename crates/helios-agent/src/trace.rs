@@ -35,7 +35,7 @@ kinds! {
     Read "read", Click "click", Write "write", Press "press", Scroll "scroll", Drag "drag", Choose "choose", Point "point",
     Open "open", Use "use", Page "page", Search "search", Calculate "calculate", Reminder "reminder", Note "note", Volume "volume",
     Window "window", Watch "watch", Play "play", Find "find", OpenFile "open-file", ShowFile "show-file", Trash "trash",
-    Rename "rename", Move "move", NewFile "new-file", Undo "undo", Ask "ask", Plan "plan",
+    Rename "rename", Move "move", NewFile "new-file", Undo "undo", Ask "ask", Plan "plan", Show "show",
 }
 
 /// How a step ended. A step whose result nobody knows did not work.
@@ -210,6 +210,9 @@ fn phrase(kind: Kind, name: &str, count: usize, tense: Tense) -> String {
         Kind::Undo => format!("{} {}", verb("undid", "undoing"), things("a change", "changes")),
         Kind::Ask => format!("{} you{often}", verb("asked", "asking")),
         Kind::Plan => format!("{} for a plan", verb("asked", "asking")),
+        // `name` is what was shown, and only if the user has said it: nothing from the screen stands here.
+        Kind::Show if name.is_empty() => format!("{} you where", verb("showed", "showing")),
+        Kind::Show => format!("{} you where: {name}", verb("showed", "showing")),
     }
 }
 

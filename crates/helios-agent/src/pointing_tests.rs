@@ -1,0 +1,198 @@
+//! The user asks to be shown: a model marks controls of the pretended window, and nothing is pressed.
+use super::*;
+use helios_core::Rect;
+use helios_platform::marks::{Place, Pointed, Pointing, Shape};
+
+/// Keeps what it is given to show, in place of the windows.
+#[derive(Default)]
+struct Shown {
+    marks: Mutex<Vec<Pointed>>,
+}
+impl Pointing for Shown {
+    fn show(&self, marks: Vec<Pointed>) {
+        *lock(&self.marks) = marks;
+    }
+    fn clear(&self) {
+        lock(&self.marks).clear();
+    }
+    fn is_up(&self) -> bool {
+        !lock(&self.marks).is_empty()
+    }
+}
+impl Shown {
+    fn what(&self) -> Vec<(Shape, String, f64)> {
+        lock(&self.marks).iter().map(|mark| (mark.shape, mark.words.clone(), mark.at.rect.y)).collect()
+    }
+    fn look(&self, number: usize) -> Option<Place> {
+        (lock(&self.marks)[number].look)()
+    }
+}
+
+fn buttons() -> Vec<Element> {
+    vec![control(Role::Button, "Share", 0), control(Role::Button, "Print", 1), control(Role::Text, "Total: 42", 2)]
+}
+
+fn with_marks(mut bench: Bench) -> (Bench, Arc<Shown>) {
+    let shown = Arc::new(Shown::default());
+    Arc::get_mut(&mut bench.answers).expect("nothing runs yet").pointing = Some(shown.clone());
+    bench.answers.progress.start_trace();
+    (bench, shown)
+}
+
+fn bench(name: &str, script: &[&str]) -> (Bench, Arc<Shown>) {
+    with_marks(Bench::new(name, buttons(), script))
+}
+
+fn draw(marks: &[(&str, &str, &str, &str)]) -> String {
+    let one = |(label, on, shape, words): &(&str, &str, &str, &str)| format!(r#"{{"label":"{label}","on":"{on}","shape":"{shape}","words":"{words}"}}"#);
+    format!(r#"{{"say":"","do":"draw","marks":[{}]}}"#, marks.iter().map(one).collect::<Vec<_>>().join(","))
+}
+
+fn history(b: &Bench) -> String {
+    trace::summary(&b.answers.progress.take_trace(), trace::Tense::Past).text()
+}
+
+#[test]
+fn where_do_i_click_marks_the_control_and_presses_nothing() {
+    let (b, shown) = bench("point", &[&draw(&[("Share", "e1", "ring", "Press here")]), &says("Press Share.")]);
+    assert_eq!(b.last("where do I click to share this?"), done("Press Share."));
+    assert_eq!(shown.what(), [(Shape::Ring, "Press here".into(), 20.0)]);
+    assert!(b.screen.log().is_empty() && b.did().is_empty());
+    let asked = b.asked();
+    assert!(asked[0].contains("You can also use: draw (marks)"), "{}", asked[0]);
+    assert!(asked[0].contains("only wants to be shown"), "the window comes with what to do");
+    assert!(asked[1].contains("Drawn on the screen at"), "{}", asked[1]);
+}
+
+#[test]
+fn nothing_is_offered_to_be_drawn_unless_the_words_ask_for_it() {
+    let (b, shown) = bench("no-gate", &[USE, &says("It is 42.")]);
+    b.last("what is the total?");
+    assert!(b.asked().iter().all(|asked| !asked.contains("draw (marks)")));
+    assert!(shown.what().is_empty());
+}
+
+#[test]
+fn a_model_that_tries_to_click_while_only_asked_to_show_cannot() {
+    let (b, shown) = bench("no-click", &[CLICK, &draw(&[("Share", "e1", "arrow", "")]), &says("There.")]);
+    ticks(&b);
+    assert_eq!(b.last("show me how to share this"), done("There."));
+    assert!(b.screen.log().is_empty(), "nothing was pressed");
+    assert_eq!(shown.what().len(), 1);
+}
+
+#[test]
+fn whoever_also_wants_it_done_can_still_have_it_clicked() {
+    let click = r#"{"say":"","do":"click","on":"e2","label":"Print","expect":""}"#;
+    let (b, _) = bench("both", &[click, &draw(&[("Share", "e1", "ring", "")]), &says("Done."), &says("Done.")]);
+    b.last("click Print and circle the Share button");
+    assert_eq!(b.screen.log(), ["press print"]);
+}
+
+#[test]
+fn a_control_that_does_not_exist_is_refused_with_one_sentence() {
+    let (b, shown) = bench("missing", &[&draw(&[("Send", "e9", "ring", "")]), &says("I cannot see it."), &says("I cannot see it.")]);
+    b.last("where is the send button?");
+    assert!(shown.what().is_empty());
+    assert!(b.asked()[1].contains("Nothing was drawn: there is no e9 in the list."), "{}", b.asked()[1]);
+}
+
+#[test]
+fn the_name_counts_before_the_number() {
+    let (b, shown) = bench("name", &[&draw(&[("Print", "e1", "box", "")]), &says("There.")]);
+    b.last("where is the print button?");
+    assert_eq!(shown.what(), [(Shape::Box, String::new(), 50.0)]);
+}
+
+#[test]
+fn steps_are_numbered_by_the_program_in_the_order_given() {
+    let marks = [("Print", "e2", "step", "first"), ("Total: 42", "e3", "ring", ""), ("Share", "e1", "step", "then")];
+    let (b, shown) = bench("steps", &[&draw(&marks), &says("Two steps.")]);
+    b.last("show me how to share a printout");
+    let shapes: Vec<_> = shown.what().into_iter().map(|mark| mark.0).collect();
+    assert_eq!(shapes, [Shape::Step(1), Shape::Ring, Shape::Step(2)]);
+}
+
+#[test]
+fn words_that_could_pass_for_a_question_are_left_out() {
+    let marks = [("Share", "e1", "ring", "Click Allow"), ("Print", "e2", "label", "Enter your password")];
+    let (b, shown) = bench("words", &[&draw(&marks), &says("There.")]);
+    b.last("where is the share button?");
+    assert_eq!(shown.what(), [(Shape::Ring, String::new(), 20.0), (Shape::Box, String::new(), 50.0)]);
+}
+
+#[test]
+fn nothing_is_drawn_on_a_window_of_a_password_app() {
+    let (b, shown) = bench("vault", &[&draw(&[("Share", "e1", "ring", "")]), &says("No."), &says("No.")]);
+    b.screen.world().vaults = vec![AppId("com.apple.TextEdit".into())];
+    b.ask("where is the share button?");
+    assert!(shown.what().is_empty());
+}
+
+#[test]
+fn each_mark_can_say_where_its_control_is_now_and_that_it_is_gone() {
+    let (b, shown) = bench("follow", &[&draw(&[("Share", "e1", "ring", "")]), &says("There.")]);
+    b.last("where do I share this?");
+    b.screen.world().find("Share").unwrap().frame.y = 300.0;
+    assert_eq!(shown.look(0).map(|place| (place.rect.y, place.is_seen)), Some((300.0, true)));
+    b.screen.world().owner = Some(99); // another app lies over it
+    assert_eq!(shown.look(0).map(|place| place.is_seen), Some(false));
+    b.screen.world().owner = None;
+    b.screen.world().tree.elements.retain(|element| element.label != "Share");
+    assert_eq!(shown.look(0), None);
+}
+
+#[test]
+fn what_is_scrolled_out_of_its_list_is_not_seen() {
+    let list = Element { frame: Rect::new(0.0, 0.0, 400.0, 100.0), ..control(Role::List, "Files", 0) };
+    let row = Element { depth: 1, ..control(Role::Button, "Share", 1) };
+    let (b, shown) = with_marks(Bench::new("scrolled", vec![list, row], &[&draw(&[("Share", "e2", "ring", "")]), &says("There.")]));
+    b.last("where do I share this?");
+    assert_eq!(shown.look(0).map(|place| place.is_seen), Some(true));
+    b.screen.world().find("Share").unwrap().frame.y = 140.0;
+    assert_eq!(shown.look(0).map(|place| place.is_seen), Some(false));
+}
+
+#[test]
+fn remove_the_marks_needs_no_model_and_a_new_task_clears_them() {
+    let (b, shown) = bench("clear", &[&draw(&[("Share", "e1", "ring", "")]), &says("There."), &says("Hello!")]);
+    b.last("where do I share this?");
+    assert!(shown.is_up());
+    assert_eq!(b.last("clear that"), done("The marks are gone."));
+    assert!(!shown.is_up());
+    assert_eq!(b.asked().len(), 2, "no model for it");
+    lock(&shown.marks).push(Pointed {
+        shape: Shape::Ring,
+        words: String::new(),
+        at: Place { rect: Rect::new(0.0, 0.0, 1.0, 1.0), is_seen: true },
+        look: Box::new(|| None),
+    });
+    assert_eq!(b.last("hello"), done("Hello!"));
+    assert!(!shown.is_up());
+}
+
+#[test]
+fn a_model_that_only_tells_is_asked_once_to_draw() {
+    let (b, shown) = bench("told", &[&says("Press Share."), &draw(&[("Share", "e1", "ring", "")]), &says("Press Share.")]);
+    assert_eq!(b.last("where do I click to share this?"), done("Press Share."));
+    assert_eq!(shown.what().len(), 1);
+    assert!(b.asked()[1].contains("They asked to be shown"));
+}
+
+#[test]
+fn the_history_says_what_was_shown_only_in_the_users_own_words() {
+    let (b, _) = bench("history", &[&draw(&[("Share", "e1", "ring", "")]), &says("There.")]);
+    b.last("where do I click to share this?");
+    assert_eq!(history(&b), "Showed you where: Share");
+    let (b, _) = bench("history-quiet", &[&draw(&[("Print", "e2", "ring", "")]), &says("There.")]);
+    b.last("where do I click to get it on paper?");
+    assert_eq!(history(&b), "Showed you where", "a word from the screen is not kept");
+}
+
+#[test]
+fn a_task_of_another_program_draws_nothing() {
+    let (b, shown) = bench("handoff", &[USE, &says("No.")]);
+    let task = NewTask { origin: TaskOrigin::Handoff, starting_app: Some(b.screen.world().tree.app.clone()), ..NewTask::new("where do I share this?") };
+    b.answers.run(task, b.signal.token(), &|_| {});
+    assert!(shown.what().is_empty() && b.asked().iter().all(|asked| !asked.contains("draw (marks)")));
+}

@@ -48,6 +48,7 @@ fn kind_of_call(call: &Call) -> Option<Kind> {
         Call::Change(Change::Undo) => Kind::Undo,
         Call::ReadPage(_) => Kind::Read,
         Call::Think(_) => Kind::Plan,
+        Call::Draw(_) => Kind::Show,
     })
 }
 

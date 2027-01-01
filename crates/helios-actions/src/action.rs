@@ -56,6 +56,8 @@ pub struct Choices {
     pub can_drag_at: bool,
     /// The user has named a path. Otherwise a model only makes one up.
     pub can_open_path: bool,
+    /// The user only wants to be shown something. Nothing that presses, types or moves the pointer is there to choose.
+    pub only_looks: bool,
 }
 
 /// Its word, its fields with the names of their rules, and its line in the instructions.
@@ -133,7 +135,8 @@ impl Choices {
             (self.can_point, CLICK_AT),
             (self.can_drag_at, DRAG_AT),
         ];
-        offered.into_iter().filter(|(is_offered, _)| *is_offered).map(|(_, row)| row).collect()
+        let changes_nothing = |row: &Row| !self.only_looks || [SCROLL.0, LOOK.0, WAIT.0].contains(&row.0);
+        offered.into_iter().filter(|(is_offered, row)| *is_offered && changes_nothing(row)).map(|(_, row)| row).collect()
     }
 
     /// One line for each, for the instructions.
@@ -161,6 +164,9 @@ impl Choices {
             format!("\"\\\"{word}\\\"\" {}", fields.join(" "))
         };
         let known = self.rows().into_iter().filter(|(word, ..)| THEN.contains(word)).map(row).collect::<Vec<_>>().join(" | ");
+        if known.is_empty() {
+            return "then ::= \"\"\n".into();
+        }
         format!("then ::= (\",\\\"then\\\":[\" next (\",\" next){{0,2}} \"]\")?\nnext ::= \"{{\\\"do\\\":\" ({known}) \"}}\"\n")
     }
     /// The further actions of a reply, each as it was written. They are read one by one, for the window as it is then.
@@ -267,11 +273,26 @@ mod tests {
             can_point: true,
             can_drag_at: true,
             can_open_path: true,
+            only_looks: false,
         }
     }
     fn read(choices: &Choices, fields: &str) -> Option<Step> {
         let json = Json::parse(format!("{{\"say\":\"x\",{fields},\"expect\":\"Saved\"}}").as_bytes()).unwrap();
         choices.read(&json).unwrap().ok()
+    }
+
+    #[test]
+    fn who_only_looks_can_scroll_and_nothing_that_presses_or_types() {
+        let shown = Choices { only_looks: true, ..all() };
+        assert_eq!(shown.rows().iter().map(|row| row.0).collect::<Vec<_>>(), ["scroll", "look", "wait"]);
+        for fields in [r#""do":"click","on":"e1""#, r#""do":"press","keys":"return","times":1"#, r#""do":"hover","on":"e1""#, r#""do":"click_at","x":1,"y":1"#]
+        {
+            assert_eq!(read(&shown, fields), None, "{fields}");
+        }
+        assert!(read(&shown, r#""do":"scroll","on":"e4","to":"down","pages":1"#).is_some());
+        // Nothing to scroll: what may follow is nothing, and the rule for it is still whole.
+        let still = Choices { scrollable: vec![], ..shown };
+        assert_eq!(still.then_rules(), "then ::= \"\"\n");
     }
 
     #[test]
