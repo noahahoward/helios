@@ -62,6 +62,8 @@ pub use overlay::MacOverlay;
 pub use pdf::MacPdfs;
 pub use permissions::permissions;
 pub use reader::MacReader;
+#[cfg(debug_assertions)]
+pub use reader::attributes;
 pub use secrets::Keychain;
 pub use session::MacSession;
 pub use shortcuts::MacShortcuts;

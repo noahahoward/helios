@@ -198,6 +198,11 @@ fn running(id: &str) -> Option<App> {
     MacApps.running().into_iter().find(|app| app.id.0 == id)
 }
 
+/// Finder tells of the desktop as of a window.
+fn is_the_desktop(title: &str) -> bool {
+    title.is_empty() || title.eq_ignore_ascii_case("desktop")
+}
+
 /// The window of this app in front. None if it shows none.
 fn window_of(id: &str) -> Option<helios_platform::WindowRef> {
     running(id).and_then(|app| MacReader::default().read(&app, LIMITS).ok()).and_then(|tree| tree.window)
@@ -318,7 +323,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
                 Some("its file is there already")
             } else if case.apps.iter().any(|id| !helios_mac::permissions().may_control(&AppId((*id).into()))) {
                 Some("Helios may not use one of its apps yet")
-            } else if case.apps.contains(&FINDER) && window_of(FINDER).is_some_and(|window| !window.title.is_empty()) {
+            } else if case.apps.contains(&FINDER) && window_of(FINDER).is_some_and(|window| !is_the_desktop(&window.title)) {
                 Some("a Finder window is open, and that belongs to the user")
             } else {
                 None

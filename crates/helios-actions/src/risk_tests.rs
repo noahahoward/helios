@@ -1306,6 +1306,16 @@ fn a_robot_check_is_never_passed_by_helios() {
     // Other controls of the same form stay free.
     assert_ne!(level(click(), of(Role::Button, "Help"), near), Level::Never);
     assert_ne!(level(Action::Type { on: "e1".into(), text: "Ada".into(), replace: true }, field("Name"), near), Level::Never);
+    // A picture with a harmless name is taken hold of, and what it is for stands beside it. A real control beside such words stays free.
+    let button = leak(button("Save").unwrap());
+    let taken = |facts: &mut Facts| {
+        beside(facts);
+        facts.end = Some(button);
+    };
+    let drag = Action::DragAt { from: (1, 1), to: (2, 2) };
+    assert_eq!(level(drag.clone(), of(Role::Image, "puzzle"), beside), Level::Never);
+    assert_eq!(assessed("com.google.Chrome", drag.clone(), of(Role::Image, "puzzle"), taken).level, Level::Never);
+    assert_ne!(level(drag, of(Role::Button, "Help"), beside), Level::Never);
     // Something to read or watch about robots, and a control with a name of its own that only stands beside such words.
     for (role, label) in [
         (Role::Link, "How sites verify you: an article"),

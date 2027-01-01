@@ -254,6 +254,8 @@ unsafe extern "C" {
     pub fn AXUIElementCopyAttributeValues(element: Ref, name: Ref, first: isize, most: isize, values: *mut Ref) -> i32;
     pub fn AXUIElementGetAttributeValueCount(element: Ref, name: Ref, count: *mut isize) -> i32;
     pub fn AXUIElementCopyActionNames(element: Ref, names: *mut Ref) -> i32;
+    #[cfg(debug_assertions)]
+    pub fn AXUIElementCopyAttributeNames(element: Ref, names: *mut Ref) -> i32;
     pub fn AXUIElementPerformAction(element: Ref, name: Ref) -> i32;
     pub fn AXUIElementSetAttributeValue(element: Ref, name: Ref, value: Ref) -> i32;
     pub fn AXUIElementCopyElementAtPosition(app: Ref, x: f32, y: f32, element: *mut Ref) -> i32;

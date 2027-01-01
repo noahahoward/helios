@@ -826,6 +826,8 @@ fn passes_for_a_person(facts: &Facts, effects: &[Effect]) -> bool {
     let is_drawn_on = facts.target.is_none_or(|target| !is_known_control(target));
     facts.drawn_at_end.iter().any(|text| claims(text))
         || is_drawn_on && facts.drawn.is_some_and(claims)
+        // Taken hold of, it may be a handle for what stands beside it.
+        || is_drawn_on && matches!(facts.action, Action::DragAt { .. }) && facts.drawn_around.iter().any(|text| claims(text))
         || facts.target.into_iter().chain(facts.end).any(is_target)
         || effects.iter().any(is_pressed)
         || is_beside && beside.into_iter().any(claims)

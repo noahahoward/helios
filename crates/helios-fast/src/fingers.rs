@@ -164,7 +164,8 @@ impl Fingers {
         for step in 1..=DRAG_STEPS {
             grip.leaves_it_to_a_hand(&mut pull, last)?;
             let part = f64::from(step) / f64::from(DRAG_STEPS);
-            last = Point { x: from.x + x * part, y: from.y + y * part };
+            // Exactly there at the end, and not a hair beside it.
+            last = if step == DRAG_STEPS { to } else { Point { x: from.x + x * part, y: from.y + y * part } };
             grip.move_to(last)?;
             grip.wait(time / DRAG_STEPS)?;
         }
@@ -454,6 +455,19 @@ mod tests {
         input.log();
         assert_eq!(fingers.let_go(), 0);
         assert_eq!(input.log(), Vec::<String>::new());
+    }
+
+    /// Added up in steps, a way can end a hair beside its end. What is let go has to be at the very place that was judged.
+    #[test]
+    fn a_drag_ends_exactly_where_it_is_to_end() {
+        let from = |number: f64| Point { x: 0.1 + number * 13.37, y: 0.7 + number * 7.77 };
+        let to = |number: f64| Point { x: 470.824 + number / 3.0, y: 308.328 - number / 7.0 };
+        let all = (0..200).map(f64::from).map(|number| (from(number), to(number)));
+        let hair = |one: f64, other: f64| one + (other - one) != other;
+        let (start, end) = all.into_iter().find(|(one, other)| hair(one.x, other.x) || hair(one.y, other.y)).expect("one of them misses");
+        let (fingers, input, arbiter) = fingers();
+        fingers.drag(start, end, false, false, arbiter.epoch(), &|| fingers.put() == Some(end)).unwrap();
+        assert_eq!((fingers.put(), input.pointer()), (Some(end), end));
     }
 
     /// A few small steps first, for what begins to drag only then, and for a long press nothing moves for a while.

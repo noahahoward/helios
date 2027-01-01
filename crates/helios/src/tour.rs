@@ -476,6 +476,10 @@ pub fn read() -> Result<(), Box<dyn Error>> {
                 let words = helios_platform::tree::outline(&tree.menu, &tree.elements, 12_000, &helios_actions::text::clean);
                 let same = tree.elements.iter().filter(|element| reader.recheck(element) == helios_platform::Recheck::Same).count();
                 let agree = tree.elements.iter().filter(|element| reader.agrees(element)).count();
+                use helios_platform::Role::{Field, TextArea};
+                for field in tree.elements.iter().filter(|element| matches!(element.role, Field | TextArea)) {
+                    report += &format!("field {:?} {:?} in a page {}: {}\n", field.role, field.label, field.in_page, helios_mac::attributes(field).join(" "));
+                }
                 // What lies in the middle of each control: it, something else, only words, nothing, a problem.
                 let mut hits = [0; 5];
                 for element in &tree.elements {

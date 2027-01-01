@@ -289,6 +289,18 @@ impl Ax {
         names.map(list).unwrap_or_default().into_iter().filter_map(known).collect()
     }
 
+    /// The names of everything an app tells about it. For `helios --read`, to find out how things of one kind differ.
+    #[cfg(debug_assertions)]
+    fn attributes(&self) -> Vec<String> {
+        let mut names = std::ptr::null();
+        // SAFETY: a valid element, and the list that comes back belongs to us.
+        let names = unsafe {
+            let status = AXUIElementCopyAttributeNames(raw(&self.0), &raw mut names);
+            own(names).filter(|_| status == kAXErrorSuccess)
+        };
+        names.map(list).unwrap_or_default().into_iter().filter_map(|found| text(&Some(found))).collect()
+    }
+
     fn set(&self, attribute: &str, value: &CFType) -> std::result::Result<(), i32> {
         // SAFETY: valid objects that live longer than the call.
         let status = unsafe { AXUIElementSetAttributeValue(raw(&self.0), (&raw const *name(attribute)).cast(), raw(value)) };
@@ -968,6 +980,11 @@ fn lies_in_one<T>(mut at: T, look: impl Fn(&T) -> Option<(String, Option<T>)>, a
     asks(None)
 }
 
+/// See `Ax::attributes`.
+#[cfg(debug_assertions)]
+pub fn attributes(element: &Element) -> Vec<String> {
+    native(element).map(Ax::attributes).unwrap_or_default()
+}
 fn native(element: &Element) -> Result<&Ax> {
     element.native.as_any().downcast_ref().ok_or_else(|| Problem::new(ErrorCode::TargetGone))
 }
