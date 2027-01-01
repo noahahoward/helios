@@ -109,6 +109,12 @@ fn pair<T: Default>(value: &Answer, kind: u32) -> Option<T> {
     unsafe { CFGetTypeID(raw(value)) == AXValueGetTypeID() && AXValueGetValue(raw(value), kind, (&raw mut pair).cast()) }.then_some(pair)
 }
 
+/// A text area of AppKit without an identifier or a description says that something failed. That is how it says no, and only there and only for
+/// these two: a new document in TextEdit has neither.
+fn is_no_by_appkit(kind: &str, name: &str, status: Option<i32>) -> bool {
+    kind == "AXTextArea" && matches!(name, "AXIdentifier" | "AXDescription") && status == Some(kAXErrorFailure)
+}
+
 /// There should be an answer, but something went wrong. Not the same as an attribute the thing does not have.
 fn is_broken(value: &Answer) -> bool {
     status(value).is_some_and(|status| !matches!(status, kAXErrorNoValue | kAXErrorAttributeUnsupported))
@@ -613,13 +619,11 @@ impl Source for Reading {
             names.iter_mut().for_each(|name| *name = tree::steady_name(name).to_string());
         }
         // Everything that says what it is and what it is called. An answer that failed is not the same as no answer.
-        let mut is_unread = ["AXSubrole", "AXTitleUIElement", "AXPosition", "AXSize"].iter().chain(&NAMES).any(|name| is_broken(get(name)));
+        let fails = |name: &str| is_broken(get(name)) && !is_no_by_appkit(&kind, name, status(get(name)));
+        let mut is_unread = ["AXSubrole", "AXTitleUIElement", "AXPosition", "AXSize", "AXIdentifier"].iter().chain(&NAMES).any(|name| fails(name));
         is_unread |= role == Role::Text && is_broken(value);
         // A page without its address may be anybody's.
         is_unread |= kind == "AXWebArea" && is_broken(get("AXURL"));
-        // A text area without an identifier says that something failed. That is how AppKit says no, and only there.
-        let is_usual = kind == "AXTextArea" && status(get("AXIdentifier")) == Some(kAXErrorFailure);
-        is_unread |= is_broken(get("AXIdentifier")) && !is_usual;
         if names.is_empty()
             && let Some(title) = ax(get("AXTitleUIElement"))
         {
@@ -1718,6 +1722,15 @@ impl ScreenReader for MacReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Seen with TextEdit: a new document was never sure, so Helios asked before it wrote a word into it.
+    #[test]
+    fn a_text_area_says_no_in_its_own_way_and_nothing_else_does() {
+        assert!(is_no_by_appkit("AXTextArea", "AXDescription", Some(kAXErrorFailure)) && is_no_by_appkit("AXTextArea", "AXIdentifier", Some(kAXErrorFailure)));
+        assert!(!is_no_by_appkit("AXButton", "AXDescription", Some(kAXErrorFailure)), "a button may hide what it does");
+        assert!(!is_no_by_appkit("AXTextArea", "AXSubrole", Some(kAXErrorFailure)), "it may be for a password");
+        assert!(!is_no_by_appkit("AXTextArea", "AXDescription", Some(kAXErrorCannotComplete)), "it has not answered");
+    }
 
     #[test]
     fn all_apps_together_get_one_time_for_their_symbols() {

@@ -585,6 +585,16 @@ pub(super) fn picture_of_the_screen(file: &Path) {
     _ = Command::new("/usr/sbin/screencapture").arg("-x").arg(file).status();
 }
 
+/// Whether the system is dark, as it says itself and not as Helios sees it.
+pub(super) fn is_dark() -> bool {
+    Command::new("/usr/bin/defaults").args(["read", "-g", "AppleInterfaceStyle"]).output().is_ok_and(|told| told.stdout.starts_with(b"Dark"))
+}
+
+/// Ends an app that a case has opened. It was not open before, so nothing in it belongs to the user.
+pub(super) fn end_app(pid: u32) {
+    _ = Command::new("/bin/kill").args(["-9", &pid.to_string()]).status();
+}
+
 pub(super) fn begin(pages: &[&str], number: usize) -> Result<(Browser, OtherApp), String> {
     let pages: Vec<_> = pages.iter().map(|page| address(page)).collect();
     let profile = std::env::temp_dir().join(format!("helios-trial-{}-{number}", std::process::id()));

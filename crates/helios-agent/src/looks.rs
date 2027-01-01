@@ -158,9 +158,18 @@ pub(crate) fn apps_for(wish: &str) -> &'static [&'static str] {
         () if does(&["facetime", "call"]) => &["FaceTime"],
         () if does(&["add", "create", "make", "schedule", "put"]) && has(&["appointment", "meeting", "calendar", "event"]) => &["Calendar"],
         () if does(&["play"]) && has(&["song", "music", "album", "playlist"]) => &["Spotify", "Music"],
+        () if sets_the_look(&wish, &orders) => &["System Settings"],
         () if wish.contains("directions to") || wish.contains("how do i get to") || does(&["navigate"]) => &["Maps"],
         () => &[],
     }
+}
+
+/// "Turn on dark mode", "change my wallpaper": only the settings of the system do that, so the user has as good as named them.
+fn sets_the_look(wish: &str, orders: &[String]) -> bool {
+    let sets = orders
+        .iter()
+        .any(|order| matches!(order.as_str(), "turn" | "switch" | "enable" | "disable" | "activate" | "deactivate" | "set" | "change" | "use" | "go" | "make"));
+    sets && ["dark mode", "light mode", "night shift", "wallpaper", "screen saver", "accent color", "accent colour"].iter().any(|what| wish.contains(what))
 }
 
 /// "Find the newest screen recording", "delete that screenshot": about files, wherever it is asked. Not about what stands in front.
@@ -287,8 +296,8 @@ fn asks_for_a_new_file(wish: &str, all: &[&str], is_placed: bool) -> bool {
         if !is_verb || is_denied || after(at, 2).any(|word| matches!(*word, "email" | "mail" | "message")) {
             return false;
         }
-        // "Create shopping.txt".
-        if matches!(verb, "create" | "make") && [".txt", ".md", ".csv"].iter().any(|ending| wish.contains(ending)) {
+        // "Create shopping.txt", "write a small page and save it as fish.html".
+        if matches!(verb, "create" | "make" | "write") && [".txt", ".md", ".csv", ".html"].iter().any(|ending| wish.contains(ending)) {
             return true;
         }
         // The new thing comes right after the verb, as in "make me a new text file".
@@ -310,7 +319,6 @@ fn asks_for_a_new_file(wish: &str, all: &[&str], is_placed: bool) -> bool {
 
 /// The app the words name for a change to files. "On my desktop" names none, whatever apps are called like that.
 pub(crate) fn app_for_a_change(wish: &str, find: &dyn Fn(&str) -> Option<String>) -> Option<String> {
-    const PLACES: [&str; 7] = ["desktop", "documents", "downloads", "pictures", "movies", "folder", "file"];
     let find = |name: &str| if words(&name.to_lowercase()).next().is_some_and(|first| PLACES.contains(&first)) { None } else { find(name) };
     named_for_it(wish, &find).filter(|app| app != "Finder")
 }
@@ -500,6 +508,9 @@ pub(crate) fn means_here(wish: &str) -> bool {
     words(&wish).any(|word| matches!(word, "this" | "here" | "these"))
 }
 
+/// What stands after "on" and "in" and is no app.
+const PLACES: [&str; 7] = ["desktop", "documents", "downloads", "pictures", "movies", "folder", "file"];
+
 /// The app the user has named for it, as in "in WhatsApp" or "with Spotify".
 pub(crate) fn named_for_it(wish: &str, find: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     let all: Vec<_> = words(wish).collect();
@@ -508,7 +519,8 @@ pub(crate) fn named_for_it(wish: &str, find: &dyn Fn(&str) -> Option<String>) ->
         // "In that new Brave app".
         let fills = |word: &str| matches!(word.to_lowercase().as_str(), "the" | "that" | "this" | "my" | "a" | "an" | "new" | "same" | "open" | "other");
         let at = at + all[at + 1..].iter().take_while(|word| fills(word)).count();
-        let one = all.get(at + 1).filter(|next| is_link && next.chars().count() > 2)?;
+        // "On my desktop" is a place, also where GitHub Desktop is installed.
+        let one = all.get(at + 1).filter(|next| is_link && next.chars().count() > 2 && !PLACES.contains(&next.to_lowercase().as_str()))?;
         all.get(at + 2)
             .and_then(|two| find(&format!("{one} {two}")))
             .or_else(|| find(one).filter(|app| app.to_lowercase().split(' ').any(|part| part == one.to_lowercase())))
@@ -769,11 +781,25 @@ mod tests {
     }
 
     #[test]
+    fn who_wants_dark_mode_has_named_the_settings() {
+        for wish in ["turn on dark mode", "can you switch to light mode", "change my wallpaper", "please turn off night shift"] {
+            assert_eq!(apps_for(wish), ["System Settings"], "{wish}");
+        }
+        for wish in ["what is dark mode?", "turn on the lamp", "is dark mode better for my eyes?"] {
+            assert!(apps_for(wish).is_empty(), "{wish}");
+        }
+    }
+
+    #[test]
     fn a_folder_of_the_user_is_no_app() {
         let find = |name: &str| {
             ["Docker Desktop", "TextEdit"].iter().find(|app| app.to_lowercase().split(' ').any(|part| part == name.to_lowercase())).map(|app| app.to_string())
         };
         assert_eq!(app_for_a_change("write a file on my desktop", &find), None);
+        // Seen on the real screen: it went to GitHub Desktop.
+        assert_eq!(named_for_it("write a page and save it as fish.html on my desktop", &find), None);
+        assert!(changes_meant("write a small HTML page with a heading and save it as fish.html on my desktop", false).write);
+        assert!(!changes_meant("open fish.html on my desktop", false).write);
         assert_eq!(app_for_a_change("move the pdfs on desktop into a folder", &find), None);
         assert_eq!(app_for_a_change("write a new file in TextEdit", &find).as_deref(), Some("TextEdit"));
     }
