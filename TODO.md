@@ -12,8 +12,8 @@ what has changed for the user goes into `CHANGELOG.md`.
       now. Of `kinds-*` walking, turning and jumping in a game do not: it presses too short, and repeats a jump for ever. Then ten everyday tasks in the apps
       of the Mac, each checked at the end.
 - [ ] Several steps in one reply are possible, and the model hardly uses them.
-- [ ] Finding a moment in any film by what happens in it, and pausing there. Only in the trials yet (`helios --moment`): a frame of one colour is found, but
-      QuickTime goes to the full second and Helios takes that for right. What happens in a film is found in the first look and lost in the second.
+- [ ] Finding a moment in a film works for files in QuickTime Player. Still missing: films in the browser, where only the picture can be seen, other players, and
+      things that happen "repeatedly".
 - [ ] Working from the picture alone, as in iPhone Mirroring: find by what is written or drawn, press long, drag, and look after every step whether it worked.
 - [ ] A switch in the settings that lets other agents (Claude Code, Codex) use the tools of Helios over MCP: started by them, no open port, off by default,
       with the same rules, questions and stop key, and a plain word about what then leaves the computer.
@@ -47,7 +47,8 @@ what has changed for the user goes into `CHANGELOG.md`.
 - [ ] What is said into an answer can begin with up to 0.8 s of Helios' own words.
 - [ ] Text scrolled out of sight in a dialog of the system is not noticed.
 
-- [ ] Files: rename, move and copy them without the Finder, several at once with one card, and search by what stands in them.
+- [ ] Files: copy them, rename by other rules than a name with a number, more than ten at once, the ones that are marked in the Finder, and search by what
+      stands in them.
 - [ ] Files that are opened: when nothing new comes to the front, Helios waits eight seconds before it goes on.
 - [ ] Two wishes in one sentence: games and windows are cut out of it. The rest is left to the model, and only opening, reminders, notes and
       the volume are checked afterwards.

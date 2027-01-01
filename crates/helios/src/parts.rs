@@ -236,8 +236,7 @@ pub fn screen(
     Screen { hand, takeover: Some(takeover), eyes: Some(eyes) }
 }
 
-/// What finds a moment in a film file. Only for the trials yet: the player does not stand at the very frame that was found, and nobody notices.
-#[cfg(debug_assertions)]
+/// What finds a moment in a film file.
 pub fn cinema() -> helios_agent::Cinema {
     helios_agent::Cinema { films: std::sync::Arc::new(helios_mac::MacFilms), jpeg: std::sync::Arc::new(helios_mac::jpeg) }
 }

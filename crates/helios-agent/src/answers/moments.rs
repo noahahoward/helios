@@ -264,16 +264,17 @@ pub(super) fn of_colour(reel: &dyn Reel, colour: Colour, stop: Stop) -> Result<O
     Ok(first(watch))
 }
 
-/// The number of the frame that is shown at this time, as players count: from nought, in the order they are shown. None if the frames are not evenly
-/// apart, because then nobody knows how a player counts.
+/// The number of the frame that is shown at this time. None if the file does not list its frames.
 fn frame_at(reel: &dyn Reel, at: f64, stop: Stop) -> Option<u64> {
     let mut times: Vec<f64> = reel.index(stop).ok()?.iter().map(|sample| sample.at).collect();
     times.sort_by(f64::total_cmp);
-    let (first, last) = (*times.first()?, *times.last()?);
-    let each = (last - first) / times.len().checked_sub(1).filter(|gaps| *gaps > 0)? as f64;
-    let is_even = times.iter().enumerate().all(|(number, time)| (time - first - each * number as f64).abs() < each / 2.0);
-    // A time lies a little beside its frame after all the reckoning.
-    is_even.then(|| times.partition_point(|time| *time <= at + each / 4.0).saturating_sub(1) as u64)
+    frame_of(&times, at)
+}
+/// As QuickTime counts: from nought, in the order they are shown, and only the frames that are really there, also in a film of a phone with uneven gaps.
+fn frame_of(times: &[f64], at: f64) -> Option<u64> {
+    // After all the reckoning a time may lie a little before its frame.
+    const BESIDE: f64 = 0.002;
+    (!times.is_empty()).then(|| times.partition_point(|time| *time <= at + BESIDE).saturating_sub(1) as u64)
 }
 
 /// "3:34.6"

@@ -4,6 +4,16 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.26.0 — 2026-12-31
+Still in progress, and still no app to download.
+- **Helios finds a moment in a film.** Open a film file in QuickTime Player and say "find the frame where he drinks from the yellow carton" or "go to the
+  frame where the screen turns red". It stops at the very frame, in a few seconds, and says so if it is not sure or finds nothing. It needs a model that sees. Films in
+  the browser do not work yet.
+- **Helios renames, moves and writes files.** "Rename the five photos on my desktop to Beach 1 to 5", "move the PDFs into a folder called Receipts", "write a text
+  file called shopping list with milk and bread on the desktop". One card shows every change first, nothing is ever overwritten, and "undo that" takes the
+  last change back. At most ten files at a time.
+- If you ask for photos, PDFs or videos, it looks for exactly those. Before, it could look for the wrong kind and say there were none.
+
 ## 0.25.0 — 2026-12-31
 Still in progress, and still no app to download.
 - Helios is much better at everyday requests in the browser: opening the comments of a story, showing an article in another language, filling in a

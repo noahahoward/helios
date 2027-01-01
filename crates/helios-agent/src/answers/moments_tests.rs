@@ -171,6 +171,12 @@ fn a_frame_is_counted_as_players_count() {
     for (at, frame) in [(0.0, 0), (1.0 / FPS, 1), (31.4, 628), (31.43, 628), (31.45 - 1e-9, 629), (59.99, 1199), (900.0, 1199)] {
         assert_eq!(frame_at(&reel(), at, stop), Some(frame), "{at}");
     }
+    // Seen in the player: frames that are missing are not counted.
+    let uneven = [0.0, 0.017, 0.05, 0.067, 0.333];
+    for (at, frame) in [(0.02, 1), (0.05, 2), (0.3, 3), (0.332, 4), (9.0, 4)] {
+        assert_eq!(frame_of(&uneven, at), Some(frame), "{at}");
+    }
+    assert_eq!(frame_of(&[], 1.0), None);
 }
 
 /// Seen in the first tries: eight seconds of one place were named, and it was taken for three places. The clear one came later in the film.
