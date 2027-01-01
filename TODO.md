@@ -79,8 +79,6 @@ Acting:
 - [ ] Hand an order to another agent such as Claude Code or Codex, and answer its questions.
 - [ ] A phone: give orders from it, and use one that is connected.
 
-- [ ] All permissions in one go at the first start, one after the other and each with its reason: apps, screen, folders, microphone, camera, speech, notifications. Asking opens
-      nothing. On the page Permissions: "Ask again for what is missing" and "Reset permissions". macOS asks only once, so one that was refused is reset first or its page in the settings opened.
 - [ ] Sign in with a password manager such as 1Password, with a yes each time. The manager fills in the password itself. No model ever sees it.
 - [ ] Have the password manager make a password for a new account. None of them has a shortcut for that, so a way has to be found first.
 

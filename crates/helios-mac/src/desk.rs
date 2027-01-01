@@ -22,7 +22,9 @@ use objc2_foundation::{NSAppleEventManager, NSBundle, NSError, NSNotification, N
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
     cell::RefCell,
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
+    process::Stdio,
     ptr::NonNull,
     rc::Rc,
 };
@@ -347,6 +349,19 @@ impl Desk for MacDesk {
         if let Some(url) = NSURL::URLWithString(&text(address)) {
             NSWorkspace::sharedWorkspace().openURL(&url);
         }
+    }
+
+    /// Something has to outlive Helios to open it again: a shell that waits for this process to be gone, a minute at most.
+    fn restart(&self) -> bool {
+        let path = NSBundle::mainBundle().bundlePath().to_string();
+        if !path.ends_with(".app") {
+            return false;
+        }
+        const WAIT: &str = "n=0; while kill -0 \"$0\" 2>/dev/null && [ $n -lt 300 ]; do sleep 0.2; n=$((n+1)); done; exec /usr/bin/open \"$1\"";
+        let mut shell = std::process::Command::new("/bin/sh");
+        // The path is an argument of its own and no part of the command.
+        shell.args(["-c", WAIT, &std::process::id().to_string(), &path]).process_group(0);
+        shell.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok()
     }
 
     fn open_page(&self, page: SystemPage) {

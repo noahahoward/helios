@@ -1,7 +1,7 @@
 //! Finding, opening and trashing files, with sentences somebody has really said.
 use super::*;
 use helios_platform::{
-    Moment,
+    Moment, Permission, Permissions as _,
     files::{File, Found, Wanted},
 };
 use std::{path::Path, time::SystemTime};
@@ -229,4 +229,157 @@ fn the_kind_the_user_has_named_counts() {
     ] {
         assert_eq!(crate::files::kind_said(said), kind, "{said}");
     }
+}
+
+/// A run in which `then` sees each phase as it comes, as the window does.
+fn run_and_see(b: &Bench, words: &str, then: &(dyn Fn(&Phase) + Sync)) -> Vec<Phase> {
+    let phases = Mutex::new(vec![]);
+    let task = NewTask { starting_app: Some(b.screen.world().tree.app.clone()), ..NewTask::new(words) };
+    b.answers.run(task, b.signal.token(), &|phase| {
+        then(&phase);
+        lock(&phases).push(phase);
+    });
+    phases.into_inner().unwrap()
+}
+
+const WAITS: &str = "macOS asks whether Helios may look into your Desktop folder. Answer that question and Helios goes on. Stop ends the wait.";
+
+fn finds(files: &Pretended) -> usize {
+    lock(&files.log).iter().filter(|line| line.starts_with("find")).count()
+}
+
+#[test]
+fn a_question_about_a_folder_is_said_and_the_task_goes_on_when_it_is_answered() {
+    let (b, files) = bench("folder-asked", &[FIND, &claims("It is on your desktop.", "done")], &[NEW]);
+    b.permissions.reset(Permission::Desktop);
+    let phases = run_and_see(&b, "where is my newest screen recording?", &|phase| {
+        if *phase == Phase::Helper(WAITS.into()) {
+            assert_eq!(finds(&files), 0, "nothing looks there before the answer");
+            b.permissions.reply(Permission::Desktop, true);
+        }
+    });
+    assert!(phases.contains(&Phase::Helper(WAITS.into())), "{phases:?}");
+    assert_eq!((phases.last(), finds(&files)), (Some(&done("It is on your desktop.")), 1));
+}
+
+#[test]
+fn a_folder_that_is_decided_is_not_spoken_of() {
+    let (b, _) = bench("folder-decided", &[FIND, &claims("It is on your desktop.", "done")], &[NEW]);
+    let phases = run_and_see(&b, "where is my newest screen recording?", &|_| ());
+    assert!(!phases.iter().any(|phase| matches!(phase, Phase::Helper(_))), "{phases:?}");
+    assert!(b.permissions.log().contains(&"look Desktop".to_string()), "looked, and without a question");
+}
+
+#[test]
+fn a_stop_ends_the_wait_for_a_folder_at_once() {
+    let (b, files) = bench("folder-stop", &[FIND, FIND, &claims("Nothing.", "nothing")], &[NEW]);
+    b.permissions.reset(Permission::Desktop);
+    let stopped_at = Mutex::new(None);
+    let phases = run_and_see(&b, "where is my newest screen recording?", &|phase| {
+        if matches!(phase, Phase::Helper(_)) {
+            *lock(&stopped_at) = Some(std::time::Instant::now());
+            b.signal.trip(helios_core::StopReason::Button);
+        }
+    });
+    let since = lock(&stopped_at).expect("it waited").elapsed();
+    assert!(since < Duration::from_millis(150), "{since:?}");
+    assert_eq!(phases.last(), Some(&Phase::Stopped));
+    assert_eq!(finds(&files), 0);
+    // The question is still open. The next task waits for the same one and is not held up by the one before.
+    let phases = run_and_see(&b, "where is my newest screen recording?", &|_| ());
+    assert!(phases.contains(&Phase::Helper(WAITS.into())), "{phases:?}");
+}
+
+#[test]
+fn a_question_nobody_answers_ends_in_a_clear_sentence() {
+    let (b, files) = bench("folder-unanswered", &[FIND, &claims("I could not look.", "not done")], &[NEW]);
+    b.permissions.reset(Permission::Desktop);
+    let started = std::time::Instant::now();
+    assert_eq!(b.last("where is my newest screen recording?"), done("I could not look."));
+    assert!(started.elapsed() >= Duration::from_millis(300), "as long as it may");
+    assert!(b.asked()[1].contains("still asking whether Helios may look into the Desktop folder"), "{}", b.asked()[1]);
+    assert_eq!(finds(&files), 0);
+}
+
+/// The wait holds the watch for a hand only while it waits, and gives it back however it ends.
+#[test]
+fn the_wait_for_a_folder_gives_the_watch_for_a_hand_back_however_it_ends() {
+    let (b, _) = bench("folder-watch", &[], &[NEW]);
+    let hand = b.answers.screen.as_ref().unwrap().hand.clone();
+    let input = Arc::new(helios_test::FakeInput::at(helios_core::Point { x: 5.0, y: 5.0 }));
+    let fingers = Arc::new(helios_fast::Fingers::new(input.clone(), hand.arbiter.clone()));
+    let watch = Arc::new(helios_fast::Takeover::new(input, fingers, hand.arbiter.clone(), || true));
+    let screen = Screen { hand, takeover: Some(watch.clone()), eyes: None, finder: None };
+    let wait = |report: &dyn Fn(Phase)| screen.wait_for_folders(&[Permission::Desktop], report, b.signal.token());
+    // Nobody had started it: then the wait does not start it either.
+    b.permissions.reset(Permission::Desktop);
+    assert_eq!(wait(&|_| ()).unwrap(), Some(Permission::Desktop));
+    assert!(!watch.is_running());
+    watch.start();
+    let broken = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| wait(&|_| panic!("the window is gone"))));
+    assert!(broken.is_err() && watch.is_running(), "also when it ends by something nobody thought of");
+    let stopped = wait(&|_| b.signal.trip(helios_core::StopReason::Button));
+    assert!(stopped.is_err() && watch.is_running(), "also by a stop");
+}
+
+/// A film player that notes which films were opened.
+struct Opened(Arc<Mutex<Vec<String>>>);
+impl helios_platform::film::Films for Opened {
+    fn open(&self, film: &Path, _: (&StopSignal, StopToken)) -> Result<Box<dyn helios_platform::film::Reel>, Problem> {
+        lock(&self.0).push(film.display().to_string());
+        Err(Problem::new(helios_core::ErrorCode::FileNotFound))
+    }
+}
+
+/// A film that is open in a player was found by nobody: looking into it may bring up the question as a search does.
+#[test]
+fn a_film_in_a_folder_that_is_not_decided_is_waited_for_before_it_is_opened() {
+    let mut b = Bench::new("folder-film", bold(), &[]);
+    let opened = Arc::new(Mutex::new(vec![]));
+    let films = Arc::new(Opened(opened.clone()));
+    Arc::get_mut(&mut b.answers).expect("nobody else has it yet").cinema = Some(crate::Cinema { films, jpeg: Arc::new(|_| Ok(vec![])) });
+    let film = b.folder.join("Desktop").join("clip.mov");
+    std::fs::create_dir_all(b.folder.join("Desktop")).unwrap();
+    std::fs::write(&film, b"film").unwrap();
+    b.screen.world().document = Some(film);
+    b.permissions.set(|granted| granted.home = Some(b.folder.clone()));
+    b.permissions.reset(Permission::Desktop);
+    let player = helios_platform::App {
+        name: "QuickTime Player".into(),
+        id: helios_platform::AppId("com.apple.QuickTimePlayerX".into()),
+        ..b.screen.world().tree.app.clone()
+    };
+    let task = NewTask { starting_app: Some(player), ..NewTask::new("find the frame where the screen turns red") };
+    let phases = Mutex::new(vec![]);
+    b.answers.run(task, b.signal.token(), &|phase| {
+        if phase == Phase::Helper(WAITS.into()) {
+            assert!(lock(&opened).is_empty(), "nothing is opened before the answer");
+            b.signal.trip(helios_core::StopReason::Button);
+        }
+        lock(&phases).push(phase);
+    });
+    let phases = phases.into_inner().unwrap();
+    assert!(phases.contains(&Phase::Helper(WAITS.into())), "{phases:?}");
+    assert_eq!(phases.last(), Some(&Phase::Stopped));
+    assert!(lock(&opened).is_empty());
+}
+
+/// What was found stays known, also after the permissions were reset.
+#[test]
+fn a_numbered_file_is_not_trashed_before_its_folder_is_decided_again() {
+    let script = [FIND, &claims("It is on your desktop.", "nothing"), &uses("f1", "trash"), &claims("It is in the Trash.", "done")];
+    let (b, files) = bench("folder-trash", &script, &[NEW]);
+    lock(&files.all)[0].path = b.folder.join("Desktop").join(NEW);
+    b.permissions.set(|granted| granted.home = Some(b.folder.clone()));
+    cards(&b, crate::Answer::Once);
+    b.last("where is my newest screen recording?");
+    b.permissions.reset(Permission::Desktop);
+    let phases = run_and_see(&b, "so now you can delete it", &|phase| {
+        if *phase == Phase::Helper(WAITS.into()) {
+            assert!(!lock(&files.log).iter().any(|line| line.starts_with("trash")), "not before the answer");
+            b.permissions.reply(Permission::Desktop, true);
+        }
+    });
+    assert!(phases.contains(&Phase::Helper(WAITS.into())), "{phases:?}");
+    assert_eq!(lock(&files.log).last(), Some(&format!("trash {NEW}")));
 }

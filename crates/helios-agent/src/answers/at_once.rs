@@ -816,7 +816,7 @@ impl Answers {
                             return Ok(Round::default());
                         }
                     }
-                    let told = self.carry_out(&call, &Known { by_user, outside: true, here: &here, clock: None }, stop);
+                    let told = self.carry_out(&call, &Known { by_user, outside: true, here: &here, clock: None }, report, stop);
                     if told.as_ref().is_ok_and(|told| told.is_done) {
                         has_arrived = self.waits_for_page(seat, address, &here, report, stop)?;
                     }

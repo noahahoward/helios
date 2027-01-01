@@ -29,6 +29,8 @@ pub struct World {
     pub installed: Vec<(AppId, String, PathBuf)>,
     /// Apps that hand out passwords, as the system knows it.
     pub vaults: Vec<AppId>,
+    /// The file that the window in front shows.
+    pub document: Option<PathBuf>,
     /// Whether a window of the app of `tree` shows a password vault. In front, it cannot be read.
     pub vault: Vault,
     /// What is found when it is asked anew, if the page has changed meanwhile.
@@ -160,6 +162,7 @@ impl FakeScreen {
             front: app,
             installed: vec![],
             vaults: vec![],
+            document: None,
             vault: Vault::No,
             vault_now: None,
             vaults_beside: vec![],
@@ -363,6 +366,9 @@ impl ScreenReader for FakeScreen {
         let mut found = if world.is_busy { None } else { world.very(element) };
         found.iter_mut().filter(|_| cuts).for_each(cut);
         found
+    }
+    fn document(&self, _: &App) -> Option<PathBuf> {
+        self.world().document.clone()
     }
     fn whole_text(&self, element: &Element) -> Option<String> {
         let mut world = self.world();

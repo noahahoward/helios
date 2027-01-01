@@ -11,6 +11,7 @@ use helios_actions::{Assessment, Category, Level, text};
 use helios_core::{Result, StopToken};
 use helios_fast::music::Piece;
 use helios_platform::{
+    Permission,
     changes::{FileChanges, NotDone, Plan, Rename, Step, TextKind, name_problem, new_content, new_names, plan_into},
     files::{File, Files, Place},
 };
@@ -129,6 +130,27 @@ fn names_place(by_user: &str, place: Place) -> bool {
             _ => here == word && (leads || is_folder) || here == one && is_folder,
         }
     })
+}
+
+/// The folder the system asks about that a change puts something into.
+pub(crate) fn needs(change: &Change) -> Option<Permission> {
+    match change {
+        Change::Move { place, .. } => place.permission(),
+        // Where nothing else is named, new files go into Documents.
+        Change::Write { place, .. } | Change::Music { place, .. } => place.permission().or(Some(Permission::Documents)),
+        Change::Rename { .. } | Change::Undo => None,
+    }
+}
+
+/// All of them: where it goes, and where what is renamed or moved lies. Each once.
+pub(crate) fn folders_of(change: &Change, picked: &[File], lies_in: &dyn Fn(&Path) -> Option<Permission>) -> Vec<Permission> {
+    let mut all = vec![];
+    for folder in needs(change).into_iter().chain(picked.iter().filter_map(|file| lies_in(&file.path))) {
+        if !all.contains(&folder) {
+            all.push(folder);
+        }
+    }
+    all
 }
 
 impl Changer<'_> {
@@ -425,6 +447,18 @@ mod tests {
         for (said, place) in [("move these pictures into a folder", Place::Pictures), ("rename this document", Place::Documents)] {
             assert!(!names_place(said, place), "{said}");
         }
+    }
+
+    #[test]
+    fn what_is_renamed_or_moved_counts_where_it_lies_and_where_it_goes() {
+        let time = SystemTime::UNIX_EPOCH;
+        let file = |name: &str| File { path: name.into(), is_folder: false, holds_more: false, bytes: 1, made: time, changed: time, which: (1, 1) };
+        let lies_in = |path: &Path| helios_platform::files::asks_for(Path::new("/home"), path);
+        let picked = [file("/home/Downloads/a.pdf"), file("/home/Documents/b.pdf"), file("/home/Downloads/c.pdf")];
+        let moved = Change::Move { files: vec![1], place: Place::Desktop, folder: String::new() };
+        assert_eq!(folders_of(&moved, &picked, &lies_in), [Permission::Desktop, Permission::Downloads, Permission::Documents]);
+        let renamed = Change::Rename { files: vec![1], pattern: "Beach".into() };
+        assert_eq!(folders_of(&renamed, &picked[..1], &lies_in), [Permission::Downloads]);
     }
 
     #[test]

@@ -12,6 +12,18 @@ impl Drop for HandsOff<'_> {
     }
 }
 
+impl Screen {
+    /// Holds the watch for a hand until what is given back here is dropped, and starts it again only if it ran. Only for who
+    /// holds the turn on the screen: anybody else would take it from the one who does.
+    pub(crate) fn pauses_watch(&self) -> HandsOff<'_> {
+        let runs = self.takeover.as_ref().filter(|takeover| takeover.is_running());
+        if let Some(takeover) = runs {
+            takeover.stop();
+        }
+        HandsOff(runs)
+    }
+}
+
 impl<'a> Seat<'a> {
     /// What the window it has just looked at needs the user for.
     pub(crate) fn needs_user(&self) -> Option<needs_user::Need> {

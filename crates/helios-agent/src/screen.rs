@@ -28,6 +28,7 @@ use std::{
     time::Instant,
 };
 
+pub(crate) mod folders;
 pub(crate) mod pointing;
 mod quoted;
 pub(crate) mod submit;

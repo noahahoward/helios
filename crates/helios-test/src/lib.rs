@@ -18,8 +18,8 @@ pub use feed::FakeFeed;
 pub use hear::FakeHears;
 use helios_core::{ErrorCode, Problem, Result, settings::Keys};
 use helios_platform::{
-    Allowed, App, AppId, Apps, Away, Choice, Cursor, Desk, DeskNews, Display, Displays, Overlay, Permission, Permissions, Point, Rect, SessionNews, Shortcut,
-    Shortcuts, SystemPage,
+    Allowed, Answer, App, AppId, Apps, Away, Choice, Cursor, Desk, DeskNews, Display, Displays, Overlay, Permission, Permissions, Point, Rect, SessionNews,
+    Shortcut, Shortcuts, SystemPage,
 };
 pub use input::FakeInput;
 #[cfg(unix)]
@@ -96,6 +96,14 @@ pub struct Granted {
     pub microphone: bool,
     pub dictation: bool,
     pub camera: bool,
+    /// What else has been allowed, what has been refused, and the folders whose question is open.
+    pub yes: Vec<Permission>,
+    pub no: Vec<Permission>,
+    pub looking: Vec<Permission>,
+    /// A system that does not see before a new start that it was made to forget.
+    pub keeps_after_reset: bool,
+    /// Where the user's folders are. None: no file lies in one the system asks about.
+    pub home: Option<std::path::PathBuf>,
     log: Vec<String>,
 }
 
@@ -113,6 +121,35 @@ impl FakePermissions {
     pub fn log(&self) -> Vec<String> {
         self.0.lock().unwrap().log.clone()
     }
+    /// The user answers a question of the system.
+    pub fn reply(&self, what: Permission, yes: bool) {
+        self.set(|granted| {
+            forget(granted, what);
+            match what {
+                _ if !yes => granted.no.push(what),
+                Permission::Control => granted.all = true,
+                Permission::Screen => granted.screen = true,
+                Permission::Hearing => granted.microphone = true,
+                Permission::Speech => granted.dictation = true,
+                Permission::Camera => granted.camera = true,
+                what => granted.yes.push(what),
+            }
+        });
+    }
+}
+
+fn forget(granted: &mut Granted, what: Permission) {
+    granted.yes.retain(|one| *one != what);
+    granted.no.retain(|one| *one != what);
+    granted.looking.retain(|one| *one != what);
+    match what {
+        Permission::Control => (granted.all, granted.apps) = (false, vec![]),
+        Permission::Screen => granted.screen = false,
+        Permission::Hearing => granted.microphone = false,
+        Permission::Speech => granted.dictation = false,
+        Permission::Camera => granted.camera = false,
+        _ => {}
+    }
 }
 
 impl Permissions for FakePermissions {
@@ -126,6 +163,8 @@ impl Permissions for FakePermissions {
             Permission::Microphone if granted.microphone || granted.dictation => Allowed::Some,
             Permission::Hearing if granted.microphone => Allowed::All,
             Permission::Camera if granted.camera => Allowed::All,
+            Permission::Speech if granted.dictation => Allowed::All,
+            what if granted.yes.contains(&what) => Allowed::All,
             _ => Allowed::No,
         }
     }
@@ -136,9 +175,51 @@ impl Permissions for FakePermissions {
     fn ask(&self, what: Permission, app: Option<&AppId>) {
         let app = app.map(|app| format!(" {}", app.0)).unwrap_or_default();
         self.set(|granted| granted.log.push(format!("ask {what:?}{app}")));
+        self.look_into(what);
     }
     fn open_settings(&self, what: Permission) {
         self.set(|granted| granted.log.push(format!("settings {what:?}")));
+    }
+    fn folder_of(&self, path: &std::path::Path) -> Option<Permission> {
+        helios_platform::files::asks_for(self.0.lock().unwrap().home.as_deref()?, path)
+    }
+    fn answer(&self, what: Permission) -> Option<Answer> {
+        if matches!(what, Permission::Control | Permission::Screen) {
+            return None;
+        }
+        let is_yes = self.state(what) == Allowed::All;
+        let granted = self.0.lock().unwrap();
+        Some(match () {
+            () if is_yes => Answer::Yes,
+            () if granted.no.contains(&what) => Answer::No,
+            () => Answer::NotAsked,
+        })
+    }
+    fn look_into(&self, what: Permission) {
+        if what.folder().is_some() {
+            let is_decided = self.answer(what) != Some(Answer::NotAsked);
+            self.set(|granted| {
+                granted.log.push(format!("look {what:?}"));
+                if !is_decided && !granted.looking.contains(&what) {
+                    granted.looking.push(what);
+                }
+            });
+        }
+    }
+    fn is_looking(&self, what: Permission) -> bool {
+        self.0.lock().unwrap().looking.contains(&what)
+    }
+    fn reset(&self, what: Permission) -> bool {
+        let can = what != Permission::Notifications;
+        if can {
+            self.set(|granted| {
+                granted.log.push(format!("reset {what:?}"));
+                if !granted.keeps_after_reset {
+                    forget(granted, what);
+                }
+            });
+        }
+        can
     }
 }
 
@@ -266,6 +347,10 @@ impl Desk for FakeDesk {
     }
     fn browse(&self, address: &str) {
         self.note(address);
+    }
+    fn restart(&self) -> bool {
+        self.log.borrow_mut().push("restart".into());
+        true
     }
     fn open_page(&self, page: SystemPage) {
         self.note(format!("page {page:?}"));

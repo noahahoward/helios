@@ -684,9 +684,20 @@ impl Call<'_> {
         let files = self.parts().files.clone().ok_or("Finding files is not possible here.")?;
         self.says("looking for files");
         let began = Instant::now();
-        let found = files::find(files.as_ref(), &files::wanted(sort, place, name), &mut self.inner.shelf);
+        let (screen, token) = (self.screen(), self.token);
+        // It has no turn on the screen, so it waits for nothing the user would have to answer.
+        let closed = std::cell::Cell::new(None);
+        let search = |wanted: &helios_platform::files::Wanted, most| {
+            let found = screen.search_open_files(&files, wanted, most, token)?;
+            closed.set(found.as_ref().err().copied());
+            Ok(found)
+        };
+        let found = files::find(files.as_ref(), &files::wanted(sort, place, name), &mut self.inner.shelf, &search);
         self.did(Kind::Find, None, if found.is_ok() { End::Worked } else { End::Failed }, began);
         let (lines, _) = found.map_err(|problem| problem.message())?;
+        if let Some(folder) = closed.get() {
+            return Err(crate::screen::folders::not_decided(folder));
+        }
         // What Helios' own model is told to do next is nothing this program can do.
         let lines: Vec<_> = lines.lines().filter(|line| !line.starts_with("If the user has said to open")).collect();
         Ok(vec![Out::Text(lines.join("\n"))])
@@ -710,6 +721,11 @@ impl Call<'_> {
                 player.and_then(|app| hand.film_in(&app)).ok_or("No film is open in QuickTime Player. Find one with find_files and give its number.")?
             }
         };
+        // Reading it would bring up a question of the system, and this program has no turn to wait for the answer.
+        let permissions = &self.hand().allowance.permissions;
+        if let Some(folder) = permissions.folder_of(&film).filter(|&folder| permissions.answer(folder) == Some(helios_platform::Answer::NotAsked)) {
+            return Err(crate::screen::folders::not_decided(folder));
+        }
         let moments = self.parts().moments.clone().ok_or("Finding a moment in a film is not possible here.")?;
         // What is in a film is as private as what is in a window.
         self.says("asking to look through a film");

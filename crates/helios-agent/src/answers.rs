@@ -799,7 +799,7 @@ impl Answers {
         {
             lock(&self.talk).by_user += &format!("{}\n", task.request);
             let call = Call::OpenApp(app.clone());
-            let told = self.carry_out(&call, &Known { by_user: &task.request, outside: false, here: "", clock: None }, stop)?;
+            let told = self.carry_out(&call, &Known { by_user: &task.request, outside: false, here: "", clock: None }, &|_| (), stop)?;
             self.journal.note("helios", || format!("{} (without the model): {}", call.words(), told.line));
             record.note(&format!("{}: {}", call.words(), told.line));
             record.deeds.used(&call, told.is_done, false);
@@ -1911,8 +1911,8 @@ impl Answers {
                 }
                 (Call::UseFile { .. } | Call::Change(_), Some(screen)) if !is_again => {
                     let used = match &call {
-                        Call::Change(change) => self.change_files(&engine, change, &screen.hand.approvals, &by_user, stop),
-                        Call::UseFile { file, to } => self.use_file((*file, *to), (screen, task), &by_user, stop),
+                        Call::Change(change) => self.change_files(&engine, change, (screen, report), &by_user, stop),
+                        Call::UseFile { file, to } => self.use_file((*file, *to), (screen, task, report), &by_user, stop),
                         _ => unreachable!("only these two come here"),
                     };
                     used.map(|(told, verdict, words)| {
@@ -1960,16 +1960,16 @@ impl Answers {
                 // The same question a second time gets the note below, and the user is not asked again.
                 (Call::Ask(question), Some(screen)) if !is_again => self.ask_user(screen, question, &mut by_user, stop).map(Told::done),
                 _ if is_again => Ok(Told::not(if earlier == Some(true) { ALREADY } else { TRIED })),
-                (Call::OpenApp(_) | Call::OpenPage(_), _) => self.carry_out(&call, &known, stop).map(|told| match told {
+                (Call::OpenApp(_) | Call::OpenPage(_), _) => self.carry_out(&call, &known, report, stop).map(|told| match told {
                     Told { line, is_done: true } => Told::done(line + ALL_OF_IT),
                     told => told,
                 }),
                 // What was found is to be renamed or moved, not opened.
-                (Call::FindFiles { .. }, _) if changes.rename || changes.moves => self.carry_out(&call, &known, stop).map(|told| match told {
+                (Call::FindFiles { .. }, _) if changes.rename || changes.moves => self.carry_out(&call, &known, report, stop).map(|told| match told {
                     Told { line, is_done: true } => Told::done(line + NOW_CHANGE),
                     told => told,
                 }),
-                _ => self.carry_out(&call, &known, stop),
+                _ => self.carry_out(&call, &known, report, stop),
             };
             // "It is not installed" is said too easily.
             let done = match &call {
@@ -2192,7 +2192,7 @@ impl Answers {
         if !self.agrees_to_open(&call, task, stop, record)? {
             return Ok(false);
         }
-        let told = self.carry_out(&call, &Known { by_user: &task.request, outside: false, here: "", clock: None }, stop)?;
+        let told = self.carry_out(&call, &Known { by_user: &task.request, outside: false, here: "", clock: None }, &|_| (), stop)?;
         self.journal.note("helios", || format!("{} (without the model): {}", call.words(), told.line));
         record.note(&format!("{}: {}", call.words(), told.line));
         record.deeds.used(&call, told.is_done, false);
@@ -2375,7 +2375,7 @@ impl Answers {
     fn use_file(
         &self,
         (number, to): (usize, Use),
-        (screen, task): (&Screen, &NewTask),
+        (screen, task, report): (&Screen, &NewTask, &dyn Fn(Phase)),
         by_user: &str,
         stop: StopToken,
     ) -> Result<(Told, Option<Verdict>, Option<String>), Problem> {
@@ -2393,7 +2393,15 @@ impl Answers {
                 files.show(&file)?;
                 (Told::done("It is shown in its folder in the Finder now."), None, None)
             }
-            Use::Trash => came_of(files::trash(&*files, &file, &screen.hand.approvals, stop)?),
+            Use::Trash => {
+                // The number stays known also after the permissions were reset.
+                if let Some(folder) = screen.hand.allowance.permissions.folder_of(&file.path)
+                    && let Some(open) = screen.wait_for_folders(&[folder], report, stop)?
+                {
+                    return Ok((Told::not(screen::folders::still_asked(open)), None, None));
+                }
+                came_of(files::trash(&*files, &file, &screen.hand.approvals, stop)?)
+            }
         })
     }
 
@@ -2414,7 +2422,7 @@ impl Answers {
         &self,
         engine: &Engine,
         change: &Change,
-        approvals: &approval::Approvals,
+        (screen, report): (&Screen, &dyn Fn(Phase)),
         by_user: &str,
         stop: StopToken,
     ) -> Result<(Told, Option<Verdict>, Option<String>), Problem> {
@@ -2438,8 +2446,15 @@ impl Answers {
         };
         // It is thought up before the user is asked, so that the card can say what it is.
         let music = if let Change::Music { about, .. } = change { composer::compose(engine, about, chance(), (&self.signal, stop))? } else { None };
+        // Before the card, so that no question of the system comes up between the yes and what was agreed to.
+        // What is renamed or moved was found once, but the permissions may have been reset since.
+        let lies_in = |path: &std::path::Path| screen.hand.allowance.permissions.folder_of(path);
+        if let Some(open) = screen.wait_for_folders(&crate::changes::folders_of(change, &picked, &lies_in), report, stop)? {
+            return Ok((Told::not(screen::folders::still_asked(open)), None, None));
+        }
         let mut last = lock(&self.changed);
-        let came = Changer { files: &*files, changes: &*changes, approvals, by_user, music: music.as_ref(), stop }.run(change, &picked, &folders, &mut last)?;
+        let came = Changer { files: &*files, changes: &*changes, approvals: &screen.hand.approvals, by_user, music: music.as_ref(), stop }
+            .run(change, &picked, &folders, &mut last)?;
         if matches!(came.outcome, Outcome::Done(_)) {
             *lock(&self.changed_at) = Some(Instant::now());
         }
@@ -2473,7 +2488,7 @@ impl Answers {
     }
 
     /// Runs one tool. What the model wrote is checked here, by rules that know what the user said and what came from outside.
-    fn carry_out(&self, call: &Call, known: &Known, stop: StopToken) -> Result<Told, Problem> {
+    fn carry_out(&self, call: &Call, known: &Known, report: &dyn Fn(Phase), stop: StopToken) -> Result<Told, Problem> {
         let refused = |why: &str| Ok(Told::not(format!("Not done: {why}")));
         match call {
             Call::Answer(text) => Ok(Told::done(text)),
@@ -2505,9 +2520,16 @@ impl Answers {
             Call::Play(_) | Call::UseFile { .. } | Call::Change(_) | Call::ReadPage(_) | Call::Draw(_) => refused("this is not possible here."),
             Call::FindFiles { sort, place, name } => {
                 let Some(files) = self.hands.files() else { return refused("this is not possible here.") };
-                let mut talk = lock(&self.talk);
-                files::find(&*files, &files::wanted(files::kind_said(known.by_user).unwrap_or(*sort), *place, name), &mut talk.shelf)
-                    .map(|(line, is_done)| Told { line, is_done })
+                let wanted = files::wanted(files::kind_said(known.by_user).unwrap_or(*sort), *place, name);
+                // The talk is not held while it searches: the search may wait for the user to answer a question of the system.
+                let mut shelf = lock(&self.talk).shelf.clone();
+                let search = |wanted: &helios_platform::files::Wanted, most| match &self.screen {
+                    Some(screen) => screen.search_files(&files, wanted, most, report, stop),
+                    None => files.find(wanted, most).map(Ok),
+                };
+                let found = files::find(&*files, &wanted, &mut shelf, &search);
+                lock(&self.talk).shelf = shelf;
+                found.map(|(line, is_done)| Told { line, is_done })
             }
             Call::Arrange { app, to } => {
                 let Some(screen) = &self.screen else { return refused("this is not possible here.") };
@@ -2775,7 +2797,7 @@ impl Runner for Answers {
             return false;
         }
         let call = Call::OpenApp(app);
-        let told = self.carry_out(&call, &Known { by_user: so_far, outside: false, here: "", clock: None }, self.signal.token());
+        let told = self.carry_out(&call, &Known { by_user: so_far, outside: false, here: "", clock: None }, &|_| (), self.signal.token());
         self.journal.note("helios", || {
             format!("{} (while the user still speaks): {}", call.words(), told.as_ref().map_or_else(|problem| problem.message(), |told| told.line.clone()))
         });

@@ -101,6 +101,10 @@ impl Bench {
         let screen = FakeScreen::new(id, name, elements);
         let permissions = FakePermissions::default();
         permissions.set(|granted| granted.all = true);
+        // The folders are decided, as on a computer that is set up.
+        for folder in [helios_platform::Permission::Desktop, helios_platform::Permission::Documents, helios_platform::Permission::Downloads] {
+            permissions.reply(folder, true);
+        }
         let (signal, arbiter) = (StopSignal::default(), Arbiter::default());
         let approvals = Approvals::new(signal.clone());
         let hand = Hand {
@@ -481,6 +485,48 @@ fn find_files_gives_numbers_and_find_moment_takes_only_those() {
     assert!(bench.call(1, "find_moment", r#"{"file":"f2","what":"a dog"}"#).is_err());
     assert!(bench.call(2, "find_moment", r#"{"file":"f1","what":"a dog"}"#).is_err(), "a number of another connection");
     assert!(bench.call(1, "find_moment", r#"{"what":"a dog"}"#).unwrap_err().contains("No film is open"));
+}
+
+/// The search has no turn on the screen. So it must not wait for a question of the system, and above all not switch off the
+/// watch that gives the user the mouse back while another holds the turn.
+#[test]
+fn a_search_of_another_program_never_asks_for_a_folder_and_never_touches_the_watch() {
+    let mut bench = Bench::new(buttons());
+    helios_platform::Permissions::reset(&bench.permissions, helios_platform::Permission::Documents);
+    let input = Arc::new(FakeInput::at(Point { x: 5.0, y: 5.0 }));
+    let fingers = Arc::new(Fingers::new(input.clone(), bench.arbiter.clone()));
+    let watch = Arc::new(helios_fast::Takeover::new(input, fingers, bench.arbiter.clone(), || true));
+    Arc::get_mut(&mut bench.guests).expect("nobody else has it yet").parts.screen.takeover = Some(watch.clone());
+    bench.enter(1);
+    watch.start(); // another one acts on the screen
+    let (said, was_off) = thread::scope(|scope| {
+        let call = scope.spawn(|| bench.call(1, "find_files", r#"{"kind":"video"}"#));
+        let mut was_off = false;
+        while !call.is_finished() {
+            was_off |= !watch.is_running();
+            thread::sleep(Duration::from_millis(1));
+        }
+        (call.join().unwrap(), was_off)
+    });
+    assert!(!was_off && watch.is_running(), "the watch was switched off");
+    assert_eq!(said.unwrap_err(), "Helios may not look into the Documents folder yet. The user can allow it in Helios, under Permissions.");
+    assert!(!bench.permissions.log().iter().any(|line| line.starts_with("look ")), "{:?}", bench.permissions.log());
+    // A place whose folders are all decided is searched as before.
+    assert!(bench.call(1, "find_files", r#"{"kind":"video","place":"desktop"}"#).unwrap().contains("Holiday.mov"));
+}
+
+/// A number stays known, and the film behind it may lie in a folder that the system asks about again.
+#[test]
+fn a_film_in_a_folder_that_is_not_decided_is_not_looked_through_for_another_program() {
+    let bench = Bench::new(buttons());
+    bench.enter(1);
+    bench.call(1, "find_files", r#"{"kind":"video"}"#).unwrap();
+    bench.permissions.set(|granted| granted.home = Some("/pretended".into()));
+    helios_platform::Permissions::reset(&bench.permissions, helios_platform::Permission::Desktop);
+    let looked = bench.permissions.log().len();
+    let said = bench.call(1, "find_moment", r#"{"file":"f1","what":"a dog"}"#).unwrap_err();
+    assert_eq!(said, "Helios may not look into the Desktop folder yet. The user can allow it in Helios, under Permissions.");
+    assert_eq!(bench.permissions.log().len(), looked, "nothing was asked or looked into");
 }
 
 /// What a program writes was read somewhere else, as far as anybody knows.

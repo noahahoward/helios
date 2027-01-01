@@ -9,6 +9,7 @@ pub mod displays;
 pub mod feed;
 pub mod files;
 pub mod film;
+pub mod folders;
 pub mod hear;
 pub mod marks;
 pub mod permissions;
@@ -353,6 +354,32 @@ pub enum Permission {
     /// The microphone alone, for when Helios writes down speech itself.
     Hearing,
     Camera,
+    /// Turning speech into text with the dictation of the system, alone.
+    Speech,
+    Notifications,
+    Calendars,
+    Reminders,
+    Desktop,
+    Documents,
+    Downloads,
+}
+impl Permission {
+    /// The folder in the user's own that is meant, if this is one. Only these does a system ask about.
+    pub fn folder(self) -> Option<&'static str> {
+        match self {
+            Permission::Desktop => Some("Desktop"),
+            Permission::Documents => Some("Documents"),
+            Permission::Downloads => Some("Downloads"),
+            _ => None,
+        }
+    }
+}
+/// What the user has answered, where the system tells that apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    NotAsked,
+    Yes,
+    No,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Allowed {
@@ -366,6 +393,24 @@ pub trait Permissions: Send + Sync {
     fn may_control(&self, app: &AppId) -> bool;
     fn ask(&self, what: Permission, app: Option<&AppId>);
     fn open_settings(&self, what: Permission);
+    /// What the user has answered. Looking never asks. None where the system only says "yes" or "not yet".
+    fn answer(&self, _what: Permission) -> Option<Answer> {
+        None
+    }
+    /// The folder the system asks about in which this file lies, if it lies in one.
+    fn folder_of(&self, path: &std::path::Path) -> Option<Permission> {
+        std::env::home_dir().and_then(|home| files::asks_for(&home, path))
+    }
+    /// Looks into a folder on a thread of its own and returns at once. The system may ask the user with it.
+    fn look_into(&self, _what: Permission) {}
+    /// A look into a folder has not come back, so its question may be on the screen.
+    fn is_looking(&self, _what: Permission) -> bool {
+        false
+    }
+    /// Has the system forget what was answered for this one, for Helios alone. False if it cannot.
+    fn reset(&self, _what: Permission) -> bool {
+        false
+    }
     /// Says that the system is about to be made to ask the user something. `ask` does so itself.
     fn about_to_ask(&self) {}
     /// True for a moment after that: until the question is there to be seen on the screen.

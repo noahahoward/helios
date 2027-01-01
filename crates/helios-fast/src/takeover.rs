@@ -138,6 +138,10 @@ impl Takeover {
         self.claims.fetch_add(1, SeqCst);
     }
 
+    pub fn is_running(&self) -> bool {
+        self.running.lock().unwrap_or_else(|broken| broken.into_inner()).is_some()
+    }
+
     pub fn start(&self) {
         let mut running = self.running.lock().unwrap_or_else(|broken| broken.into_inner());
         if running.is_some() {

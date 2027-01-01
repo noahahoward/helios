@@ -104,8 +104,11 @@ pub struct App {
     listening_again: Timer,
     desk: Rc<dyn Desk>,
     apps: Arc<dyn Apps>,
-    /// For the camera, whose question is not asked through them.
+    /// For the camera, whose question is not asked through them, and for asking everything at once.
     permissions: Arc<dyn Permissions>,
+    all: ask_all::All,
+    /// Whether a question of the system is on the screen. None where nobody can tell.
+    around: Option<Arc<dyn Surroundings>>,
     settings: Settings,
     shelf: Option<Shelf>,
     pointer: Option<Shelf>,
@@ -199,6 +202,7 @@ macro_rules! connect {
 
 mod actions;
 mod aside;
+mod ask_all;
 mod camera;
 mod card;
 mod guests;
@@ -289,6 +293,7 @@ impl App {
         let unmarked = model.given().marks;
         system.permissions.on_asking(Box::new(move || unmarked.clear()));
         let update = Update::new(system.updater)?;
+        let around = system.marks.as_ref().map(|(_, _, around)| around.clone());
         let pointers = system.marks.map(|(slate, measure, around)| Pointers::new(slate, measure, around));
         let app = Rc::new_cyclic(|me| Self {
             me: me.clone(),
@@ -298,6 +303,8 @@ impl App {
             listening_again: Timer::default(),
             apps: system.apps,
             permissions: system.permissions.clone(),
+            all: ask_all::All::default(),
+            around,
             settings,
             shelf,
             pointer: system.pointer,
@@ -513,8 +520,11 @@ impl App {
                 false
             }
             DeskNews::CameToFront => {
-                if self.access.borrow_mut().refresh() {
+                let changed = self.access.borrow_mut().refresh();
+                if changed {
                     self.refresh_permissions();
+                } else {
+                    self.refresh_asking(); // what has no row of its own may have changed
                 }
                 false
             }
@@ -1297,6 +1307,7 @@ impl App {
                 on_off => |app| if let Some(shelf) = &app.shelf { shelf.switch_off() };
             );
             self.connect_advanced(main.global::<Advanced>());
+            self.connect_asking(main.global::<helios_screens::AskingState>());
             self.connect_lines(&main);
             self.windows.borrow_mut().main = Some(main);
         }
@@ -1416,8 +1427,6 @@ impl App {
         connect!(self, window,
             on_command => |app, command| app.command(command);
             on_choose => |app, all| { app.keep(&FULL_ACCESS, all); app.refresh_permissions() };
-            on_act => |app, row| app.ask_permission(row);
-            on_help => |app, row| app.help_permission(row);
             on_set_name => |app, name| app.keep(&USER_NAME, name.to_string());
             on_set_answers => |app, index| app.set_answers(index);
             on_set_keeps_talks => |app, on| app.set_keeps_talks(on);
@@ -1429,6 +1438,10 @@ impl App {
         window.set_name(self.settings.get(&USER_NAME).into());
         window.set_answers(self.settings.get(&USER_ANSWERS) as i32);
         window.set_keeps_talks(self.settings.get(&KEEP_TALKS));
+        if let Some(page) = self.goes_on_at() {
+            window.set_page(page);
+        }
+        self.connect_asking(window.global::<helios_screens::AskingState>());
         self.windows.borrow_mut().welcome = Some(window.clone_strong());
         self.refresh_permissions();
         self.refresh_models();
@@ -1794,13 +1807,13 @@ impl App {
             main.set_note(if cfg!(windows) { "" } else { "macOS shows a small indicator while Helios uses another app. That is normal." }.into());
         }
         if let Some(welcome) = &windows.welcome {
-            let [control, screen, ..] = rows;
+            let [control, ..] = rows;
             welcome.set_full_access(all);
             welcome.set_control(control);
-            welcome.set_screen(screen);
-            let choose = if all { "choose all apps" } else { "add the apps you want" };
-            welcome.set_steps(format!("In System Settings: switch Helios on and {choose}. Then come back here.").into());
         }
+        drop(windows);
+        drop(access);
+        self.refresh_asking();
     }
 
     fn permission_of_row(&self, row: i32) -> Option<Permission> {
@@ -1820,7 +1833,8 @@ impl App {
     }
 
     fn ask_permission(&self, row: i32) {
-        let Some(what) = self.permission_of_row(row) else { return };
+        let Some(what) = self.permission_of_row(row).filter(|_| !self.is_asking_all()) else { return };
+        self.note_asked(what);
         self.access.borrow_mut().ask(what);
         self.wait_for_permission();
     }
@@ -1843,13 +1857,16 @@ impl App {
 
     fn allow_app(&self, row: i32) {
         let app = self.access.borrow().apps().get(row as usize).map(|app| app.id.clone());
-        if let Some(id) = app {
+        if let Some(id) = app.filter(|_| !self.is_asking_all()) {
             self.access.borrow_mut().allow(&id);
             self.wait_for_permission();
         }
     }
 
     fn add_app(&self) {
+        if self.is_asking_all() {
+            return;
+        }
         let chosen = self.ask(|desk| desk.choose(Choice::App)).into_iter().next().and_then(|path| self.desk.describe_app(&path));
         if let Some((id, name)) = chosen {
             {
@@ -1988,6 +2005,7 @@ mod tests {
     use slint::platform::{Platform, WindowAdapter, software_renderer::SoftwareRenderer};
     use std::sync::mpsc;
 
+    mod ask_all;
     mod camera;
     mod card;
     mod history;
