@@ -24,7 +24,7 @@ impl Need {
 
 const PASSWORD: &str = "password|passcode|passphrase";
 /// These say by themselves that it is a secret, whatever else the field is called.
-const CODE: &str = "one time|otp|totp|verification code|authentication code|security code|login code|sms code|2fa code|two factor code|digit code|\
+const CODE: &str = "one time code|one time password|one time pin|one time key|otp|totp|verification code|authentication code|security code|login code|sms code|2fa code|two factor code|digit code|\
 recovery code|cvc|cvv|card verification";
 const ASKS_IF_HUMAN: &str = "verify you are human|verify that you are human|verify you're human|verifying you are human|confirm you are human|\
 confirm you're human|prove you are human|prove you're human|i'm not a robot|i am not a robot|confirm you are not a robot|prove you are not a robot|\
@@ -73,7 +73,7 @@ fn is_for_a_secret(element: &Element) -> bool {
         Role::SecureField => true,
         Role::Field | Role::TextArea if element.is_search => false,
         Role::Field | Role::TextArea => {
-            // "One time" is also what a page writes in `autocomplete`, and then it is one whatever else it is called.
+            // "One-time-code" is also what a page writes in `autocomplete`, and then it is one whatever else it is called.
             is_called(element, PASSWORD)
                 || is_called(element, CODE)
                 || names(element).any(|name| is_pin(name))

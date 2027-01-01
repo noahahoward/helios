@@ -360,7 +360,9 @@ fn knows_what_only_the_user_may_do() {
     ] {
         assert_eq!(needed(&page(role, label)), Some(Need::Robot), "{label}");
     }
-    for label in ["Promo code", "ZIP code", "Enter your 5-digit ZIP code", "Country code", "Area code", "Search", "Pin to top", "Secret Santa name"] {
+    for label in
+        ["One-time amount", "Promo code", "ZIP code", "Enter your 5-digit ZIP code", "Country code", "Area code", "Search", "Pin to top", "Secret Santa name"]
+    {
         assert_eq!(needed(&field(label)), None, "{label}");
     }
     for (role, label) in [
@@ -637,7 +639,6 @@ fn takes_every_code_for_a_secret_but_the_harmless_ones() {
             "Enter the PIN to unlock",
             "Enter the PIN we sent to your phone",
             "OTP",
-            "One-time",
         ] {
             assert!(needed(&[control(role, label, 0)]).is_some(), "{label}");
         }

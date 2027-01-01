@@ -4,6 +4,16 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.38.0 — 2027-01-01
+- **Helios waits while you sign in.** If a page or an app wants a password, a code or proof that you are no robot, Helios says so, gives you mouse and keyboard and goes on by itself when you are
+  done. You can also say "go on" or "never mind". What you type there is never read, and a window with a secret in it is closed to every model. Not tried on a real sign-in yet.
+- **"Undo that" puts your own text back** if Helios has written over it, as long as the field is the same one and nobody has changed it since. What was sent cannot be taken back.
+- Fixed: "open the comments of the top story" sometimes opened the story and said that it was the comments. What you name is opened now, and not the thing it belongs to.
+- Fixed: a command in the menus of an app is found also if it is called almost so, such as "New Track" and "New Tracks". "Make me a beat" had given up over that before its first
+  track. A part of a song that goes round and round is switched off while Helios plays, and on again afterwards.
+- Fixed: a field to search with was not seen if a very long list came before it, such as the loops of GarageBand.
+- Fixed: if two things in a window have the same name, what you drag lands on the one where it can be put, such as the lane of a track and not its head full of knobs.
+
 ## 0.37.0 — 2027-01-01
 - **Helios hits buttons that have no name, only a symbol.** On the Models page you can get a small model that does nothing but find things in a picture (3.4 GB, optional). Of 41 such buttons
   it found 28, where the large model alone found 9. If it is not sure, nothing is clicked.
@@ -17,11 +27,6 @@ feature or a visible change in how something works, the first only for a rewrite
 - **"Make me a beat" in GarageBand** makes a track and a sound for each part and plays it in. Tried there with one bar only so far.
 - The trackpad taps faster and faster until the orb is in its place.
 - Faster: a page is opened once and not again and again, and what is not there is not waited for twice.
-- Fixed: "open the comments of the top story" sometimes opened the story and said that it was the comments. What you name is opened now, and not the thing it belongs to.
-- Fixed: a command in the menus of an app is found also if it is called almost so, such as "New Track" and "New Tracks". "Make me a beat" had given up over that before its first
-  track. A part of a song that goes round and round is switched off while Helios plays, and on again afterwards.
-- Fixed: a field to search with was not seen if a very long list came before it, such as the loops of GarageBand.
-- Fixed: if two things in a window have the same name, what you drag lands on the one where it can be put, such as the lane of a track and not its head full of knobs.
 - Fixed: a word on a page is clicked as itself, and never the control whose number was given by mistake.
 - Fixed: a word in a list that had opened over a page, such as the languages of Wikipedia, was refused or a link behind it was clicked. Switching an article to German took 46 seconds and
   now takes 10.

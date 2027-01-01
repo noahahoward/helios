@@ -69,8 +69,6 @@ Acting:
 - [ ] Work in an app that is not in front, while the user goes on. With public means that is pressing and filling in by name.
 - [ ] Several tasks at once, never two in one app, with a list of them.
 - [ ] Show what it would do without doing it. Keep to one app if the user says so.
-- [ ] Take back what was typed over.
-- [ ] Wait for the user at a sign-in, a code or a robot test, and go on by itself afterwards.
 - [ ] Type a whole table in one step.
 - [ ] Hand an order to another agent such as Claude Code or Codex, and answer its questions.
 - [ ] A phone: give orders from it, and use one that is connected.
@@ -98,6 +96,8 @@ described picture, checking facts beside a video.
 
 ## Smaller faults
 
+- [ ] The wait for a sign-in on real pages: one with a password, one with a code in single boxes, one with a robot check, and a long page on which nothing changes afterwards. And by voice.
+- [ ] "Undo that" for typed text in real apps: a mail, a form on a web page, and two conversations of one messaging app that look alike.
 - [ ] "Make me a beat" on a real screen: a new track and a fitting sound work. Reading the beat failed once; it listens on now instead of giving up, and that has to be tried. The names of the
       buttons in `musician.rs` are those of one music app: find them by what they do, and try it in a second one.
 - [ ] Every fix since 0.36.0 in at least two other apps on a real screen: dragging, the search field behind a long list, commands that are called almost so, the word over a page.
