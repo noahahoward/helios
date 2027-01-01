@@ -954,3 +954,19 @@ fn a_folder_whose_name_is_out_of_sight_takes_nothing() {
         nothing_dropped(&s, FILE, &outcome.line);
     }
 }
+
+/// A picture with a name, with nothing written on it and a label nearby, and what is drawn beside the place changes while the card waits. That the
+/// label still stands says nothing about the rest, for a click as for a drag.
+#[test]
+fn a_change_beside_words_that_stay_is_a_change_where_nothing_is_written() {
+    for action in [drag(FILE, ONTO), Action::ClickAt { x: thousandths(ONTO).0, y: thousandths(ONTO).1 }] {
+        let folder = Folder::new("sign");
+        let mut s = file_and(&folder, on_page(Role::Image, "Trash", (20.0, 190.0, 200.0, 20.0)));
+        s.feed.write("Lane", Rect::new(WINDOW.x + 120.0, WINDOW.y + 165.0, 60.0, 16.0));
+        let cards = s.cards(Answer::Once, |_, feed| feed.paint(Rect::new(WINDOW.x + 120.0, WINDOW.y + 215.0, 180.0, 60.0), 250));
+        let outcome = s.click(action);
+        assert_eq!(cards.load(SeqCst), 1, "{}", outcome.line);
+        nothing_dropped(&s, FILE, &outcome.line);
+        assert!(outcome.line.contains("looks different") || outcome.line.contains("check:"), "{}", outcome.line);
+    }
+}

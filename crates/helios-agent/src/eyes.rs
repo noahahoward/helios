@@ -135,7 +135,8 @@ impl View {
         Some((one, lines.into_iter().map(|(text, ..)| text).collect()))
     }
     /// Whether what `words_at` read there still stands there, `since` then or later. Colours change with a hover and say nothing: then it is read again,
-    /// and the very same words have to be there. Where no word was read, only the looks can say. If nobody can say, it does not.
+    /// and the very same words have to be there. Where no word was read at the place itself, only the looks can say: that the words around it stayed says
+    /// nothing about what is drawn there. If nobody can say, it does not.
     pub(crate) fn still_says(&self, at: Point, (drawn, beside): (&Option<String>, &[String]), since: Instant) -> bool {
         let print = |picture: &Picture| cut_out(picture, at, READS).as_ref().and_then(Fingerprint::of);
         let sorted = |mut words: Vec<String>| {
@@ -145,8 +146,7 @@ impl View {
         self.feed.newest(since).is_ok_and(|now| {
             now.captured == self.picture.captured
                 && (print(&self.picture).zip(print(&now)).is_some_and(|(before, now)| !before.differs(&now))
-                    || (drawn.is_some() || !beside.is_empty())
-                        && self.words_in(&now, at).is_some_and(|(here, around)| here == *drawn && sorted(around) == sorted(beside.to_vec())))
+                    || drawn.is_some() && self.words_in(&now, at).is_some_and(|(here, around)| here == *drawn && sorted(around) == sorted(beside.to_vec())))
         })
     }
     /// Whether this place surely looks different now. If nobody can say, it does not.
