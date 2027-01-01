@@ -115,9 +115,17 @@ pub(crate) fn is_own_search(address: &str, by_user: &str) -> bool {
     let Some(wanted) = decoded(wanted) else { return false };
     let wanted = wanted.replace('+', " ").to_lowercase();
     let said: Vec<String> = words(&by_user.to_lowercase()).map(String::from).collect();
+    // Only plain words. A sign may make something else of a search: "!" leads straight to another site, and "site:" or a minus changes what is found. Inside a word,
+    // as in "llama.cpp" and "pro-cut", a point and a hyphen are a part of it.
+    let signs: Vec<char> = wanted.chars().collect();
+    let is_inside = |at: usize| at > 0 && signs[at - 1].is_alphanumeric() && signs.get(at + 1).is_some_and(|next| next.is_alphanumeric());
+    let is_plain = signs.iter().enumerate().all(|(at, sign)| match sign {
+        '.' | '-' | '\'' | '’' => is_inside(at),
+        ' ' | ',' => true,
+        sign => sign.is_alphanumeric(),
+    });
     let mut all = words(&wanted).peekable();
-    // With its signs: "site:" and the like would make another search of it.
-    all.peek().is_some() && all.all(|word| said.iter().any(|one| *one == word)) && !wanted.contains([':', '"', '/', '\\', '@'])
+    is_plain && all.peek().is_some() && all.all(|word| said.iter().any(|one| *one == word))
 }
 
 /// Whether this address may be opened because the user has named its site: "show me the releases of llama.cpp on GitHub". It holds nothing that
@@ -308,6 +316,7 @@ mod tests {
             "https://www.google.com/search?q=copyright+free+version+of+All+Points+East+pro+cut",
             "https://www.youtube.com/results?search_query=All%20Points%20East+pro+cut",
             "https://duckduckgo.com/?q=all+points+east",
+            "https://duckduckgo.com/?q=copyright-free+pro-cut",
         ] {
             assert!(is_own_search(address, said), "{address}");
         }
@@ -315,6 +324,11 @@ mod tests {
             "https://www.google.com/search?q=All+Points+East+hunter2",
             "https://www.google.com/search?q=free+version&udm=free",
             "https://www.google.com/search?q=site:free+version",
+            "https://duckduckgo.com/?q=!+free+version",
+            "https://duckduckgo.com/?q=%21free+version",
+            "https://search.brave.com/search?q=!free+version",
+            "https://duckduckgo.com/?q=%5Cfree+version",
+            "https://www.google.com/search?q=free+-version",
             "https://www.google.com/search?q=",
             "https://www.google.com.evil.example/search?q=free+version",
             "https://evil.example/search?q=free+version",
