@@ -1728,7 +1728,7 @@ impl App {
 
     fn ask_permission(&self, row: i32) {
         let Some(what) = self.permission_of_row(row) else { return };
-        self.access.borrow_mut().ask(what);
+        self.ask_the_system(|| self.access.borrow_mut().ask(what));
         self.wait_for_permission();
     }
 
@@ -1751,19 +1751,24 @@ impl App {
     fn allow_app(&self, row: i32) {
         let app = self.access.borrow().apps().get(row as usize).map(|app| app.id.clone());
         if let Some(id) = app {
-            self.access.borrow_mut().allow(&id);
+            self.ask_the_system(|| self.access.borrow_mut().allow(&id));
             self.wait_for_permission();
         }
     }
 
     fn add_app(&self) {
-        let chosen = self.ask(|desk| desk.choose(Choice::App)).into_iter().next().and_then(|path| self.desk.describe_app(&path));
-        if let Some((id, name)) = chosen {
-            {
+        let mut is_added = false;
+        // Around the choosing as well, so that nothing comes up between the dialog and the request.
+        self.ask_the_system(|| {
+            let chosen = self.ask(|desk| desk.choose(Choice::App)).into_iter().next().and_then(|path| self.desk.describe_app(&path));
+            if let Some((id, name)) = chosen {
                 let mut access = self.access.borrow_mut();
                 access.remember(id.clone(), name);
                 access.allow(&id);
+                is_added = true;
             }
+        });
+        if is_added {
             self.wait_for_permission();
         }
     }
@@ -1777,7 +1782,7 @@ impl App {
             if changed {
                 app.refresh_permissions();
             }
-            if !app.access.borrow().is_waiting() {
+            if !app.access.borrow().is_waiting() && !app.access.borrow().may_be_asking() {
                 app.asking.stop();
             }
         });

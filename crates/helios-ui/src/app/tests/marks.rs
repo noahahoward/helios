@@ -272,3 +272,112 @@ fn escape_while_the_task_still_works_stops_it_and_the_marks_go() {
     b.until("they are gone", |b| !b.slate.is_showing() && !b.marks().is_up());
     assert_eq!(b.app.model.borrow().arbiter.stops(), 1);
 }
+
+/// macOS has more questions than Helios has cards, and no mark may lie beside any of them: every request that can raise
+/// one takes the marks away, and none come until it is over.
+#[test]
+fn before_macos_may_ask_anything_the_marks_go_and_none_come_until_it_is_over() {
+    type Request = fn(&super::camera::Seen);
+    let row = |what| words::PERMISSIONS.iter().position(|one| *one == what).unwrap() as i32;
+    let paths: [(&str, Request, Request); 7] = [
+        ("control", |s| s.bench.app.ask_permission(0), |s| s.bench.permissions.allow("notes")),
+        ("screen", |s| s.bench.app.ask_permission(1), |s| s.bench.permissions.set(|granted| granted.screen = true)),
+        ("microphone", |s| s.bench.app.ask_permission(2), |s| s.bench.permissions.set(|granted| (granted.microphone, granted.dictation) = (true, true))),
+        ("camera-row", |s| s.bench.app.ask_permission(3), |s| s.bench.permissions.set(|granted| granted.camera = true)),
+        ("allow-app", |s| s.bench.app.allow_app(0), |s| s.bench.permissions.allow("safari")),
+        (
+            "add-app",
+            |s| {
+                *s.bench.desk.files.borrow_mut() = vec!["/Applications/Notes.app".into()];
+                s.bench.app.add_app();
+            },
+            |s| s.bench.permissions.allow("notes"),
+        ),
+        (
+            "camera-button",
+            |s| {
+                s.bench.app.open_bar();
+                s.bench.slate.forget(); // the bar is no question, and beside it they may be
+                s.click();
+                assert_eq!(s.camera.asked(), 1);
+                assert!(!s.bench.slate.is_showing(), "at once, not at the next tick");
+            },
+            |s| s.camera.answer(true),
+        ),
+    ];
+    assert_eq!([row(Permission::Control), row(Permission::Screen), row(Permission::Microphone), row(Permission::Camera)], [0, 1, 2, 3]);
+    for (name, request, answer) in paths {
+        let seen = super::camera::Seen::new(&format!("marks-{name}"));
+        let b = &seen.bench;
+        // An app in the list that may not be used yet.
+        b.app.access.borrow_mut().remember(AppId("safari".into()), "Safari".into());
+        let control = Control::at(HERE);
+        b.shows(&control);
+        b.slate.forget();
+        request(&seen);
+        assert!(!b.slate.is_showing(), "{name}");
+        b.marks().show(vec![control.mark()]);
+        b.for_a_while();
+        assert!(!b.slate.is_showing() && !b.slate.has_seen_round(HERE) && !b.marks().is_up() && !b.app.marks_are_timed(), "{name}");
+        answer(&seen);
+        b.until("the wait is over", |b| !b.app.access.borrow().may_be_asking() && !b.app.camera_unanswered());
+        b.shows(&control);
+    }
+}
+
+/// A click can be taken back, the question of macOS cannot.
+#[test]
+fn the_cameras_question_counts_until_it_is_answered() {
+    let seen = super::camera::Seen::new("marks-taken-back");
+    let b = &seen.bench;
+    b.app.open_bar();
+    seen.click();
+    seen.click();
+    b.marks().show(vec![Control::at(HERE).mark()]);
+    b.for_a_while();
+    assert!(!b.slate.is_showing());
+    seen.camera.answer(false);
+    b.until("answered", |b| !b.app.camera_unanswered());
+    b.shows(&Control::at(HERE));
+}
+
+impl Bench {
+    /// New marks are handed over and must not come up.
+    #[track_caller]
+    fn nothing_comes_up(&self, when: &str) {
+        self.marks().show(vec![Control::at(HERE).mark()]);
+        self.for_a_while();
+        assert!(!self.slate.is_showing() && !self.marks().is_up(), "{when}");
+    }
+}
+
+/// The second request must not make the first forgotten: its question is still on the screen.
+#[test]
+fn of_two_requests_both_have_to_be_over() {
+    let seen = super::camera::Seen::new("marks-two");
+    let b = &seen.bench;
+    b.app.ask_permission(1); // the screen
+    b.app.ask_permission(0); // using apps
+    b.nothing_comes_up("both open");
+    b.permissions.allow("notes");
+    b.until("the second is over", |b| !b.app.access.borrow().is_waiting());
+    b.nothing_comes_up("the screen has not been answered");
+    b.permissions.set(|granted| granted.screen = true);
+    b.until("over", |b| !b.app.access.borrow().may_be_asking());
+    b.shows(&Control::at(HERE));
+
+    b.app.open_bar();
+    seen.click();
+    b.app.ask_permission(2); // the microphone
+    seen.camera.answer(true);
+    b.until("the camera is answered", |b| !b.app.camera_unanswered());
+    b.nothing_comes_up("the microphone has not been answered");
+    // Half of it is no answer: a second question may follow.
+    b.permissions.set(|granted| granted.microphone = true);
+    b.for_a_while();
+    std::thread::sleep(Duration::from_millis(800));
+    b.nothing_comes_up("speech recognition has not been answered");
+    b.permissions.set(|granted| granted.dictation = true);
+    b.until("over", |b| !b.app.access.borrow().may_be_asking());
+    b.shows(&Control::at(HERE));
+}

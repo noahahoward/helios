@@ -131,6 +131,21 @@ impl Pointers {
 }
 
 impl App {
+    /// Everything that can make macOS ask the user something goes through here, whether for a permission or for anything
+    /// else: Helios cannot cover or even see such a question, so no words of a model may lie beside it. The marks are taken
+    /// away for good, and `system_may_be_asking` keeps new ones away until it is over.
+    pub(super) fn ask_the_system(&self, request: impl FnOnce()) {
+        self.drop_marks();
+        request();
+        self.update_marks();
+    }
+
+    /// A request is still waited for, or the question for the camera has no answer yet.
+    fn system_may_be_asking(&self) -> bool {
+        let camera = self.camera.as_ref().is_some_and(|cameras| cameras.unanswered.get() > 0);
+        camera || self.access.try_borrow().map_or(true, |access| access.may_be_asking())
+    }
+
     /// A card, a dialog or the system's question for the camera: no words of a model may lie over or beside any of them.
     fn must_hide_marks(&self) -> bool {
         let has_card = self.model.try_borrow().is_ok_and(|model| model.card().is_some());
@@ -159,8 +174,17 @@ impl App {
         let now = self.now();
         self.hold_marks();
         let wanted = self.model.try_borrow_mut().ok().and_then(|mut model| model.take_marks());
-        if let Some((number, marks)) = wanted {
+        if let Some((number, mut marks)) = wanted {
+            if self.system_may_be_asking() {
+                marks.clear();
+            }
             self.put_up_marks(pointers, number, marks, now);
+        }
+        if self.system_may_be_asking()
+            && let Some(number) = pointers.take_down(now)
+            && let Ok(mut model) = self.model.try_borrow_mut()
+        {
+            model.marks_over(number);
         }
         let must_hide = self.must_hide_marks();
         let mut up = pointers.up.borrow_mut();
@@ -254,7 +278,7 @@ impl App {
         }
     }
 
-    /// Helios quits.
+    /// Takes all of them away, and what is still on its way.
     pub(super) fn drop_marks(&self) {
         let Some(pointers) = &self.pointers else { return };
         if let Ok(mut model) = self.model.try_borrow_mut() {
@@ -272,5 +296,12 @@ impl App {
 impl App {
     pub(super) fn marks_are_timed(&self) -> bool {
         self.pointers.as_ref().is_some_and(|pointers| pointers.timer.running())
+    }
+}
+
+#[cfg(test)]
+impl App {
+    pub(super) fn camera_unanswered(&self) -> bool {
+        self.camera.as_ref().is_some_and(|cameras| cameras.unanswered.get() > 0)
     }
 }

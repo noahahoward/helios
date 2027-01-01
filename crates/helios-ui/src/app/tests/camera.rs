@@ -6,9 +6,9 @@ use helios_screens::CameraState;
 use helios_test::FakeCamera;
 use slint::platform::{Key, WindowEvent};
 
-struct Seen {
-    bench: Bench,
-    camera: Arc<FakeCamera>,
+pub(super) struct Seen {
+    pub(super) bench: Bench,
+    pub(super) camera: Arc<FakeCamera>,
     engines: Engines,
     run: std::path::PathBuf,
 }
@@ -26,7 +26,7 @@ fn model(sees: bool) -> Option<Model> {
 
 impl Seen {
     /// With a camera, a model here that sees, and a worker who does what the test says.
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let (server, camera) = (ScriptedServer::default(), FakeCamera::new());
         let run = std::env::temp_dir().join(format!("hc-{name}-{}", std::process::id()));
         CAMERA_THERE.set(Some(camera.clone()));
@@ -50,7 +50,7 @@ impl Seen {
     fn state(&self) -> CameraState<'_> {
         self.bench.app.bar_window.global::<CameraState>()
     }
-    fn click(&self) {
+    pub(super) fn click(&self) {
         self.state().invoke_toggle();
     }
     /// Opens the bar, clicks, and says yes to the system's question.
