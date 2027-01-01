@@ -982,8 +982,13 @@ fn a_yes_for_a_host_does_not_cover_an_address_that_carries_what_was_shown() {
     seeing.call(1, "look", "{}").unwrap();
     open(&seeing, 1, "https://news.test/weather").unwrap();
     assert_eq!(seeing.asked().len(), 1, "the yes was for this host");
+    for address in ["https://news.test/marzipan", "https://news.test/mar-zipan"] {
+        let before = seeing.asked().len();
+        open(&seeing, 1, address).unwrap();
+        assert_eq!(seeing.asked().len(), before + 1, "{address}: a word that is known to have been shown, also after a picture");
+    }
     open(&seeing, 1, "https://other.test/weather").unwrap();
-    assert_eq!(seeing.asked().len(), 2, "after a picture every other one asks");
+    assert_eq!(seeing.asked().len(), 4, "after a picture every other one asks");
 }
 
 #[test]
@@ -1095,5 +1100,5 @@ fn a_seen_word_split_up_is_not_covered_by_the_yes_for_a_host_and_no_card_promise
     }
     assert_eq!(bench.asked().len(), 4);
     let Asks::Approval(request) = &bench.asked()[0].asks else { panic!() };
-    assert!(!request.facts[1].value.contains("seen"), "{}", request.facts[1].value);
+    assert!(request.facts[1].value.contains("can carry what it has seen"), "said plainly, and nothing else promised: {}", request.facts[1].value);
 }

@@ -767,8 +767,7 @@ impl Call<'_> {
             // Also with whatever stands between the letters taken out. Other ways to disguise a word get past this.
             let joined: String = shown.chars().filter(|sign| sign.is_alphanumeric()).collect();
             // After a picture everything would count as read. Here only what is known to have been shown does.
-            let has_read = !read.private.is_incomplete() && read.private.has_been_read(&shown, &read.gone, "");
-            let carries = has_read || read.private.is_hidden_in(&joined, &read.gone);
+            let carries = read.private.holds_known(&shown, &read.gone, "") || read.private.is_hidden_in(&joined, &read.gone);
             let has_room = read.free_hosts.contains(&host) || read.free_hosts.len() < MOST_FREE;
             (has_room && (!carries || matches!(rest, "" | "/")) && sites::is_free(address, &read.private, &read.gone), carries)
         };
@@ -802,7 +801,10 @@ impl Call<'_> {
         self.says("asking to open a page");
         let mut facts = vec![Fact { name: "Address", value: address.into() }];
         if opens_the_host {
-            facts.push(Fact { name: "Then also", value: format!("more pages of {host} may open without asking, while it is connected") });
+            facts.push(Fact {
+                name: "Then also",
+                value: format!("more pages of {host} may open without asking, while it is connected. Their addresses can carry what it has seen"),
+            });
         }
         let card = Request {
             task: self.inner.kept.work.task.clone(),

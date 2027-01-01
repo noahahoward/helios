@@ -894,9 +894,14 @@ impl Private {
     /// Whether `text` holds a word that was read somewhere, whole or in pieces together with what went out before, and that the user has not
     /// said. What might have stood in a picture as well does not count here. For places where nobody but a site the user has named can see it.
     pub fn has_been_read(&self, text: &str, before: &Pieces, known: &str) -> bool {
+        self.is_over || self.holds_known(text, before, known)
+    }
+
+    /// The same, but only for what is known to have been read, also when that is not all of it.
+    pub fn holds_known(&self, text: &str, before: &Pieces, known: &str) -> bool {
         let known: HashSet<_> = words(known).collect();
         let theirs = || self.words.iter().filter(|word| !known.contains(*word));
-        self.is_over || words(text).any(|word| Self::counts(&word) && self.words.contains(&word) && !known.contains(&word)) || before.complete(text, theirs())
+        words(text).any(|word| Self::counts(&word) && self.words.contains(&word) && !known.contains(&word)) || before.complete(text, theirs())
     }
 
     /// Whether a part of this host name, or of letters taken together, holds a word that stands in the list, alone, inside a longer one or with hyphens
