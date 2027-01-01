@@ -194,22 +194,21 @@ impl Server {
         self.shared.state().links.values().map(|link| link.who.clone()).collect()
     }
 
-    /// Before a task of Helios uses the screen. The user's own request wins: the outside call that has it, or that has a
-    /// question open, is ended, and none gets in until `give_screen`. Nothing else of that program is taken back. False as long as
-    /// that call has not returned; ask again in a moment.
+    /// Before a task of Helios uses the screen. The user's own request wins: the outside call that has it is ended, and so is the
+    /// one whose question is open, and none gets in until `give_screen`. Nothing else of that program is taken back. False as long
+    /// as that call has not returned or a card of that question is up; ask again in a moment.
     pub fn take_screen(&self) -> bool {
         let (is_ours, ended) = {
             let mut state = self.shared.state();
-            if state.gate.claim() {
-                (true, vec![])
-            } else {
-                let holder = match state.gate.screen() {
-                    Some(Holder::Outside(connection)) => Some(connection),
-                    _ => None,
-                };
-                let both = [holder, state.gate.asking()];
-                (false, both.into_iter().flatten().filter_map(|connection| state.calls.get(&connection).cloned()).collect())
-            }
+            let is_claimed = state.gate.claim();
+            let holder = match state.gate.screen() {
+                Some(Holder::Outside(connection)) => Some(connection),
+                _ => None,
+            };
+            // A question can be open while nobody has the screen.
+            let asking = state.gate.asking();
+            let ended: Vec<Stop> = [holder, asking].into_iter().flatten().filter_map(|connection| state.calls.get(&connection).cloned()).collect();
+            (is_claimed && asking.is_none(), ended)
         };
         ended.iter().for_each(Stop::trip);
         is_ours

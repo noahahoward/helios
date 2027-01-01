@@ -275,6 +275,21 @@ fn a_task_of_helios_ends_the_outside_call_and_takes_the_screen() {
     assert!(!client.call("look").0, "the program is not thrown out");
 }
 
+/// The screen is free then, but a card is up: the task of Helios must not begin under it.
+#[test]
+fn a_task_of_helios_ends_an_open_question_before_it_takes_the_screen() {
+    let folder = Folder::new();
+    let (pretended, server) = helios(&folder, Limits::default());
+    pretended.is_held.store(true, SeqCst);
+    let mut client = Client::new(&folder);
+    client.send("tools/call", r#"{"name":"find_files","arguments":{}}"#);
+    until(|| pretended.asked.load(SeqCst) == 1);
+    assert!(!server.take_screen(), "the question is still open");
+    assert!(said(&client.reply()).0, "its call has been ended");
+    until(|| server.take_screen());
+    server.give_screen();
+}
+
 #[test]
 fn what_is_kept_for_a_connection_is_let_go_when_it_ends() {
     let folder = Folder::new();

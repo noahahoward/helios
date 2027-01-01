@@ -3,6 +3,7 @@
 use super::*;
 use helios_core::settings::OTHER_AGENTS;
 use helios_screens::Connected;
+use slint::Model as _;
 
 /// So often the list of who is connected is looked at while the settings are open: nothing tells of a connection.
 const LOOKS: Duration = Duration::from_secs(1);
@@ -76,7 +77,10 @@ impl App {
         window.set_agents_blocked(agents.is_blocked());
         window.set_agents_problem(self.guests.problem.borrow().as_str().into());
         let connected: Vec<_> = agents.connected().into_iter().map(|(number, name)| Connected { number: number as i32, name: name.into() }).collect();
-        window.set_agents_connected(list(connected));
+        // The same list again would make its rows anew, under the pointer of somebody who wants to press "End".
+        if window.get_agents_connected().iter().collect::<Vec<_>>() != connected {
+            window.set_agents_connected(list(connected));
+        }
         if !self.guests.looking.running() {
             let me = self.me.clone();
             self.guests.looking.start(TimerMode::Repeated, LOOKS, move || {

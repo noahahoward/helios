@@ -14,7 +14,7 @@ use crate::{
     trace::{End, Kind, Step as Traced},
 };
 use helios_actions::{Assessment, Category, Choices, Combo, Group, Level, text::clean, vaults::is_vault};
-use helios_core::{Arbiter, Hold, Json, StopSignal, StopToken, id::TaskId};
+use helios_core::{Hold, Json, StopSignal, StopToken, id::TaskId};
 use helios_platform::{
     Allowed, App, AppId, Permission, Vault,
     files::{Files, Place, Sort},
@@ -23,7 +23,7 @@ use helios_platform::{
 use std::{
     collections::HashMap,
     path::Path,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError},
     thread,
     time::{Duration, Instant, SystemTime},
 };
@@ -36,6 +36,7 @@ const ENDED: &str = "The user ended this call.";
 const LOCKED: &str = "The screen is locked, so nothing runs.";
 const NOT_ALLOWED: &str = "The user did not allow this.";
 const NEVER_SHOWN: &str = "Helios never shows or uses this app: passwords may be in it.";
+const THE_SYSTEMS: &str = "Other programs cannot see or use this: it belongs to macOS itself, or opens anything on it.";
 const ITSELF: &str = "Helios does not look at or use itself for other programs.";
 const LOOK_FIRST: &str = "Look at the app first: there is no look to act on.";
 
@@ -51,9 +52,11 @@ pub enum Out {
 /// What the user sees of it.
 pub trait Shows: Send + Sync {
     /// What another program is doing right now, in words for the user. None when it has done it.
-    fn acting(&self, line: Option<String>);
+    fn acting(&self, connection: u64, line: Option<String>);
     /// A connection has ended in which something was done.
     fn visited(&self, visit: Visit);
+    /// This connection is over, and so is its last call.
+    fn left(&self, _connection: u64) {}
 }
 
 /// Finding a moment in a film needs the model that sees, which lives with the tasks.
@@ -89,6 +92,7 @@ struct Inner {
 
 /// A program that the user has let in.
 struct Seated {
+    connection: u64,
     /// What every card says about it.
     from: String,
     name: String,
@@ -100,12 +104,13 @@ struct Seated {
 }
 
 impl Drop for Seated {
-    /// Written when the connection is gone and its last call has ended, whichever is later.
+    /// Runs when the connection is gone and its last call has ended, whichever is later.
     fn drop(&mut self) {
         let steps = std::mem::take(&mut self.inner.get_mut().unwrap_or_else(PoisonError::into_inner).steps);
         if !steps.is_empty() {
             self.shows.visited(Visit { name: self.name.clone(), began: self.began.0, took: self.began.1.elapsed(), steps });
         }
+        self.shows.left(self.connection);
     }
 }
 
@@ -118,6 +123,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct Guests {
     parts: Parts,
     seats: Arc<Seats>,
+    /// One at a time uses the screen or opens a card. The server keeps two such calls apart already, but not the question whether
+    /// one more program may come in, and a card that takes the keyboard would get what another one is typing.
+    screen: Mutex<()>,
 }
 
 impl Guests {
@@ -131,13 +139,25 @@ impl Guests {
                 lock(&seats).values().for_each(|seated| seated.signal.trip(helios_core::StopReason::SessionLocked));
             }
         });
-        Arc::new(Self { parts, seats })
+        Arc::new(Self { parts, seats, screen: Mutex::default() })
+    }
+
+    /// Waits for its turn. None if it was stopped before that came.
+    fn turn(&self, signal: &StopSignal, stop: StopToken) -> Option<MutexGuard<'_, ()>> {
+        while !signal.is_tripped(stop) {
+            match self.screen.try_lock() {
+                Ok(turn) => return Some(turn),
+                Err(TryLockError::Poisoned(broken)) => return Some(broken.into_inner()),
+                Err(TryLockError::WouldBlock) => thread::sleep(Duration::from_millis(20)),
+            }
+        }
+        None
     }
 
     /// Asks the user whether this program may use Helios. `from` is what the card says about it, `name` what it calls itself.
     pub fn admit(&self, connection: u64, from: &str, name: &str, (ends, stop): (&StopSignal, StopToken)) -> bool {
         let hand = &self.parts.screen.hand;
-        if is_locked(&hand.arbiter) {
+        if hand.arbiter.is_locked() {
             return false;
         }
         let name = short(name);
@@ -145,12 +165,14 @@ impl Guests {
         let token = signal.token();
         let forward = signal.clone();
         let _forward = ends.on_trip(move |reason| forward.trip(reason));
+        let Some(_turn) = self.turn(ends, stop) else { return false };
         if ends.is_tripped(stop) {
             return false;
         }
-        self.parts.shows.acting(Some(format!("{name} asks to use Helios")));
+        let shown = Shown { shows: &*self.parts.shows, connection };
+        shown.says(format!("{name} asks to use Helios"));
         let is_in = hand.approvals.for_guest(from.into(), signal.clone()).door(token) && !ends.is_tripped(stop);
-        self.parts.shows.acting(None);
+        drop(shown);
         if is_in {
             let nowhere = App { pid: 0, id: AppId(String::new()), name: String::new() };
             let inner = Inner {
@@ -160,6 +182,7 @@ impl Guests {
                 steps: vec![],
             };
             let seated = Seated {
+                connection,
                 from: from.into(),
                 name,
                 signal,
@@ -168,6 +191,8 @@ impl Guests {
                 shows: self.parts.shows.clone(),
             };
             lock(&self.seats).insert(connection, Arc::new(seated));
+        } else {
+            self.parts.shows.left(connection);
         }
         is_in
     }
@@ -184,7 +209,7 @@ impl Guests {
     pub fn call(&self, connection: u64, tool: &str, arguments: &Json, (ends, stop): (&StopSignal, StopToken)) -> Told {
         let seated = lock(&self.seats).get(&connection).cloned().ok_or("The user has not let this program use Helios.")?;
         let arbiter = &self.parts.screen.hand.arbiter;
-        if is_locked(arbiter) {
+        if arbiter.is_locked() {
             return Err(LOCKED.into());
         }
         let mut inner = lock(&seated.inner);
@@ -195,7 +220,10 @@ impl Guests {
             return Err(ENDED.into());
         }
         let args = Args { tool, arguments };
-        let mut call = Call { guests: self, seated: &seated, inner: &mut inner, token };
+        // Only the search for files neither touches the screen nor asks anything.
+        let _turn = if tool == "find_files" { None } else { Some(self.turn(&seated.signal, token).ok_or(ENDED)?) };
+        let shown = Shown { shows: &*self.parts.shows, connection };
+        let mut call = Call { guests: self, shown: &shown, seated: &seated, inner: &mut inner, token };
         let told = match tool {
             "look" => call.look(&args),
             "act" => call.act(&args),
@@ -209,16 +237,49 @@ impl Guests {
         };
         // Whatever was written on a card belongs to that card alone.
         inner.kept.work.by_user.clear();
-        self.parts.shows.acting(None);
+        drop(shown);
         if seated.signal.is_tripped(token) {
-            return Err(if is_locked(arbiter) { LOCKED } else { ENDED }.into());
+            return Err(if arbiter.is_locked() { LOCKED } else { ENDED }.into());
         }
         told
     }
 }
 
-fn is_locked(arbiter: &Arbiter) -> bool {
-    arbiter.is_locked() || arbiter.current() == Some(Hold::Locked)
+/// Whether another program may see or use an app of this kind.
+enum Sight {
+    Free,
+    /// With a card each time.
+    Asks,
+    Never(&'static str),
+}
+
+/// A `match` over every kind, so that a new one is decided before this compiles.
+fn sight(group: Option<Group>) -> Sight {
+    match group {
+        Some(Group::Passwords | Group::SystemPrompt) => Sight::Never(NEVER_SHOWN),
+        Some(Group::System | Group::Launcher) => Sight::Never(THE_SYSTEMS),
+        Some(Group::Browser) => Sight::Free,
+        // None is an app that Helios knows nothing about.
+        Some(Group::Mail | Group::Messaging | Group::Settings | Group::RunsCommands | Group::Remote | Group::Installer) | None => Sight::Asks,
+    }
+}
+
+/// One connection while one call of it, or its door, is shown to the user.
+struct Shown<'a> {
+    shows: &'a dyn Shows,
+    connection: u64,
+}
+
+impl Shown<'_> {
+    fn says(&self, line: String) {
+        self.shows.acting(self.connection, Some(line));
+    }
+}
+
+impl Drop for Shown<'_> {
+    fn drop(&mut self) {
+        self.shows.acting(self.connection, None);
+    }
 }
 
 /// A name that another program or an app has chosen, as one short line.
@@ -268,6 +329,7 @@ impl<'a> Args<'a> {
 
 struct Call<'a> {
     guests: &'a Guests,
+    shown: &'a Shown<'a>,
     seated: &'a Seated,
     inner: &'a mut Inner,
     token: StopToken,
@@ -295,7 +357,7 @@ impl Call<'_> {
     }
 
     fn says(&self, what: &str) {
-        self.parts().shows.acting(Some(format!("{} is using Helios: {what}", self.seated.name)));
+        self.shown.says(format!("{} is using Helios: {what}", self.seated.name));
     }
 
     fn stopped(&self) -> Result<(), String> {
@@ -349,6 +411,9 @@ impl Call<'_> {
         if hand.is_closed(&app) {
             return Err(NEVER_SHOWN.into());
         }
+        if let Sight::Never(why) = sight(Group::of(&app.id.0)) {
+            return Err(why.into());
+        }
         // Nothing that comes from outside may make macOS ask the user for a permission.
         if !hand.allowance.permissions.may_control(&app.id) {
             return Err(format!("Helios has no permission to use {}. The user can give it in Helios.", short(&app.name)));
@@ -356,12 +421,14 @@ impl Call<'_> {
         Ok(app)
     }
 
-    /// Mail, messages, the settings, terminals and the like: Helios' own model asks before it turns to one that the user has not
-    /// mentioned, and here the user mentions nothing. Acting there is asked about by the rules.
+    /// Helios' own model asks before it turns to mail, messages, the settings, a terminal and the like when the user has not
+    /// mentioned it, and here the user mentions nothing. So every app but a browser is asked about, each time, before it is read.
+    /// Acting there is asked about by the rules.
     fn may_see(&self, app: &App) -> Result<(), String> {
-        let group = Group::of(&app.id.0);
-        if !matches!(group, Some(Group::Settings | Group::Mail | Group::Messaging | Group::RunsCommands | Group::Remote | Group::Installer)) {
-            return Ok(());
+        match sight(Group::of(&app.id.0)) {
+            Sight::Free => return Ok(()),
+            Sight::Never(why) => return Err(why.into()),
+            Sight::Asks => {}
         }
         self.says(&format!("asking to look at {}", short(&app.name)));
         let card = Request {
@@ -475,7 +542,7 @@ impl Call<'_> {
             }
         };
         let done = told.map(|step| {
-            self.guests.parts.shows.acting(Some(format!("{} is using Helios: {}", self.seated.name, seat.describe(&step.action))));
+            self.shown.says(format!("{} is using Helios: {}", self.seated.name, seat.describe(&step.action)));
             // Nothing is expected because of what was done before: the rules about a new app count each time.
             seat.work.forget_used();
             seat.meant = label.map(String::from);
@@ -526,6 +593,9 @@ impl Call<'_> {
         }
         if hand.is_closed(&there.cloned().unwrap_or_else(|| App { pid: 0, id: id.clone(), name: real.clone() })) {
             return Err(NEVER_SHOWN.into());
+        }
+        if let Sight::Never(why) = sight(Group::of(&id.0)) {
+            return Err(why.into());
         }
         let start = hand.apps.front().filter(|app| !self.is_itself(app)).or_else(|| running.iter().find(|app| !self.is_itself(app)).cloned());
         let start = start.ok_or("No app is open to begin from.")?;
@@ -638,7 +708,7 @@ impl Call<'_> {
         let found = loop {
             self.stopped()?;
             let hand = self.hand();
-            if is_locked(&hand.arbiter) {
+            if hand.arbiter.is_locked() {
                 return Err(LOCKED.into());
             }
             // While the user is busy nothing is read.

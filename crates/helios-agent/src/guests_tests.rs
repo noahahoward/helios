@@ -1,6 +1,6 @@
 use super::*;
 use crate::approval::{Answer, Asks, Card, Reply};
-use helios_core::{Hold, Point};
+use helios_core::{Arbiter, Hold, Point};
 use helios_fast::Fingers;
 use helios_platform::{
     Element, Moment, Role,
@@ -54,9 +54,13 @@ impl Moments for Films {
 struct Seen {
     acting: Mutex<Vec<Option<String>>>,
     visits: Mutex<Vec<Visit>>,
+    left: Mutex<Vec<u64>>,
 }
 impl Shows for Seen {
-    fn acting(&self, line: Option<String>) {
+    fn left(&self, connection: u64) {
+        self.left.lock().unwrap().push(connection);
+    }
+    fn acting(&self, _: u64, line: Option<String>) {
         self.acting.lock().unwrap().push(line);
     }
     fn visited(&self, visit: Visit) {
@@ -73,6 +77,9 @@ struct Bench {
     seen: Arc<Seen>,
     /// Every card that was shown, in order.
     cards: Arc<Mutex<Vec<Card>>>,
+    door: Arc<Mutex<Answer>>,
+    /// What is answered to the card before an app is looked at, which comes for every app but a browser.
+    looks: Arc<Mutex<Answer>>,
     /// What is answered to a card that is not the door.
     answers: Arc<Mutex<Option<Answer>>>,
     /// What is written on a question.
@@ -125,6 +132,8 @@ impl Bench {
             permissions,
             seen,
             cards: Arc::default(),
+            door: Arc::new(Mutex::new(Answer::Once)),
+            looks: Arc::new(Mutex::new(Answer::Once)),
             answers: Arc::new(Mutex::new(Some(Answer::No))),
             words: Arc::default(),
             is_over: Arc::default(),
@@ -137,6 +146,7 @@ impl Bench {
     fn answers_cards(&self) {
         let (approvals, cards, answers, words, is_over) =
             (self.approvals.clone(), self.cards.clone(), self.answers.clone(), self.words.clone(), self.is_over.clone());
+        let (door, looks) = (self.door.clone(), self.looks.clone());
         thread::spawn(move || {
             let mut last = 0;
             while !is_over.load(SeqCst) {
@@ -149,7 +159,8 @@ impl Bench {
                     }
                     let answer = answers.lock().unwrap().clone();
                     match (&card.asks, answer) {
-                        (Asks::Door, _) => _ = approvals.answer(card.number, Answer::Once),
+                        (Asks::Door, _) => _ = approvals.answer(card.number, door.lock().unwrap().clone()),
+                        (Asks::Approval(request), _) if is_of_a_look(request) => _ = approvals.answer(card.number, looks.lock().unwrap().clone()),
                         (Asks::Question(_), _) => {
                             let words = words.lock().unwrap().clone();
                             if !words.is_empty() {
@@ -197,9 +208,19 @@ impl Bench {
         self.screen.log().into_iter().filter(|line| line.starts_with("press")).collect()
     }
 
+    /// Every card but the door, and but the one before an ordinary app is looked at.
     fn asked(&self) -> Vec<Card> {
+        let is_ordinary = |card: &Card| matches!(&card.asks, Asks::Approval(request) if is_of_a_look(request) && Group::of(&request.app.0).is_none());
+        self.every_card().into_iter().filter(|card| !is_ordinary(card)).collect()
+    }
+
+    fn every_card(&self) -> Vec<Card> {
         self.cards.lock().unwrap().iter().filter(|card| card.asks != Asks::Door).cloned().collect()
     }
+}
+
+fn is_of_a_look(request: &Request) -> bool {
+    request.assessment.category == Category::NewApp
 }
 
 fn buttons() -> Vec<Element> {
@@ -474,6 +495,7 @@ fn an_address_typed_into_a_browser_is_asked_about() {
 fn looking_at_mail_is_asked_about_each_time() {
     let bench = Bench::of("com.apple.mail", "Mail", vec![control(Role::Button, "Next", 0)]);
     bench.enter(1);
+    *bench.looks.lock().unwrap() = Answer::No;
     for (tool, arguments) in [("look", "{}"), ("wait_for", r#"{"text":"Next","seconds":1}"#)] {
         let told = bench.call(1, tool, arguments).unwrap_err();
         assert!(!told.contains("Next"), "{told}");
@@ -481,6 +503,140 @@ fn looking_at_mail_is_asked_about_each_time() {
     assert_eq!(bench.asked().len(), 2);
     let Asks::Approval(request) = &bench.asked()[0].asks else { panic!() };
     assert_eq!(request.title(), "Use Mail?");
-    *bench.answers.lock().unwrap() = Some(Answer::Once);
+    *bench.looks.lock().unwrap() = Answer::Once;
     assert!(bench.call(1, "look", "{}").unwrap().contains("Next"));
+}
+
+impl Bench {
+    /// A call on a thread of its own, as another connection makes it.
+    fn begins(&self, connection: u64, tool: &'static str, arguments: &'static str) -> thread::JoinHandle<bool> {
+        let guests = self.guests.clone();
+        thread::spawn(move || {
+            let stop = StopSignal::default();
+            guests.call(connection, tool, &Json::parse(arguments.as_bytes()).unwrap(), (&stop, stop.token())).is_err()
+        })
+    }
+}
+
+fn doors(bench: &Bench) -> usize {
+    bench.cards.lock().unwrap().iter().filter(|card| card.asks == Asks::Door).count()
+}
+
+/// A card takes the keyboard, in the middle of whatever is being typed.
+#[test]
+fn nobody_is_asked_to_come_in_while_another_connection_is_on_the_screen() {
+    let bench = Bench::new(buttons());
+    bench.enter(1);
+    let waits = bench.begins(1, "wait_for", r#"{"text":"never","seconds":2}"#);
+    thread::sleep(Duration::from_millis(300));
+    let guests = bench.guests.clone();
+    let second = thread::spawn(move || {
+        let stop = StopSignal::default();
+        guests.admit(2, WHO, "tool", (&stop, stop.token()))
+    });
+    thread::sleep(Duration::from_millis(700));
+    assert_eq!(doors(&bench), 1, "only the first door so far");
+    waits.join().unwrap();
+    assert!(second.join().unwrap());
+    assert_eq!(doors(&bench), 2);
+}
+
+/// After the screen was locked Helios stays held until somebody lets it go on. A call waits for that.
+#[test]
+fn after_unlocking_a_call_waits_to_be_let_go_on() {
+    let bench = Bench::new(buttons());
+    bench.enter(1);
+    bench.arbiter.session(true);
+    bench.arbiter.session(false);
+    let arbiter = bench.arbiter.clone();
+    let later = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(200));
+        arbiter.release(Hold::Locked);
+    });
+    bench.call(1, "look", "{}").unwrap();
+    later.join().unwrap();
+}
+
+#[test]
+fn a_single_letter_into_a_page_is_asked_about() {
+    let mut field = control(Role::Field, "Comment", 0);
+    (field.value, field.in_page, field.page) = (Some(String::new()), true, "https://example.com/post".into());
+    let bench = Bench::of("com.google.Chrome", "Chrome", vec![field]);
+    bench.enter(1);
+    bench.call(1, "look", "{}").unwrap();
+    assert!(bench.call(1, "act", r#"{"app":"Chrome","action":"press","keys":"a"}"#).is_err());
+    assert_eq!(bench.asked().len(), 1);
+}
+
+#[test]
+fn a_connection_has_left_only_when_its_last_call_has_ended() {
+    let bench = Bench::new(buttons());
+    bench.enter(1);
+    bench.enter(2);
+    let waits = bench.begins(1, "wait_for", r#"{"app":"TextEdit","text":"never","seconds":30}"#);
+    thread::sleep(Duration::from_millis(300));
+    bench.guests.gone(1);
+    assert!(waits.join().unwrap(), "its call ended with it");
+    assert_eq!(*bench.seen.left.lock().unwrap(), [1]);
+    bench.guests.gone(2);
+    assert_eq!(*bench.seen.left.lock().unwrap(), [1, 2]);
+}
+
+#[test]
+fn one_that_is_not_let_in_has_left_at_once() {
+    let bench = Bench::new(buttons());
+    let stop = StopSignal::default();
+    *bench.door.lock().unwrap() = Answer::No;
+    assert!(!bench.guests.admit(3, WHO, "tool", (&stop, stop.token())));
+    assert_eq!(*bench.seen.left.lock().unwrap(), [3]);
+}
+
+/// Every kind of app: the ones that are never shown, the ones that are asked about, and the browser.
+#[test]
+fn what_another_program_may_see_is_decided_for_every_kind_of_app() {
+    enum Sight {
+        Never,
+        Asks,
+        Free,
+    }
+    use Sight::*;
+    for (id, name, sight) in [
+        ("com.apple.Passwords", "Passwords", Never),
+        ("com.apple.SecurityAgent", "SecurityAgent", Never),
+        ("com.apple.dock", "Dock", Never),
+        ("com.apple.controlcenter", "Control Center", Never),
+        ("com.apple.Spotlight", "Spotlight", Never),
+        ("com.raycast.macos", "Raycast", Never),
+        ("com.apple.mail", "Mail", Asks),
+        ("com.apple.MobileSMS", "Messages", Asks),
+        ("com.apple.Terminal", "Terminal", Asks),
+        ("com.apple.systempreferences", "System Settings", Asks),
+        ("com.apple.ScreenSharing", "Screen Sharing", Asks),
+        ("com.apple.installer", "Installer", Asks),
+        ("com.apple.TextEdit", "TextEdit", Asks),
+        ("com.example.unheard", "Unheard", Asks),
+        ("com.google.Chrome", "Chrome", Free),
+    ] {
+        for (tool, arguments) in [("look", format!(r#"{{"app":"{name}"}}"#)), ("wait_for", format!(r#"{{"app":"{name}","text":"Next","seconds":1}}"#))] {
+            let bench = Bench::of(id, name, buttons());
+            bench.enter(1);
+            let told = bench.call(1, tool, &arguments);
+            let cards = bench.every_card();
+            match sight {
+                Never => assert!(told.is_err() && cards.is_empty(), "{name} {tool}: {told:?}"),
+                Asks => assert_eq!(cards.len(), 1, "{name} {tool}: {told:?}"),
+                Free => assert!(told.is_ok() && cards.is_empty(), "{name} {tool}: {told:?}"),
+            }
+        }
+        if matches!(sight, Never) {
+            let bench = Bench::of(id, name, buttons());
+            bench.enter(1);
+            for (tool, arguments) in [("open_app", format!(r#"{{"name":"{name}"}}"#)), ("act", format!(r#"{{"app":"{name}","action":"press","keys":"down"}}"#))]
+            {
+                let told = bench.call(1, tool, &arguments).unwrap_err();
+                assert!([NEVER_SHOWN, THE_SYSTEMS].contains(&told.as_str()), "{name} {tool}: {told}");
+            }
+            assert!(bench.screen.log().is_empty() && bench.every_card().is_empty(), "{name}: {:?}", bench.screen.log());
+        }
+    }
 }

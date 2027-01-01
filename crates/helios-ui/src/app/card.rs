@@ -85,7 +85,10 @@ impl App {
         self.place_card();
         let _ = window.show();
         if let Asks::Question(question) = &card.asks {
-            let words = std::iter::once(&question.text).chain(&question.options).map(String::as_str).collect::<Vec<_>>().join("\n");
+            // Aloud it must not pass for a question of Helios.
+            let whose = card.from.as_ref().map(|_| "Another program asks.");
+            let words = whose.into_iter().chain(std::iter::once(question.text.as_str())).chain(question.options.iter().map(String::as_str));
+            let words = words.collect::<Vec<_>>().join("\n");
             let was_spoken = self.model.borrow().was_spoken();
             self.say(helios_voice::Reply::Question, &words, was_spoken);
         }

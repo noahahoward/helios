@@ -34,7 +34,7 @@ impl Report {
     }
 }
 impl Shows for Report {
-    fn acting(&self, line: Option<String>) {
+    fn acting(&self, _: u64, line: Option<String>) {
         if let Some(line) = line {
             self.say(&format!("  [status] {line}"));
         }

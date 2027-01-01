@@ -17,7 +17,7 @@ use helios_platform::{
 };
 use helios_voice::Reply;
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering::SeqCst},
@@ -81,9 +81,11 @@ enum News {
     /// There are marks to put up or to take down.
     Marks,
     /// What another program does with Helios right now, or that it has done it.
-    Guest(Option<String>),
+    Guest(u64, Option<String>),
     /// Nothing more has come from it for a while.
-    GuestOver(u64),
+    GuestOver(u64, u64),
+    /// No program is connected any more.
+    GuestLeft(u64),
     /// Its connection is over.
     Visit(Box<Visit>),
 }
@@ -92,11 +94,23 @@ enum News {
 /// stop key stays with Helios.
 const GUEST_LINGERS: Duration = Duration::from_secs(3);
 
+/// Another program, as far as it is shown.
+struct Guest {
+    line: String,
+    /// Of the last thing it was said to do, so that only the time that began then can end it.
+    number: u64,
+    /// No call of it runs any more.
+    is_resting: bool,
+}
+
 /// Tells the main thread what another program does.
 struct Visitor(Mailbox);
 impl Shows for Visitor {
-    fn acting(&self, line: Option<String>) {
-        self.0.leave(News::Guest(line));
+    fn acting(&self, connection: u64, line: Option<String>) {
+        self.0.leave(News::Guest(connection, line));
+    }
+    fn left(&self, connection: u64) {
+        self.0.leave(News::GuestLeft(connection));
     }
     fn visited(&self, visit: Visit) {
         self.0.leave(News::Visit(Box::new(visit)));
@@ -279,7 +293,8 @@ pub struct Model {
     /// Marks are to be seen and nothing of Helios needs the stop key, so it takes them down.
     marks_take_stop_key: bool,
     /// What another program does with Helios, as it was last said. Only while no task of Helios runs.
-    guest: Option<String>,
+    /// The other programs that are at work or have just been, by connection.
+    guests: BTreeMap<u64, Guest>,
     /// Goes up with everything it does, so that an old rest does not end a newer one.
     guest_number: u64,
     guest_lingers: Duration,
@@ -372,7 +387,7 @@ impl Model {
             news,
             marks,
             marks_take_stop_key: false,
-            guest: None,
+            guests: BTreeMap::new(),
             guest_number: 0,
             guest_lingers: GUEST_LINGERS,
             leads: vec![],
@@ -478,7 +493,7 @@ impl Model {
     }
     /// What another program is doing with Helios, as it is shown.
     pub fn guest(&self) -> Option<&str> {
-        self.guest.as_deref()
+        self.guest_line()
     }
     /// The user is typing to Helios or answers a card, so mouse and keys are not a sign that they took over.
     pub fn ignores_input(&self) -> bool {
@@ -548,9 +563,10 @@ impl Model {
                     self.voice_ends |= self.voice_is_on;
                 }
                 News::Marks => {}
-                News::Guest(Some(line)) => self.guest_acts(line),
-                News::Guest(None) => self.guest_rests(),
-                News::GuestOver(number) => self.guest_over(number),
+                News::Guest(connection, Some(line)) => self.guest_acts(connection, line),
+                News::Guest(connection, None) => self.guest_rests(connection),
+                News::GuestOver(connection, number) => self.guest_over(connection, number),
+                News::GuestLeft(connection) => self.drop_guest(connection),
                 News::Visit(visit) => self.visited(*visit),
                 News::Report(..) | News::Ended(_) => {}
             }
@@ -730,7 +746,7 @@ impl Model {
             return;
         }
         let aside = self.activity.aside.take().filter(|_| earlier.is_some());
-        self.guest = None; // the user's own request wins
+        self.guests.clear(); // the user's own request wins
         self.activity = Activity { earlier, aside, ..Activity::default() };
         self.was_spoken = request.origin == TaskOrigin::Spoken;
         self.wish.clone_from(&request.request);
@@ -789,7 +805,7 @@ impl Model {
     }
 
     pub fn pause(&mut self) {
-        if self.is_running() || self.guest.is_some() {
+        if self.is_running() || !self.guests.is_empty() {
             self.arbiter.hold(Hold::Button);
             self.holds_changed();
         }
@@ -802,7 +818,7 @@ impl Model {
 
     /// First the stop key, then the task: whoever waits for the end of the pause acts in the same moment.
     fn let_go(&mut self, hold: Hold) {
-        if (self.is_running() || self.guest.is_some()) && self.stopping.is_none() && !self.was_stopped() {
+        if (self.is_running() || !self.guests.is_empty()) && self.stopping.is_none() && !self.was_stopped() {
             self.mailbox.ends_only_voice.store(false, SeqCst);
             if let Some(Err(problem)) = self.keys.as_mut().map(ShortcutKeys::arm_stop) {
                 self.emergency.trigger(StopReason::Button);
@@ -817,6 +833,9 @@ impl Model {
             self.arbiter.release(hold);
         }
         self.holds_changed();
+        // Their time to be gone begins again now that nothing holds.
+        let resting: Vec<u64> = self.guests.iter().filter(|(_, guest)| guest.is_resting).map(|(connection, _)| *connection).collect();
+        resting.into_iter().for_each(|connection| self.guest_rests(connection));
     }
 
     pub fn toggle_pause(&mut self) {
@@ -829,7 +848,7 @@ impl Model {
 
     /// Also while a stop has not ended yet: something may be waiting for that.
     pub fn can_stop(&self) -> bool {
-        self.is_running() || self.stopping.is_some() || self.guest.is_some()
+        self.is_running() || self.stopping.is_some() || !self.guests.is_empty()
     }
 
     pub fn stop_because(&mut self, reason: StopReason) {
@@ -855,7 +874,7 @@ impl Model {
     /// waiting again.
     fn stopped(&mut self, last: Phase) {
         self.drop_waiting();
-        self.guest = None;
+        self.guests.clear();
         self.to_say.clear();
         self.seen_stops = self.arbiter.stops();
         let last = self.stopping.take().map_or(last, |stopping| stopping.last);
@@ -910,7 +929,7 @@ impl Model {
     }
 
     fn show_reminder(&mut self) {
-        let is_free = !self.is_running() && self.guest.is_none() && self.stopping.is_none() && !matches!(self.activity.phase, Phase::Reminder(_));
+        let is_free = !self.is_running() && self.guests.is_empty() && self.stopping.is_none() && !matches!(self.activity.phase, Phase::Reminder(_));
         if is_free && let Some(about) = self.reminders.pop_front() {
             let earlier = Some(self.activity.phase.clone())
                 .filter(|phase| matches!(phase, Phase::Done(_) | Phase::Unconfirmed(_) | Phase::NotDone(_) | Phase::Failed(_)));
@@ -924,7 +943,9 @@ impl Model {
 
     /// Something the user should know although there is no task.
     pub fn tell(&mut self, problem: Problem) {
-        if !self.is_running() {
+        if !self.guests.is_empty() {
+            self.activity.aside = Some(problem); // the stop key stays with Helios
+        } else if !self.is_running() {
             self.last = None;
             self.show(Phase::Failed(problem));
         }
@@ -994,7 +1015,7 @@ impl Model {
         let Some(keys) = &mut self.keys else { return Err(Problem::new(ErrorCode::Unsupported)) };
         let changed = keys.change(which, new);
         let (holds, problem) = (keys.holds_stop(), keys.problem(Shortcut::Stop).cloned());
-        let works = (self.is_running() || self.guest.is_some()) && self.works() && self.stopping.is_none();
+        let works = (self.is_running() || !self.guests.is_empty()) && self.works() && self.stopping.is_none();
         if works && !holds {
             self.emergency.trigger(StopReason::Button);
             self.stopped(Phase::Failed(problem.unwrap_or(Problem::new(ErrorCode::ShortcutTaken))));
@@ -1006,7 +1027,7 @@ impl Model {
 
     pub fn bar_opened(&mut self) {
         self.ignores_input = true;
-        if (self.is_running() || self.guest.is_some()) && self.talk.is_none() {
+        if (self.is_running() || !self.guests.is_empty()) && self.talk.is_none() {
             self.talk = Some(self.arbiter.current());
             self.arbiter.hold(Hold::Button);
             self.holds_changed();
@@ -1038,40 +1059,63 @@ impl Model {
     // Another program
 
     /// Shown like work of Helios, with the stop key. While a task of Helios runs or a stop is under way it says nothing.
-    fn guest_acts(&mut self, line: String) {
+    fn guest_acts(&mut self, connection: u64, line: String) {
         if self.running.is_some() || self.stopping.is_some() || self.was_stopped() {
             return;
+        }
+        // The user has unlocked the screen and nothing of Helios waits behind that hold. Left there it would close every card of the
+        // program at once, with no button to end it. A lock during its work is the user's to end, with Continue.
+        if self.guests.is_empty() && self.arbiter.current() == Some(Hold::Locked) && !self.arbiter.is_locked() {
+            self.arbiter.release(Hold::Locked);
         }
         // So that the next stop is told again to whoever listens for it.
         let _ = self.signal.token();
         self.guest_number += 1;
-        self.guest = Some(line);
+        self.guests.insert(connection, Guest { line, number: self.guest_number, is_resting: false });
         self.holds_changed();
     }
 
-    fn guest_rests(&mut self) {
-        if self.guest.is_none() {
-            return;
+    /// No call of this connection runs any more.
+    fn guest_rests(&mut self, connection: u64) {
+        let Some(guest) = self.guests.get_mut(&connection) else { return };
+        guest.is_resting = true;
+        let number = guest.number;
+        self.holds_changed();
+        if self.guest_lingers.is_zero() {
+            return self.guest_over(connection, number);
         }
-        let (number, mailbox, lingers) = (self.guest_number, self.mailbox.clone(), self.guest_lingers);
-        if lingers.is_zero() {
-            return self.guest_over(number);
-        }
+        let (mailbox, lingers) = (self.mailbox.clone(), self.guest_lingers);
         thread::spawn(move || {
             thread::sleep(lingers);
-            mailbox.leave(News::GuestOver(number));
+            mailbox.leave(News::GuestOver(connection, number));
         });
     }
 
-    fn guest_over(&mut self, number: u64) {
-        if number != self.guest_number || self.guest.take().is_none() {
+    fn guest_over(&mut self, connection: u64, number: u64) {
+        // A pause of the user stays until they go on, or until the program has left: its next call waits for that too.
+        let is_over = self.guests.get(&connection).is_some_and(|guest| guest.number == number && guest.is_resting);
+        if is_over && !self.is_held() {
+            self.drop_guest(connection);
+        }
+    }
+
+    fn drop_guest(&mut self, connection: u64) {
+        if self.guests.remove(&connection).is_none() {
             return;
         }
-        // Nothing of it is left to go on, so no pause of it stays behind.
-        self.arbiter.release(Hold::User);
+        if !self.guests.is_empty() {
+            return self.holds_changed();
+        }
         if self.running.is_none() && self.stopping.is_none() && !self.was_stopped() {
+            // Nothing is left to go on, so no pause of it stays behind.
+            self.arbiter.release(Hold::User);
             self.show(Phase::Idle);
         }
+    }
+
+    /// What is shown of them: the newest that is at work, else the newest.
+    fn guest_line(&self) -> Option<&str> {
+        self.guests.values().max_by_key(|guest| (!guest.is_resting, guest.number)).map(|guest| guest.line.as_str())
     }
 
     /// One entry in the history for one connection. Nothing the program has chosen stands where a wish of the user stands, from where
@@ -1099,7 +1143,7 @@ impl Model {
     }
 
     fn holds_changed(&mut self) {
-        if let Some(line) = self.guest.clone() {
+        if let Some(line) = self.guest_line().map(String::from) {
             if self.stopping.is_none() && self.arbiter.current() != Some(Hold::Stopped) {
                 self.show(self.present(Phase::Helper(line)));
             }
@@ -1159,7 +1203,8 @@ impl Model {
             if works {
                 if let Err(problem) = keys.arm_stop() {
                     let reason = Phase::Failed(problem);
-                    if self.is_running() {
+                    // Nobody may act without a stop key, whether a task or another program.
+                    if self.is_running() || !self.guests.is_empty() {
                         self.emergency.trigger(StopReason::Button);
                         self.stopped(reason);
                     } else {
@@ -1323,7 +1368,7 @@ mod tests {
             (bench, shows)
         }
         fn acts(&mut self, shows: &Arc<dyn Shows>) {
-            shows.acting(Some("tool is using Helios: looking at Notes".into()));
+            shows.acting(1, Some("tool is using Helios: looking at Notes".into()));
             self.model.pump();
         }
     }
@@ -1366,9 +1411,104 @@ mod tests {
         assert_eq!(*bench.phase(), Phase::Paused);
         bench.model.resume();
         assert!(matches!(bench.phase(), Phase::Helper(_)) && bench.armed());
-        shows.acting(None);
+        shows.acting(1, None);
         bench.until_phase(Phase::Idle);
         assert!(!bench.armed() && !bench.model.can_stop() && bench.hold().is_none());
+    }
+
+    /// As with a task: the one who took the mouse says when it goes on.
+    #[test]
+    fn a_pause_of_the_user_does_not_end_by_itself() {
+        let (mut bench, shows) = Bench::guest();
+        bench.acts(&shows);
+        bench.model.arbiter.hold(Hold::User);
+        shows.acting(1, None);
+        bench.settle();
+        assert_eq!((bench.phase(), bench.hold()), (&Phase::Paused, Some(Hold::User)));
+        assert!(bench.model.can_stop());
+        bench.model.resume();
+        bench.until_phase(Phase::Idle);
+        assert!(bench.hold().is_none() && !bench.model.can_stop());
+    }
+
+    #[test]
+    fn a_pause_ends_when_the_program_has_left() {
+        let (mut bench, shows) = Bench::guest();
+        bench.acts(&shows);
+        bench.model.arbiter.hold(Hold::User);
+        shows.acting(1, None);
+        shows.left(1);
+        bench.until_phase(Phase::Idle);
+        assert!(bench.hold().is_none() && !bench.model.can_stop());
+    }
+
+    /// A lock that is over would else close every card of the program at once.
+    #[test]
+    fn what_a_lock_left_behind_does_not_hold_the_next_program() {
+        let (mut bench, shows) = Bench::guest();
+        bench.model.arbiter.session(true);
+        bench.model.arbiter.session(false);
+        bench.acts(&shows);
+        assert!(matches!(bench.phase(), Phase::Helper(_)) && bench.hold().is_none(), "{:?}", bench.phase());
+    }
+
+    fn two_act(bench: &mut Bench, shows: &Arc<dyn Shows>) {
+        bench.acts(shows);
+        shows.acting(2, Some("other is using Helios: waiting".into()));
+        bench.model.pump();
+    }
+
+    #[test]
+    fn one_program_that_rests_or_leaves_does_not_take_the_stop_key_from_another() {
+        let ways: [fn(&Arc<dyn Shows>); 2] = [
+            |shows| shows.acting(1, None),
+            |shows| {
+                shows.acting(1, None);
+                shows.left(1);
+            },
+        ];
+        for ends in ways {
+            let (mut bench, shows) = Bench::guest();
+            two_act(&mut bench, &shows);
+            ends(&shows);
+            bench.settle();
+            assert_eq!(*bench.phase(), Phase::Helper("other is using Helios: waiting".into()));
+            assert!(bench.armed() && bench.model.can_stop());
+            bench.system.press(stop_key());
+            bench.until_phase(Phase::Stopped);
+        }
+    }
+
+    #[test]
+    fn a_pause_still_holds_for_the_program_that_goes_on() {
+        let (mut bench, shows) = Bench::guest();
+        two_act(&mut bench, &shows);
+        bench.model.arbiter.hold(Hold::User);
+        shows.acting(1, None);
+        shows.left(1);
+        bench.settle();
+        assert_eq!((bench.phase(), bench.hold()), (&Phase::Paused, Some(Hold::User)));
+        assert!(bench.model.can_stop());
+    }
+
+    #[test]
+    fn no_other_program_acts_without_a_stop_key() {
+        let (mut bench, shows) = Bench::guest();
+        let (signal, ended) = (bench.model.given().signal, Arc::new(AtomicBool::new(false)));
+        let told = ended.clone();
+        let _hears = signal.on_trip(move |_| told.store(true, SeqCst));
+        bench.system.taken.borrow_mut().insert(stop_key());
+        bench.acts(&shows);
+        assert!(ended.load(SeqCst) && bench.model.guest().is_none(), "nothing of it may go on");
+        bench.until_phase(taken());
+    }
+
+    #[test]
+    fn a_message_does_not_give_the_stop_key_back_while_a_program_acts() {
+        let (mut bench, shows) = Bench::guest();
+        bench.acts(&shows);
+        bench.model.tell(Problem::new(ErrorCode::Stuck));
+        assert!(matches!(bench.phase(), Phase::Helper(_)) && bench.armed(), "{:?}", bench.phase());
     }
 
     #[test]
@@ -1377,7 +1517,7 @@ mod tests {
         bench.acts(&shows);
         bench.begin();
         bench.acts(&shows);
-        shows.acting(None);
+        shows.acting(1, None);
         bench.settle();
         assert_eq!(*bench.phase(), Phase::Thinking);
         assert!(bench.model.guest().is_none() && bench.armed());

@@ -181,7 +181,7 @@ mod tests {
 
     struct Quiet;
     impl helios_agent::guests::Shows for Quiet {
-        fn acting(&self, _: Option<String>) {}
+        fn acting(&self, _: u64, _: Option<String>) {}
         fn visited(&self, _: helios_agent::guests::Visit) {}
     }
 
@@ -301,9 +301,10 @@ mod tests {
     fn the_users_own_task_ends_the_outside_call_and_has_the_screen_to_itself() {
         let bench = Bench::new();
         bench.server.switch(true).unwrap();
-        let waits = bench.waits(bench.client());
+        // Let in first: the question for a second program waits until the first one's call is over.
         let mut other = bench.client();
         other.call("find_files", r#"{"kind":"pdf"}"#);
+        let waits = bench.waits(bench.client());
         let task = Arc::new(Task(Mutex::new(Some(other)), Mutex::default()));
         let gives_way = GivesWay { tasks: task.clone(), server: bench.server.clone(), signal: bench.signal.clone() };
         gives_way.run(NewTask::new("make it bold"), bench.signal.token(), &|phase| panic!("{phase:?}"));
