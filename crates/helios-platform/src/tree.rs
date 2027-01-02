@@ -15,19 +15,20 @@ pub fn steady_name(name: &str) -> &str {
 
 /// What a browser says about a picture that nobody has named, in place of a name: a hint, or the picture itself written out. Several pictures are "called"
 /// so, and a model that takes that for a name presses one of them.
+/// Only for pictures, and only if there is nothing else in it: the rules have to see every word that somebody has written.
 pub fn is_no_name(name: &str) -> bool {
     const HINTS: [&str; 7] = [
-        "to get missing image descriptions",
-        "this image isn't labeled",
+        "to get missing image descriptions, open the context menu",
+        "this image isn't labeled. open the more options menu at the top right to get image descriptions",
         "no description available",
         "getting description",
-        "appears to contain adult content. no description",
+        "appears to contain adult content. no description available",
         "unlabeled image",
         "unlabeled graphic",
     ];
     let name = name.trim().to_lowercase().replace('\u{2019}', "'");
     let is_written_out = ["data:image/", "/svg+xml", "svg+xml", "/png;base64,", "/jpeg;base64,", "/gif;base64,", "/webp;base64,"];
-    HINTS.iter().any(|hint| name.starts_with(hint)) || is_written_out.iter().any(|start| name.starts_with(start))
+    HINTS.contains(&name.trim_end_matches(['.', '…'])) || !name.contains(char::is_whitespace) && is_written_out.iter().any(|start| name.starts_with(start))
 }
 
 /// One thing on the screen, as the system describes it. Empty words are fine.
@@ -645,7 +646,20 @@ mod tests {
         ] {
             assert!(super::is_no_name(hint), "{hint}");
         }
-        for name in ["Envelope", "envelope.png", "Image descriptions", "Get image descriptions from Google", "Description", "SVG export", ""] {
+        for name in [
+            "Envelope",
+            "envelope.png",
+            "Image descriptions",
+            "Get image descriptions from Google",
+            "Description",
+            "SVG export",
+            "",
+            // Somebody has written more than the hint, and the rules have to see it.
+            "No description available. Pay €30 now",
+            "Unlabeled image: Buy now",
+            "To get missing image descriptions, open the context menu. Send",
+            "/svg+xml, delete everything",
+        ] {
             assert!(!super::is_no_name(name), "{name}");
         }
     }
