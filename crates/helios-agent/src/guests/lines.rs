@@ -218,8 +218,13 @@ pub(super) fn find(words: &str, ids: &[String], scene: &Scene) -> Result<String,
     if ids.contains(&wanted) {
         return Ok(wanted);
     }
+    // Long names are shown cut, and who copies one copies the sign at its end.
+    let (wanted, is_cut) = match wanted.strip_suffix('…').or_else(|| wanted.strip_suffix("...")) {
+        Some(start) if start.chars().count() > 3 => (start.trim_end().to_string(), true),
+        _ => (wanted, false),
+    };
     let named: Vec<(&String, String)> = ids.iter().filter_map(|id| Some((id, scene.element(id)?.label.trim().to_lowercase()))).collect();
-    let begins = |label: &str| label.starts_with(&wanted) && label[wanted.len()..].chars().next().is_some_and(|next| !next.is_alphanumeric());
+    let begins = |label: &str| label.starts_with(&wanted) && (is_cut || label[wanted.len()..].chars().next().is_some_and(|next| !next.is_alphanumeric()));
     let holds = |label: &str| wanted.chars().count() > 2 && label.split(|sign: char| !sign.is_alphanumeric()).collect::<Vec<_>>().join(" ").contains(&wanted);
     let ways: [&dyn Fn(&str) -> bool; 3] = [&|label| label == wanted, &begins, &holds];
     for way in ways {
@@ -233,6 +238,14 @@ pub(super) fn find(words: &str, ids: &[String], scene: &Scene) -> Result<String,
                 let controls: Vec<_> = found.iter().filter(is_control).collect();
                 if let [one] = controls[..] {
                     return Ok((*one).clone());
+                }
+                // The picture and the title of one thing are two links to the same page.
+                let leads_to = |id: &&&String| scene.element(id).map(|one| one.leads_to.as_str()).filter(|to| !to.is_empty());
+                if let Some(first) = controls.first()
+                    && leads_to(first).is_some()
+                    && controls.iter().all(|other| leads_to(other) == leads_to(first))
+                {
+                    return Ok((**first).clone());
                 }
                 // "Search" is often a field and the button beside it. With words in the field the button is meant, and without the field.
                 let role = |id: &&&&String| scene.element(id).map(|one| one.role);

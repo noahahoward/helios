@@ -1805,6 +1805,24 @@ fn a_field_and_its_button_of_one_name_are_told_apart() {
     }
 }
 
+/// A long name is shown cut, and the picture of a film and its title are two links with that name.
+#[test]
+fn a_name_as_it_was_shown_finds_its_link() {
+    let name = "Rick and the long name of a film that goes on for more than a line of the list can hold, as they often do";
+    let link = |at, to: &str| Element { in_page: true, page: "https://films.test/".into(), leads_to: to.into(), ..control(Role::Link, name, at) };
+    for (second, is_clear) in [("https://films.test/watch?v=1", true), ("https://films.test/watch?v=2", false)] {
+        let bench =
+            Bench::with_doubts("com.google.Chrome", "Google Chrome", vec![link(0, "https://films.test/watch?v=1"), link(1, second)], false, Some(false));
+        bench.enter(1);
+        *bench.answers.lock().unwrap() = Some(Answer::Once);
+        for words in [name, &format!("{}…", &name[..60])] {
+            let told = format!("{:?}", bench.call(1, "do", &format!(r#"{{"lines":"click {words}"}}"#)));
+            assert_eq!(!told.contains("Several fit"), is_clear, "{words}: {told}");
+            assert!(!told.contains("Nothing here"), "{words}: {told}");
+        }
+    }
+}
+
 /// Nobody sees that everything was selected, or that an empty display was cleared. The lines after it were left out.
 #[test]
 fn what_shows_nothing_does_not_end_the_rest() {

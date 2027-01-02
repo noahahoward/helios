@@ -58,7 +58,7 @@ pub fn tools() -> Vec<Tool> {
         ),
         tool(
             "search_web",
-            "Searches the web and gives the best pages with their addresses and the beginning of their text. Faster than searching in the browser. The user is asked once.",
+            "Searches the web and gives the best pages with their addresses and the beginning of their text. Faster than searching in the browser. It opens nothing: whoever should see a page needs it opened as well. The user is asked once.",
             form([("words", text("what to search for"))], &["words"]),
             true,
             false,
