@@ -333,7 +333,16 @@ impl<S: Source> Walk<'_, S> {
             self.is_cut = true;
             return;
         }
-        let (inside, hidden_rows) = if matches!(thing.role, Role::Field | Role::TextArea | Role::SecureField | Role::Text) {
+        // A word of a page is often only what stands around a link, as in the menus of many sites. Then the link is what is there.
+        let around_link = (thing.role == Role::Text && place.within.in_page)
+            .then(|| self.source.inside(node, &thing, 4))
+            .flatten()
+            .map(|(inside, _)| inside)
+            .filter(|inside| !inside.is_empty() && self.holds_control(inside, HEADING_LOOKS));
+        let holds_control = around_link.is_some();
+        let (inside, hidden_rows) = if holds_control {
+            (self.source.inside(node, &thing, self.limits.children).map(|(inside, _)| inside), 0)
+        } else if matches!(thing.role, Role::Field | Role::TextArea | Role::SecureField | Role::Text) {
             (Some(vec![]), 0)
         } else {
             self.source.inside(node, &thing, self.limits.children).map_or((None, 0), |(inside, hidden)| (Some(inside), hidden))
@@ -351,7 +360,7 @@ impl<S: Source> Walk<'_, S> {
             && !thing.is_window
             && (!self.is_full() || thing.is_search)
             && match thing.role {
-                Role::Text => is_new_text(&text),
+                Role::Text => !holds_control && is_new_text(&text),
                 Role::Heading => !holds_link && is_new_text(&label),
                 Role::Image => is_new_text(&label),
                 Role::List | Role::Table => true,
@@ -390,7 +399,7 @@ impl<S: Source> Walk<'_, S> {
             });
         }
         let inside = face.unwrap_or_default();
-        if is_closed(thing.role) && !holds_link {
+        if is_closed(thing.role) && !holds_link && !holds_control {
             // Their own face is known by now. But a popover hangs on the button that has opened it.
             place.within.enter(&thing, &label);
             place.depth += 1;
@@ -693,6 +702,21 @@ mod tests {
     }
 
     /// The title of a video could be read and not be pressed.
+    /// The menu of languages of a large encyclopedia: each entry is a word, and the link lies inside it. Helios saw 216 words and nothing to press.
+    #[test]
+    fn a_link_inside_a_word_of_a_page_can_be_pressed() {
+        let entry = || fake(Role::Text, "Deutsch", vec![fake(Role::Link, "Deutsch", vec![fake(Role::Text, "Deutsch", vec![])])]);
+        let mut page = fake(Role::Area, "", vec![entry(), fake(Role::Text, "plain", vec![])]);
+        page.thing.is_page = true;
+        page.thing.leads_to = "https://example.com/".into();
+        let found = walk(&page, LIMITS, &Pretend::default()).0;
+        let seen: Vec<_> = found.iter().map(|one| (one.role, one.label.as_str())).collect();
+        assert_eq!(seen, [(Role::Link, "Deutsch"), (Role::Text, "plain")], "the link, and not the word around it a second time");
+        // Outside of pages a word is a word: nothing more is asked of every one of them.
+        let (pretend, app) = (Pretend::default(), fake(Role::Group, "", vec![entry()]));
+        assert_eq!(walk(&app, LIMITS, &pretend).0.iter().filter(|one| one.role == Role::Link).count(), 0);
+    }
+
     #[test]
     fn a_link_in_a_heading_can_be_pressed() {
         let link = fake(Role::Link, "Otters at play", vec![fake(Role::Text, "Otters at play", vec![])]);

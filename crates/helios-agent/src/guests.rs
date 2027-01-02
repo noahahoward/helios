@@ -807,6 +807,7 @@ impl Call<'_> {
         self.did(Kind::Read, Some(name), if looked.is_ok() { End::Worked } else { End::Failed }, began);
         let words = looked.map_err(said)?;
         let words = if jpeg.is_some() { words } else { words.replace(" and click_at.", ".") };
+        let words = lines::without_empty(&words);
         self.inner.listed.clone_from(&words);
         let about = match &jpeg {
             Some(_) => "",
@@ -840,7 +841,7 @@ impl Call<'_> {
     /// What is different in the window since the program was last told of it, with the ids. Those of the rest still count.
     fn news(&mut self, app: &str) -> Option<String> {
         let before = std::mem::take(&mut self.inner.listed);
-        let words = self.look_again(app).ok()?.replace(" and click_at.", ".");
+        let words = lines::without_empty(&self.look_again(app).ok()?.replace(" and click_at.", "."));
         let news = lines::with_few_numbers(&what_is_new(&before, &words), &words);
         self.inner.listed = words;
         Some(news)
@@ -970,7 +971,11 @@ impl Call<'_> {
             let is_ordinary = Group::of(&app.id.0).is_none()
                 && screen.hand.around.is_english()
                 && matches!((&step.action, seat.scene()), (helios_actions::Action::Click(on), Some(scene)) if scene.element(on).is_some_and(|one| {
-                    !one.in_page && one.is_sure && !scene.tree.window.as_ref().is_some_and(|window| window.is_dialog) && scene.question(Some(one)).is_empty()
+                    // In this very window, and called what the program believes. Otherwise something else may be pressed in the end.
+                    scene.other(on).is_none()
+                        && scene.window_of(on).is_none()
+                        && label.is_none_or(|label| label.trim().eq_ignore_ascii_case(one.label.trim()))
+                        && !one.in_page && one.is_sure && !scene.tree.window.as_ref().is_some_and(|window| window.is_dialog) && scene.question(Some(one)).is_empty()
                 }));
             let (doubts, signal) = (&self.guests.parts.doubts, &self.seated.signal);
             let has_doubts = |app: &str, label: &str, around: &str| {
@@ -981,7 +986,7 @@ impl Call<'_> {
             let has_agreed = std::mem::take(&mut seat.work.agreed_to_also);
             (seat.work.also, seat.work.private) = (None, Private::unknown());
             if let (Some((host, letters, _)), helios_actions::Action::Type { text, .. }) = (search, &step.action)
-                && !matches!(seat.verdict(), Some(Verdict::Declined | Verdict::Refused))
+                && seat.verdict() != Some(&Verdict::Declined)
             {
                 // Also when it went wrong, because some of it may have been typed. What goes out in two halves is known as a whole only if both are noted.
                 lock(&self.guests.read).gone.add(text);

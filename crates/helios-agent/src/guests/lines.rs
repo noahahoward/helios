@@ -10,6 +10,8 @@ use std::time::Duration;
 const MOST_LINES: usize = 20;
 /// So long a control may take to come up after the line before it.
 const COMES_UP: Duration = Duration::from_millis(if cfg!(test) { 60 } else { 2500 });
+/// The same for the first line: a menu that the last call has opened may still be filling.
+const IS_FILLING: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 700 });
 const HOW: &str = "A line begins with click, double click, right click, hover, type, press, scroll, menu, drag or wait for.";
 
 /// What a line says, before it is known what on the screen is meant.
@@ -55,6 +57,41 @@ fn place(words: &str) -> Option<(u16, u16)> {
         [x, y] if x <= 1000 && y <= 1000 => Some((x, y)),
         _ => None,
     }
+}
+
+/// The single orders in what was written. Many models put several on one line with a semicolon between them. It separates only before another order, because
+/// a text that is typed may hold one.
+pub(super) fn orders(lines: &str) -> Vec<String> {
+    const BEGIN: [&str; 15] = [
+        "click",
+        "double click",
+        "double-click",
+        "right click",
+        "right-click",
+        "hover",
+        "type",
+        "write",
+        "press",
+        "scroll",
+        "menu",
+        "drag",
+        "wait for",
+        "wait",
+        "look",
+    ];
+    let mut all: Vec<String> = vec![];
+    for line in lines.lines() {
+        let mut begins_new = true;
+        for part in line.split(';') {
+            let is_order = BEGIN.iter().any(|begin| after(part.trim(), begin).is_some());
+            match all.last_mut() {
+                Some(last) if !begins_new && !is_order => *last += &format!(";{part}"),
+                _ => all.push(part.trim().into()),
+            }
+            begins_new = false;
+        }
+    }
+    all.into_iter().map(|order| order.trim().trim_end_matches(';').trim().to_string()).filter(|order| !order.is_empty()).collect()
 }
 
 impl Line {
@@ -152,6 +189,15 @@ pub(super) fn find(words: &str, ids: &[String], scene: &Scene) -> Result<String,
     Err(format!("Nothing here is called {}.", short(words)))
 }
 
+/// Without what has neither a name nor a use: a list or a group that says nothing. What stands in it is listed itself.
+pub(super) fn without_empty(words: &str) -> String {
+    let is_empty = |line: &&str| {
+        let rest = line.trim_start().split_once(' ').map_or("", |(_, rest)| rest.trim_end());
+        line.trim_start().starts_with('e') && ["list \"\"", "group \"\"", "area \"\"", "table \"\""].contains(&rest)
+    };
+    words.lines().filter(|line| !is_empty(line)).collect::<Vec<_>>().join("\n")
+}
+
 /// The same list without the numbers of what is known by its words alone. A small model copies numbers, the wrong ones too, and the same one again and again.
 /// Words it gets right, and the list becomes a third shorter.
 pub(super) fn with_few_numbers(words: &str, all: &str) -> String {
@@ -186,7 +232,8 @@ pub(super) fn step(line: &Line, choices: &Choices, scene: &Scene) -> Result<Vec<
         Line::At(x, y) => vec![("action", text("click_at")), ("x", number(*x)), ("y", number(*y))],
         Line::Type(whole) => {
             // "into" belongs to the text unless a field is called like what follows it.
-            let field = whole.rmatch_indices(" into ").find_map(|(at, into)| {
+            let places = [" into ", " in ", " on "].into_iter().flat_map(|word| whole.rmatch_indices(word));
+            let field = places.into_iter().find_map(|(at, into)| {
                 let field = find(whole[at + into.len()..].trim().trim_end_matches('.').trim_matches('"'), &choices.editable, scene).ok()?;
                 Some((whole[..at].to_string(), field))
             });
@@ -243,8 +290,8 @@ impl Call<'_> {
     pub(super) fn lines(&mut self, args: &Args) -> Told {
         args.only(&["app", "lines"])?;
         let lines = args.text("lines", 4000)?.ok_or_else(|| format!("do needs lines. {HOW}"))?;
-        let read: Vec<(&str, Line)> =
-            lines.lines().filter(|line| !line.trim().is_empty()).map(|line| Ok((line.trim(), Line::read(line)?))).collect::<Result<_, String>>()?;
+        let orders = orders(lines);
+        let read: Vec<(&str, Line)> = orders.iter().map(|line| Ok((line.as_str(), Line::read(line)?))).collect::<Result<_, String>>()?;
         if read.len() > MOST_LINES {
             return Err(format!("At most {MOST_LINES} lines go in one call."));
         }
@@ -300,7 +347,7 @@ impl Call<'_> {
 
     /// The step of a line on the window as it is now. What the line before it has opened may take a moment to be there.
     fn step_of(&mut self, line: &Line, name: &str, waits: bool) -> Result<Json, String> {
-        let end = Instant::now() + COMES_UP;
+        let end = Instant::now() + if waits { COMES_UP } else { IS_FILLING };
         loop {
             let found = {
                 let scene = self.inner.kept.scene().ok_or(LOOK_FIRST)?;
@@ -311,7 +358,7 @@ impl Call<'_> {
                     let members = [("app", Json::text(name))].into_iter().chain(members);
                     return Ok(Json::Object(members.map(|(name, value)| (name.to_string(), value)).collect()));
                 }
-                Err(why) if !waits || Instant::now() >= end => return Err(why),
+                Err(why) if Instant::now() >= end => return Err(why),
                 Err(_) => {
                     self.stopped()?;
                     thread::sleep(Duration::from_millis(100));
@@ -325,6 +372,24 @@ impl Call<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_list_without_a_name_is_left_out() {
+        let words = "window \"W\"\ne1 list \"\"\n e2 button \"Go\"\ne3 group \"\"\ne4 list \"Files\"\ne5 field \"\" = \"\"";
+        assert_eq!(without_empty(words), "window \"W\"\n e2 button \"Go\"\ne4 list \"Files\"\ne5 field \"\" = \"\"");
+    }
+
+    #[test]
+    fn several_orders_may_stand_on_one_line() {
+        for (lines, are) in [
+            ("click 2; click 4;click Multiply", &["click 2", "click 4", "click Multiply"][..]),
+            ("click Name\n\ntype a; b; c into Name; press return", &["click Name", "type a; b; c into Name", "press return"]),
+            ("type 1;2", &["type 1;2"]),
+            ("press return;", &["press return"]),
+        ] {
+            assert_eq!(orders(lines), are, "{lines}");
+        }
+    }
 
     #[test]
     fn numbers_stand_only_where_words_are_not_enough() {
