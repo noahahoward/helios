@@ -36,6 +36,13 @@ pub(super) struct Pending {
     is_meant: bool,
 }
 
+impl Pending {
+    /// Somebody looks for a word, and the rest is waited for.
+    pub(super) fn is_unfinished(&self) -> bool {
+        self.judge.is_none()
+    }
+}
+
 impl VoiceControl {
     /// Whether there is somebody to judge. Without one all words count.
     pub fn set_can_judge(&mut self, can_judge: bool) {
@@ -173,7 +180,7 @@ impl VoiceControl {
         let waited = now.saturating_duration_since(pending.since);
         match pending.judge {
             Some(number) if waited >= JUDGE_LIMIT => self.judged(number, Judged::Go, now),
-            None if waited >= UNFINISHED_WAIT && self.utterances.is_empty() => {
+            None if waited >= (if self.patience > UTTERANCE_PAUSE { UNFINISHED_WAIT_PATIENT } else { UNFINISHED_WAIT }) && self.utterances.is_empty() => {
                 let pending = self.pending.take()?;
                 Some(self.go(&pending))
             }

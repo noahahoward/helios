@@ -13,6 +13,8 @@ feature or a visible change in how something works, the first only for a rewrite
 - **Muse-Glimmer 1.5 plans about twice as fast** with one more file of 1.9 GB, and its answers stay word for word the same. New downloads bring it along. If you have the model already, its row under Models
   offers it. Where the memory is short, it is left out.
 - Fixed: a page opened in your usual browser although you had just asked for another one. Now it opens in the browser that is in front.
+- **Helios knows better whether you have finished.** A whole sentence counts as over after 0.4 s in place of 0.7 s. If something is still missing, as in "Give me a report" or "Open the settings and turn on", it
+  waits for the rest, and what you say after the pause belongs to it. If nothing more comes, it begins after two and a half seconds.
 - **No waiting for the model after a break.** If your computer has much free memory, the model is loaded soon after the start and stays. With little memory it makes room for your other apps as before.
 - **Other agents with a small model get further.** Helios understands "press Multiply" and "click the Save button", says what on the screen comes closest when nothing is called like that, and answers differently
   when the same line comes a third time.

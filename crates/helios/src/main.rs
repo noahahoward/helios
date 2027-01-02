@@ -11,6 +11,8 @@ mod draw;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod files;
 #[cfg(all(debug_assertions, target_os = "macos"))]
+mod from_file;
+#[cfg(all(debug_assertions, target_os = "macos"))]
 mod guest_trial;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod hands;
@@ -265,6 +267,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Those of before. One whose time is over is told now, so the app has to be there.
     keeps.keep_reminders_in(&paths::support().join("reminders.json"));
     app.start(is_quiet);
+    #[cfg(debug_assertions)]
+    if from_file::FromFile::wanted().is_some() {
+        // Once the models are there.
+        let listens = app.clone();
+        slint::Timer::single_shot(std::time::Duration::from_secs(15), move || listens.toggle_voice());
+    }
     slint::run_event_loop_until_quit()?;
     // Takes the socket away and ends whatever another agent still has open.
     let _ = server.switch(false);

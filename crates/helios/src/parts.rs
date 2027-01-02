@@ -58,6 +58,14 @@ fn has_plenty() -> bool {
     helios_models::memory::is_plenty(helios_platform::Computer::memory(&MacComputer))
 }
 
+fn microphone() -> Arc<dyn helios_platform::Sound> {
+    #[cfg(debug_assertions)]
+    if let Some(file) = crate::from_file::FromFile::wanted() {
+        return Arc::new(file);
+    }
+    Arc::new(MacSound::default())
+}
+
 /// The dictation of macOS listens until the user has fetched the model that does it better.
 pub fn voice(settings: &Settings) -> VoiceParts {
     let cages = Arc::new(MacCages::new(helper("helios-guard")));
@@ -83,7 +91,7 @@ pub fn voice(settings: &Settings) -> VoiceParts {
     let system = MacListener::choosing(move || languages::chosen(&chosen).into_iter().next());
     let kept = settings.clone();
     VoiceParts {
-        sound: Arc::new(MacSound::default()),
+        sound: microphone(),
         listener: Box::new(Knowing::new(
             Box::new(Dictation::new(keeper, Box::new(system), move || languages::spoken(&kept, &helios_mac::languages()))),
             knows.who.clone(),

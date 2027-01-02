@@ -320,9 +320,12 @@ impl VoiceControl {
         let one = self.utterances.last().filter(|one| one.ended.is_none() && one.is_somebody && self.scene == Scene::Idle && !self.learns)?;
         let name = called(&one.words);
         let is_first = !self.waits_for_name && !self.has_heard && !self.echo.is_near(one.began);
-        let is_meant = one.is_held || !self.knows.tells_apart() && (name.is_some() || is_first || self.called_until.is_some_and(|until| one.last < until));
+        let before = self.pending.as_ref().filter(|pending| pending.is_unfinished());
+        let is_meant = one.is_held
+            || !self.knows.tells_apart() && (name.is_some() || is_first || before.is_some() || self.called_until.is_some_and(|until| one.last < until));
         let words = is_meant.then(|| name.unwrap_or_else(|| one.words.trim().to_string())).filter(|words| !words.is_empty());
-        words.map(|words| self.own_words.mend(&words))
+        // What was said before they looked for a word belongs to it.
+        words.map(|words| before.map_or_else(String::new, |before| format!("{} ", before.words)) + &self.own_words.mend(&words))
     }
 
     /// The microphone is open or opening, whatever else goes on.
@@ -659,7 +662,12 @@ impl VoiceControl {
         let one = self.utterances.last_mut()?;
         one.last = one.last.max(now.checked_sub(self.ear.silent()).unwrap_or(now));
         // Whoever wants to stop is not kept waiting, however patient Helios is.
-        let pause = if stop_of(&plain(&one.words)).is_some() { UTTERANCE_PAUSE } else { self.patience };
+        let is_judged = self.can_judge && self.scene == Scene::Idle && !self.expects_answer && !self.learns;
+        let pause = match self.patience {
+            _ if stop_of(&plain(&one.words)).is_some() => UTTERANCE_PAUSE,
+            UTTERANCE_PAUSE if is_judged => UTTERANCE_PAUSE_JUDGED,
+            patience => patience,
+        };
         if (self.ear.silent() >= pause && self.held.is_none()) || now.duration_since(one.began) >= UTTERANCE_LONGEST {
             one.ended = Some(now);
             one.level = self.ear.take_level();

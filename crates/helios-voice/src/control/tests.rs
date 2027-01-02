@@ -775,6 +775,41 @@ fn what_is_not_finished_waits_for_the_rest() {
     assert_eq!(rig.judged(2, Judged::Go), task("open the browser"));
 }
 
+/// With a model that says whether a sentence is whole, nobody waits for the longer silence. Without one, with more patience, or while something else goes on it is as before.
+#[test]
+fn a_sentence_ends_sooner_where_a_model_can_say_whether_it_is_whole() {
+    for (can_judge, patience, scene, silence) in [
+        (true, UTTERANCE_PAUSE, Scene::Idle, 400),
+        (false, UTTERANCE_PAUSE, Scene::Idle, 700),
+        (true, UTTERANCE_PAUSE * 2, Scene::Idle, 1400),
+        (true, UTTERANCE_PAUSE, Scene::Working, 700),
+        (true, UTTERANCE_PAUSE, Scene::Question, 700),
+    ] {
+        let mut rig = judging();
+        rig.control.set_can_judge(can_judge);
+        rig.control.set_patience(patience);
+        rig.control.set_scene(scene);
+        rig.sound(VOICE, 400);
+        rig.words(1, "open the", false);
+        rig.sound(QUIET, silence - 20);
+        assert!(!rig.log().contains(&"finish".into()), "{can_judge} {patience:?} {scene:?}: too early");
+        rig.sound(QUIET, 40);
+        assert!(rig.log().contains(&"finish".into()), "{can_judge} {patience:?} {scene:?}: too late");
+    }
+}
+
+/// What was said before the pause is planned for together with what comes now.
+#[test]
+fn a_sentence_that_goes_on_is_told_as_a_whole() {
+    let mut rig = judging();
+    rig.says(1, "open settings and");
+    assert_eq!(rig.control.meant_so_far(), None, "whether it is for Helios is not known yet");
+    rig.judged(1, Judged::Wait);
+    rig.sound(VOICE, 400);
+    rig.words(2, "turn on", false);
+    assert_eq!(rig.control.meant_so_far().as_deref(), Some("open settings and turn on"));
+}
+
 #[test]
 fn what_waits_goes_after_a_while_of_silence() {
     let mut rig = judging();

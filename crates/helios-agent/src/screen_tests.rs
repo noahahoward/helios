@@ -3036,7 +3036,7 @@ fn the_browser_comes_up_as_soon_as_a_page_is_surely_meant() {
     let script = ["x", &page("a"), &page("ab"), &page("abc")];
     let words = ["find me a video", "find me a video of a dog", "find me a video of a dog on a skateboard"];
     for (front, id, did) in [("TextEdit", "com.apple.TextEdit", &["app Brave Browser"][..]), ("Safari", "com.apple.Safari", &[])] {
-        let b = plans(&format!("foreseen-browser-{front}"), bold(), &script);
+        let b = plans(&format!("up-{front}"), bold(), &script);
         let app = App { pid: 8, id: AppId(id.into()), name: front.into() };
         b.screen.world().tree.app = app.clone();
         b.screen.world().front = app;

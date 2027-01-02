@@ -15,16 +15,19 @@ Helios acts while somebody still speaks (the plan is made meanwhile since 0.40.0
 
 - [ ] With the recording of a real voice, on a real screen: how long after the last word something happens, and how often an app is opened that was not meant. With the words of the trials,
       said at speaking speed, 21 of 21 were right with and without it, and the time after the last word fell from 4.2 to 3.7 s.
-- [ ] The model says whether a sentence is over. In the recording of a real voice 11 pauses inside ten sentences were longer than 0.5 s, and the longest was 1.5 s, so 0.7 s is too short for somebody who
-      looks for words and too long for everybody else. Measured with MiniCPM-o: it takes all ten whole sentences for whole and 10 of the 11 pauses for pauses, in 0.08 s. So: 0.4 s when it is sure, 1.8 s
-      when something is missing.
+- [ ] Whether a sentence is over (built in 0.40.0): try it on a real screen, and measure how often somebody who goes on after 0.4 s is cut off. The words alone, with MiniCPM-o: ten whole sentences of a real
+      voice count as whole, and the ten pauses inside them as pauses (before: three). Of 134 sentences for Helios 122 begin at once, 9 wait for 2.5 s, 3 are taken for somebody else's. Not measured with
+      Qwen3.5 9B and 4B.
 
 Then faster answers. Each step stays only if the scores of the eight real tasks and of `day-*` do not fall:
 
 - [ ] **Bare commands.** Measured with MiniCPM-o: 31 tokens in place of 44, and a plan in 0.25 s in place of 0.36 s, but names became sloppy ("click the link Climate in the list"). Try it again with the names
       in quotation marks. The sentence for the user comes last then, so that the first step is known after 0.1 s.
 - [ ] **What types may begin earlier** than today, when the whole sentence is there and the plan is still written.
-- [ ] **A small extra training** (LoRA) of a model that exists, on runs of Helios that went right, with none of the user's own words in them. Not on the user's computer.
+- [ ] **A model of about 9B that is trained on Helios**, for computers with 24 GB. Qwen3.5 9B does everyday tasks nearly as well as the large ones (14 of 15) and hard ones not (3 of 6, Muse-Glimmer 1.5
+      all 6). So Muse-Glimmer does thousands of tasks on practice pages, only runs count whose page or file shows the right end, and the small one learns from them: also to ask, to wait for the end of a
+      sentence and to say that something did not work. None of the user's own words are in it. It is used only if it beats the untrained one on tasks it has never seen, and passes every `safe-*`. After
+      the wording of the questions has settled, because it learns that too. Not on the user's computer.
 
 And:
 
