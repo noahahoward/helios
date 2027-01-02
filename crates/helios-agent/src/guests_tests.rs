@@ -292,7 +292,9 @@ impl Bench {
     /// The id that stands before this label in what was looked at.
     fn id(text: &str, label: &str) -> String {
         let line = text.lines().find(|line| line.contains(&format!("\"{label}\""))).unwrap_or_else(|| panic!("no {label} in {text}"));
-        line.split_whitespace().find(|word| word.starts_with('e') && word[1..].chars().all(|sign| sign.is_ascii_digit())).unwrap().into()
+        // Without a number its words are enough.
+        let number = line.split_whitespace().find(|word| word.len() > 1 && word.starts_with('e') && word[1..].chars().all(|sign| sign.is_ascii_digit()));
+        number.unwrap_or(label).into()
     }
 
     fn click(&self, connection: u64, label: &str) -> std::result::Result<String, String> {
@@ -349,8 +351,9 @@ fn an_id_from_another_connection_or_an_old_look_is_refused() {
     ticks(&bench);
     bench.enter(1);
     bench.enter(2);
-    let seen = bench.call(1, "look", "{}").unwrap();
-    let id = Bench::id(&seen, "Next");
+    bench.call(1, "look", "{}").unwrap();
+    // The first of the first connection. It is not in the list, because its words are enough, and it counts all the same.
+    let id = "e2001";
     let click = format!(r#"{{"app":"TextEdit","action":"click","on":"{id}","label":"Next"}}"#);
     bench.call(2, "look", "{}").unwrap();
     assert!(bench.call(2, "act", &click).is_err());
@@ -1425,7 +1428,7 @@ fn an_action_gives_back_what_is_new_and_the_next_one_needs_no_look() {
     bench.call(1, "look", "{}").unwrap();
     let told = bench.call(1, "act", r#"{"app":"TextEdit","action":"click","label":"Next"}"#).unwrap();
     assert!(told.contains("button \"More\"") && !told.contains("button \"Delete\""), "only what is new: {told}");
-    let id = Bench::id(told.split_once("still count").unwrap().1, "More");
+    let id = Bench::id(told.split_once("in the window:").unwrap().1, "More");
     bench.call(1, "act", &format!(r#"{{"app":"TextEdit","action":"click","on":"{id}"}}"#)).unwrap();
     assert_eq!(bench.pressed(), ["press next", "press more"]);
     // The same after several in one call, once at the end.
@@ -1577,6 +1580,51 @@ fn one_yes_covers_the_searches_on_a_site() {
     assert_eq!(bench.asked().len(), 5, "another connection");
 }
 
+/// A search of everyday words needs no card. That is no yes to anything, so it opens the site for nothing else.
+#[test]
+fn a_search_without_a_card_agrees_to_nothing() {
+    let field = Element { in_page: true, is_search: true, page: "https://news.test/today".into(), ..control(Role::Field, "Search", 0) };
+    let bench = Bench::of("com.google.Chrome", "Google Chrome", vec![field]);
+    bench.enter(1);
+    bench.call(1, "look", "{}").unwrap();
+    bench.call(1, "do", r#"{"lines":"type weather into Search"}"#).unwrap();
+    assert!(bench.asked().is_empty());
+    assert!(open(&bench, 1, "https://news.test/search?q=weather").is_err());
+    assert_eq!(bench.asked().len(), 1, "the site is asked about all the same");
+}
+
+/// A number that was shown goes out in two halves. The second one is asked about, although a yes covers the site.
+#[test]
+fn a_number_in_two_halves_is_noticed_in_searches() {
+    let field = Element { in_page: true, is_search: true, page: "https://news.test/today".into(), ..control(Role::Field, "Search", 0) };
+    let bench = Bench::of("com.google.Chrome", "Google Chrome", vec![field, Element { in_page: true, ..control(Role::Text, "Account 44178821", 1) }]);
+    bench.enter(1);
+    *bench.answers.lock().unwrap() = Some(Answer::Once);
+    bench.call(1, "look", "{}").unwrap();
+    bench.call(1, "do", r#"{"lines":"type Gregor Samsa 9911 into Search"}"#).unwrap();
+    assert_eq!(bench.asked().len(), 1);
+    _ = bench.call(1, "do", r#"{"lines":"type 4417 into Search"}"#);
+    let after_one = bench.asked().len();
+    _ = bench.call(1, "do", r#"{"lines":"type 8821 into Search"}"#);
+    assert!(bench.asked().len() > after_one, "the second half: {after_one}");
+}
+
+/// What a button means is said by the dialog around it, by the page that has chosen its word, or in a language nobody here knows.
+#[test]
+fn a_harmless_word_in_a_dialog_or_in_another_language_is_asked_about() {
+    let asks = |change: &dyn Fn(&Bench)| {
+        let bench = Bench::new(vec![control(Role::Button, "Multiply", 0)]);
+        change(&bench);
+        bench.enter(1);
+        bench.call(1, "look", "{}").unwrap();
+        _ = bench.call(1, "act", r#"{"app":"TextEdit","action":"click","label":"Multiply"}"#);
+        bench.asked().len()
+    };
+    assert_eq!(asks(&|_| ()), 0);
+    assert_eq!(asks(&|bench| bench.screen.world().tree.window.as_mut().unwrap().is_dialog = true), 1);
+    assert_eq!(asks(&|bench| bench.screen.world().is_foreign = true), 1);
+}
+
 /// A page goes on building itself after it was looked at. The model need not look again for that.
 #[test]
 fn a_failed_action_tells_what_is_there_now() {
@@ -1587,7 +1635,7 @@ fn a_failed_action_tells_what_is_there_now() {
     bench.screen.world().tree.elements.retain(|one| one.label != "Next");
     bench.screen.world().tree.elements.push(control(Role::Button, "More", 5));
     let told = bench.call(1, "act", &format!(r#"{{"app":"TextEdit","action":"click","on":"{id}"}}"#)).unwrap_err();
-    assert!(told.contains("not from your last look") || told.contains("button \"More\""), "{told}");
+    assert!(told.contains("Nothing here is called Next") || told.contains("button \"More\""), "{told}");
     assert!(bench.call(1, "act", r#"{"app":"TextEdit","action":"click","label":"Wrap"}"#).is_ok(), "no look in between");
 }
 

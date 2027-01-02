@@ -23,6 +23,8 @@ pub struct Other {
 
 /// Everything there is. Tests change it directly.
 pub struct World {
+    /// The names of controls are in another language than English.
+    pub is_foreign: bool,
     pub tree: Tree,
     pub others: Vec<Other>,
     /// Apps that were in front before another one was opened. They go on running, as on a real computer.
@@ -169,6 +171,7 @@ impl FakeScreen {
             beside: vec![],
         };
         let world = World {
+            is_foreign: false,
             tree,
             others: vec![],
             behind: vec![],
@@ -714,7 +717,7 @@ impl Surroundings for FakeScreen {
         Some(other.or(world.owner).unwrap_or(world.front.pid))
     }
     fn is_english(&self) -> bool {
-        true
+        !self.world().is_foreign
     }
     fn display_at(&self, _: Point) -> Option<Rect> {
         Some(Rect::new(0.0, 0.0, 1000.0, 800.0))

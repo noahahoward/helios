@@ -856,11 +856,6 @@ impl Kept {
         }
     }
 
-    /// The control with this number in the window as it was last seen, if nothing was done there since.
-    pub fn seen(&self, id: &str) -> Option<bool> {
-        self.now.as_ref().map(|(scene, ..)| scene.element(id).is_some())
-    }
-
     /// The window as it was last seen, if nothing was done there since.
     pub(crate) fn scene(&self) -> Option<&Scene> {
         self.now.as_ref().map(|(scene, ..)| scene)

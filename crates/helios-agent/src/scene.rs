@@ -721,7 +721,7 @@ impl Scene {
 
     /// What a yes would answer. On a page nobody can tell what is a dialog, so there it is every text around the control that speaks
     /// of taking something away or has been cut. A single word is the name of another button.
-    fn question(&self, element: Option<&Element>) -> Vec<String> {
+    pub(crate) fn question(&self, element: Option<&Element>) -> Vec<String> {
         let mut all = self.dialog();
         if let Some(element) = element.filter(|element| element.in_page) {
             let is_near = |other: &&Element| matches!(other.role, Role::Text | Role::Heading) && gap(element.frame, other.frame) <= ON_PAGE;

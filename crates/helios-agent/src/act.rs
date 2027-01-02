@@ -129,6 +129,8 @@ pub struct Work {
     pub(crate) wants_hold: HashSet<AppId>,
     /// What a yes on the next card allows beyond this one action, in words for the card.
     pub(crate) also: Option<String>,
+    /// The user has said yes to a card on which `also` stood. Nothing else counts as that.
+    pub(crate) agreed_to_also: bool,
     /// The model thinks that the action it is about to do may be hard to take back. It can add a question by that, and never lift one.
     has_doubts: bool,
     /// For another program: what it types over is not the user's to take back.
@@ -160,6 +162,7 @@ impl Work {
             has_asked: false,
             wants_hold: HashSet::new(),
             also: None,
+            agreed_to_also: false,
             has_doubts: false,
             is_for_program: false,
             restores: None,
@@ -1103,7 +1106,10 @@ impl Hand {
         }
         work.has_asked = true;
         match self.approvals.ask(request, stop) {
-            Answer::Once => Ok(false),
+            Answer::Once => {
+                work.agreed_to_also |= work.also.is_some();
+                Ok(false)
+            }
             Answer::ForTask => Ok(true),
             // A no to one harmless step says nothing about the next one.
             Answer::No if category == Category::Nothing => Err("the user said no to this step. Try another way, or answer"),

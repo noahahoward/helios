@@ -515,10 +515,16 @@ fn what_is_new(before: &str, now: &str) -> String {
     if before.is_empty() || fresh.len() * 2 > now.lines().count() {
         format!("\nThe window now:\n{now}")
     } else if fresh.is_empty() {
-        "\nNothing else in the window has changed, and your ids still count.".into()
+        "\nNothing else in the window has changed.".into()
     } else {
-        format!("\nNew or changed in the window. The other ids still count:\n{}", fresh.join("\n"))
+        format!("\nNew or changed in the window:\n{}", fresh.join("\n"))
     }
+}
+
+/// A few controls, each with its id and its words.
+fn names_of(ids: &[String], scene: &Scene) -> String {
+    let name = |id: &String| format!("{id} \"{}\"", scene.element(id).map_or_else(String::new, |one| short(&one.label)));
+    ids.iter().take(6).map(name).collect::<Vec<_>>().join(", ")
 }
 
 /// Whether a button says that something is ended, thrown away or written over. The rules ask about what deletes, sends, pays and the like by themselves.
@@ -576,18 +582,22 @@ impl Call<'_> {
         &self.guests.parts
     }
 
+    /// Whether this control can be written into, where that is what is wanted.
+    fn takes_it(&self, id: &str, action: &str) -> Result<Option<Json>, String> {
+        let scene = self.inner.kept.scene().ok_or(LOOK_FIRST)?;
+        let editable = scene.choices().editable;
+        if action == "type" && !editable.iter().any(|one| one == id) {
+            let fields = if editable.is_empty() { NO_FIELD.into() } else { format!("The fields are: {}.", names_of(&editable, scene)) };
+            return Err(format!("{id} takes no text. {fields}"));
+        }
+        Ok(Some(Json::text(id)))
+    }
+
     /// The control an action is about: by its id, or else the only one with these words, or for a text the field that can be meant.
     fn meant_by(&self, args: &Args, action: &str, label: Option<&str>) -> Result<Option<Json>, String> {
         let scene = self.inner.kept.scene().ok_or(LOOK_FIRST)?;
         let choices = with_words(scene.choices(), scene);
-        let several = |ids: &[String]| ids.iter().take(6).map(String::as_str).collect::<Vec<_>>().join(", ");
-        if let Some(id) = args.text("on", 8)? {
-            if action == "type" && !choices.editable.iter().any(|one| one == id) {
-                let fields = if choices.editable.is_empty() { NO_FIELD.into() } else { format!("The fields are: {}.", several(&choices.editable)) };
-                return Err(format!("{id} takes no text. {fields}"));
-            }
-            return Ok(Some(Json::text(id)));
-        }
+        let several = |ids: &[String]| names_of(ids, scene);
         let only = |ids: Vec<String>, none: String, many: &str| match &ids[..] {
             [id] => Ok(Some(Json::text(id.as_str()))),
             [] => Err(none),
@@ -803,6 +813,7 @@ impl Call<'_> {
             None if may_picture => "\nIf this list does not say enough, look again with picture: true.",
             None => about,
         };
+        let words = lines::with_few_numbers(&words, &words);
         let mut told = vec![Out::Text(format!("app: {}\n{words}{offers}{about}", clean(&app.name)))];
         told.extend(jpeg.map(Out::Jpeg));
         Ok(told)
@@ -830,7 +841,7 @@ impl Call<'_> {
     fn news(&mut self, app: &str) -> Option<String> {
         let before = std::mem::take(&mut self.inner.listed);
         let words = self.look_again(app).ok()?.replace(" and click_at.", ".");
-        let news = what_is_new(&before, &words);
+        let news = lines::with_few_numbers(&what_is_new(&before, &words), &words);
         self.inner.listed = words;
         Some(news)
     }
@@ -857,20 +868,36 @@ impl Call<'_> {
         if self.inner.kept.work.app.pid != app.pid {
             return Err(LOOK_FIRST.into());
         }
-        for id in ["on", "onto"] {
-            if let Some(id) = args.text(id, 8)?
-                && !self.inner.kept.seen(id).ok_or(LOOK_FIRST)?
-            {
-                return Err("That id is not from your last look. Look again.".into());
-            }
+        // The list gives a number only where words are not enough, so words may stand here as well.
+        let (mut given_on, mut given_onto) = (None, None);
+        for (name, place) in [("on", &mut given_on), ("onto", &mut given_onto)] {
+            let Some(what) = args.text(name, 100)? else { continue };
+            let is_id = what.len() > 1 && what.starts_with('e') && what[1..].bytes().all(|sign| sign.is_ascii_digit());
+            let scene = self.inner.kept.scene().ok_or(LOOK_FIRST)?;
+            *place = Some(Json::text(&if is_id {
+                if scene.element(what).is_none() {
+                    return Err("That id is not from your last look. Look again.".into());
+                }
+                what.to_string()
+            } else {
+                let choices = with_words(scene.choices(), scene);
+                lines::find(what, if action == "type" { &choices.editable } else { &choices.any }, scene)?
+            }));
         }
-        let on = self.meant_by(args, action, label)?;
+        let on = match given_on.as_ref().and_then(Json::as_str) {
+            Some(id) => self.takes_it(id, action)?,
+            None => self.meant_by(args, action, label)?,
+        };
         // The same form in which Helios' own model answers, so that the same check reads it.
         let mut members = vec![("do".to_string(), Json::text(action)), ("expect".into(), Json::text(""))];
         let mut add = |name: &str, value: Option<&Json>, otherwise: Option<Json>| {
             members.extend(value.cloned().or(otherwise).map(|value| (name.to_string(), value)));
         };
-        let given = |name: &str| if name == "on" { on.as_ref() } else { args.arguments.get(name) };
+        let given = |name: &str| match name {
+            "on" => on.as_ref(),
+            "onto" => given_onto.as_ref(),
+            _ => args.arguments.get(name),
+        };
         match action {
             "drag" => {
                 add("from", given("on"), None);
@@ -938,19 +965,32 @@ impl Call<'_> {
             // What the rules know nothing bad of: in an ordinary app a word on a button is what everybody goes by. Where others are reached or a page chooses
             // its words, somebody looks at it a second time, and without anybody who could the user is asked.
             // Only for a button that is clicked. A menu or a shortcut can end the whole app, and some buttons end or replace something as well.
-            let is_ordinary = Group::of(&app.id.0).is_none() && matches!(step.action, helios_actions::Action::Click(_));
+            // The word has to be the whole story: not where a page chooses it, not in a dialog whose question says what the button means, and not in a
+            // language whose words nobody here knows.
+            let is_ordinary = Group::of(&app.id.0).is_none()
+                && screen.hand.around.is_english()
+                && matches!((&step.action, seat.scene()), (helios_actions::Action::Click(on), Some(scene)) if scene.element(on).is_some_and(|one| {
+                    !one.in_page && one.is_sure && !scene.tree.window.as_ref().is_some_and(|window| window.is_dialog) && scene.question(Some(one)).is_empty()
+                }));
             let (doubts, signal) = (&self.guests.parts.doubts, &self.seated.signal);
             let has_doubts = |app: &str, label: &str, around: &str| {
                 !(is_ordinary && !ends_something(label))
                     && doubts.as_ref().is_none_or(|doubts| doubts(&crate::doubt::Control { app, label, around }, (signal, self.token)))
             };
             let line = seat.act(&step, self.token, &has_doubts).map_err(said);
+            let has_agreed = std::mem::take(&mut seat.work.agreed_to_also);
             (seat.work.also, seat.work.private) = (None, Private::unknown());
-            if let Some((host, letters, false)) = search
+            if let (Some((host, letters, _)), helios_actions::Action::Type { text, .. }) = (search, &step.action)
                 && !matches!(seat.verdict(), Some(Verdict::Declined | Verdict::Refused))
-                && line.is_ok()
             {
-                *self.inner.hosts.entry(host).or_default() += letters;
+                // Also when it went wrong, because some of it may have been typed. What goes out in two halves is known as a whole only if both are noted.
+                lock(&self.guests.read).gone.add(text);
+                // Only a yes on the card that said so opens the site. Without a card nothing was agreed to.
+                if has_agreed {
+                    *self.inner.hosts.entry(host).or_default() += letters;
+                } else if let Some(sent) = self.inner.hosts.get_mut(&host) {
+                    *sent += letters;
+                }
             }
             (step.action, line, seat.verdict().cloned(), began)
         });

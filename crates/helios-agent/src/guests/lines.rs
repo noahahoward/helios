@@ -137,6 +137,12 @@ pub(super) fn find(words: &str, ids: &[String], scene: &Scene) -> Result<String,
             [] => {}
             [one] => return Ok(one.clone()),
             _ => {
+                // A word often stands beside the control that is called by it. Then the control is meant.
+                let is_control = |id: &&&String| scene.element(id).is_some_and(|one| !matches!(one.role, Role::Text | Role::Heading));
+                let controls: Vec<_> = found.iter().filter(is_control).collect();
+                if let [one] = controls[..] {
+                    return Ok((*one).clone());
+                }
                 let some: Vec<String> =
                     found.iter().take(5).map(|id| format!("{id} \"{}\"", scene.element(id).map_or_else(String::new, |one| short(&one.label)))).collect();
                 return Err(format!("Several fit {}: {}. Say which by its id.", short(words), some.join(", ")));
@@ -144,6 +150,28 @@ pub(super) fn find(words: &str, ids: &[String], scene: &Scene) -> Result<String,
         }
     }
     Err(format!("Nothing here is called {}.", short(words)))
+}
+
+/// The same list without the numbers of what is known by its words alone. A small model copies numbers, the wrong ones too, and the same one again and again.
+/// Words it gets right, and the list becomes a third shorter.
+pub(super) fn with_few_numbers(words: &str, all: &str) -> String {
+    let parts = |line: &str| {
+        let (number, rest) = line.trim_start().split_once(' ')?;
+        let is_number = number.len() > 1 && number.starts_with('e') && number[1..].bytes().all(|sign| sign.is_ascii_digit());
+        let (role, label) = rest.split_once(" \"")?;
+        is_number.then(|| (rest.to_string(), matches!(role, "text" | "heading"), label.split('"').next().unwrap_or_default().trim().to_lowercase()))
+    };
+    let mut count: HashMap<String, (usize, usize)> = HashMap::new();
+    for (_, is_word, label) in all.lines().filter_map(parts) {
+        let (controls, plain) = count.entry(label).or_default();
+        *(if is_word { plain } else { controls }) += 1;
+    }
+    let line = |line: &str| {
+        let Some((rest, _, label)) = parts(line) else { return line.to_string() };
+        let is_known = !label.is_empty() && matches!(count.get(&label), Some((1, _) | (0, 1)));
+        if is_known { format!("{}{rest}", &line[..line.len() - line.trim_start().len()]) } else { line.to_string() }
+    };
+    words.lines().map(line).collect::<Vec<_>>().join("\n")
 }
 
 /// The step that a line stands for, in the form every step has.
@@ -162,8 +190,13 @@ pub(super) fn step(line: &Line, choices: &Choices, scene: &Scene) -> Result<Vec<
                 let field = find(whole[at + into.len()..].trim().trim_end_matches('.').trim_matches('"'), &choices.editable, scene).ok()?;
                 Some((whole[..at].to_string(), field))
             });
-            let named = field.is_some();
-            let (words, field) = field.map_or((whole.clone(), None), |(words, field)| (words, Some(field)));
+            // Without any field what follows "into" is the display of a calculator or the like, and the keys go to the app.
+            let field = field.map(|(words, field)| (words, Some(field))).or_else(|| {
+                let (words, place) = whole.rsplit_once(" into ").filter(|_| choices.editable.is_empty())?;
+                find(place.trim_matches('"'), &choices.any, scene).ok().map(|_| (words.to_string(), None))
+            });
+            let named = field.as_ref().is_some_and(|(_, field)| field.is_some());
+            let (words, field) = field.unwrap_or((whole.clone(), None));
             let words = bare(&words).replace("\\n", "\n");
             let mut step = vec![("action", text("type")), ("text", text(&words))];
             // Into a line one writes what should stand there. In a text one writes on.
@@ -292,6 +325,15 @@ impl Call<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbers_stand_only_where_words_are_not_enough() {
+        let all = "window \"Calculator\"\ne1 button \"7\"\n e2 button \"Add\"\ne3 button \"Add\"\ne4 image \"\"\ne5 radio \"Wide\" (on)\ne6 text \"Wide\"\ne7 text \"twice\"\ne8 text \"twice\"";
+        let few = "window \"Calculator\"\nbutton \"7\"\n e2 button \"Add\"\ne3 button \"Add\"\ne4 image \"\"\nradio \"Wide\" (on)\ntext \"Wide\"\ne7 text \"twice\"\ne8 text \"twice\"";
+        assert_eq!(with_few_numbers(all, all), few);
+        // Of a part it is judged by the whole.
+        assert_eq!(with_few_numbers("e2 button \"Add\"", all), "e2 button \"Add\"");
+    }
 
     #[test]
     fn reads_what_a_small_model_writes() {

@@ -44,14 +44,14 @@ pub fn tools() -> Vec<Tool> {
     vec![
         tool(
             "look",
-            "Lists the controls of an app's window with their ids. The app must be open. Without app: the app in front. With picture: true a picture comes along; that takes longer, so only if the list does not say enough. For mail, messages, the settings, a command window and the like the user is asked first, once, so that may take a while.",
+            "Lists the controls of an app's window. One that shares its words with another has an id before it. The app must be open. Without app: the app in front. With picture: true a picture comes along; that takes longer, so only if the list does not say enough. For mail, messages, the settings, a command window and the like the user is asked first, once, so that may take a while.",
             form([("app", text("name of the app")), ("picture", object([("type", Json::text("boolean"))]))], &[]),
             true,
             true,
         ),
         tool(
             "do",
-            "Does things in the app you have looked at, one line for each, and tells what has changed, so no look is needed afterwards. Several lines go faster than several calls; a line may name what the line before it brings up. WORDS are the words on a control, or its id such as e12. Lines: click WORDS; double click WORDS; right click WORDS; type TEXT into WORDS; type TEXT; press return; press cmd+f; scroll down; scroll up 3; menu View > Zoom In; drag WORDS to WORDS; wait for TEXT; click 500,300 for a place in the picture of your last look, from 0 to 1000. It ends at the first line that does not show as done. The user may be asked first.",
+            "Does things in the app you have looked at, one line for each, and tells what has changed, so no look is needed afterwards. Several lines go faster than several calls; a line may name what the line before it brings up. WORDS are the words on a control, or its id such as e12 where one is given. Lines: click WORDS; double click WORDS; right click WORDS; type TEXT into WORDS; type TEXT; press return; press cmd+f; scroll down; scroll up 3; menu View > Zoom In; drag WORDS to WORDS; wait for TEXT; click 500,300 for a place in the picture of your last look, from 0 to 1000. It ends at the first line that does not show as done. The user may be asked first.",
             form([("lines", text("one action on each line")), ("app", text("name of the app; without it the one you looked at last"))], &["lines"]),
             false,
             true,
