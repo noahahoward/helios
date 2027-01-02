@@ -60,7 +60,7 @@ impl crate::finder::Finder for Finds {
     fn is_there(&self) -> bool {
         true
     }
-    fn find(&self, jpeg: &[u8], what: &str, _: StopToken) -> helios_core::Result<Option<(u16, u16)>> {
+    fn find(&self, jpeg: &[u8], what: &str, _: (&StopSignal, StopToken)) -> helios_core::Result<Option<(u16, u16)>> {
         assert!(!jpeg.is_empty());
         lock(&self.1).push(what.into());
         Ok(lock(&self.0).remove(0))

@@ -257,7 +257,7 @@ pub fn screen(
         logins,
         allowance: helios_agent::Allowance::new(helios_mac::permissions()),
     };
-    let finder = helios_agent::finder::Pointer::new(pointer(&finds_with).keeper().clone(), signal.clone());
+    let finder = helios_agent::finder::Pointer::new(pointer(&finds_with).keeper().clone());
     Screen {
         hand,
         takeover: Some(Arc::new(takeover)),

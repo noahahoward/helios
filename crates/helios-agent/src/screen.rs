@@ -1832,7 +1832,7 @@ impl Seat<'_> {
             return Ok(Err("not done: there is no picture to look at. Choose from the list.".into()));
         };
         let what = clean(what);
-        let found = match finder.find(&view.jpeg, &what, stop) {
+        let found = match finder.find(&view.jpeg, &what, (&self.screen.hand.signal, stop)) {
             Err(problem) if problem.code == ErrorCode::Stopped => return Err(problem),
             // Such as too little memory for a second model right now.
             Err(_) => return Ok(Err("not done: nothing can be looked up in the picture right now. Choose from the list.".into())),
@@ -1893,7 +1893,7 @@ impl Seat<'_> {
         if let Some(to) = folder {
             return Ok(Ok(Action::DragAt { from, to }));
         }
-        Ok(match finder.find(&view.jpeg, &to, stop) {
+        Ok(match finder.find(&view.jpeg, &to, (&self.screen.hand.signal, stop)) {
             Err(problem) if problem.code == ErrorCode::Stopped => return Err(problem),
             Ok(Some(to)) => Ok(Action::DragAt { from, to }),
             _ => Err(format!("not done: \"{to}\" was not found in the picture. Say in other words what it looks like and where it is.")),

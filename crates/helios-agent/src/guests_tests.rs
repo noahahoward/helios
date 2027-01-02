@@ -1725,14 +1725,22 @@ fn another_program_searches_the_web_after_one_yes() {
 }
 
 /// Finds one thing in every picture, at this place.
-struct Spots(Option<(u16, u16)>, Mutex<Vec<String>>);
+struct Spots(Option<(u16, u16)>, Mutex<Vec<String>>, bool);
 impl crate::finder::Finder for Spots {
     fn is_there(&self) -> bool {
         true
     }
-    fn find(&self, jpeg: &[u8], what: &str, _: StopToken) -> helios_core::Result<Option<(u16, u16)>> {
+    fn find(&self, jpeg: &[u8], what: &str, (signal, stop): (&StopSignal, StopToken)) -> helios_core::Result<Option<(u16, u16)>> {
         assert!(!jpeg.is_empty());
         self.1.lock().unwrap().push(what.into());
+        if self.2 {
+            // A model that thinks until somebody stops it.
+            let end = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < end {
+                signal.check(stop)?;
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
         Ok(self.0)
     }
 }
@@ -1742,7 +1750,7 @@ impl crate::finder::Finder for Spots {
 fn what_has_no_words_is_found_by_what_it_looks_like() {
     let place = Some((500, 500));
     for (sees, place, has_looked) in [(true, place, true), (true, None, true), (false, place, false)] {
-        let spots = Arc::new(Spots(place, Mutex::default()));
+        let spots = Arc::new(Spots(place, Mutex::default(), false));
         let bench = Bench::finding("com.apple.TextEdit", "TextEdit", buttons(), sees, Some(spots.clone()));
         bench.enter(1);
         let told = bench.call(1, "do", r#"{"lines":"click the gear at the top right"}"#);
@@ -1752,12 +1760,40 @@ fn what_has_no_words_is_found_by_what_it_looks_like() {
         assert_eq!(bench.asked().len(), usize::from(has_looked && place.is_some()), "{told:?}");
     }
     // What is in the list is not looked for.
-    let spots = Arc::new(Spots(place, Mutex::default()));
+    let spots = Arc::new(Spots(place, Mutex::default(), false));
     let bench = Bench::finding("com.apple.TextEdit", "TextEdit", buttons(), true, Some(spots.clone()));
     ticks(&bench);
     bench.enter(1);
     bench.call(1, "do", r#"{"lines":"click Next"}"#).unwrap();
     assert!(spots.1.lock().unwrap().is_empty());
+}
+
+/// The stop of one program is not that of Helios' own tasks. However often that one was used before, this one ends the search at once.
+#[test]
+fn a_stop_ends_the_search_in_a_picture() {
+    let spots = Arc::new(Spots(Some((500, 500)), Mutex::default(), true));
+    let bench = Bench::finding("com.apple.TextEdit", "TextEdit", buttons(), true, Some(spots.clone()));
+    for _ in 0..3 {
+        bench.guests.parts.screen.hand.signal.trip(helios_core::StopReason::Button);
+        bench.guests.parts.screen.hand.signal.token();
+    }
+    bench.arbiter.release(Hold::Stopped);
+    bench.enter(1);
+    let stop = StopSignal::default();
+    let (ends, began) = (stop.clone(), Instant::now());
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            while spots.1.lock().unwrap().is_empty() && began.elapsed() < Duration::from_secs(4) {
+                thread::sleep(Duration::from_millis(5));
+            }
+            thread::sleep(Duration::from_millis(50));
+            ends.trip(helios_core::StopReason::Button);
+        });
+        assert!(bench.call_with(1, "do", r#"{"lines":"click the gear at the top right"}"#, (&stop, stop.token())).is_err());
+    });
+    assert!(!spots.1.lock().unwrap().is_empty(), "it was looking");
+    assert!(began.elapsed() < Duration::from_secs(3), "{:?}", began.elapsed());
+    assert!(bench.pressed().is_empty());
 }
 
 /// A browser needs seconds until it lists its page for the first time. It is woken when a program the user has let in comes back, and for nobody else.
