@@ -1677,6 +1677,113 @@ fn plain_lines_do_the_same_as_steps() {
     assert!(bench.asked().is_empty());
 }
 
+/// Return after the words of a search went to the page and not into the field, and each of the two had a card of its own.
+#[test]
+fn return_after_a_text_belongs_to_it() {
+    let field = |is_search| Element { in_page: true, is_search, page: "https://news.test/today".into(), ..control(Role::Field, "Search", 0) };
+    // Some pages say only by its name what the field is for.
+    for is_search in [true, false] {
+        let bench = Bench::of("com.google.Chrome", "Google Chrome", vec![field(is_search)]);
+        bench.enter(1);
+        *bench.answers.lock().unwrap() = Some(Answer::Once);
+        let told = bench.call(1, "do", r#"{"lines":"type Gregor Samsa 9911 into Search\npress return"}"#).unwrap();
+        assert_eq!(bench.asked().len(), 1, "{is_search} {told} {:#?}", bench.asked());
+        assert!(told.contains(", and return:") && !told.contains("were not done"), "{told}");
+        assert!(bench.input.log().iter().any(|line| line.contains("return")), "{:?}", bench.input.log());
+        // One yes for the site, as for its pages.
+        _ = bench.call(1, "do", r#"{"lines":"type Blumfeld 7733 into Search\npress return"}"#);
+        assert_eq!(bench.asked().len(), 1);
+    }
+    // In a longer text it is a key like any other, and a stop in between is none.
+    let bench = Bench::new(vec![control(Role::TextArea, "Letter", 0)]);
+    bench.enter(1);
+    let told = bench.call(1, "do", r#"{"lines":"type Dear Ada into Letter\npress return"}"#).unwrap();
+    assert!(!told.contains("and return:") && told.contains("press return:"), "{told}");
+}
+
+/// The address of the tab in front is not written over: that may be the user's own work. It goes into a new tab by itself, where it took five calls before.
+#[test]
+fn an_address_goes_into_a_tab_of_its_own() {
+    let address = |value: &str| Element { value: Some(value.into()), ..control(Role::Field, "Address and search bar", 0) };
+    let page = Element { in_page: true, page: "https://example.com/quiz".into(), value: Some(String::new()), ..control(Role::Field, "Your answer", 1) };
+    let bench = Bench::of("com.google.Chrome", "Google Chrome", vec![address("example.com/quiz"), page, control(Role::Button, "New Tab", 2)]);
+    let (screen, held) = (bench.screen.clone(), AtomicBool::new(false));
+    let tabs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = tabs.clone();
+    bench.input.on_line(move |line| match line {
+        "cmd down" => held.store(true, SeqCst),
+        "cmd up" => held.store(false, SeqCst),
+        "t down" if held.load(SeqCst) => {
+            count.fetch_add(1, SeqCst);
+            let mut world = screen.world();
+            world.tree.window.as_mut().unwrap().title = "New Tab - Google Chrome".into();
+            world.tree.elements.remove(1);
+            world.tree.elements[0].value = Some(String::new());
+            world.focus("Address and search bar");
+        }
+        _ => {}
+    });
+    bench.enter(1);
+    *bench.answers.lock().unwrap() = Some(Answer::Once);
+    let told = bench.call(1, "do", r#"{"lines":"type rare ores into Address and search bar\npress return"}"#);
+    assert_eq!(tabs.load(SeqCst), 1, "{told:?}");
+    assert!(told.as_ref().is_ok_and(|told| told.contains("in a new tab")), "{told:?}");
+}
+
+/// "Search" is the field while it is empty, and the button once something stands in it.
+#[test]
+fn a_field_and_its_button_of_one_name_are_told_apart() {
+    for (value, is_pressed) in [("", false), ("Faroe Islands", true)] {
+        let field = Element { value: Some(value.into()), ..control(Role::Field, "Find", 0) };
+        let bench = Bench::new(vec![field, control(Role::Button, "Find", 1)]);
+        bench.enter(1);
+        let told = bench.call(1, "do", r#"{"lines":"click Find"}"#);
+        assert_eq!(bench.pressed() == ["press find"], is_pressed, "{value}: {told:?} {:?}", bench.screen.log());
+        assert!(!format!("{told:?}").contains("Several fit"), "{told:?}");
+    }
+}
+
+/// Nobody sees that everything was selected, or that an empty display was cleared. The lines after it were left out.
+#[test]
+fn what_shows_nothing_does_not_end_the_rest() {
+    let bench = Bench::of(
+        "com.apple.calculator",
+        "Calculator",
+        vec![control(Role::Button, "All Clear", 0), control(Role::Button, "Next", 1), control(Role::Checkbox, "Wrap", 2)],
+    );
+    ticks(&bench);
+    bench.enter(1);
+    let told = bench.call(1, "do", r#"{"lines":"click All Clear\npress cmd+a\nclick Next"}"#).unwrap();
+    assert!(told.contains("click Next: confirmed") && !told.contains("were not done"), "{told}");
+    // Another button that shows nothing still ends it.
+    let bench = Bench::new(vec![control(Role::Button, "Next", 0), control(Role::Checkbox, "Wrap", 1)]);
+    bench.enter(1);
+    let told = bench.call(1, "do", r#"{"lines":"click Next\nclick Wrap"}"#).unwrap();
+    assert!(told.contains("The other 1 lines were not done"), "{told}");
+}
+
+/// "File > New" brought a card that it may be hard to take back.
+#[test]
+fn a_command_that_every_app_has_needs_no_card() {
+    let command = |path: [&str; 2]| helios_platform::MenuCommand { path: path.map(String::from).to_vec(), keys: String::new(), is_enabled: true, is_on: false };
+    let asked = |id: &str, name: &str, path: [&str; 2]| {
+        let bench = Bench::of(id, name, buttons());
+        bench.screen.world().commands = vec![command(path)];
+        bench.enter(1);
+        bench.call(1, "look", "{}").unwrap();
+        let before = bench.asked().len();
+        _ = bench.call(1, "do", &format!(r#"{{"lines":"menu {} > {}"}}"#, path[0], path[1]));
+        bench.asked().len() - before
+    };
+    for path in [["File", "New"], ["View", "Zoom In"], ["File", "Open…"]] {
+        assert_eq!((asked("com.apple.TextEdit", "TextEdit", path), asked("com.apple.Preview", "Preview", path)), (0, 0), "{path:?}");
+    }
+    for path in [["File", "Close All"], ["File", "Revert"], ["File", "Synchronise"]] {
+        assert_eq!(asked("com.apple.TextEdit", "TextEdit", path), 1, "{path:?}");
+    }
+    assert_eq!(asked("com.apple.MobileSMS", "Messages", ["File", "New"]), 1, "where others are reached somebody looks again");
+}
+
 #[test]
 fn a_line_is_judged_like_a_step_and_ends_the_rest_when_it_fails() {
     let bench = Bench::new(buttons());

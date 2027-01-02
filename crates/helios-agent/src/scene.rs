@@ -669,7 +669,10 @@ impl Scene {
             (Action::Drag { .. }, Some(onto)) if onto.is_folder => Some(onto),
             // Onto another file: it comes to lie beside it, unless that one is a program.
             (Action::Drag { .. }, Some(onto)) if onto.is_program => Some(onto),
-            _ => shown().and_then(|list| on_disk(list.file.as_deref()?)),
+            _ => match shown() {
+                Some(list) => on_disk(list.file.as_deref()?),
+                None => self.save_folder().as_deref().and_then(on_disk),
+            },
         }
     }
 
@@ -701,6 +704,19 @@ impl Scene {
     fn save_name(&self) -> Option<String> {
         let field = self.tree.elements.iter().find(|element| element.identifier.as_deref() == Some(SAVE_NAME))?;
         Some(field.value.clone().unwrap_or_default())
+    }
+
+    /// Whether this is the window of the system that asks under which name and where something is saved.
+    pub(crate) fn asks_where_to_save(&self) -> bool {
+        self.save_name().is_some()
+    }
+
+    /// The folder that a small window for saving names, which lists none. Only of the three that everybody has: of another one nobody knows where it is.
+    fn save_folder(&self) -> Option<PathBuf> {
+        self.save_name()?;
+        let is_where = |one: &&Element| one.role == Role::Popup && !one.in_page && one.label.trim().trim_end_matches(':').eq_ignore_ascii_case("where");
+        let name = self.tree.elements.iter().find(is_where)?.value.as_deref()?.trim();
+        ["Desktop", "Documents", "Downloads"].contains(&name).then(|| home(&format!("~/{name}")))
     }
 
     /// What the place where something would be typed knows already: everything on the same page. What stands in the field itself is
@@ -1068,5 +1084,19 @@ mod tests {
         scene.tree.window.as_mut().unwrap().is_dialog = true;
         assert_eq!(judge(&scene, click("e2")), (Level::Ask, Category::Install), "nobody knows into which folder");
         assert_eq!(judge(&scene, click("e3")), LOW);
+        // The small one names its folder and lists nothing. What is saved still has to be a document.
+        for (place, name, says) in [
+            ("Documents", "letter", LOW),
+            ("Documents", "go.command", (Level::Ask, Category::Terminal)),
+            ("LaunchAgents", "letter", (Level::Ask, Category::Install)),
+            ("Recent things", "letter", (Level::Ask, Category::Install)),
+        ] {
+            scene.tree.elements.truncate(3);
+            scene.tree.elements.push(Element { value: Some(place.into()), ..element(Role::Popup, "Where:") });
+            scene.tree.elements[0].value = Some(name.into());
+            if home("~/Documents").is_dir() {
+                assert_eq!(judge(&scene, click("e2")), says, "{place} {name}");
+            }
+        }
     }
 }

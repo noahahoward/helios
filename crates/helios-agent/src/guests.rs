@@ -59,6 +59,7 @@ const LOOK_FIRST: &str = "Look at the app first: there is no look to act on.";
 
 /// How a refusal begins when the window was not as it had been seen, and nothing was done.
 const CHANGED: [&str; 2] = ["not done: the screen changed", "not done: The screen changed"];
+const OLD_ID: &str = "That id is not from your last look. Look again.";
 const NO_FIELD: &str = "There is no field for text in this window. Click its buttons, or use press with one key after the other.";
 
 type Told = Result<Vec<Out>, String>;
@@ -538,6 +539,12 @@ fn what_is_new(before: &str, now: &str) -> String {
     }
 }
 
+/// A field that says by its name alone that it is for searching. Nothing longer: "Search or comment" is for both.
+fn says_search(label: &str) -> bool {
+    let label = label.trim().to_lowercase();
+    matches!(label.as_str(), "search" | "find" | "filter") || label.starts_with("search the ")
+}
+
 /// A few controls, each with its id and its words.
 fn names_of(ids: &[String], scene: &Scene) -> String {
     let name = |id: &String| format!("{id} \"{}\"", scene.element(id).map_or_else(String::new, |one| short(&one.label)));
@@ -657,7 +664,7 @@ impl Call<'_> {
     /// is nobody else's business. None for everything else.
     fn search_of(&self, seat: &Seat, action: &helios_actions::Action) -> Option<(String, usize, bool)> {
         let helios_actions::Action::Type { on, text, .. } = action else { return None };
-        let field = seat.scene()?.element(on).filter(|field| field.is_search && field.in_page)?;
+        let field = seat.scene()?.element(on).filter(|field| field.in_page && (field.is_search || says_search(&field.label)))?;
         let (host, words) = (host_of(&field.page)?, text.trim());
         if words.chars().count() > MOST_SEARCHED || words.contains('\n') || lock(&self.guests.read).refused.contains(&site(&host)) {
             return None;
@@ -894,7 +901,7 @@ impl Call<'_> {
             let scene = self.inner.kept.scene().ok_or(LOOK_FIRST)?;
             *place = Some(Json::text(&if is_id {
                 if scene.element(what).is_none() {
-                    return Err("That id is not from your last look. Look again.".into());
+                    return Err(OLD_ID.into());
                 }
                 what.to_string()
             } else {
@@ -995,11 +1002,15 @@ impl Call<'_> {
                         && label.is_none_or(|label| label.trim().eq_ignore_ascii_case(one.label.trim()))
                         && !one.in_page && one.is_sure && !scene.tree.window.as_ref().is_some_and(|window| window.is_dialog) && scene.question(Some(one)).is_empty()
                 }));
+            // And a command that everybody knows, such as File > New: the word says all of it there as well.
+            let is_known_command = Group::of(&app.id.0).is_none()
+                && screen.hand.around.is_english()
+                && matches!(&step.action, helios_actions::Action::Menu(path) if path.last().is_some_and(|last| helios_actions::is_known_command(last)));
             // There nothing can be lost but a sum, and its key says "All Clear".
             let is_calculator = app.id.0.eq_ignore_ascii_case("com.apple.calculator");
             let (doubts, signal) = (&self.guests.parts.doubts, &self.seated.signal);
             let has_doubts = |app: &str, label: &str, around: &str| {
-                !(is_ordinary && (is_calculator || !ends_something(label)))
+                !(is_known_command || is_ordinary && (is_calculator || !ends_something(label)))
                     && doubts.as_ref().is_none_or(|doubts| doubts(&crate::doubt::Control { app, label, around }, (signal, self.token)))
             };
             let line = seat.act(&step, self.token, &has_doubts).map_err(said);

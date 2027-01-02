@@ -56,7 +56,7 @@ they wanted, answer now.";
 const WRONG_ONE: &str = "not done: you have pressed this twice, and it did not do what you expected, or the user does not want it. It is the wrong control. Choose \
 another one. The title of a thing opens it.";
 /// The answer to a quiz went into the address field, and the game was gone.
-const WRITES_OVER: &str = "not done: this is the address of the browser, and going somewhere else would take away the page that is open. If you meant a field \
+pub(crate) const WRITES_OVER: &str = "not done: this is the address of the browser, and going somewhere else would take away the page that is open. If you meant a field \
 of the page, choose that one. To look something up, press cmd+t first and write into the address of the new tab.";
 const TAB_IS_THERE: &str = "not done: this is a new tab already. Write where to go, or what to search for, into its address field, and press return.";
 const VAULT_OPEN: &str = "There is no picture: a password vault is open in this browser, or may be. You have only the list. If something is not in it, say that \
@@ -465,6 +465,7 @@ fn is_file_picker(scene: &Scene) -> bool {
     let named = |one: &Element, name: &str| clean(&one.label).trim().trim_end_matches(':').eq_ignore_ascii_case(name);
     has(&|one| one.role == Role::Button && named(one, "cancel"))
         && (has(&|one| one.role == Role::List && named(one, "sidebar")) || has(&|one| one.role == Role::Popup && named(one, "where")))
+        && !scene.asks_where_to_save()
 }
 /// The system says of a folder how many items it has. A file without an ending is rare, and then the user is asked.
 fn is_folder(path: &std::path::Path, label: &str) -> bool {

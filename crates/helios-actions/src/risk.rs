@@ -959,6 +959,11 @@ pub fn is_known_harmless(name: &str) -> bool {
     is(words::without_key(name), words::PAGE_HARMLESS)
 }
 
+/// Whether this is a command of a menu that every app has, and that does no harm in any of them: "New", "Zoom In".
+pub fn is_known_command(name: &str) -> bool {
+    is(words::without_key(name).trim_end_matches(['…', '.']), words::COMMANDS)
+}
+
 /// A control that would be pressed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pressed {

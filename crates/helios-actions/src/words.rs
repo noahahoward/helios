@@ -49,6 +49,11 @@ pub const PAGE_HARMLESS: &str = "next|previous|back|forward|close|cancel|menu|mo
     |skip intro|skip recap|copy link|table of contents|contents|preview|view cart|view basket|reset zoom|show filters\
     |hide filters|list view|grid view|account menu|user menu|profile menu|main menu|open menu|open user navigation menu|settings|preferences\
     |settings menu|comments|show comments|today|english|deutsch|español|français|italiano|português|nederlands";
+/// Commands that stand in the menus of nearly every app. What they bring up is looked at again before anything is pressed in it.
+pub const COMMANDS: &str = "new|new window|new tab|new document|new note|new file|open|save|save as|duplicate|undo|redo|copy|select all|find|find next|find previous|\
+                            zoom in|zoom out|actual size|zoom to fit|bold|italic|underline|bigger|smaller|align left|align right|center|show ruler|hide ruler|show toolbar|\
+                            hide toolbar|show sidebar|hide sidebar|enter full screen|exit full screen|minimize|bring all to front|basic|scientific|programmer|next tab|\
+                            previous tab|show all tabs|show next tab|show previous tab|reload|refresh|back|forward|about|page setup";
 /// What games draw on their buttons. Only for what is drawn on a page, where no control has a name.
 pub const DRAWN_HARMLESS: &str = "easy|medium|hard|normal|expert|beginner|play|start|start game|play game|play now|play again|new game|new round|try again|\
                                   next level|resume game|one player|1 player|single player|tap to start|click to start|how to play";

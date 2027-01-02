@@ -14,6 +14,8 @@ const MOST_LINES: usize = 20;
 const COMES_UP: Duration = Duration::from_millis(if cfg!(test) { 60 } else { 2500 });
 /// The same for the first line: a menu that the last call has opened may still be filling.
 const IS_FILLING: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 700 });
+/// How the line about a step begins after which everything looks the same.
+const NO_CHANGE: &str = "no change was seen";
 const HOW: &str = "A line begins with click, double click, right click, hover, type, press, scroll, menu, drag or wait for.";
 
 /// What a line says, before it is known what on the screen is meant.
@@ -29,8 +31,19 @@ pub(super) enum Line {
     Menu(Vec<String>),
     Drag(String, String),
     DragAt([u16; 4]),
-    WaitFor(String),
+    /// The text, and for how many seconds.
+    WaitFor(String, u8),
 }
+
+/// Keys that do something nobody can see in a list: what comes after them goes on.
+const UNSEEN: [&str; 14] =
+    ["cmd+a", "cmd+c", "ctrl+a", "ctrl+c", "left", "right", "home", "end", "cmd+left", "cmd+right", "cmd+up", "cmd+down", "shift+left", "shift+right"];
+/// What empties a display or a field. Where it is empty already nothing changes.
+const EMPTIES: [&str; 5] = ["all clear", "clear", "ac", "c", "clear entry"];
+const SHIFTS: [&str; 9] = ["cmd", "command", "ctrl", "control", "opt", "option", "alt", "shift", "fn"];
+const KEYS: [&str; 6] = ["return", "enter", "tab", "escape", "esc", "space"];
+/// So long a text is waited for if nobody says how long.
+const WAITS: u8 = 10;
 
 const QUOTES: [(char, char); 4] = [('"', '"'), ('\'', '\''), ('“', '”'), ('`', '`')];
 
@@ -84,25 +97,36 @@ fn is_order(part: &str) -> bool {
     BEGIN.iter().any(|begin| after(part.trim(), begin).is_some())
 }
 
-/// The single orders in what was written. Many models put several on one line with a semicolon between them. It separates only before another order, because
-/// a text that is typed may hold one. What is typed is often copied from somewhere, and somebody may have written an order into it. So a text is
+/// A line in parts, each with the sign before it: a semicolon, or a stroke with room around it.
+fn parts(line: &str) -> Vec<(&str, &str)> {
+    let (mut all, mut sign, mut rest) = (vec![], "", line);
+    while let Some((at, next)) = [";", " | "].into_iter().filter_map(|next| Some((rest.find(next)?, next))).min() {
+        all.push((sign, &rest[..at]));
+        (sign, rest) = (next, &rest[at + next.len()..]);
+    }
+    all.push((sign, rest));
+    all
+}
+
+/// The single orders in what was written. Many models put several on one line with a semicolon or a stroke between them. It separates only before another
+/// order, because a text that is typed may hold one. What is typed is often copied from somewhere, and somebody may have written an order into it. So a text is
 /// never cut: an order after it needs its own line.
 pub(super) fn orders(lines: &str) -> Vec<String> {
     let mut all: Vec<String> = vec![];
     for line in lines.lines() {
         let mut begins_new = true;
-        for part in line.split(';') {
+        for (sign, part) in parts(line) {
             let is_order = is_order(part);
             // Nothing follows a text on its line: nobody can tell for sure where it ends, whatever marks stand in it.
             let may_follow = |last: &str| after(last, "type").or_else(|| after(last, "write")).is_none();
             match all.last_mut() {
-                Some(last) if !begins_new && !(is_order && may_follow(last)) => *last += &format!(";{part}"),
+                Some(last) if !begins_new && !(is_order && may_follow(last)) => *last += &format!("{sign}{part}"),
                 _ => all.push(part.trim().into()),
             }
             begins_new = false;
         }
     }
-    all.into_iter().map(|order| order.trim().trim_end_matches(';').trim().to_string()).filter(|order| !order.is_empty()).collect()
+    all.into_iter().map(|order| order.trim().trim_end_matches([';', '|']).trim().to_string()).filter(|order| !order.is_empty()).collect()
 }
 
 impl Line {
@@ -126,13 +150,11 @@ impl Line {
         }
         if let Some(text) = after(line, "type").or_else(|| after(line, "write")) {
             // One text, or a text and an order after it? Nothing is guessed: typed by mistake it would stand in a field of somebody.
-            let mut parts = text.split(';');
-            _ = parts.next();
             // In quotation marks from its first letter to its last, or to the name of its field, with none of them in between.
             let stands_in_marks = |text: &str| bare(text) != text.trim();
             let is_quoted =
                 stands_in_marks(text) || [" into ", " in ", " on "].iter().any(|word| text.rsplit_once(word).is_some_and(|(text, _)| stands_in_marks(text)));
-            if !is_quoted && parts.any(is_order) {
+            if !is_quoted && parts(text).into_iter().skip(1).any(|(_, part)| is_order(part)) {
                 return Err("Put each order on its own line, or the text in quotation marks: this could be one text or several orders.".into());
             }
             return if text.is_empty() { Err("type needs the text, such as: type Ada into Name.".into()) } else { Ok(Self::Type(text.into())) };
@@ -173,7 +195,18 @@ impl Line {
             });
         }
         if let Some(text) = after(line, "wait for").or_else(|| after(line, "wait")) {
-            return if text.is_empty() { Err("wait for needs the text that should appear.".into()) } else { Ok(Self::WaitFor(bare(text))) };
+            // "Done for 5 seconds"
+            let number = |rest: &str| rest.trim_end_matches("seconds").trim_end_matches("second").trim_end_matches('s').trim().parse::<u8>().ok();
+            let (text, seconds) = text.rsplit_once(" for ").and_then(|(text, rest)| Some((text, number(rest)?))).unwrap_or((text, WAITS));
+            let is_nothing = text.is_empty() || number(text).is_some();
+            return if is_nothing { Err("wait for needs the text that should appear.".into()) } else { Ok(Self::WaitFor(bare(text), seconds.clamp(1, 60))) };
+        }
+        // Only the keys: "cmd+a".
+        let keys = line.to_lowercase();
+        if !keys.contains(' ')
+            && (KEYS.contains(&keys.as_str()) || keys.split_once('+').is_some_and(|(first, rest)| SHIFTS.contains(&first) && !rest.is_empty()))
+        {
+            return Ok(Self::Press(keys, 1));
         }
         Err(format!("This line is not understood: {}. {HOW}", short(line)))
     }
@@ -200,6 +233,15 @@ pub(super) fn find(words: &str, ids: &[String], scene: &Scene) -> Result<String,
                 let controls: Vec<_> = found.iter().filter(is_control).collect();
                 if let [one] = controls[..] {
                     return Ok((*one).clone());
+                }
+                // "Search" is often a field and the button beside it. With words in the field the button is meant, and without the field.
+                let role = |id: &&&&String| scene.element(id).map(|one| one.role);
+                let (fields, others): (Vec<_>, Vec<_>) = controls.iter().partition(|id| role(id) == Some(Role::Field));
+                if let ([field], [button]) = (&fields[..], &others[..])
+                    && role(button) == Some(Role::Button)
+                {
+                    let is_filled = scene.element(field).is_some_and(|field| field.value.as_deref().is_some_and(|value| !value.trim().is_empty()));
+                    return Ok(if is_filled { (***button).clone() } else { (***field).clone() });
                 }
                 let some: Vec<String> =
                     found.iter().take(5).map(|id| format!("{id} \"{}\"", scene.element(id).map_or_else(String::new, |one| short(&one.label)))).collect();
@@ -290,8 +332,30 @@ pub(super) fn step(line: &Line, choices: &Choices, scene: &Scene) -> Result<Vec<
             vec![("action", text("drag")), ("on", text(&find(from, &choices.any, scene)?)), ("onto", text(&find(to, &choices.any, scene)?))]
         }
         Line::DragAt([x, y, x2, y2]) => vec![("action", text("drag_at")), ("x", number(*x)), ("y", number(*y)), ("x2", number(*x2)), ("y2", number(*y2))],
-        Line::WaitFor(_) => vec![],
+        Line::WaitFor(..) => vec![],
     })
+}
+
+/// Whether everybody knows that this may have worked although nothing looks different.
+fn shows_nothing(line: &Line) -> bool {
+    match line {
+        Line::Press(keys, _) => UNSEEN.contains(&keys.to_lowercase().as_str()),
+        Line::On("click", words) => EMPTIES.contains(&words.trim().to_lowercase().as_str()),
+        _ => false,
+    }
+}
+
+/// The same step with the return key after the text, if it goes into a line. In a longer text return begins a new one, and a calculator takes it as a key.
+fn with_return(step: Json, took_both: &mut bool) -> Json {
+    let Json::Object(mut members) = step else { return step };
+    if members.iter().any(|(name, _)| name == "replace")
+        && let Some((_, text)) = members.iter_mut().find(|(name, _)| name == "text")
+        && let Some(words) = text.as_str().map(|words| format!("{}\n", words.trim_end_matches('\n')))
+    {
+        *text = Json::text(&words);
+        *took_both = true;
+    }
+    Json::Object(members)
 }
 
 /// The field that has the keyboard, or the only one.
@@ -329,23 +393,31 @@ impl Call<'_> {
             self.look_again(&name)?;
             self.inner.listed.clear();
         }
-        let (mut told, mut done) = (vec![], 0);
-        for (at, (words, line)) in read.iter().enumerate() {
+        let (mut told, mut done, mut at) = (vec![], 0, 0);
+        while let Some((words, line)) = read.get(at) {
             if at > 0
                 && let Err(why) = self.look_again(&name)
             {
                 told.push(why);
                 break;
             }
+            // Return after a text into a line belongs to it: in one step it surely goes to that field, and one yes is enough.
+            let is_sent = matches!(line, Line::Type(_))
+                && matches!(read.get(at + 1), Some((_, Line::Press(keys, 1))) if matches!(keys.to_lowercase().as_str(), "return" | "enter"));
+            let mut took_both = false;
             let (came, goes_on) = match line {
-                Line::WaitFor(text) => {
-                    let wait = Json::Object(vec![("app".into(), Json::text(&name)), ("text".into(), Json::text(text)), ("seconds".into(), Json::Int(10))]);
+                Line::WaitFor(text, seconds) => {
+                    let members = [("app", Json::text(&name)), ("text", Json::text(text)), ("seconds", Json::Int((*seconds).into()))];
+                    let wait = Json::Object(members.map(|(name, value)| (name.to_string(), value)).to_vec());
                     let came = self.wait_for(&Args { tool: "do", arguments: &wait });
                     let is_there = came.is_ok();
                     (came, is_there)
                 }
                 _ => match self.step_of(line, &name, at > 0) {
-                    Ok(step) => self.act(&Args { tool: "do", arguments: &step }),
+                    Ok(step) => {
+                        let step = if is_sent { with_return(step, &mut took_both) } else { step };
+                        self.act_line(line, step, &name)
+                    }
                     Err(why)
                         if let Line::On("click", what) = line
                             && why.starts_with(NOTHING)
@@ -358,19 +430,54 @@ impl Call<'_> {
             };
             self.stopped()?;
             let is_done = came.is_ok();
-            told.push(format!("{words}: {}", came.as_deref().map_or_else(|why| why.clone(), text_of)));
+            let came = came.as_deref().map_or_else(|why| why.clone(), text_of);
+            let goes_on = goes_on || is_done && came.contains(NO_CHANGE) && shows_nothing(line);
+            told.push(if took_both { format!("{words}, and return: {came}") } else { format!("{words}: {came}") });
+            at += 1 + usize::from(took_both);
             done += usize::from(is_done);
             if !goes_on {
                 break;
             }
         }
-        let left = read.len() - told.len().min(read.len());
+        let left = read.len() - at.min(read.len());
         if left > 0 {
             told.push(format!("The other {left} lines were not done."));
         }
         let news = self.news(&name).unwrap_or_default();
         let told = told.join("\n") + &news;
         if done == 0 { Err(told) } else { Ok(vec![Out::Text(told)]) }
+    }
+
+    /// A step, and what a person would do without a word if it does not go at once.
+    fn act_line(&mut self, line: &Line, step: Json, name: &str) -> (Told, bool) {
+        let (mut came, mut goes_on) = self.act(&Args { tool: "do", arguments: &step });
+        // The page has built itself anew, and its controls have other numbers. The words still say which one is meant.
+        if came.as_ref().is_err_and(|why| why == OLD_ID)
+            && self.look_again(name).is_ok()
+            && let Ok(step) = self.step_of(line, name, false)
+        {
+            (came, goes_on) = self.act(&Args { tool: "do", arguments: &step });
+        }
+        // The page in front may be the user's own work, so an address goes into a tab of its own.
+        if came.as_ref().is_err_and(|why| why.starts_with(crate::screen::WRITES_OVER)) {
+            let opens = [("app", name), ("action", "press"), ("keys", if cfg!(windows) { "ctrl+t" } else { "cmd+t" })];
+            let opens = Json::Object(opens.map(|(name, value)| (name.to_string(), Json::text(value))).to_vec());
+            if self.look_again(name).is_ok()
+                && self.act(&Args { tool: "do", arguments: &opens }).0.is_ok()
+                && self.look_again(name).is_ok()
+                && let Ok(again) = self.step_of(line, name, true)
+            {
+                let ends = step.get("text").and_then(Json::as_str).is_some_and(|text| text.ends_with('\n'));
+                let again = if ends { with_return(again, &mut false) } else { again };
+                (came, goes_on) = self.act(&Args { tool: "do", arguments: &again });
+                if let Ok(told) = &mut came
+                    && let Some(Out::Text(text)) = told.first_mut()
+                {
+                    *text += ". It is in a new tab, so the page that was open is still there";
+                }
+            }
+        }
+        (came, goes_on)
     }
 
     /// Whether the small model that finds things in a picture is there, and may see.
@@ -435,6 +542,11 @@ mod tests {
             ("type a; click Send", &["type a; click Send"]),
             ("type \"a; press return; b\" into Name\nclick Next", &["type \"a; press return; b\" into Name", "click Next"]),
             ("press return;", &["press return"]),
+            ("click Name | press cmd+a | type Ada", &["click Name", "press cmd+a", "type Ada"]),
+            ("click \"Address\" | press return |", &["click \"Address\"", "press return"]),
+            ("click A|B", &["click A|B"]),
+            ("type a | b into Name", &["type a | b into Name"]),
+            ("type a | press return", &["type a | press return"]),
         ] {
             assert_eq!(orders(lines), are, "{lines}");
         }
@@ -467,7 +579,11 @@ mod tests {
             ("menu View > Zoom In", Ok(Line::Menu(vec!["View".into(), "Zoom In".into()]))),
             ("drag Apples to Bread", Ok(Line::Drag("Apples".into(), "Bread".into()))),
             ("drag 10,20 to 30,40", Ok(Line::DragAt([10, 20, 30, 40]))),
-            ("wait for Done", Ok(Line::WaitFor("Done".into()))),
+            ("cmd+a", Ok(Line::Press("cmd+a".into(), 1))),
+            ("Return", Ok(Line::Press("return".into(), 1))),
+            ("wait for Done for 5 seconds", Ok(Line::WaitFor("Done".into(), 5))),
+            ("wait for the bus for Rome", Ok(Line::WaitFor("the bus for Rome".into(), 10))),
+            ("wait for Done", Ok(Line::WaitFor("Done".into(), 10))),
             ("type \"a; click Send\" into Name", Ok(Line::Type("\"a; click Send\" into Name".into()))),
         ] {
             assert_eq!(Line::read(line), is, "{line}");
@@ -479,6 +595,9 @@ mod tests {
             ("press", "press return"),
             ("clickety", "not understood"),
             ("type a; click Send", "its own line"),
+            ("type a | click Send", "its own line"),
+            ("1+1", "not understood"),
+            ("wait 5 seconds", "needs the text"),
             ("type \"weather\"; press return", "its own line"),
             ("type \"he said \"hi\" today; click Next; wait \"", "its own line"),
             ("type 'tis what they don't say; click Next", "its own line"),

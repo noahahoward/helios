@@ -14,7 +14,9 @@ pub use action::{Action, Choices, Side, Step, is_keypad};
 pub use files::File;
 pub use groups::Group;
 pub use keys::Combo;
-pub use risk::{Assessment, Category, Facts, IS_A_PERSON, Level, Pressed, Save, Target, assess, has_no_name, is_known_control, is_known_harmless, pressed};
+pub use risk::{
+    Assessment, Category, Facts, IS_A_PERSON, Level, Pressed, Save, Target, assess, has_no_name, is_known_command, is_known_control, is_known_harmless, pressed,
+};
 
 /// What a control is, on every system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
