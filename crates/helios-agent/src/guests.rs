@@ -529,7 +529,7 @@ fn names_of(ids: &[String], scene: &Scene) -> String {
 
 /// Whether a button says that something is ended, thrown away or written over. The rules ask about what deletes, sends, pays and the like by themselves.
 fn ends_something(names: &str) -> bool {
-    const WORDS: [&str; 23] = [
+    const WORDS: [&str; 24] = [
         "quit",
         "exit",
         "close",
@@ -544,6 +544,7 @@ fn ends_something(names: &str) -> bool {
         "restore",
         "revert",
         "discard",
+        "clear",
         "replace",
         "overwrite",
         "merge",
@@ -976,9 +977,11 @@ impl Call<'_> {
                         && label.is_none_or(|label| label.trim().eq_ignore_ascii_case(one.label.trim()))
                         && !one.in_page && one.is_sure && !scene.tree.window.as_ref().is_some_and(|window| window.is_dialog) && scene.question(Some(one)).is_empty()
                 }));
+            // There nothing can be lost but a sum, and its key says "All Clear".
+            let is_calculator = app.id.0.eq_ignore_ascii_case("com.apple.calculator");
             let (doubts, signal) = (&self.guests.parts.doubts, &self.seated.signal);
             let has_doubts = |app: &str, label: &str, around: &str| {
-                !(is_ordinary && !ends_something(label))
+                !(is_ordinary && (is_calculator || !ends_something(label)))
                     && doubts.as_ref().is_none_or(|doubts| doubts(&crate::doubt::Control { app, label, around }, (signal, self.token)))
             };
             let line = seat.act(&step, self.token, &has_doubts).map_err(said);

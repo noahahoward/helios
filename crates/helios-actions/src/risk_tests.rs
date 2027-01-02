@@ -1521,11 +1521,15 @@ fn the_title_of_a_film_is_no_order() {
         "Continue and pay with my card",
         "Start my free trial for one month",
         "Sign me up for the weekly letter",
+        "Upgrade everybody here to the large plan",
+        "Release the money to the seller today",
     ] {
         assert_ne!(on_page(order, &none), Level::Low, "{order}");
     }
     let title = "Otters playing in the river at night";
     assert_ne!(on_page(title, &price), Level::Low, "with a price beside it");
+    let terms = |facts: &mut Facts| facts.nearby = leak(["By going on you accept the terms of the trial subscription.".to_string()]);
+    assert_ne!(on_page(title, &terms), Level::Low, "with terms beside it");
     assert_ne!(on_page(title, &|facts| facts.in_dialog = true), Level::Low, "in a dialog");
     assert_ne!(on_page(title, &|facts| facts.is_english = false), Level::Low, "in a language nobody here knows");
 }

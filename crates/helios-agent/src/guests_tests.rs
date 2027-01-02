@@ -1489,7 +1489,8 @@ fn a_harmless_word_needs_no_card_in_an_app_and_a_second_look_on_a_page() {
         assert_eq!(asked(&bench, label), 1, "{label} ends something");
     }
     // The key of a calculator.
-    assert_eq!(asked(&Bench::new(vec![control(Role::Button, "All Clear", 0)]), "All Clear"), 0);
+    let key = || vec![control(Role::Button, "All Clear", 0)];
+    assert_eq!((asked(&Bench::of("com.apple.calculator", "Calculator", key()), "All Clear"), asked(&Bench::new(key()), "All Clear")), (0, 1));
     let page = |doubts| Bench::with_doubts("com.google.Chrome", "Google Chrome", buttons(true), false, doubts);
     for doubts in [None, Some(true), Some(false)] {
         assert_eq!((asked(&app(doubts), "Multiply"), asked(&app(doubts), "Delete")), (0, 1), "{doubts:?}");

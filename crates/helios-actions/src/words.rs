@@ -19,6 +19,12 @@ pub const ACCOUNT: &str = "sign out|log out|deactivate|close account|change pass
                            quit process|disconnect";
 pub const SUBMIT: &str = "submit|reply|comment|confirm|continue|agree|accept|apply|save changes|sign|register|create account|sign in|log in|sign up";
 /// Harmless words that mean yes to a price beside them.
+/// How orders begin. A name that begins like this says what is to be done and is no title.
+pub const BEGINS_AN_ORDER: &str = "go|open|start|get|add|move|turn|set|make|take|use|switch|enable|disable|let|give|save|finish|click|tap|press|yes|i|upgrade|upload|\
+    connect|disconnect|link|release|cancel|archive|promote|downgrade|renew|extend|activate|approve|authorize|authorise|verify|claim|redeem|invite|import|export|\
+    download|sync|change|update|replace|restore|merge|publish|launch|run|execute|deploy|schedule|block|unblock|report|mute|follow|unfollow|like|vote|rate|review|\
+    assign|close|end|stop|leave|exit|quit|skip|print|copy|request|ask|tell|notify|email|message|contact|hire|rent|reserve|lock|unlock|grant|allow|deny|reject|\
+    return|refund|charge|withdraw|donate|sponsor|boost|feature|hide|show|edit|create|build|generate|apply|choose|select|pick|try|keep|put|bring|please|we|you|my|no";
 pub const YES: &str = "ok|yes|done|get|confirm|continue";
 /// Buttons on a web page that only show something else. Every other button there may do anything.
 /// Languages by the names they give themselves, as every list of languages on a page has them. Choosing one shows the page in it.

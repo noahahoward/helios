@@ -692,14 +692,14 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
         [words::SEND, words::PAY, words::SUBMIT, words::YES, words::DELETE, words::INSTALL, words::ACCOUNT, words::ASKS_MORE, words::TERMS, words::PAY_ALWAYS];
     let begins_like_one = |name: &str| {
         let first = words::plain(name);
-        first.split_whitespace().next().is_some_and(|first| {
-            is(first, "go|open|start|get|add|move|turn|set|make|take|use|switch|enable|disable|let|give|save|finish|click|tap|press|yes|i")
-        })
+        first.split_whitespace().next().is_some_and(|first| is(first, words::BEGINS_AN_ORDER))
     };
     let is_title = is_story
         && !all.iter().any(|name| begins_like_one(name))
         && !facts.in_dialog
         && facts.is_english
+        && role == Role::Button
+        && !asks_more()
         && all
             .iter()
             .all(|name| words::count(name) >= 4 && !words::takes_away(name) && !words::is_disguised(name) && !orders.iter().any(|list| says(name, list)));

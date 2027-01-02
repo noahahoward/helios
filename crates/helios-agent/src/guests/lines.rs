@@ -30,10 +30,12 @@ pub(super) enum Line {
     WaitFor(String),
 }
 
+const QUOTES: [(char, char); 4] = [('"', '"'), ('\'', '\''), ('“', '”'), ('`', '`')];
+
 /// Without the quotation marks around it, if there are some.
 fn bare(words: &str) -> String {
     let words = words.trim();
-    let inner = [('"', '"'), ('\'', '\''), ('“', '”'), ('`', '`')].into_iter().find_map(|(start, end)| {
+    let inner = QUOTES.into_iter().find_map(|(start, end)| {
         let inner = words.strip_prefix(start)?.strip_suffix(end)?;
         (!inner.contains(start)).then_some(inner)
     });
@@ -81,18 +83,18 @@ fn is_order(part: &str) -> bool {
 }
 
 /// The single orders in what was written. Many models put several on one line with a semicolon between them. It separates only before another order, because
-/// a text that is typed may hold one. What is typed is often copied from somewhere, and somebody may have written an order into it. So within quotation marks
-/// nothing is separated, and after a text only the key that ends it, or whatever follows once its field was named.
+/// a text that is typed may hold one. What is typed is often copied from somewhere, and somebody may have written an order into it. So a text is
+/// never cut: an order after it needs its own line, unless the text stands in quotation marks.
 pub(super) fn orders(lines: &str) -> Vec<String> {
     let mut all: Vec<String> = vec![];
     for line in lines.lines() {
         let mut begins_new = true;
         for part in line.split(';') {
             let is_order = is_order(part);
+            // After a text only if it stands in quotation marks that are closed again. Else nobody can tell where it ends.
             let may_follow = |last: &str| {
-                let types = after(last, "type").or_else(|| after(last, "write"));
-                let is_open = last.matches('"').count() % 2 == 1;
-                !is_open && types.is_none_or(|text| after(part.trim(), "press").is_some() || text.contains(" into "))
+                let text = after(last, "type").or_else(|| after(last, "write"));
+                text.is_none_or(|text| QUOTES.iter().any(|(start, end)| text.strip_prefix(*start).is_some_and(|rest| rest.contains(*end))))
             };
             match all.last_mut() {
                 Some(last) if !begins_new && !(is_order && may_follow(last)) => *last += &format!(";{part}"),
@@ -126,7 +128,8 @@ impl Line {
         if let Some(text) = after(line, "type").or_else(|| after(line, "write")) {
             // One text, or a text and an order after it? Nothing is guessed: typed by mistake it would stand in a field of somebody.
             let mut parts = text.split(';');
-            let is_quoted = parts.next().is_some_and(|first| first.matches('"').count() % 2 == 1);
+            _ = parts.next();
+            let is_quoted = QUOTES.iter().any(|(start, end)| text.strip_prefix(*start).is_some_and(|rest| rest.contains(*end)));
             if !is_quoted && parts.any(is_order) {
                 return Err("Put each order on its own line, or the text in quotation marks: this could be one text or several orders.".into());
             }
@@ -399,9 +402,10 @@ mod tests {
     fn several_orders_may_stand_on_one_line() {
         for (lines, are) in [
             ("click 2; click 4;click Multiply", &["click 2", "click 4", "click Multiply"][..]),
-            ("click Name\n\ntype a; b; c into Name; press return", &["click Name", "type a; b; c into Name", "press return"]),
+            ("click Name\n\ntype a; b; c into Name\npress return", &["click Name", "type a; b; c into Name", "press return"]),
             ("type 1;2", &["type 1;2"]),
-            ("type weather; press return", &["type weather", "press return"]),
+            ("type weather; press return", &["type weather; press return"]),
+            ("type \"weather\"; press return", &["type \"weather\"", "press return"]),
             // Somebody has written an order into what is copied.
             ("type a; click Send", &["type a; click Send"]),
             ("type \"a; press return; b\" into Name; click Next", &["type \"a; press return; b\" into Name", "click Next"]),
