@@ -1076,6 +1076,25 @@ fn an_opened_file_is_noticed_whatever_was_in_front_before() {
     std::fs::remove_file(file).unwrap();
 }
 
+/// The user goes to another app while the file is being opened. That app does not show it, and the work does not move there.
+#[test]
+fn a_file_that_is_opened_takes_the_work_to_no_app_that_does_not_show_it() {
+    let app = |pid: u32, name: &str| App { pid, id: AppId(name.into()), name: name.into() };
+    let file = std::env::temp_dir().join(format!("helios-not-shown-{}.txt", std::process::id()));
+    std::fs::write(&file, "milk").unwrap();
+    let mut b = Bench::new(vec![control(Role::Button, "Bold", 0)]);
+    b.answers(Answer::Once);
+    let own = b.work.app.pid;
+    b.screen.world().front = app(50, "Notes");
+    b.screen.on_press("open file", move |world| {
+        world.front = app(60, "Chat");
+        world.tree.window.as_mut().unwrap().title = "Anna".into();
+    });
+    let outcome = b.act(Action::OpenPath(file.to_string_lossy().into_owned()));
+    std::fs::remove_file(file).unwrap();
+    assert_eq!(b.work.app.pid, own, "{:?}", outcome.map(|outcome| outcome.line));
+}
+
 /// "list.txt" is not open because "shopping list.txt" is. Nothing may be called done for that.
 #[test]
 fn a_window_of_another_file_with_a_similar_name_is_not_this_file() {

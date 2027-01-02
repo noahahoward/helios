@@ -1571,7 +1571,8 @@ impl Hand {
                 thread::sleep(Duration::from_millis(10).min(next.saturating_sub(start.elapsed())));
             }
             self.follow(work, action, front);
-            // Or in the app that was in front all the time, and then its window is called like it. It may also have been open before.
+            // A file comes up in any app, wherever the user was when they asked for it, or was open before. Only a window that is called like it
+            // leads there: the user may have gone to another app meanwhile.
             let shows = if let Action::OpenPath(path) = action { self.shows_file(std::path::Path::new(path)) } else { None };
             let is_shown = shows.is_some();
             work.app = shows.unwrap_or_else(|| work.app.clone());
@@ -1637,10 +1638,8 @@ impl Hand {
             matches!(action, Action::OpenPath(_) | Action::DoubleClick(_) | Action::Click(_) | Action::ClickAt { .. } | Action::Menu(_) | Action::Press { .. });
         // If another app was in front already, it was not the action that has changed that, but the user.
         let was_in_front = before == Some(work.app.pid);
-        // A file comes up in its own app, wherever the user was when they asked for it.
-        let is_file = matches!(action, Action::OpenPath(_)) && self.apps.front().is_some_and(|front| before != Some(front.pid));
         if leads_on
-            && (was_in_front || is_file)
+            && was_in_front
             && let Some(front) = self.apps.front().filter(|front| front.pid != work.app.pid && !self.is_out_of_reach(front))
         {
             work.app = front;
