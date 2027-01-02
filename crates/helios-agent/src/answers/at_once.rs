@@ -464,6 +464,8 @@ fn said(parts: &[&str]) -> String {
     if parts.is_empty() { "nothing".into() } else { parts.join(", ") }
 }
 
+/// In place of the page: the tab this order has come from, by where it stands.
+const LEFT_TAB: &str = "came from the tab";
 /// A page, and what was switched there or found as it should be.
 type Switched = (String, String);
 
@@ -844,6 +846,23 @@ impl Answers {
                     continue;
                 }
             }
+            // Nor is the switch itself taken back in a later round: "switch tabs" is done, and the one before is not where the user wants to be.
+            if let Planned::Click(label) = planned
+                && !before.is_empty()
+                && looks::switches_tabs(by_user)
+            {
+                if seat.scene().is_none() {
+                    self.has_seen(&seat.look(report, stop)?);
+                }
+                if seat.tab_called(label).is_some_and(|at| before.iter().any(|(page, tab)| page == LEFT_TAB && *tab == format!("{at:?}"))) {
+                    self.journal.note("helios", || "stays in this tab: the order has come from the other one".into());
+                    continue;
+                }
+            }
+            let left_tab = match planned {
+                Planned::Click(label) => seat.front_tab().filter(|front| seat.tab_called(label).is_some_and(|to| to != *front)),
+                _ => None,
+            };
             // When a tab closes, the next one comes to the front by itself.
             if std::mem::replace(&mut has_closed, planned.closes())
                 && let Planned::Click(label) = planned
@@ -953,6 +972,7 @@ impl Answers {
             };
             match came {
                 Ok((what, line, true)) => {
+                    settled.extend(left_tab.map(|at| (LEFT_TAB.to_string(), format!("{at:?}"))));
                     if let Some((word, _)) = switch {
                         if seat.scene().is_none() {
                             self.has_seen(&seat.look(report, stop)?);

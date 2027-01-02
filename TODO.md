@@ -145,6 +145,8 @@ described picture, checking facts beside a video.
       found, and other buildings than towers, houses and walls are left to the model.
 - [ ] Vaults: the frame search is measured in Chrome only. Safari and Firefox lose the picture on long pages. Two ids of extensions for Edge
       are not confirmed, and extensions of Safari and Firefox are not known.
+- [ ] Right after a window of the browser has opened, it can take a moment until Helios can tell whether a password vault is in it. In the trials that ended the
+      shared browser 5 times in 46 cases. Find out whether a user can meet it too.
 - [ ] An answer ends with "could not see for sure that it worked" although what was asked for stands on the screen (`mac-press`: the display shows 777): the
       words the model expected were other ones. And three presses of one button take three looks, 9 seconds.
 - [ ] What happens to the permissions of somebody who installed from a disk image when the first update comes.

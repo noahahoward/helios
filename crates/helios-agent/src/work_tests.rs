@@ -465,6 +465,38 @@ fn a_click_on_the_tab_in_front_is_nothing_done() {
     assert!(b.screen.log().is_empty() && b.input.log().iter().all(|line| !line.contains("left")), "nothing is clicked");
 }
 
+/// "Pause it, switch tabs and play": all of it was done, the model wanted to look once more, and then it went back to the first tab.
+#[test]
+fn a_switch_to_another_tab_is_not_taken_back_by_the_same_order() {
+    let tab = |title: &str, at: u16, is_on: bool| {
+        let states = if is_on { vec![Is::Selected] } else { vec![] };
+        Element { states, actions: vec![helios_platform::Action::Press], ..control(Role::Tab, title, at) }
+    };
+    let click = |label: &str| format!(r#"{{"do":"click","label":"{label}"}}"#);
+    for (wish, ends_at) in [
+        ("switch tabs", "Cats"),
+        ("switch to the other tab and tell me nothing", "Cats"),
+        // They want to be back there, or something from each of them.
+        ("switch tabs and then go back to the first one", "Cams"),
+        ("compare what is in the two tabs", "Cams"),
+    ] {
+        let rounds = [in_one_go("Switched.", &[&click("Cats")], "look"), in_one_go("Switched.", &[&click("Cams")], "done"), claims("It is so.", "done")];
+        let rounds: Vec<&str> = rounds.iter().map(String::as_str).collect();
+        let page = on("https://films.example/", vec![control(Role::Button, "Help", 5)]);
+        let b = plans("work-tab-back", [vec![tab("Cams", 0, true), tab("Cats", 1, false)], page].concat(), &rounds);
+        for (to, from) in [("Cats", "Cams"), ("Cams", "Cats")] {
+            b.screen.on_press(to, move |world| {
+                world.find(to).unwrap().states = vec![Is::Selected];
+                world.find(from).unwrap().states.clear();
+                world.tree.window.as_mut().unwrap().title = to.into();
+            });
+        }
+        from_here(&b, wish);
+        let title = b.screen.world().tree.window.as_ref().unwrap().title.clone();
+        assert_eq!(title, ends_at, "{wish}");
+    }
+}
+
 /// The app was killed right after the text had been written and seen there. Whoever reads "done" would look for the text in vain.
 #[test]
 fn what_was_done_in_an_app_that_has_quit_is_not_said_to_be_done() {

@@ -959,6 +959,16 @@ impl Seat<'_> {
         tab.role == Role::Tab && !tab.in_page && tab.states.iter().any(|state| matches!(state, State::Selected | State::On))
     }
 
+    /// Where the tab stands that is in front. Its title may change with every second of a film.
+    pub(crate) fn front_tab(&self) -> Option<(i64, i64)> {
+        self.scene().and_then(|scene| tab_place(scene).2)
+    }
+    /// Where the tab of this name stands, if it is one.
+    pub(crate) fn tab_called(&self, label: &str) -> Option<(i64, i64)> {
+        let tab = self.named(label).and_then(|id| self.scene()?.element(&id)).filter(|one| one.role == Role::Tab && !one.in_page)?;
+        Some((tab.frame.x.round() as i64, tab.frame.y.round() as i64))
+    }
+
     /// Whether the tab in front is called this.
     pub(crate) fn is_tab_in_front(&self, label: &str) -> bool {
         let Some((scene, ..)) = &self.now else { return false };

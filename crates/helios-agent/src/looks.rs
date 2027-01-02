@@ -104,6 +104,16 @@ pub(crate) fn to_do(wish: &str) -> usize {
     wish.split(". ").filter(is_order).count()
 }
 
+/// "Switch tabs": once to another one, and that is where the user wants to be. Not if they speak of going back, or of more than one.
+pub(crate) fn switches_tabs(wish: &str) -> bool {
+    let wish = wish.to_lowercase();
+    let said: Vec<_> = words(&wish).collect();
+    let has = |all: &[&str]| said.iter().any(|word| all.contains(word));
+    has(&["switch", "switching", "change", "swap"])
+        && has(&["tab", "tabs"])
+        && !has(&["back", "again", "return", "first", "both", "each", "every", "all", "two"])
+}
+
 /// What sends something off for good, as people say it.
 const SENDS_OFF: [&str; 11] = ["send", "submit", "order", "buy", "pay", "post", "publish", "book", "purchase", "place", "checkout"];
 
