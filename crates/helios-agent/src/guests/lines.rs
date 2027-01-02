@@ -349,10 +349,25 @@ pub(super) fn step(line: &Line, choices: &Choices, scene: &Scene) -> Result<Vec<
     })
 }
 
+/// Whether nobody can see what these keys do.
+pub(super) fn is_unseen(keys: &str) -> bool {
+    UNSEEN.contains(&keys.to_lowercase().as_str())
+}
+
+/// Whether the display of a calculator is empty already: the only number in the window is a nought.
+fn shows_nought(scene: &Scene) -> bool {
+    let texts = scene.tree.elements.iter().filter(|one| one.role == Role::Text && !one.in_page);
+    let mut numbers = texts
+        .map(|one| one.value.as_deref().filter(|value| !value.trim().is_empty()).unwrap_or(&one.label))
+        .filter(|text| text.contains(|sign: char| sign.is_ascii_digit()));
+    numbers.next().is_some_and(|text| text.chars().filter(|sign| !sign.is_control() && !sign.is_whitespace() && *sign != '\u{200e}').eq(['0']))
+        && numbers.next().is_none()
+}
+
 /// Whether everybody knows that this may have worked although nothing looks different.
 fn shows_nothing(line: &Line) -> bool {
     match line {
-        Line::Press(keys, _) => UNSEEN.contains(&keys.to_lowercase().as_str()),
+        Line::Press(keys, _) => is_unseen(keys),
         Line::On("click", words) => EMPTIES.contains(&words.trim().to_lowercase().as_str()),
         _ => false,
     }
@@ -418,7 +433,10 @@ impl Call<'_> {
             let is_sent = matches!(line, Line::Type(_))
                 && matches!(read.get(at + 1), Some((_, Line::Press(keys, 1))) if matches!(keys.to_lowercase().as_str(), "return" | "enter"));
             let mut took_both = false;
+            let empties = matches!(line, Line::On("click", words) if EMPTIES.contains(&words.trim().to_lowercase().as_str()));
             let (came, goes_on) = match line {
+                // Pressed all the same it shows nothing, and that is waited for twice.
+                _ if empties && self.inner.kept.scene().is_some_and(shows_nought) => (Ok(vec![Out::Text("it is empty already".into())]), true),
                 Line::WaitFor(text, seconds) => {
                     let members = [("app", Json::text(&name)), ("text", Json::text(text)), ("seconds", Json::Int((*seconds).into()))];
                     let wait = Json::Object(members.map(|(name, value)| (name.to_string(), value)).to_vec());

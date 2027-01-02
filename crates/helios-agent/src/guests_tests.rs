@@ -1835,6 +1835,17 @@ fn what_shows_nothing_does_not_end_the_rest() {
     bench.enter(1);
     let told = bench.call(1, "do", r#"{"lines":"click All Clear\npress cmd+a\nclick Next"}"#).unwrap();
     assert!(told.contains("click Next: confirmed") && !told.contains("were not done"), "{told}");
+    // With a nought on the display nobody has to press anything.
+    for (display, pressed) in [("0", 1), ("17", 2)] {
+        let keys =
+            vec![control(Role::Button, "All Clear", 0), control(Role::Button, "Next", 1), control(Role::Checkbox, "Wrap", 2), control(Role::Text, display, 3)];
+        let bench = Bench::of("com.apple.calculator", "Calculator", keys);
+        ticks(&bench);
+        bench.enter(1);
+        let told = bench.call(1, "do", r#"{"lines":"click All Clear\nclick Next"}"#).unwrap();
+        assert_eq!(bench.pressed().len().min(2), pressed, "{display}: {told} {:?}", bench.pressed());
+        assert!(told.contains("click Next: confirmed"), "{told}");
+    }
     // Another button that shows nothing still ends it.
     let bench = Bench::new(vec![control(Role::Button, "Next", 0), control(Role::Checkbox, "Wrap", 1)]);
     bench.enter(1);

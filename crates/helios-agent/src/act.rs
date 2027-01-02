@@ -133,6 +133,8 @@ pub struct Work {
     pub(crate) agreed_to_also: bool,
     /// For another program: this very address may be gone to, because of a yes for its site.
     pub(crate) may_go: Option<String>,
+    /// What is done now changes nothing anybody could see, such as "select all". It is not waited for.
+    pub(crate) is_unseen: bool,
     /// The model thinks that the action it is about to do may be hard to take back. It can add a question by that, and never lift one.
     has_doubts: bool,
     /// For another program: what it types over is not the user's to take back.
@@ -166,6 +168,7 @@ impl Work {
             also: None,
             agreed_to_also: false,
             may_go: None,
+            is_unseen: false,
             has_doubts: false,
             is_for_program: false,
             restores: None,
@@ -1639,7 +1642,8 @@ impl Hand {
         // A link that has only changed its colour has not led anywhere yet.
         let from = work.leaves.take();
         let waits = if from.is_some() { LINK_LEADS } else { waits };
-        let mut looks = LOOKS.iter().map(|time| Duration::from_millis(*time));
+        let looks_for = if work.is_unseen { 2 } else { LOOKS.len() };
+        let mut looks = LOOKS.iter().take(looks_for).map(|time| Duration::from_millis(*time));
         loop {
             let next = looks.next().or_else(|| (start.elapsed() < waits).then(|| start.elapsed() + Duration::from_millis(250)));
             let Some(next) = next else { break };

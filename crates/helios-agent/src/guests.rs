@@ -1001,6 +1001,7 @@ impl Call<'_> {
                 }
             }
             seat.meant = label.map(String::from);
+            seat.work.is_unseen = matches!(&step.action, helios_actions::Action::Press { keys, .. } if lines::is_unseen(&keys.to_string()));
             if let Some(takeover) = &screen.takeover {
                 takeover.start();
             }
@@ -1034,7 +1035,7 @@ impl Call<'_> {
             };
             let line = seat.act(&step, self.token, &has_doubts).map_err(said);
             let has_agreed = std::mem::take(&mut seat.work.agreed_to_also);
-            (seat.work.also, seat.work.private, seat.work.may_go) = (None, Private::unknown(), None);
+            (seat.work.also, seat.work.private, seat.work.may_go, seat.work.is_unseen) = (None, Private::unknown(), None, false);
             if let (Some((host, letters, _)), helios_actions::Action::Type { text, .. }) = (search, &step.action)
                 && seat.verdict() != Some(&Verdict::Declined)
             {
