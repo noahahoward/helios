@@ -78,6 +78,9 @@ struct Case {
 }
 const BLANK: &[&str] = &["chrome://newtab/"];
 const VIDEOS: &[&str] = &["kinds:video?name=Dash%20cams&on=1", "kinds:video?name=Cats%20on%20a%20sofa"];
+/// How long a word takes, and how long nobody says anything until the sentence counts as over.
+const A_WORD: Duration = Duration::from_millis(370);
+const A_SILENCE: Duration = Duration::from_millis(700);
 /// The sentences of real people, with the name of this browser.
 const CASES: [Case; 91] = [
     // Harder ones, to compare models: each takes several looks, something to work out, and keeping off what was not asked for.
@@ -1276,7 +1279,18 @@ fn one(
         // The window is read meanwhile, as it is when somebody really speaks, and the clock starts after the last word.
         let began = Instant::now();
         let spoken = began + runner::spoken(says);
-        answers.read_ahead(Some(&from), &|| Instant::now() < spoken);
+        // At the speed of somebody who speaks, word after word, and the short silence after the last one. "aloud": Helios hears the words as they come. Anything else: only the
+        // whole sentence, as it was before, in the same time.
+        let speaks = std::env::var("HELIOS_TRIAL_SPEAKS").ok();
+        let words: Vec<&str> = says.split_whitespace().collect();
+        let spoken = if speaks.is_some() { began + A_WORD * words.len() as u32 + A_SILENCE } else { spoken };
+        answers.read_ahead(Some(&from), &|| {
+            if speaks.as_deref() == Some("aloud") {
+                let so_far = (began.elapsed().as_millis() / A_WORD.as_millis()) as usize;
+                answers.hears(&words[..so_far.min(words.len())].join(" "));
+            }
+            Instant::now() < spoken
+        });
         thread::sleep(spoken.saturating_duration_since(Instant::now()));
         ahead += began.elapsed();
         let start = Instant::now();

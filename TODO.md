@@ -11,14 +11,20 @@ Ideas from [BUA Dive](https://github.com/AliSharjeell/BUADive) (MIT), to be buil
 - [ ] **Changing one's mind** ("scratch that", "after that…", "first do this") with a real voice and on a real screen. So far the model sorts 39 of 40 such sentences
       right, and the rest is tested with a pretended screen.
 
-Answers that come almost at once: the model "thinks" in commands. In this order, and each step stays only if the scores of the eight real tasks and of `day-*` do not fall:
+Helios acts while somebody still speaks (the plan is made meanwhile since 0.40.0). First of all:
 
-- [ ] **Commands only.** For easy steps the grammar lets nothing through but a valid command. It thinks in words only after something has failed, or before a step that
-      can do harm. Measured with Qwen4 35B on 2027-01-02: 123 tokens for an answer, 70 of them thinking. A command alone has 5 to 25.
-- [ ] **Act while it writes.** The first line is carried out as soon as it is complete, while the second is still being written. Each one goes through the validator and the risk rules
-      as before, and a line that fails ends the rest.
-- [ ] **A small model that guesses ahead.** Muse-Glimmer 1.5 has one from its maker (DFlash 2, 1.9 GB), and the engine can use it. Measure it with the short answers of Helios, with 4 and 7
-      guesses, and the memory it takes. Then offer it in the app beside its model. For models without one: guesses from the words of the list (`--spec-type ngram-*`).
+- [ ] Measure it on a real screen with `HELIOS_TRIAL_SPEAKS=whole` and `=aloud`, and with a recording of a real voice: how long after the last word something happens, and how often an app is
+      opened that was not meant.
+- [ ] The browser comes to the front as soon as a page is surely meant, also if nobody has named it.
+- [ ] The silence after which a sentence counts as over (0.7 s and more) can be shorter when the plan is there and the sentence is complete.
+
+Then faster answers. Each step stays only if the scores of the eight real tasks and of `day-*` do not fall:
+
+- [ ] **A small model that guesses ahead**, for Muse-Glimmer 1.5 (DFlash 2, 1.9 GB, from its maker). Measured on an M5 Max with six real plans: 32 tokens a second alone, 63 with 4 guesses, 83 with 7 and 60
+      with 12, word for word the same answers. A plan takes 0.67 s in place of 1.6 s. Offer it in the app beside its model, and start the engine with it.
+- [ ] **Bare commands.** Measured with MiniCPM-o: 31 tokens in place of 44, and a plan in 0.25 s in place of 0.36 s, but names became sloppy ("click the link Climate in the list"). Try it again with the names
+      in quotation marks. The sentence for the user comes last then, so that the first step is known after 0.1 s.
+- [ ] **What types may begin earlier** than today, when the whole sentence is there and the plan is still written.
 - [ ] **A small extra training** (LoRA) of a model that exists, on runs of Helios that went right, with none of the user's own words in them. Not on the user's computer.
 
 And:
