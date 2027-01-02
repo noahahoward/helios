@@ -66,12 +66,12 @@ impl FakeVoice {
     /// The same, and it is known whose voice it was.
     pub fn understands_by(&self, text: &str, is_final: bool, by: By) {
         let (number, tell) = self.0.words.lock().unwrap().clone().expect("an utterance");
-        tell(number, Ok(Words { number, text: text.into(), is_final, by }));
+        tell(number, Ok(Words { number, text: text.into(), is_final, is_all: false, by }));
     }
     /// The final words of the utterance before the last one. They may come when the next has begun.
     pub fn understands_earlier(&self, text: &str) {
         let (number, tell) = self.0.earlier.lock().unwrap().clone().expect("two utterances");
-        tell(number, Ok(Words { number, text: text.into(), is_final: true, by: By::Unknown }));
+        tell(number, Ok(Words { number, text: text.into(), is_final: true, is_all: false, by: By::Unknown }));
     }
     /// The sentence that plays was heard to its end.
     pub fn played(&self) {

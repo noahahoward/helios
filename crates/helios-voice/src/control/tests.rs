@@ -138,9 +138,15 @@ impl Rig {
     fn words(&mut self, number: u32, text: &str, is_final: bool) {
         self.words_by(number, text, is_final, By::Unknown);
     }
+    /// Written down in a pause, so that nothing is missing.
+    fn all_words(&mut self, number: u32, text: &str) {
+        let tell = self.world.words.lock().unwrap().clone().expect("begun");
+        tell(number, Ok(Words { number, text: text.into(), is_final: false, is_all: true, by: By::Unknown }));
+        self.pump();
+    }
     fn words_by(&mut self, number: u32, text: &str, is_final: bool, by: By) {
         let tell = self.world.words.lock().unwrap().clone().expect("begun");
-        tell(number, Ok(Words { number, text: text.into(), is_final, by }));
+        tell(number, Ok(Words { number, text: text.into(), is_final, is_all: false, by }));
         self.pump();
     }
     /// Somebody says this and falls quiet, and the recogniser understands it. The number is the one it got.
@@ -778,27 +784,70 @@ fn what_is_not_finished_waits_for_the_rest() {
     assert_eq!(rig.judged(2, Judged::Go), task("open the browser"));
 }
 
-/// With a model that says whether a sentence is whole, nobody waits for the longer silence. Without one, with more patience, or while something else goes on it is as before.
+/// A whole sentence ends soon, one that lacks something waits and stays one, and without a verdict it is nearly as before.
 #[test]
-fn a_sentence_ends_sooner_where_a_model_can_say_whether_it_is_whole() {
-    for (can_judge, patience, scene, silence) in [
-        (true, UTTERANCE_PAUSE, Scene::Idle, 400),
-        (false, UTTERANCE_PAUSE, Scene::Idle, 700),
-        (true, UTTERANCE_PAUSE * 2, Scene::Idle, 1400),
-        (true, UTTERANCE_PAUSE, Scene::Working, 700),
-        (true, UTTERANCE_PAUSE, Scene::Question, 700),
+fn a_sentence_ends_when_it_is_whole_and_not_after_a_fixed_silence() {
+    for (can_judge, patience, scene, verdict, silence) in [
+        (true, UTTERANCE_PAUSE, Scene::Idle, Some(true), 400),
+        (true, UTTERANCE_PAUSE, Scene::Idle, Some(false), 2500),
+        (true, UTTERANCE_PAUSE, Scene::Idle, None, 1000),
+        (false, UTTERANCE_PAUSE, Scene::Idle, None, 700),
+        (true, UTTERANCE_PAUSE * 2, Scene::Idle, None, 1400),
+        (true, UTTERANCE_PAUSE, Scene::Working, None, 700),
+        (true, UTTERANCE_PAUSE, Scene::Question, None, 700),
     ] {
+        let case = format!("{can_judge} {patience:?} {scene:?} {verdict:?}");
         let mut rig = judging();
         rig.control.set_can_judge(can_judge);
         rig.control.set_patience(patience);
         rig.control.set_scene(scene);
         rig.sound(VOICE, 400);
-        rig.words(1, "open the", false);
-        rig.sound(QUIET, silence - 20);
-        assert!(!rig.log().contains(&"finish".into()), "{can_judge} {patience:?} {scene:?}: too early");
+        rig.sound(QUIET, 200);
+        if can_judge && scene == Scene::Idle && patience == UTTERANCE_PAUSE {
+            rig.all_words(1, "open the");
+            assert_eq!(rig.control.meant_in_a_pause().as_deref(), Some("open the"), "{case}");
+            rig.control.judged_in_a_pause("something else", true);
+            if let Some(is_whole) = verdict {
+                rig.control.judged_in_a_pause("open the", is_whole);
+            }
+        } else {
+            rig.words(1, "open the", false);
+        }
+        rig.log();
+        rig.sound(QUIET, silence - 220);
+        assert!(!rig.log().contains(&"finish".into()), "{case}: too early");
         rig.sound(QUIET, 40);
-        assert!(rig.log().contains(&"finish".into()), "{can_judge} {patience:?} {scene:?}: too late");
+        assert!(rig.log().contains(&"finish".into()), "{case}: too late");
     }
+}
+
+/// "Send myself a text … with my list": it is heard as one sentence, and what was said about the first part does not count for all of it.
+#[test]
+fn a_sentence_with_a_pause_stays_one() {
+    let mut rig = judging();
+    rig.sound(VOICE, 400);
+    rig.sound(QUIET, 200);
+    rig.all_words(1, "send myself a text");
+    rig.control.judged_in_a_pause("send myself a text", false);
+    rig.sound(QUIET, 1_200);
+    rig.sound(VOICE, 600);
+    rig.sound(QUIET, 200);
+    assert_eq!(rig.log().iter().filter(|line| *line == "finish" || line.starts_with("begin")).count(), 1, "one begin and no end");
+    rig.all_words(1, "send myself a text with my list");
+    rig.control.judged_in_a_pause("send myself a text with my list", true);
+    rig.sound(QUIET, 240);
+    rig.words(1, "send myself a text with my list", true);
+    assert_eq!(std::mem::take(&mut rig.orders), judge(1, "send myself a text with my list"));
+    // Nothing more comes: then it counts as it is, and nobody waits a second time.
+    let mut rig = judging();
+    rig.sound(VOICE, 400);
+    rig.sound(QUIET, 200);
+    rig.all_words(1, "give me a report");
+    rig.control.judged_in_a_pause("give me a report", false);
+    rig.sound(QUIET, 2_400);
+    rig.words(1, "give me a report", true);
+    assert_eq!(std::mem::take(&mut rig.orders), judge(1, "give me a report"));
+    assert_eq!(rig.judged(1, Judged::Wait), task("give me a report"));
 }
 
 /// In the pause already it is written down and asked, once for each pause.
@@ -806,11 +855,13 @@ fn a_sentence_ends_sooner_where_a_model_can_say_whether_it_is_whole() {
 fn a_pause_is_looked_at_before_the_sentence_counts_as_over() {
     let mut rig = judging();
     rig.sound(VOICE, 400);
-    rig.words(1, "open the", false);
+    rig.words(1, "open", false);
     rig.sound(QUIET, 160);
     assert_eq!((rig.log().contains(&"pauses".into()), rig.control.meant_in_a_pause()), (false, None));
     rig.sound(QUIET, 100);
     assert_eq!(rig.log().iter().filter(|line| *line == "pauses").count(), 1);
+    assert_eq!(rig.control.meant_in_a_pause(), None, "the last word may be missing");
+    rig.all_words(1, "open the");
     assert_eq!(rig.control.meant_in_a_pause().as_deref(), Some("open the"));
     rig.sound(VOICE, 200);
     assert_eq!(rig.control.meant_in_a_pause(), None, "they go on");

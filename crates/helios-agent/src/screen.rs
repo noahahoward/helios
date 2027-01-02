@@ -2471,6 +2471,10 @@ impl Seat<'_> {
         let Some(scene) = self.scene() else { return false };
         crate::act::stands_here(&scene.tree.elements) && wants_to_hear(&self.work.by_user, false)
     }
+    /// It sits at the window of Helios itself, and the user wants something else.
+    pub(crate) fn is_beside_the_point(&self) -> bool {
+        self.work.app.pid == self.hand().own_pid && !crate::looks::is_about_helios(&self.work.by_user)
+    }
     /// Something plays here as the user wants it.
     pub(crate) fn plays_as_wanted(&self) -> bool {
         self.scene().is_some_and(|scene| plays_as_wanted(&scene.tree.elements, &self.work.by_user))

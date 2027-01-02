@@ -146,6 +146,12 @@ struct Utterance {
     is_held: bool,
     /// Nobody has spoken for a moment, and it was asked for what was said so far.
     pauses: bool,
+    /// The words are all that was said before this pause.
+    is_all: bool,
+    /// What a model says about them in this pause. None: nothing yet.
+    is_whole: Option<bool>,
+    /// It was taken for unfinished, and nothing more came for a long while.
+    has_waited: bool,
 }
 
 /// The key that talks is down.
@@ -332,7 +338,16 @@ impl VoiceControl {
 
     /// The same in a pause, which may be the end: whether it is whole can be asked now already.
     pub fn meant_in_a_pause(&self) -> Option<String> {
-        self.meant_so_far().filter(|_| self.can_judge && self.utterances.last().is_some_and(|one| one.pauses))
+        self.meant_so_far().filter(|_| self.can_judge && self.utterances.last().is_some_and(|one| one.pauses && one.is_all))
+    }
+
+    /// What a model says about the words of `meant_in_a_pause`. Nothing happens if they have gone on since.
+    pub fn judged_in_a_pause(&mut self, words: &str, is_whole: bool) {
+        if self.meant_in_a_pause().is_some_and(|now| now == words)
+            && let Some(one) = self.utterances.last_mut()
+        {
+            one.is_whole = Some(is_whole);
+        }
     }
 
     /// The microphone is open or opening, whatever else goes on.
@@ -672,16 +687,22 @@ impl VoiceControl {
         let is_judged = self.can_judge && self.scene == Scene::Idle && !self.expects_answer && !self.learns;
         let pause = match self.patience {
             _ if stop_of(&plain(&one.words)).is_some() => UTTERANCE_PAUSE,
-            UTTERANCE_PAUSE if is_judged => UTTERANCE_PAUSE_JUDGED,
+            // They look for a word. The sentence stays one, because its parts alone are understood less well.
+            UTTERANCE_PAUSE if is_judged && one.is_all => match one.is_whole {
+                Some(true) => UTTERANCE_PAUSE_JUDGED,
+                Some(false) => UNFINISHED_WAIT,
+                None => UTTERANCE_PAUSE_ASKED,
+            },
             patience => patience,
         };
         if (self.ear.silent() >= pause && self.held.is_none()) || now.duration_since(one.began) >= UTTERANCE_LONGEST {
             one.ended = Some(now);
+            one.has_waited = pause == UNFINISHED_WAIT;
             one.level = self.ear.take_level();
             one.above_noise = one.level.map(|level| self.ear.above_noise(level));
             self.listener.finish(self.ear.silent());
         } else if self.ear.silent() < PAUSE_LOOKED_AT {
-            one.pauses = false;
+            (one.pauses, one.is_all, one.is_whole) = (false, false, None);
         } else if is_judged && !std::mem::replace(&mut one.pauses, true) {
             self.listener.pauses();
         }
@@ -703,6 +724,9 @@ impl VoiceControl {
         self.utterances.push(Utterance {
             is_held: self.held.is_some(),
             pauses: false,
+            is_all: false,
+            is_whole: None,
+            has_waited: false,
             number: self.number,
             began,
             last: now,
@@ -764,6 +788,7 @@ impl VoiceControl {
         match words {
             Err(problem) => self.fail(problem, now),
             Ok(words) => {
+                self.utterances[at].is_all |= words.is_all && self.utterances[at].pauses;
                 self.utterances[at].words = words.text;
                 if words.is_final {
                     return self.settle(at, Some(words.by), now);
@@ -952,7 +977,7 @@ impl VoiceControl {
             }
             None => {
                 let is_meant = one.is_held || is_awaited;
-                self.sort(text, cut_off, is_meant, now)
+                self.sort(text, cut_off, (is_meant, one.has_waited), now)
             }
         })
     }

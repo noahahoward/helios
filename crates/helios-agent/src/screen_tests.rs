@@ -3080,6 +3080,25 @@ fn with_helios_itself_in_front_an_app_is_opened_early_too() {
     assert_eq!(b.did(), ["app Mail"]);
 }
 
+/// Seen with a real voice: its window showed what the user had asked for before, and "send myself a text" became a plan to delete those lines. Only whoever speaks of Helios means it.
+#[test]
+fn the_window_of_helios_is_no_part_of_a_wish_about_something_else() {
+    let mail = in_one_go("Opened Mail.", &[r#"{"do":"open_app","name":"Mail"}"#], "done");
+    for (name, wish, is_shown) in [
+        ("own-other", "send myself a text with my list", false),
+        ("own-settings", "open up settings and turn on the sync", false),
+        ("own-named", "what does helios remember", true),
+        ("own-page", "go to the models", true),
+    ] {
+        let b = plans(name, vec![control(Role::Button, "Delete Find me a video", 1)], &[&mail, &says("There."), &says("There."), &says("There.")]);
+        let own = App { pid: 1, id: AppId("io.github.noahahoward.helios".into()), name: "Helios".into() };
+        b.screen.world().tree.app = own.clone();
+        b.screen.world().front = own;
+        from_here(&b, wish);
+        assert_eq!(b.asked().first().is_some_and(|asked| asked.contains("Delete Find me a video")), is_shown, "{name}");
+    }
+}
+
 /// A question of the system in front, or an app that may not be looked at: then the words alone have to do. With a vault in front nothing is planned.
 #[test]
 fn what_is_said_over_a_window_that_cannot_be_read_is_planned_all_the_same() {

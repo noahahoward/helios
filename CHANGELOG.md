@@ -17,6 +17,8 @@ feature or a visible change in how something works, the first only for a rewrite
 - Fixed: a search for a page could go into the address line of the browser, where nothing came of it. And a video that plays already is no longer paused by the key that was to start it.
 - Fixed: "play some music" could pause what played already, and Helios then said that it plays. It no longer presses Pause when you want to hear something, and says so when nothing plays.
 - **Helios begins about half a second sooner after your last word**: it writes down what you said and asks whether that was all while you pause, and not only afterwards.
+- Helios no longer says that it cannot order, book or send something. It begins, and asks you right before the last press, as always.
+- Fixed: with the window of Helios in front it planned with what stands there, also when you wanted something else.
 - Fixed: "Not done: opening the page" although the page was open, after Helios had first tried an address that does not exist.
 - Fixed: on YouTube Helios did not always notice that a video plays already, and looked for Play again and again.
 - Fixed: a page opened in your usual browser although you had just asked for another one. Now it opens in the browser that is in front.

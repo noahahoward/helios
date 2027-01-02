@@ -72,6 +72,8 @@ pub struct Words {
     /// Everything of this utterance so far.
     pub text: String,
     pub is_final: bool,
+    /// Nothing is missing in it that was said before the pause that was told last.
+    pub is_all: bool,
     /// Known only with the final words.
     pub by: By,
 }

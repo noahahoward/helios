@@ -58,8 +58,10 @@ pub const HOLD_TO_TALK: Duration = Duration::from_millis(250);
 pub const UTTERANCE_PAUSE: Duration = Duration::from_millis(700);
 /// After so much silence it is written down what was said so far, and asked whether that is whole. Both are there when the sentence counts as over.
 pub const PAUSE_LOOKED_AT: Duration = Duration::from_millis(180);
-/// The same where a model says whether the sentence is whole. If it is not, nothing is lost: what comes next is joined to it.
+/// The same where a model has said in the pause that the sentence is whole.
 pub const UTTERANCE_PAUSE_JUDGED: Duration = Duration::from_millis(400);
+/// The same while the model still thinks about it.
+pub const UTTERANCE_PAUSE_ASKED: Duration = Duration::from_millis(1000);
 pub const UTTERANCE_LONGEST: Duration = Duration::from_secs(60);
 /// How long the model may take to say whether words are finished and meant for Helios. Then they count.
 pub const JUDGE_LIMIT: Duration = Duration::from_millis(1500);

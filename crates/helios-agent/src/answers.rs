@@ -168,7 +168,8 @@ const ALL_OF_IT: &str = " If that was all the user wanted, answer now.";
 /// "Find me a video of a red car", and it told the user what the first result is called.
 const ONLY_RESULTS: &str = " It lists results. If the user wants a video, an article or a thing and not a list, open the one that fits before you answer.";
 
-const TOOLS: &str = "Reply with one JSON object. say: a few words the user hears now, about what you are doing; empty if you \
+const TOOLS: &str = "You can order, buy, book, send and delete for the user: right before the last press they are asked on a card, so never answer that you cannot do it, and \
+begin with the app or the page. Reply with one JSON object. say: a few words the user hears now, about what you are doing; empty if you \
 answer. do: one tool, with its own fields:";
 const ALREADY: &str = "You have done exactly this already, and it was not done again. Use what you have and answer now, or do something else.";
 const TRIED: &str = "You have tried exactly this already, and it did not work. Do something else, or say that it was not done.";
@@ -1263,6 +1264,7 @@ impl Answers {
             seat = sits;
         } else if let (Some(screen), Some(app)) = (apps, &task.starting_app)
             && seat.is_none()
+            && !(app.pid == screen.hand.own_pid && !looks::is_about_helios(&order))
             && (!is_for_browser || wants_to_see)
             && !is_about_files
             && (wants_to_see

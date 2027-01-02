@@ -313,6 +313,10 @@ impl App {
         while let Some(back) = self.beside.get().and_then(Beside::take) {
             self.follow(voice);
             let order = match back {
+                Back::Paused(words, is_whole) => {
+                    voice.control.borrow_mut().judged_in_a_pause(&words, is_whole);
+                    None
+                }
                 Back::Judged(number, judged) => voice.control.borrow_mut().judged(number, judged, now),
                 Back::Answered(said, answer) if self.beside.get().is_some_and(|beside| beside.is_wanted(said.number)) => match answer {
                     Some(answer) => {

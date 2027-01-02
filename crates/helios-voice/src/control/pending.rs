@@ -34,6 +34,8 @@ pub(super) struct Pending {
     saw_approval: bool,
     /// For Helios beyond doubt. Only what it is for the task is asked.
     is_meant: bool,
+    /// Nothing more has come for a long while, so it counts as it is.
+    has_waited: bool,
 }
 
 impl Pending {
@@ -77,6 +79,7 @@ impl VoiceControl {
             Judged::Afterwards | Judged::First if self.scene == Scene::Idle => return Some(self.go(&pending)),
             // The key was let go, or the name was said: that is a whole sentence, and for Helios.
             Judged::Ignore | Judged::Wait if pending.is_meant => return Some(self.go(&pending)),
+            Judged::Wait if pending.has_waited => return Some(self.go(&pending)),
             Judged::Afterwards => {
                 self.settle_hold();
                 return Some(Order::Afterwards(pending.words));
@@ -137,8 +140,8 @@ impl VoiceControl {
 
     /// Words that are no command, joined to those that wait.
     /// `is_meant` for Helios beyond doubt, so nobody is asked.
-    pub(super) fn sort(&mut self, text: &str, cut_off: Vec<String>, is_meant: bool, now: Instant) -> Order {
-        let mut pending = Pending { words: text.into(), judge: None, since: now, cut_off, saw_approval: self.scene == Scene::Approval, is_meant };
+    pub(super) fn sort(&mut self, text: &str, cut_off: Vec<String>, (is_meant, has_waited): (bool, bool), now: Instant) -> Order {
+        let mut pending = Pending { words: text.into(), judge: None, since: now, cut_off, saw_approval: self.scene == Scene::Approval, is_meant, has_waited };
         if let Some(before) = self.pending.take() {
             pending.words = format!("{} {text}", before.words);
             pending.saw_approval |= before.saw_approval;

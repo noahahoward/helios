@@ -14,6 +14,8 @@ pub(super) struct Said {
 
 pub(super) enum Back {
     Judged(u32, Judged),
+    /// Whether these words are whole, asked while somebody paused.
+    Paused(String, bool),
     /// None: there is no answer that may be said.
     Answered(Said, Option<String>),
 }
@@ -72,7 +74,14 @@ impl Beside {
         if let Some(before) = early.replace(Early { words, signal: signal.clone(), verdict }) {
             before.signal.trip(StopReason::Voice);
         }
-        thread::spawn(move || _ = send.send(aside.judge(&asked, None, (&signal, token))));
+        let back = self.send.clone();
+        thread::spawn(move || {
+            let heard = aside.judge(&asked, None, (&signal, token));
+            let _ = send.send(heard);
+            if let Some(heard) = heard {
+                tell(&back, Back::Paused(asked, heard != Heard::Wait));
+            }
+        });
     }
 
     /// `task` is what the user wants from the task that runs, if one does.

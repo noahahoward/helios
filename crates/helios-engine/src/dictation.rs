@@ -171,7 +171,7 @@ fn write_down(keeper: &Keeper, rules: Option<&str>, number: u32, clips: &Receive
         if !is_over && !(is_pause && news > Duration::ZERO) && news < NEWS {
             continue;
         }
-        is_pause = false;
+        let is_all = std::mem::take(&mut is_pause) || is_over;
         // Nothing but silence has come since it was written down last.
         let is_known = is_over && news + FADES <= silent;
         looked_at = samples.len();
@@ -186,7 +186,7 @@ fn write_down(keeper: &Keeper, rules: Option<&str>, number: u32, clips: &Receive
         match text {
             Ok(text) => {
                 last = Some(text.clone());
-                tell(number, Ok(Words { number, text, is_final: is_over, by: By::Unknown }));
+                tell(number, Ok(Words { number, text, is_final: is_over, is_all, by: By::Unknown }));
             }
             Err(problem) => return tell(number, Err(problem)),
         }

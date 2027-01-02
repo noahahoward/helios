@@ -901,6 +901,15 @@ pub(crate) fn quits(wish: &str, find: &dyn Fn(&str) -> Option<String>) -> Option
     })
 }
 
+/// Whether these words are about Helios and its own window. Most of what is said in front of it is about something else: it is only there because they have just begun to talk to it. With
+/// its list of old tasks before its eyes, the model planned to delete them.
+pub(crate) fn is_about_helios(order: &str) -> bool {
+    let order = order.to_lowercase();
+    let words: Vec<&str> = order.split(|sign: char| !sign.is_alphanumeric()).collect();
+    words.iter().any(|word| matches!(*word, "helios" | "tasks" | "models" | "permissions"))
+        || ["saved actions", "this window"].iter().any(|part| order.contains(part))
+}
+
 /// "Could you get Mail up": whoever has opened the app has done all of it.
 pub(crate) fn only_opens(wish: &str) -> bool {
     let orders = orders(wish);
