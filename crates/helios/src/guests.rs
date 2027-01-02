@@ -71,6 +71,12 @@ impl Serves for Bridge {
         helios_mcp::tools()
     }
 
+    fn comes(&self, who: &Who) {
+        if let (Some(guests), Some(program)) = (self.0.get(), who.program.lasting()) {
+            guests.expects(&program);
+        }
+    }
+
     fn ask(&self, who: &Who, stop: &Stop) -> Allow {
         let name = who.claims.as_deref().unwrap_or(&who.program.name);
         let Some(guests) = self.0.get() else { return Allow::No };

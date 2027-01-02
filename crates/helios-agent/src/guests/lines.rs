@@ -6,6 +6,8 @@ use helios_actions::Choices;
 use helios_platform::Element;
 use std::time::Duration;
 
+/// How it begins when no control is called so.
+const NOTHING: &str = "Nothing here is called";
 /// Lines of one call.
 const MOST_LINES: usize = 20;
 /// So long a control may take to come up after the line before it.
@@ -205,7 +207,7 @@ pub(super) fn find(words: &str, ids: &[String], scene: &Scene) -> Result<String,
             }
         }
     }
-    Err(format!("Nothing here is called {}.", short(words)))
+    Err(format!("{NOTHING} {}.", short(words)))
 }
 
 /// Without what has neither a name nor a use: a list or a group that says nothing. What stands in it is listed itself.
@@ -344,6 +346,13 @@ impl Call<'_> {
                 }
                 _ => match self.step_of(line, &name, at > 0) {
                     Ok(step) => self.act(&Args { tool: "do", arguments: &step }),
+                    Err(why)
+                        if let Line::On("click", what) = line
+                            && why.starts_with(NOTHING)
+                            && self.can_find_by_sight() =>
+                    {
+                        self.click_by_sight(&name, what)
+                    }
                     Err(why) => (Err(why), false),
                 },
             };
@@ -362,6 +371,22 @@ impl Call<'_> {
         let news = self.news(&name).unwrap_or_default();
         let told = told.join("\n") + &news;
         if done == 0 { Err(told) } else { Ok(vec![Out::Text(told)]) }
+    }
+
+    /// Whether the small model that finds things in a picture is there, and may see.
+    fn can_find_by_sight(&self) -> bool {
+        let screen = &self.parts().screen;
+        screen.finder.as_ref().is_some_and(|finder| finder.is_there()) && screen.hand.allowance.permissions.state(Permission::Screen) == Allowed::All
+    }
+
+    /// What has no words in the list, such as a symbol, is looked for in the picture of the window by what it is said to look like. The picture stays on this
+    /// Mac. What lies at that place is judged like any other click at a place.
+    fn click_by_sight(&mut self, name: &str, what: &str) -> (Told, bool) {
+        if let Err(why) = self.look_anew(name, true) {
+            return (Err(why), false);
+        }
+        let step = [("app", name), ("action", BY_SIGHT), ("text", what)].map(|(name, value)| (name.to_string(), Json::text(value)));
+        self.act(&Args { tool: "do", arguments: &Json::Object(step.to_vec()) })
     }
 
     /// The step of a line on the window as it is now. What the line before it has opened may take a moment to be there.

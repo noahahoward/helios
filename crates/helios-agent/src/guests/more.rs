@@ -63,13 +63,24 @@ impl Call<'_> {
 
     /// The window as it is now, without a picture.
     pub(super) fn look_again(&mut self, name: &str) -> Result<String, String> {
+        self.look_anew(name, false)
+    }
+
+    /// `sees`: with a picture of it, which stays here.
+    pub(super) fn look_anew(&mut self, name: &str, sees: bool) -> Result<String, String> {
         let app = self.running(Some(name))?;
         self.may_see(&app)?;
         self.wait_clear()?;
         let screen = self.screen();
         let mut seat = Seat::new(&screen, outside(app));
         seat.swap(&mut self.inner.kept);
+        seat.see_from_now(sees);
+        if sees {
+            // Of this window alone, as with every look of another program.
+            seat.watch_window();
+        }
         let looked = seat.look(&|_| (), self.token).map_err(said);
+        seat.see_from_now(false);
         seat.swap(&mut self.inner.kept);
         looked
     }

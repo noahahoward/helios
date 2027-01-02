@@ -355,8 +355,14 @@ impl Shared {
     fn introduce(&self, connection: u64, params: &Json) {
         let name = params.get("clientInfo").and_then(|client| client.get("name")).and_then(Json::as_str);
         let name = name.map(|name| name.chars().filter(|sign| sign.is_alphanumeric() || " -_.".contains(*sign)).take(40).collect());
-        if let Some(link) = self.state().links.get_mut(&connection) {
+        let who = self.state().links.get_mut(&connection).map(|link| {
             link.who.claims = name;
+            link.who.clone()
+        });
+        // Beside the reading of this connection, so that nothing it is asked for has to wait.
+        if let Some(who) = who {
+            let serves = self.serves.clone();
+            thread::spawn(move || serves.comes(&who));
         }
     }
 

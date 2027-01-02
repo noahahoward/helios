@@ -170,6 +170,14 @@ impl Bench {
 
     /// `doubts`: what the second look says, if there is one.
     fn with_doubts(id: &str, name: &str, elements: Vec<Element>, sees: bool, doubts: Option<bool>) -> Self {
+        Self::whole(id, name, elements, sees, doubts, None)
+    }
+
+    fn finding(id: &str, name: &str, elements: Vec<Element>, sees: bool, finder: Option<Arc<Spots>>) -> Self {
+        Self::whole(id, name, elements, sees, None, finder)
+    }
+
+    fn whole(id: &str, name: &str, elements: Vec<Element>, sees: bool, doubts: Option<bool>, finder: Option<Arc<Spots>>) -> Self {
         let screen = FakeScreen::new(id, name, elements);
         let permissions = FakePermissions::default();
         permissions.set(|granted| (granted.all, granted.screen) = (true, sees));
@@ -204,7 +212,13 @@ impl Bench {
         let memory = Arc::new(Memory::default());
         let did = Arc::new(Did::default());
         let guests = Guests::new(Parts {
-            screen: Screen { hand, takeover: None, eyes: eyes.map(Arc::new), finder: None, looker: None },
+            screen: Screen {
+                hand,
+                takeover: None,
+                eyes: eyes.map(Arc::new),
+                finder: finder.map(|finder| finder as Arc<dyn crate::finder::Finder>),
+                looker: None,
+            },
             files: Some(Arc::new(Films)),
             moments: Some(Arc::new(Films)),
             hands: Some(did.clone()),
@@ -1708,4 +1722,57 @@ fn another_program_searches_the_web_after_one_yes() {
     (0..30).for_each(|_| _ = search(2, &"long words ".repeat(15)));
     assert!(bench.asked().len() > 3, "and after so many letters as well");
     assert!(search(2, "").is_err());
+}
+
+/// Finds one thing in every picture, at this place.
+struct Spots(Option<(u16, u16)>, Mutex<Vec<String>>);
+impl crate::finder::Finder for Spots {
+    fn is_there(&self) -> bool {
+        true
+    }
+    fn find(&self, jpeg: &[u8], what: &str, _: StopToken) -> helios_core::Result<Option<(u16, u16)>> {
+        assert!(!jpeg.is_empty());
+        self.1.lock().unwrap().push(what.into());
+        Ok(self.0)
+    }
+}
+
+/// A symbol without a name could only be clicked by a program that looks at pictures itself. Now it is described in words, and found on this Mac.
+#[test]
+fn what_has_no_words_is_found_by_what_it_looks_like() {
+    let place = Some((500, 500));
+    for (sees, place, has_looked) in [(true, place, true), (true, None, true), (false, place, false)] {
+        let spots = Arc::new(Spots(place, Mutex::default()));
+        let bench = Bench::finding("com.apple.TextEdit", "TextEdit", buttons(), sees, Some(spots.clone()));
+        bench.enter(1);
+        let told = bench.call(1, "do", r#"{"lines":"click the gear at the top right"}"#);
+        assert_eq!(spots.1.lock().unwrap().len(), usize::from(has_looked), "{told:?}");
+        // Nobody knows what lies there, so the user is asked. Nothing is pressed after a no.
+        assert!(told.is_err() && bench.pressed().is_empty(), "{told:?}");
+        assert_eq!(bench.asked().len(), usize::from(has_looked && place.is_some()), "{told:?}");
+    }
+    // What is in the list is not looked for.
+    let spots = Arc::new(Spots(place, Mutex::default()));
+    let bench = Bench::finding("com.apple.TextEdit", "TextEdit", buttons(), true, Some(spots.clone()));
+    ticks(&bench);
+    bench.enter(1);
+    bench.call(1, "do", r#"{"lines":"click Next"}"#).unwrap();
+    assert!(spots.1.lock().unwrap().is_empty());
+}
+
+/// A browser needs seconds until it lists its page for the first time. It is woken when a program the user has let in comes back, and for nobody else.
+#[test]
+fn a_browser_is_woken_when_a_known_program_comes_back() {
+    let wakes = |id: &str, name: &str, known: bool| {
+        let bench = Bench::of(id, name, buttons());
+        bench.screen.world().asleep = Some((0, vec![]));
+        if known {
+            bench.memory.keep("tool", "a tool");
+        }
+        bench.guests.expects("tool");
+        bench.screen.world().is_waking
+    };
+    assert!(wakes("com.google.Chrome", "Google Chrome", true));
+    assert!(!wakes("com.google.Chrome", "Google Chrome", false), "nobody has let it in");
+    assert!(!wakes("com.apple.TextEdit", "TextEdit", true));
 }

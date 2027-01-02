@@ -279,6 +279,20 @@ impl Guests {
         Admitted::Asked
     }
 
+    /// A program that the user has let in is there again, and will want to see something in a moment. A browser begins to list what is in its page only when it
+    /// is asked for it, and needs two or three seconds for that, so the one in front is asked now.
+    pub fn expects(&self, program: &str) {
+        let hand = &self.parts.screen.hand;
+        if hand.arbiter.is_locked() || !self.parts.remembers.holds(program) {
+            return;
+        }
+        if let Some(front) =
+            hand.apps.front().filter(|front| Group::of(&front.id.0) == Some(Group::Browser) && hand.allowance.permissions.may_control(&front.id))
+        {
+            hand.stir(&front);
+        }
+    }
+
     fn seat(&self, connection: u64, from: &str, name: String) {
         let nowhere = App { pid: 0, id: AppId(String::new()), name: String::new() };
         let inner = Inner {
@@ -461,7 +475,7 @@ impl<'a> Args<'a> {
 }
 
 /// What every action takes, in the order in which it is explained.
-const TAKES: [(&str, &[&str]); 11] = [
+const TAKES: [(&str, &[&str]); 12] = [
     ("click", &["on", "label"]),
     ("double_click", &["on", "label"]),
     ("right_click", &["on", "label"]),
@@ -473,12 +487,15 @@ const TAKES: [(&str, &[&str]); 11] = [
     ("menu", &["path"]),
     ("click_at", &["x", "y"]),
     ("drag_at", &["x", "y", "x2", "y2"]),
+    (BY_SIGHT, &["text"]),
 ];
+/// A click on what has no words in the list, by what it looks like. Only a line of `do` comes to this, when nothing is called so.
+const BY_SIGHT: &str = "click_by_sight";
 
 impl<'a> Args<'a> {
     /// The action and what it takes. Whoever is told only that something does not fit tries the same again, so each refusal names what is wrong.
     fn action(&self) -> Result<(&'static str, &'static [&'static str]), String> {
-        let all = || TAKES.map(|(name, _)| name).join(", ");
+        let all = || TAKES.iter().map(|(name, _)| *name).filter(|name| *name != BY_SIGHT).collect::<Vec<_>>().join(", ");
         let Some(given) = self.text("action", 20)? else { return Err(format!("{} needs action, one of: {}.", self.tool, all())) };
         let (action, takes) =
             TAKES.into_iter().find(|(name, _)| *name == given).ok_or_else(|| format!("There is no action {}. There are: {}.", short(given), all()))?;
@@ -890,7 +907,7 @@ impl Call<'_> {
             None => self.meant_by(args, action, label)?,
         };
         // The same form in which Helios' own model answers, so that the same check reads it.
-        let mut members = vec![("do".to_string(), Json::text(action)), ("expect".into(), Json::text(""))];
+        let mut members = vec![("do".to_string(), Json::text(if action == BY_SIGHT { "click_at" } else { action })), ("expect".into(), Json::text(""))];
         let mut add = |name: &str, value: Option<&Json>, otherwise: Option<Json>| {
             members.extend(value.cloned().or(otherwise).map(|value| (name.to_string(), value)));
         };
@@ -904,6 +921,7 @@ impl Call<'_> {
                 add("from", given("on"), None);
                 add("to", given("onto"), None);
             }
+            BY_SIGHT => add("what", given("text"), None),
             _ => {
                 for name in takes.iter().filter(|name| **name != "label") {
                     let otherwise = match *name {
@@ -919,12 +937,12 @@ impl Call<'_> {
         let mut seat = Seat::new(&screen, outside(app.clone()));
         seat.swap(&mut self.inner.kept);
         // Whoever points has seen the picture itself and says where, so no model of ours looks for it.
-        let choices = seat.choices().map(|choices| Choices { names_places: false, can_open_path: false, ..choices });
+        let choices = seat.choices().map(|choices| Choices { names_places: action == BY_SIGHT, can_open_path: false, ..choices });
         let choices = choices.map(|choices| match seat.scene() {
             Some(scene) => with_words(choices, scene),
             None => choices,
         });
-        if POINTED.contains(&action) && !(choices.as_ref().is_some_and(|choices| choices.can_point) && seat.sees_it_again()) {
+        if (POINTED.contains(&action) || action == BY_SIGHT) && !(choices.as_ref().is_some_and(|choices| choices.can_point) && seat.sees_it_again()) {
             seat.see_from_now(false);
             seat.swap(&mut self.inner.kept);
             return Err("There is no picture from your last look, so there is no place in it. Look again.".into());

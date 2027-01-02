@@ -111,6 +111,9 @@ pub trait Serves: Send + Sync {
     /// Usually `tools()`. A name that is not in here is never passed to `call`.
     fn tools(&self) -> Vec<Tool>;
 
+    /// A program has connected, and its first call is likely to come soon. Nothing is told to it and nothing is done for it yet.
+    fn comes(&self, _who: &Who) {}
+
     /// Asks the user whether this connection may use Helios. There is never a second question while one is open. Blocks until there is an answer. Once `stop` has stopped, the card goes
     /// away and the answer no longer counts.
     fn ask(&self, who: &Who, stop: &Stop) -> Allow;
