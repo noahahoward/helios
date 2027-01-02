@@ -26,6 +26,7 @@ fn main() {
 
     two_at_once(main);
     keyboard(main);
+    its_own_window(main);
     let displays = displays(main);
     assert!(displays.0.iter().filter(|d| d.is_main).count() == 1 && displays.0.iter().all(|d| d.bounds.width > 0.0 && d.scale >= 1.0), "{displays:?}");
     overlay(main, &displays);
@@ -271,3 +272,81 @@ fn desk(main: objc2::MainThreadMarker, displays: &helios_platform::Displays) {
 
 #[cfg(not(target_os = "macos"))]
 fn main() {}
+
+/// Helios reads its own window too. What draws it may only be asked on the main thread: asked on another one while it was being drawn, Helios
+/// crashed. The window lies far outside of every display and takes no keyboard.
+#[cfg(target_os = "macos")]
+fn its_own_window(main: objc2::MainThreadMarker) {
+    use helios_platform::{App, AppId, Limits, ScreenReader};
+    use objc2::{MainThreadOnly, define_class, msg_send, rc::Retained};
+    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSView, NSWindow, NSWindowStyleMask};
+    use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSPoint, NSRect, NSRunLoop, NSSize, NSString};
+    use std::{
+        sync::atomic::{AtomicUsize, Ordering::SeqCst},
+        time::{Duration, Instant},
+    };
+
+    static ASKED_RIGHT: AtomicUsize = AtomicUsize::new(0);
+    static ASKED_WRONG: AtomicUsize = AtomicUsize::new(0);
+    define_class!(
+        // SAFETY: a plain view without anything of its own.
+        #[unsafe(super(NSView))]
+        #[thread_kind = MainThreadOnly]
+        struct Asked;
+        impl Asked {
+            #[unsafe(method(isAccessibilityElement))]
+            fn is_element(&self) -> bool {
+                true
+            }
+            #[unsafe(method_id(accessibilityRole))]
+            fn role(&self) -> Option<Retained<NSString>> {
+                Some(NSString::from_str("AXButton"))
+            }
+            #[unsafe(method_id(accessibilityLabel))]
+            fn label(&self) -> Option<Retained<NSString>> {
+                let count = if objc2::MainThreadMarker::new().is_some() { &ASKED_RIGHT } else { &ASKED_WRONG };
+                count.fetch_add(1, SeqCst);
+                Some(NSString::from_str("Settings"))
+            }
+        }
+    );
+
+    let app = NSApplication::sharedApplication(main);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    app.finishLaunching(); // before that, macOS answers no question about it
+    let frame = NSRect::new(NSPoint::new(-9000.0, -9000.0), NSSize::new(300.0, 200.0));
+    // SAFETY: made on the main thread, and not let go when it is closed, because we hold it.
+    let window = unsafe {
+        let window =
+            NSWindow::initWithContentRect_styleMask_backing_defer(NSWindow::alloc(main), frame, NSWindowStyleMask::Titled, NSBackingStoreType::Buffered, false);
+        window.setReleasedWhenClosed(false);
+        window
+    };
+    // SAFETY: the usual way to make a view.
+    let view: Retained<Asked> = unsafe { msg_send![Asked::alloc(main), initWithFrame: NSRect::new(NSPoint::new(20.0, 20.0), NSSize::new(100.0, 30.0))] };
+    window.contentView().unwrap().addSubview(&view);
+    window.orderFrontRegardless();
+
+    let own = App { pid: std::process::id(), id: AppId("test".into()), name: "Test".into() };
+    let reads = std::thread::spawn(move || {
+        let reader = helios_mac::MacReader::default();
+        (0..5)
+            .map(|_| {
+                reader
+                    .read(&own, Limits { visited: 1500, listed: 220, depth: 30, children: 80, total: Duration::from_millis(600) })
+                    .map(|tree| tree.elements.iter().any(|one| one.label == "Settings"))
+            })
+            .collect::<Vec<_>>()
+    });
+    let end = Instant::now() + Duration::from_secs(20);
+    while !reads.is_finished() && Instant::now() < end {
+        // SAFETY: a name that is always there.
+        NSRunLoop::currentRunLoop().runMode_beforeDate(unsafe { NSDefaultRunLoopMode }, &NSDate::dateWithTimeIntervalSinceNow(0.01));
+    }
+    assert!(reads.is_finished(), "it waits for ever");
+    let seen = reads.join().unwrap();
+    window.close();
+    println!("own window: {seen:?}, asked {} times on the main thread and {} times on another", ASKED_RIGHT.load(SeqCst), ASKED_WRONG.load(SeqCst));
+    assert_eq!(ASKED_WRONG.load(SeqCst), 0, "asked on another thread");
+    assert!(ASKED_RIGHT.load(SeqCst) > 0, "it was not asked at all");
+}

@@ -18,6 +18,7 @@ mod files;
 mod film;
 mod glow;
 mod hear;
+mod home;
 mod input;
 mod listen;
 mod marks;

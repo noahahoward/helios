@@ -10,6 +10,7 @@ feature or a visible change in how something works, the first only for a rewrite
 - **"Close the text editor" closes all of it**, and no longer only one of its windows. If an app has several windows open, Helios asks first. Browsers are left open.
 - Fixed: an update from inside Helios put the new version in its place, but the old one was never quit and went on running. Now it quits, and the new one opens. If you update from an
   older version, quit Helios once yourself afterwards and open it again.
+- Fixed: Helios could crash while it was reading its own window, for example if you asked for something while the welcome window was open.
 - If a newer version lies there already, Helios notices it and only restarts, by itself if you have switched on automatic updates.
 
 ## 0.38.1 — 2027-01-01
