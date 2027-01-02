@@ -232,6 +232,12 @@ fn find<'a>(name: &str, apps: &'a [(AppId, String)]) -> Option<&'a (AppId, Strin
         .or_else(|| only(&|app| app.starts_with(name)))
         .or_else(|| only(&|app| app.split(' ').any(|word| word == name)))
         .or_else(|| only(&|app| tools::is_short_for(name, app)))
+        // "The text editor" for TextEdit, as it is heard and said.
+        .or_else(|| {
+            let bare = |words: &str| words.chars().filter(|sign| sign.is_alphanumeric()).collect::<String>();
+            let said = bare(name);
+            only(&|app| bare(app).chars().count() >= 6 && said.strip_prefix(&bare(app)).is_some_and(|rest| matches!(rest, "or" | "er" | "ing" | "s")))
+        })
 }
 
 /// Installed apps that share a word or a beginning with a name nobody could find.
@@ -391,6 +397,10 @@ mod tests {
             [Some("Mail"), Some("Google Chrome"), Some("Calendar"), Some("Notes"), Some("Visual Studio Code")]
         );
         assert_eq!([found("VS Code"), found("vscode")], [Some("Visual Studio Code"); 2]);
+        let editors: Vec<_> = ["TextEdit", "Preview", "Script Editor"].map(|name| (AppId(name.into()), name.to_string())).into();
+        let found_among = |name| find(name, &editors).map(|(_, name)| name.as_str());
+        assert_eq!([found_among("text editor"), found_among("text edit"), found_among("text")], [Some("TextEdit"); 3]);
+        assert_eq!([found_among("previewed"), found_among("textbook editor")], [None; 2]);
         assert_eq!(like("Google Crome", &apps), ["Google Chrome"]);
         assert!(like("Photoshop", &apps).is_empty() && like("", &apps).is_empty());
         assert_eq!([found("Mai"), found(""), found("Photoshop")], [None, None, None], "never a guess between two");

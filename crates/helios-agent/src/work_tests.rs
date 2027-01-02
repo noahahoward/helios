@@ -527,6 +527,75 @@ fn what_was_meant_for_the_other_tab_is_not_done_in_this_one() {
     assert!(matches!(end, Phase::Done(_)), "{end:?}");
 }
 
+/// As a file picker of the system tells of itself: places at the side, what is in the one that is chosen, and the buttons below.
+fn picker(chosen: &str) -> Vec<Element> {
+    let is = |element: Element, name: &str| Element { states: if name == chosen { vec![Is::Selected] } else { vec![] }, ..element };
+    let item = |name: &str, path: &str, at| Element { file: Some(path.into()), ..is(control(Role::Image, name, at), name) };
+    vec![
+        control(Role::List, "sidebar", 0),
+        is(control(Role::Row, "Desktop", 1), "Desktop"),
+        item("shopping list.txt", "/home/Desktop/shopping list.txt", 2),
+        item("Holiday, 12 items", "/home/Desktop/Holiday", 3),
+        control(Role::Popup, "Where:", 4),
+        control(Role::Button, "Cancel", 5),
+        control(Role::Button, "Open", 6),
+    ]
+}
+
+/// It had clicked the place at the side and pressed "Open": the whole desktop came up in place of the project the user was working in.
+#[test]
+fn a_folder_is_not_opened_where_a_file_was_meant() {
+    let press = r#"{"say":"","do":"click","on":"e7","label":"Open","expect":""}"#;
+    let all = [
+        ("com.microsoft.VSCode", "open the shopping list file", "Desktop", false),
+        ("com.apple.TextEdit", "open the shopping list file", "Holiday, 12 items", false),
+        ("com.apple.Preview", "open my note", "", false),
+        // The file itself, and a folder if that is what they want.
+        ("com.microsoft.VSCode", "open the shopping list file", "shopping list.txt", true),
+        ("com.microsoft.VSCode", "open the Holiday folder", "Holiday, 12 items", true),
+    ];
+    thread::scope(|scope| {
+        for (number, (app, wish, chosen, is_pressed)) in all.into_iter().enumerate() {
+            scope.spawn(move || {
+                let script = [USE, press, &claims("No.", "not done"), &claims("No.", "not done")];
+                let b = Bench::new(&format!("work-picker-{number}"), picker(chosen), &script);
+                b.screen.world().tree.app.id = AppId(app.into());
+                agrees(&b, crate::Answer::Once);
+                b.last(wish);
+                let (log, asked) = (b.screen.log(), b.asked());
+                assert_eq!(log.iter().any(|line| line.contains("press open")), is_pressed, "{wish}, {chosen}: {log:?}");
+                assert!(is_pressed || asked[2].contains("no file is chosen"), "{}", asked[2]);
+            });
+        }
+    });
+}
+
+/// "Open" could not be pressed, because no file was chosen, and the command of the menu that is called so as well opened the same window again and again.
+#[test]
+fn a_button_that_is_off_is_said_to_be_off_and_nothing_else_is_taken_for_it() {
+    let press = r#"{"say":"","do":"click","on":"e6","label":"Open","expect":""}"#;
+    let mut elements = picker("Desktop");
+    elements[6].states = vec![Is::Disabled];
+    let command = || helios_platform::MenuCommand { path: vec!["File".into(), "Open…".into()], keys: "cmd+o".into(), is_enabled: true, is_on: false };
+    // The slower way, and the plan.
+    let plan = in_one_go("Opened it.", &[r#"{"do":"click","label":"Open"}"#], "done");
+    let slow = Bench::new("work-off", elements.clone(), &[USE, press, &claims("No.", "not done"), &claims("No.", "not done")]);
+    let quick = plans("work-off-plan", elements, &[&plan, &claims("No.", "not done"), &claims("No.", "not done"), &claims("No.", "not done")]);
+    for (name, b) in [("slow", &slow), ("quick", &quick)] {
+        b.screen.world().tree.app.id = AppId("com.apple.TextEdit".into());
+        b.screen.world().commands = vec![command()];
+        from_here(b, "open the shopping list file");
+        let asked = b.asked();
+        assert!(
+            asked.iter().any(|one| one.contains("cannot be pressed now")),
+            "{name}: {} {}",
+            asked.len(),
+            asked.last().unwrap().chars().rev().take(700).collect::<String>().chars().rev().collect::<String>()
+        );
+        assert!(b.screen.log().iter().all(|line| !line.contains("press") && !line.contains("menu") && !line.contains("choose")), "{:?}", b.screen.log());
+    }
+}
+
 /// The app was killed right after the text had been written and seen there. Whoever reads "done" would look for the text in vain.
 #[test]
 fn what_was_done_in_an_app_that_has_quit_is_not_said_to_be_done() {

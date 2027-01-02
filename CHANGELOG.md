@@ -13,6 +13,23 @@ feature or a visible change in how something works, the first only for a rewrite
 - **Other agents can do more of what Helios itself can do**: click at a place in the picture, fill in a form in one go, read a whole page, open, rename, move and write files, take that back,
   move windows, change the volume and set reminders. All of it by the same rules, and every change to files shows you a card with each name.
 
+## 0.38.2 — 2027-01-01
+- Fixed: opening a file could take eight seconds although it was there at once: Helios had not noticed that it was open. And "open that file" also means the only one it has just found.
+- Fixed: "write a note, unless there is already one" wrote a second one. Helios now tells you that there is one. If you do want another, the card says why it is called "… 2".
+- **"Close the text editor" closes all of it**, and no longer only one of its windows. If an app has several windows open, Helios asks first. Browsers are left open.
+- Fixed: an update from inside Helios put the new version in its place, but the old one was never quit and went on running. Now it quits, and the new one opens. If you update from an
+  older version, quit Helios once yourself afterwards and open it again.
+- Fixed: Helios could crash while it was reading its own window, for example if you asked for something while the welcome window was open.
+- If a newer version lies there already, Helios notices it and only restarts, by itself if you have switched on automatic updates.
+
+## 0.38.1 — 2027-01-01
+- Fixed: "open that file", right after Helios had written it, went through the file picker of the app in front, opened the whole desktop folder there in place of the work that was open, and
+  said that the file was open. A file Helios has just written, moved or found is opened as itself now, in the app that belongs to it, and it is called open only if it can be seen.
+- Fixed: in a file picker, Helios no longer presses "Open" while only a folder or a place is chosen and you meant a file. If nothing else works it asks you first.
+- Fixed: no file could be clicked in the window in which apps let you choose one, in no app at all, because macOS draws that window and not the app. Helios chooses files there now.
+- Fixed: if a button is there and cannot be pressed yet, Helios says so, and no longer takes a command of the same name in the menus for it.
+- Fixed: a "yes" a moment after a card had been answered already was taken for a new request.
+
 ## 0.38.0 — 2027-01-01
 - **Allow everything at once.** At the first start one button asks macOS for everything Helios can ever ask for, one question after the other, so that none comes up in
   the middle of a task. Beside each stands why and whether it is allowed. You can leave single ones out or skip it all. Asking opens no microphone and no camera.

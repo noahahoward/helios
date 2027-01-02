@@ -397,3 +397,163 @@ fn the_tools_are_only_offered_when_the_words_ask_for_them() {
         assert_eq!(offers(&b.asked()[0]), expected, "{wish}: {}", b.asked()[0]);
     }
 }
+
+/// "Now go open that file", right after it had written it: it went through the file picker of the app in front, chose the folder, and put the whole desktop in
+/// place of the work that was open there.
+#[test]
+fn a_file_it_has_just_written_is_opened_as_itself_and_by_no_picker() {
+    let (b, home) = bench("open-written", &[WRITE, &claims("It is written.", "done"), &says("Okay.")], &["Desktop/shopping bag.jpg"]);
+    let seen = cards(&b, crate::Answer::Once, || ());
+    from_here(&b, WRITE_WISH);
+    // Something harmless in between changes nothing.
+    from_here(&b, "thank you");
+    let asked = b.asked().len();
+    b.screen.log();
+    let written = home.0.join("Desktop/shopping list.txt");
+    for wish in ["Okay, now go open that file in my screen.", "open it", "can you open the note for me please", "show me that file", "open the shopping list"] {
+        b.screen.world().tree.window.as_mut().unwrap().title = "shopping list.txt".into();
+        let end = from_here(&b, wish);
+        assert_eq!(
+            b.screen.log().iter().filter(|line| line.starts_with("open file")).collect::<Vec<_>>(),
+            [&format!("open file {}", written.display())],
+            "{wish}"
+        );
+        assert!(matches!(&end, Phase::Done(text) if text.contains("shopping list.txt")), "{wish}: {end:?}");
+    }
+    // It is only called open if it is there to be seen.
+    b.screen.world().tree.window.as_mut().unwrap().title = "Something else".into();
+    assert!(matches!(from_here(&b, "open that file"), Phase::Unconfirmed(_)));
+    assert_eq!((b.asked().len(), lock(&seen).len()), (asked, 1), "no model, and no card but the one for writing");
+    assert!(b.screen.log().iter().all(|line| !line.starts_with("press")), "nothing in the app in front is touched");
+}
+
+/// Everything that is not surely about that file goes the way of every other order.
+#[test]
+fn an_order_for_something_else_opens_no_file_by_itself() {
+    let all = [
+        "open Safari",
+        "open that file in Preview",
+        "open the second tab",
+        "open the recipe for bread",
+        "open it and read it to me",
+        "don't open it",
+        "open a new file",
+    ];
+    thread::scope(|scope| {
+        for (number, wish) in all.into_iter().enumerate() {
+            scope.spawn(move || {
+                let (b, _) = bench(&format!("open-other-{number}"), &[WRITE, &claims("It is written.", "done"), &says("No."), &says("No."), &says("No.")], &[]);
+                cards(&b, crate::Answer::Once, || ());
+                from_here(&b, WRITE_WISH);
+                let asked = b.asked().len();
+                b.screen.log();
+                from_here(&b, wish);
+                assert!(b.asked().len() > asked && b.screen.log().iter().all(|line| !line.starts_with("open file")), "{wish}");
+            });
+        }
+    });
+    // Nothing was written or found, or it is gone.
+    let (b, home) = bench("open-gone", &[WRITE, &claims("It is written.", "done"), &says("No."), &says("No.")], &[]);
+    cards(&b, crate::Answer::Once, || ());
+    from_here(&b, WRITE_WISH);
+    fs::remove_file(home.0.join("Desktop/shopping list.txt")).unwrap();
+    b.screen.log();
+    from_here(&b, "open that file");
+    assert!(b.screen.log().iter().all(|line| !line.starts_with("open file")));
+}
+
+/// "Unless there is already one", and a card came up for "shopping list 2". Nobody had said why it was a second one.
+#[test]
+fn a_note_that_is_only_wanted_if_there_is_none_is_not_written_twice() {
+    let there = ["Desktop/shopping list.txt"];
+    for (number, wish) in [
+        "write a note with milk and bread and save it on my desktop, unless there is already one",
+        "write a shopping list with milk and bread on my desktop if there isn't one yet",
+        "write a text file called shopping list on the desktop, but only if it doesn't exist already",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (b, home) = bench(&format!("write-unless-{number}"), &[WRITE, &claims("There is one already.", "not done")], &there);
+        let seen = cards(&b, crate::Answer::Once, || ());
+        from_here(&b, wish);
+        assert_eq!((home.names("Desktop"), lock(&seen).len()), (vec!["shopping list.txt".to_string()], 0), "{wish}");
+        assert!(b.asked()[1].contains("is there already"), "{}", b.asked()[1]);
+        // With none there it is written like any other.
+        let (b, home) = bench(&format!("write-unless-none-{number}"), &[WRITE, &claims("It is written.", "done")], &[]);
+        cards(&b, crate::Answer::Once, || ());
+        from_here(&b, wish);
+        assert_eq!(home.names("Desktop"), ["shopping list.txt"], "{wish}");
+    }
+    // Without such words a second one is made, and the card says why it is called so.
+    let (b, home) = bench("write-second", &[WRITE, &claims("It is written.", "done")], &there);
+    let seen = cards(&b, crate::Answer::Once, || ());
+    from_here(&b, WRITE_WISH);
+    assert_eq!(home.names("Desktop"), ["shopping list 2.txt", "shopping list.txt"]);
+    assert!(lock(&seen)[0].contains("\"shopping list.txt\" is there already"), "{:?}", lock(&seen));
+}
+
+/// It had looked for it and found just this one, and then took the long way, which waited for eight seconds.
+#[test]
+fn that_file_is_also_the_only_one_it_has_just_found() {
+    let found = |names: &[&str]| {
+        let (b, home) = bench(&format!("open-found-{}", names.len()), &[PDFS, &claims("There it is.", "done"), &says("Which one?")], names);
+        from_here(&b, "is there a pdf on my desktop?");
+        let asked = b.asked().len();
+        b.screen.log();
+        b.screen.world().tree.window.as_mut().unwrap().title = "march.pdf".into();
+        let end = from_here(&b, "okay, open that file");
+        let opened: Vec<_> = b.screen.log().into_iter().filter(|line| line.starts_with("open file")).collect();
+        (end, opened, b.asked().len() - asked, home)
+    };
+    let (end, opened, asked, home) = found(&["Desktop/march.pdf"]);
+    assert_eq!((opened, asked), (vec![format!("open file {}", home.0.join("Desktop/march.pdf").display())], 0), "{end:?}");
+    // Of two nobody knows which one is meant.
+    let (_, opened, asked, _) = found(&["Desktop/march.pdf", "Desktop/april.pdf"]);
+    assert!(opened.is_empty() && asked > 0);
+}
+
+/// "Close the text editor", and one of its two windows stayed.
+#[test]
+fn closing_an_app_closes_all_of_it_and_asks_first_if_there_is_more_than_one_window() {
+    use crate::{Asks, Reply};
+    // How many windows there are, what is answered, and whether the app quits without a model.
+    for (number, (app, many, answer, quits)) in [
+        ("TextEdit", Some(1), None, true),
+        ("TextEdit", None, None, true),
+        ("TextEdit", Some(2), Some("yes, all of them"), true),
+        ("Mail", Some(5), Some("no, only the one in front"), false),
+        // All that is open in a browser does not go for that.
+        ("Brave Browser", Some(1), None, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let b = Bench::new(&format!("close-app-{number}"), bold(), &[&says("All right."), &says("All right.")]);
+        let id = AppId(if app == "Brave Browser" { "com.brave.Browser".into() } else { format!("test.{app}") });
+        {
+            let mut world = b.screen.world();
+            (world.tree.app.id, world.tree.app.name) = (id.clone(), app.into());
+            world.front = world.tree.app.clone();
+            world.installed = vec![(id, app.into(), "/Applications/x.app".into())];
+            world.windows_open = many;
+        }
+        let (approvals, questions) = (b.approvals.clone(), Arc::new(Mutex::new(vec![])));
+        let notes = questions.clone();
+        b.approvals.on_change(move || {
+            let Some(card) = approvals.card() else { return };
+            let Asks::Question(question) = &card.asks else { return };
+            lock(&notes).push(question.text.clone());
+            let approvals = approvals.clone();
+            thread::spawn(move || {
+                approvals.shown(card.number);
+                approvals.reply(card.number, Reply::Words(answer.unwrap_or("no").into()));
+            });
+        });
+        from_here(&b, &format!("close {app} on my screen"));
+        let (did, asked) = (b.did(), lock(&questions).clone());
+        assert_eq!(did.contains(&format!("quit {app}")), quits, "{app} {many:?}: {did:?}");
+        assert_eq!(asked.len(), usize::from(answer.is_some()), "{asked:?}");
+        assert!(asked.iter().all(|text| text.contains(&format!("{app} has {} windows open", many.unwrap()))), "{asked:?}");
+    }
+}

@@ -492,6 +492,22 @@ pub fn read() -> Result<(), Box<dyn Error>> {
                 }
                 for one in tree.elements.iter().filter(|one| one.file.is_some()).take(6) {
                     report += &format!("file {:?} {:?} {:?}\n", one.role, one.label, one.file);
+                    // Whose the place is: what the system draws for an app, such as the window in which files are chosen, belongs to another program.
+                    use helios_platform::Surroundings;
+                    let at = one.visible.unwrap_or(one.frame).center();
+                    let owner = helios_mac::MacSurroundings.owner_at(at);
+                    let hit = |pid| {
+                        let app = helios_platform::App { pid, id: helios_platform::AppId(String::new()), name: String::new() };
+                        reader.at_surely(&app, at).map(|hit| hit.map(|hit| (hit.role, hit.label, hit.frame)))
+                    };
+                    report += &format!(
+                        "  at {at:?} in {:?}: owner {owner:?} of {}, draws pickers {:?}, it has {:?}, the app has {:?}\n",
+                        one.frame,
+                        app.pid,
+                        owner.map(|owner| helios_mac::MacSurroundings.draws_file_pickers(owner)),
+                        owner.map(hit),
+                        hit(app.pid)
+                    );
                 }
                 // Whose window lies along its title bar, from the left to the right.
                 if let Some(window) = &tree.window {

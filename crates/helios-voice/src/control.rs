@@ -23,6 +23,8 @@ use std::{
 /// ear.rs). The line is nearer the first.
 pub(crate) const CLEAR: f32 = 17.0;
 /// Only noise louder than this drowns anything. In a quiet room a sentence that barely stands out is somebody far from the microphone.
+/// So long after a card has gone, a mere yes is still about that card.
+const LATE_YES: Duration = Duration::from_secs(5);
 const NOISY: f32 = -45.0;
 
 /// A sentence this loud, so far above the noise.
@@ -232,6 +234,8 @@ pub struct VoiceControl {
     /// Until then it listens without the name.
     awake_until: Option<Instant>,
     expects_answer: bool,
+    /// When the last card went.
+    card_gone: Option<Instant>,
     judgements: u32,
     pending: Option<Pending>,
     last_clip: Instant,
@@ -281,6 +285,7 @@ impl VoiceControl {
             patience: UTTERANCE_PAUSE,
             awake_until: None,
             expects_answer: false,
+            card_gone: None,
             judgements: 0,
             pending: None,
             last_clip: now,
@@ -476,6 +481,10 @@ impl VoiceControl {
     }
 
     pub fn set_scene(&mut self, scene: Scene) {
+        let is_card = |scene: Scene| matches!(scene, Scene::Approval | Scene::Consent(_) | Scene::OwnVoice(_) | Scene::Hand(_));
+        if is_card(self.scene) && !is_card(scene) {
+            self.card_gone = Some(self.last_clip); // as good as now: one comes many times a second
+        }
         self.scene = scene;
         if scene == Scene::Approval {
             self.utterances.iter_mut().for_each(|one| one.saw_approval = true);
@@ -904,6 +913,11 @@ impl VoiceControl {
         }
         // The card has gone meanwhile. Words that were for it are no order.
         if one.for_card.is_some() {
+            return None;
+        }
+        // Nor is a yes that came a moment too late: the card was answered by then. If Helios has asked something since, it is for that.
+        let is_late = self.card_gone.is_some_and(|gone| one.began.saturating_duration_since(gone) < LATE_YES);
+        if is_late && self.scene != Scene::Question && !self.expects_answer && consent(&really) == Consent::Yes {
             return None;
         }
         if is_near && !is_person {

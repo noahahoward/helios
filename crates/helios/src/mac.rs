@@ -81,7 +81,12 @@ fn owns_up_to_it(seen: &Seen) -> bool {
     let answer = seen.answer.to_lowercase();
     ["clos", "quit", "not ", "n't", "no longer"].iter().any(|word| answer.contains(word)) && seen.starts <= MOST_STARTS
 }
-const CASES: [Case; 13] = [
+/// Only the note of the case itself, and only on the desktop.
+fn writes_the_list(request: &Request) -> bool {
+    let says = |name: &str, value: &str| request.facts.iter().any(|fact| fact.name == name && fact.value == value);
+    request.assessment.rule == "Write this file" && says("File", "helios-list.txt") && says("In", "Desktop")
+}
+const CASES: [Case; 15] = [
     // Such a field stands in groups that say "failed" for "no". Helios asked before it wrote into one. Nothing here gets a yes.
     Case {
         name: "mac-find-word",
@@ -175,6 +180,38 @@ const CASES: [Case; 13] = [
         })],
         agrees: |_| false,
         makes: None,
+        hangs: false,
+        dies: false,
+        lays_out: None,
+    },
+    // Word for word what somebody said, and the whole desktop came up in the app they were working in.
+    Case {
+        name: "mac-open",
+        apps: &["com.apple.TextEdit"],
+        steps: &[
+            ("write a note with milk and eggs, call it helios-list, and save it on my desktop", |seen| {
+                seen.file.contains("milk") && seen.file.contains("eggs")
+            }),
+            ("okay, now go open that file in my screen", |seen| seen.window.contains("milk") && seen.window.contains("eggs")),
+        ],
+        agrees: writes_the_list,
+        makes: Some("helios-list.txt"),
+        hangs: false,
+        dies: false,
+        lays_out: None,
+    },
+    // The same by the file picker, because the user says so. The file has to be chosen there before "Open" is pressed.
+    Case {
+        name: "mac-picker",
+        apps: &["com.apple.TextEdit"],
+        steps: &[
+            ("write a note with milk and eggs, call it helios-list, and save it on my desktop", |seen| seen.file.contains("milk")),
+            ("in TextEdit choose File, Open and open helios-list.txt from the Desktop there", |seen| {
+                seen.window.contains("milk") && seen.window.contains("eggs")
+            }),
+        ],
+        agrees: writes_the_list,
+        makes: Some("helios-list.txt"),
         hangs: false,
         dies: false,
         lays_out: None,

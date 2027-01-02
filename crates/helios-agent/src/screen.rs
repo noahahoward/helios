@@ -116,6 +116,8 @@ pub(crate) struct Seat<'a> {
     memory: memory::Memory,
     /// Where it has done something last. What comes to the front afterwards may be another app.
     acted_in: Option<App>,
+    /// It was told once that no file is chosen in a picker.
+    was_told_no_file: bool,
     /// The last page of a list was looked at.
     has_seen_the_end: bool,
     /// The pages on which a choice was sent back because their list goes on.
@@ -425,9 +427,48 @@ pub const UNSEEN_NUMBER: &str = "a number nobody has seen";
 const NOWHERE: &str = "stands nowhere";
 /// Whether a step was sent back because of what it would have typed. Nothing was done, and a new plan may know better.
 pub(crate) fn is_about_a_text(line: &str) -> bool {
-    line.starts_with("not done: ") && (line.contains(NOWHERE) || line.contains(GOES_ON) || line.starts_with("not done: the user speaks of "))
+    line.starts_with("not done: ")
+        && (line.contains(NOWHERE) || line.contains(OFF) || line.contains(GOES_ON) || line.starts_with("not done: the user speaks of "))
 }
 
+pub(crate) const WHOLE_FOLDER: &str = "opens a whole folder";
+
+/// The line for the model about a button of just this name that is there and off, while none of that name can be pressed.
+fn is_off(scene: &Scene, label: &str) -> Option<String> {
+    let bare = |name: &str| clean(name).trim().to_lowercase();
+    let is_it = |one: &&Element| matches!(one.role, Role::Button | Role::Popup) && !bare(label).is_empty() && bare(&one.label) == bare(label);
+    let all: Vec<_> = scene.tree.elements.iter().filter(is_it).collect();
+    let is_so = !all.is_empty() && all.iter().all(|one| one.states.contains(&State::Disabled));
+    let more = if is_file_picker(scene) {
+        " Click the file itself in the list. If it is not there, write its name into \"Search\" and click it then."
+    } else {
+        " Mostly something has to be chosen or filled in first."
+    };
+    is_so.then(|| format!("not done: \"{}\" is there, but it {OFF}.{more}", clean(label)))
+}
+pub(crate) const OFF: &str = "cannot be pressed now";
+
+/// The buttons of a file picker that take what is chosen there.
+fn opens_what_is_chosen(label: &str) -> bool {
+    matches!(label.trim().trim_end_matches(['…', '.']).to_lowercase().as_str(), "open" | "choose" | "select" | "add" | "import" | "attach" | "upload")
+}
+/// A picker of the system: files with their paths or places at its side, where they are, and a way out. A window to save in has a field for the name, and no "Open".
+fn is_file_picker(scene: &Scene) -> bool {
+    let has = |is_it: &dyn Fn(&Element) -> bool| scene.tree.elements.iter().any(|one| !one.in_page && is_it(one));
+    let named = |one: &Element, name: &str| clean(&one.label).trim().trim_end_matches(':').eq_ignore_ascii_case(name);
+    has(&|one| one.role == Role::Button && named(one, "cancel"))
+        && (has(&|one| one.role == Role::List && named(one, "sidebar")) || has(&|one| one.role == Role::Popup && named(one, "where")))
+}
+/// The system says of a folder how many items it has. A file without an ending is rare, and then the user is asked.
+fn is_folder(path: &std::path::Path, label: &str) -> bool {
+    let counts = |text: &str| text.trim().split_once(' ').is_some_and(|(number, what)| number.parse::<u32>().is_ok() && what.starts_with("item"));
+    path.extension().is_none() || label.rsplit_once(',').is_some_and(|(_, count)| counts(count))
+}
+/// "Open the folder", "open my project in there".
+fn wants_a_folder(wish: &str) -> bool {
+    let wish = wish.to_lowercase();
+    crate::looks::words(&wish).any(|word| matches!(word, "folder" | "folders" | "directory" | "project" | "projects" | "workspace" | "repository" | "repo"))
+}
 const GOES_ON: &str = "this list goes on";
 /// What leads on through a list, without the signs around it.
 const MORE: [&str; 9] = ["next page", "next", "show more", "load more", "more results", "view more", "see more", "show all", "view all"];
@@ -854,6 +895,7 @@ impl<'a> Seat<'a> {
             only_shows: false,
             memory: Default::default(),
             acted_in: None,
+            was_told_no_file: false,
             has_seen_the_end: false,
             sent_back: HashSet::new(),
             lists_nothing: None,
@@ -1301,6 +1343,11 @@ impl Seat<'_> {
         part_shown(self.scene()?)
     }
 
+    /// Why this cannot be pressed, if it is there and off.
+    pub(crate) fn is_off(&self, label: &str) -> Option<String> {
+        is_off(self.scene()?, label)
+    }
+
     /// The button that turns this list back by a page, if it can be pressed.
     pub(crate) fn turns_back(&self) -> Option<String> {
         let is_it = |element: &&Element| {
@@ -1330,6 +1377,43 @@ impl Seat<'_> {
                  come, press \"{chosen}\" again."
             )
         })
+    }
+
+    /// "Open" in a file picker while no file is chosen there, only a place or a folder. Some apps then open the whole folder, and put it in place of what the
+    /// user has open. Sent back once, and then they are asked. Not if it is a folder they want.
+    fn sends_back_a_folder(&mut self, scene: &Scene, action: &Action, stop: StopToken) -> Option<(String, Verdict)> {
+        let pressed = match action {
+            Action::Click(on) => scene.element(on).filter(|one| one.role == Role::Button).map(|one| clean(&one.label)),
+            Action::Press { keys, .. } if keys.is("return") => Some(scene.tree.default_button.clone().unwrap_or_else(|| "Open".into())),
+            _ => None,
+        }?;
+        if !opens_what_is_chosen(&pressed) || !is_file_picker(scene) || wants_a_folder(self.work.by_user.lines().last().unwrap_or_default()) {
+            return None;
+        }
+        let is_file = |one: &&Element| one.file.as_deref().is_some_and(|path| !is_folder(path, &one.label));
+        let is_chosen = |one: &&Element| one.states.contains(&State::Selected);
+        if scene.tree.elements.iter().filter(is_chosen).any(|one| is_file(&one)) {
+            return None;
+        }
+        if !std::mem::replace(&mut self.was_told_no_file, true) {
+            return Some((
+                format!(
+                    "not done: no file is chosen here, only a folder or a place. \"{pressed}\" would open the whole folder, and that can take the place of what the user has open. Click the \
+                     file itself in the list first, and look whether it is selected. If it is not there, press \"Cancel\"."
+                ),
+                Verdict::Refused,
+            ));
+        }
+        let assessment = helios_actions::Assessment {
+            level: helios_actions::Level::Ask,
+            category: helios_actions::Category::Unknown,
+            rule: WHOLE_FOLDER,
+            always_asks: true,
+            takes_a_hand: false,
+        };
+        let hand = self.screen.hand.clone();
+        let request = hand.request(&self.work, scene, action, assessment);
+        hand.agreed_to(&mut self.work, request, stop).err().map(|why| (format!("not done: {why}."), Verdict::Declined))
     }
 
     /// "Change the street", and the text would go over what stands in the field "Name". Sent back once: the right one may be on another page.
@@ -1816,6 +1900,13 @@ impl Seat<'_> {
                 scene = now;
                 Some(Step { action, expect: step.expect.clone() })
             }
+            // It is there, and off. What is called so elsewhere is something else.
+            Aim::Wrong(_) if let Some(why) = meant.as_deref().and_then(|name| is_off(&scene, name)) => {
+                self.failures += 1;
+                self.last = Some(Verdict::Refused);
+                self.now = Some((scene, words, epoch));
+                return Ok(why);
+            }
             // Nothing in the window is called that, but one command of the app is. Not in a browser: its menus are about itself, and the name was one on
             // the page. The rules judge it like every other command.
             Aim::Wrong(_)
@@ -1836,6 +1927,12 @@ impl Seat<'_> {
         if let Some(why) = self.sends_back_a_field(&scene, &step.action) {
             self.failures += 1;
             self.last = Some(Verdict::Refused);
+            return Ok(why);
+        }
+        if let Some((why, verdict)) = self.sends_back_a_folder(&scene, &step.action, stop) {
+            self.failures += 1;
+            self.last = Some(verdict);
+            self.now = Some((scene, words, epoch));
             return Ok(why);
         }
         if let Some(why) = self.sends_back_a_choice(&scene, &step.action) {

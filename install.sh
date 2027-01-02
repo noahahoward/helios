@@ -165,10 +165,11 @@ put_in_place() {
   # A copy beside the old one first: from then on it is only two renames, and the old one can come back.
   rm -rf "$target.new" "$target.old"
   ditto "$staged/Helios.app" "$target.new" || die "Helios could not be copied to $out."
-  if pkill -TERM -f "^$target/Contents/MacOS/Helios"; then
+  # With -a, because without it they overlook whoever has started this script, and that is Helios itself.
+  if pkill -TERM -a -f "^$target/Contents/MacOS/Helios"; then
     was_running=1
-    for _ in $(seq 100); do pgrep -f "^$target/Contents/MacOS/Helios" > /dev/null || break; sleep 0.1; done
-    ! pgrep -f "^$target/Contents/MacOS/Helios" > /dev/null || die "Helios did not quit."
+    for _ in $(seq 100); do pgrep -a -f "^$target/Contents/MacOS/Helios" > /dev/null || break; sleep 0.1; done
+    ! pgrep -a -f "^$target/Contents/MacOS/Helios" > /dev/null || die "Helios did not quit."
   fi
   if [ -e "$target" ]; then mv "$target" "$target.old"; fi
   mv "$target.new" "$target" || die "Helios could not be put in place."

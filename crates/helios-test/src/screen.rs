@@ -49,6 +49,10 @@ pub struct World {
     pub secret: bool,
     /// Who gets a click. None: the app in front.
     pub owner: Option<u32>,
+    /// How many windows the app has open.
+    pub windows_open: Option<usize>,
+    /// This one draws the windows in which files are chosen.
+    pub picker: Option<u32>,
     /// So many times another app still lies over everything, as right after an app was brought to the front.
     pub covered: usize,
     /// The app changes what is put into a field, as some do with quotes and spaces.
@@ -181,6 +185,8 @@ impl FakeScreen {
             clipboard: None,
             secret: false,
             owner: None,
+            picker: None,
+            windows_open: None,
             covered: 0,
             tidies: false,
             is_mute: false,
@@ -454,6 +460,9 @@ impl ScreenReader for FakeScreen {
         found.iter_mut().filter(|_| cuts).for_each(cut);
         found
     }
+    fn windows(&self, _: &App) -> Option<usize> {
+        self.world().windows_open
+    }
     fn document(&self, _: &App) -> Option<PathBuf> {
         self.world().document.clone()
     }
@@ -665,7 +674,9 @@ impl Apps for FakeScreen {
         Ok(true)
     }
     fn open_file(&self, path: &Path) -> Result<()> {
-        self.world().log.push(format!("open file {}", path.display()));
+        let mut world = self.world();
+        world.log.push(format!("open file {}", path.display()));
+        world.press("open file");
         Ok(())
     }
     fn open_page(&self, address: &str) -> Result<()> {
@@ -686,6 +697,9 @@ impl Surroundings for FakeScreen {
     }
     fn is_secret_typed(&self) -> bool {
         self.world().secret
+    }
+    fn draws_file_pickers(&self, pid: u32) -> bool {
+        self.world().picker == Some(pid)
     }
     fn owner_at(&self, at: Point) -> Option<u32> {
         let mut world = self.world();

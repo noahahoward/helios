@@ -6,6 +6,7 @@ mod ears;
 mod films;
 #[cfg(unix)]
 mod for_guests;
+mod known_file;
 mod moments;
 mod reminding;
 mod research;
@@ -770,6 +771,10 @@ impl Answers {
                 research::Came::NoSearch => has_no_search = true,
             }
         }
+        // "Open that file", and it is known which one.
+        if let Some(end) = self.open_known_file(task, acts.filter(|_| is_plain), record, stop)? {
+            return Ok(end);
+        }
         // "Scroll down", "next tab", "again": keys and the wheel, and nothing to think about. Before what opens an app: "go to the top" is none.
         if let Some(end) = self.short_order(task, acts.filter(|_| is_plain), record, stop)? {
             return Ok(end);
@@ -787,7 +792,9 @@ impl Answers {
         // An app quits as a whole when it is asked to, without a look at its window.
         if is_plain
             && acts.is_some()
-            && let Some(app) = looks::quits(&task.request, &|name| self.hands.find_app(name)).filter(|_| looks::orders(&task.request).len() == 1)
+            && let Some((app, is_closed)) = looks::quits(&task.request, &|name| self.hands.find_app(name)).filter(|_| looks::orders(&task.request).len() == 1)
+            && !(is_closed && acts.is_some_and(|screen| screen.hand.is_a_browser(&app)))
+            && (!is_closed || self.means_all_of_it(&app, acts, stop)?)
         {
             self.hands.quit_app(&app)?;
             let text = format!("I have asked {app} to quit.");
@@ -2417,6 +2424,21 @@ impl Answers {
         talk.private.note(window);
     }
 
+    /// "Close Code", and it has five windows open: somebody may be working in the others. Whoever wants only the one in front closed goes the way of every other order.
+    fn means_all_of_it(&self, app: &str, screen: Option<&Screen>, stop: StopToken) -> Result<bool, Problem> {
+        let Some((screen, many)) = screen.and_then(|screen| Some((screen, screen.hand.windows_of(app)?))).filter(|(_, many)| *many > 1) else {
+            return Ok(true);
+        };
+        let text = format!("{app} has {many} windows open. Should I close all of them?");
+        let reply = screen.hand.approvals.question(Question { text, options: vec!["Close all".into(), "Only the one in front".into()] }, stop);
+        self.signal.check(stop)?;
+        Ok(match reply {
+            approval::Reply::Option(number) => number == 0,
+            approval::Reply::Words(words) => looks::says_all(&words),
+            _ => false,
+        })
+    }
+
     fn ask_user(&self, screen: &Screen, question: &str, by_user: &mut String, stop: StopToken) -> Result<String, Problem> {
         match screen.hand.approvals.question(Question { text: question.into(), options: vec![] }, stop) {
             approval::Reply::Words(words) => {
@@ -2518,6 +2540,7 @@ impl Answers {
         let mut talk = lock(&self.talk);
         talk.shelf.moved(&came.moved, &*files);
         if let (Change::Write { .. } | Change::Music { .. }, Outcome::Done(_), Some(Done::Wrote(file))) = (change, &came.outcome, &*last) {
+            talk.shelf.begin();
             talk.shelf.keep(file.clone());
         }
         Ok(came_of(came.outcome))

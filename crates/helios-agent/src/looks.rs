@@ -114,6 +114,57 @@ pub(crate) fn switches_tabs(wish: &str) -> bool {
         && !has(&["back", "again", "return", "first", "both", "each", "every", "all", "two", "previous", "original", "copy", "into", "from", "compare"])
 }
 
+/// Which file an order to open one is about.
+#[derive(Debug, PartialEq)]
+pub(crate) enum ThatFile {
+    /// "That file", "it", "the note": the one there was to do with last.
+    Last,
+    /// By its name, in single words.
+    Named(Vec<String>),
+}
+
+/// "Okay, now go open that file on my screen". None for everything that says more than that: another app, a second wish, or a no.
+pub(crate) fn opens_a_file(wish: &str) -> Option<ThatFile> {
+    const BEFORE: [&str; 17] =
+        ["okay", "ok", "now", "then", "please", "go", "ahead", "and", "can", "could", "would", "you", "just", "great", "thanks", "alright", "helios"];
+    const AFTER: [&str; 16] = ["please", "now", "for", "me", "on", "in", "my", "the", "screen", "here", "up", "again", "then", "so", "desktop", "thanks"];
+    const KINDS: [&str; 8] = ["file", "note", "document", "text", "list", "one", "picture", "pdf"];
+    let wish = wish.to_lowercase().replace('’', "'");
+    // A second sentence or a second wish is for the model.
+    let wish = wish.trim().trim_end_matches(['.', '!', '?']);
+    let all: Vec<&str> = wish.split(|sign: char| !sign.is_alphanumeric() && sign != '\'').filter(|word| !word.is_empty()).collect();
+    let start = all.iter().position(|word| !BEFORE.contains(word))?;
+    let rest = match &all[start..] {
+        ["open", "up", rest @ ..] | ["open", rest @ ..] => rest,
+        ["show", "me", rest @ ..] | ["pull", "up", rest @ ..] | ["bring", "up", rest @ ..] => rest,
+        _ => return None,
+    };
+    let (is_pointed, rest) = match rest {
+        ["that" | "this" | "it", rest @ ..] => (true, rest),
+        ["the" | "my", rest @ ..] => (false, rest),
+        _ => return None,
+    };
+    let end = rest.iter().rposition(|word| !AFTER.contains(word)).map_or(0, |last| last + 1);
+    // "In Preview" says more than where the user looks.
+    let (named, said_after) = rest.split_at(end);
+    let place = said_after.join(" ");
+    if !["", "please", "now", "again", "up", "here", "for me", "then"].contains(&place.as_str())
+        && !said_after.iter().any(|word| matches!(*word, "screen" | "desktop" | "me" | "please" | "here"))
+    {
+        return None;
+    }
+    match named {
+        [] if is_pointed => Some(ThatFile::Last),
+        [kind] if KINDS.contains(kind) => Some(ThatFile::Last),
+        ["text" | "new", "file"] if is_pointed => Some(ThatFile::Last),
+        [] => None,
+        // "That file in Preview", "it and read it to me".
+        _ if is_pointed => None,
+        [name @ .., "file" | "note" | "document"] if !name.is_empty() => Some(ThatFile::Named(name.iter().map(|word| word.to_string()).collect())),
+        name => Some(ThatFile::Named(name.iter().map(|word| word.to_string()).collect())),
+    }
+}
+
 /// What sends something off for good, as people say it.
 const SENDS_OFF: [&str; 11] = ["send", "submit", "order", "buy", "pay", "post", "publish", "book", "purchase", "place", "checkout"];
 
@@ -702,15 +753,42 @@ pub(crate) fn wants_the_marks_gone(wish: &str) -> bool {
     )
 }
 
-/// "Quit Spotify", and "close System Settings", which has one window only. Closing any other app may mean only a window of it.
-pub(crate) fn quits(wish: &str, find: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+/// "Yes", "all of them", "yes, close everything". Everything else is no yes to all of it.
+pub(crate) fn says_all(words_said: &str) -> bool {
+    let said = words_said.to_lowercase();
+    let has = |any: &[&str]| words(&said).any(|word| any.contains(&word));
+    has(&["yes", "yeah", "yep", "sure", "all", "everything", "both"]) && !has(&["no", "not", "only", "just", "don", "dont", "front", "one"])
+}
+
+/// "Unless there is already one", "if there isn't one yet", "only if it doesn't exist".
+pub(crate) fn only_if_there_is_none(wish: &str) -> bool {
+    let wish = wish.to_lowercase().replace('’', "'");
+    let said: Vec<_> = wish.split(|sign: char| !sign.is_alphanumeric() && sign != '\'').filter(|word| !word.is_empty()).collect();
+    let after = |word: &str| said.iter().position(|one| *one == word).map(|at| &said[at + 1..]);
+    let is_there = |rest: &[&str]| rest.iter().any(|word| matches!(*word, "there" | "there's" | "exists" | "exist" | "have" | "already" | "got"));
+    let is_not =
+        |rest: &[&str]| rest.iter().any(|word| matches!(*word, "no" | "not" | "none" | "isn't" | "doesn't" | "don't" | "isnt" | "doesnt" | "dont" | "haven't"));
+    after("unless").is_some_and(is_there) || after("if").is_some_and(|rest| is_there(rest) && is_not(rest))
+}
+
+/// "Quit Spotify", "close the text editor on my screen". Whoever names the app wants it gone, with all its windows: the system asks by itself about what is
+/// not saved. With whether it was said as "close": a browser is not quit for that, with everything that is open in it.
+pub(crate) fn quits(wish: &str, find: &dyn Fn(&str) -> Option<String>) -> Option<(String, bool)> {
     let wish = wish.to_lowercase().replace(" and ", ". ").replace(" then ", ". ").replace([',', ';', '!', '?', '\n'], ". ");
     wish.split('.').find_map(|part| {
-        let all: Vec<_> = part.split_whitespace().skip_while(|word| matches!(*word, "please" | "can" | "could" | "you" | "now" | "then" | "ok")).collect();
+        let all: Vec<_> =
+            part.split_whitespace().skip_while(|word| matches!(*word, "please" | "can" | "could" | "you" | "now" | "then" | "ok" | "okay")).collect();
         let (verb, name) = all.split_first()?;
-        let name = name.iter().filter(|word| !matches!(**word, "the" | "app" | "please")).copied().collect::<Vec<_>>().join(" ");
+        // "On my screen" is where they look.
+        let end = name.iter().position(|word| matches!(*word, "on" | "in" | "from")).filter(|at| name[at + 1..].contains(&"screen")).unwrap_or(name.len());
+        let name = name[..end]
+            .iter()
+            .filter(|word| !matches!(**word, "the" | "app" | "please" | "my" | "down" | "program" | "now"))
+            .copied()
+            .collect::<Vec<_>>()
+            .join(" ");
         let app = find(&name).filter(|_| matches!(*verb, "quit" | "exit" | "close"))?;
-        (*verb != "close" || app == "System Settings").then_some(app)
+        Some((app, *verb == "close"))
     })
 }
 
@@ -773,6 +851,57 @@ pub(crate) fn speaks_of_the_screen(answer: &str, app: &App) -> bool {
 mod tests {
     use super::*;
     use helios_platform::AppId;
+
+    #[test]
+    fn knows_an_order_to_open_a_file_that_is_known() {
+        let named = |words: &str| Some(ThatFile::Named(words.split(' ').map(String::from).collect()));
+        for (wish, what) in [
+            ("Okay, now go open that file in my screen.", Some(ThatFile::Last)),
+            ("open it", Some(ThatFile::Last)),
+            ("can you open the note for me please?", Some(ThatFile::Last)),
+            ("show me that file", Some(ThatFile::Last)),
+            ("pull up the document", Some(ThatFile::Last)),
+            ("open the shopping list", named("shopping list")),
+            ("open my tax return 2026 file please", named("tax return 2026")),
+            ("open that file in Preview", None),
+            ("open it in TextEdit", None),
+            ("open it and read it to me", None),
+            ("don't open it", None),
+            ("open Safari", None),
+            ("open a new file", None),
+            ("open the", None),
+            ("write it down", None),
+        ] {
+            assert_eq!(opens_a_file(wish), what, "{wish}");
+        }
+    }
+
+    #[test]
+    fn hears_that_a_second_one_is_not_wanted() {
+        for said in [
+            "write a note, unless there is already one",
+            "make one if there isn't one yet",
+            "only if it doesn't exist already",
+            "if I don't have one",
+            "unless it exists",
+        ] {
+            assert!(only_if_there_is_none(said), "{said}");
+        }
+        for said in ["write a note with milk and eggs", "tell me if there is one already", "write down what to do if it rains", "ask me unless I say so"] {
+            assert!(!only_if_there_is_none(said), "{said}");
+        }
+        for (said, all) in [
+            ("yes", true),
+            ("Yes, all of them.", true),
+            ("everything", true),
+            ("no", false),
+            ("only the one in front", false),
+            ("no, just this one", false),
+            ("what?", false),
+        ] {
+            assert_eq!(says_all(said), all, "{said}");
+        }
+    }
 
     #[test]
     fn hears_what_is_not_to_be_sent_off() {
@@ -1114,11 +1243,15 @@ mod tests {
 
     /// A real conversation: "can you open Helios", "go to settings", and it opened those of the Mac. Then it said that there was no app called Helios settings.
     #[test]
-    fn quitting_needs_a_whole_app_and_closing_may_mean_a_window() {
+    fn quitting_and_closing_need_a_whole_app() {
         let find = |name: &str| ["System Settings", "Spotify"].iter().find(|app| app.to_lowercase() == name).map(|app| app.to_string());
-        assert_eq!(quits("Not system settings. Close system settings and go to Helios settings.", &find).as_deref(), Some("System Settings"));
-        assert_eq!(quits("please quit Spotify", &find).as_deref(), Some("Spotify"));
-        for wish in ["close Spotify", "close the window", "quit complaining", "don't quit Spotify"] {
+        let is = |wish: &str| quits(wish, &find);
+        assert_eq!(is("Not system settings. Close system settings and go to Helios settings."), Some(("System Settings".into(), true)));
+        assert_eq!(is("please quit Spotify"), Some(("Spotify".into(), false)));
+        for wish in ["close Spotify", "Close the Spotify app on my screen.", "okay now close Spotify please"] {
+            assert_eq!(is(wish), Some(("Spotify".into(), true)), "{wish}");
+        }
+        for wish in ["close the window", "close the Spotify window", "close the tab", "quit complaining", "don't quit Spotify"] {
             assert_eq!(quits(wish, &find), None, "{wish}");
         }
     }

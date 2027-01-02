@@ -276,6 +276,17 @@ impl Hand {
         app.pid != self.own_pid && (self.never_shown())(app.pid, &app.id.0)
     }
 
+    /// By its name, as it is installed.
+    pub(crate) fn is_a_browser(&self, name: &str) -> bool {
+        self.installed(name).is_some_and(|(id, ..)| Group::of(&id.0) == Some(Group::Browser))
+    }
+    /// How many windows this app has open. None if it does not run, or if nobody can say.
+    pub(crate) fn windows_of(&self, name: &str) -> Option<usize> {
+        let (id, ..) = self.installed(name)?;
+        let app = self.apps.running().into_iter().find(|app| app.id == id).filter(|app| !self.is_out_of_reach(app) && self.may_control(app))?;
+        self.reader.windows(&app)
+    }
+
     /// Closed, or Helios itself: its cards and its bar come to the front while it works, and the work never goes there by itself.
     pub(crate) fn is_out_of_reach(&self, app: &App) -> bool {
         app.pid == self.own_pid || self.is_closed(app)
@@ -1374,7 +1385,19 @@ impl Hand {
 
     /// Where the pointer has to go. Refused if another app would get the click: a question of the system may have come up.
     fn place(&self, work: &Work, element: &Element) -> Result<Point> {
-        self.free(work, Scene::middle(element).ok_or_else(|| Problem::new(ErrorCode::TargetGone))?)
+        let at = Scene::middle(element).ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;
+        self.free(work, at).or_else(|why| if self.lies_in_its_picker(work, element, at) { Ok(at) } else { Err(why) })
+    }
+    /// The window in which files are chosen is listed by the app and drawn by the system, so the place belongs to another program. It counts as the app's if that
+    /// is the very program of the system, and if what it has at this place is just what the app has listed and still lists there.
+    fn lies_in_its_picker(&self, work: &Work, element: &Element, at: Point) -> bool {
+        let is_in_front = self.apps.front().is_some_and(|front| front.pid == work.app.pid);
+        let Some(owner) = self.around.owner_at(at).filter(|owner| is_in_front && self.around.draws_file_pickers(*owner)) else { return false };
+        let drawn_by = App { pid: owner, id: AppId(String::new()), name: String::new() };
+        let lies_there = self.reader.at_surely(&drawn_by, at).ok().flatten();
+        // The app and the system do not always call it the same kind of thing.
+        let is_it = |found: &Element| is_the_same(element, found) || is_part_of(element, found) || found.label == element.label && is_at(element, found);
+        lies_there.is_some_and(|found| is_it(&found)) && self.fresh(element).is_some_and(|now| is_the_same(element, &now) && is_at(element, &now))
     }
     fn free(&self, work: &Work, at: Point) -> Result<Point> {
         self.to_front(work, Some(at))?;
@@ -1408,17 +1431,8 @@ impl Hand {
     /// Whether what is dropped at `at` lands in this control: it still stands there, and what lies at that place is the control
     /// itself or a mere part of it, like the words in a row.
     fn lands_in(&self, work: &Work, end: &Element, at: Point) -> std::result::Result<(), &'static str> {
-        let is_part = |found: &Element| {
-            let (inner, outer) = (found.frame, end.frame);
-            let is_inside =
-                inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height;
-            is_inside
-                && matches!(found.role, Role::Cell | Role::Text | Role::Image | Role::Heading | Role::SeenText)
-                && found.leads_to.is_empty()
-                && found.file.is_none()
-        };
         // Some apps say nothing about a place. Then the control itself has to do.
-        let is_free = self.reader.at_surely(&work.app, at).is_ok_and(|found| found.is_none_or(|found| is_the_same(end, &found) || is_part(&found)));
+        let is_free = self.reader.at_surely(&work.app, at).is_ok_and(|found| found.is_none_or(|found| is_the_same(end, &found) || is_part_of(end, &found)));
         let stands = self.fresh(end).is_some_and(|now| is_the_same(end, &now) && is_at(end, &now));
         if self.around.owner_at(at) != Some(work.app.pid) {
             Err("check: another app owns the place it goes to")
@@ -1608,6 +1622,11 @@ impl Hand {
                 thread::sleep(Duration::from_millis(10).min(next.saturating_sub(start.elapsed())));
             }
             self.follow(work, action, front);
+            // A file comes up in any app, wherever the user was when they asked for it, or was open before. Only a window that is called like it
+            // leads there: the user may have gone to another app meanwhile.
+            let shows = if let Action::OpenPath(path) = action { self.shows_file(std::path::Path::new(path)) } else { None };
+            let is_shown = shows.is_some();
+            work.app = shows.unwrap_or_else(|| work.app.clone());
             let mut scene = match self.read(&work.app) {
                 Ok(scene) => scene,
                 Err(problem) if matches!(problem.code, ErrorCode::VaultInFront | ErrorCode::ControlNotAllowed) => return Err(problem),
@@ -1625,6 +1644,10 @@ impl Hand {
                 _ if from.as_ref().is_some_and(|from| *from == scene.whereabouts()) && !scene.is_loading() && front == Some(work.app.pid) => false,
                 _ => now != *before && !(leaves_menu && scene.tree.menu_is_open),
             };
+            if is_shown && !is_done {
+                let line = format!("confirmed: the window \"{}\" is in front", helios_actions::text::clean(&now.window));
+                return Ok(Outcome { verdict: Verdict::Confirmed, line, scene });
+            }
             if is_done {
                 // A browser that was asked by nobody shows no page, which looks like one that never stops loading.
                 let scene = if matches!(action, Action::OpenApp(_)) {
@@ -1655,6 +1678,13 @@ impl Hand {
             _ => "no change was seen".into(),
         };
         Ok(Outcome { verdict: Verdict::NoEffect, line, scene })
+    }
+
+    /// The app in front, if its window is called like this file.
+    fn shows_file(&self, path: &std::path::Path) -> Option<App> {
+        let front = self.apps.front().filter(|front| !self.is_out_of_reach(front))?;
+        let window = self.read(&front).ok()?.tree.window?;
+        is_title_of(&window.title, path).then_some(front)
     }
 
     /// If the action has brought another app to the front, the task goes on there. Never into Helios itself, and not into the app
@@ -1711,6 +1741,17 @@ fn never(assessment: &Assessment) -> &'static str {
 
 fn same_text(one: &str, other: &str) -> bool {
     one.replace("\r\n", "\n").trim_end() == other.replace("\r\n", "\n").trim_end()
+}
+
+/// A mere part of a control, like the words in a row.
+fn is_part_of(whole: &Element, found: &Element) -> bool {
+    let (inner, outer) = (found.frame, whole.frame);
+    let is_inside =
+        inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height;
+    is_inside
+        && matches!(found.role, Role::Cell | Role::Text | Role::Image | Role::Heading | Role::SeenText)
+        && found.leads_to.is_empty()
+        && found.file.is_none()
 }
 
 /// Everything a control is called and where it belongs, except for its place and what stands in it.
@@ -2037,3 +2078,17 @@ fn told(scene: Scene, before: &Seen, now: &Seen, action: &Action, expect: &str) 
 #[cfg(test)]
 #[path = "act_tests.rs"]
 mod tests;
+
+/// True if a window with this title shows this file: "list.txt", "list", "● list.txt — Edited", but not "shopping list.txt" and not "list 2.txt".
+/// What is in doubt is not this file. Then it only takes longer.
+pub(crate) fn is_title_of(title: &str, path: &std::path::Path) -> bool {
+    let lower = |name: Option<&std::ffi::OsStr>| name.unwrap_or_default().to_string_lossy().to_lowercase();
+    let title = title.to_lowercase();
+    // What editors put before a file that is not saved.
+    let title = title.trim_start_matches(['●', '•', '*', ' ']).trim_end();
+    let goes_on = |name: &str, with: &[&str]| {
+        !name.is_empty() && title.strip_prefix(name).is_some_and(|rest| rest.is_empty() || with.iter().any(|with| rest.starts_with(with)))
+    };
+    // Without its ending a name may be the beginning of another one, such as "report - final".
+    goes_on(&lower(path.file_name()), &[" — ", " – ", " - ", " ("]) || goes_on(&lower(path.file_stem()), &[" — "])
+}

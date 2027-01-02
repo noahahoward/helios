@@ -169,9 +169,10 @@ if [ "$mode" = install ]; then
   # A copy beside the old one first: from then on it is only two renames, and the old one can come back.
   rm -rf "$app.new" "$app.old"
   ditto "$ready" "$app.new" || { rm -rf "$app.new"; die "The new version could not be copied to $(dirname "$app")."; }
-  if pkill -TERM -f "^$app/Contents/MacOS/Helios"; then
-    for _ in $(seq 100); do pgrep -f "^$app/Contents/MacOS/Helios" > /dev/null || break; sleep 0.1; done
-    ! pgrep -f "^$app/Contents/MacOS/Helios" > /dev/null || { rm -rf "$app.new"; die "Helios did not quit."; }
+  # With -a, because without it they overlook whoever has started this script, and that is Helios itself.
+  if pkill -TERM -a -f "^$app/Contents/MacOS/Helios"; then
+    for _ in $(seq 100); do pgrep -a -f "^$app/Contents/MacOS/Helios" > /dev/null || break; sleep 0.1; done
+    ! pgrep -a -f "^$app/Contents/MacOS/Helios" > /dev/null || { rm -rf "$app.new"; die "Helios did not quit."; }
   fi
   mv "$app" "$app.old"
   if ! mv "$app.new" "$app"; then

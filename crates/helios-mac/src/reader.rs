@@ -57,7 +57,8 @@ const WINDOW_BUTTONS: [(&str, &str); 4] =
 /// A control of another app.
 #[derive(Clone, PartialEq)]
 struct Ax(CFRetained<CFType>);
-// SAFETY: an AXUIElement is a name for something in another program. It never changes, and Apple allows its use on any thread.
+// SAFETY: an AXUIElement is a name for something in another program. It never changes, and Apple allows its use on any thread. If it is in
+// Helios itself, `there` asks on the main thread.
 unsafe impl Send for Ax {}
 // SAFETY: as above.
 unsafe impl Sync for Ax {}
@@ -205,15 +206,55 @@ impl Ax {
         }
     }
 
+    fn pid(&self) -> Option<i32> {
+        let mut pid = 0;
+        // SAFETY: a valid element, and `pid` receives one number.
+        let status = unsafe { AXUIElementGetPid(raw(&self.0), &raw mut pid) };
+        (status == kAXErrorSuccess).then_some(pid)
+    }
+
+    /// Every question goes this way, and everything that is done to it. Helios' own windows are only asked on the main thread. None if that
+    /// did not come to it: then nothing was asked and nothing done.
+    fn there<R: 'static>(&self, ask: impl FnOnce(&Ax) -> R + 'static) -> Option<R> {
+        if self.pid().is_some_and(crate::home::is_own) {
+            let node = self.clone();
+            crate::home::on_main(move || ask(&node))
+        } else {
+            Some(ask(self))
+        }
+    }
+
+    /// What lies at this place of the screen, as far as this app knows.
+    fn hit(&self, x: f64, y: f64) -> (i32, Answer) {
+        let ask = move |node: &Ax| {
+            let mut found = std::ptr::null();
+            // SAFETY: a valid element, and the one that comes back belongs to us.
+            unsafe {
+                let status = AXUIElementCopyElementAtPosition(raw(&node.0), x as f32, y as f32, &raw mut found);
+                (status, own(found))
+            }
+        };
+        self.there(ask).unwrap_or((kAXErrorCannotComplete, None))
+    }
+
+    fn act(&self, action: &str) -> i32 {
+        let action = name(action);
+        // SAFETY: valid objects.
+        self.there(move |node| unsafe { AXUIElementPerformAction(raw(&node.0), (&raw const *action).cast()) }).unwrap_or(kAXErrorCannotComplete)
+    }
+
     /// Several attributes with one question. Those it does not have are None.
     fn ask<const N: usize>(&self, names: [&str; N]) -> std::result::Result<[Answer; N], i32> {
         let names = CFArray::from_retained_objects(&names.map(name));
-        let mut values = std::ptr::null();
-        // SAFETY: valid objects, and the list that comes back belongs to us.
-        let (status, values) = unsafe {
-            let status = AXUIElementCopyMultipleAttributeValues(raw(&self.0), (&raw const *names).cast(), 0, &raw mut values);
-            (status, own(values))
+        let ask = move |node: &Ax| {
+            let mut values = std::ptr::null();
+            // SAFETY: valid objects, and the list that comes back belongs to us.
+            unsafe {
+                let status = AXUIElementCopyMultipleAttributeValues(raw(&node.0), (&raw const *names).cast(), 0, &raw mut values);
+                (status, own(values))
+            }
         };
+        let (status, values) = self.there(ask).unwrap_or((kAXErrorCannotComplete, None));
         if status != kAXErrorSuccess {
             return Err(status);
         }
@@ -236,12 +277,16 @@ impl Ax {
     }
 
     fn list_of(&self, attribute: &str, most: u32) -> std::result::Result<Vec<Ax>, i32> {
-        let mut values = std::ptr::null();
-        // SAFETY: valid objects, and the list that comes back belongs to us.
-        let (status, values) = unsafe {
-            let status = AXUIElementCopyAttributeValues(raw(&self.0), (&raw const *name(attribute)).cast(), 0, most as isize, &raw mut values);
-            (status, own(values))
+        let attribute = name(attribute);
+        let ask = move |node: &Ax| {
+            let mut values = std::ptr::null();
+            // SAFETY: valid objects, and the list that comes back belongs to us.
+            unsafe {
+                let status = AXUIElementCopyAttributeValues(raw(&node.0), (&raw const *attribute).cast(), 0, most as isize, &raw mut values);
+                (status, own(values))
+            }
         };
+        let (status, values) = self.there(ask).unwrap_or((kAXErrorCannotComplete, None));
         match status {
             kAXErrorSuccess => Ok(values.map(list).unwrap_or_default().into_iter().filter_map(|value| ax(&Some(value))).collect()),
             status => Err(status),
@@ -258,17 +303,20 @@ impl Ax {
         let words = ["AXSearchKey", "AXDirection", "AXResultsLimit"].map(name);
         let values: [CFRetained<CFType>; 3] = [name("AXFrameSearchKey").into(), name("AXDirectionNext").into(), most.into()];
         let with = CFDictionary::<CFString, CFType>::from_slices(&words.each_ref().map(|word| &**word), &values.each_ref().map(|value| &**value));
-        let mut found = std::ptr::null();
-        // SAFETY: valid objects that live longer than the call, and what comes back belongs to us.
-        let (status, found) = unsafe {
-            let status = AXUIElementCopyParameterizedAttributeValue(
-                raw(&self.0),
-                (&raw const *name("AXUIElementsForSearchPredicate")).cast(),
-                (&raw const *with).cast(),
-                &raw mut found,
-            );
-            (status, own(found))
+        let ask = move |node: &Ax| {
+            let mut found = std::ptr::null();
+            // SAFETY: valid objects that live longer than the call, and what comes back belongs to us.
+            unsafe {
+                let status = AXUIElementCopyParameterizedAttributeValue(
+                    raw(&node.0),
+                    (&raw const *name("AXUIElementsForSearchPredicate")).cast(),
+                    (&raw const *with).cast(),
+                    &raw mut found,
+                );
+                (status, own(found))
+            }
         };
+        let (status, found) = self.there(ask)?;
         if status != kAXErrorSuccess {
             return None;
         }
@@ -285,19 +333,26 @@ impl Ax {
     }
 
     fn count(&self, attribute: &str) -> Option<u32> {
-        let mut count = 0;
-        // SAFETY: valid objects, and `count` receives one number.
-        let status = unsafe { AXUIElementGetAttributeValueCount(raw(&self.0), (&raw const *name(attribute)).cast(), &raw mut count) };
+        let attribute = name(attribute);
+        let (status, count) = self.there(move |node| {
+            let mut count = 0;
+            // SAFETY: valid objects, and `count` receives one number.
+            let status = unsafe { AXUIElementGetAttributeValueCount(raw(&node.0), (&raw const *attribute).cast(), &raw mut count) };
+            (status, count)
+        })?;
         (status == kAXErrorSuccess).then(|| u32::try_from(count).unwrap_or(u32::MAX))
     }
 
     fn actions(&self) -> Vec<Action> {
-        let mut names = std::ptr::null();
-        // SAFETY: a valid element, and the list that comes back belongs to us.
-        let names = unsafe {
-            let status = AXUIElementCopyActionNames(raw(&self.0), &raw mut names);
-            own(names).filter(|_| status == kAXErrorSuccess)
+        let ask = |node: &Ax| {
+            let mut names = std::ptr::null();
+            // SAFETY: a valid element, and the list that comes back belongs to us.
+            unsafe {
+                let status = AXUIElementCopyActionNames(raw(&node.0), &raw mut names);
+                own(names).filter(|_| status == kAXErrorSuccess)
+            }
         };
+        let names = self.there(ask).flatten();
         let known = |found: CFRetained<CFType>| {
             let found = text(&Some(found))?;
             ACTIONS.iter().find(|(_, name)| *name == found).map(|(action, _)| *action)
@@ -308,19 +363,27 @@ impl Ax {
     /// The names of everything an app tells about it. For `helios --read`, to find out how things of one kind differ.
     #[cfg(debug_assertions)]
     fn attributes(&self) -> Vec<String> {
-        let mut names = std::ptr::null();
-        // SAFETY: a valid element, and the list that comes back belongs to us.
-        let names = unsafe {
-            let status = AXUIElementCopyAttributeNames(raw(&self.0), &raw mut names);
-            own(names).filter(|_| status == kAXErrorSuccess)
+        let ask = |node: &Ax| {
+            let mut names = std::ptr::null();
+            // SAFETY: a valid element, and the list that comes back belongs to us.
+            unsafe {
+                let status = AXUIElementCopyAttributeNames(raw(&node.0), &raw mut names);
+                own(names).filter(|_| status == kAXErrorSuccess)
+            }
         };
+        let names = self.there(ask).flatten();
         names.map(list).unwrap_or_default().into_iter().filter_map(|found| text(&Some(found))).collect()
     }
 
     fn set(&self, attribute: &str, value: &CFType) -> std::result::Result<(), i32> {
+        // SAFETY: a valid object, which is held once more.
+        let (attribute, value) = (name(attribute), unsafe { CFRetained::retain(NonNull::from(value)) });
         // SAFETY: valid objects that live longer than the call.
-        let status = unsafe { AXUIElementSetAttributeValue(raw(&self.0), (&raw const *name(attribute)).cast(), raw(value)) };
-        if status == kAXErrorSuccess { Ok(()) } else { Err(status) }
+        let ask = move |node: &Ax| unsafe { AXUIElementSetAttributeValue(raw(&node.0), (&raw const *attribute).cast(), raw(&value)) };
+        match self.there(ask).unwrap_or(kAXErrorCannotComplete) {
+            kAXErrorSuccess => Ok(()),
+            status => Err(status),
+        }
     }
 }
 
@@ -378,10 +441,7 @@ fn extra_role(owner: Option<&str>, identifier: &str, has_menu: bool) -> Role {
 
 /// The identifier of the app this control belongs to.
 fn owner(node: &Ax) -> Option<String> {
-    let mut pid = 0;
-    // SAFETY: a valid element, and `pid` receives one number.
-    let status = unsafe { AXUIElementGetPid(raw(&node.0), &raw mut pid) };
-    let app = (status == kAXErrorSuccess).then(|| objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(pid))??;
+    let app = objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(node.pid()?)?;
     app.bundleIdentifier().map(|id| id.to_string())
 }
 
@@ -681,7 +741,7 @@ impl Source for Reading {
         };
         let value = get("AXValue");
         let is_switch = matches!(role, Role::Checkbox | Role::Radio | Role::Tab);
-        let mut names: Vec<_> = NAMES.iter().filter_map(|name| text(get(name))).filter(|name| !name.trim().is_empty()).collect();
+        let mut names: Vec<_> = NAMES.iter().filter_map(|name| text(get(name))).filter(|name| !name.trim().is_empty() && !tree::is_no_name(name)).collect();
         if let Some((_, name)) = WINDOW_BUTTONS.iter().find(|(known, _)| *known == subrole) {
             names = vec![name.to_string()];
         }
@@ -1306,12 +1366,7 @@ fn on_top(pid: u32, of: &Ax, window: Rect, known: &[Element]) -> (Vec<Element>, 
             if known.iter().chain(&found).any(|element| holds(element, at)) {
                 continue;
             }
-            let mut hit = std::ptr::null();
-            // SAFETY: a valid element, and the one that comes back belongs to us.
-            let hit = unsafe {
-                AXUIElementCopyElementAtPosition(raw(&app.0), at.x as f32, at.y as f32, &raw mut hit);
-                own(hit)
-            };
+            let (_, hit) = app.hit(at.x, at.y);
             // Another window of the app may lie there, and that one is read by itself or not at all.
             let Some(hit) = ax(&hit).filter(|hit| !seen.contains(hit) && lies_in(hit, of)) else { continue };
             // Before anything of it is read.
@@ -1409,14 +1464,7 @@ impl MacReader {
     /// `is_sure`: it may take a moment longer, and the answer is no guess of a browser.
     fn lies_at(&self, app: &App, point: Point, is_sure: bool) -> Result<Option<Element>> {
         let Some(root) = Ax::app(app.pid) else { return Ok(None) };
-        let ask = || {
-            let mut found = std::ptr::null();
-            // SAFETY: a valid element, and the one that comes back belongs to us.
-            unsafe {
-                let status = AXUIElementCopyElementAtPosition(raw(&root.0), point.x as f32, point.y as f32, &raw mut found);
-                (status, own(found))
-            }
-        };
+        let ask = || root.hit(point.x, point.y);
         let (mut status, mut found) = ask();
         // A browser of the Chromium kind answers the first question about a place with a guess, often the whole page or something that lies behind,
         // and looks it up meanwhile. The next answer is right, if nothing else was asked in between.
@@ -1731,6 +1779,10 @@ impl ScreenReader for MacReader {
         until_it_stands(|| self.read_once(app, limits), || crate::apps::runs(app))
     }
 
+    fn windows(&self, app: &App) -> Option<usize> {
+        Ax::app(app.pid)?.count("AXWindows").and_then(|count| usize::try_from(count).ok())
+    }
+
     fn document(&self, app: &App) -> Option<std::path::PathBuf> {
         let [window] = Ax::app(app.pid)?.ask(["AXFocusedWindow"]).ok()?;
         let [document] = ax(&window)?.ask(["AXDocument"]).ok()?;
@@ -1807,8 +1859,7 @@ impl ScreenReader for MacReader {
     fn perform(&self, element: &Element, action: Action) -> Result<()> {
         let node = native(element)?;
         let wanted = ACTIONS.iter().find(|(known, _)| *known == action).map(|(_, name)| *name).unwrap_or_default();
-        // SAFETY: valid objects.
-        let status = unsafe { AXUIElementPerformAction(raw(&node.0), (&raw const *name(wanted)).cast()) };
+        let status = node.act(wanted);
         if matches!(status, kAXErrorSuccess | kAXErrorCannotComplete) { Ok(()) } else { Err(problem(status, "")) }
     }
 
@@ -1837,12 +1888,8 @@ impl ScreenReader for MacReader {
 
     fn window_at(&self, app: &App, point: Point) -> Option<WindowThere> {
         let root = Ax::app(app.pid)?;
-        let mut found = std::ptr::null();
-        // SAFETY: a valid element, and the one that comes back belongs to us.
-        let found = unsafe {
-            let status = AXUIElementCopyElementAtPosition(raw(&root.0), point.x as f32, point.y as f32, &raw mut found);
-            own(found).filter(|_| status == kAXErrorSuccess)
-        };
+        let (status, found) = root.hit(point.x, point.y);
+        let found = found.filter(|_| status == kAXErrorSuccess);
         let mut node = ax(&found)?;
         for _ in 0..MOST_PARENTS {
             let [role, parent] = node.ask(["AXRole", "AXParent"]).ok()?;
@@ -1941,12 +1988,8 @@ impl ScreenReader for MacReader {
     fn notice_menu(&self, app: &App, near: Point) -> bool {
         // The menu begins right beside the place that was clicked, on one side or the other.
         let hit = |x: f64, y: f64| {
-            let (root, mut found) = (Ax::app(app.pid)?, std::ptr::null());
-            // SAFETY: a valid element, and the one that comes back belongs to us.
-            let mut node = unsafe {
-                let status = AXUIElementCopyElementAtPosition(raw(&root.0), (near.x + x) as f32, (near.y + y) as f32, &raw mut found);
-                ax(&own(found).filter(|_| status == kAXErrorSuccess))?
-            };
+            let (status, found) = Ax::app(app.pid)?.hit(near.x + x, near.y + y);
+            let mut node = ax(&found.filter(|_| status == kAXErrorSuccess))?;
             for _ in 0..4 {
                 let [role, parent] = node.ask(["AXRole", "AXParent"]).ok()?;
                 if text(&role).as_deref() == Some("AXMenu") {
@@ -1974,8 +2017,7 @@ impl ScreenReader for MacReader {
         if u32::try_from(pid) != Ok(app.pid) {
             return false;
         }
-        // SAFETY: valid objects.
-        let is_raised = unsafe { AXUIElementPerformAction(raw(&window.0), (&raw const *name("AXRaise")).cast()) } == kAXErrorSuccess;
+        let is_raised = window.act("AXRaise") == kAXErrorSuccess;
         // With this it becomes the window that the app calls its own. A panel takes no such thing, and whoever asks looks for that.
         let _ = window.set("AXMain", CFBoolean::new(true));
         is_raised
@@ -1983,19 +2025,14 @@ impl ScreenReader for MacReader {
 
     fn raise(&self, app: &App, point: Point) -> bool {
         let Some(root) = Ax::app(app.pid) else { return false };
-        let mut found = std::ptr::null();
-        // SAFETY: a valid element, and the one that comes back belongs to us.
-        let found = unsafe {
-            let status = AXUIElementCopyElementAtPosition(raw(&root.0), point.x as f32, point.y as f32, &raw mut found);
-            own(found).filter(|_| status == kAXErrorSuccess)
-        };
+        let (status, found) = root.hit(point.x, point.y);
+        let found = found.filter(|_| status == kAXErrorSuccess);
         let mut node = ax(&found);
         for _ in 0..MOST_PARENTS {
             let Some(here) = node else { break };
             let Ok([role, parent]) = here.ask(["AXRole", "AXParent"]) else { break };
             if text(&role).as_deref() == Some("AXWindow") {
-                // SAFETY: valid objects.
-                return unsafe { AXUIElementPerformAction(raw(&here.0), (&raw const *name("AXRaise")).cast()) } == kAXErrorSuccess;
+                return here.act("AXRaise") == kAXErrorSuccess;
             }
             node = ax(&parent);
         }

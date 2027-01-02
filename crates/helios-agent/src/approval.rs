@@ -119,6 +119,9 @@ impl Request {
             Category::NewApp => "You did not mention it.",
             Category::Nothing => "You want to be asked before every step.",
             Category::Unknown if self.assessment.rule == crate::screen::UNSEEN_NUMBER => "Helios has not seen this number anywhere. Is it right?",
+            Category::Unknown if self.assessment.rule == crate::screen::WHOLE_FOLDER => {
+                "No file is chosen. This opens a whole folder, and it may take the place of what you have open."
+            }
             Category::Unknown if self.assessment.rule == crate::act::DOUBTS => "It may be hard to take back.",
             Category::Unknown => "Helios could not find out what this does.",
             _ => "",

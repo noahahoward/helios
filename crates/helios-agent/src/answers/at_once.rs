@@ -1158,11 +1158,16 @@ impl Answers {
                     None => {}
                 }
             }
-            if let Some(actions) = bound(seat, planned) {
+            // It may only be a moment until it is on, so this is asked for as long as everything is waited for.
+            let off = if let Planned::Click(label) = planned { seat.is_off(label) } else { None };
+            if let Some(actions) = bound(seat, planned).filter(|_| off.is_none()) {
                 break actions;
             }
             if is_in_vain(began.elapsed(), still.as_ref().map(|(_, since)| since.elapsed()), seat.was_missed(&planned.words())) {
                 seat.missed(planned.words());
+                if let Some(why) = off {
+                    return Ok((format!("looked for {}", planned.words()), why, false));
+                }
                 return Ok((
                     format!("looked for {}", planned.words()),
                     match planned.target().and_then(|name| seat.where_stood(name)) {

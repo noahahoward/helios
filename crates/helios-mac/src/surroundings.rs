@@ -69,25 +69,22 @@ impl Surroundings for MacSurroundings {
         unsafe { IsSecureEventInputEnabled() != 0 }
     }
 
+    /// By where the program lies: nobody can put anything there, and a name could be borrowed.
+    fn draws_file_pickers(&self, pid: u32) -> bool {
+        const LIES_IN: &str = "/System/Library/Frameworks/AppKit.framework/";
+        const IS: &str = "com.apple.appkit.xpc.openAndSavePanelService";
+        let path = i32::try_from(pid).ok().and_then(crate::caller::path_of);
+        path.is_some_and(|path| path.starts_with(LIES_IN) && path.file_name().is_some_and(|name| name == IS))
+    }
+
     fn owner_at(&self, point: Point) -> Option<u32> {
-        let (mut element, mut pid) = (std::ptr::null(), 0);
-        // SAFETY: asks the whole screen, so it finds what really lies in front. Both elements are let go once.
-        unsafe {
-            let screen = AXUIElementCreateSystemWide();
-            if screen.is_null() {
-                return None;
-            }
-            let hit = AXUIElementCopyElementAtPosition(screen, point.x as f32, point.y as f32, &raw mut element);
-            let known = hit == kAXErrorSuccess && !element.is_null() && AXUIElementGetPid(element, &raw mut pid) == kAXErrorSuccess;
-            if !element.is_null() {
-                CFRelease(element);
-            }
-            CFRelease(screen);
-            if !known {
-                return None;
-            }
+        // If a window of Helios lies there, Helios asks itself.
+        let is_own = |(pid, frame, _): &(i32, Rect, i32)| crate::home::is_own(*pid) && frame.contains(point);
+        if crate::capture::to_be_seen().is_none_or(|windows| windows.iter().any(is_own)) {
+            crate::home::on_main(move || owner_at(point))?
+        } else {
+            owner_at(point)
         }
-        u32::try_from(pid).ok()
     }
 
     fn display_at(&self, point: Point) -> Option<Rect> {
@@ -113,6 +110,28 @@ impl Surroundings for MacSurroundings {
 /// The languages the user has set for this Mac, the first one first, like "en-US".
 pub fn languages() -> Vec<String> {
     autoreleasepool(|_| NSLocale::preferredLanguages().iter().map(|language| language.to_string()).collect())
+}
+
+/// The process to which belongs what lies in front at this place.
+fn owner_at(point: Point) -> Option<u32> {
+    let (mut element, mut pid) = (std::ptr::null(), 0);
+    // SAFETY: asks the whole screen, so it finds what really lies in front. Both elements are let go once.
+    unsafe {
+        let screen = AXUIElementCreateSystemWide();
+        if screen.is_null() {
+            return None;
+        }
+        let hit = AXUIElementCopyElementAtPosition(screen, point.x as f32, point.y as f32, &raw mut element);
+        let known = hit == kAXErrorSuccess && !element.is_null() && AXUIElementGetPid(element, &raw mut pid) == kAXErrorSuccess;
+        if !element.is_null() {
+            CFRelease(element);
+        }
+        CFRelease(screen);
+        if !known {
+            return None;
+        }
+    }
+    u32::try_from(pid).ok()
 }
 
 #[cfg(test)]

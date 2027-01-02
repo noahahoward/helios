@@ -1034,3 +1034,107 @@ fn a_field_of_several_lines_in_a_page_is_written_into_by_keys() {
     b.act(write("e1", "one\ntwo", true)).unwrap();
     assert!(typed(&b).iter().all(|line| !line.starts_with("text ")) && b.screen.log().iter().any(|did| did.starts_with("set Message")), "{:?}", b.screen.log());
 }
+
+/// The window in which files are chosen is drawn by the system for every app. No file could be clicked there, in no app at all.
+#[test]
+fn a_file_is_clicked_in_a_picker_that_the_system_draws_and_in_nothing_else_that_is_not_the_apps() {
+    let file = || Element { actions: vec![], file: Some("/home/Desktop/list.txt".into()), ..control(Role::Image, "list.txt", 0) };
+    let clicks = |b: &Bench| b.input.log().iter().filter(|line| line.contains("left down")).count();
+    // Who draws it, whether the system says that this one draws pickers, and what really lies there.
+    let said = |label: &str| Some(Element { role: Role::SeenText, label: label.into(), ..file() });
+    let all = [
+        (77, Some(77), None, true),
+        // What the app lists as a picture, the system tells of as the words in one: seen in TextEdit.
+        (77, Some(77), said("list.txt"), true),
+        (77, Some(77), said("other.txt"), false),
+        (77, None, None, false),
+        (78, Some(77), None, false),
+        (77, Some(77), Some(control(Role::Button, "Allow", 0)), false),
+    ];
+    for (owner, picker, lies_there, is_clicked) in all {
+        let mut b = Bench::new(vec![file()]);
+        {
+            let mut world = b.screen.world();
+            (world.owner, world.picker, world.lies_there) = (Some(owner), picker, lies_there.clone());
+        }
+        let outcome = b.act(click("e1"));
+        assert_eq!(clicks(&b), usize::from(is_clicked), "{owner} {picker:?} {:?}: {:?}", lies_there.map(|one| one.label), outcome.map(|outcome| outcome.line));
+    }
+}
+
+/// The user had spoken from Finder, another app was in front by then, and nobody noticed that the file had long been open: eight seconds were waited out.
+#[test]
+fn an_opened_file_is_noticed_whatever_was_in_front_before() {
+    let app = |pid: u32, name: &str| App { pid, id: AppId(name.into()), name: name.into() };
+    let file = std::env::temp_dir().join(format!("helios-opened-{}.txt", std::process::id()));
+    std::fs::write(&file, "milk").unwrap();
+    // Another app comes up with it, or the one that was in front already shows it now.
+    for (number, comes_up) in [app(60, "Editor"), app(50, "Notes")].into_iter().enumerate() {
+        let mut b = Bench::new(vec![control(Role::Button, "Bold", 0)]);
+        b.answers(Answer::Once);
+        b.screen.world().front = app(50, "Notes");
+        let (front, title) = (comes_up.clone(), file.file_name().unwrap().to_string_lossy().into_owned());
+        b.screen.on_press("open file", move |world| {
+            (world.front, world.tree.app) = (front.clone(), front.clone());
+            world.tree.window.as_mut().unwrap().title = title.clone();
+        });
+        let start = Instant::now();
+        let outcome = b.act(Action::OpenPath(file.to_string_lossy().into_owned())).unwrap();
+        assert!(start.elapsed() < Duration::from_secs(3), "{number}: {:?} {}", start.elapsed(), outcome.line);
+        assert_eq!((outcome.verdict, b.work.app.pid), (Verdict::Confirmed, comes_up.pid), "{number}: {}", outcome.line);
+    }
+    std::fs::remove_file(file).unwrap();
+}
+
+/// The user goes to another app while the file is being opened. That app does not show it, and the work does not move there.
+#[test]
+fn a_file_that_is_opened_takes_the_work_to_no_app_that_does_not_show_it() {
+    let app = |pid: u32, name: &str| App { pid, id: AppId(name.into()), name: name.into() };
+    let file = std::env::temp_dir().join(format!("helios-not-shown-{}.txt", std::process::id()));
+    std::fs::write(&file, "milk").unwrap();
+    let mut b = Bench::new(vec![control(Role::Button, "Bold", 0)]);
+    b.answers(Answer::Once);
+    let own = b.work.app.pid;
+    b.screen.world().front = app(50, "Notes");
+    b.screen.on_press("open file", move |world| {
+        world.front = app(60, "Chat");
+        world.tree.window.as_mut().unwrap().title = "Anna".into();
+    });
+    let outcome = b.act(Action::OpenPath(file.to_string_lossy().into_owned()));
+    std::fs::remove_file(file).unwrap();
+    assert_eq!(b.work.app.pid, own, "{:?}", outcome.map(|outcome| outcome.line));
+}
+
+/// "list.txt" is not open because "shopping list.txt" is. Nothing may be called done for that.
+#[test]
+fn a_window_of_another_file_with_a_similar_name_is_not_this_file() {
+    let shows = |title: &str, file: &str| crate::act::is_title_of(title, std::path::Path::new("/somewhere").join(file).as_path());
+    for (title, file) in [
+        ("shopping list.txt", "shopping list.txt"),
+        ("Shopping List", "shopping list.txt"),
+        ("shopping list — Edited", "shopping list.txt"),
+        ("shopping list.txt — Edited", "shopping list.txt"),
+        ("march.pdf – Page 1 of 3", "march.pdf"),
+        ("march.pdf (page 1 of 3)", "march.pdf"),
+        ("notes.md - Editor", "notes.md"),
+        ("● notes.md — project", "notes.md"),
+        ("*notes.md - Notepad", "notes.md"),
+        ("report - final.txt", "report - final.txt"),
+    ] {
+        assert!(shows(title, file), "{title:?} shows {file:?}");
+    }
+    for (title, file) in [
+        ("shopping list.txt", "list.txt"),
+        ("shopping list 2.txt", "shopping list.txt"),
+        ("shopping list 2", "shopping list.txt"),
+        ("Calendar", "a.txt"),
+        ("report.docx", "report.txt"),
+        ("report - final.txt", "report.txt"),
+        ("notes - report.txt", "report.txt"),
+        ("Desktop", "shopping list.txt"),
+        ("", "shopping list.txt"),
+        ("anything", ""),
+    ] {
+        assert!(!shows(title, file), "{title:?} is not {file:?}");
+    }
+}
