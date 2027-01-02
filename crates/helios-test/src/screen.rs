@@ -257,6 +257,25 @@ impl FakeScreen {
     pub fn log(&self) -> Vec<String> {
         std::mem::take(&mut self.world().log)
     }
+    /// A click at this place presses the button of an app that lies there. What is in a page is pressed by its name, and here the tests say themselves what comes of a click.
+    pub fn is_clicked(&self, at: Point) {
+        let mut world = self.world();
+        let lies_there = {
+            let uppermost = world.uppermost(at).map_or(world.tree.elements.as_slice(), |(_, _, elements)| elements);
+            let is_it = |element: &&Element| {
+                element.frame.contains(at)
+                    && !element.in_page
+                    && matches!(element.role, Role::Button | Role::Popup | Role::Image)
+                    && element.actions.contains(&Action::Press)
+                    && !element.states.contains(&State::Disabled)
+            };
+            uppermost.iter().find(is_it).cloned()
+        };
+        if let Some(element) = lies_there {
+            world.log.push(format!("press {}", called(&element)).to_lowercase());
+            world.press(name(&element));
+        }
+    }
     pub fn on_press(&self, name: &str, change: impl FnMut(&mut World) + Send + 'static) {
         self.world().on_press.push((name.into(), Box::new(change)));
     }

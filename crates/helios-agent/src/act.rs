@@ -125,8 +125,6 @@ pub struct Work {
     leaves: Option<(String, String)>,
     /// The user was asked about something in this task.
     pub has_asked: bool,
-    /// Apps in which a press by name has done nothing and a real click has worked. There the mouse is used at once.
-    wants_mouse: HashSet<AppId>,
     /// Apps in which a drag has moved nothing. There the press lasts a while first, for what is picked up only then.
     pub(crate) wants_hold: HashSet<AppId>,
     /// The model thinks that the action it is about to do may be hard to take back. It can add a question by that, and never lift one.
@@ -158,7 +156,6 @@ impl Work {
             refused: vec![],
             leaves: None,
             has_asked: false,
-            wants_mouse: HashSet::new(),
             wants_hold: HashSet::new(),
             has_doubts: false,
             is_for_program: false,
@@ -946,21 +943,17 @@ impl Hand {
                 self.weigh_drag(work, &now, outcome, stop)?;
             }
         }
-        // Some apps, such as GarageBand, say yes to a press by name and do nothing. Then it is clicked like a person would do it.
-        // What was pressed in one window may show in another one. Then it has done something, and a second press would undo it or do it twice.
-        let moved_beside = outcome.as_ref().is_ok_and(|outcome| outcome.verdict == Verdict::NoEffect && Seen::of(&outcome.scene).others != before.others);
-        if let (true, Ok(outcome)) = (moved_beside, &mut outcome) {
-            outcome.line += ". Something in another window has changed, though: look before you do it again";
-        }
-        if first.level == Level::Low
-            && !moved_beside
-            && outcome.as_ref().is_ok_and(|outcome| outcome.verdict == Verdict::NoEffect && !outcome.scene.is_closed)
-            && !work.wants_mouse.contains(&work.app.id)
-            && self.may_click_instead(&now, &action)
-            && self.arbiter.epoch() == epoch
+        // What was pressed in one window may show in another one. Nothing is pressed twice by itself, and the model has to know that it may have worked.
+        if let Ok(outcome) = &mut outcome
+            && outcome.verdict == Verdict::NoEffect
+            && matches!(action, Action::Click(_))
         {
-            self.signal.check(stop)?;
-            outcome = self.clicks_instead(work, &now, &action, &step.expect, (&before, front, leaves_menu), (epoch, stop));
+            let moved_beside = Seen::of(&outcome.scene).others != before.others;
+            outcome.line += if moved_beside {
+                ". Something in another window has changed, though: look before you do it again"
+            } else {
+                ". It was pressed, and may have worked without showing it: press it again only if that could do no harm"
+            };
         }
         if let (Ok(outcome), Action::Click(on)) = (&mut outcome, &action)
             && outcome.verdict == Verdict::Unexpected
@@ -1204,8 +1197,7 @@ impl Hand {
         match action {
             Action::Click(_) => {
                 let element = element.ok_or_else(gone)?;
-                if work.wants_mouse.contains(&work.app.id)
-                    && self.may_click_instead(scene, action)
+                if self.is_clicked_for_real(work, scene, action)
                     && let Some(at) = self.stands_free(work, element)?
                 {
                     return self.fingers.click(at, false, 1, self.puts_back(), epoch);
@@ -1439,37 +1431,20 @@ impl Hand {
         }
     }
 
-    /// A button of an app itself that can be pressed by name and seen. Not in a page, where a press by name is a click. And nothing that is on or off: if the
-    /// first press did work and nobody could see it, the second would undo it.
-    fn may_click_instead(&self, scene: &Scene, action: &Action) -> bool {
+    /// A button of an app itself, in the window in front. Some apps, such as GarageBand, say yes to a press by name and do nothing, and nobody can tell that from a
+    /// press that worked and shows nothing. So it is clicked like a person would do it, and once: a second try could put two things into the basket.
+    /// By name are pressed: what is in a page, where that is a click; the buttons of a browser; and what is not in front, so that it stays where it is.
+    fn is_clicked_for_real(&self, work: &Work, scene: &Scene, action: &Action) -> bool {
         let Action::Click(on) = action else { return false };
+        let is_in_front = || self.apps.front().is_some_and(|front| front.pid == work.app.pid);
         scene.element(on).is_some_and(|element| {
-            let is_named_like_a_switch = element.label.to_lowercase().split(|sign: char| !sign.is_alphabetic()).any(|word| {
-                matches!(
-                    word,
-                    "play"
-                        | "pause"
-                        | "mute"
-                        | "unmute"
-                        | "record"
-                        | "stop"
-                        | "next"
-                        | "previous"
-                        | "skip"
-                        | "undo"
-                        | "redo"
-                        | "toggle"
-                        | "show"
-                        | "hide"
-                        | "turn"
-                )
-            });
             matches!(element.role, Role::Button | Role::Popup | Role::Image)
                 && !element.in_page
                 && element.visible.is_some()
                 && element.actions.contains(&Native::Press)
-                && !element.states.iter().any(|state| matches!(state, State::On | State::Off | State::Selected))
-                && !is_named_like_a_switch
+                && !scene.is_turned()
+                && Group::of(&work.app.id.0) != Some(Group::Browser)
+                && is_in_front()
         })
     }
 
@@ -1481,44 +1456,6 @@ impl Hand {
             Err(problem) if work.came_up.get() || problem.code == ErrorCode::Stopped => Err(problem),
             Err(_) => Ok(None),
         }
-    }
-
-    /// Only if the window is still exactly what it was before the press.
-    fn clicks_instead(
-        &self,
-        work: &mut Work,
-        scene: &Scene,
-        action: &Action,
-        expect: &str,
-        before: (&Seen, Option<u32>, bool),
-        (epoch, stop): (Epoch, StopToken),
-    ) -> Result<Outcome> {
-        let mut now = self.again(work, scene)?;
-        work.in_window.set(in_window(&now, action));
-        // A window that is not the active one, or lies under another one of its app, is raised first and looked at anew.
-        let there = match moved(scene, &now, action) {
-            Some(Action::Click(on)) => now.element(&on).and_then(Scene::middle),
-            _ => None,
-        };
-        if there.is_some_and(|at| self.window_to_front(work, Some(at)).is_err()) && work.came_up.replace(false) {
-            now = self.again(work, scene)?;
-            work.in_window.set(in_window(&now, action));
-        }
-        let same = moved(scene, &now, action).filter(|_| Seen::of(&now) == *before.0);
-        let Some(same @ Action::Click(on)) = &same else { return self.look(work, action, expect, before, stop) };
-        let element = now.element(on).ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;
-        // Something else may lie there by now, or the rules may say something else to it. Then it stays with the press that has done nothing.
-        if self.judge(work, &now, same)?.level == Level::Low
-            && self.may_click_instead(&now, same)
-            && let Some(at) = self.stands_free(work, element)?
-        {
-            self.fingers.click(at, false, 1, self.puts_back(), epoch)?;
-        }
-        let outcome = self.look(work, action, expect, before, stop)?;
-        if matches!(outcome.verdict, Verdict::Confirmed | Verdict::Unexpected) {
-            work.wants_mouse.insert(work.app.id.clone());
-        }
-        Ok(outcome)
     }
 
     fn click(&self, work: &Work, element: &Element, right: bool, times: u8, epoch: Epoch) -> Result<()> {

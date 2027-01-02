@@ -152,6 +152,8 @@ impl Bench {
         }
         let approvals = Approvals::new(signal.clone());
         let input = Arc::new(FakeInput::at(Point { x: 5.0, y: 5.0 }));
+        let under = screen.clone();
+        input.lands_on(move |at| under.is_clicked(at));
         let hand = Hand {
             cursor: None,
             reader: screen.clone(),
@@ -3041,9 +3043,9 @@ fn a_plan_that_wants_to_drag_goes_the_slower_way() {
     let asked = b.asked();
     // Once for the plan, then the slower way: the drag is not passed over, and it does not end the order.
     assert!(asked.len() >= 2 && asked[0].contains("whatever is to be dragged") && !asked[1].contains("whatever is to be dragged"), "{asked:?}");
-    assert!(b.input.log().iter().any(|line| line.starts_with("move ")), "what came before is done: {:?}", b.input.log());
-    let place = b.screen.world().tree.elements[3].frame.center();
-    assert!(!b.input.log().contains(&format!("move {} {}", place.x, place.y)), "nothing after it is done: {:?}", b.input.log());
+    let log = b.screen.log();
+    assert!(log.contains(&"press bold".to_string()), "what came before is done: {log:?}");
+    assert!(!log.iter().any(|line| line.contains("italic")), "nothing after it is done: {log:?}");
 }
 #[path = "windows_tests.rs"]
 mod windows;

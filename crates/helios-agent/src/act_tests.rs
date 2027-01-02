@@ -26,6 +26,8 @@ impl Bench {
         let screen = FakeScreen::new(TEXTEDIT, "TextEdit", elements);
         let (arbiter, signal) = (Arbiter::default(), StopSignal::default());
         let input = Arc::new(FakeInput::at(Point { x: 5.0, y: 5.0 }));
+        let under = screen.clone();
+        input.lands_on(move |at| under.is_clicked(at));
         let fingers = Arc::new(Fingers::new(input.clone(), arbiter.clone()));
         let approvals = Approvals::new(signal.clone());
         let is_answered = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -102,7 +104,11 @@ fn acts_and_tells_what_has_happened() {
     b.screen.on_press("Bold", |world| world.find("Wrap").unwrap().states.push(State::On));
     let outcome = b.act(click("e1")).unwrap();
     assert_eq!((outcome.verdict, outcome.line.as_str()), (Verdict::Confirmed, "confirmed: \"Wrap\" is new or has changed"));
-    assert_eq!((b.screen.log(), b.input.log()), (vec!["press bold".to_string()], vec![]), "the pointer of the user stays where it is");
+    assert_eq!(
+        (b.screen.log(), b.input.log()),
+        (vec!["press bold".to_string()], ["move 70 30", "left down", "left up"].map(String::from).to_vec()),
+        "clicked once, like a person"
+    );
     let outcome = b.expecting(click("e1"), "Saved").unwrap();
     assert_eq!(outcome.verdict, Verdict::Unexpected, "{}", outcome.line);
 }
@@ -160,8 +166,8 @@ fn the_pointer_goes_along() {
     b.screen.on_press("Bold", |world| world.tree.elements.push(control(Role::Button, "Italic", 3)));
     b.act(click("e1")).unwrap();
     let log = b.input.log();
-    assert_eq!((log.last().map(String::as_str), b.screen.log().contains(&"press bold".into())), (Some("move 70 30"), true), "{log:?}");
-    assert!(log.len() > 2 && log.iter().all(|line| line.starts_with("move")), "it glides, and the app is pressed without a click: {log:?}");
+    assert_eq!((log.last().map(String::as_str), b.screen.log().contains(&"press bold".into())), (Some("left up"), true), "{log:?}");
+    assert!(log.len() > 4 && log.iter().filter(|line| line.contains("down")).count() == 1, "it glides there and clicks once: {log:?}");
     // Keys have no place.
     b.act(press("cmd+s")).unwrap();
     assert!(b.input.log().iter().all(|line| !line.starts_with("move")));
@@ -339,7 +345,9 @@ fn finds_a_control_that_has_moved() {
     let mut b = Bench::new(vec![control(Role::Button, "Bold", 0), control(Role::Button, "Italic", 1)]);
     b.screen.before_read(2, |world| {
         world.tree.elements.insert(0, control(Role::Text, "New line", 0));
-        world.find("Italic").unwrap().frame.y += 100.0;
+        let italic = world.find("Italic").unwrap();
+        italic.frame.y += 100.0;
+        italic.visible = Some(italic.frame);
     });
     b.act(click("e2")).unwrap();
     assert_eq!(b.screen.log(), ["press italic"]);
@@ -893,20 +901,12 @@ fn waiting_for_a_page_ends_with_a_stop() {
 /// Seen in GarageBand: the + for a new track says yes to a press by name, and nothing happens. A person would simply click it.
 #[test]
 fn a_button_that_ignores_a_press_by_name_is_clicked_for_real() {
-    let clicks = |b: &Bench| b.input.log().iter().filter(|line| line.contains("down")).count();
-    let presses = |b: &Bench| b.screen.log().iter().filter(|line| line.starts_with("press")).count();
     let mut b = Bench::new(vec![control(Role::Button, "Add Tracks", 0), control(Role::Button, "Library", 2)]);
     let screen = b.screen.clone();
-    b.input.on_click(move || {
-        let mut world = screen.world();
-        let place = u16::try_from(world.tree.elements.len()).unwrap();
-        world.tree.elements.push(control(Role::Button, &format!("New {place}"), place));
-    });
+    b.input.on_click(move || screen.world().tree.elements.push(control(Role::Button, "New", 2)));
     let outcome = b.act(click("e1")).unwrap();
-    assert_eq!((outcome.verdict, presses(&b), clicks(&b)), (Verdict::Confirmed, 1, 1), "{}", outcome.line);
-    // From then on the mouse is used at once in this app.
-    let outcome = b.act(click("e2")).unwrap();
-    assert_eq!((outcome.verdict, presses(&b), clicks(&b)), (Verdict::Confirmed, 0, 1), "{}", outcome.line);
+    let clicks = b.input.log().iter().filter(|line| line.contains("down")).count();
+    assert_eq!((outcome.verdict, b.screen.log(), clicks), (Verdict::Confirmed, vec![], 1), "{}", outcome.line);
 }
 
 /// A click goes to a place. If something else of the same app lies over the button, that would get it.
@@ -920,23 +920,31 @@ fn a_real_click_never_hits_what_lies_over_the_button() {
     assert_eq!(b.screen.log().iter().filter(|line| line.starts_with("press")).count(), 1, "the press by name went to the right one");
 }
 
-/// What may have worked without showing it is not done a second time, and neither is anything that asks.
+/// Seen with a palette that shows nothing: it was pressed by name, nobody could see that it had worked, and it was clicked as well. Two in the basket.
 #[test]
-fn nothing_that_may_have_worked_is_clicked_once_more() {
-    let clicks = |b: &Bench| b.input.log().iter().filter(|line| line.contains("down")).count();
-    for element in [
-        control(Role::Button, "Play", 0),
-        control(Role::Button, "Next track", 0),
-        Element { actions: vec![Native::Press], ..control(Role::Checkbox, "Metronome", 0) },
-        Element { states: vec![State::On], ..control(Role::Button, "Cycle", 0) },
-        Element { in_page: true, page: "https://a.example/".into(), actions: vec![Native::Press], ..control(Role::Link, "News", 0) },
+fn what_shows_nothing_is_still_pressed_only_once() {
+    let page = |element: Element| Element { in_page: true, page: "https://a.example/".into(), ..element };
+    let can = |element: Element| Element { actions: vec![Native::Press], ..element };
+    for (element, clicks) in [
+        (control(Role::Button, "Add to order", 0), 1),
+        (control(Role::Button, "+", 0), 1),
+        (control(Role::Button, "Play", 0), 1),
+        (Element { states: vec![State::On], ..control(Role::Button, "Cycle", 0) }, 1),
+        (can(control(Role::Checkbox, "Metronome", 0)), 0),
+        (page(can(control(Role::Button, "Add to basket", 0))), 0),
     ] {
         let mut b = Bench::new(vec![element.clone()]);
-        assert_eq!((b.act(click("e1")).unwrap().verdict, clicks(&b)), (Verdict::NoEffect, 0), "{}", element.label);
+        b.answers(Answer::Once);
+        assert_eq!(b.act(click("e1")).unwrap().verdict, Verdict::NoEffect, "{}", element.label);
+        let pressed = b.screen.log().iter().filter(|line| line.starts_with("press")).count();
+        let clicked = b.input.log().iter().filter(|line| line.contains("left down")).count();
+        assert_eq!((pressed, clicked), (1, clicks), "{}", element.label);
     }
-    let mut b = Bench::new(vec![control(Role::Button, "Send", 0)]);
-    b.answers(Answer::Once);
-    assert_eq!((b.act(click("e1")).unwrap().verdict, clicks(&b)), (Verdict::NoEffect, 0), "the user has said yes to one of them");
+    // One that is covered by another app stays covered, and is pressed by its name.
+    let mut b = Bench::new(vec![control(Role::Button, "Louder", 0)]);
+    b.screen.world().front = App { pid: 50, id: AppId("other".into()), name: "Notes".into() };
+    b.act(click("e1")).unwrap();
+    assert_eq!((b.screen.log(), b.input.log()), (vec!["press louder".to_string()], vec![]));
 }
 
 fn code_page() -> Vec<Element> {

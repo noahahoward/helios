@@ -57,6 +57,7 @@ struct State {
     pull: Option<(usize, usize, f64)>,
     then: Option<(usize, Box<dyn FnOnce() + Send>)>,
     on_click: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
+    lands: Option<std::sync::Arc<dyn Fn(Point) + Send + Sync>>,
     on_drag: Option<std::sync::Arc<Drags>>,
     on_line: Option<std::sync::Arc<Lines>>,
     /// Where the left button went down, as long as it is.
@@ -111,6 +112,11 @@ impl FakeInput {
     /// Runs whenever the left button goes down.
     pub fn on_click(&self, run: impl Fn() + Send + Sync + 'static) {
         self.state().on_click = Some(std::sync::Arc::new(run));
+    }
+
+    /// What a click does to the screen: whatever lies there is pressed, as on a real one. `on_click` comes in its place.
+    pub fn lands_on(&self, run: impl Fn(Point) + Send + Sync + 'static) {
+        self.state().lands = Some(std::sync::Arc::new(run));
     }
 
     /// Runs with every movement while the left button is held, and once more when it is let go.
@@ -194,6 +200,14 @@ impl Input for FakeInput {
         let on_click = self.state().on_click.clone().filter(|_| down && what == Held::Left);
         if let Some(run) = on_click {
             run();
+        } else if down && what == Held::Left {
+            let (lands, pointer) = {
+                let state = self.state();
+                (state.lands.clone(), state.pointer)
+            };
+            if let Some(run) = lands {
+                run(pointer);
+            }
         }
         Ok(())
     }

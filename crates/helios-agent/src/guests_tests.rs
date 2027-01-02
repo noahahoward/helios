@@ -175,6 +175,8 @@ impl Bench {
         let (signal, arbiter) = (StopSignal::default(), Arbiter::default());
         let feed = FakeFeed::new();
         let input = Arc::new(FakeInput::at(Point { x: 5.0, y: 5.0 }));
+        let under = screen.clone();
+        input.lands_on(move |at| under.is_clicked(at));
         let eyes = sees.then(|| crate::Eyes::new(feed.clone(), Arc::new(permissions.clone()), &arbiter, &signal));
         let approvals = Approvals::new(signal.clone());
         let hand = Hand {
