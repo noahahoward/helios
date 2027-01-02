@@ -9,9 +9,11 @@ use crate::{
 use helios_platform::window::Area;
 
 /// So many steps in one call. Longer ones are better looked at in between.
-const MOST_STEPS: usize = 8;
+const MOST_STEPS: usize = 20;
 /// Letters of a page in one answer.
 const MOST_OF_A_PAGE: usize = 20_000;
+/// Stands for the search of the web among the hosts.
+const SEARCH: &str = "the search of the web";
 /// Letters of a new file. The card shows all of them.
 const MOST_WRITTEN: usize = tools::MOST_WRITTEN;
 const NO_SUCH_FILE: &str = "There is no file with that number. Use find_files first.";
@@ -53,22 +55,66 @@ impl Call<'_> {
         }
         let left = all.len() - lines.len();
         if left > 0 {
-            lines.push(format!("The other {left} were not done. Look again before you go on."));
+            lines.push(format!("The other {left} were not done."));
         }
-        Ok(vec![Out::Text(lines.join("\n"))])
+        let news = self.news(name).unwrap_or_default();
+        Ok(vec![Out::Text(lines.join("\n") + &news)])
     }
 
-    /// The window as it is now, for the step that comes next. Nothing of it goes out to the program.
-    fn look_again(&mut self, name: &str) -> Result<(), String> {
+    /// The window as it is now, without a picture.
+    pub(super) fn look_again(&mut self, name: &str) -> Result<String, String> {
         let app = self.running(Some(name))?;
         self.may_see(&app)?;
         self.wait_clear()?;
         let screen = self.screen();
         let mut seat = Seat::new(&screen, outside(app));
         seat.swap(&mut self.inner.kept);
-        let looked = seat.look(&|_| (), self.token).map(|_| ()).map_err(said);
+        let looked = seat.look(&|_| (), self.token).map_err(said);
         seat.swap(&mut self.inner.kept);
         looked
+    }
+
+    /// What the web says, by the search that runs on this Mac. The words leave it, so the user is asked once in a connection, and again when they hold
+    /// something the program was shown or when it becomes much.
+    pub(super) fn search_web(&mut self, args: &Args) -> Told {
+        args.only(&["words"])?;
+        let words = args.needed("words", 200)?.trim();
+        let hands = self.parts().hands.clone().ok_or("Searching the web is not possible here.")?;
+        let carries = {
+            let read = lock(&self.guests.read);
+            let (shown, joined) = (words.to_lowercase(), words.to_lowercase().chars().filter(|sign| sign.is_alphanumeric()).collect::<String>());
+            read.private.holds_known(&shown, &read.gone, "") || read.private.is_hidden_in(&joined, &read.gone)
+        };
+        let sent = self.inner.hosts.get(SEARCH).copied();
+        if self.approvals().asks_always() || carries || sent.is_none_or(|sent| sent + words.len() > MOST_SENT) {
+            self.says("asking to search the web");
+            let mut facts = vec![Fact { name: "Words", value: words.into() }];
+            if !carries {
+                facts.push(Fact { name: "Then also", value: "more searches without asking, while it is connected. They can carry what it has seen".into() });
+            }
+            let card = Request {
+                task: self.inner.kept.work.task.clone(),
+                assessment: Assessment { level: Level::Ask, category: Category::Files, rule: "Search the web", always_asks: true, takes_a_hand: false },
+                app: AppId(String::new()),
+                app_name: "the web".into(),
+                in_web_page: false,
+                host: None,
+                facts,
+                typed: None,
+            };
+            self.asks("search".into(), card)?;
+            if !carries {
+                self.inner.hosts.insert(SEARCH.into(), 0);
+            }
+        }
+        if let Some(sent) = self.inner.hosts.get_mut(SEARCH) {
+            *sent += words.len();
+        }
+        lock(&self.guests.read).gone.add(words);
+        self.says(&format!("searching the web for {}", short(words)));
+        let (signal, token) = (self.seated.signal.clone(), self.token);
+        let found = hands.search(words, &move || !signal.is_tripped(token)).map_err(|problem| problem.message())?;
+        Ok(vec![Out::Text(found)])
     }
 
     /// The text of the whole page in front, also of what is scrolled out of sight.
@@ -269,6 +315,6 @@ fn clean_lines(text: &str) -> String {
     text.lines().map(clean).collect::<Vec<_>>().join("\n")
 }
 
-fn text_of(all: &[Out]) -> String {
+pub(super) fn text_of(all: &[Out]) -> String {
     all.iter().filter_map(|one| if let Out::Text(text) = one { Some(text.as_str()) } else { None }).collect::<Vec<_>>().join(" ")
 }

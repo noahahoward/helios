@@ -7,7 +7,6 @@ use helios_platform::{
     window::Area,
 };
 
-const ACTIONS: [&str; 11] = ["click", "double_click", "right_click", "type", "press", "scroll", "drag", "hover", "menu", "click_at", "drag_at"];
 const SPOTS: [&str; 9] = ["top", "bottom", "left", "right", "middle", "top left", "top right", "bottom left", "bottom right"];
 
 fn text(about: &str) -> Json {
@@ -40,71 +39,29 @@ fn tool(name: &'static str, description: &'static str, input_schema: Json, reads
     Tool { name, description, input_schema, reads_only, uses_screen }
 }
 
-/// The fields of one action, without the app.
-fn action() -> [(&'static str, Json); 15] {
-    let path = object([
-        ("type", Json::text("array")),
-        ("items", object([("type", Json::text("string"))])),
-        ("description", Json::text("menu, e.g. [\"View\",\"Zoom In\"]")),
-    ]);
-    let place =
-        |about: &str| object([("type", Json::text("integer")), ("minimum", Json::Int(0)), ("maximum", Json::Int(1000)), ("description", Json::text(about))]);
-    [
-        ("action", one_of(ACTIONS)),
-        ("on", text("id: click, double_click, right_click, type, scroll, hover; drag from here")),
-        ("label", text("click, double_click, right_click: the words of that control, as look gave them")),
-        ("onto", text("drag: id to drop on")),
-        ("text", text("type: what to write")),
-        ("replace", object([("type", Json::text("boolean")), ("description", Json::text("type: empty the field first"))])),
-        ("keys", text("press: e.g. return, cmd+f, down")),
-        ("times", number(1, 20)),
-        ("to", one_of(["up", "down", "left", "right"])),
-        ("pages", number(1, 5)),
-        ("path", path),
-        ("x", place("click_at, drag_at: in the picture of your last look, from 0 at the left to 1000 at the right. Only for what has no id")),
-        ("y", place("from 0 at the top to 1000 at the bottom")),
-        ("x2", place("drag_at: where to let go")),
-        ("y2", place("drag_at: where to let go")),
-    ]
-}
-
 /// All of them. Only what Helios really does for another program is here.
 pub fn tools() -> Vec<Tool> {
     vec![
         tool(
             "look",
-            "Lists the controls of an app's window with their ids, and may add a picture of it. The app must be open. Without app: the app in front. For mail, messages, the settings, a command window and the like the user is asked first, once, so that may take a while.",
-            form([("app", text("name of the app"))], &[]),
+            "Lists the controls of an app's window with their ids. The app must be open. Without app: the app in front. With picture: true a picture comes along; that takes longer, so only if the list does not say enough. For mail, messages, the settings, a command window and the like the user is asked first, once, so that may take a while.",
+            form([("app", text("name of the app")), ("picture", object([("type", Json::text("boolean"))]))], &[]),
             true,
             true,
         ),
         tool(
-            "act",
-            "One action in the app you have just looked at. Controls go by their id from that look, such as e12. Look again afterwards. The user may be asked first.",
-            form_of([("app", text("name of the app, as look gave it"))].into_iter().chain(action()), &["app", "action"]),
+            "do",
+            "Does things in the app you have looked at, one line for each, and tells what has changed, so no look is needed afterwards. Several lines go faster than several calls; a line may name what the line before it brings up. WORDS are the words on a control, or its id such as e12. Lines: click WORDS; double click WORDS; right click WORDS; type TEXT into WORDS; type TEXT; press return; press cmd+f; scroll down; scroll up 3; menu View > Zoom In; drag WORDS to WORDS; wait for TEXT; click 500,300 for a place in the picture of your last look, from 0 to 1000. It ends at the first line that does not show as done. The user may be asked first.",
+            form([("lines", text("one action on each line")), ("app", text("name of the app; without it the one you looked at last"))], &["lines"]),
             false,
             true,
         ),
         tool(
-            "steps",
-            "Up to eight actions in the app you have just looked at, one after the other, such as filling in a form. Faster than one act for each. It ends at the first that does not show as done. Controls keep their ids. A place in the picture (click_at, drag_at) is possible only as the first.",
-            form(
-                [
-                    ("app", text("name of the app, as look gave it")),
-                    (
-                        "steps",
-                        object([
-                            ("type", Json::text("array")),
-                            ("minItems", Json::Int(1)),
-                            ("maxItems", Json::Int(8)),
-                            ("items", form_of(action(), &["action"])),
-                        ]),
-                    ),
-                ],
-                &["app", "steps"],
-            ),
-            false,
+            "search_web",
+            "Searches the web and gives the best pages with their addresses and the beginning of their text. Faster than searching in the browser. The user is asked once.",
+            form([("words", text("what to search for"))], &["words"]),
             true,
+            false,
         ),
         tool(
             "read_page",
@@ -118,7 +75,7 @@ pub fn tools() -> Vec<Tool> {
         ),
         tool(
             "open_app",
-            "Opens an app or brings it to the front. The user may be asked first.",
+            "Opens an app or brings it to the front, and lists what is in its window. The user may be asked first.",
             form([("name", text("name of the app"))], &["name"]),
             false,
             true,
@@ -249,6 +206,6 @@ mod tests {
             assert!(Json::parse(tool.input_schema.to_string().as_bytes()).is_ok());
         }
         let reads: Vec<_> = all.iter().filter(|tool| tool.reads_only).map(|tool| tool.name).collect();
-        assert_eq!(reads, ["look", "read_page", "find_files", "find_moment", "wait_for", "ask_user"]);
+        assert_eq!(reads, ["look", "search_web", "read_page", "find_files", "find_moment", "wait_for", "ask_user"]);
     }
 }

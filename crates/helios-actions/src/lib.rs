@@ -10,7 +10,7 @@ pub mod text;
 pub mod vaults;
 pub mod words;
 
-pub use action::{Action, Choices, Side, Step};
+pub use action::{Action, Choices, Side, Step, is_keypad};
 pub use files::File;
 pub use groups::Group;
 pub use keys::Combo;

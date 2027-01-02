@@ -16,7 +16,7 @@ fn kind_of(action: &Action, clicked: Option<Role>) -> Option<Kind> {
             Kind::click_on(clicked)
         }
         Action::Type { .. } => Kind::Write,
-        Action::Press { .. } => Kind::Press,
+        Action::Press { .. } | Action::Keypad(_) => Kind::Press,
         Action::Scroll { .. } => Kind::Scroll,
         Action::Drag { .. } | Action::DragAt { .. } | Action::DragSeen { .. } => Kind::Drag,
         Action::Hover(_) => Kind::Point,

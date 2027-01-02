@@ -13,6 +13,11 @@ pub enum Side {
 }
 const SIDES: [(&str, Side); 4] = [("up", Side::Up), ("down", Side::Down), ("left", Side::Left), ("right", Side::Right)];
 
+/// Whether all of it stands on the keys of a calculator. Anything else could be a shortcut of the app.
+pub fn is_keypad(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(|sign| sign.is_ascii_digit() || "+-*/=.,%()".contains(sign))
+}
+
 /// Controls go by their number on the present screen, `e12`. Places run from 0 to 1000 across and down the picture.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -28,6 +33,8 @@ pub enum Action {
         keys: Combo,
         times: u8,
     },
+    /// Digits and the signs of a sum, typed into an app that has no field for text, such as a calculator. It takes them as keys.
+    Keypad(String),
     Scroll {
         on: String,
         to: Side,
@@ -333,7 +340,9 @@ impl Choices {
     fn step(&self, word: &str, fields: &[(&str, &str)], reply: &Json) -> Option<Step> {
         let Json::Object(members) = reply else { return None };
         let is_known = |name: &str| matches!(name, "say" | "do" | "expect" | "then") || fields.iter().any(|(field, _)| *field == name);
-        if !self.rows().iter().any(|row| row.0 == word) || !members.iter().all(|(name, _)| is_known(name)) {
+        // An app without a field offers no typing, but a calculator takes the signs of a sum as keys.
+        let is_sum = word == "type" && self.editable.is_empty() && reply.get("on").is_none();
+        if !is_sum && !self.rows().iter().any(|row| row.0 == word) || !members.iter().all(|(name, _)| is_known(name)) {
             return None;
         }
         let text = |name: &str, most: usize| reply.get(name).and_then(Json::as_str).filter(|text| text.chars().count() <= most).map(String::from);
@@ -346,6 +355,7 @@ impl Choices {
             "click" => Action::Click(id("on", &self.pressable)?),
             "double_click" => Action::DoubleClick(id("on", &self.pressable)?),
             "right_click" => Action::RightClick(id("on", &self.pressable)?),
+            "type" if reply.get("on").is_none() => Action::Keypad(text("text", 60).filter(|text| self.editable.is_empty() && is_keypad(text))?),
             "type" => Action::Type {
                 on: id("on", &self.editable)?,
                 text: text("text", 1900).filter(|text| !text.chars().any(|sign| sign.is_control() && sign != '\n'))?,

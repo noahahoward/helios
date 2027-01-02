@@ -127,6 +127,8 @@ pub struct Work {
     pub has_asked: bool,
     /// Apps in which a drag has moved nothing. There the press lasts a while first, for what is picked up only then.
     pub(crate) wants_hold: HashSet<AppId>,
+    /// What a yes on the next card allows beyond this one action, in words for the card.
+    pub(crate) also: Option<String>,
     /// The model thinks that the action it is about to do may be hard to take back. It can add a question by that, and never lift one.
     has_doubts: bool,
     /// For another program: what it types over is not the user's to take back.
@@ -157,6 +159,7 @@ impl Work {
             leaves: None,
             has_asked: false,
             wants_hold: HashSet::new(),
+            also: None,
             has_doubts: false,
             is_for_program: false,
             restores: None,
@@ -883,7 +886,7 @@ impl Hand {
             }
             // A key presses whatever is marked for it or has the keyboard. By now that may be something else, also something without a
             // name, that nobody has looked at or said yes to.
-            let names_none = matches!(action, Action::Press { .. } | Action::Type { .. } | Action::Menu(_));
+            let names_none = matches!(action, Action::Press { .. } | Action::Keypad(_) | Action::Type { .. } | Action::Menu(_));
             // What has the keyboard may be the page itself, and in its title a clock may run. On everything else a time is part of the name.
             let is_page = now.targets(&action).is_ok_and(|(element, _)| element.is_some_and(|element| element.role == Role::Area));
             let called = |name: &String| if is_page { point::without_clock(name) } else { name.clone() };
@@ -1014,7 +1017,11 @@ impl Hand {
     fn show_where(&self, scene: &Scene, action: &Action, epoch: Epoch, stop: StopToken) -> Result<()> {
         let Some(cursor) = &self.cursor else { return Ok(()) };
         // Keys and the menu bar have no place of their own.
-        let element = if matches!(action, Action::Press { .. } | Action::Menu(_)) { None } else { scene.targets(action).ok().and_then(|(element, _)| element) };
+        let element = if matches!(action, Action::Press { .. } | Action::Keypad(_) | Action::Menu(_)) {
+            None
+        } else {
+            scene.targets(action).ok().and_then(|(element, _)| element)
+        };
         let place = match &scene.spot {
             Some(spot) => Some((spot.at, spot.around())),
             None => element.and_then(|element| Some((Scene::middle(element)?, element.visible.unwrap_or(element.frame)))),
@@ -1038,7 +1045,7 @@ impl Hand {
             }
         }
         cursor.show(match action {
-            Action::Type { .. } | Action::Press { .. } => Cursor::Typing,
+            Action::Type { .. } | Action::Keypad(_) | Action::Press { .. } => Cursor::Typing,
             Action::Wait { .. } => Cursor::Waiting,
             Action::Look(_) => Cursor::Observing,
             _ => Cursor::Clicking,
@@ -1132,7 +1139,9 @@ impl Hand {
         let (element, end) = scene.targets(action).unwrap_or((None, None));
         let mut facts = vec![];
         let mut add = |name, value: String| facts.extend(Some(value).filter(|value| !value.trim().is_empty()).map(|value| Fact { name, value }));
+        add("Then also", work.also.clone().unwrap_or_default());
         match action {
+            Action::Keypad(text) => add("Keys", text.clone()),
             Action::Press { keys, times } => add("Keys", if *times > 1 { format!("{keys}, {times} times") } else { keys.to_string() }),
             Action::Menu(path) => add("Menu", path.join(" > ")),
             Action::OpenPath(path) => add("Opens", path.clone()),
@@ -1164,7 +1173,7 @@ impl Hand {
             let folder = scene.goes_to(action).map(|path| format!(" ({})", path.trim_end_matches('/'))).unwrap_or_default();
             add("Goes to", if end.label.trim().is_empty() && folder.is_empty() { "a place without a name".into() } else { format!("{}{folder}", end.label) });
         }
-        if matches!(action, Action::Press { .. })
+        if matches!(action, Action::Press { .. } | Action::Keypad(_))
             && let Some(button) = &scene.tree.default_button
         {
             add("Presses", button.clone());
@@ -1274,6 +1283,11 @@ impl Hand {
                 }
                 self.write(work, element, text, *replace, epoch, stop)?;
                 Ok(())
+            }
+            Action::Keypad(text) => {
+                work.written.add(text);
+                self.to_front(work, None)?;
+                self.fingers.write(text, epoch)
             }
             Action::Press { keys, times } => {
                 self.to_front(work, None)?;
@@ -1832,7 +1846,7 @@ fn moved(before: &Scene, now: &Scene, action: &Action) -> Option<Action> {
         Action::Drag { from, to } => Action::Drag { from: find(from)?, to: find(to)? },
         // The keys go to whatever has the keyboard, so that has to be the same.
         Action::Press { keys, .. } if is_for_the_app(keys) => action.clone(),
-        Action::Press { .. } => {
+        Action::Press { .. } | Action::Keypad(_) => {
             let (old, new) = (before.targets(action).ok()?.0, now.targets(action).ok()?.0);
             let is_same = match (old, new) {
                 (Some(old), Some(new)) => is_the_same(old, new) && stands_as_before(old, new),

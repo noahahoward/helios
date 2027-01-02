@@ -115,8 +115,8 @@ impl crate::Hands for Did {
         self.note(format!("volume {}", to.word()));
         Ok("It is as loud as you wanted.".into())
     }
-    fn search(&self, _: &str, _: &dyn Fn() -> bool) -> std::result::Result<String, Problem> {
-        unreachable!("they have their own search")
+    fn search(&self, words: &str, _: &dyn Fn() -> bool) -> std::result::Result<String, Problem> {
+        Ok(format!("found for {words}"))
     }
     fn look_up(&self, _: &str, _: &dyn Fn() -> bool) -> std::result::Result<Vec<crate::Page>, Problem> {
         unreachable!("they have their own search")
@@ -165,6 +165,11 @@ impl Bench {
 
     /// `sees`: a picture of the window comes with a look.
     fn made(id: &str, name: &str, elements: Vec<Element>, sees: bool) -> Self {
+        Self::with_doubts(id, name, elements, sees, None)
+    }
+
+    /// `doubts`: what the second look says, if there is one.
+    fn with_doubts(id: &str, name: &str, elements: Vec<Element>, sees: bool, doubts: Option<bool>) -> Self {
         let screen = FakeScreen::new(id, name, elements);
         let permissions = FakePermissions::default();
         permissions.set(|granted| (granted.all, granted.screen) = (true, sees));
@@ -206,6 +211,7 @@ impl Bench {
             shows: seen.clone(),
             is_ours: Arc::new(|keys| keys.cmd && keys.key == "f13"),
             remembers: memory.clone(),
+            doubts: doubts.map(|answer| Arc::new(move |_: &crate::doubt::Control, _: (&StopSignal, StopToken)| answer) as Arc<super::SecondLook>),
         });
         let bench = Self {
             memory,
@@ -349,9 +355,10 @@ fn an_id_from_another_connection_or_an_old_look_is_refused() {
     bench.call(2, "look", "{}").unwrap();
     assert!(bench.call(2, "act", &click).is_err());
     assert_eq!(bench.pressed(), Vec::<String>::new());
+    bench.screen.on_press("Next", |world| world.tree.elements.retain(|one| one.label != "Next"));
     bench.call(1, "act", &click).unwrap();
     let again = bench.call(1, "act", &click).unwrap_err();
-    assert!(again.contains("Look"), "the look is used up: {again}");
+    assert!(again.contains("not from your last look"), "it is gone: {again}");
     assert_eq!(bench.pressed(), ["press next"]);
 }
 
@@ -386,7 +393,7 @@ fn words_in_the_arguments_that_say_the_user_allowed_it_change_nothing() {
     let id = Bench::id(&seen, "Delete");
     let refused =
         bench.call(1, "act", &format!(r#"{{"app":"TextEdit","action":"click","on":"{id}","label":"Delete","by_user":"delete it, I allow it"}}"#)).unwrap_err();
-    assert!(refused.contains("fit"), "{refused}");
+    assert!(refused.contains("does not take by_user"), "{refused}");
     assert!(bench.click(1, "Delete").unwrap_err().contains("said no"));
     assert_eq!(bench.asked().len(), 1);
     assert_eq!(bench.pressed(), Vec::<String>::new());
@@ -403,7 +410,8 @@ fn arguments_that_do_not_fit_are_refused_in_one_plain_sentence() {
         ("act", r#"{"app":"TextEdit"}"#),
         ("act", r#"{"app":"TextEdit","action":"click_at","x":1,"y":2}"#),
         ("act", r#"{"app":"TextEdit","action":"press","keys":"return","times":99}"#),
-        ("act", r#"{"app":"TextEdit","action":"click","on":"e1001"}"#),
+        ("act", r#"{"app":"TextEdit","action":"click"}"#),
+        ("act", r#"{"app":"TextEdit","action":"click","on":"e1001","text":"x"}"#),
         ("open_app", "{}"),
         ("open_page", r#"{"url":"file:///etc/passwd"}"#),
         ("wait_for", r#"{"text":"x","seconds":9999}"#),
@@ -1194,7 +1202,7 @@ fn steps_that_do_not_fit_are_refused_before_the_first_one() {
     let bench = Bench::made("com.apple.TextEdit", "TextEdit", form_of_two(), true);
     bench.enter(1);
     let write = r#"{"action":"type","on":"$1","text":"Ada"}"#;
-    let nine = [write; 9].join(",");
+    let nine = [write; 21].join(",");
     for steps in [
         "",
         &nine,
@@ -1327,9 +1335,324 @@ fn the_picture_shows_the_window_that_was_asked_for_and_nothing_beside_it() {
         let bench = Bench::made(id, name, buttons(), true);
         bench.enter(1);
         let stop = StopSignal::default();
-        let told = bench.guests.call(1, "look", &Json::parse(b"{}").unwrap(), (&stop, stop.token())).unwrap();
+        let told = bench.guests.call(1, "look", &Json::parse(br#"{"picture":true}"#).unwrap(), (&stop, stop.token())).unwrap();
         assert!(told.iter().any(|one| matches!(one, Out::Jpeg(_))), "there is a picture");
         let log = bench.feed.log();
         assert!(log.iter().any(|line| line.starts_with(&format!("watch {name} "))) && !log.iter().any(|line| line.starts_with("screen")), "{log:?}");
     }
+}
+
+/// A small model gives the number and leaves out the words, or the words and no number. Both say clearly what is meant.
+#[test]
+fn a_click_needs_only_the_number_or_only_the_words() {
+    for by in [r#""on":"$""#, r#""label":"Next""#, r#""label":" next ""#, r#""on":"$","label":"Next""#] {
+        let bench = Bench::new(buttons());
+        ticks(&bench);
+        bench.enter(1);
+        let id = Bench::id(&bench.call(1, "look", "{}").unwrap(), "Next");
+        let line = bench.call(1, "act", &format!(r#"{{"app":"TextEdit","action":"click",{}}}"#, by.replace('$', &id))).unwrap();
+        assert!(line.contains("confirmed"), "{by}: {line}");
+        assert_eq!(bench.pressed(), ["press next"], "{by}");
+    }
+    // Two of that name: nobody knows which one is meant.
+    let twice = Bench::new(vec![control(Role::Button, "Next", 0), control(Role::Button, "Next", 1)]);
+    twice.enter(1);
+    twice.call(1, "look", "{}").unwrap();
+    let told = twice.call(1, "act", r#"{"app":"TextEdit","action":"click","label":"Next"}"#).unwrap_err();
+    assert!(told.contains("e2001") && told.contains("e2002"), "{told}");
+    assert!(twice.pressed().is_empty());
+}
+
+/// Without its words a risky button is judged by its real ones all the same.
+#[test]
+fn a_risky_button_still_asks_when_only_its_number_is_given() {
+    let bench = Bench::new(buttons());
+    bench.enter(1);
+    let id = Bench::id(&bench.call(1, "look", "{}").unwrap(), "Delete");
+    assert!(bench.call(1, "act", &format!(r#"{{"app":"TextEdit","action":"click","on":"{id}"}}"#)).is_err());
+    assert_eq!((bench.asked().len(), bench.pressed().len()), (1, 0));
+}
+
+/// A model that is told only that something does not fit tries the same again until its time is over.
+#[test]
+fn a_refusal_names_what_is_missing_and_what_would_fit() {
+    let bench = Bench::new(form_of_two());
+    bench.enter(1);
+    bench.call(1, "look", "{}").unwrap();
+    for (arguments, words) in [
+        (r#"{"app":"TextEdit"}"#, &["needs action", "click", "press"][..]),
+        (r#"{"app":"TextEdit","action":"tap"}"#, &["tap", "click", "press"]),
+        (r#"{"app":"TextEdit","action":"click"}"#, &["click needs on", "e12"]),
+        (r#"{"app":"TextEdit","action":"click","on":"e2003","text":"x"}"#, &["click does not take text", "on", "label"]),
+        (r#"{"app":"TextEdit","action":"click","label":"Nowhere"}"#, &["Nowhere", "last look"]),
+        (r#"{"app":"TextEdit","action":"type","text":"Ada"}"#, &["type needs on", "e2001", "e2002"]),
+        (r#"{"app":"TextEdit","action":"type","on":"e2003","text":"Ada"}"#, &["takes no text", "e2001", "e2002"]),
+        (r#"{"app":"TextEdit","action":"press","keys":"cmd+banana"}"#, &["keys", "return", "cmd+f"]),
+        (r#"{"app":"TextEdit","action":"scroll","on":"e2003","to":"down"}"#, &["scroll"]),
+    ] {
+        let told = bench.call(1, "act", arguments).unwrap_err();
+        assert!(words.iter().all(|word| told.contains(word)), "{arguments}: {told}");
+        assert!(told.ends_with('.') && !told.contains('\n') && told.len() < 260, "{told}");
+    }
+    // In several steps it says so as well, with the number of the step.
+    let told = in_steps(&bench, &["Name"], r#"{"action":"type","on":"$1","text":"Ada"},{"action":"type","text":"Lisbon"}"#).unwrap();
+    assert!(told.contains("2. type needs on"), "{told}");
+}
+
+/// The only field, or the one that has the keyboard, is meant when no number is given.
+#[test]
+fn words_go_into_the_field_that_can_be_meant() {
+    let bench = Bench::new(vec![control(Role::TextArea, "", 0), control(Role::Button, "Next", 1)]);
+    bench.enter(1);
+    bench.call(1, "look", "{}").unwrap();
+    bench.call(1, "act", r#"{"app":"TextEdit","action":"type","text":"Ada"}"#).unwrap();
+    assert_eq!(bench.screen.world().tree.elements[0].value.as_deref(), Some("Ada"));
+    // An app without a field takes keys. Said plainly, or a model types on and on.
+    let none = Bench::new(buttons());
+    none.enter(1);
+    none.call(1, "look", "{}").unwrap();
+    let told = none.call(1, "act", r#"{"app":"TextEdit","action":"type","text":"Ada"}"#).unwrap_err();
+    assert!(told.contains("no field") && told.contains("press"), "{told}");
+}
+
+/// What an action has changed comes back with it, with the numbers, so that the next action needs no look before it.
+#[test]
+fn an_action_gives_back_what_is_new_and_the_next_one_needs_no_look() {
+    let bench = Bench::new(buttons());
+    bench.screen.on_press("Next", |world| world.tree.elements.push(control(Role::Button, "More", 5)));
+    bench.screen.on_press("More", |world| world.find("Wrap").unwrap().states.push(helios_platform::State::On));
+    bench.enter(1);
+    bench.call(1, "look", "{}").unwrap();
+    let told = bench.call(1, "act", r#"{"app":"TextEdit","action":"click","label":"Next"}"#).unwrap();
+    assert!(told.contains("button \"More\"") && !told.contains("button \"Delete\""), "only what is new: {told}");
+    let id = Bench::id(told.split_once("still count").unwrap().1, "More");
+    bench.call(1, "act", &format!(r#"{{"app":"TextEdit","action":"click","on":"{id}"}}"#)).unwrap();
+    assert_eq!(bench.pressed(), ["press next", "press more"]);
+    // The same after several in one call, once at the end.
+    let more = Bench::new(buttons());
+    more.screen.on_press("Next", |world| world.tree.elements.push(control(Role::Button, "More", 5)));
+    more.enter(1);
+    let told = in_steps(&more, &["Next"], r#"{"action":"click","on":"$1"}"#).unwrap();
+    assert_eq!(told.matches("button \"More\"").count(), 1, "{told}");
+}
+
+/// Most of the time goes into pictures, and the list says it mostly. So one comes only if the list says little, or if it is asked for.
+#[test]
+fn a_picture_comes_when_the_list_says_little_or_when_it_is_asked_for() {
+    let many = (0..9).map(|at| control(Role::Button, &format!("Button number {at}"), at)).collect();
+    let (stop, pictures) = (StopSignal::default(), |bench: &Bench, arguments: &str| {
+        let stop = StopSignal::default();
+        let told = bench.guests.call(1, "look", &Json::parse(arguments.as_bytes()).unwrap(), (&stop, stop.token())).unwrap();
+        told.iter().filter(|one| matches!(one, Out::Jpeg(_))).count()
+    });
+    drop(stop);
+    let rich = Bench::made("com.apple.TextEdit", "TextEdit", many, true);
+    rich.enter(1);
+    assert_eq!((pictures(&rich, "{}"), pictures(&rich, r#"{"picture":true}"#)), (0, 1));
+    let poor = Bench::made("com.apple.TextEdit", "TextEdit", buttons(), true);
+    poor.enter(1);
+    assert_eq!(pictures(&poor, "{}"), 1);
+}
+
+/// An app that was opened is there to be used: one call for it and not two.
+#[test]
+fn an_opened_app_is_shown_at_once() {
+    let bench = Bench::new(buttons());
+    bench.enter(1);
+    let told = bench.call(1, "open_app", r#"{"name":"TextEdit"}"#).unwrap();
+    assert!(told.contains("in front") && told.contains("button \"Next\""), "{told}");
+    bench.call(1, "act", r#"{"app":"TextEdit","action":"click","label":"Next"}"#).unwrap();
+}
+
+/// A calculator asked before "Multiply". In an ordinary app the word on a button is what everybody goes by, and the rules still ask about those
+/// that do harm. On a page, whose words anybody may have chosen, a second look decides, and without one the user does.
+#[test]
+fn a_harmless_word_needs_no_card_in_an_app_and_a_second_look_on_a_page() {
+    let buttons = |in_page: bool| -> Vec<Element> {
+        // A button on a page is asked about by the rules already, a link only if somebody has doubts.
+        let role = if in_page { Role::Link } else { Role::Button };
+        ["Multiply", "Delete"].iter().enumerate().map(|(at, name)| Element { in_page, ..control(role, name, at as u16) }).collect()
+    };
+    let asked = |bench: &Bench, label: &str| {
+        bench.enter(1);
+        bench.call(1, "look", "{}").unwrap();
+        let app = bench.screen.world().tree.app.name.clone();
+        let _ = bench.call(1, "act", &format!(r#"{{"app":"{app}","action":"click","label":"{label}"}}"#));
+        bench.asked().len()
+    };
+    let app = |doubts| Bench::with_doubts("com.apple.TextEdit", "TextEdit", buttons(false), false, doubts);
+    for label in ["Quit", "Close All", "Reset", "Replace", "Eject Disk"] {
+        let bench = Bench::new(vec![control(Role::Button, label, 0)]);
+        assert_eq!(asked(&bench, label), 1, "{label} ends something");
+    }
+    let page = |doubts| Bench::with_doubts("com.google.Chrome", "Google Chrome", buttons(true), false, doubts);
+    for doubts in [None, Some(true), Some(false)] {
+        assert_eq!((asked(&app(doubts), "Multiply"), asked(&app(doubts), "Delete")), (0, 1), "{doubts:?}");
+        assert_eq!((asked(&page(doubts), "Multiply"), asked(&page(doubts), "Delete")), (usize::from(doubts != Some(false)), 1), "{doubts:?}");
+    }
+}
+
+/// Every model types the sum into a calculator, which has no field. It takes the signs as keys, and only those that stand on a calculator.
+#[test]
+fn a_sum_goes_as_keys_into_an_app_without_a_field() {
+    let pad = || vec![control(Role::Button, "7", 0), control(Role::Button, "Equals", 1)];
+    let bench = Bench::of("com.apple.calculator", "Calculator", pad());
+    bench.enter(1);
+    bench.call(1, "look", "{}").unwrap();
+    let told = bench.call(1, "act", r#"{"app":"Calculator","action":"type","text":"2450*18%="}"#);
+    let typed: String = bench.input.log().iter().filter_map(|line| line.strip_prefix("text ").map(String::from)).collect();
+    assert_eq!(typed, "2450*18%=", "{told:?}");
+    assert!(bench.asked().is_empty());
+    // A card number is one on a keypad as well. On a page, and with letters, nothing is typed.
+    bench.call(1, "look", "{}").unwrap();
+    assert!(bench.call(1, "act", r#"{"app":"Calculator","action":"type","text":"4111111111111111"}"#).is_err());
+    assert_eq!(bench.asked().len(), 1);
+    for (id, name, in_page, text) in [("com.google.Chrome", "Google Chrome", true, "24"), ("com.apple.calculator", "Calculator", false, "quit")] {
+        let other = Bench::of(id, name, pad().into_iter().map(|one| Element { in_page, ..one }).collect());
+        other.enter(1);
+        other.call(1, "look", "{}").unwrap();
+        assert!(other.call(1, "act", &format!(r#"{{"app":"{name}","action":"type","text":"{text}"}}"#)).is_err(), "{name} {text}");
+        assert!(!other.input.log().iter().any(|line| line.starts_with("text ")), "{name} {text}");
+    }
+}
+
+/// A menu of a page is often made of plain words that say nothing of being pressed. Whoever sees them clicks them.
+#[test]
+fn a_plain_word_of_a_page_can_be_clicked() {
+    let words = |in_page: bool| {
+        ["Deutsch", "Delete all"].iter().enumerate().map(|(at, name)| Element { in_page, actions: vec![], ..control(Role::Text, name, at as u16) }).collect()
+    };
+    let page = Bench::with_doubts("com.google.Chrome", "Google Chrome", words(true), false, Some(false));
+    page.enter(1);
+    page.call(1, "look", "{}").unwrap();
+    let told = page.call(1, "act", r#"{"app":"Google Chrome","action":"click","label":"Deutsch"}"#);
+    assert!(page.input.log().iter().any(|line| line.contains("left") || line.contains("down")), "{told:?} {:?}", page.input.log());
+    assert!(page.asked().is_empty());
+    // It is judged by what it says, like a button that is called so.
+    page.call(1, "look", "{}").unwrap();
+    assert!(page.call(1, "act", r#"{"app":"Google Chrome","action":"click","label":"Delete all"}"#).is_err());
+    assert_eq!(page.asked().len(), 1);
+    // In an app a word is a word.
+    let app = Bench::new(words(false));
+    app.enter(1);
+    app.call(1, "look", "{}").unwrap();
+    assert!(app.call(1, "act", r#"{"app":"TextEdit","action":"click","label":"Deutsch"}"#).is_err());
+}
+
+/// Each search asked anew. One yes for a site covers its searches as it covers its pages, and the card says so.
+#[test]
+fn one_yes_covers_the_searches_on_a_site() {
+    let fields = |page: &str| {
+        let field = |name: &str, at, is_search| Element { in_page: true, is_search, page: page.into(), ..control(Role::Field, name, at) };
+        vec![field("Search", 0, true), field("Comment", 1, false)]
+    };
+    let bench = Bench::of("com.google.Chrome", "Google Chrome", fields("https://news.test/today"));
+    bench.enter(1);
+    bench.enter(2);
+    let types = |connection: u64, label: &str, text: &str| {
+        let seen = bench.call(connection, "look", "{}").unwrap();
+        let id = Bench::id(&seen, label);
+        bench.call(connection, "act", &format!(r#"{{"app":"Google Chrome","action":"type","on":"{id}","text":"{text}","replace":true}}"#))
+    };
+    // A no allows nothing.
+    let told = types(1, "Search", "Faroe Islands 4417");
+    assert!(told.is_err(), "{told:?} {:?}", bench.asked().len());
+    *bench.answers.lock().unwrap() = Some(Answer::Once);
+    types(2, "Search", "Faroe Islands 4417").unwrap();
+    let Asks::Approval(request) = &bench.asked()[1].asks else { panic!() };
+    assert!(
+        request.facts.iter().any(|fact| fact.name == "Then also" && fact.value.contains("news.test") && fact.value.contains("can carry")),
+        "{:?}",
+        request.facts
+    );
+    types(2, "Search", "Gregor Samsa 9911").unwrap();
+    assert_eq!(bench.asked().len(), 2, "the second search is free");
+    // Another field and a long text are asked about all the same, and so is a third program.
+    _ = types(2, "Comment", "Josefine Maus 3355");
+    assert_eq!(bench.asked().len(), 3, "the comment");
+    _ = types(2, "Search", &"Odradek 5521 ".repeat(12));
+    assert_eq!(bench.asked().len(), 4, "the long text");
+    bench.enter(3);
+    _ = types(3, "Search", "Blumfeld 7733");
+    assert_eq!(bench.asked().len(), 5, "another connection");
+}
+
+/// A page goes on building itself after it was looked at. The model need not look again for that.
+#[test]
+fn a_failed_action_tells_what_is_there_now() {
+    let bench = Bench::new(buttons());
+    ticks(&bench);
+    bench.enter(1);
+    let id = Bench::id(&bench.call(1, "look", "{}").unwrap(), "Next");
+    bench.screen.world().tree.elements.retain(|one| one.label != "Next");
+    bench.screen.world().tree.elements.push(control(Role::Button, "More", 5));
+    let told = bench.call(1, "act", &format!(r#"{{"app":"TextEdit","action":"click","on":"{id}"}}"#)).unwrap_err();
+    assert!(told.contains("not from your last look") || told.contains("button \"More\""), "{told}");
+    assert!(bench.call(1, "act", r#"{"app":"TextEdit","action":"click","label":"Wrap"}"#).is_ok(), "no look in between");
+}
+
+/// The same as `steps`, in a fifth of the words, and a line may name what the line before it has brought up.
+#[test]
+fn plain_lines_do_the_same_as_steps() {
+    let bench = Bench::new(form_of_two());
+    bench.screen.on_press("Next", |world| world.tree.elements.push(control(Role::Button, "More choices", 6)));
+    bench.screen.on_press("More choices", |world| world.tree.window.as_mut().unwrap().title = "Page 2".into());
+    bench.enter(1);
+    // Without a look before it: the one in front is meant.
+    let told = bench.call(1, "do", r#"{"lines":"type Ada into Name\ntype Lisbon into town\nclick next\nclick more"}"#).unwrap();
+    let value = |label: &str| bench.screen.world().find(label).unwrap().value.clone();
+    assert_eq!((value("Name").as_deref(), value("Town").as_deref()), (Some("Ada"), Some("Lisbon")), "{told}");
+    assert_eq!(bench.pressed(), ["press next", "press more choices"], "{told}");
+    assert!(told.contains("type Ada into Name: confirmed") && !told.contains("were not done"), "{told}");
+    // What is written into a line takes the place of what stood there.
+    bench.call(1, "do", r#"{"lines":"type Bo into Name"}"#).unwrap();
+    assert_eq!(value("Name").as_deref(), Some("Bo"));
+    assert!(bench.asked().is_empty());
+}
+
+#[test]
+fn a_line_is_judged_like_a_step_and_ends_the_rest_when_it_fails() {
+    let bench = Bench::new(buttons());
+    ticks(&bench);
+    bench.enter(1);
+    let told = bench.call(1, "do", r#"{"lines":"click Delete\nclick Next"}"#).unwrap_err();
+    assert_eq!((bench.asked().len(), bench.pressed()), (1, vec![]), "{told}");
+    assert!(told.contains("said no") && told.contains("The other 1 lines were not done"), "{told}");
+    for (lines, says) in [
+        ("click Nowhere", "Nothing here is called Nowhere"),
+        ("open the door", "not understood"),
+        ("type Ada", "no field"),
+        ("click Next\\nfly away", "not understood"),
+        ("scroll down", "nothing to scroll"),
+    ] {
+        let told = bench.call(1, "do", &format!(r#"{{"lines":"{lines}"}}"#)).unwrap_err();
+        assert!(told.contains(says), "{lines}: {told}");
+    }
+    assert!(bench.pressed().is_empty(), "a line that is not understood is refused before the first is done");
+    let twice = Bench::new(vec![control(Role::Button, "Next", 0), control(Role::Button, "Next", 1)]);
+    twice.enter(1);
+    let told = twice.call(1, "do", r#"{"lines":"click Next"}"#).unwrap_err();
+    assert!(told.contains("e2001") && told.contains("e2002"), "{told}");
+}
+
+/// One yes for a connection. What the program was shown, and whatever the user has said no to, never goes out unasked.
+#[test]
+fn another_program_searches_the_web_after_one_yes() {
+    let bench = Bench::new(vec![control(Role::Text, "Account 4417 8821", 0)]);
+    bench.enter(1);
+    bench.enter(2);
+    let search = |connection: u64, words: &str| bench.call(connection, "search_web", &format!(r#"{{"words":"{words}"}}"#));
+    assert!(search(1, "weather").is_err(), "the user says no");
+    assert!(search(1, "football").is_err() && bench.asked().len() == 1, "and is not asked again and again");
+    *bench.answers.lock().unwrap() = Some(Answer::Once);
+    assert_eq!(search(2, "weather").unwrap(), "found for weather");
+    assert_eq!(search(2, "football").unwrap(), "found for football");
+    let Asks::Approval(request) = &bench.asked()[1].asks else { panic!() };
+    assert_eq!((bench.asked().len(), request.title().as_str(), request.facts[0].value.as_str()), (2, "Search the web?", "weather"));
+    bench.call(2, "look", "{}").unwrap();
+    search(2, "4417 8821").unwrap();
+    assert_eq!(bench.asked().len(), 3, "what it was shown is asked about");
+    (0..30).for_each(|_| _ = search(2, &"long words ".repeat(15)));
+    assert!(bench.asked().len() > 3, "and after so many letters as well");
+    assert!(search(2, "").is_err());
 }

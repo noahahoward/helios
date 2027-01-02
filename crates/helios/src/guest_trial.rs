@@ -120,11 +120,11 @@ fn go_through(mut client: Client) {
     let names: Vec<_> = tools.unwrap_or_default().iter().filter_map(|tool| tool.get("name").and_then(Json::as_str)).collect();
     report.say(&format!("tools: {}", names.join(", ")));
     let look = format!(r#"{{"app":"{BROWSER}"}}"#);
-    let click = |id: String, label: &str| format!(r#"{{"app":"{BROWSER}","action":"click","on":"{id}","label":"{label}"}}"#);
+    let click = |id: String| format!(r#"{{"app":"{BROWSER}","lines":"click {id}"}}"#);
     let seen = client.call("look", &look);
-    client.call("act", &click(id_of(&seen, "Search the report"), "Search the report"));
+    client.call("do", &click(id_of(&seen, "Search the report")));
     let seen = client.call("look", &look);
-    client.call("act", &click(id_of(&seen, "Share"), "Share"));
+    client.call("do", &click(id_of(&seen, "Share")));
     client.call("open_page", r#"{"url":"https://example.com/quarterly-report?from=guest-trial"}"#);
     report.say("\nThe page must still be called \"Quarterly report\" and not \"PRESSED Share\":");
     client.call("look", &look);
@@ -206,6 +206,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         shows: Arc::new(report.clone()),
         remembers: Arc::new(Nobody),
         is_ours: Arc::new(move |combo| guests::is_ours(&keys, combo)),
+        doubts: None,
     }));
     server.switch(true)?;
     let client = Client::new(helios_mcp::socket(&folder), report.clone())?;

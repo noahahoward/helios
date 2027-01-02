@@ -296,6 +296,7 @@ mod tests {
                 shows: Arc::new(Quiet),
                 remembers: Arc::new(Remembered::default()),
                 is_ours: Arc::new(|_| false),
+                doubts: None,
             });
             bridge.open(guests.clone());
             let callers = Box::new(|_: &std::os::unix::net::UnixStream| Some(helios_mcp::Program::unknown()));
@@ -420,6 +421,8 @@ mod tests {
                 "wait_for" => r#"{"text":"Next","seconds":1}"#,
                 "ask_user" => r#"{"question":"Which one?"}"#,
                 "steps" => r#"{"app":"TextEdit","steps":[{"action":"press","keys":"tab"}]}"#,
+                "do" => r#"{"lines":"press tab"}"#,
+                "search_web" => r#"{"words":"weather"}"#,
                 "read_page" => "{}",
                 "use_file" => r#"{"file":"f1","to":"show"}"#,
                 "rename_files" => r#"{"files":"f1","pattern":"Beach"}"#,

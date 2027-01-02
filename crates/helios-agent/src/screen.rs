@@ -726,6 +726,7 @@ fn in_past(scene: Option<&Scene>, action: &Action) -> String {
         Action::Hover(on) => format!("moved the pointer to {}", name(on)),
         Action::Type { on, text, .. } => format!("wrote \"{text}\" into {}", name(on)),
         Action::Press { keys, times } => format!("pressed {keys} {times} times"),
+        Action::Keypad(text) => format!("typed \"{text}\""),
         Action::Scroll { on, .. } => format!("scrolled {}", name(on)),
         Action::Drag { from, to } => format!("dragged {} to {}", name(from), name(to)),
         Action::Menu(path) => format!("chose {} from the menu", path.join(" > ")),
@@ -858,6 +859,11 @@ impl Kept {
     /// The control with this number in the window as it was last seen, if nothing was done there since.
     pub fn seen(&self, id: &str) -> Option<bool> {
         self.now.as_ref().map(|(scene, ..)| scene.element(id).is_some())
+    }
+
+    /// The window as it was last seen, if nothing was done there since.
+    pub(crate) fn scene(&self) -> Option<&Scene> {
+        self.now.as_ref().map(|(scene, ..)| scene)
     }
 
     /// To this app. What was seen or pressed in another one says nothing about it.

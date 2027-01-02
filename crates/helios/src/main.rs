@@ -211,6 +211,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut stops_others = None;
     let remembered = guests::Remembered::default();
     let lent = remembered.clone();
+    let looks_again = shelf.keeper().clone();
     let answers = |given: helios_ui::Given| {
         let arbiter = given.arbiter.clone();
         let screen = parts::screen(&kept, screen, &given.signal, given.approvals, given.arbiter, Some(given.cursor));
@@ -247,6 +248,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             shows: given.guests,
             remembers: std::sync::Arc::new(remembered),
             is_ours: std::sync::Arc::new(move |combo| guests::is_ours(&keys, combo)),
+            doubts: Some(std::sync::Arc::new(move |control, stop| helios_agent::doubt::has_doubts_for_a_guest(&looks_again, control, stop))),
         }));
         Some(std::sync::Arc::new(guests::GivesWay { tasks: answers, server: others, signal }) as _)
     };

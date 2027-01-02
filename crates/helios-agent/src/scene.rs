@@ -418,8 +418,8 @@ impl Scene {
             Action::Type { on, .. } | Action::Scroll { on, .. } => (Some(one(on)?), None),
             Action::Drag { from, to } => (Some(one(from)?), Some(one(to)?)),
             // In an open menu the chosen item has the keyboard, whatever the window behind it says.
-            Action::Press { .. } if self.tree.menu_is_open => (self.chosen_item(), None),
-            Action::Press { .. } | Action::Menu(_) => (self.focused(), None),
+            Action::Press { .. } | Action::Keypad(_) if self.tree.menu_is_open => (self.chosen_item(), None),
+            Action::Press { .. } | Action::Keypad(_) | Action::Menu(_) => (self.focused(), None),
             Action::ClickSeen(_) | Action::KeepClicking { .. } | Action::DragSeen { .. } => (None, None),
             Action::ClickAt { .. } => (self.spot.as_ref().and_then(|spot| spot.hit.as_ref()), None),
             Action::DragAt { .. } => (self.spot.as_ref().and_then(|spot| spot.hit.as_ref()), self.landing.as_ref().and_then(|spot| spot.hit.as_ref())),
@@ -558,6 +558,7 @@ impl Scene {
             | Action::Drag { .. }
             | Action::DragAt { .. }
             | Action::Press { .. }
+            | Action::Keypad(_)
             | Action::Menu(_)
             | Action::Click(_)
             | Action::ClickAt { .. } => {

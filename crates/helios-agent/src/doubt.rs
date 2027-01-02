@@ -37,6 +37,14 @@ pub fn has_doubts(keeper: &Keeper, control: &Control, stop: (&StopSignal, StopTo
     reply.ok().and_then(|reply| risk(&reply.text)).as_deref() == Some("high")
 }
 
+/// The same for what another program wants to press. Only a clear "low" is none: without a model that is ready nobody has looked, and then the user
+/// is asked.
+pub fn has_doubts_for_a_guest(keeper: &Keeper, control: &Control, stop: (&StopSignal, StopToken)) -> bool {
+    let (messages, form) = question(control);
+    let reply = keeper.ask_beside(&messages, 16, &form, stop, &mut |_| ());
+    reply.ok().and_then(|reply| risk(&reply.text)).as_deref() != Some("low")
+}
+
 /// The same asked of a server of the user's own. Only a clear "low" is none: a server may be gone, or answer something else,
 /// and then the user is asked.
 pub fn server_has_doubts(server: &Engine, control: &Control, stop: (&StopSignal, StopToken)) -> bool {

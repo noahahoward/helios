@@ -1,0 +1,328 @@
+//! What another program wants done, in plain lines: "click Deutsch", "type Faroe Islands into Search Wikipedia". A model writes such a line in a few
+//! words, where the same as an object with members takes it five times as long, and a small model gets it right. Each line becomes the same step as before
+//! and is judged like one. It is read only when its turn comes, on the window as it is then, so it may name what the line before it brings up.
+use super::{more::text_of, *};
+use helios_actions::Choices;
+use helios_platform::Element;
+use std::time::Duration;
+
+/// Lines of one call.
+const MOST_LINES: usize = 20;
+/// So long a control may take to come up after the line before it.
+const COMES_UP: Duration = Duration::from_millis(if cfg!(test) { 60 } else { 2500 });
+const HOW: &str = "A line begins with click, double click, right click, hover, type, press, scroll, menu, drag or wait for.";
+
+/// What a line says, before it is known what on the screen is meant.
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub(super) enum Line {
+    /// click, double_click, right_click or hover, and the words.
+    On(&'static str, String),
+    At(u16, u16),
+    /// The whole text. Whether "into" belongs to it is known only when the fields are.
+    Type(String),
+    Press(String, u8),
+    Scroll(&'static str, u8, Option<String>),
+    Menu(Vec<String>),
+    Drag(String, String),
+    DragAt([u16; 4]),
+    WaitFor(String),
+}
+
+/// Without the quotation marks around it, if there are some.
+fn bare(words: &str) -> String {
+    let words = words.trim();
+    let inner = [('"', '"'), ('\'', '\''), ('“', '”'), ('`', '`')].into_iter().find_map(|(start, end)| {
+        let inner = words.strip_prefix(start)?.strip_suffix(end)?;
+        (!inner.contains(start)).then_some(inner)
+    });
+    inner.unwrap_or(words).to_string()
+}
+
+/// What follows these words at the beginning, whatever their case.
+fn after<'a>(line: &'a str, start: &str) -> Option<&'a str> {
+    let rest = line.get(start.len()..)?;
+    (line[..start.len()].eq_ignore_ascii_case(start) && rest.chars().next().is_none_or(char::is_whitespace)).then(|| rest.trim())
+}
+
+fn place(words: &str) -> Option<(u16, u16)> {
+    let numbers: Option<Vec<u16>> = words
+        .trim_start_matches("at ")
+        .split([',', ' '])
+        .filter(|part| !part.is_empty())
+        .map(|part| part.trim_matches(['(', ')', '[', ']']).parse().ok())
+        .collect();
+    match numbers?[..] {
+        [x, y] if x <= 1000 && y <= 1000 => Some((x, y)),
+        _ => None,
+    }
+}
+
+impl Line {
+    pub(super) fn read(line: &str) -> Result<Self, String> {
+        let line = line.trim().trim_start_matches(['-', '*', '•']).trim();
+        for (start, action) in [
+            ("double click", "double_click"),
+            ("double-click", "double_click"),
+            ("right click", "right_click"),
+            ("right-click", "right_click"),
+            ("click", "click"),
+            ("hover", "hover"),
+        ] {
+            let Some(words) = after(line, start) else { continue };
+            let words = after(words, "on").unwrap_or(words);
+            return match place(words) {
+                Some((x, y)) if action == "click" => Ok(Self::At(x, y)),
+                _ if words.is_empty() => Err(format!("{start} needs the words on the control, or its id, such as: {start} Save.")),
+                _ => Ok(Self::On(action, bare(words))),
+            };
+        }
+        if let Some(text) = after(line, "type").or_else(|| after(line, "write")) {
+            return if text.is_empty() { Err("type needs the text, such as: type Ada into Name.".into()) } else { Ok(Self::Type(text.into())) };
+        }
+        if let Some(rest) = after(line, "press") {
+            let rest = rest.trim_end_matches("times").trim();
+            let (keys, times) = match rest.rsplit_once(' ') {
+                Some((keys, times)) if times.parse::<u8>().is_ok() => (keys, times.parse().unwrap_or(1)),
+                _ => (rest, 1),
+            };
+            return if keys.is_empty() {
+                Err("press needs a key, such as: press return, or press cmd+f.".into())
+            } else {
+                Ok(Self::Press(bare(keys).replace(' ', ""), times))
+            };
+        }
+        if let Some(rest) = after(line, "scroll") {
+            let side = ["down", "up", "left", "right"].into_iter().find(|side| after(rest, side).is_some()).ok_or("scroll needs up, down, left or right.")?;
+            let rest = after(rest, side).unwrap_or_default();
+            let (number, rest) = rest.split_once(' ').unwrap_or((rest, ""));
+            let (pages, rest) = match number.parse::<u8>() {
+                Ok(pages) => (pages.clamp(1, 5), rest.to_string()),
+                Err(_) => (1, format!("{number} {rest}")),
+            };
+            let area = rest.trim().trim_start_matches("pages").trim().trim_start_matches("page").trim();
+            let area = after(area, "in").or_else(|| after(area, "on")).unwrap_or(area);
+            return Ok(Self::Scroll(side, pages, Some(bare(area)).filter(|area| !area.is_empty())));
+        }
+        if let Some(path) = after(line, "menu").or_else(|| Some(line).filter(|line| line.contains(" > "))) {
+            let path: Vec<String> = path.split('>').map(bare).filter(|part| !part.is_empty()).collect();
+            return if path.is_empty() { Err("menu needs its words, such as: menu View > Zoom In.".into()) } else { Ok(Self::Menu(path)) };
+        }
+        if let Some(rest) = after(line, "drag") {
+            let (from, to) = rest.split_once(" to ").or_else(|| rest.split_once(" onto ")).ok_or("drag needs both, such as: drag Apples to Bread.")?;
+            return Ok(match (place(from), place(to)) {
+                (Some(from), Some(to)) => Self::DragAt([from.0, from.1, to.0, to.1]),
+                _ => Self::Drag(bare(from), bare(to)),
+            });
+        }
+        if let Some(text) = after(line, "wait for").or_else(|| after(line, "wait")) {
+            return if text.is_empty() { Err("wait for needs the text that should appear.".into()) } else { Ok(Self::WaitFor(bare(text))) };
+        }
+        Err(format!("This line is not understood: {}. {HOW}", short(line)))
+    }
+}
+
+/// The one of these controls that is meant by the words: by its id, by all of its words, by how it begins, or by what stands in it.
+pub(super) fn find(words: &str, ids: &[String], scene: &Scene) -> Result<String, String> {
+    let wanted = words.trim().to_lowercase();
+    if ids.contains(&wanted) {
+        return Ok(wanted);
+    }
+    let named: Vec<(&String, String)> = ids.iter().filter_map(|id| Some((id, scene.element(id)?.label.trim().to_lowercase()))).collect();
+    let begins = |label: &str| label.starts_with(&wanted) && label[wanted.len()..].chars().next().is_some_and(|next| !next.is_alphanumeric());
+    let holds = |label: &str| wanted.chars().count() > 2 && label.split(|sign: char| !sign.is_alphanumeric()).collect::<Vec<_>>().join(" ").contains(&wanted);
+    let ways: [&dyn Fn(&str) -> bool; 3] = [&|label| label == wanted, &begins, &holds];
+    for way in ways {
+        let found: Vec<&String> = named.iter().filter(|(_, label)| way(label)).map(|(id, _)| *id).collect();
+        match found[..] {
+            [] => {}
+            [one] => return Ok(one.clone()),
+            _ => {
+                let some: Vec<String> =
+                    found.iter().take(5).map(|id| format!("{id} \"{}\"", scene.element(id).map_or_else(String::new, |one| short(&one.label)))).collect();
+                return Err(format!("Several fit {}: {}. Say which by its id.", short(words), some.join(", ")));
+            }
+        }
+    }
+    Err(format!("Nothing here is called {}.", short(words)))
+}
+
+/// The step that a line stands for, in the form every step has.
+pub(super) fn step(line: &Line, choices: &Choices, scene: &Scene) -> Result<Vec<(&'static str, Json)>, String> {
+    let text = |text: &str| Json::text(text);
+    let number = |number: u16| Json::Int(number.into());
+    Ok(match line {
+        Line::On(action, words) => {
+            let ids = if *action == "hover" { &choices.any } else { &choices.pressable };
+            vec![("action", text(action)), ("on", text(&find(words, ids, scene)?))]
+        }
+        Line::At(x, y) => vec![("action", text("click_at")), ("x", number(*x)), ("y", number(*y))],
+        Line::Type(whole) => {
+            // "into" belongs to the text unless a field is called like what follows it.
+            let field = whole.rmatch_indices(" into ").find_map(|(at, into)| {
+                let field = find(whole[at + into.len()..].trim().trim_end_matches('.').trim_matches('"'), &choices.editable, scene).ok()?;
+                Some((whole[..at].to_string(), field))
+            });
+            let named = field.is_some();
+            let (words, field) = field.map_or((whole.clone(), None), |(words, field)| (words, Some(field)));
+            let words = bare(&words).replace("\\n", "\n");
+            let mut step = vec![("action", text("type")), ("text", text(&words))];
+            // Into a line one writes what should stand there. In a text one writes on.
+            let role = field.as_deref().or(only_field(choices, scene)).and_then(|id| scene.element(id)).map(|one: &Element| one.role);
+            if role == Some(Role::Field) {
+                step.push(("replace", Json::Bool(true)));
+            }
+            if named {
+                step.push(("on", text(field.as_deref().unwrap_or_default())));
+            }
+            step
+        }
+        Line::Press(keys, times) => vec![("action", text("press")), ("keys", text(keys)), ("times", Json::Int((*times).into()))],
+        Line::Scroll(side, pages, area) => {
+            let area = match area {
+                Some(words) => find(words, &choices.scrollable, scene)?,
+                None => largest(choices, scene).ok_or("There is nothing to scroll here.")?,
+            };
+            vec![("action", text("scroll")), ("on", text(&area)), ("to", text(side)), ("pages", Json::Int((*pages).into()))]
+        }
+        Line::Menu(path) => vec![("action", text("menu")), ("path", Json::List(path.iter().map(|part| text(part)).collect()))],
+        Line::Drag(from, to) => {
+            vec![("action", text("drag")), ("on", text(&find(from, &choices.any, scene)?)), ("onto", text(&find(to, &choices.any, scene)?))]
+        }
+        Line::DragAt([x, y, x2, y2]) => vec![("action", text("drag_at")), ("x", number(*x)), ("y", number(*y)), ("x2", number(*x2)), ("y2", number(*y2))],
+        Line::WaitFor(_) => vec![],
+    })
+}
+
+/// The field that has the keyboard, or the only one.
+fn only_field<'a>(choices: &'a Choices, scene: &Scene) -> Option<&'a str> {
+    let has_keyboard = |id: &&String| scene.element(id).is_some_and(|one| one.states.contains(&helios_platform::State::Focused));
+    let only = || choices.editable.first().filter(|_| choices.editable.len() == 1);
+    choices.editable.iter().find(has_keyboard).or_else(only).map(String::as_str)
+}
+
+fn largest(choices: &Choices, scene: &Scene) -> Option<String> {
+    let size = |id: &&String| scene.element(id).and_then(|one| one.visible).map_or(0.0, |part| part.width * part.height);
+    choices.scrollable.iter().max_by(|one, other| size(one).total_cmp(&size(other))).cloned()
+}
+
+impl Call<'_> {
+    /// Lines of text, one after the other, until one does not show as done.
+    pub(super) fn lines(&mut self, args: &Args) -> Told {
+        args.only(&["app", "lines"])?;
+        let lines = args.text("lines", 4000)?.ok_or_else(|| format!("do needs lines. {HOW}"))?;
+        let read: Vec<(&str, Line)> =
+            lines.lines().filter(|line| !line.trim().is_empty()).map(|line| Ok((line.trim(), Line::read(line)?))).collect::<Result<_, String>>()?;
+        if read.len() > MOST_LINES {
+            return Err(format!("At most {MOST_LINES} lines go in one call."));
+        }
+        // Whoever has just looked at an app means that one.
+        let name = match args.text("app", 100)? {
+            Some(name) => name.to_string(),
+            None if self.inner.kept.scene().is_some() => self.inner.kept.work.app.name.clone(),
+            None => self.running(None)?.name,
+        };
+        if self.inner.kept.scene().is_none() || !self.inner.kept.work.app.name.eq_ignore_ascii_case(name.trim()) {
+            let app = self.running(Some(&name))?;
+            self.may_see(&app)?;
+            self.inner.kept.turn_to(app);
+            self.look_again(&name)?;
+            self.inner.listed.clear();
+        }
+        let (mut told, mut done) = (vec![], 0);
+        for (at, (words, line)) in read.iter().enumerate() {
+            if at > 0
+                && let Err(why) = self.look_again(&name)
+            {
+                told.push(why);
+                break;
+            }
+            let (came, goes_on) = match line {
+                Line::WaitFor(text) => {
+                    let wait = Json::Object(vec![("app".into(), Json::text(&name)), ("text".into(), Json::text(text)), ("seconds".into(), Json::Int(10))]);
+                    let came = self.wait_for(&Args { tool: "do", arguments: &wait });
+                    let is_there = came.is_ok();
+                    (came, is_there)
+                }
+                _ => match self.step_of(line, &name, at > 0) {
+                    Ok(step) => self.act(&Args { tool: "do", arguments: &step }),
+                    Err(why) => (Err(why), false),
+                },
+            };
+            self.stopped()?;
+            let is_done = came.is_ok();
+            told.push(format!("{words}: {}", came.as_deref().map_or_else(|why| why.clone(), text_of)));
+            done += usize::from(is_done);
+            if !goes_on {
+                break;
+            }
+        }
+        let left = read.len() - told.len().min(read.len());
+        if left > 0 {
+            told.push(format!("The other {left} lines were not done."));
+        }
+        let news = self.news(&name).unwrap_or_default();
+        let told = told.join("\n") + &news;
+        if done == 0 { Err(told) } else { Ok(vec![Out::Text(told)]) }
+    }
+
+    /// The step of a line on the window as it is now. What the line before it has opened may take a moment to be there.
+    fn step_of(&mut self, line: &Line, name: &str, waits: bool) -> Result<Json, String> {
+        let end = Instant::now() + COMES_UP;
+        loop {
+            let found = {
+                let scene = self.inner.kept.scene().ok_or(LOOK_FIRST)?;
+                step(line, &with_words(scene.choices(), scene), scene)
+            };
+            match found {
+                Ok(members) => {
+                    let members = [("app", Json::text(name))].into_iter().chain(members);
+                    return Ok(Json::Object(members.map(|(name, value)| (name.to_string(), value)).collect()));
+                }
+                Err(why) if !waits || Instant::now() >= end => return Err(why),
+                Err(_) => {
+                    self.stopped()?;
+                    thread::sleep(Duration::from_millis(100));
+                    self.look_again(name)?;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_what_a_small_model_writes() {
+        let on = |action, words: &str| Ok(Line::On(action, words.into()));
+        for (line, is) in [
+            ("click Deutsch", on("click", "Deutsch")),
+            ("- Click \"Save as…\"", on("click", "Save as…")),
+            ("click on e12", on("click", "e12")),
+            ("double click report.pdf", on("double_click", "report.pdf")),
+            ("right-click Trash", on("right_click", "Trash")),
+            ("click 500, 300", Ok(Line::At(500, 300))),
+            ("type Ada into Name", Ok(Line::Type("Ada into Name".into()))),
+            ("press cmd+f", Ok(Line::Press("cmd+f".into(), 1))),
+            ("press down 3 times", Ok(Line::Press("down".into(), 3))),
+            ("scroll down", Ok(Line::Scroll("down", 1, None))),
+            ("scroll down 3 in Files", Ok(Line::Scroll("down", 3, Some("Files".into())))),
+            ("menu View > Zoom In", Ok(Line::Menu(vec!["View".into(), "Zoom In".into()]))),
+            ("drag Apples to Bread", Ok(Line::Drag("Apples".into(), "Bread".into()))),
+            ("drag 10,20 to 30,40", Ok(Line::DragAt([10, 20, 30, 40]))),
+            ("wait for Done", Ok(Line::WaitFor("Done".into()))),
+        ] {
+            assert_eq!(Line::read(line), is, "{line}");
+        }
+        for (line, says) in [
+            ("click", "words on the control"),
+            ("launch the rocket", "click, double click"),
+            ("scroll", "up, down"),
+            ("press", "press return"),
+            ("clickety", "not understood"),
+        ] {
+            assert!(Line::read(line).unwrap_err().contains(says), "{line}: {:?}", Line::read(line));
+        }
+    }
+}

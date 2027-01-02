@@ -352,6 +352,11 @@ fn effects<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
             }
             all
         }
+        // Each of them alone does no more than its key. On a page, and where others are written to, it may be a shortcut.
+        Action::Keypad(_) => {
+            let is_known = !facts.in_web_page && !matches!(Group::of(facts.app), Some(Group::Mail | Group::Messaging | Group::Browser));
+            vec![if is_known { Write } else { Anything }]
+        }
         Action::Press { keys, times } => {
             let mut all = on_key(facts, keys);
             if *times > 1 && matches!(key(keys), "return" | "space") && !all.iter().all(|effect| matches!(effect, Game)) {
@@ -770,7 +775,7 @@ fn guards(facts: &Facts, effects: &[Effect]) -> Vec<Found> {
     use {Category::*, Level::*};
     let group = Group::of(facts.app);
     let (target, role) = (facts.target, facts.target.map(|target| target.role));
-    let typed = if let Action::Type { text, .. } = facts.action { Some(text.as_str()) } else { None };
+    let typed = if let Action::Type { text, .. } | Action::Keypad(text) = facts.action { Some(text.as_str()) } else { None };
     let keys = if let Action::Press { keys, .. } = facts.action { Some(keys) } else { None };
     let is_key = |list: &str| keys.is_some_and(|keys| is_one_of(keys, list));
     let looks = effects.iter().all(|effect| matches!(effect, Look));

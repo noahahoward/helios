@@ -4,6 +4,7 @@
 //! **Nothing that comes from outside is a word of the user.** Such a seat begins every action with no words of the user, and
 //! with everything counted as read from outside. Its cards say who asks, are never answered by doing everything by itself, and a
 //! yes on one is for that one action.
+use crate::scene::Scene;
 use crate::{
     Approvals, Fact, Question, Reply, Request,
     act::{Hand, Verdict, Work},
@@ -21,7 +22,7 @@ use helios_actions::{
 };
 use helios_core::{ErrorCode, Hold, Json, Problem, StopSignal, StopToken, id::TaskId};
 use helios_platform::{
-    Allowed, App, AppId, Permission, Vault,
+    Allowed, App, AppId, Permission, Role, Vault,
     files::{Files, Place, Sort},
     window::is_own,
 };
@@ -33,6 +34,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+mod lines;
 mod more;
 
 /// What is done at a place in the picture of the last look.
@@ -43,6 +45,8 @@ const PLAYER: &str = "com.apple.QuickTimePlayerX";
 const LONGEST_NAME: usize = 30;
 /// So many letters of addresses go to a host after one yes, and then the user is asked again.
 const MOST_SENT: usize = 2000;
+/// A search is a few words. Anything longer is a text, and about that the user is asked.
+const MOST_SEARCHED: usize = 80;
 /// To so many hosts pages are opened without a card, for all programs together, as long as Helios runs.
 const MOST_FREE: usize = 5;
 const ENDED: &str = "The user ended this call.";
@@ -52,6 +56,10 @@ const NEVER_SHOWN: &str = "Helios never shows or uses this app: passwords may be
 const THE_SYSTEMS: &str = "Other programs cannot see or use this: it belongs to macOS itself, or opens anything on it.";
 const ITSELF: &str = "Helios does not look at or use itself for other programs.";
 const LOOK_FIRST: &str = "Look at the app first: there is no look to act on.";
+
+/// How a refusal begins when the window was not as it had been seen, and nothing was done.
+const CHANGED: [&str; 2] = ["not done: the screen changed", "not done: The screen changed"];
+const NO_FIELD: &str = "There is no field for text in this window. Click its buttons, or use press with one key after the other.";
 
 type Told = Result<Vec<Out>, String>;
 
@@ -115,7 +123,11 @@ pub struct Parts {
     pub remembers: Arc<dyn Remembers>,
     /// Whether this is one of Helios' own shortcuts, which no other program may press.
     pub is_ours: Arc<dyn Fn(&Combo) -> bool + Send + Sync>,
+    /// The second look at a control of which the rules know nothing bad. Without one the user is asked. Ends with the call it is for.
+    pub doubts: Option<Arc<SecondLook>>,
 }
+/// Of an app, the names on a control and what stands beside it: whether the user should rather be asked.
+pub type SecondLook = dyn Fn(&crate::doubt::Control, (&StopSignal, StopToken)) -> bool + Send + Sync;
 
 struct Inner {
     kept: Kept,
@@ -126,6 +138,8 @@ struct Inner {
     steps: Vec<Traced>,
     /// What this program has changed last. What the user or another program has changed is not for it to take back.
     changed: Option<changes::Done>,
+    /// The window of the last look, as the program was told of it. What it is told later is only what differs from that.
+    listed: String,
     /// The hosts for which the user has said yes in this connection, each with the letters that have gone to it since.
     hosts: HashMap<String, usize>,
 }
@@ -275,6 +289,7 @@ impl Guests {
             shelf: files::Shelf::default(),
             steps: vec![],
             changed: None,
+            listed: String::new(),
             hosts: HashMap::new(),
         };
         let seated = Seated {
@@ -318,7 +333,9 @@ impl Guests {
         let mut call = Call { guests: self, shown: &shown, seated: &seated, inner: &mut inner, token };
         let told = match tool {
             "look" => call.look(&args),
-            "act" => call.act(&args).0,
+            "act" => call.act_and_look(&args),
+            "do" => call.lines(&args),
+            "search_web" => call.search_web(&args),
             "steps" => call.steps(&args),
             "read_page" => call.read_page(&args),
             "set_volume" => call.set_volume(&args),
@@ -443,6 +460,109 @@ impl<'a> Args<'a> {
     }
 }
 
+/// What every action takes, in the order in which it is explained.
+const TAKES: [(&str, &[&str]); 11] = [
+    ("click", &["on", "label"]),
+    ("double_click", &["on", "label"]),
+    ("right_click", &["on", "label"]),
+    ("type", &["on", "text", "replace"]),
+    ("press", &["keys", "times"]),
+    ("scroll", &["on", "to", "pages"]),
+    ("drag", &["on", "onto"]),
+    ("hover", &["on"]),
+    ("menu", &["path"]),
+    ("click_at", &["x", "y"]),
+    ("drag_at", &["x", "y", "x2", "y2"]),
+];
+
+impl<'a> Args<'a> {
+    /// The action and what it takes. Whoever is told only that something does not fit tries the same again, so each refusal names what is wrong.
+    fn action(&self) -> Result<(&'static str, &'static [&'static str]), String> {
+        let all = || TAKES.map(|(name, _)| name).join(", ");
+        let Some(given) = self.text("action", 20)? else { return Err(format!("{} needs action, one of: {}.", self.tool, all())) };
+        let (action, takes) =
+            TAKES.into_iter().find(|(name, _)| *name == given).ok_or_else(|| format!("There is no action {}. There are: {}.", short(given), all()))?;
+        let Json::Object(members) = self.arguments else { return Err(self.misfit()) };
+        if let Some((wrong, _)) = members.iter().find(|(name, _)| !["app", "action"].contains(&name.as_str()) && !takes.contains(&name.as_str())) {
+            return Err(format!("{action} does not take {}. It takes: {}.", short(wrong), takes.join(", ")));
+        }
+        Ok((action, takes))
+    }
+
+    fn flag(&self, name: &str) -> Result<bool, String> {
+        self.arguments.get(name).map_or(Ok(false), |value| value.as_bool().ok_or_else(|| format!("{name} is true or false.")))
+    }
+}
+
+/// Said when the form is right but not what is in it.
+fn not_possible(action: &str) -> String {
+    match action {
+        "type" => "That is not possible here: text has at most 1900 letters, and replace is true or false.",
+        "press" => "These keys are not known. keys is one key or a shortcut, such as return, tab, down, space or cmd+f, and times is from 1 to 20.",
+        "scroll" => "scroll needs on, the id of a list or an area, and to: up, down, left or right. pages is from 1 to 5.",
+        "menu" => "menu needs path, the words from the menu bar on, such as [\"View\",\"Zoom In\"].",
+        "drag" => "drag needs on and onto, both ids from your last look.",
+        "click_at" | "drag_at" => "The places go from 0 to 1000, x from the left and y from the top.",
+        _ => "This control cannot be pressed now. Choose another one from your last look.",
+    }
+    .into()
+}
+
+/// What of the window is not as it was, line by line. All of it if most of it is new.
+fn what_is_new(before: &str, now: &str) -> String {
+    let old: HashSet<&str> = before.lines().map(str::trim).collect();
+    let fresh: Vec<&str> = now.lines().filter(|line| !old.contains(line.trim())).collect();
+    if before.is_empty() || fresh.len() * 2 > now.lines().count() {
+        format!("\nThe window now:\n{now}")
+    } else if fresh.is_empty() {
+        "\nNothing else in the window has changed, and your ids still count.".into()
+    } else {
+        format!("\nNew or changed in the window. The other ids still count:\n{}", fresh.join("\n"))
+    }
+}
+
+/// Whether a button says that something is ended, thrown away or written over. The rules ask about what deletes, sends, pays and the like by themselves.
+fn ends_something(names: &str) -> bool {
+    const WORDS: [&str; 24] = [
+        "quit",
+        "exit",
+        "close",
+        "end",
+        "stop",
+        "eject",
+        "unmount",
+        "restart",
+        "reboot",
+        "shut",
+        "reset",
+        "restore",
+        "revert",
+        "discard",
+        "clear",
+        "replace",
+        "overwrite",
+        "merge",
+        "apply",
+        "format",
+        "disconnect",
+        "leave",
+        "kill",
+        "abort",
+    ];
+    names.to_lowercase().split(|sign: char| !sign.is_alphabetic()).any(|word| WORDS.contains(&word))
+}
+
+/// Menus of pages are often made of plain words that say nothing of being pressed. Whoever sees them clicks them, so they can be chosen here as well. What is
+/// pressed by that is judged by the word, like a button that is called so.
+fn with_words(choices: Choices, scene: &Scene) -> Choices {
+    let is_word = |id: &&String| {
+        let word = scene.element(id);
+        word.is_some_and(|one| one.in_page && matches!(one.role, Role::Text | Role::Heading) && one.visible.is_some() && !one.label.trim().is_empty())
+    };
+    let words: Vec<String> = choices.any.iter().filter(|id| !choices.pressable.contains(id)).filter(is_word).cloned().collect();
+    Choices { pressable: [choices.pressable, words].concat(), ..choices }
+}
+
 struct Call<'a> {
     guests: &'a Guests,
     shown: &'a Shown<'a>,
@@ -454,6 +574,71 @@ struct Call<'a> {
 impl Call<'_> {
     fn parts(&self) -> &Parts {
         &self.guests.parts
+    }
+
+    /// The control an action is about: by its id, or else the only one with these words, or for a text the field that can be meant.
+    fn meant_by(&self, args: &Args, action: &str, label: Option<&str>) -> Result<Option<Json>, String> {
+        let scene = self.inner.kept.scene().ok_or(LOOK_FIRST)?;
+        let choices = with_words(scene.choices(), scene);
+        let several = |ids: &[String]| ids.iter().take(6).map(String::as_str).collect::<Vec<_>>().join(", ");
+        if let Some(id) = args.text("on", 8)? {
+            if action == "type" && !choices.editable.iter().any(|one| one == id) {
+                let fields = if choices.editable.is_empty() { NO_FIELD.into() } else { format!("The fields are: {}.", several(&choices.editable)) };
+                return Err(format!("{id} takes no text. {fields}"));
+            }
+            return Ok(Some(Json::text(id)));
+        }
+        let only = |ids: Vec<String>, none: String, many: &str| match &ids[..] {
+            [id] => Ok(Some(Json::text(id.as_str()))),
+            [] => Err(none),
+            _ => Err(format!("{many} {}.", several(&ids))),
+        };
+        match (action, label) {
+            ("click" | "double_click" | "right_click", Some(label)) => {
+                let wanted = label.trim().to_lowercase();
+                let ids = choices.pressable.into_iter().filter(|id| scene.element(id).is_some_and(|one| one.label.trim().to_lowercase() == wanted)).collect();
+                only(
+                    ids,
+                    format!("Nothing that can be pressed in your last look is called {}.", short(label)),
+                    "Several are called that, so say which with on:",
+                )
+            }
+            // A calculator has no field and takes keys. Only what stands on its keys: a letter could be a shortcut of the app.
+            ("type", _)
+                if choices.editable.is_empty()
+                    && Group::of(&scene.tree.app.id.0).is_none()
+                    && !scene.tree.elements.iter().any(|one| one.in_page)
+                    && args.text("text", 60)?.is_some_and(helios_actions::is_keypad) =>
+            {
+                Ok(None)
+            }
+            ("type", _) => {
+                let focused = choices.editable.iter().find(|id| scene.element(id).is_some_and(|one| one.states.contains(&helios_platform::State::Focused)));
+                match focused {
+                    Some(id) => Ok(Some(Json::text(id.as_str()))),
+                    None => only(choices.editable, NO_FIELD.into(), "type needs on, the id of the field. The fields are:"),
+                }
+            }
+            ("click" | "double_click" | "right_click" | "hover" | "scroll" | "drag", _) => {
+                Err(format!("{action} needs on, an id from your last look, such as e12."))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// For words typed into the search field of a page: the host they go to, how many letters, and whether they hold something the program was shown that
+    /// is nobody else's business. None for everything else.
+    fn search_of(&self, seat: &Seat, action: &helios_actions::Action) -> Option<(String, usize, bool)> {
+        let helios_actions::Action::Type { on, text, .. } = action else { return None };
+        let field = seat.scene()?.element(on).filter(|field| field.is_search && field.in_page)?;
+        let (host, words) = (host_of(&field.page)?, text.trim());
+        if words.chars().count() > MOST_SEARCHED || words.contains('\n') || lock(&self.guests.read).refused.contains(&site(&host)) {
+            return None;
+        }
+        let read = lock(&self.guests.read);
+        let (shown, joined) = (words.to_lowercase(), words.to_lowercase().chars().filter(|sign| sign.is_alphanumeric()).collect::<String>());
+        let carries = read.private.holds_known(&shown, &read.gone, "") || read.private.is_hidden_in(&joined, &read.gone);
+        Some((host, words.len().max(1), carries))
     }
 
     /// The same screen as for the tasks, with this connection's stop and its cards.
@@ -577,8 +762,14 @@ impl Call<'_> {
     }
 
     fn look(&mut self, args: &Args) -> Told {
-        args.only(&["app"])?;
+        args.only(&["app", "picture"])?;
+        let wants_picture = args.flag("picture")?;
         let app = self.running(args.text("app", 100)?)?;
+        self.look_at(app, wants_picture)
+    }
+
+    /// The list of a window, and a picture if it is wanted or if the list says little. A picture costs a model more time than all the rest.
+    fn look_at(&mut self, app: App, wants_picture: bool) -> Told {
         self.may_see(&app)?;
         self.wait_clear()?;
         let name = short(&app.name);
@@ -589,9 +780,15 @@ impl Call<'_> {
         let mut seat = Seat::new(&screen, outside(app.clone()));
         seat.swap(&mut self.inner.kept);
         // A picture only if the permission is there already.
-        seat.see_from_now(screen.hand.allowance.permissions.state(Permission::Screen) == Allowed::All);
+        let may_picture = screen.hand.allowance.permissions.state(Permission::Screen) == Allowed::All;
+        seat.see_from_now(may_picture && wants_picture);
         seat.watch_window();
-        let looked = seat.look(&|_| (), self.token);
+        let mut looked = seat.look(&|_| (), self.token);
+        if looked.is_ok() && may_picture && !wants_picture && seat.names_little() {
+            seat.see_from_now(true);
+            seat.watch_window();
+            looked = seat.look(&|_| (), self.token);
+        }
         let offers = if looked.is_ok() { seat.offers(true) } else { String::new() };
         let (jpeg, about) = seat.picture();
         seat.see_from_now(false);
@@ -600,38 +797,62 @@ impl Call<'_> {
         self.did(Kind::Read, Some(name), if looked.is_ok() { End::Worked } else { End::Failed }, began);
         let words = looked.map_err(said)?;
         let words = if jpeg.is_some() { words } else { words.replace(" and click_at.", ".") };
-        let mut told = vec![Out::Text(format!("app: {}\n{words}{offers}{}", clean(&app.name), if jpeg.is_none() { about } else { "" }))];
+        self.inner.listed.clone_from(&words);
+        let about = match &jpeg {
+            Some(_) => "",
+            None if may_picture => "\nIf this list does not say enough, look again with picture: true.",
+            None => about,
+        };
+        let mut told = vec![Out::Text(format!("app: {}\n{words}{offers}{about}", clean(&app.name)))];
         told.extend(jpeg.map(Out::Jpeg));
         Ok(told)
+    }
+
+    /// One action, and what has changed by it, so that the next one needs no look before it.
+    fn act_and_look(&mut self, args: &Args) -> Told {
+        let app = args.needed("app", 100)?;
+        let mut told = match self.act(args).0 {
+            Ok(told) => told,
+            // Refused before anything was looked at anew: the last look still counts.
+            Err(why) if self.inner.kept.scene().is_some() || self.seated.signal.is_tripped(self.token) => return Err(why),
+            // What keeps it from being looked at anew is the same as what kept it from being done.
+            Err(why) => return Err(why + &self.news(app).unwrap_or_default()),
+        };
+        // An app that is gone by now, or that cannot be read, has no news. What was done is told all the same.
+        let news = self.news(app).unwrap_or_default();
+        if let Some(Out::Text(line)) = told.first_mut() {
+            *line += &news;
+        }
+        Ok(told)
+    }
+
+    /// What is different in the window since the program was last told of it, with the ids. Those of the rest still count.
+    fn news(&mut self, app: &str) -> Option<String> {
+        let before = std::mem::take(&mut self.inner.listed);
+        let words = self.look_again(app).ok()?.replace(" and click_at.", ".");
+        let news = what_is_new(&before, &words);
+        self.inner.listed = words;
+        Some(news)
     }
 
     /// And whether it shows that it is done, so that another step may follow.
     fn act(&mut self, args: &Args) -> (Told, bool) {
         let mut goes_on = false;
-        let told = self.act_once(args, &mut goes_on);
+        let mut told = self.act_once(args, &mut goes_on);
+        // A page goes on building itself after it was looked at. Nothing was done, so it is tried once more on what is there now: the ids are the same.
+        if told.as_ref().is_err_and(|why| CHANGED.iter().any(|start| why.starts_with(start)))
+            && let Ok(app) = args.needed("app", 100)
+            && self.look_again(app).is_ok()
+        {
+            told = self.act_once(args, &mut goes_on);
+        }
         (told, goes_on)
     }
 
     fn act_once(&mut self, args: &Args, goes_on: &mut bool) -> Told {
-        args.only(&["app", "action", "on", "label", "onto", "text", "replace", "keys", "times", "to", "pages", "path", "x", "y", "x2", "y2"])?;
-        let (name, action) = (args.needed("app", 100)?, args.needed("action", 20)?);
-        let takes: &[&str] = match action {
-            "click" | "double_click" | "right_click" => &["on", "label"],
-            "type" => &["on", "text", "replace"],
-            "press" => &["keys", "times"],
-            "scroll" => &["on", "to", "pages"],
-            "drag" => &["on", "onto"],
-            "hover" => &["on"],
-            "menu" => &["path"],
-            "click_at" => &["x", "y"],
-            "drag_at" => &["x", "y", "x2", "y2"],
-            _ => return Err(args.misfit()),
-        };
-        args.only(&[&["app", "action"], takes].concat())?;
+        let name = args.needed("app", 100)?;
+        let (action, takes) = args.action()?;
         let label = args.text("label", 60)?;
-        if takes.contains(&"label") && label.is_none() {
-            return Err(args.misfit());
-        }
         let app = self.running(Some(name))?;
         if self.inner.kept.work.app.pid != app.pid {
             return Err(LOOK_FIRST.into());
@@ -643,12 +864,13 @@ impl Call<'_> {
                 return Err("That id is not from your last look. Look again.".into());
             }
         }
+        let on = self.meant_by(args, action, label)?;
         // The same form in which Helios' own model answers, so that the same check reads it.
         let mut members = vec![("do".to_string(), Json::text(action)), ("expect".into(), Json::text(""))];
         let mut add = |name: &str, value: Option<&Json>, otherwise: Option<Json>| {
             members.extend(value.cloned().or(otherwise).map(|value| (name.to_string(), value)));
         };
-        let given = |name: &str| args.arguments.get(name);
+        let given = |name: &str| if name == "on" { on.as_ref() } else { args.arguments.get(name) };
         match action {
             "drag" => {
                 add("from", given("on"), None);
@@ -670,6 +892,10 @@ impl Call<'_> {
         seat.swap(&mut self.inner.kept);
         // Whoever points has seen the picture itself and says where, so no model of ours looks for it.
         let choices = seat.choices().map(|choices| Choices { names_places: false, can_open_path: false, ..choices });
+        let choices = choices.map(|choices| match seat.scene() {
+            Some(scene) => with_words(choices, scene),
+            None => choices,
+        });
         if POINTED.contains(&action) && !(choices.as_ref().is_some_and(|choices| choices.can_point) && seat.sees_it_again()) {
             seat.see_from_now(false);
             seat.swap(&mut self.inner.kept);
@@ -678,7 +904,7 @@ impl Call<'_> {
         let step = choices.and_then(|choices| choices.read(&Json::Object(members)));
         let told = match step {
             None => Err(LOOK_FIRST.to_string()),
-            Some(Err(_)) => Err("That is not possible here: the control must fit the action, and its id must be from your last look.".into()),
+            Some(Err(_)) => Err(not_possible(action)),
             Some(Ok(step)) => {
                 if let helios_actions::Action::Press { keys, .. } = &step.action
                     && (self.guests.parts.is_ours)(keys)
@@ -693,13 +919,39 @@ impl Call<'_> {
             self.shown.says(format!("{} is using Helios: {}", self.seated.name, seat.describe(&step.action)));
             // Nothing is expected because of what was done before: the rules about a new app count each time.
             seat.work.forget_used();
+            // A search goes to the site like an address of it, so the same yes covers both, for so many letters.
+            let search = self.search_of(&seat, &step.action);
+            if let Some((host, letters, carries)) = &search {
+                let has_room = self.inner.hosts.get(host).is_some_and(|sent| sent + letters <= MOST_SENT);
+                if has_room && !carries && !self.approvals().asks_always() {
+                    // For this one action only.
+                    seat.work.private = Private::default();
+                } else if !carries {
+                    seat.work.also = Some(format!("more searches and pages of {host} without asking, while it is connected. They can carry what it has seen"));
+                }
+            }
             seat.meant = label.map(String::from);
             if let Some(takeover) = &screen.takeover {
                 takeover.start();
             }
             let began = Instant::now();
-            // Whatever the rules know nothing bad of, but that may do much, is asked about.
-            let line = seat.act(&step, self.token, &|_, _, _| true).map_err(said);
+            // What the rules know nothing bad of: in an ordinary app a word on a button is what everybody goes by. Where others are reached or a page chooses
+            // its words, somebody looks at it a second time, and without anybody who could the user is asked.
+            // Only for a button that is clicked. A menu or a shortcut can end the whole app, and some buttons end or replace something as well.
+            let is_ordinary = Group::of(&app.id.0).is_none() && matches!(step.action, helios_actions::Action::Click(_));
+            let (doubts, signal) = (&self.guests.parts.doubts, &self.seated.signal);
+            let has_doubts = |app: &str, label: &str, around: &str| {
+                !(is_ordinary && !ends_something(label))
+                    && doubts.as_ref().is_none_or(|doubts| doubts(&crate::doubt::Control { app, label, around }, (signal, self.token)))
+            };
+            let line = seat.act(&step, self.token, &has_doubts).map_err(said);
+            (seat.work.also, seat.work.private) = (None, Private::unknown());
+            if let Some((host, letters, false)) = search
+                && !matches!(seat.verdict(), Some(Verdict::Declined | Verdict::Refused))
+                && line.is_ok()
+            {
+                *self.inner.hosts.entry(host).or_default() += letters;
+            }
             (step.action, line, seat.verdict().cloned(), began)
         });
         seat.see_from_now(false);
@@ -712,7 +964,7 @@ impl Call<'_> {
             | helios_actions::Action::DoubleClick(_)
             | helios_actions::Action::RightClick(_) => Kind::Click,
             helios_actions::Action::Type { .. } => Kind::Write,
-            helios_actions::Action::Press { .. } => Kind::Press,
+            helios_actions::Action::Press { .. } | helios_actions::Action::Keypad(_) => Kind::Press,
             helios_actions::Action::Scroll { .. } => Kind::Scroll,
             helios_actions::Action::Drag { .. } | helios_actions::Action::DragAt { .. } => Kind::Drag,
             helios_actions::Action::Hover(_) => Kind::Point,
@@ -774,7 +1026,20 @@ impl Call<'_> {
         let is_there = matches!(verdict, None | Some(Verdict::Confirmed));
         let end = if verdict.is_none() { End::Worked } else { end_of(verdict.as_ref()) };
         self.did(Kind::Open, Some(shown.clone()), end, began);
-        if is_there { Ok(vec![Out::Text(format!("{shown} is in front. Use look to see it."))]) } else { Err(line.replace(DONE_YET, "")) }
+        if !is_there {
+            return Err(line.replace(DONE_YET, ""));
+        }
+        // It was opened to be used, so what is in it comes along, where no card is needed for that.
+        let app = self.running(Some(&real)).ok().filter(|app| matches!(sight(Group::of(&app.id.0)), Sight::Free) || self.inner.may_look.contains(&app.id));
+        match app.map(|app| self.look_at(app, false)) {
+            Some(Ok(mut told)) => {
+                if let Some(Out::Text(text)) = told.first_mut() {
+                    *text = format!("{shown} is in front.\n{text}");
+                }
+                Ok(told)
+            }
+            _ => Ok(vec![Out::Text(format!("{shown} is in front. Use look to see it."))]),
+        }
     }
 
     fn open_page(&mut self, args: &Args) -> Told {
