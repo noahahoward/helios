@@ -11,6 +11,26 @@ Ideas from [BUA Dive](https://github.com/AliSharjeell/BUADive) (MIT), to be buil
 - [ ] **Changing one's mind** ("scratch that", "after that…", "first do this") with a real voice and on a real screen. So far the model sorts 39 of 40 such sentences
       right, and the rest is tested with a pretended screen.
 
+Answers that come almost at once: the model "thinks" in commands. In this order, and each step stays only if the scores of the eight real tasks and of `day-*` do not fall:
+
+- [ ] **Commands only.** For easy steps the grammar lets nothing through but a valid command. It thinks in words only after something has failed, or before a step that
+      can do harm. Measured with Qwen4 35B on 2027-01-02: 123 tokens for an answer, 70 of them thinking. A command alone has 5 to 25.
+- [ ] **Act while it writes.** The first line is carried out as soon as it is complete, while the second is still being written. Each one goes through the validator and the risk rules
+      as before, and a line that fails ends the rest.
+- [ ] **A small model that guesses ahead.** Muse-Glimmer 1.5 has one from its maker (DFlash 2, 1.9 GB), and the engine can use it. Measure it with the short answers of Helios, with 4 and 7
+      guesses, and the memory it takes. Then offer it in the app beside its model. For models without one: guesses from the words of the list (`--spec-type ngram-*`).
+- [ ] **A small extra training** (LoRA) of a model that exists, on runs of Helios that went right, with none of the user's own words in them. Not on the user's computer.
+
+What the comparison with three other programs has shown (48 runs each, 2027-01-02), the most expensive first:
+
+- [ ] **A question is answered from the web search and no page is opened**, also where somebody asked to see it ("find the article and tell me …"). Six of six models did that. The answer
+      of the search should open the page it is taken from if the wish names one, or say in its first line that nothing is open yet.
+- [ ] **Words a small model uses for a control**: "press Multiply" for a button of that name, and "click link \"…\"" or "click button \"…\"" with the kind before the name. Both were refused, and the same
+      line came again twenty times.
+- [ ] **The same refused line for the third time** needs another answer than the first two: what is on the screen that comes closest, ready to be copied.
+- [ ] **Return in a call of its own after a text was typed** has to go to that field. Today it goes to the page and shows nothing.
+- [ ] **The button beside a search field that was just filled in** ("Go") is a search and no form. It brought the card "Submit this form?".
+
 And:
 
 - [ ] Use without hands, with a real voice: a yes by voice, simple words, and a word now and then while something takes long. All of it is tested with a pretended

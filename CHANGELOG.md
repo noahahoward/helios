@@ -9,7 +9,16 @@ feature or a visible change in how something works, the first only for a rewrite
   act there. What it may do there is decided by that window. A window with a vault or a sign-in stays closed, and then there is no picture. Tried on a pretended screen only so far.
 - **Other agents such as Claude Code ask you less, and you decide more plainly.** A program that wants to use Helios can be let in this time, or, if Apple vouches for who made it, until
   Helios quits. It looks at ordinary apps without asking, and opens a few well-known sites and first pages without asking. It still asks before mail, messages, settings and command windows, before other web
-  addresses, and for everything risky. Not tried with a real agent yet.
+  addresses, and for everything risky.
+- **Other agents are much faster with Helios, also those with a small model.** They write what they want in plain lines such as "click Deutsch" or "type Faroe Islands into Search", several at a time,
+  and hear at once what has changed. Tried with Claude Code and four models on eight real tasks in Calculator, TextEdit, Wikipedia, GitHub and YouTube.
+- **Fewer needless questions for other agents**: none for File > New, for saving a document on the desktop or in your documents, or for a harmless button in an ordinary app. One yes for a site covers its
+  searches and its pages, unless an address carries something the agent was shown.
+- **Other agents can search the web** with the search that runs on your computer, after one yes.
+- What has no words on it, such as a gear, is found by what it looks like, with the small model for pointing on your computer.
+- An address that another agent types opens in a tab of its own, so your page stays.
+- Fixed: a card that went away because the agent had stopped waiting was taken for a no of yours.
+- Fixed: a stop was not heard while the small model was looking for something in a picture for another agent.
 - **Other agents can do more of what Helios itself can do**: click at a place in the picture, fill in a form in one go, read a whole page, open, rename, move and write files, take that back,
   move windows, change the volume and set reminders. All of it by the same rules, and every change to files shows you a card with each name.
 - **Faster in apps that draw themselves**, such as many for videos and music: Helios reads what stands on their buttons and presses them at once, or takes the command from the menus. A
