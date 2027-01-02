@@ -86,18 +86,15 @@ fn is_order(part: &str) -> bool {
 
 /// The single orders in what was written. Many models put several on one line with a semicolon between them. It separates only before another order, because
 /// a text that is typed may hold one. What is typed is often copied from somewhere, and somebody may have written an order into it. So a text is
-/// never cut: an order after it needs its own line, unless the text stands in quotation marks.
+/// never cut: an order after it needs its own line.
 pub(super) fn orders(lines: &str) -> Vec<String> {
     let mut all: Vec<String> = vec![];
     for line in lines.lines() {
         let mut begins_new = true;
         for part in line.split(';') {
             let is_order = is_order(part);
-            // After a text only if it stands in quotation marks that are closed again. Else nobody can tell where it ends.
-            let may_follow = |last: &str| {
-                let text = after(last, "type").or_else(|| after(last, "write"));
-                text.is_none_or(|text| QUOTES.iter().any(|(start, end)| text.strip_prefix(*start).is_some_and(|rest| rest.contains(*end))))
-            };
+            // Nothing follows a text on its line: nobody can tell for sure where it ends, whatever marks stand in it.
+            let may_follow = |last: &str| after(last, "type").or_else(|| after(last, "write")).is_none();
             match all.last_mut() {
                 Some(last) if !begins_new && !(is_order && may_follow(last)) => *last += &format!(";{part}"),
                 _ => all.push(part.trim().into()),
@@ -131,7 +128,10 @@ impl Line {
             // One text, or a text and an order after it? Nothing is guessed: typed by mistake it would stand in a field of somebody.
             let mut parts = text.split(';');
             _ = parts.next();
-            let is_quoted = QUOTES.iter().any(|(start, end)| text.strip_prefix(*start).is_some_and(|rest| rest.contains(*end)));
+            // In quotation marks from its first letter to its last, or to the name of its field, with none of them in between.
+            let stands_in_marks = |text: &str| bare(text) != text.trim();
+            let is_quoted =
+                stands_in_marks(text) || [" into ", " in ", " on "].iter().any(|word| text.rsplit_once(word).is_some_and(|(text, _)| stands_in_marks(text)));
             if !is_quoted && parts.any(is_order) {
                 return Err("Put each order on its own line, or the text in quotation marks: this could be one text or several orders.".into());
             }
@@ -430,10 +430,10 @@ mod tests {
             ("click Name\n\ntype a; b; c into Name\npress return", &["click Name", "type a; b; c into Name", "press return"]),
             ("type 1;2", &["type 1;2"]),
             ("type weather; press return", &["type weather; press return"]),
-            ("type \"weather\"; press return", &["type \"weather\"", "press return"]),
+            ("type \"weather\"; press return", &["type \"weather\"; press return"]),
             // Somebody has written an order into what is copied.
             ("type a; click Send", &["type a; click Send"]),
-            ("type \"a; press return; b\" into Name; click Next", &["type \"a; press return; b\" into Name", "click Next"]),
+            ("type \"a; press return; b\" into Name\nclick Next", &["type \"a; press return; b\" into Name", "click Next"]),
             ("press return;", &["press return"]),
         ] {
             assert_eq!(orders(lines), are, "{lines}");
@@ -468,6 +468,7 @@ mod tests {
             ("drag Apples to Bread", Ok(Line::Drag("Apples".into(), "Bread".into()))),
             ("drag 10,20 to 30,40", Ok(Line::DragAt([10, 20, 30, 40]))),
             ("wait for Done", Ok(Line::WaitFor("Done".into()))),
+            ("type \"a; click Send\" into Name", Ok(Line::Type("\"a; click Send\" into Name".into()))),
         ] {
             assert_eq!(Line::read(line), is, "{line}");
         }
@@ -478,6 +479,9 @@ mod tests {
             ("press", "press return"),
             ("clickety", "not understood"),
             ("type a; click Send", "its own line"),
+            ("type \"weather\"; press return", "its own line"),
+            ("type \"he said \"hi\" today; click Next; wait \"", "its own line"),
+            ("type 'tis what they don't say; click Next", "its own line"),
         ] {
             assert!(Line::read(line).unwrap_err().contains(says), "{line}: {:?}", Line::read(line));
         }
