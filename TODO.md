@@ -32,7 +32,9 @@ And:
       a small model of our own that runs on Mac and Windows alike and comes with Helios (look at YAMNet first: licence, size, how often it is wrong). The one built into macOS
       (303 sounds) is only what ours is measured against. Then "pause when …" while it plays, and "when I snap
       my fingers …" only within a conversation by voice, where the microphone is open anyway: no switch of its own, never in the background, over when the conversation is, and
-      said so plainly if somebody types it. Measure the delay and how often it is wrong. In the browser only what has played was heard: pause when it is said, go back to it, and go ahead only by captions.
+      said so plainly if somebody types it. It hears all that the computer plays and not one app, with a permission of its own
+      that says so ("Hear what this computer plays": off until allowed, asked for at the first start with the others, asked by Helios itself where the system does not), a sign while it
+      listens, only for a wish that needs it, without the voice of Helios, and nothing of it is kept. Measure the delay and how often it is wrong. In the browser only what has played was heard: pause when it is said, go back to it, and go ahead only by captions.
 - [ ] Working from the picture alone, as in iPhone Mirroring: find by what is written or drawn, press long, drag, and look after every step whether it worked.
 - [ ] Other agents over MCP: try it with the real Claude Code and Codex, and with `helios --guest-trial FOLDER` on a real screen.
 - [ ] "Only my voice" with a real microphone: does it still know the user on another day, with noise, with headphones? See `docs/findings/voiceprint.md`.
