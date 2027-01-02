@@ -688,3 +688,35 @@ fn a_picture_of_the_user_is_looked_at_and_offered_before_it_is_used() {
         assert_eq!((pressed, lock(&seen).len()), (is_pressed, cards), "{number} {app}: {wish}, {:?}", lock(&seen));
     }
 }
+
+/// Asked for a video of a red car, the model made up an address, typed it into the page of a downloader and said that the video was on its way.
+#[test]
+fn an_address_that_nobody_has_seen_is_typed_nowhere() {
+    let field = || Element { in_page: true, page: "https://loads.example/".into(), ..control(Role::Field, "Paste an address", 0) };
+    let link = |to: &str| Element { in_page: true, page: "https://loads.example/".into(), leads_to: to.into(), ..control(Role::Link, "A red car", 2) };
+    let types = |text: &str| in_one_go("Added it.", &[&format!(r#"{{"do":"type","into":"Paste an address","text":"{text}"}}"#)], "done");
+    let real = "https://www.youtube.com/watch?v=aB3dE5";
+    for (number, (wish, text, leads_to, is_typed)) in [
+        ("get me a video of a red car", "https://www.youtube.com/watch?v=red_car_driving", "", false),
+        ("save that article", "https://news.example/2026/the-otters", "", false),
+        // It stands there, or the user has said it. A few words more behind it do not matter.
+        ("get me a video of a red car", real, "https://www.youtube.com/watch?v=aB3dE5&pp=x", true),
+        ("download https://youtube.com/watch?v=aB3dE5 please", real, "", true),
+        ("get me a video of a red car", "https://www.youtube.com/watch?v=other", real, false),
+        // No certain thing: the site itself, a search there, and no address at all.
+        ("type the address of youtube", "https://www.youtube.com/", "", true),
+        ("type a search for cars", "https://www.youtube.com/results?search_query=red+car", "", true),
+        ("type red car", "red car", "", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let end = claims("I did not find one.", "not done");
+        let b = plans(&format!("address-{number}"), vec![field(), link(leads_to)], &[&types(text), &end, &end, &end, &end]);
+        agrees(&b, crate::Answer::Once);
+        let phase = from_here(&b, wish);
+        let value = b.screen.world().find("Paste an address").unwrap().value.clone().unwrap_or_default();
+        assert_eq!(value == text, is_typed, "{wish}: {text} -> {value:?}");
+        assert!(is_typed || !matches!(phase, Phase::Done(ref text) if text.contains("Added")), "{phase:?}");
+    }
+}

@@ -176,3 +176,6 @@ described picture, checking facts beside a video.
 - [ ] Look before using: before a photo, clip, song or file is used for something, it is looked at large enough, and the model says what is in it without being told what is wanted. If that
       is not what was asked for, or not sure, it is not used. Found when a bicycle was taken for a car. To be tried with pictures, films and documents, in two apps.
 - [ ] The user's own pictures and films are only used if they have named them or said yes.
+- [ ] Fetch films and music, step by step by the program and not by the model: search where they are, take the real addresses of what was found, choose by title and length, give them to the page
+      the user has named for that, wait until the file is there, look into it, and keep title, channel and address for the credits. Found with "get me a video of a red sports car driving": the
+      model stops after the search.

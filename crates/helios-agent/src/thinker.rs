@@ -31,7 +31,9 @@ pub(crate) const PAST_TASKS: usize = 2;
 pub(crate) const BIG: &str = "This is long work, and nothing has been done yet. First write one line that begins with \"Meaning:\" and says what the user most likely means. They speak the way people \
 speak today: an \"edit\" of cars, for example, is a short video of quick shots cut to the beat of a song. Then plan it from the beginning to the end: what is needed and where it comes \
 from, how it is checked that each part is the right one, the steps in the app in their order, and how the result is looked at. Do not use the user's own pictures or films unless they have \
-offered them. If Helios remembers where they get such things, take them from there, and from nowhere else. If something only the user can decide is missing, say what to ask.";
+offered them. If Helios remembers where they get such things, take them from there, and from nowhere else. Ask the user only for what nobody else can know, such as the name of their shop or \
+where they have been. Matters of taste, such as which cars, which song and how long, you decide yourself and say so in one line: they want to see something and not to fill in a form. \
+Films, pictures and music are searched for by the assistant, and never asked for.";
 const ROLE: &str = "You are the thinking model behind Helios, an assistant that works on the user's own computer. A smaller and quicker \
 model talks to the user and acts. You only advise it: you cannot act, and you see only what is written here. Reply with a short numbered \
 procedure for the assistant, or with the answer if nothing has to be done on the computer. Use only the actions listed. Keep it under 300 \

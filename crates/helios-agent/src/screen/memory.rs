@@ -20,6 +20,8 @@ pub(super) struct Memory {
     misplaced: Option<String>,
     /// The user's form has fields that are still empty, and this was said.
     pub(super) has_told_empty: bool,
+    /// Every address that stood somewhere: of pages, of what leads on, and in the line of a browser.
+    addresses: std::collections::HashSet<String>,
 }
 
 struct Page {
@@ -44,6 +46,10 @@ impl Memory {
     /// A window was looked at. Nothing of a closed one gets here: it has no texts.
     pub(super) fn see(&mut self, scene: &Scene, words: &str) {
         self.read.page(words);
+        for element in &scene.tree.elements {
+            let value = element.value.as_deref().filter(|value| element.role == Role::Field && value.contains('.')).unwrap_or_default();
+            self.addresses.extend([element.leads_to.as_str(), element.page.as_str(), value].into_iter().filter(|one| !one.is_empty()).map(bare_address));
+        }
         let tells = |element: &&Element| {
             (matches!(element.role, Role::Text | Role::Heading | Role::Row) || element.in_page && matches!(element.role, Role::Button | Role::Link))
                 && !element.label.trim().is_empty()
@@ -64,6 +70,19 @@ impl Memory {
         self.pages.push(Page { place: name, title, lines: all.split_off(from), shown });
         let from = self.pages.len().saturating_sub(PAGES);
         self.pages.drain(..from);
+    }
+
+    /// The first address in this text that leads to one certain thing and stood nowhere, neither on a page nor in the words of the user.
+    pub(super) fn unseen_address(&self, text: &str, by_user: &str) -> Option<String> {
+        let said: Vec<String> = addresses_in(by_user).iter().map(|one| bare_address(one)).collect();
+        addresses_in(text).into_iter().find(|address| {
+            let bare = bare_address(address);
+            // The first page of a site, and a search there, are nothing that has to have been seen.
+            let leads_to_one =
+                bare.split_once('/').is_some_and(|(_, rest)| !rest.is_empty() && !["search", "results?", "?q="].iter().any(|start| rest.starts_with(start)));
+            let is_it = |known: &String| *known == bare || known.starts_with(&format!("{bare}&")) || known.starts_with(&format!("{bare}?"));
+            leads_to_one && !said.iter().any(is_it) && !self.addresses.iter().any(is_it)
+        })
     }
 
     /// The lines that stood somewhere on the way and are not in these words, which are what the model is shown now. Empty if there are none.
@@ -103,4 +122,16 @@ impl Memory {
     pub(super) fn sum(&mut self, result: &str) {
         self.read.sum(result);
     }
+}
+
+/// "https://www.youtube.com/watch?v=a" and "youtube.com/watch?v=a/" are the same place.
+fn bare_address(address: &str) -> String {
+    let rest = address.trim().split_once("://").map_or(address.trim(), |(_, rest)| rest);
+    let rest = rest.strip_prefix("www.").unwrap_or(rest).split('#').next().unwrap_or_default();
+    rest.trim_end_matches('/').to_string()
+}
+/// What stands in a text as a whole address.
+fn addresses_in(text: &str) -> Vec<String> {
+    let parts = text.split(|sign: char| sign.is_whitespace() || matches!(sign, '"' | '<' | '>' | '(' | ')'));
+    parts.map(|part| part.trim_end_matches(['.', ',', ';', '!'])).filter(|part| part.contains("://") || part.starts_with("www.")).map(String::from).collect()
 }

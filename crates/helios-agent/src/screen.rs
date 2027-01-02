@@ -1538,6 +1538,23 @@ impl Seat<'_> {
         self.memory.sum(result);
     }
 
+    /// "youtube.com/watch?v=red_sports_car_driving" was typed into the page of a downloader, and "added the video" was said. Nobody can make up the address of one certain
+    /// thing, so this is never typed, and the user is not asked about it either.
+    fn sends_back_an_address(&self, scene: &Scene, action: &Action) -> Option<String> {
+        let Action::Type { on, text, .. } = action else { return None };
+        let field = scene.element(on).filter(|_| !self.work.is_for_program)?;
+        // In the line of a browser everybody sees what comes of it.
+        if Group::of(&self.work.app.id.0) == Some(Group::Browser) && !field.in_page {
+            return None;
+        }
+        let address = self.memory.unseen_address(text, &self.work.by_user)?;
+        Some(format!(
+            "not done: the address \"{}\" {NOWHERE} in what you have seen, and the user has not said it. Never make up an address. Search for the thing first, in a new tab and on the site where \
+             it is, open it, and take the address that stands in the line of the browser then.",
+            clean(&address)
+        ))
+    }
+
     /// A number for a form that stands nowhere is not typed: a model that has not found it makes one up. The line for the model, if it is sent back. The second
     /// time the user is asked, who may know better.
     fn sends_back_a_number(&mut self, scene: &Scene, action: &Action, stop: StopToken) -> Option<(String, Verdict)> {
@@ -2075,6 +2092,11 @@ impl Seat<'_> {
             self.failures += 1;
             self.last = Some(Verdict::Refused);
             self.now = Some((scene, words, epoch));
+            return Ok(why);
+        }
+        if let Some(why) = self.sends_back_an_address(&scene, &step.action) {
+            self.failures += 1;
+            self.last = Some(Verdict::Refused);
             return Ok(why);
         }
         if let Some((why, verdict)) = self.sends_back_a_number(&scene, &step.action, stop) {
