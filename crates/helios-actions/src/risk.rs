@@ -687,6 +687,22 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
                     || is_about_cookies(name)
                     || ends_cookies(name) && !(agrees(name) && asks_more())
             });
+    // Many pages build the titles of films, songs and articles as buttons. A title of some words is no order, unless one of them belongs to what is asked about.
+    let orders =
+        [words::SEND, words::PAY, words::SUBMIT, words::YES, words::DELETE, words::INSTALL, words::ACCOUNT, words::ASKS_MORE, words::TERMS, words::PAY_ALWAYS];
+    let begins_like_one = |name: &str| {
+        let first = words::plain(name);
+        first.split_whitespace().next().is_some_and(|first| {
+            is(first, "go|open|start|get|add|move|turn|set|make|take|use|switch|enable|disable|let|give|save|finish|click|tap|press|yes|i")
+        })
+    };
+    let is_title = is_story
+        && !all.iter().any(|name| begins_like_one(name))
+        && !facts.in_dialog
+        && facts.is_english
+        && all
+            .iter()
+            .all(|name| words::count(name) >= 4 && !words::takes_away(name) && !words::is_disguised(name) && !orders.iter().any(|list| says(name, list)));
     let is_calculator = facts.app.eq_ignore_ascii_case("com.apple.calculator");
     let is_half_read = facts.is_half_read || facts.dialog.iter().any(|text| words::is_cut(text));
     // In a dialog any name may be the yes. Only the ways out are known.
@@ -712,7 +728,11 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
     }
     ask(!is_content && facts.in_dialog && is_half_read && !is_way_out, "a dialog nobody has read to its end", Category::Unknown);
     ask(all.iter().any(|name| words::is_disguised(name)), "letters in disguise", Category::Unknown);
-    ask(in_page && !is_harmless && !is_only_name && matches!(role, Role::Button | Role::SeenText | Role::Image | Role::Other), "a button on a page", Submit);
+    ask(
+        in_page && !is_harmless && !is_only_name && !is_title && matches!(role, Role::Button | Role::SeenText | Role::Image | Role::Other),
+        "a button on a page",
+        Submit,
+    );
     // The Apple menu is reached from every app.
     ask(role == Role::MenuItem && hits("system settings|system preferences"), "opens the system settings", Security);
     let may_do_much = in_page || facts.in_dialog || role == Role::MenuItem || matches!(group, Some(Group::Mail | Group::Messaging | Group::Browser));

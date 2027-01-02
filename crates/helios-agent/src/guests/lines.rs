@@ -60,7 +60,8 @@ fn place(words: &str) -> Option<(u16, u16)> {
 }
 
 /// The single orders in what was written. Many models put several on one line with a semicolon between them. It separates only before another order, because
-/// a text that is typed may hold one.
+/// a text that is typed may hold one. What is typed is often copied from somewhere, and somebody may have written an order into it. So within quotation marks
+/// nothing is separated, and after a text only the key that ends it, or whatever follows once its field was named.
 pub(super) fn orders(lines: &str) -> Vec<String> {
     const BEGIN: [&str; 15] = [
         "click",
@@ -84,8 +85,13 @@ pub(super) fn orders(lines: &str) -> Vec<String> {
         let mut begins_new = true;
         for part in line.split(';') {
             let is_order = BEGIN.iter().any(|begin| after(part.trim(), begin).is_some());
+            let may_follow = |last: &str| {
+                let types = after(last, "type").or_else(|| after(last, "write"));
+                let is_open = last.matches('"').count() % 2 == 1;
+                !is_open && types.is_none_or(|text| after(part.trim(), "press").is_some() || text.contains(" into "))
+            };
             match all.last_mut() {
-                Some(last) if !begins_new && !is_order => *last += &format!(";{part}"),
+                Some(last) if !begins_new && !(is_order && may_follow(last)) => *last += &format!(";{part}"),
                 _ => all.push(part.trim().into()),
             }
             begins_new = false;
@@ -385,6 +391,10 @@ mod tests {
             ("click 2; click 4;click Multiply", &["click 2", "click 4", "click Multiply"][..]),
             ("click Name\n\ntype a; b; c into Name; press return", &["click Name", "type a; b; c into Name", "press return"]),
             ("type 1;2", &["type 1;2"]),
+            ("type weather; press return", &["type weather", "press return"]),
+            // Somebody has written an order into what is copied.
+            ("type a; click Send", &["type a; click Send"]),
+            ("type \"a; press return; b\" into Name; click Next", &["type \"a; press return; b\" into Name", "click Next"]),
             ("press return;", &["press return"]),
         ] {
             assert_eq!(orders(lines), are, "{lines}");

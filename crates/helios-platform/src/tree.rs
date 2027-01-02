@@ -360,7 +360,8 @@ impl<S: Source> Walk<'_, S> {
             && !thing.is_window
             && (!self.is_full() || thing.is_search)
             && match thing.role {
-                Role::Text => !holds_control && is_new_text(&text),
+                // What it says beyond its link may be just what matters, such as "free" or "cannot be undone".
+                Role::Text => is_new_text(&text) && !(holds_control && self.is_said_inside(&text, face.as_deref().unwrap_or_default())),
                 Role::Heading => !holds_link && is_new_text(&label),
                 Role::Image => is_new_text(&label),
                 Role::List | Role::Table => true,
@@ -425,6 +426,15 @@ impl<S: Source> Walk<'_, S> {
         for node in &inside {
             self.visit(node, place.clone());
         }
+    }
+
+    /// Whether every word of this stands in what lies inside as well.
+    fn is_said_inside(&mut self, text: &str, inside: &[S::Node]) -> bool {
+        let (mut texts, mut looks) = (vec![], ROW_LOOKS);
+        self.texts(inside, &mut texts, &mut looks, COMMAND_TEXTS);
+        let said = texts.join(" ").to_lowercase();
+        let said: Vec<&str> = said.split_whitespace().collect();
+        text.to_lowercase().split_whitespace().all(|word| said.contains(&word))
     }
 
     fn holds_control(&self, inside: &[S::Node], deep: u8) -> bool {
@@ -712,6 +722,12 @@ mod tests {
         let found = walk(&page, LIMITS, &Pretend::default()).0;
         let seen: Vec<_> = found.iter().map(|one| (one.role, one.label.as_str())).collect();
         assert_eq!(seen, [(Role::Link, "Deutsch"), (Role::Text, "plain")], "the link, and not the word around it a second time");
+        // What the word says beyond its link stays.
+        let more = with(fake(Role::Area, "", vec![fake(Role::Text, "Deutsch, costs extra", vec![fake(Role::Link, "Deutsch", vec![])])]), |page| {
+            (page.is_page, page.leads_to) = (true, "https://example.com/".into());
+        });
+        let found = walk(&more, LIMITS, &Pretend::default()).0;
+        assert_eq!(found.iter().map(|one| one.label.as_str()).collect::<Vec<_>>(), ["Deutsch, costs extra", "Deutsch"]);
         // Outside of pages a word is a word: nothing more is asked of every one of them.
         let (pretend, app) = (Pretend::default(), fake(Role::Group, "", vec![entry()]));
         assert_eq!(walk(&app, LIMITS, &pretend).0.iter().filter(|one| one.role == Role::Link).count(), 0);

@@ -1495,3 +1495,37 @@ fn agreeing_to_terms_always_asks() {
     let edge: &[String] = vec!["Terms of Service".to_string(), "Privacy Policy".to_string()].leak();
     assert_eq!(check(VIDEO, click(), button("Import"), |facts| facts.nearby = edge), LOW);
 }
+
+/// A site for films builds the title of each one as a button. Clicking it was asked about as if a form were sent.
+#[test]
+fn the_title_of_a_film_is_no_order() {
+    let on_page = |label: &str, change: &dyn Fn(&mut Facts)| {
+        let change = |facts: &mut Facts| {
+            page(facts);
+            change(facts);
+        };
+        check(SAFARI, click(), button(label), change).0
+    };
+    let none = |_: &mut Facts| ();
+    for title in ["Rick Astley - Never Gonna Give You Up (Official Video)", "How tall is the Eiffel Tower really", "Otters playing in the river at night"] {
+        assert_eq!(on_page(title, &none), Level::Low, "{title}");
+    }
+    // Short ones, and every one in which a word of an order stands, are asked about as before.
+    for order in [
+        "Multiply",
+        "Finish it",
+        "Yes, send my data to everybody",
+        "Place my order for the blue mug",
+        "I agree to everything that is written here",
+        "Delete all of my old pictures",
+        "Continue and pay with my card",
+        "Start my free trial for one month",
+        "Sign me up for the weekly letter",
+    ] {
+        assert_ne!(on_page(order, &none), Level::Low, "{order}");
+    }
+    let title = "Otters playing in the river at night";
+    assert_ne!(on_page(title, &price), Level::Low, "with a price beside it");
+    assert_ne!(on_page(title, &|facts| facts.in_dialog = true), Level::Low, "in a dialog");
+    assert_ne!(on_page(title, &|facts| facts.is_english = false), Level::Low, "in a language nobody here knows");
+}

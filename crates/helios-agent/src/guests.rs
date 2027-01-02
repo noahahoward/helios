@@ -529,7 +529,7 @@ fn names_of(ids: &[String], scene: &Scene) -> String {
 
 /// Whether a button says that something is ended, thrown away or written over. The rules ask about what deletes, sends, pays and the like by themselves.
 fn ends_something(names: &str) -> bool {
-    const WORDS: [&str; 24] = [
+    const WORDS: [&str; 23] = [
         "quit",
         "exit",
         "close",
@@ -544,7 +544,6 @@ fn ends_something(names: &str) -> bool {
         "restore",
         "revert",
         "discard",
-        "clear",
         "replace",
         "overwrite",
         "merge",
