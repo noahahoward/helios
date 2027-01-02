@@ -132,23 +132,25 @@ impl Phase {
 }
 
 /// Whoever works on tasks. Runs on a thread of its own.
+/// None of these has a default: whoever stands between the interface and the one that works has to pass each of them on. Two that had one were forgotten there, and for seven versions
+/// nothing was read ahead while the user spoke.
 pub trait Runner: Send + Sync {
     /// Returns when the task is over, and soon after the token was tripped. The last phase reported is how it ended.
     fn run(&self, task: NewTask, stop: StopToken, report: &dyn Fn(Phase));
     /// The user adds something to the running task. Comes back if that is over already, even if nobody has heard of it yet.
     fn add(&self, addition: NewTask) -> Option<NewTask>;
     /// The user has pressed a shortcut of Helios. That is not taking over.
-    fn shortcut(&self) {}
+    fn shortcut(&self);
     /// The user has deleted history. What is held in memory of what they had written goes with it.
-    fn forget(&self) {}
+    fn forget(&self);
     /// The user has said or pressed "go on" while the task runs. A task that waits for them goes on.
-    fn go_on(&self) {}
+    fn go_on(&self);
     /// What the user has said or typed so far, in the middle of a sentence that is certainly for Helios. Until `read_ahead` ends it is planned for, and an app that it
     /// surely is about may be opened. Nothing else, because the sentence may still end in another way.
-    fn hears(&self, _so_far: &str) {}
+    fn hears(&self, so_far: &str);
     /// The user has begun to speak or to type. Until this is no longer wanted, the window in front is read ahead, so that the order
     /// itself meets a model that has seen the screen already. `from`: where they were, while Helios' own window is in front.
-    fn read_ahead(&self, _from: Option<&helios_platform::App>, _is_wanted: &dyn Fn() -> bool) {}
+    fn read_ahead(&self, from: Option<&helios_platform::App>, is_wanted: &dyn Fn() -> bool);
 }
 
 #[cfg(test)]

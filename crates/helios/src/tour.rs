@@ -27,6 +27,11 @@ pub fn asked_for() -> Option<PathBuf> {
 /// Goes through what a task can look like. Does nothing to the computer.
 struct Actor;
 impl Runner for Actor {
+    fn shortcut(&self) {}
+    fn forget(&self) {}
+    fn go_on(&self) {}
+    fn hears(&self, _: &str) {}
+    fn read_ahead(&self, _: Option<&helios_platform::App>, _: &dyn Fn() -> bool) {}
     fn run(&self, _: NewTask, _: StopToken, report: &dyn Fn(Phase)) {
         for phase in [Phase::Starting("the model".into()), Phase::Reading("Finder".into()), Phase::Saying("Opening the folder".into())] {
             report(phase);

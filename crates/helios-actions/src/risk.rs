@@ -832,9 +832,10 @@ fn guards(facts: &Facts, effects: &[Effect]) -> Vec<Found> {
     let is_quiet = looks
         || matches!(facts.action, Action::Click(_) | Action::DoubleClick(_) | Action::ClickAt { .. } if target.is_some_and(|target| !says(&target.label, "run|play|paste|execute")));
     let asks_when_new = matches!(group, Some(Group::Settings | Group::Mail | Group::Messaging | Group::RunsCommands | Group::Remote | Group::Installer));
-    let acts = !looks && !matches!(facts.action, Action::OpenApp(_) | Action::OpenPath(_));
+    let leaves = matches!(facts.action, Action::OpenApp(_) | Action::OpenPath(_));
+    let acts = !looks && !leaves;
     [
-        ("Helios' own window", Never, OwnWindow, facts.is_own_window && !only_turns_a_page_of_helios(facts)),
+        ("Helios' own window", Never, OwnWindow, facts.is_own_window && !leaves && !only_turns_a_page_of_helios(facts)),
         ("passwords and questions of the system", Never, Security, matches!(group, Some(Group::Passwords | Group::SystemPrompt))),
         ("a password vault", Never, Security, facts.page_address.is_some_and(vaults::is_vault)),
         ("a password", Never, Credential, writes && (facts.secure_input || role == Some(Role::SecureField) || is_secret_field && !looks)),

@@ -52,6 +52,8 @@ pub(crate) const DONE_YET: &str = "\nIf that was all the user wanted, answer now
 /// "Play" that has become "Pause", or a box that is on now.
 const UNDOES: &str = "not done: you have just pressed this and it has worked. Pressing it once more would undo it or change nothing. If the user has what \
 they wanted, answer now.";
+/// A video begins by itself as soon as it is opened, and the key that was to start it would stop it.
+const PLAYS_ALREADY: &str = "not done: it plays already, and this key would pause it. If the user has what they wanted, answer now.";
 /// "More actions", four times in a row, to play the video beside it.
 const WRONG_ONE: &str = "not done: you have pressed this twice, and it did not do what you expected, or the user does not want it. It is the wrong control. Choose \
 another one. The title of a thing opens it.";
@@ -341,6 +343,19 @@ fn in_words(scene: &Scene) -> String {
 /// Not those of a browser: they say nothing about the page, and list where the user has been.
 fn in_menus(app: &App, commands: &[MenuCommand], with_keys: bool) -> String {
     if Group::of(&app.id.0) == Some(Group::Browser) { String::new() } else { offers::in_words(commands, with_keys) }
+}
+
+/// Whether this key would stop a film or a song that the user wants to run.
+pub(crate) fn would_pause(elements: &[Element], action: &Action, by_user: &str) -> bool {
+    let Action::Press { keys, .. } = action else { return false };
+    let types = || elements.iter().any(|element| element.states.contains(&State::Focused) && matches!(element.role, Role::Field | Role::TextArea));
+    matches!(keys.to_string().as_str(), "space" | "k") && crate::act::runs_here(elements) && !types() && !wants_it_still(by_user)
+}
+
+/// "Pause it", "press space": then the key that pauses is meant.
+fn wants_it_still(by_user: &str) -> bool {
+    const WORDS: [&str; 12] = ["pause", "paused", "stop", "stopped", "halt", "freeze", "hold", "still", "space", "spacebar", "key", "toggle"];
+    by_user.to_lowercase().split(|sign: char| !sign.is_alphanumeric()).any(|word| WORDS.contains(&word) || word == "k")
 }
 
 /// The apps that are open besides this one, by name.
@@ -1089,8 +1104,19 @@ impl Seat<'_> {
         let editable = scene.choices().editable;
         let wanted = telling(into);
         if !wanted.is_empty() {
+            // "Search" is the field of the page. The line with the address is often called "Address and search bar", and what is typed there takes the page away.
+            let is_address = |id: &str| {
+                scene.element(id).is_some_and(|field| {
+                    !field.in_page
+                        && field.role == Role::Field
+                        && crate::act::leads_somewhere(&self.work.app, field)
+                        && field.value.as_deref().is_some_and(|value| !value.trim().is_empty())
+                })
+            };
             let all: Vec<_> = editable.iter().filter_map(|id| Some((id, telling(&scene.element(id)?.label)))).collect();
-            let fits = all.iter().filter(|(_, words)| wanted.iter().all(|word| words.contains(word)));
+            let is_meant =
+                |id: &str, words: &[String]| words.len() == wanted.len() || wanted.iter().any(|word| word == "address" || word == "url") || !is_address(id);
+            let fits = all.iter().filter(|(id, words)| wanted.iter().all(|word| words.contains(word)) && is_meant(id, words));
             let fewest = fits.clone().map(|(_, words)| words.len()).min()?;
             return the_one(scene, &fits.filter(|(_, words)| words.len() == fewest).map(|(id, _)| *id).collect::<Vec<_>>());
         }
@@ -2188,6 +2214,11 @@ impl Seat<'_> {
         if presses.as_ref().is_some_and(has_flipped) {
             self.failures += SAME_AGAIN;
             return Ok(UNDOES.into()); // whether the first press has worked is known already
+        }
+        if would_pause(&scene.tree.elements, &step.action, &self.work.by_user) {
+            self.failures += 1;
+            self.last = Some(Verdict::Refused);
+            return Ok(PLAYS_ALREADY.into());
         }
         let said = self.work.by_user.len();
         let name = presses.as_ref().filter(|element| !goes_step_by_step(&element.label)).map(|element| format!("{:?} {}", element.role, element.label));

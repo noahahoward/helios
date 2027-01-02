@@ -33,6 +33,7 @@ pub(crate) mod follow;
 mod player;
 pub(crate) mod point;
 pub use player::Stands;
+pub(crate) use player::runs_here;
 
 const LIMITS: Limits = Limits { visited: 1500, listed: 220, depth: 30, children: 80, total: Duration::from_millis(600) };
 /// When Helios looks whether something has happened, in milliseconds after the action.

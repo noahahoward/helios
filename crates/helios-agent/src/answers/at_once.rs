@@ -441,9 +441,13 @@ impl Ahead {
     }
 
     /// For an app whose window cannot be read.
-    fn unseen(seat: &Seat) -> Self {
+    fn unseen(pid: u32, others: Vec<String>) -> Self {
         let mark = helios_core::id::TaskId::new().0;
-        Self { pid: 0, place: Default::default(), window: UNSEEN.into(), offers: String::new(), others: seat.others(), mark }
+        Self { pid, place: Default::default(), window: UNSEEN.into(), offers: String::new(), others, mark }
+    }
+
+    fn is_unseen(&self) -> bool {
+        self.window == UNSEEN
     }
 
     /// Still the same window and page, but for small things that change all the time, such as a clock. What is pressed is looked up in the window as it
@@ -573,11 +577,13 @@ impl Answers {
             seat.work.private = self.private();
             let mut now = seat.scene().map(|scene| Ahead::of(scene, &window, offers.clone(), seat.others()));
             // The engine has read this one already.
-            if let Some(ahead) = lock(&self.ahead).take().filter(|ahead| now.as_ref().is_some_and(|now| ahead.is_still(now))) {
+            let front = seat.work.app.pid;
+            let is_same = |ahead: &Ahead| now.as_ref().map_or_else(|| ahead.is_unseen() && ahead.pid == front && done.is_empty(), |now| ahead.is_still(now));
+            if let Some(ahead) = lock(&self.ahead).take().filter(is_same) {
                 was_read = true;
                 now = Some(Ahead { offers, ..ahead }); // what is switched on may have changed
             }
-            let now = now.unwrap_or_else(|| Ahead::unseen(seat));
+            let now = now.unwrap_or_else(|| Ahead::unseen(front, seat.others()));
             let so_far = if done.is_empty() {
                 String::new()
             } else {
@@ -762,11 +768,15 @@ impl Answers {
             if let (Ok(engine), Some(app)) = (self.engines.choose(), front.as_ref().or(from))
                 && engine.works()
                 && engine.is_ready()
-                && let Some((scene, window)) = screen.glance(app)
+                && matches!(screen.hand.vault(app), helios_platform::Vault::No | helios_platform::Vault::NoPicture)
             {
-                let mut now = Ahead::of(&scene, &window, String::new(), crate::screen::others(&screen.hand, app.pid));
+                let others = crate::screen::others(&screen.hand, app.pid);
+                // A question of the system, or an app that may not be looked at: what they say still tells which app they want.
+                let glance = screen.glance(app);
+                let mut now =
+                    glance.map_or_else(|| Ahead::unseen(app.pid, others.clone()), |(scene, window)| Ahead::of(&scene, &window, String::new(), others.clone()));
                 if !lock(&self.ahead).as_ref().is_some_and(|ahead| ahead.is_still(&now)) {
-                    now.offers = screen.offers(app);
+                    now.offers = if now.is_unseen() { String::new() } else { screen.offers(app) };
                     let mut messages = shown(&clean(&app.name), &now.others, (&now.window, &now.offers), &now.mark).to_vec();
                     let form = form(&now.offers);
                     messages.push(Message::new(Speaker::User, "The user says:"));

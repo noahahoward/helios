@@ -172,6 +172,12 @@ impl Runner for GivesWay {
     fn go_on(&self) {
         self.tasks.go_on();
     }
+    fn hears(&self, so_far: &str) {
+        self.tasks.hears(so_far);
+    }
+    fn read_ahead(&self, from: Option<&helios_platform::App>, is_wanted: &dyn Fn() -> bool) {
+        self.tasks.read_ahead(from, is_wanted);
+    }
 }
 
 /// The switch and the list of the settings.
@@ -363,6 +369,13 @@ mod tests {
     /// Records what the screen was like while the user's task ran.
     struct Task(Mutex<Option<Client>>, Mutex<String>);
     impl Runner for Task {
+        fn hears(&self, so_far: &str) {
+            *self.1.lock().unwrap() = so_far.into();
+        }
+        fn shortcut(&self) {}
+        fn forget(&self) {}
+        fn go_on(&self) {}
+        fn read_ahead(&self, _: Option<&helios_platform::App>, _: &dyn Fn() -> bool) {}
         fn run(&self, _: NewTask, _: StopToken, _: &dyn Fn(Phase)) {
             if let Some(client) = self.0.lock().unwrap().as_mut() {
                 *self.1.lock().unwrap() = client.call("look", "{}");
@@ -371,6 +384,16 @@ mod tests {
         fn add(&self, addition: NewTask) -> Option<NewTask> {
             Some(addition)
         }
+    }
+
+    /// It was forgotten here once, and nothing was planned while the user spoke.
+    #[test]
+    fn what_the_user_says_so_far_reaches_the_one_that_plans() {
+        let bench = Bench::new();
+        let task = Arc::new(Task(Mutex::default(), Mutex::default()));
+        let gives_way = GivesWay { tasks: task.clone(), server: bench.server.clone(), signal: bench.signal.clone() };
+        gives_way.hears("open the");
+        assert_eq!(*task.1.lock().unwrap(), "open the");
     }
 
     #[test]

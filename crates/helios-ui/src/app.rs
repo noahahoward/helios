@@ -2146,6 +2146,10 @@ mod tests {
         begun: Mutex<Vec<String>>,
     }
     impl Runner for Worker {
+        fn shortcut(&self) {}
+        fn forget(&self) {}
+        fn go_on(&self) {}
+        fn read_ahead(&self, _: Option<&helios_platform::App>, _: &dyn Fn() -> bool) {}
         fn hears(&self, so_far: &str) {
             self.begun.lock().unwrap().push(so_far.into());
         }

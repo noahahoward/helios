@@ -12,6 +12,9 @@ feature or a visible change in how something works, the first only for a rewrite
 - **The browser comes up early too**, as soon as it is clear that you want a page. The page itself waits for the whole sentence.
 - **Muse-Glimmer 1.5 plans about twice as fast** with one more file of 1.9 GB, and its answers stay word for word the same. New downloads bring it along. If you have the model already, its row under Models
   offers it. Where the memory is short, it is left out.
+- Fixed: since 0.33.0 Helios no longer read the window in front while you were still speaking or typing, so every answer began later than it could.
+- Fixed: with the window of Helios in front, "open Safari and…" was refused, because Helios does not touch its own windows.
+- Fixed: a search for a page could go into the address line of the browser, where nothing came of it. And a video that plays already is no longer paused by the key that was to start it.
 - Fixed: a page opened in your usual browser although you had just asked for another one. Now it opens in the browser that is in front.
 - **Helios knows better whether you have finished.** A whole sentence counts as over after 0.4 s in place of 0.7 s. If something is still missing, as in "Give me a report" or "Open the settings and turn on", it
   waits for the rest, and what you say after the pause belongs to it. If nothing more comes, it begins after two and a half seconds.

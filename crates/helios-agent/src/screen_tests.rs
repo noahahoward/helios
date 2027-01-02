@@ -2930,9 +2930,12 @@ fn a_stop_while_the_plan_is_still_written_ends_all_of_it() {
 
 /// The user says these words one after the other, and the engine has time for each of them. What the engine is asked and what is done meanwhile.
 fn while_they_say(b: &Bench, words: &[&str]) {
+    while_they_say_from(b, None, words);
+}
+fn while_they_say_from(b: &Bench, from: Option<&App>, words: &[&str]) {
     b.answers.engines.choose().unwrap().get_ready((&b.signal, b.signal.token())).unwrap();
     let (said, began) = (std::cell::Cell::new(0), std::cell::Cell::new(std::time::Instant::now()));
-    b.answers.read_ahead(None, &|| {
+    b.answers.read_ahead(from, &|| {
         if began.get().elapsed() > Duration::from_millis(250) {
             if said.get() == words.len() {
                 return false;
@@ -3042,6 +3045,75 @@ fn the_browser_comes_up_as_soon_as_a_page_is_surely_meant() {
         b.screen.world().front = app;
         while_they_say(&b, &words);
         assert_eq!(b.did(), did, "{front}");
+    }
+}
+
+/// Seen with a real voice: the field of the page was called "Search or ask a question", and the search was to go into the line with the address. As long as the page is not there yet,
+/// there is no such field, and that is waited for.
+#[test]
+fn a_search_goes_into_the_page_and_not_into_the_address() {
+    let line = || Element { value: Some("videos.example".into()), ..control(Role::Field, "Address and search bar", 0) };
+    let field = || Element { in_page: true, ..control(Role::Field, "Search or ask a question", 2) };
+    for (name, elements, into, found) in
+        [("into-page", vec![line(), field()], "Search", Some("Search or ask a question")), ("into-early", vec![line()], "Search", None)]
+    {
+        let typed = in_one_go("Looking.", &[&format!(r#"{{"do":"type","into":"{into}","text":"jazz"}}"#)], "done");
+        let b = plans(name, elements, &[&typed, &says("There."), &says("There.")]);
+        from_here(&b, "look for jazz instead of this page");
+        let value = |label: &str| b.screen.world().find(label).and_then(|one| one.value.clone()).unwrap_or_default();
+        let went = ["Search or ask a question", "Address and search bar"]
+            .into_iter()
+            .find(|label| value(label).contains("jazz") && b.screen.world().find(label).is_some());
+        assert_eq!(went, found, "{name}: {:?} {:?}", b.screen.log(), b.input.log());
+    }
+}
+
+/// Seen with a real voice: the window of Helios was in front, because they had just begun to talk to it. Nothing was planned, and opening another app was refused.
+#[test]
+fn with_helios_itself_in_front_an_app_is_opened_early_too() {
+    let mail = in_one_go("Opened Mail.", &[r#"{"do":"open_app","name":"Mail"}"#], "done");
+    let b = plans("foreseen-own", bold(), &["x", &mail, &mail, &mail]);
+    let own = App { pid: 1, id: AppId("io.github.noahahoward.helios".into()), name: "Helios".into() };
+    b.screen.world().tree.app = own.clone();
+    b.screen.world().front = own.clone();
+    while_they_say_from(&b, Some(&own), &["could you write", "could you write a mail", "could you write a mail to Anna"]);
+    assert_eq!(b.did(), ["app Mail"]);
+}
+
+/// A question of the system in front, or an app that may not be looked at: then the words alone have to do. With a vault in front nothing is planned.
+#[test]
+fn what_is_said_over_a_window_that_cannot_be_read_is_planned_all_the_same() {
+    let mail = in_one_go("Opened Mail.", &[r#"{"do":"open_app","name":"Mail"}"#], "done");
+    for (name, has_vault, did) in [("foreseen-blind", false, &["app Mail"][..]), ("foreseen-vault", true, &[])] {
+        let b = plans(name, bold(), &["x", &mail, &mail, &mail]);
+        if has_vault {
+            b.screen.world().vault = helios_platform::Vault::InFront;
+        } else {
+            b.permissions.set(|granted| (granted.all, granted.apps) = (false, vec![]));
+        }
+        while_they_say(&b, &["could you write", "could you write a mail", "could you write a mail to Anna"]);
+        assert_eq!(b.did(), did, "{name}");
+    }
+}
+
+/// Seen with a real voice: the video had begun by itself, and the key that was to start it would have stopped it. A game with a button to pause is no film.
+#[test]
+fn what_plays_already_is_not_paused_by_the_key_that_starts_it() {
+    let (pause, play) = (|| control(Role::Button, "Pause (k)", 1), || control(Role::Button, "Play (k)", 1));
+    let line = || control(Role::Slider, "Seek slider", 2);
+    let typing = || Element { states: vec![Is::Focused], ..control(Role::Field, "Comment", 3) };
+    for (elements, keys, wish, would) in [
+        (vec![pause(), line()], "space", "play some jazz", true),
+        (vec![pause(), line()], "k", "find me a video of a red car", true),
+        (vec![play(), line()], "space", "play some jazz", false),
+        (vec![pause(), line()], "space", "pause the video", false),
+        (vec![pause(), line()], "space", "press space", false),
+        (vec![pause(), line()], "right", "play some jazz", false),
+        (vec![pause(), line(), typing()], "space", "play some jazz", false),
+        (vec![pause()], "space", "play the block game", false),
+    ] {
+        let action = helios_actions::Action::Press { keys: helios_actions::Combo::parse(keys).unwrap(), times: 1 };
+        assert_eq!(crate::screen::would_pause(&elements, &action, wish), would, "{keys} {wish} {}", elements.len());
     }
 }
 

@@ -1060,6 +1060,9 @@ mod tests {
         let mut own = scene(TEXTEDIT, vec![element(Role::Button, "Bold")]);
         own.tree.app.pid = 1;
         assert_eq!(judge(&own, click("e1")), (Level::Never, Category::OwnWindow));
+        assert_eq!(judge(&own, press("return")), (Level::Never, Category::OwnWindow));
+        // Whoever speaks to Helios often has its window in front.
+        assert_eq!(judge(&own, Action::OpenApp("Safari".into())), LOW, "that leaves it");
     }
 
     #[test]

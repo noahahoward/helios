@@ -61,6 +61,11 @@ fn what_plays(elements: &[Element]) -> Option<&Element> {
     })
 }
 
+/// A film or a song that runs in this window: it has a time line, and what it offers is to pause. A game has such a button too, but no time line.
+pub(crate) fn runs_here(elements: &[Element]) -> bool {
+    time_line(elements).is_some() && what_plays(elements).is_some()
+}
+
 /// Goes from the frame that is shown to this one. `shown` waits until the player stands still. `press` is told whether to go forward and how often, and
 /// says false if it may not.
 fn steps_to(wanted: u64, shown: &dyn Fn() -> Result<Option<u64>>, press: &dyn Fn(bool, u8) -> Result<bool>) -> Result<Stands> {

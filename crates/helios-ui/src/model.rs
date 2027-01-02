@@ -1350,6 +1350,9 @@ mod tests {
         }
     }
     impl Runner for Script {
+        fn shortcut(&self) {}
+        fn hears(&self, _: &str) {}
+        fn read_ahead(&self, _: Option<&helios_platform::App>, _: &dyn Fn() -> bool) {}
         fn run(&self, task: NewTask, stop: StopToken, report: &dyn Fn(Phase)) {
             self.tokens.lock().unwrap().push(stop);
             self.started.lock().unwrap().push(task);
