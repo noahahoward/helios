@@ -394,6 +394,14 @@ pub trait Apps: Send + Sync {
     fn open_file(&self, path: &Path) -> Result<()>;
     /// In the user's own browser. Helios itself does not go online for it.
     fn open_page(&self, address: &str) -> Result<()>;
+    /// In this browser, which runs, also if the user normally takes another one.
+    fn open_page_in(&self, _browser: &App, address: &str) -> Result<()> {
+        self.open_page(address)
+    }
+    /// The browser that `open_page` takes.
+    fn usual_browser(&self) -> Option<AppId> {
+        None
+    }
     fn is_elevated(&self, app: &App) -> bool;
     /// It hands passwords to other apps, as the system knows it. So it is a password manager, whatever its name.
     fn keeps_passwords(&self, _app: &App) -> bool {

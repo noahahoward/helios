@@ -11,7 +11,7 @@ import { Running, RunningView } from "activity.slint";
 
 export enum Sign { cursor, window, mic, camera }
 export enum Standing { away, coming, paused, here, on }
-export struct ModelRow { name: string, line: string, facts: string, standing: Standing, part: float, progress: string, problem: string, best: bool, tight: bool, ours: bool, thinks: bool, group: int }
+export struct ModelRow { name: string, line: string, facts: string, standing: Standing, part: float, progress: string, problem: string, best: bool, tight: bool, ours: bool, thinks: bool, faster: string, group: int }
 export struct AppRow { name: string, allowed: bool, waiting: bool }
 export struct PermissionRow { name: string, why: string, state: string, good: bool, button: string, help: bool, sign: Sign }
 export struct LanguageRow { name: string, on: bool }
@@ -99,6 +99,13 @@ component ModelLine inherits HorizontalLayout {
         }
         if root.model.problem != "": Quiet { text: root.model.problem; color: Theme.bad; }
         if root.model.tight: Quiet { text: "Runs here, but other apps may get slow."; color: Theme.ember; }
+        if root.model.faster != "" && root.model.standing != Standing.coming: HorizontalLayout {
+            padding-top: 6px;
+            spacing: 9px;
+            alignment: start;
+            Push { text: "Make it faster"; accessible-label: "Make " + root.model.name + " faster"; clicked => { root.download(); } }
+            Quiet { text: root.model.faster; vertical-alignment: center; wrap: no-wrap; }
+        }
         if root.offers-thinking && (root.model.standing == Standing.here || root.model.standing == Standing.on): HorizontalLayout {
             padding-top: 6px;
             spacing: 9px;

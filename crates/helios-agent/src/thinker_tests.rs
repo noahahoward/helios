@@ -21,7 +21,7 @@ impl Drop for Two {
     }
 }
 fn model(name: &str, weights: &str) -> Model {
-    Model { name: name.into(), weights: weights.into(), vision: None, repairs: vec![] }
+    Model { name: name.into(), weights: weights.into(), vision: None, drafter: None, repairs: vec![] }
 }
 fn two(name: &str, quick: &[&str], plans: &[&str]) -> Two {
     with_fits(name, quick, plans, |_| Ok(16_384))

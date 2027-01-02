@@ -9,6 +9,10 @@ feature or a visible change in how something works, the first only for a rewrite
   It is used only if you did say exactly these words and the screen is still the same.
 - **The app you mean opens before the end of your sentence**, in whatever words you ask for it: the model says which one it is. Nothing else is begun early. Typing, pressing, sending, buying and closing wait for
   the whole sentence.
+- **The browser comes up early too**, as soon as it is clear that you want a page. The page itself waits for the whole sentence.
+- **Muse-Glimmer 1.5 plans about twice as fast** with one more file of 1.9 GB, and its answers stay word for word the same. New downloads bring it along. If you have the model already, its row under Models
+  offers it. Where the memory is short, it is left out.
+- Fixed: a page opened in your usual browser although you had just asked for another one. Now it opens in the browser that is in front.
 - **No waiting for the model after a break.** If your computer has much free memory, the model is loaded soon after the start and stays. With little memory it makes room for your other apps as before.
 - **Other agents with a small model get further.** Helios understands "press Multiply" and "click the Save button", says what on the screen comes closest when nothing is called like that, and answers differently
   when the same line comes a third time.

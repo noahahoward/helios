@@ -1,9 +1,14 @@
 //! With what an engine is started. The same words as in `Lab/proof.py`, which measured them.
 use std::path::Path;
 
+/// How many words are guessed at once. Measured with Muse-Glimmer: 4 gave 63 in a second, 7 gave 83, 12 gave 60, and without guessing it was 32.
+const GUESSES: u32 = 7;
+
 pub struct Launch<'a> {
     pub weights: &'a Path,
     pub vision: Option<&'a Path>,
+    /// Guesses ahead, so that the same answer comes sooner.
+    pub drafter: Option<&'a Path>,
     pub socket: &'a Path,
     pub key: &'a Path,
     /// Tokens the model can keep in mind.
@@ -19,6 +24,10 @@ pub fn arguments(launch: &Launch) -> Vec<String> {
     let mut words: Vec<String> = vec!["--model".into(), path(launch.weights)];
     if let Some(vision) = launch.vision {
         words.extend(["--mmproj".into(), path(vision)]);
+    }
+    if let Some(drafter) = launch.drafter {
+        words.extend(["--spec-type".into(), "draft-dflash2".into(), "--spec-draft-model".into(), path(drafter)]);
+        words.extend(["--spec-draft-n-max".into(), GUESSES.to_string(), "--spec-draft-ngl".into(), "all".into()]);
     }
     words.extend(["--alias".into(), "main".into(), "--host".into(), path(launch.socket), "--api-key-file".into(), path(launch.key)]);
     words.extend(["--ctx-size".into(), launch.context.to_string()]);
@@ -55,6 +64,7 @@ mod tests {
         let launch = Launch {
             weights: path("/m/w x.gguf"),
             vision: Some(path("/m/v.gguf")),
+            drafter: Some(path("/m/d.gguf")),
             socket: path("/r/main/engine.sock"),
             key: path("/r/main.key"),
             context: 32_768,
@@ -69,8 +79,9 @@ mod tests {
         );
         assert!(words.contains(&"--offline".into()) && words.contains(&"--no-chat-input-special".into()));
         assert_eq!(after("--parallel"), Some("1"));
-        let blind = arguments(&Launch { vision: None, beside: true, ..launch });
-        assert!(!blind.contains(&"--mmproj".into()));
+        assert_eq!([after("--spec-type"), after("--spec-draft-model"), after("--spec-draft-n-max")], [Some("draft-dflash2"), Some("/m/d.gguf"), Some("7")]);
+        let blind = arguments(&Launch { vision: None, drafter: None, beside: true, ..launch });
+        assert!(!blind.contains(&"--mmproj".into()) && !blind.iter().any(|word| word.starts_with("--spec")));
         assert!(blind.windows(2).any(|pair| pair == ["--parallel", "2"]) && blind.contains(&"--kv-unified".into()));
         assert!(!blind.contains(&"--no-kv-unified".into()), "the second slot would halve the first");
     }

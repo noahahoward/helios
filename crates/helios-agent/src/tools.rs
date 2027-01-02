@@ -626,6 +626,16 @@ fn fits(json: &Json, tool: Tool) -> bool {
     })
 }
 
+/// A page comes up in the browser that is in front, because the user has chosen that one: "open it in this one" is never said. Without one in front it is the browser
+/// they usually take.
+pub fn open_page(apps: &dyn helios_platform::Apps, address: &str) -> Result<()> {
+    let front = apps.front().filter(|app| helios_actions::Group::of(&app.id.0) == Some(helios_actions::Group::Browser));
+    match front.filter(|app| !helios_platform::window::is_own(app.pid)) {
+        Some(browser) => apps.open_page_in(&browser, address),
+        None => apps.open_page(address),
+    }
+}
+
 /// "Open Mail, please": the app that is meant, if that is all the user wants. A small model sometimes says that it cannot.
 pub fn opens(request: &str, find: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     find(&opened(request)?)

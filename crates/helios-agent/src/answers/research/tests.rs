@@ -89,7 +89,7 @@ impl Bench {
         std::fs::create_dir_all(&folder).unwrap();
         let (engine, web, signal) = (ScriptedEngine::new(script), Arc::new(web), StopSignal::default());
         let keeper = Keeper::new(Arc::new(engine.clone()), "/engine".into(), folder.clone(), |_| Ok(16_384));
-        keeper.choose(Some(Model { name: "Holo".into(), weights: "/w".into(), vision: None, repairs: vec![] }));
+        keeper.choose(Some(Model { name: "Holo".into(), weights: "/w".into(), vision: None, drafter: None, repairs: vec![] }));
         let answers = Answers::new(keeper, web.clone(), signal.clone(), Settings::open(&folder.join("settings.json")));
         Self { answers, engine, web, signal, folder }
     }

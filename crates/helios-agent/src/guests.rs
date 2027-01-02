@@ -1193,7 +1193,7 @@ impl Call<'_> {
         lock(&self.guests.read).gone.add(&sites::in_address(address));
         self.wait_clear()?;
         self.stopped()?;
-        let opened = self.hand().apps.open_page(address).map_err(|problem| problem.message());
+        let opened = crate::tools::open_page(&*self.hand().apps, address).map_err(|problem| problem.message());
         self.did(Kind::Page, None, if opened.is_ok() { End::Worked } else { End::Failed }, began);
         opened?;
         self.inner.kept.forget_look();

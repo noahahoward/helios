@@ -211,6 +211,10 @@ impl Planned {
         if let Self::OpenApp(name) = self { Some(name) } else { None }
     }
 
+    pub(super) fn is_page(&self) -> bool {
+        matches!(self, Self::OpenPage(_))
+    }
+
     /// The control it is for, if it names one.
     fn target(&self) -> Option<&str> {
         match self {

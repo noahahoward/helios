@@ -8,6 +8,8 @@ use helios_platform::Memory;
 pub enum Role {
     Weights,
     Vision,
+    /// A small model that guesses ahead for the large one, which then only checks. The answers stay the same and come sooner. The model also works without it.
+    Drafter,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,7 +144,11 @@ fn entry(json: &Json) -> Option<Entry> {
     let Some(Json::List(files)) = json.get("files") else { return None };
     let file = |file: &Json| {
         Some(ModelFile {
-            role: if file.get("role")?.as_str()? == "vision" { Role::Vision } else { Role::Weights },
+            role: match file.get("role")?.as_str()? {
+                "vision" => Role::Vision,
+                "drafter" => Role::Drafter,
+                _ => Role::Weights,
+            },
             repo: text(file, "repo")?,
             revision: text(file, "revision")?,
             path: text(file, "path")?,

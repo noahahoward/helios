@@ -39,7 +39,7 @@ impl Place {
             let fetch = Arc::new(helios_models::CagedFetch { cages: cages.clone(), program: "/none".into() });
             let library = Library { own: folder.join("own"), shared: None };
             let shelf = Shelf::new(library, keeper.clone(), Arc::new(FakeComputer), fetch, settings.clone());
-            keeper.choose(Some(helios_engine::Model { name: "Holo".into(), weights: "/w".into(), vision: None, repairs: vec![] }));
+            keeper.choose(Some(helios_engine::Model { name: "Holo".into(), weights: "/w".into(), vision: None, drafter: None, repairs: vec![] }));
             let engines = Engines::new(keeper, outside(Job::Model));
             made = Some((engines.clone(), outside(Job::Search)));
             let apps = Arc::new(FakeApps(Mutex::new(other("Safari", 7))));
@@ -224,7 +224,7 @@ fn no_model_is_loaded_here_while_one_outside_answers() {
     assert!(p.main().get_has_model(), "somebody can answer");
     p.settings().global::<Advanced>().invoke_turn(Source::Model, false);
     assert!(!p.main().get_has_model());
-    p.engines.keeper.choose(Some(helios_engine::Model { name: "Holo".into(), weights: "/w".into(), vision: None, repairs: vec![] }));
+    p.engines.keeper.choose(Some(helios_engine::Model { name: "Holo".into(), weights: "/w".into(), vision: None, drafter: None, repairs: vec![] }));
     p.bench.app.open_bar();
     p.bench.until("it loads", |_| p.starts_here() == 1);
 }

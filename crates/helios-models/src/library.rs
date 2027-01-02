@@ -10,6 +10,8 @@ use std::{
 pub struct Installed {
     pub weights: PathBuf,
     pub vision: Option<PathBuf>,
+    /// Nothing needs it, so a model is complete without it.
+    pub drafter: Option<PathBuf>,
     /// All files are Helios' own, so it may delete them.
     pub is_ours: bool,
 }
@@ -56,11 +58,16 @@ impl Library {
         found.map(|path| (path, false))
     }
 
-    /// None if something is missing.
+    /// None if something is missing that the model does not work without.
     pub fn installed(&self, entry: &Entry) -> Option<Installed> {
-        let mut installed = Installed { weights: PathBuf::new(), vision: None, is_ours: true };
+        let mut installed = Installed { weights: PathBuf::new(), vision: None, drafter: None, is_ours: true };
         for file in &entry.files {
-            let (path, is_ours) = self.find(file)?;
+            let Some((path, is_ours)) = self.find(file) else {
+                if file.role == Role::Drafter {
+                    continue;
+                }
+                return None;
+            };
             installed.is_ours &= is_ours;
             match file.role {
                 // Of several parts the engine gets the first, and finds the others beside it.
@@ -68,6 +75,7 @@ impl Library {
                 Role::Weights if installed.weights.parent() != path.parent() => return None,
                 Role::Weights => {}
                 Role::Vision => installed.vision = Some(path),
+                Role::Drafter => installed.drafter = Some(path),
             }
         }
         Some(installed)
@@ -188,6 +196,20 @@ pub(crate) mod tests {
         let shared = share(&place, "another-version", eyes, b"eyes", &eyes.sha256);
         let found = library.installed(&model).unwrap();
         assert_eq!((found.weights, found.vision, found.is_ours), (library.place(&model.files[0]), Some(shared), false));
+    }
+
+    #[test]
+    fn a_model_is_complete_without_the_file_that_only_makes_it_faster() {
+        let place = Place::new();
+        let library = place.library();
+        let model = entry("m", vec![file(Role::Weights, "w.gguf", b"weights"), file(Role::Drafter, "d.gguf", b"guess")]);
+        put(&library.place(&model.files[1]), b"guess");
+        assert!(library.installed(&model).is_none(), "alone it is nothing");
+        put(&library.place(&model.files[0]), b"weights");
+        assert_eq!(library.installed(&model).unwrap().drafter, Some(library.place(&model.files[1])));
+        put(&library.place(&model.files[1]), b"gue");
+        assert_eq!(library.installed(&model).unwrap().drafter, None, "half of it is never given to the engine");
+        assert_eq!(library.missing(&model), [&model.files[1]], "but it can still be fetched");
     }
 
     /// The engine is given the first part and looks for the others beside it.

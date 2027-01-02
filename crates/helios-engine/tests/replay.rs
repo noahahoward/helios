@@ -56,7 +56,7 @@ impl Run {
         let replay = Replay::at(&place.0.join("kept")).expect("a folder outside a repository");
         let cages = Counted(engine.clone(), loads.clone());
         let keeper = Keeper::new(Arc::new(cages), "/engine".into(), place.0.join("run"), |_| Ok(8192)).with_replay(replay.clone());
-        keeper.choose(Some(Model { name: model.into(), weights: "/weights.gguf".into(), vision: None, repairs: vec![] }));
+        keeper.choose(Some(Model { name: model.into(), weights: "/weights.gguf".into(), vision: None, drafter: None, repairs: vec![] }));
         Self { keeper, engine, loads, replay, signal: StopSignal::default() }
     }
 

@@ -1814,6 +1814,7 @@ impl App {
                 tight: row.fit == Fit::Tight,
                 ours: row.is_ours,
                 thinks: row.thinks,
+                faster: row.faster.map(|bytes| format!("With one more file it plans about twice as fast. {}.", shelf::size(bytes))).unwrap_or_default().into(),
                 group: match row.fit {
                     Fit::TooBig { .. } => 2,
                     _ if row.entry.is_light() => 0,

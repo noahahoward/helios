@@ -762,7 +762,7 @@ impl Plays {
         let folder = std::env::temp_dir().join(format!("hf-{name}-{}", std::process::id()));
         let keeper = Keeper::new(Arc::new(ear.clone()), "/engine".into(), folder.clone(), |_| Ok(4096));
         if has_model {
-            keeper.choose(Some(Model { name: "Ear".into(), weights: "/w".into(), vision: None, repairs: vec![] }));
+            keeper.choose(Some(Model { name: "Ear".into(), weights: "/w".into(), vision: None, drafter: None, repairs: vec![] }));
         }
         let ears = Ears::new(Arc::new(hears.clone()), keeper.clone(), &s.b.arbiter, &s.b.signal);
         Arc::get_mut(&mut s.b.answers).unwrap().ears = Some(ears);

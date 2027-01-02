@@ -68,7 +68,7 @@ mod tests {
         let (keeper, signal) = (Keeper::new(Arc::new(engine.clone()), "/engine".into(), folder.clone(), |_| Ok(8192)), StopSignal::default());
         let pointer = Pointer::new(keeper.clone());
         assert!(!pointer.is_there(), "nobody has chosen a model");
-        keeper.choose(Some(Model { name: "Deixis".into(), weights: "/w".into(), vision: Some("/v".into()), repairs: vec![] }));
+        keeper.choose(Some(Model { name: "Deixis".into(), weights: "/w".into(), vision: Some("/v".into()), drafter: None, repairs: vec![] }));
         assert!(pointer.is_there());
         assert_eq!(pointer.find(b"picture", "the \"plus\" button", (&signal, signal.token())).unwrap(), Some((212, 7)));
         assert_eq!(pointer.find(b"picture", "the cat", (&signal, signal.token())).unwrap(), None);

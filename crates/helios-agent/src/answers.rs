@@ -274,6 +274,10 @@ pub trait Hands: Send + Sync {
     /// With its real name.
     fn open_app(&self, name: &str) -> Result<String, Problem>;
     fn open_page(&self, address: &str) -> Result<String, Problem>;
+    /// The browser in which pages open, by its real name.
+    fn browser(&self) -> Option<String> {
+        None
+    }
     /// Asks an app to quit, as its own menu does. It may ask the user first what to do with something that is not saved.
     fn quit_app(&self, _name: &str) -> Result<(), Problem> {
         Err(Problem::new(ErrorCode::Unsupported))
@@ -3150,7 +3154,7 @@ mod tests {
             let place = Place::new(name);
             let (engine, hands, signal) = (ScriptedEngine::new(script), Arc::new(hands), StopSignal::default());
             let keeper = Keeper::new(Arc::new(engine.clone()), "/engine".into(), place.0.clone(), |_| Ok(16_384));
-            keeper.choose(Some(Model { name: "Holo".into(), weights: "/w".into(), vision: None, repairs: vec![] }));
+            keeper.choose(Some(Model { name: "Holo".into(), weights: "/w".into(), vision: None, drafter: None, repairs: vec![] }));
             let answers = Answers::new(keeper, hands.clone(), signal.clone(), Settings::open(&place.0.join("settings.json")));
             Self { answers, engine, hands, signal, _place: place }
         }
@@ -3670,7 +3674,7 @@ mod tests {
             outside.set_name("some-model").unwrap();
             assert!(outside.agree(&outside.notice().unwrap()));
             let keeper = Keeper::new(cages, "/engine".into(), place.0.clone(), |_| Ok(16_384));
-            keeper.choose(Some(Model { name: "Holo".into(), weights: "/w".into(), vision: None, repairs: vec![] }));
+            keeper.choose(Some(Model { name: "Holo".into(), weights: "/w".into(), vision: None, drafter: None, repairs: vec![] }));
             let (hands, signal) = (Arc::new(Log::default()), StopSignal::default());
             let answers = Answers::new(Engines::new(keeper, outside.clone()), hands.clone(), signal.clone(), settings);
             Self { answers, server, outside, hands, signal, _place: place }
@@ -3823,7 +3827,7 @@ mod tests {
         let mut b = Two::new("no-thinker");
         let folder = Place::new("no-thinker-strong");
         let keeper = Keeper::new(Arc::new(b.server.clone()), "/engine".into(), folder.0.clone(), |_| Ok(16_384));
-        keeper.choose(Some(Model { name: "Sage".into(), weights: "/sage".into(), vision: None, repairs: vec![] }));
+        keeper.choose(Some(Model { name: "Sage".into(), weights: "/sage".into(), vision: None, drafter: None, repairs: vec![] }));
         b.answers.thinker = Some(Thinker::new(keeper));
         let sent = b.ask("think carefully", &[&says("Hi.")]);
         assert!(!sent.contains("think (question)"), "{sent}");
@@ -3893,7 +3897,7 @@ mod tests {
     }
 
     fn switch_on_one_that_sees(keeper: &Keeper) {
-        keeper.choose(Some(Model { name: "Holo".into(), weights: "/w".into(), vision: Some("/v".into()), repairs: vec![] }));
+        keeper.choose(Some(Model { name: "Holo".into(), weights: "/w".into(), vision: Some("/v".into()), drafter: None, repairs: vec![] }));
     }
 
     #[test]

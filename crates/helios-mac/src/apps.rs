@@ -6,7 +6,7 @@ use helios_platform::{
 };
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication, NSWorkspace, NSWorkspaceOpenConfiguration};
-use objc2_foundation::{NSBundle, NSURL};
+use objc2_foundation::{NSArray, NSBundle, NSURL};
 use std::{
     collections::BTreeMap,
     io,
@@ -203,6 +203,23 @@ impl Apps for MacApps {
         let opened = address.starts_with("https://")
             && autoreleasepool(|_| NSURL::URLWithString(&text(address)).is_some_and(|url| NSWorkspace::sharedWorkspace().openURL(&url)));
         if opened { Ok(()) } else { Err(Problem::about(ErrorCode::AppDidNotOpen, "The browser")) }
+    }
+
+    fn open_page_in(&self, browser: &App, address: &str) -> Result<()> {
+        let failed = || Problem::about(ErrorCode::AppDidNotOpen, &browser.name);
+        autoreleasepool(|_| {
+            let place = running(browser)?.bundleURL().ok_or_else(failed)?;
+            let page = NSURL::URLWithString(&text(address)).filter(|_| address.starts_with("https://")).ok_or_else(failed)?;
+            let configuration = NSWorkspaceOpenConfiguration::configuration();
+            configuration.setActivates(true);
+            let pages = NSArray::from_retained_slice(&[page]);
+            NSWorkspace::sharedWorkspace().openURLs_withApplicationAtURL_configuration_completionHandler(&pages, &place, &configuration, None);
+            Ok(())
+        })
+    }
+
+    fn usual_browser(&self) -> Option<AppId> {
+        self.usual()
     }
 
     /// macOS has no such programs with windows.

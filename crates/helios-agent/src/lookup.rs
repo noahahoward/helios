@@ -89,7 +89,7 @@ mod tests {
             let folder = std::env::temp_dir().join(format!("hl-{}-{}", std::process::id(), answers[0].len()));
             std::fs::create_dir_all(&folder).unwrap();
             let (keeper, signal) = (Keeper::new(Arc::new(engine.clone()), "/engine".into(), folder.clone(), |_| Ok(8192)), StopSignal::default());
-            keeper.choose(Some(Model { name: "Sees".into(), weights: "/w".into(), vision: Some("/v".into()), repairs: vec![] }));
+            keeper.choose(Some(Model { name: "Sees".into(), weights: "/w".into(), vision: Some("/v".into()), drafter: None, repairs: vec![] }));
             let looker =
                 Looker::new(Arc::new(|file: &Path| (file.extension()? == "jpeg").then(|| b"\xff\xd8".to_vec()))).asking(keeper.clone(), signal.clone());
             assert_eq!(looker.look(Path::new("/p/a.txt"), "a car edit", signal.token()), None, "no picture");

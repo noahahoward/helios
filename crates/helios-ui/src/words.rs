@@ -398,7 +398,16 @@ mod tests {
         use helios_models::{Fit, Progress, catalog};
         let voice = &catalog::VOICES[0];
         let entry = catalog::voices().into_iter().find(|entry| entry.name == voice.model).unwrap();
-        let row = |standing, problem| Row { entry: entry.clone(), standing, fit: Fit::Fits, thinks: false, is_recommended: false, is_ours: true, problem };
+        let row = |standing, problem| Row {
+            entry: entry.clone(),
+            standing,
+            fit: Fit::Fits,
+            thinks: false,
+            is_recommended: false,
+            is_ours: true,
+            problem,
+            faster: None,
+        };
         let says = |standing, tells| speaking(voice, &row(standing, None), tells);
         assert_eq!(says(Standing::Away, true).0, "A warm voice, American. 270 MB to download, by hexgrad, Apache-2.0.");
         let coming = Standing::Coming(Progress { done: 60_000_000, total: 270_000_000 });
@@ -516,6 +525,7 @@ mod tests {
     fn one_button_for_better_listening() {
         let machine = helios_platform::Memory { physical: 64 << 30, used: 0, graphics: 48 << 30 };
         let row = |standing, problem| Row {
+            faster: None,
             entry: helios_models::catalog::dictation(machine),
             standing,
             fit: helios_models::Fit::Fits,

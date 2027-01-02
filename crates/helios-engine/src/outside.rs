@@ -400,7 +400,7 @@ mod tests {
             outside.set_name("some-model").unwrap();
             outside.set_key("made-up-key").unwrap();
             let keeper = Keeper::new(cages, "/engine".into(), folder.clone(), |_| Ok(16_384));
-            keeper.choose(Some(crate::Model { name: "Holo".into(), weights: "/w".into(), vision: None, repairs: vec![] }));
+            keeper.choose(Some(crate::Model { name: "Holo".into(), weights: "/w".into(), vision: None, drafter: None, repairs: vec![] }));
             Self { server, engines: Engines::new(keeper, outside), signal: StopSignal::default(), folder }
         }
         fn outside(&self) -> &Outside {

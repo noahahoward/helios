@@ -1271,7 +1271,7 @@ impl Judge {
         engine.beside.lock().unwrap().extend(says.iter().map(|text| text.to_string()));
         let folder = std::env::temp_dir().join(format!("hv-{name}-{}", std::process::id()));
         let keeper = Keeper::new(Arc::new(engine.clone()), "/engine".into(), folder.clone(), |_| Ok(16_384)).with_beside();
-        keeper.choose(Some(Model { name: "Holo".into(), weights: "/w".into(), vision: None, repairs: vec![] }));
+        keeper.choose(Some(Model { name: "Holo".into(), weights: "/w".into(), vision: None, drafter: None, repairs: vec![] }));
         keeper.open();
         let signal = StopSignal::default();
         keeper.ready((&signal, signal.token())).unwrap();

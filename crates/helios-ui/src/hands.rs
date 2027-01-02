@@ -286,8 +286,13 @@ impl Hands for AppHands {
     }
 
     fn open_page(&self, address: &str) -> Result<String> {
-        self.apps.open_page(address)?;
+        tools::open_page(&*self.apps, address)?;
         Ok("The page is open in the user's browser.".into())
+    }
+
+    fn browser(&self) -> Option<String> {
+        let usual = self.apps.usual_browser()?;
+        self.installed().into_iter().find(|(id, _)| *id == usual).map(|(_, name)| name)
     }
 
     fn timer(&self, minutes: u32, about: &str) -> Result<String> {
@@ -446,7 +451,7 @@ mod tests {
         assert!(outside.agree(&outside.notice().unwrap()));
         hands.search = hands.search.clone().with_outside(outside);
         let keeper = Keeper::new(cages, "/engine".into(), folder.clone(), |_| Ok(1));
-        keeper.choose(Some(Model { name: "Holo".into(), weights: "/w".into(), vision: None, repairs: vec![] }));
+        keeper.choose(Some(Model { name: "Holo".into(), weights: "/w".into(), vision: None, drafter: None, repairs: vec![] }));
         let signal = helios_core::StopSignal::default();
         let answers = Answers::new(keeper.clone(), Arc::new(hands), signal.clone(), settings.clone());
         let phases = Mutex::new(vec![]);

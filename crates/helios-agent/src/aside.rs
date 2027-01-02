@@ -278,7 +278,7 @@ mod tests {
             engine.beside.lock().unwrap().extend(beside.iter().map(|text| text.to_string()));
             let folder = std::env::temp_dir().join(format!("ha-{name}-{}", std::process::id()));
             let keeper = Keeper::new(Arc::new(engine.clone()), "/engine".into(), folder.clone(), |_| Ok(16_384)).with_beside();
-            keeper.choose(Some(Model { name: "Holo".into(), weights: "/w".into(), vision: None, repairs: vec![] }));
+            keeper.choose(Some(Model { name: "Holo".into(), weights: "/w".into(), vision: None, drafter: None, repairs: vec![] }));
             let settings = Settings::open(&folder.join("settings.json"));
             let aside = Aside::new(keeper.clone(), settings).with_journal(folder.join("logs"));
             Self { engine, keeper, aside, signal: StopSignal::default(), folder }

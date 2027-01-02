@@ -33,6 +33,8 @@ pub struct Model {
     pub name: String,
     pub weights: PathBuf,
     pub vision: Option<PathBuf>,
+    /// Makes it faster. It is left out where there is no room for it.
+    pub drafter: Option<PathBuf>,
     pub repairs: Vec<String>,
 }
 
@@ -72,6 +74,8 @@ struct Inner {
     rooms: u32,
     /// The run whose engine has ended by itself.
     fell: Option<u64>,
+    /// What is loaded runs without the file that has come since and makes it faster. It is exchanged as soon as nobody uses it.
+    is_slower: bool,
     /// A request was not among the kept answers, so from now on the model is loaded as always.
     #[cfg(debug_assertions)]
     is_missed: bool,
@@ -117,6 +121,7 @@ impl Keeper {
             way: None,
             rooms: 0,
             fell: None,
+            is_slower: false,
             #[cfg(debug_assertions)]
             is_missed: false,
         };
@@ -183,7 +188,13 @@ impl Keeper {
     /// Another model, or none. The one before goes at once.
     pub fn choose(&self, model: Option<Model>) {
         let mut inner = self.inner();
+        let is_only_faster = |old: &Model, new: &Model| old.drafter.is_none() && *old == Model { drafter: None, ..new.clone() };
         if inner.model != model {
+            if inner.model.as_ref().zip(model.as_ref()).is_some_and(|(old, new)| is_only_faster(old, new)) {
+                inner.model = model;
+                inner.is_slower = true;
+                return; // the answer that is being written now goes on
+            }
             inner.model = model;
             inner.way = None;
             #[cfg(debug_assertions)]
@@ -237,6 +248,7 @@ impl Keeper {
         let Some(model) = inner.model.clone() else { return };
         inner.run += 1;
         inner.state = State::Loading;
+        inner.is_slower = false;
         let (run, keeper) = (inner.run, self.clone());
         drop(inner);
         thread::spawn(move || {
@@ -272,8 +284,15 @@ impl Keeper {
         self.0.folder.join("main.key")
     }
 
+    /// How much the model can keep in mind, and whether what makes it faster has room beside that. Keeping more in mind comes first.
+    fn room(&self, model: &Model) -> Result<(u64, Option<PathBuf>)> {
+        let alone = (self.0.fits)(&Model { drafter: None, ..model.clone() })?;
+        let has_room = model.drafter.is_some() && (self.0.fits)(model).is_ok_and(|with| with >= alone);
+        Ok((alone, model.drafter.clone().filter(|_| has_room)))
+    }
+
     fn load(&self, model: &Model, run: u64) -> Result<()> {
-        let context = (self.0.fits)(model)?;
+        let (context, drafter) = self.room(model)?;
         let broken = |problem: std::io::Error| Problem::new(ErrorCode::EngineMissing).because(problem.kind());
         let (socket, key_file) = (self.socket(), self.key_file());
         helios_core::paths::private_folder(&self.0.folder).map_err(broken)?;
@@ -283,13 +302,14 @@ impl Keeper {
         let launch = Launch {
             weights: &model.weights,
             vision: model.vision.as_deref(),
+            drafter: drafter.as_deref(),
             socket: &socket,
             key: &key_file,
             context,
             beside: self.0.beside,
             repairs: model.repairs.clone(),
         };
-        let readable: Vec<_> = parts(&model.weights).into_iter().chain(model.vision.clone()).chain([key_file.clone()]).collect();
+        let readable: Vec<_> = parts(&model.weights).into_iter().chain(model.vision.clone()).chain(drafter.clone()).chain([key_file.clone()]).collect();
         let child = self.0.cages.start(Cage::Engine, &self.0.engine, &arguments(&launch), &readable, &self.own())?;
         {
             let mut inner = self.inner();
@@ -345,7 +365,7 @@ impl Keeper {
                 if inner.users > 0 || Instant::now() < inner.until {
                     continue; // somebody has come meanwhile
                 }
-                if !stays {
+                if !stays || inner.is_slower {
                     self.let_go(inner);
                     return;
                 }
@@ -783,7 +803,30 @@ mod tests {
         }
     }
     fn model(name: &str) -> Model {
-        Model { name: name.into(), weights: "/w".into(), vision: None, repairs: vec![] }
+        Model { name: name.into(), weights: "/w".into(), vision: None, drafter: None, repairs: vec![] }
+    }
+
+    /// It guesses ahead, which is no reason to remember less, to be refused, or to be thrown out in the middle of an answer.
+    #[test]
+    fn what_makes_a_model_faster_is_used_where_it_has_room_and_never_disturbs() {
+        let swift = || Model { drafter: Some("/d".into()), ..model("Holo") };
+        for (fits, is_used) in [(Ok(16_384), true), (Ok(8_192), false), (Err(Problem::new(ErrorCode::NotEnoughMemory)), false)] {
+            let b = Bench::fitting(Pretend::default(), move |model| if model.drafter.is_some() { fits.clone() } else { Ok(16_384) });
+            assert_eq!(b.keeper.room(&swift()).unwrap(), (16_384, is_used.then(|| "/d".into())));
+        }
+        let b = Bench::staying(Pretend::default(), || true);
+        b.keeper.open();
+        b.until(State::Ready);
+        b.keeper.choose(Some(swift()));
+        thread::sleep(ASKS_AGAIN * 4);
+        assert_eq!((b.keeper.state(), b.cages.starts.load(SeqCst)), (State::Ready, 1), "somebody uses it");
+        b.keeper.close(Duration::ZERO);
+        b.until(State::Off);
+        b.keeper.open();
+        b.until(State::Ready);
+        b.keeper.close(Duration::ZERO);
+        thread::sleep(ASKS_AGAIN * 4);
+        assert_eq!((b.keeper.state(), b.cages.starts.load(SeqCst)), (State::Ready, 2), "and from then on it stays as before");
     }
 
     /// The launch switches thinking off, so each request that wants it has to say so itself.

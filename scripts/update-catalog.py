@@ -14,7 +14,7 @@ from pathlib import Path
 TARGET = Path(__file__).resolve().parent.parent / "crates/helios-models/catalog.json"
 ENGINE = Path(__file__).resolve().parent.parent / "Engines/out/engine-support.json"
 
-# name, what it is good for, maker, what it can do, licence, weights, vision file
+# name, what it is good for, maker, what it can do, licence, weights, vision file, and the file that guesses ahead
 MODELS = [
     ("Qwen3.5 2B", "The smallest. For simple questions, not for using apps.", "Alibaba", "sees", "Apache-2.0",
      ("unsloth/Qwen3.5-2B-GGUF", "Qwen3.5-2B-Q4_K_M.gguf"), ("unsloth/Qwen3.5-2B-GGUF", "mmproj-F16.gguf")),
@@ -31,7 +31,8 @@ MODELS = [
     ("MiniCPM5 15B", "The quickest. Reads text only.", "OpenBMB", "", "Apache-2.0",
      ("openbmb/MiniCPM5-15B-A2.5B-GGUF", "MiniCPM5-15B-A2.5B-Q4_K_M.gguf"), None),
     ("Muse-Glimmer 1.5 30B", "Careful and clever, but slow.", "Meta", "sees", "Apache-2.0",
-     ("meta-models/Muse-Glimmer-1.5-30B-GGUF", "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"), ("meta-models/Muse-Glimmer-1.5-30B-GGUF", "mmproj-Muse-Glimmer-1.5-30B-INT4.gguf")),
+     ("meta-models/Muse-Glimmer-1.5-30B-GGUF", "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"), ("meta-models/Muse-Glimmer-1.5-30B-GGUF", "mmproj-Muse-Glimmer-1.5-30B-INT4.gguf"),
+     ("meta-models/Muse-Glimmer-1.5-30B-GGUF", "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf")),
     ("MiniCPM-o 5.5", "Large and quick.", "OpenBMB", "sees", "Apache-2.0",
      ("openbmb/MiniCPM-o-5_5-gguf", "MiniCPM-o-5_5-Q4_K_M.gguf"), ("prithivMLmods/MiniCPM-o-5_5-GGUF", "MiniCPM-o-5_5.mmproj-bf16.gguf")),
 ]
@@ -54,7 +55,7 @@ def main():
     known, entries, support = {}, [], json.loads(ENGINE.read_text())
     for name, line, maker, can, licence, *wanted in MODELS:
         files, architecture = [], None
-        for role, choice in zip(("weights", "vision"), wanted):
+        for role, choice in zip(("weights", "vision", "drafter"), wanted):
             if not choice:
                 continue
             repo, path = choice

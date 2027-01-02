@@ -845,6 +845,9 @@ impl Apps for Fence {
     fn open_page(&self, address: &str) -> helios_core::Result<()> {
         self.go(address)
     }
+    fn usual_browser(&self) -> Option<AppId> {
+        Some(self.app.id.clone())
+    }
     fn is_elevated(&self, _: &OtherApp) -> bool {
         false
     }

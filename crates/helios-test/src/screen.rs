@@ -686,6 +686,14 @@ impl Apps for FakeScreen {
         self.world().log.push(format!("open page {address}"));
         Ok(())
     }
+    fn open_page_in(&self, browser: &App, address: &str) -> Result<()> {
+        self.world().log.push(format!("open page {address} in {}", browser.name));
+        Ok(())
+    }
+    /// The first one that is installed.
+    fn usual_browser(&self) -> Option<AppId> {
+        self.world().installed.first().map(|(id, ..)| id.clone())
+    }
     fn is_elevated(&self, _: &App) -> bool {
         false
     }

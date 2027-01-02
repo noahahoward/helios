@@ -759,7 +759,11 @@ fn every_screen() {
                     problem: "No internet connection. Only downloads need one.".into(),
                     ..model("MiniCPM5 15B", "Very quick for its size. Reads text only.", "9.1 GB, text only, by OpenBMB", Standing::Paused, 0)
                 },
-                ModelRow { thinks: true, ..model("MiniCPM-o 5.5", "Large and quick.", "22.3 GB, sees pictures, by OpenBMB", Standing::Here, 1) },
+                ModelRow {
+                    thinks: true,
+                    faster: "With one more file it plans about twice as fast. 1.9 GB.".into(),
+                    ..model("MiniCPM-o 5.5", "Large and quick.", "22.3 GB, sees pictures, by OpenBMB", Standing::Here, 1)
+                },
                 ModelRow { ..model("Muse-Glimmer 1.5 30B", "Careful and clever, but slow.", "17.4 GB, sees pictures, by Meta", Standing::Away, 2) },
             ]));
             main.set_suggestion(4);

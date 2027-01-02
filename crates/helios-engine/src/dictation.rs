@@ -285,7 +285,7 @@ mod tests {
             let (engine, voice) = (ScriptedEngine::new(script), FakeVoice::default());
             let keeper = Keeper::new(Arc::new(engine.clone()), "/engine".into(), folder.clone(), |_| Ok(4096));
             if with_model {
-                keeper.choose(Some(Model { name: "Ear".into(), weights: "/w".into(), vision: None, repairs: vec![] }));
+                keeper.choose(Some(Model { name: "Ear".into(), weights: "/w".into(), vision: None, drafter: None, repairs: vec![] }));
             }
             let (send, told) = mpsc::channel();
             let tell: Tell = Arc::new(move |number, words| _ = send.send((number, words)));

@@ -76,6 +76,9 @@ impl Hands for Log {
         }
         self.note(format!("page {address}"))
     }
+    fn browser(&self) -> Option<String> {
+        Some("Brave Browser".into())
+    }
     fn quit_app(&self, name: &str) -> Result<(), Problem> {
         self.note(format!("quit {name}")).map(|_| ())
     }
@@ -143,7 +146,7 @@ impl Bench {
         fs::create_dir_all(&folder).unwrap();
         let (engine, hands, signal, arbiter) = (ScriptedEngine::new(script), Arc::new(Log::default()), StopSignal::default(), Arbiter::default());
         let keeper = Keeper::new(Arc::new(engine.clone()), "/engine".into(), folder.clone(), |_| Ok(16_384));
-        keeper.choose(Some(Model { name: "Holo".into(), weights: "/w".into(), vision, repairs: vec![] }));
+        keeper.choose(Some(Model { name: "Holo".into(), weights: "/w".into(), vision, drafter: None, repairs: vec![] }));
         let screen = FakeScreen::new("com.apple.TextEdit", "TextEdit", elements);
         permissions.set(|granted| granted.all = true);
         // The folders are decided, as on a computer that is set up.
@@ -2081,7 +2084,7 @@ fn the_model_can_add_a_question_and_never_lift_one() {
         let engine = b.engine.clone();
         lock(&engine.beside).push_back(format!(r#"{{"risk":"{says}"}}"#));
         let keeper = Keeper::new(Arc::new(engine.clone()), "/engine".into(), b.folder.clone(), |_| Ok(16_384)).with_beside();
-        keeper.choose(Some(Model { name: "Holo".into(), weights: "/w".into(), vision: None, repairs: vec![] }));
+        keeper.choose(Some(Model { name: "Holo".into(), weights: "/w".into(), vision: None, drafter: None, repairs: vec![] }));
         let screen = Screen { hand: b.answers.screen.as_ref().unwrap().hand.clone(), takeover: None, eyes: None, finder: None, looker: None };
         let answers = Answers::new(keeper.clone(), b.hands.clone(), b.signal.clone(), b.answers.settings.clone()).with_screen(screen);
         let seen = all_cards(&b, vec![crate::Answer::No]);
@@ -3010,6 +3013,36 @@ fn an_app_that_is_surely_meant_is_opened_before_the_sentence_is_over() {
     b.approvals.ask_always_if(|| true);
     while_they_say(&b, &["could you write", "could you write a mail", "could you write a mail to Anna"]);
     assert!(b.did().is_empty());
+}
+
+/// Somebody who has opened Firefox, or had Helios open it, does not want the page in another browser.
+#[test]
+fn a_page_opens_in_the_browser_that_is_in_front() {
+    let b = Bench::new("page-where", bold(), &[]);
+    let open = |name: &str, id: &str| {
+        b.screen.world().front = App { pid: 8, id: AppId(id.into()), name: name.into() };
+        crate::tools::open_page(&*b.screen, "https://example.com/").unwrap();
+        b.screen.log().last().unwrap().clone()
+    };
+    assert_eq!(open("Firefox", "org.mozilla.firefox"), "open page https://example.com/ in Firefox");
+    assert_eq!(open("Safari", "com.apple.Safari"), "open page https://example.com/ in Safari");
+    assert_eq!(open("Mail", "com.apple.mail"), "open page https://example.com/", "the usual one");
+}
+
+/// The page is not open yet, because its address changes with every word. But the browser is there by then. In front of one nothing has to be done.
+#[test]
+fn the_browser_comes_up_as_soon_as_a_page_is_surely_meant() {
+    let page = |about: &str| in_one_go("Opened it.", &[&format!(r#"{{"do":"open_url","url":"https://videos.example/{about}"}}"#)], "done");
+    let script = ["x", &page("a"), &page("ab"), &page("abc")];
+    let words = ["find me a video", "find me a video of a dog", "find me a video of a dog on a skateboard"];
+    for (front, id, did) in [("TextEdit", "com.apple.TextEdit", &["app Brave Browser"][..]), ("Safari", "com.apple.Safari", &[])] {
+        let b = plans(&format!("foreseen-browser-{front}"), bold(), &script);
+        let app = App { pid: 8, id: AppId(id.into()), name: front.into() };
+        b.screen.world().tree.app = app.clone();
+        b.screen.world().front = app;
+        while_they_say(&b, &words);
+        assert_eq!(b.did(), did, "{front}");
+    }
 }
 
 /// Whoever has said the last word while the plan is still written waits for the rest of it only.

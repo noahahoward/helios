@@ -21,7 +21,7 @@ impl Drop for Seen {
 }
 
 fn model(sees: bool) -> Option<Model> {
-    Some(Model { name: "Holo".into(), weights: "/w".into(), vision: sees.then(|| "/v".into()), repairs: vec![] })
+    Some(Model { name: "Holo".into(), weights: "/w".into(), vision: sees.then(|| "/v".into()), drafter: None, repairs: vec![] })
 }
 
 impl Seen {

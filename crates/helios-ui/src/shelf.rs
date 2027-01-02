@@ -2,7 +2,7 @@
 use helios_core::{ErrorCode, Problem, Result, Settings, settings::Key};
 use helios_engine::{Keeper, Model, launch};
 use helios_models::{
-    Entry, Fetch, Fit, Header, Library, Progress, catalog,
+    Entry, Fetch, Fit, Header, Library, Progress, Role, catalog,
     download::Job,
     memory::{self, GB},
 };
@@ -68,6 +68,8 @@ pub struct Row {
     /// Helios downloaded it, so it may delete it.
     pub is_ours: bool,
     pub problem: Option<Problem>,
+    /// It works, but a file of so many bytes that would make it faster is not here.
+    pub faster: Option<u64>,
 }
 
 #[derive(Default)]
@@ -211,7 +213,9 @@ impl Shelf {
                 (None, _) if begun.done > 0 => Standing::Paused(begun),
                 (None, _) => Standing::Away,
             };
+            let missing = installed.as_ref().and_then(|installed| entry.file(Role::Drafter).filter(|_| installed.drafter.is_none()));
             Row {
+                faster: missing.filter(|_| entry.suits(machine) == Fit::Fits).map(|file| file.bytes),
                 standing,
                 fit: entry.suits(machine),
                 thinks: installed.is_some() && thinking.as_ref() == Some(&entry.name),
@@ -279,6 +283,8 @@ impl Shelf {
             let is_wanted = shelf.wanted().as_ref().map_or_else(|| shelf.on().is_none(), |wanted| *wanted == entry.name);
             if result.is_ok() && is_wanted {
                 shelf.choose(&entry.name);
+            } else if result.is_ok() {
+                shelf.put_on(); // perhaps it was on already, and this was only the file that makes it faster
             }
             if let Some(job) = shelf.coming().get_mut(&entry.name) {
                 job.is_running = false;
@@ -358,7 +364,7 @@ impl Shelf {
         if entry.hears && !entry.sees {
             repairs.extend(["--cache-ram".into(), "0".into()]); // nothing that was said comes twice
         }
-        Some(Model { name, repairs, weights: installed.weights, vision: installed.vision })
+        Some(Model { name, repairs, weights: installed.weights, vision: installed.vision, drafter: installed.drafter })
     }
 
     /// Deletes what Helios downloaded for it, also a half-finished download. Files of other programs stay.
@@ -424,7 +430,8 @@ fn plan(computer: &dyn Computer, model: &Model, anyway: bool) -> Result<u64> {
     let moved = |_| Problem::about(ErrorCode::ModelMoved, &model.name);
     let weights = helios_engine::parts(&model.weights).iter().map(|part| length(part)).sum::<std::io::Result<u64>>().map_err(moved)?;
     let vision = model.vision.as_deref().map_or(Ok(0), length).map_err(moved)?;
-    let plan = memory::plan(weights, vision, &Header::read(&model.weights)?, computer.memory());
+    let drafter = model.drafter.as_deref().map_or(Ok(0), length).map_err(moved)?;
+    let plan = memory::plan(weights + drafter, vision, &Header::read(&model.weights)?, computer.memory());
     match plan.fit {
         Fit::Fits | Fit::Tight => Ok(plan.context),
         Fit::TooBig { .. } if anyway => Ok(plan.context),
@@ -444,7 +451,7 @@ pub fn abilities(entry: &Entry) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use helios_models::{ModelFile, Role};
+    use helios_models::ModelFile;
     use helios_platform::{Cage, Cages, Child, Memory};
     use std::{
         fs,
@@ -565,6 +572,27 @@ mod tests {
             self.shelf.end();
             let _ = fs::remove_dir_all(&self.folder);
         }
+    }
+
+    /// Whoever has the model from before is offered the one file that is new, and uses the model meanwhile.
+    #[test]
+    fn a_model_that_is_here_can_be_made_faster() {
+        let mut b = Bench::new("faster");
+        let mut swift = entry("swift");
+        swift.files.push(ModelFile { role: Role::Drafter, ..entry("guesses").files.remove(0) });
+        let file = swift.files[2].clone();
+        for file in &swift.files[..2] {
+            fs::create_dir_all(b.shelf.0.library.place(file).parent().unwrap()).unwrap();
+            fs::write(b.shelf.0.library.place(file), content(&file.path)).unwrap();
+        }
+        Arc::get_mut(&mut b.shelf.0).unwrap().entries.push(swift);
+        let faster = |b: &Bench| b.shelf.rows().into_iter().find(|row| row.entry.name == "swift").unwrap().faster;
+        b.shelf.choose("swift");
+        assert_eq!((b.standing("swift"), faster(&b)), (Standing::On, Some(file.bytes)));
+        assert!(b.shelf.rows().iter().filter(|row| row.entry.name != "swift").all(|row| row.faster.is_none()));
+        b.shelf.download("swift");
+        b.until("swift", |standing| *standing == Standing::On);
+        assert_eq!((faster(&b), b.shelf.keeper().model().unwrap().drafter), (None, Some(b.shelf.0.library.place(&file))));
     }
 
     /// What was chosen last counts, not what arrives last. Until it is here, the one before stays on.
@@ -744,7 +772,7 @@ mod tests {
         let weights = folder.join("w.gguf");
         fs::write(&weights, [&b"GGUF\x03\0\0\0"[..], &[0; 16]].concat()).unwrap();
         let settings = Settings::open(&folder.join("settings.json"));
-        let model = Model { name: "x".into(), weights, vision: None, repairs: vec![] };
+        let model = Model { name: "x".into(), weights, vision: None, drafter: None, repairs: vec![] };
         assert_eq!(fits(&Full, &settings, &model).unwrap_err().code, ErrorCode::NotEnoughMemory);
         settings.set(&ANYWAY, &"x\n".to_string()).unwrap();
         assert_eq!(fits(&Full, &settings, &model), Ok(16_384));

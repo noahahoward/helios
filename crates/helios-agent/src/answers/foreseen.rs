@@ -1,8 +1,10 @@
 //! Plans while the user still speaks or types. With every new word the model says what the whole sentence would take so far. By the time they are done the plan
 //! for exactly these words is there, or nearly, where it began only then before. It is used only if they did say these words, and the screen is the same.
-//! Nothing but opening an app is begun before the sentence is over, and the model says which one: whatever comes after it, an app that is open does no harm.
+//! Nothing but opening an app is begun before the sentence is over, and the model says which one: whatever comes after it, an app that is open does no harm. For a page that is
+//! the browser, without the page: its address still changes with every word.
 use super::{Answers, Engine, Known, lock};
 use crate::tools::Call;
+use helios_actions::Group;
 use helios_core::{Problem, StopReason, StopSignal, StopToken};
 use helios_engine::{Form, Message};
 use std::{
@@ -179,7 +181,10 @@ impl Answers {
             let many = draft.sentence.words.split(' ').count();
             let first = super::at_once::begun(&draft.written().so_far).and_then(|steps| steps.into_iter().next());
             let Some(first) = first else { return };
-            let Some(app) = first.opens().and_then(|name| self.hands.find_app(name)) else {
+            let has_browser =
+                || self.screen.as_ref().and_then(|screen| screen.hand.apps.front()).is_some_and(|app| Group::of(&app.id.0) == Some(Group::Browser));
+            let for_page = || self.hands.browser().filter(|_| first.is_page() && !has_browser());
+            let Some(app) = first.opens().and_then(|name| self.hands.find_app(name)).or_else(for_page) else {
                 foreseen.meant = None;
                 return;
             };

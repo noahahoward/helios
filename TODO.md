@@ -13,15 +13,14 @@ Ideas from [BUA Dive](https://github.com/AliSharjeell/BUADive) (MIT), to be buil
 
 Helios acts while somebody still speaks (the plan is made meanwhile since 0.40.0). First of all:
 
-- [ ] Measure it on a real screen with `HELIOS_TRIAL_SPEAKS=whole` and `=aloud`, and with a recording of a real voice: how long after the last word something happens, and how often an app is
-      opened that was not meant.
-- [ ] The browser comes to the front as soon as a page is surely meant, also if nobody has named it.
-- [ ] The silence after which a sentence counts as over (0.7 s and more) can be shorter when the plan is there and the sentence is complete.
+- [ ] With the recording of a real voice, on a real screen: how long after the last word something happens, and how often an app is opened that was not meant. With the words of the trials,
+      said at speaking speed, 21 of 21 were right with and without it, and the time after the last word fell from 4.2 to 3.7 s.
+- [ ] The model says whether a sentence is over. In the recording of a real voice 11 pauses inside ten sentences were longer than 0.5 s, and the longest was 1.5 s, so 0.7 s is too short for somebody who
+      looks for words and too long for everybody else. Measured with MiniCPM-o: it takes all ten whole sentences for whole and 10 of the 11 pauses for pauses, in 0.08 s. So: 0.4 s when it is sure, 1.8 s
+      when something is missing.
 
 Then faster answers. Each step stays only if the scores of the eight real tasks and of `day-*` do not fall:
 
-- [ ] **A small model that guesses ahead**, for Muse-Glimmer 1.5 (DFlash 2, 1.9 GB, from its maker). Measured on an M5 Max with six real plans: 32 tokens a second alone, 63 with 4 guesses, 83 with 7 and 60
-      with 12, word for word the same answers. A plan takes 0.67 s in place of 1.6 s. Offer it in the app beside its model, and start the engine with it.
 - [ ] **Bare commands.** Measured with MiniCPM-o: 31 tokens in place of 44, and a plan in 0.25 s in place of 0.36 s, but names became sloppy ("click the link Climate in the list"). Try it again with the names
       in quotation marks. The sentence for the user comes last then, so that the first step is known after 0.1 s.
 - [ ] **What types may begin earlier** than today, when the whole sentence is there and the plan is still written.

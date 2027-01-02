@@ -619,7 +619,7 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
         // One that is not in the list, by its file.
         let weights = PathBuf::from(&model);
         let name = weights.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        keeper.choose(Some(helios_engine::Model { name, weights, vision: None, repairs: vec![] }));
+        keeper.choose(Some(helios_engine::Model { name, weights, vision: None, drafter: None, repairs: vec![] }));
     } else {
         shelf.choose(&model);
     }
