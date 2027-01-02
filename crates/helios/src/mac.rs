@@ -375,7 +375,9 @@ pub fn wish() -> Result<(), Box<dyn Error>> {
     });
     let mut screen = parts::screen(&settings, input, &signal, approvals, Arbiter::default(), None);
     screen.hand.allowance = helios_agent::Allowance::new(Arc::new(Only(vec![id.clone()])));
-    let hands = helios_ui::AppHands::new(Arc::new(MacApps), Arc::new(helios_mac::MacComputer), parts::search(), settings.clone(), |_| ());
+    let hands = helios_ui::AppHands::new(Arc::new(MacApps), Arc::new(helios_mac::MacComputer), parts::search(), settings.clone(), |_| ())
+        .with_files(Arc::new(helios_mac::MacFiles))
+        .with_changes(Arc::new(helios_mac::MacChanges));
     let answers = Answers::new(keeper.clone(), Arc::new(hands), signal.clone(), settings).with_screen(screen).with_journal(folder.clone()).with_plans();
     let work = thread::spawn(move || {
         let _ = MacApps.activate(&app);

@@ -760,6 +760,13 @@ pub(crate) fn says_all(words_said: &str) -> bool {
     has(&["yes", "yeah", "yep", "sure", "all", "everything", "both"]) && !has(&["no", "not", "only", "just", "don", "dont", "front", "one"])
 }
 
+/// "Only the one in front", "just this one", "no, only one". A plain "no" is none.
+pub(crate) fn says_only_one(words_said: &str) -> bool {
+    let said = words_said.to_lowercase();
+    let has = |any: &[&str]| words(&said).any(|word| any.contains(&word));
+    has(&["front", "one", "this"]) && !has(&["don", "dont", "none", "neither", "nothing"])
+}
+
 /// "Unless there is already one", "if there isn't one yet", "only if it doesn't exist".
 pub(crate) fn only_if_there_is_none(wish: &str) -> bool {
     let wish = wish.to_lowercase().replace('’', "'");
@@ -900,6 +907,17 @@ mod tests {
             ("what?", false),
         ] {
             assert_eq!(says_all(said), all, "{said}");
+        }
+        for (said, one) in [
+            ("only the one in front", true),
+            ("no, just this one", true),
+            ("no", false),
+            ("you decide", false),
+            ("don't close this", false),
+            ("none of them", false),
+            ("what do you mean?", false),
+        ] {
+            assert_eq!(says_only_one(said), one, "{said}");
         }
     }
 

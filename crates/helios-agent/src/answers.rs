@@ -419,6 +419,15 @@ fn has_closed(app: &str) -> String {
     format!("{app} has closed by itself, so what I did there may be gone.")
 }
 
+/// What is to go when an app with several windows is to be closed.
+enum HowMuch {
+    All,
+    /// Only the window in front, of this app.
+    Front(App),
+    /// Nobody has said it. So many windows are open.
+    Nothing(usize),
+}
+
 impl Answers {
     pub fn new(engines: impl Into<Engines>, hands: Arc<dyn Hands>, signal: StopSignal, settings: Settings) -> Self {
         let journal = Journal::new(settings.clone());
@@ -794,8 +803,21 @@ impl Answers {
             && acts.is_some()
             && let Some((app, is_closed)) = looks::quits(&task.request, &|name| self.hands.find_app(name)).filter(|_| looks::orders(&task.request).len() == 1)
             && !(is_closed && acts.is_some_and(|screen| screen.hand.is_a_browser(&app)))
-            && (!is_closed || self.means_all_of_it(&app, acts, stop)?)
         {
+            match if is_closed { self.how_much(&app, acts, stop)? } else { HowMuch::All } {
+                HowMuch::All => {}
+                HowMuch::Front(there) => {
+                    let one = NewTask { request: "close the window in front".into(), starting_app: Some(there), ..task.clone() };
+                    return self.answer(&one, stop, report, record, is_here);
+                }
+                // Neither a yes nor the one in front. Nothing is closed on a guess, and nobody is told that it is.
+                HowMuch::Nothing(many) => {
+                    let text = format!("I did not close {app}. It has {many} windows open.");
+                    lock(&self.talk).by_user += &format!("{}\n", task.request);
+                    self.keep(Message::new(Speaker::User, task.request.clone()), record, (text.clone(), Claim::NotDone), None);
+                    return Ok(Phase::NotDone(text));
+                }
+            }
             self.hands.quit_app(&app)?;
             let text = format!("I have asked {app} to quit.");
             self.journal.note("helios", || format!("(without the model) {text}"));
@@ -2424,18 +2446,21 @@ impl Answers {
         talk.private.note(window);
     }
 
-    /// "Close Code", and it has five windows open: somebody may be working in the others. Whoever wants only the one in front closed goes the way of every other order.
-    fn means_all_of_it(&self, app: &str, screen: Option<&Screen>, stop: StopToken) -> Result<bool, Problem> {
+    /// "Close Code", and it has five windows open: somebody may be working in the others.
+    fn how_much(&self, app: &str, screen: Option<&Screen>, stop: StopToken) -> Result<HowMuch, Problem> {
         let Some((screen, many)) = screen.and_then(|screen| Some((screen, screen.hand.windows_of(app)?))).filter(|(_, many)| *many > 1) else {
-            return Ok(true);
+            return Ok(HowMuch::All);
         };
         let text = format!("{app} has {many} windows open. Should I close all of them?");
         let reply = screen.hand.approvals.question(Question { text, options: vec!["Close all".into(), "Only the one in front".into()] }, stop);
         self.signal.check(stop)?;
+        let front = || screen.hand.apps.running().into_iter().find(|one| one.name == app).map_or(HowMuch::Nothing(many), HowMuch::Front);
         Ok(match reply {
-            approval::Reply::Option(number) => number == 0,
-            approval::Reply::Words(words) => looks::says_all(&words),
-            _ => false,
+            approval::Reply::Option(0) => HowMuch::All,
+            approval::Reply::Option(_) => front(),
+            approval::Reply::Words(words) if looks::says_all(&words) => HowMuch::All,
+            approval::Reply::Words(words) if looks::says_only_one(&words) => front(),
+            _ => HowMuch::Nothing(many),
         })
     }
 

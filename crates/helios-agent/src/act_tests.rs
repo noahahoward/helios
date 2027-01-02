@@ -297,7 +297,10 @@ fn stays_in_its_app_when_the_user_takes_over() {
 fn never_claims_that_something_worked() {
     let mut b = Bench::new(vec![control(Role::Button, "Bold", 0)]);
     let outcome = b.act(click("e1")).unwrap();
-    assert_eq!((outcome.verdict, outcome.line.as_str()), (Verdict::NoEffect, "no change was seen"));
+    assert_eq!(
+        (outcome.verdict, outcome.line.as_str()),
+        (Verdict::NoEffect, "no change was seen. It was pressed, and may have worked without showing it: press it again only if that could do no harm")
+    );
 }
 
 #[test]

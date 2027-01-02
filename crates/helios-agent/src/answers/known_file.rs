@@ -14,7 +14,7 @@ impl Answers {
         }
         let name = helios_actions::text::clean(&file.name());
         self.journal.note("helios", || "opens the file that is meant as itself, without a model".into());
-        let opened = screen.open_file(&file.path, task, &task.request, stop)?;
+        let opened = screen.open_file(&file.path, task.starting_app.clone(), (&task.request, false), stop)?;
         if opened.instead.is_some() {
             return Ok(None); // they want something else, and that is for the model
         }

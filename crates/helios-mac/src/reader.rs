@@ -741,7 +741,11 @@ impl Source for Reading {
         };
         let value = get("AXValue");
         let is_switch = matches!(role, Role::Checkbox | Role::Radio | Role::Tab);
-        let mut names: Vec<_> = NAMES.iter().filter_map(|name| text(get(name))).filter(|name| !name.trim().is_empty() && !tree::is_no_name(name)).collect();
+        let mut names: Vec<_> = NAMES
+            .iter()
+            .filter_map(|name| text(get(name)))
+            .filter(|name| !name.trim().is_empty() && !(role == Role::Image && tree::is_no_name(name)))
+            .collect();
         if let Some((_, name)) = WINDOW_BUTTONS.iter().find(|(known, _)| *known == subrole) {
             names = vec![name.to_string()];
         }
