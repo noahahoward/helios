@@ -557,3 +557,37 @@ fn closing_an_app_closes_all_of_it_and_asks_first_if_there_is_more_than_one_wind
         assert!(asked.iter().all(|text| text.contains(&format!("{app} has {} windows open", many.unwrap()))), "{asked:?}");
     }
 }
+
+/// Asked whether all windows should go, somebody said something that was neither. One window was closed, and "Closed the text editor." was said although it was still open.
+#[test]
+fn an_answer_that_is_neither_closes_nothing_and_says_so() {
+    use crate::{Asks, Reply};
+    for (number, (app, answer)) in
+        [("TextEdit", Reply::Words("You decide.".into())), ("Mail", Reply::Words("no".into())), ("Mail", Reply::Words("what do you mean?".into()))]
+            .into_iter()
+            .enumerate()
+    {
+        let b = Bench::new(&format!("close-neither-{number}"), bold(), &[&says("Closed it.")]);
+        let id = AppId(format!("test.{app}"));
+        {
+            let mut world = b.screen.world();
+            (world.tree.app.id, world.tree.app.name) = (id.clone(), app.into());
+            world.front = world.tree.app.clone();
+            world.installed = vec![(id, app.into(), "/Applications/x.app".into())];
+            world.windows_open = Some(2);
+        }
+        let approvals = b.approvals.clone();
+        b.approvals.on_change(move || {
+            let Some(card) = approvals.card() else { return };
+            let Asks::Question(_) = &card.asks else { return };
+            let (approvals, answer) = (approvals.clone(), answer.clone());
+            thread::spawn(move || {
+                approvals.shown(card.number);
+                approvals.reply(card.number, answer);
+            });
+        });
+        let end = from_here(&b, &format!("close {app}"));
+        assert!(matches!(&end, Phase::NotDone(text) if text.contains(app) && text.contains("2 windows")), "{app}: {end:?}");
+        assert!(b.asked().is_empty() && !b.did().contains(&format!("quit {app}")), "{app}: the model is not asked, and nothing is closed");
+    }
+}
