@@ -43,6 +43,17 @@ pub(crate) fn home(request: &str) -> Option<(&'static str, &'static str)> {
     SITES.iter().find(|site| site.name.to_lowercase() == name || is_home(site, name)).map(|site| (site.name, site.home))
 }
 
+/// The first page of a site that is called like this. "Open YouTube", and there is no such app.
+pub(crate) fn home_of(name: &str) -> Option<&'static str> {
+    SITES.iter().find(|site| site.name.eq_ignore_ascii_case(name.trim())).map(|site| site.home)
+}
+
+/// "jazz site:youtube.com": the part that only says where to search, if that is a site everybody knows. It tells nobody anything about the user.
+pub(crate) fn only_where(text: &str) -> Option<&str> {
+    let part = text.split_whitespace().find(|part| part.to_lowercase().starts_with("site:"))?;
+    SITES.iter().any(|site| is_home(site, &part["site:".len()..])).then_some(part)
+}
+
 fn is_home(site: &Site, address: &str) -> bool {
     let bare = |address: &str| {
         let address = address.trim().trim_start_matches("https://").trim_end_matches('/').to_lowercase();
@@ -481,6 +492,13 @@ pub(crate) fn encoded(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn knows_the_well_known_sites_by_name_and_as_a_place_to_search() {
+        assert_eq!((home_of("YouTube"), home_of(" youtube "), home_of("Spotify")), (Some("https://www.youtube.com"), Some("https://www.youtube.com"), None));
+        assert_eq!((only_where("jazz site:youtube.com"), only_where("site:evil.example secret")), (Some("site:youtube.com"), None));
+        assert_eq!((only_where("youtube.com"), only_where("site:youtube.com.evil.example x")), (None, None));
+    }
 
     #[test]
     fn only_a_well_known_site_and_a_bare_first_page_are_free() {

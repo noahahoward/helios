@@ -3182,6 +3182,15 @@ fn what_should_play_is_never_paused_and_never_said_to_play_when_it_stands() {
     assert!(!matches!(end, Phase::Done(_)), "{end:?}");
 }
 
+/// Seen with a real voice: "open YouTube", and the plan wanted to open an app of that name.
+#[test]
+fn a_well_known_site_is_no_app_that_is_missing() {
+    let plan = in_one_go("Opened it.", &[r#"{"do":"open_app","name":"YouTube"}"#], "done");
+    let b = plans("site-app", bold(), &[&plan, &says("There."), &says("There.")]);
+    from_here(&b, "open spotify no wait open youtube");
+    assert_eq!(b.did(), ["page https://www.youtube.com"]);
+}
+
 /// Whoever has said the last word while the plan is still written waits for the rest of it only.
 #[test]
 fn a_plan_that_is_half_written_is_gone_on_with() {

@@ -680,7 +680,15 @@ impl Hand {
         let mut known = format!("{}\n{there}", work.by_user);
         // "Tetris game" after "play Tetris": words that everybody searches with tell nobody anything about the user.
         let is_search = |text: &str| !helios_actions::words::is_address(text) && text.split_whitespace().count() <= 8;
-        if matches!(action, Action::Type { text, .. } if is_search(text)) && target.is_some_and(|field| leads_somewhere(&scene.tree.app, field)) {
+        let (only_where, rest) = match action {
+            Action::Type { text, .. } => {
+                let part = crate::sites::only_where(text).unwrap_or_default();
+                (part, if part.is_empty() { text.clone() } else { text.replace(part, "") })
+            }
+            _ => ("", String::new()),
+        };
+        known += &format!("\n{only_where}");
+        if matches!(action, Action::Type { .. }) && is_search(&rest) && target.is_some_and(|field| leads_somewhere(&scene.tree.app, field)) {
             known += SEARCH_WORDS;
         }
         // Only in the line of the browser itself, and only in place of what stands there. In a field of a page the same text goes to that page.

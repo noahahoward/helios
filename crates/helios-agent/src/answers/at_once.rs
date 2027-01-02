@@ -844,6 +844,10 @@ impl Answers {
                 (planned, _) => planned,
             };
             let planned = match planned {
+                // "YouTube" is no app, but everybody knows where it is.
+                Planned::OpenApp(name) if find(&name).is_none() && crate::sites::home_of(&name).is_some() => {
+                    Planned::OpenPage(crate::sites::home_of(&name).unwrap_or_default().into())
+                }
                 Planned::OpenApp(name) => Planned::OpenApp(looks::other_browser(by_user, &name, find).unwrap_or(name)),
                 planned => planned,
             };
