@@ -11,6 +11,7 @@ feature or a visible change in how something works, the first only for a rewrite
 - Fixed: an update from inside Helios put the new version in its place, but the old one was never quit and went on running. Now it quits, and the new one opens. If you update from an
   older version, quit Helios once yourself afterwards and open it again.
 - Fixed: Helios could crash while it was reading its own window, for example if you asked for something while the welcome window was open.
+- Fixed: on a page with pictures that nobody has named, Helios could press the wrong one, because it took a hint of the browser for a name. It looks at the picture itself now.
 - If a newer version lies there already, Helios notices it and only restarts, by itself if you have switched on automatic updates.
 
 ## 0.38.1 — 2027-01-01

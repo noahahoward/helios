@@ -13,6 +13,23 @@ pub fn steady_name(name: &str) -> &str {
     if is_usage { rest } else { name }
 }
 
+/// What a browser says about a picture that nobody has named, in place of a name: a hint, or the picture itself written out. Several pictures are "called"
+/// so, and a model that takes that for a name presses one of them.
+pub fn is_no_name(name: &str) -> bool {
+    const HINTS: [&str; 7] = [
+        "to get missing image descriptions",
+        "this image isn't labeled",
+        "no description available",
+        "getting description",
+        "appears to contain adult content. no description",
+        "unlabeled image",
+        "unlabeled graphic",
+    ];
+    let name = name.trim().to_lowercase().replace('\u{2019}', "'");
+    let is_written_out = ["data:image/", "/svg+xml", "svg+xml", "/png;base64,", "/jpeg;base64,", "/gif;base64,", "/webp;base64,"];
+    HINTS.iter().any(|hint| name.starts_with(hint)) || is_written_out.iter().any(|start| name.starts_with(start))
+}
+
 /// One thing on the screen, as the system describes it. Empty words are fine.
 #[derive(Clone)]
 pub struct Thing {
@@ -616,6 +633,22 @@ pub fn outline_by(menu: &[String], elements: &[Element], most: usize, number: &d
 mod tests {
     use super::*;
     use std::{cell::Cell, time::Duration};
+
+    #[test]
+    fn a_hint_in_place_of_a_name_is_no_name() {
+        for hint in [
+            "To get missing image descriptions, open the context menu.",
+            "This image isn\u{2019}t labeled. Open the More Options menu at the top right to get image descriptions.",
+            "Unlabeled image",
+            "/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22",
+            "data:image/png;base64,AAAA",
+        ] {
+            assert!(super::is_no_name(hint), "{hint}");
+        }
+        for name in ["Envelope", "envelope.png", "Image descriptions", "Get image descriptions from Google", "Description", "SVG export", ""] {
+            assert!(!super::is_no_name(name), "{name}");
+        }
+    }
 
     struct Nothing;
     impl NativeElement for Nothing {

@@ -168,3 +168,7 @@ described picture, checking facts beside a video.
 - [ ] Small programs the model writes for games and other fast things, with a list where they can be ended.
 - [ ] Windows.
 - [ ] First release with a disk image.
+- [ ] Edit a video in a video app: cut at given times, then cut different shots to the beat of a song, and look at the result afterwards. Comes after the work on sound, which has to find
+      the beats. Tried in two video apps, with films and music of our own.
+- [ ] A word that may have a special meaning in a wish ("make an edit") is looked up before the work begins, if searching is allowed, or asked about. Long or complex
+      work (editing, coding and the like) goes to the stronger model by itself, and its plan is shown first. Short orders stay with the fast one. To be tried with at least three kinds of wish, not only with videos.
