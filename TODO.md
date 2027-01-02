@@ -173,3 +173,6 @@ described picture, checking facts beside a video.
 - [ ] A word that may have a special meaning in a wish ("make an edit") is looked up before the work begins, if searching is allowed, or asked about. Long or complex
       work (editing, coding and the like) goes to the stronger model by itself, and its plan is shown first. Short orders stay with the fast one. To be tried with at least three kinds of wish, not only with videos.
 - [ ] Remember title, channel and address of every film and song that was fetched, and put credits into a video when the user asks for them.
+- [ ] Look before using: before a photo, clip, song or file is used for something, it is looked at large enough, and the model says what is in it without being told what is wanted. If that
+      is not what was asked for, or not sure, it is not used. Found when a bicycle was taken for a car. To be tried with pictures, films and documents, in two apps.
+- [ ] The user's own pictures and films are only used if they have named them or said yes.
