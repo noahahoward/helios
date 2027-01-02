@@ -964,6 +964,10 @@ impl Answers {
                     is_clear &= is_seen;
                     done.push(if is_seen { format!("You {what}: done.") } else { format!("You {what}: {line}") });
                 }
+                // It was no part of the order, whatever the plan says. The rest of it goes on.
+                Ok((what, line, false)) if line.contains(crate::act::NOT_WANTED) => {
+                    self.journal.note("helios", || format!("left out, because the user has said not to: {what}"));
+                }
                 Ok((what, line, false)) => {
                     self.journal.note("helios", || format!("{what} after {:.1?}, and the plan ends here: {line}", began.elapsed()));
                     done.push(format!("You {what}: {line}"));

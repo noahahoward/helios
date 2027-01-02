@@ -104,6 +104,37 @@ pub(crate) fn to_do(wish: &str) -> usize {
     wish.split(". ").filter(is_order).count()
 }
 
+/// What sends something off for good, as people say it.
+const SENDS_OFF: [&str; 11] = ["send", "submit", "order", "buy", "pay", "post", "publish", "book", "purchase", "place", "checkout"];
+
+/// "Fill it in, but don't send it": the user has said themselves that it is not to go off. Of several lines the last one that speaks of it counts: "now
+/// send it" comes after "don't send it yet".
+pub(crate) fn forbids_sending(by_user: &str) -> bool {
+    let of_line = |line: &str| {
+        let line = line.to_lowercase().replace('’', "'");
+        let words: Vec<_> = line.split(|sign: char| !sign.is_alphanumeric() && sign != '\'').filter(|word| !word.is_empty()).map(String::from).collect();
+        // "Ordering", "placing", "submitting".
+        let is_stem = |stem: &str, verb: &str| stem == verb.trim_end_matches('e') || stem.strip_suffix('t') == Some(verb);
+        let is_it = |word: &str| SENDS_OFF.iter().any(|verb| word == *verb || word.strip_suffix("ing").is_some_and(|stem| is_stem(stem, verb)));
+        // "The order", "my book": a thing, and nothing that is done.
+        let is_thing =
+            |at: usize| at > 0 && matches!(words[at - 1].as_str(), "the" | "my" | "an" | "a" | "this" | "that" | "your" | "our" | "his" | "her" | "their");
+        let mut told = words.iter().enumerate().filter(|(at, word)| is_it(word) && !is_thing(*at)).map(|(at, _)| {
+            let before: Vec<_> = words[at.saturating_sub(3)..at].iter().map(String::as_str).collect();
+            before.iter().any(|word| matches!(*word, "don't" | "dont" | "never" | "without" | "not")) && !before.contains(&"forget")
+        });
+        // "Don't send it" and nowhere "send it" in the same breath.
+        let first = told.next()?;
+        Some(first && told.all(|is_forbidden| is_forbidden))
+    };
+    by_user.lines().rev().find_map(of_line).unwrap_or(false)
+}
+/// Whether a button of this name does it.
+pub(crate) fn sends_off(label: &str) -> bool {
+    let label = label.to_lowercase();
+    words(&label).any(|word| SENDS_OFF.contains(&word))
+}
+
 /// "Change the street to 12 Hill Road": what is to be changed, in the words of the user. None if it is no such wish.
 pub(crate) fn to_change(wish: &str) -> Option<String> {
     let wish = wish.to_lowercase();
@@ -732,6 +763,28 @@ pub(crate) fn speaks_of_the_screen(answer: &str, app: &App) -> bool {
 mod tests {
     use super::*;
     use helios_platform::AppId;
+
+    #[test]
+    fn hears_what_is_not_to_be_sent_off() {
+        for (said, is_forbidden) in [
+            ("fill this in, and no newsletter. don't send it", true),
+            ("put it into the basket, but do not order it", true),
+            ("go on to the page where I can check the order, but do not place it", true),
+            ("fill it in without submitting it", true),
+            ("don’t buy anything", true),
+            ("write to Ada, but do not send the message yet", true),
+            ("fill this in, don't send it\nok, now send it", false),
+            ("fill this in, don't send it\nmake it blue", true),
+            ("send it to Ada", false),
+            ("do not forget to send it", false),
+            ("don't open it, just send it", false),
+            ("open my order from Monday", false),
+            ("what is in my basket?", false),
+        ] {
+            assert_eq!(forbids_sending(said), is_forbidden, "{said}");
+        }
+        assert!(sends_off("Place order") && sends_off("Send") && sends_off("Buy now") && !sends_off("Save draft") && !sends_off("Add to basket"));
+    }
 
     #[test]
     fn knows_which_part_of_a_thing_is_meant() {

@@ -356,6 +356,43 @@ fn a_page_of_the_same_list_is_turned_back_to_without_the_model() {
     }
 }
 
+/// "Don't send it", and the plan ended with a click on "Place order". The card held it back, but nobody should have been asked.
+#[test]
+fn what_the_user_has_said_not_to_do_is_neither_done_nor_asked_about() {
+    let form = || on(FORM, vec![control(Role::Field, "Name", 0), control(Role::Button, "Place order", 1), control(Role::Button, "Save draft", 2)]);
+    let name = r#"{"do":"type","into":"Name","text":"Ada"}"#;
+    let click = |label: &str| format!(r#"{{"do":"click","label":"{label}"}}"#);
+    for (wish, last, is_asked, is_pressed) in [
+        ("fill in the name Ada, but don't send it", "Place order", false, false),
+        ("fill in the name Ada and do not place the order", "Place order", false, false),
+        ("fill in the name Ada without ordering anything", "Place order", false, false),
+        // Only what was forbidden, and only if it was.
+        ("fill in the name Ada and place the order", "Place order", true, true),
+        ("fill in the name Ada, save it as a draft and don't send it", "Save draft", true, true),
+    ] {
+        let b = plans("work-not", form(), &[&in_one_go("Filled it in.", &[name, &click(last)], "done"), &claims("No.", "not done")]);
+        b.screen.on_press(last, |world| world.tree.window.as_mut().unwrap().title = "Pressed".into());
+        let asked = Arc::new(Mutex::new(0));
+        let (count, approvals) = (asked.clone(), b.approvals.clone());
+        b.approvals.on_change(move || {
+            let Some(card) = approvals.card() else { return };
+            *lock(&count) += 1;
+            let approvals = approvals.clone();
+            thread::spawn(move || {
+                approvals.shown(card.number);
+                thread::sleep(Duration::from_millis(600));
+                approvals.answer(card.number, crate::Answer::Once);
+            });
+        });
+        let end = from_here(&b, wish);
+        let is_there = b.screen.log().iter().any(|line| line.contains("press"));
+        let (asked, log) = (*lock(&asked), b.screen.log());
+        assert_eq!((is_there, asked > 0), (is_pressed, is_asked), "{wish}: {log:?}");
+        assert_eq!(b.screen.world().find("Name").unwrap().value.as_deref(), Some("Ada"), "{wish}");
+        assert!(matches!(end, Phase::Done(_)), "the rest of it is done: {wish}: {end:?}");
+    }
+}
+
 /// The slower way, with a picture, goes on where the plan has ended, and has to know the same.
 #[test]
 fn the_slower_way_knows_what_was_seen_on_the_way() {
