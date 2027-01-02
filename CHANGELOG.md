@@ -37,8 +37,15 @@ feature or a visible change in how something works, the first only for a rewrite
 - Fixed: Helios could press "Spotlight" when it meant "Light", because the one word stands inside the other.
 - Fixed: after a search on a well-known site Helios said that the results are there without having looked. Now it looks, waits for a slow site, and says so if a page wants you first.
 - Fixed: if two cells of a table said the same, Helios read only the first. "Ana is free, Ben is free" looked as if nobody knew about Ben. Rows with more than six columns are read in full.
+- Fixed: in a list with buttons that are called almost the same, such as "Mark Silva as called" and "Mark Young as called", Helios could press the wrong one and say that it was done. The word that tells them apart has to be right now.
+- Fixed: if you say "but don't send it", Helios no longer asks whether it may send it. It leaves that out and does the rest.
+- Fixed: if a page wants a code or a password from you, Helios sometimes said that it cannot see your mail, and stopped. Now it always waits for you there and goes on.
+- Fixed: "who owes the most" was sometimes answered after two pages of a list with four. Helios now looks at the list to its end before it chooses.
 - Fixed: if an app closes by itself right after Helios has done something in it, Helios no longer says that it is done. It looks again, or tells you that it may be gone.
 - Fixed: in some apps of the Mac, such as Dictionary, Helios asked "Allow this anyway?" before it wrote into the search field.
+- Fixed: after "pause it, switch tabs and play" Helios sometimes went back to the first tab.
+- Fixed: after a long answer the card at the bottom stayed as tall as that answer, also for one short line. The same for the bar, the cards that ask you something and the
+  note about an update.
 - Fixed: a click on the tab that was in front already counted as something done, and Helios could say that it was finished.
 - Fixed: "put it into the basket, but do not order it" was taken for two things to do, and something was added once more.
 - Fixed: what you want changed, such as the street, is no longer written into another field that happens to be there, such as the name.

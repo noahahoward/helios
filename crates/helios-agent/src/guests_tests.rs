@@ -1317,3 +1317,17 @@ fn a_place_is_clicked_after_a_yes_and_only_if_it_looks_as_it_did() {
         assert!(!has_changed || told.unwrap_err().contains("Look at it again"));
     }
 }
+
+/// The own model often gets the whole screen. For another program the open mail would be in it, beside the window it has asked for.
+#[test]
+fn the_picture_shows_the_window_that_was_asked_for_and_nothing_beside_it() {
+    for (id, name) in [("com.apple.TextEdit", "TextEdit"), ("com.google.Chrome", "Google Chrome")] {
+        let bench = Bench::made(id, name, buttons(), true);
+        bench.enter(1);
+        let stop = StopSignal::default();
+        let told = bench.guests.call(1, "look", &Json::parse(b"{}").unwrap(), (&stop, stop.token())).unwrap();
+        assert!(told.iter().any(|one| matches!(one, Out::Jpeg(_))), "there is a picture");
+        let log = bench.feed.log();
+        assert!(log.iter().any(|line| line.starts_with(&format!("watch {name} "))) && !log.iter().any(|line| line.starts_with("screen")), "{log:?}");
+    }
+}

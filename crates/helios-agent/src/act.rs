@@ -236,6 +236,20 @@ pub struct Hand {
 const SYMBOLS_TAKE: Duration = Duration::from_millis(150);
 const MOST_SYMBOLS: usize = 20;
 
+/// The user has said "don't send it" themselves. Then it is not done, and they are not asked about it either.
+pub(crate) const NOT_WANTED: &str = "the user has said not to do that. Leave it, and answer if the rest is done.";
+fn is_forbidden(work: &Work, scene: &Scene, action: &Action, first: &Assessment) -> bool {
+    if !matches!(first.category, Category::Send | Category::Submit | Category::Purchase | Category::Share) || !crate::looks::forbids_sending(&work.by_user) {
+        return false;
+    }
+    // "Save as a draft" hands in a form as well, and is just what they want instead. Of a key nobody knows more than what the rules say.
+    let names = scene.targets(action).ok().and_then(|(element, _)| element.map(|one| one.label.clone()));
+    match names.filter(|label| !matches!(action, Action::Press { .. }) && !label.trim().is_empty()) {
+        Some(label) => crate::looks::sends_off(&label),
+        None => true,
+    }
+}
+
 /// How the fixed words begin by which a look before an action says that it was the one to refuse. Nothing from the screen is ever put into them.
 const CHECK: &str = "check: ";
 fn refuses(why: &'static str) -> Problem {
@@ -809,6 +823,7 @@ impl Hand {
         match first.level {
             Level::Low => {}
             Level::Never => return Ok(refused(scene, never(&first))),
+            Level::Ask if is_forbidden(work, &scene, action, &first) => return Ok(refused(scene, NOT_WANTED)),
             Level::Ask => {
                 match self.agreed_to(work, self.request(work, &scene, action, first), stop) {
                     Ok(for_task) => is_for_task = for_task,

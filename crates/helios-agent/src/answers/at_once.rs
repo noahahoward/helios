@@ -123,6 +123,8 @@ const ONCE_MORE: Duration = Duration::from_millis(if cfg!(test) { 60 } else { 30
 /// So long a page may take to be there after it was opened.
 const ARRIVES: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 5000 });
 /// How the line goes on when something of that name stood on another page.
+/// So many pages of a list are turned back to find what stood there.
+const MOST_TURNED: usize = 5;
 const STOOD: &str = "It stood on ";
 const STOOD_HERE: &str = "that is not shown now. It stood in this list before, on another of its pages";
 /// How a line begins that tells of a step by which nothing was done.
@@ -462,6 +464,8 @@ fn said(parts: &[&str]) -> String {
     if parts.is_empty() { "nothing".into() } else { parts.join(", ") }
 }
 
+/// In place of the page: the tab this order has come from, by where it stands.
+const LEFT_TAB: &str = "came from the tab";
 /// A page, and what was switched there or found as it should be.
 type Switched = (String, String);
 
@@ -842,6 +846,27 @@ impl Answers {
                     continue;
                 }
             }
+            // Nor is the switch itself taken back in a later round: "switch tabs" is done, and the one before is not where the user wants to be.
+            if let Planned::Click(label) = planned
+                && !before.is_empty()
+                && looks::switches_tabs(by_user)
+            {
+                if seat.scene().is_none() {
+                    self.has_seen(&seat.look(report, stop)?);
+                }
+                if seat.tab_called(label).is_some_and(|at| before.iter().any(|(page, tab)| page == LEFT_TAB && *tab == format!("{at:?}"))) {
+                    self.journal.note("helios", || "stays in this tab: the order has come from the other one".into());
+                    // What the plan has after it was meant for the other tab, and would happen in this one.
+                    done.push(format!(
+                        "{NOTHING_BY_THAT} you have switched tabs already, and the user wants to be in this tab. What came after that was not done. If nothing is missing, steps stay empty."
+                    ));
+                    return Ok(Round { is_whole: true, is_cut: true, ..Round::default() });
+                }
+            }
+            let left_tab = match planned {
+                Planned::Click(label) => seat.front_tab().filter(|front| seat.tab_called(label).is_some_and(|to| to != *front)),
+                _ => None,
+            };
             // When a tab closes, the next one comes to the front by itself.
             if std::mem::replace(&mut has_closed, planned.closes())
                 && let Planned::Click(label) = planned
@@ -921,7 +946,19 @@ impl Answers {
                     menu = if let Planned::Click(label) = planned { Some(label.clone()) } else { None };
                     // What starts or stops something opens nothing.
                     let keeps = if matches!(planned, Planned::Click(_)) && switch.is_none() { Some(&mut before_click) } else { None };
-                    let came = self.planned_step(seat, planned, number, keeps, (&has_doubts, record, report), stop);
+                    let mut came = self.planned_step(seat, planned, number, keeps, (&has_doubts, record, report), stop);
+                    // It stood on an earlier page of this list. A page is turned without the model, which would only say once more what it wants.
+                    for _ in 0..MOST_TURNED {
+                        let Some(back) = seat.turns_back().filter(|_| matches!(&came, Ok((_, line, false)) if line.contains(STOOD_HERE))) else { break };
+                        self.journal.note("helios", || format!("turns back with \"{back}\": what is wanted stood on an earlier page of this list"));
+                        let (what, line, has_turned) = self.planned_step(seat, &Planned::Click(back), number, None, (&has_doubts, record, report), stop)?;
+                        if !has_turned {
+                            self.journal.note("helios", || format!("{what}: {line}"));
+                            break;
+                        }
+                        done.push(format!("You {what}: done."));
+                        came = self.planned_step(seat, planned, number, None, (&has_doubts, record, report), stop);
+                    }
                     // Only what opened a menu. Whether it did was seen before the click.
                     menu = menu.filter(|_| seat.pressed_a_choice());
                     match (came, open, planned) {
@@ -939,6 +976,7 @@ impl Answers {
             };
             match came {
                 Ok((what, line, true)) => {
+                    settled.extend(left_tab.map(|at| (LEFT_TAB.to_string(), format!("{at:?}"))));
                     if let Some((word, _)) = switch {
                         if seat.scene().is_none() {
                             self.has_seen(&seat.look(report, stop)?);
@@ -949,6 +987,10 @@ impl Answers {
                     let is_seen = if matches!(planned, Planned::OpenPage(_)) { has_arrived } else { seat.is_settled() || matches!(planned, Planned::Music(_)) };
                     is_clear &= is_seen;
                     done.push(if is_seen { format!("You {what}: done.") } else { format!("You {what}: {line}") });
+                }
+                // It was no part of the order, whatever the plan says. The rest of it goes on.
+                Ok((what, line, false)) if line.contains(crate::act::NOT_WANTED) => {
+                    self.journal.note("helios", || format!("left out, because the user has said not to: {what}"));
                 }
                 Ok((what, line, false)) => {
                     self.journal.note("helios", || format!("{what} after {:.1?}, and the plan ends here: {line}", began.elapsed()));

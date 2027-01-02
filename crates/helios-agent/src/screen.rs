@@ -22,7 +22,7 @@ use helios_core::{Epoch, ErrorCode, Hold, Problem, Result, StopToken, id::TaskId
 use helios_fast::Takeover;
 use helios_platform::{Allowed, App, Element, MenuCommand, Permission, Permissions, Role, State, Tree, Vault, WindowMark, window::is_own};
 use std::{
-    collections::{HashMap, hash_map::DefaultHasher},
+    collections::{HashMap, HashSet, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
     sync::Arc,
     time::Instant,
@@ -116,6 +116,10 @@ pub(crate) struct Seat<'a> {
     memory: memory::Memory,
     /// Where it has done something last. What comes to the front afterwards may be another app.
     acted_in: Option<App>,
+    /// The last page of a list was looked at.
+    has_seen_the_end: bool,
+    /// The pages on which a choice was sent back because their list goes on.
+    sent_back: HashSet<u64>,
     /// The app that lists nothing one could press, and was waited for.
     lists_nothing: Option<u32>,
     /// The app it has looked at last.
@@ -394,7 +398,7 @@ impl Numbers {
         for (name, _) in &all {
             *count.entry(name).or_default() += 1;
         }
-        let mut given = std::collections::HashSet::new();
+        let mut given = HashSet::new();
         let mut number = |(name, element): &(String, &Element)| {
             // One of many, or one without a name, is only the same as long as it stands at the same place.
             let is_one_of_many = count[name.as_str()] > 1 || element.label.trim().is_empty();
@@ -421,7 +425,36 @@ pub const UNSEEN_NUMBER: &str = "a number nobody has seen";
 const NOWHERE: &str = "stands nowhere";
 /// Whether a step was sent back because of what it would have typed. Nothing was done, and a new plan may know better.
 pub(crate) fn is_about_a_text(line: &str) -> bool {
-    line.starts_with("not done: ") && (line.contains(NOWHERE) || line.starts_with("not done: the user speaks of "))
+    line.starts_with("not done: ") && (line.contains(NOWHERE) || line.contains(GOES_ON) || line.starts_with("not done: the user speaks of "))
+}
+
+const GOES_ON: &str = "this list goes on";
+/// What leads on through a list, without the signs around it.
+const MORE: [&str; 9] = ["next page", "next", "show more", "load more", "more results", "view more", "see more", "show all", "view all"];
+
+/// A button or link that leads further in a list.
+fn is_more(element: &Element) -> bool {
+    let plain = clean(&element.label).trim().to_lowercase();
+    matches!(element.role, Role::Button | Role::Link) && MORE.contains(&plain.trim_end_matches(['›', '»', '→', '>', ' ', '.', '…']))
+}
+fn part_shown(scene: &Scene) -> Option<String> {
+    let is_open =
+        |element: &&Element| !element.states.contains(&State::Disabled) && element.visible.is_some() && (element.in_page || element.role == Role::Text);
+    let mut open = scene.tree.elements.iter().filter(is_open);
+    open.find(|element| is_more(element) || is_page_of_more(&clean(&element.label).trim().to_lowercase())).map(|element| clean(&element.label))
+}
+/// "Page 4 of 4", or a button for the next page that cannot be pressed.
+fn list_ends(scene: &Scene) -> bool {
+    let is_last =
+        |element: &Element| is_more(element) && element.states.contains(&State::Disabled) || is_last_page(&clean(&element.label).trim().to_lowercase());
+    scene.tree.elements.iter().any(is_last)
+}
+/// What is pressed to see another part of a list or to put it into another order.
+fn goes_through_a_list(label: &str) -> bool {
+    let plain = label.trim().to_lowercase();
+    let mut words = plain.split(|sign: char| !sign.is_alphanumeric()).filter(|word| !word.is_empty());
+    words.any(|word| matches!(word, "next" | "previous" | "page" | "pages" | "more" | "all" | "sort" | "sorted" | "order" | "first" | "last" | "filter"))
+        || plain.chars().all(|sign| !sign.is_alphabetic())
 }
 
 /// What a menu of choices shows before anything was chosen: "Choose", "Please select…", "--".
@@ -440,11 +473,18 @@ fn is_browser(scene: &Scene) -> bool {
 
 /// "Page 1 of 4", "1–20 of 312": more than what stands here.
 fn is_page_of_more(words: &str) -> bool {
-    let Some((before, after)) = words.split_once(" of ") else { return false };
+    page_of(words).is_some_and(|(here, all)| here < all)
+}
+fn is_last_page(words: &str) -> bool {
+    page_of(words).is_some_and(|(here, all)| here >= all)
+}
+/// "Page 2 of 4", "1–20 of 96".
+fn page_of(words: &str) -> Option<(u64, u64)> {
+    let (before, after) = words.split_once(" of ")?;
     let number = |text: &str| text.split(|sign: char| !sign.is_ascii_digit()).rfind(|part| !part.is_empty()).and_then(|part| part.parse::<u64>().ok());
     let is_short = words.chars().count() <= 30;
     let counts = before.starts_with("page ") || before.contains(['-', '–']) || before.starts_with("showing ");
-    is_short && counts && number(before).zip(number(after.split_whitespace().next().unwrap_or_default())).is_some_and(|(here, all)| here < all)
+    number(before).zip(number(after.split_whitespace().next().unwrap_or_default())).filter(|_| is_short && counts)
 }
 
 pub(crate) enum Aim {
@@ -519,7 +559,16 @@ pub(crate) fn aim_among(scene: &Scene, action: &Action, meant: Option<&str>, lis
     let says_it = wanted.iter().all(|word| shown.contains(word));
     let is_just_that = |id: &&String| scene.element(id).is_some_and(|other| is_named(&other.label));
     let is_elsewhere = !says_it && of_app.is_none() && (list.iter().any(|id| is_just_that(&id)) || word_on_page(scene, meant.trim()).is_some());
-    if !is_elsewhere && called(on, element) * 2 >= wanted.len() {
+    // "Mark Silva as called", and this is "Mark Young as called" among others like it: then the word that is missing is the one that counts. Where nothing
+    // else has these words it is only another word for the same thing.
+    let has = |name: &[String], word: &String| name.iter().any(|known| known == word || word.len() > 3 && known.starts_with(word.as_str()));
+    let (common, missing): (Vec<_>, Vec<_>) = wanted.iter().partition(|word| has(&shown, word));
+    let is_like_it = |id: &String| {
+        let other = scene.element(id).filter(|_| id != on).map(|other| telling(&other.label)).unwrap_or_default();
+        other != shown && common.iter().all(|word| has(&other, word))
+    };
+    let is_another = !common.is_empty() && !missing.is_empty() && called(on, element) < wanted.len() && list.iter().any(is_like_it);
+    if !is_elsewhere && !is_another && called(on, element) * 2 >= wanted.len() {
         return Aim::Right;
     }
     let fits: Vec<_> = list.iter().filter_map(|id| Some((id, scene.element(id)?))).filter(|(id, other)| called(id, other) == wanted.len()).collect();
@@ -805,6 +854,8 @@ impl<'a> Seat<'a> {
             only_shows: false,
             memory: Default::default(),
             acted_in: None,
+            has_seen_the_end: false,
+            sent_back: HashSet::new(),
             lists_nothing: None,
             looked_at: None,
             windows: None,
@@ -932,6 +983,16 @@ impl Seat<'_> {
     pub(crate) fn is_the_front_tab(&self, label: &str) -> bool {
         let Some(tab) = self.named(label).and_then(|id| self.scene()?.element(&id).cloned()) else { return false };
         tab.role == Role::Tab && !tab.in_page && tab.states.iter().any(|state| matches!(state, State::Selected | State::On))
+    }
+
+    /// Where the tab stands that is in front. Its title may change with every second of a film.
+    pub(crate) fn front_tab(&self) -> Option<(i64, i64)> {
+        self.scene().and_then(|scene| tab_place(scene).2)
+    }
+    /// Where the tab of this name stands, if it is one.
+    pub(crate) fn tab_called(&self, label: &str) -> Option<(i64, i64)> {
+        let tab = self.named(label).and_then(|id| self.scene()?.element(&id)).filter(|one| one.role == Role::Tab && !one.in_page)?;
+        Some((tab.frame.x.round() as i64, tab.frame.y.round() as i64))
     }
 
     /// Whether the tab in front is called this.
@@ -1211,6 +1272,7 @@ impl Seat<'_> {
         }
         self.trail.seen(&scene.tree);
         self.memory.see(&scene, &words);
+        self.has_seen_the_end |= list_ends(&scene);
         self.notice(&scene);
         self.now = Some((scene, words.clone(), epoch));
         Ok(words)
@@ -1236,14 +1298,37 @@ impl Seat<'_> {
 
     /// Whether the window says itself that it shows only a part of a list: another page, or more to load.
     pub(crate) fn shows_a_part(&self) -> Option<String> {
-        const MORE: [&str; 9] = ["next page", "next", "show more", "load more", "more results", "view more", "see more", "show all", "view all"];
-        let scene = self.scene()?;
-        let is_open =
-            |element: &&Element| !element.states.contains(&State::Disabled) && element.visible.is_some() && (element.in_page || element.role == Role::Text);
-        scene.tree.elements.iter().filter(is_open).map(|element| (element, clean(&element.label))).find_map(|(element, label)| {
-            let plain = label.trim().to_lowercase();
-            let is_button = matches!(element.role, Role::Button | Role::Link) && MORE.contains(&plain.trim_end_matches(['›', '»', '→', '>', ' ', '.', '…']));
-            (is_button || is_page_of_more(&plain)).then_some(label)
+        part_shown(self.scene()?)
+    }
+
+    /// The button that turns this list back by a page, if it can be pressed.
+    pub(crate) fn turns_back(&self) -> Option<String> {
+        let is_it = |element: &&Element| {
+            let plain = clean(&element.label).trim().to_lowercase();
+            let plain = plain.trim_matches(['‹', '«', '←', '<', ' ']);
+            let is_open = element.in_page && element.visible.is_some() && !element.states.contains(&State::Disabled);
+            is_open && matches!(element.role, Role::Button | Role::Link) && matches!(plain, "previous page" | "previous" | "prev")
+        };
+        self.scene()?.tree.elements.iter().find(is_it).map(|element| element.label.clone())
+    }
+
+    /// Somebody is chosen in a list that goes on, and what was asked for can only be told from all of it. Sent back once for each page: whoever does the same
+    /// again has a reason, such as a list that is sorted.
+    fn sends_back_a_choice(&mut self, scene: &Scene, action: &Action) -> Option<String> {
+        let Action::Click(on) = action else { return None };
+        let weighs = self.work.by_user.lines().last().is_some_and(crate::looks::weighs);
+        if self.work.is_for_program || !weighs || self.has_seen_the_end || list_ends(scene) {
+            return None;
+        }
+        let chosen = scene.element(on).filter(|one| one.in_page || !is_browser(scene)).map(|one| clean(&one.label))?;
+        let part = part_shown(scene).filter(|_| !goes_through_a_list(&chosen))?;
+        let mut page = DefaultHasher::new();
+        scene.tree.elements.iter().for_each(|one| one.label.hash(&mut page));
+        self.sent_back.insert(page.finish()).then(|| {
+            format!(
+                "not done: {GOES_ON} (\"{part}\"), and you have not seen the end of it. Look at the other pages first, and compare them all. Only if the list is sorted so that nothing better can \
+                 come, press \"{chosen}\" again."
+            )
         })
     }
 
@@ -1751,6 +1836,12 @@ impl Seat<'_> {
         if let Some(why) = self.sends_back_a_field(&scene, &step.action) {
             self.failures += 1;
             self.last = Some(Verdict::Refused);
+            return Ok(why);
+        }
+        if let Some(why) = self.sends_back_a_choice(&scene, &step.action) {
+            self.failures += 1;
+            self.last = Some(Verdict::Refused);
+            self.now = Some((scene, words, epoch));
             return Ok(why);
         }
         if let Some((why, verdict)) = self.sends_back_a_number(&scene, &step.action, stop) {

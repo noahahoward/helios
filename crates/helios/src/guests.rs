@@ -419,6 +419,17 @@ mod tests {
                 "find_moment" => r#"{"what":"a dog"}"#,
                 "wait_for" => r#"{"text":"Next","seconds":1}"#,
                 "ask_user" => r#"{"question":"Which one?"}"#,
+                "steps" => r#"{"app":"TextEdit","steps":[{"action":"press","keys":"tab"}]}"#,
+                "read_page" => "{}",
+                "use_file" => r#"{"file":"f1","to":"show"}"#,
+                "rename_files" => r#"{"files":"f1","pattern":"Beach"}"#,
+                "move_files" => r#"{"files":"f1","place":"desktop"}"#,
+                "write_file" => r#"{"name":"a.txt","place":"documents","content":"x"}"#,
+                "undo_changes" => "{}",
+                "move_window" => r#"{"app":"TextEdit","position":"fill"}"#,
+                "move_pointer" => r#"{"to":"top"}"#,
+                "set_volume" => r#"{"level":"20"}"#,
+                "set_reminder" => r#"{"minutes":1,"about":"x"}"#,
                 name => panic!("say here how {name} is called"),
             };
             let arguments = Json::parse(arguments.as_bytes()).unwrap();
