@@ -53,12 +53,17 @@ fn leaver() -> Option<helios_ui::Leaver> {
     (!cfg!(debug_assertions) && script.is_file()).then(|| helios_ui::Leaver { script, app: app.into(), models: paths::models() })
 }
 
+/// Whether an unused model may stay in memory right now.
+fn has_plenty() -> bool {
+    helios_models::memory::is_plenty(helios_platform::Computer::memory(&MacComputer))
+}
+
 /// The dictation of macOS listens until the user has fetched the model that does it better.
 pub fn voice(settings: &Settings) -> VoiceParts {
     let cages = Arc::new(MacCages::new(helper("helios-guard")));
     let kept = settings.clone();
     let fits = move |model: &helios_engine::Model| shelf::fits(&MacComputer, &kept, model).map(|_| shelf::DICTATION_CONTEXT);
-    let keeper = Keeper::new(cages.clone(), helper("llama-server"), paths::run().join("ear"), fits);
+    let keeper = Keeper::new(cages.clone(), helper("llama-server"), paths::run().join("ear"), fits).with_stay(has_plenty);
     let fetch = Arc::new(CagedFetch { cages: cages.clone(), program: helper("helios-download") });
     let dictation = Shelf::dictation(Library::usual(), keeper.clone(), Arc::new(MacComputer), fetch.clone(), settings.clone());
     let kept = settings.clone();
@@ -138,7 +143,9 @@ pub fn about() -> Vec<String> {
 pub fn shelf(settings: &Settings) -> Shelf {
     let kept = settings.clone();
     let cages = Arc::new(MacCages::new(helper("helios-guard")));
-    let keeper = Keeper::new(cages.clone(), helper("llama-server"), paths::run(), move |model| shelf::fits(&MacComputer, &kept, model)).with_beside();
+    let keeper = Keeper::new(cages.clone(), helper("llama-server"), paths::run(), move |model| shelf::fits(&MacComputer, &kept, model))
+        .with_beside()
+        .with_stay(has_plenty);
     let fetch = Arc::new(CagedFetch { cages, program: helper("helios-download") });
     Shelf::new(Library::usual(), keeper, Arc::new(MacComputer), fetch, settings.clone()).with_thinking(thinker())
 }

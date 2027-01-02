@@ -143,11 +143,9 @@ pub trait Runner: Send + Sync {
     fn forget(&self) {}
     /// The user has said or pressed "go on" while the task runs. A task that waits for them goes on.
     fn go_on(&self) {}
-    /// What the user has said so far, in the middle of a sentence that is certainly for Helios. True if something was begun for it already. It has to be
-    /// harmless and certain, because the sentence may still end in another way.
-    fn begins(&self, _so_far: &str) -> bool {
-        false
-    }
+    /// What the user has said or typed so far, in the middle of a sentence that is certainly for Helios. Until `read_ahead` ends it is planned for, and an app that it
+    /// surely is about may be opened. Nothing else, because the sentence may still end in another way.
+    fn hears(&self, _so_far: &str) {}
     /// The user has begun to speak or to type. Until this is no longer wanted, the window in front is read ahead, so that the order
     /// itself meets a model that has seen the screen already. `from`: where they were, while Helios' own window is in front.
     fn read_ahead(&self, _from: Option<&helios_platform::App>, _is_wanted: &dyn Fn() -> bool) {}

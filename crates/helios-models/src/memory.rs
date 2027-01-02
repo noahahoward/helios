@@ -42,6 +42,17 @@ fn judge(need: u64, ceiling: u64) -> Fit {
     }
 }
 
+/// Whether so much is free, with every model that is loaded, that nobody misses what an unused one takes: a quarter of it all, and never less than 16 GB. A
+/// computer with little memory never has that, so there the model makes room for the other apps as before.
+pub fn is_plenty(machine: Memory) -> bool {
+    has_plenty_besides(machine, 0)
+}
+
+/// The same if this much more was taken.
+pub fn has_plenty_besides(machine: Memory, bytes: u64) -> bool {
+    machine.physical.saturating_sub(machine.used).saturating_sub(bytes) >= (16 * GB).max(machine.physical / 4)
+}
+
 /// The longest memory for conversations that fits. If none does, the shortest, with what is missing.
 pub fn plan(weights: u64, vision: u64, header: &Header, machine: Memory) -> Plan {
     let free = machine.physical.saturating_sub(machine.used).saturating_sub(RESERVE.max(machine.physical / 10));
@@ -60,6 +71,15 @@ pub fn plan(weights: u64, vision: u64, header: &Header, machine: Memory) -> Plan
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_computer_with_much_memory_keeps_an_unused_model() {
+        let machine = |physical: u64, used: u64| Memory { physical: physical * GB, used: used * GB, graphics: physical * GB };
+        assert!(is_plenty(machine(128, 60)) && !is_plenty(machine(128, 100)));
+        assert!(is_plenty(machine(64, 40)) && !is_plenty(machine(64, 50)));
+        assert!(!is_plenty(machine(24, 9)) && !is_plenty(machine(16, 4)), "there the other apps need it");
+        assert!(has_plenty_besides(machine(128, 40), 25 * GB) && !has_plenty_besides(machine(128, 80), 25 * GB));
+    }
 
     fn minicpm() -> Header {
         let numbers =

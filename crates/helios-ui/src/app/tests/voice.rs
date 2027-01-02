@@ -1585,19 +1585,19 @@ fn without_the_permission_it_bothers_nobody() {
     assert!(!b.voice.is_open() && b.desk.take_log().is_empty());
 }
 
-/// The app that is named first is opened while the user still says what to do in it, and only once.
+/// It is planned while the user still speaks, so every new word goes to whoever plans, and none of them twice.
 #[test]
-fn half_a_sentence_can_begin_something() {
+fn half_a_sentence_goes_to_the_plan() {
     let b = Bench::known("early").talking();
     let begun = || b.worker.begun.lock().unwrap().clone();
     b.voice.talks();
     b.hear();
-    for words in ["Open", "Open Mail", "Open Mail and", "Open Mail and write"] {
+    for words in ["Open", "Open Mail", "Open Mail", "Open Mail and", "Open Mail and write"] {
         b.voice.understands(words, false);
         b.hear();
         sleep(Duration::from_millis(30));
     }
-    assert_eq!(begun(), ["Open", "Open Mail", "Open Mail and"], "after that it has begun");
+    assert_eq!(begun(), ["Open", "Open Mail", "Open Mail and", "Open Mail and write"]);
     b.voice.pauses();
     b.hear();
     b.voice.understands("Open Mail and write to Anna.", true);

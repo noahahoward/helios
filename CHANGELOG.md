@@ -5,6 +5,11 @@ feature or a visible change in how something works, the first only for a rewrite
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
 ## 0.40.0 — 2027-01-02
+- **Helios plans while you are still speaking or typing.** With every few words the model works out what the whole sentence takes, so the plan is usually there when you are done, and Helios begins at once.
+  It is used only if you did say exactly these words and the screen is still the same.
+- **The app you mean opens before the end of your sentence**, in whatever words you ask for it: the model says which one it is. Nothing else is begun early. Typing, pressing, sending, buying and closing wait for
+  the whole sentence.
+- **No waiting for the model after a break.** If your computer has much free memory, the model is loaded soon after the start and stays. With little memory it makes room for your other apps as before.
 - **Other agents with a small model get further.** Helios understands "press Multiply" and "click the Save button", says what on the screen comes closest when nothing is called like that, and answers differently
   when the same line comes a third time.
 - After a web search Helios reminds the agent that no page is open yet, so that you get to see the article you asked for.

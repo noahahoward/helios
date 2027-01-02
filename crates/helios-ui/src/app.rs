@@ -53,6 +53,8 @@ const ABOVE_BAR: f64 = 10.0;
 /// How often Helios looks whether the bar has got the keyboard, and gets it again if not.
 const KEYBOARD_TRIES: u32 = 12;
 /// How often Helios looks where the Dock is.
+/// So long after the start the model is loaded ahead.
+const LOADS_AFTER: Duration = Duration::from_secs(3);
 const DOCK_EVERY: Duration = Duration::from_millis(50);
 const KEYBOARD_EVERY: Duration = Duration::from_millis(50);
 const UNSAVED: &str = "Helios could not save this. It holds until you quit.";
@@ -372,6 +374,7 @@ impl App {
     fn connect(&self) {
         connect!(self, self.bar_window,
             on_submit => |app, next| app.submit(next);
+            on_typed => |app, words| app.hear_typed(&words);
             on_cancel => |app| app.leave_bar();
             on_earlier => |app| app.browse_history(Bar::earlier);
             on_later => |app| app.browse_history(Bar::later);
@@ -417,6 +420,13 @@ impl App {
         self.listening_again.start(TimerMode::Repeated, tunables::LISTENS_AGAIN, move || {
             if let Some(app) = me.upgrade() {
                 app.listen_again();
+            }
+        });
+        // When the app stands there. The first wish then meets a model that is ready, if the computer has the memory for it.
+        let me = self.me.clone();
+        Timer::single_shot(LOADS_AFTER, move || {
+            if let Some(shelf) = me.upgrade().and_then(|app| app.shelf.clone()) {
+                std::thread::spawn(move || shelf.load_if_plenty());
             }
         });
         self.connect_orb();
@@ -749,6 +759,13 @@ impl App {
             reader.read_ahead(from.as_ref(), &|| is_wanted.load(SeqCst));
             is_wanted.store(false, SeqCst);
         });
+    }
+
+    /// What stands in the bar so far is planned for while the user still types.
+    fn hear_typed(&self, words: &str) {
+        if let Some(runner) = self.model.borrow().reader() {
+            runner.hears(words);
+        }
     }
 
     /// The shortcut. The user decides what it starts.
@@ -2124,13 +2141,12 @@ mod tests {
     struct Worker {
         ends: Mutex<mpsc::Receiver<Phase>>,
         seen: Mutex<Vec<(&'static str, NewTask)>>,
-        /// The half sentences it was given, and the first word from which on it begins with something.
+        /// The half sentences it was given.
         begun: Mutex<Vec<String>>,
     }
     impl Runner for Worker {
-        fn begins(&self, so_far: &str) -> bool {
+        fn hears(&self, so_far: &str) {
             self.begun.lock().unwrap().push(so_far.into());
-            so_far.contains(" and")
         }
         fn run(&self, task: NewTask, _: StopToken, report: &dyn Fn(Phase)) {
             self.seen.lock().unwrap().push(("run", task));

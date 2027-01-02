@@ -2925,36 +2925,113 @@ fn a_stop_while_the_plan_is_still_written_ends_all_of_it() {
     assert!(!b.screen.log().contains(&"press italic".into()));
 }
 
-/// "Open Mail and…": by the time the sentence is over, Mail is there. Nothing but opening an app is ever begun early.
+/// The user says these words one after the other, and the engine has time for each of them. What the engine is asked and what is done meanwhile.
+fn while_they_say(b: &Bench, words: &[&str]) {
+    b.answers.engines.choose().unwrap().get_ready((&b.signal, b.signal.token())).unwrap();
+    let (said, began) = (std::cell::Cell::new(0), std::cell::Cell::new(std::time::Instant::now()));
+    b.answers.read_ahead(None, &|| {
+        if began.get().elapsed() > Duration::from_millis(250) {
+            if said.get() == words.len() {
+                return false;
+            }
+            b.answers.hears(words[said.get()]);
+            said.set(said.get() + 1);
+            began.set(std::time::Instant::now());
+        }
+        true
+    });
+}
+/// What was planned, by the last line of each question.
+fn planned_for(b: &Bench) -> Vec<String> {
+    let last = |body: &String| body.rsplit("The user says:").next().unwrap_or_default().split(['"', '\\']).next().unwrap_or_default().trim().to_string();
+    b.asked().iter().map(last).filter(|words| !words.is_empty()).collect()
+}
+
+/// By the time somebody has said the last word the plan for it is there, and nobody asks the model again.
 #[test]
-fn an_app_is_opened_while_the_user_still_says_what_to_do_in_it() {
-    let begins = |words: &[&str]| {
-        let b = plans("begins", bold(), &[]);
-        let began: Vec<bool> = words.iter().map(|words| b.answers.begins(words)).collect();
-        assert!(b.asked().is_empty(), "no model is needed for it");
-        (began, b.did())
-    };
-    assert_eq!(
-        begins(&["Open", "Open Mail", "Open Mail and"]),
-        (vec![false, false, true], vec!["app Mail".to_string()]),
-        "only when it is clear that the name is complete"
-    );
-    assert_eq!(begins(&["Hey Helios, open Mail, then write"]).1, ["app Mail"]);
-    for words in [
-        "Don't open Mail and",
-        "I could open Mail and",
-        "Close Mail and",
-        "Delete the mail and",
-        "Open the door and",
-        "Did you open Mail and",
-        "Send the mail and then",
-    ] {
-        assert_eq!(begins(&[words]), (vec![false], vec![]), "{words}");
+fn the_plan_is_made_while_the_user_still_speaks() {
+    let plan = in_one_go("Made it bold.", &[r#"{"do":"click","label":"Bold"}"#], "done");
+    let other = in_one_go("Made it.", &[r#"{"do":"click","label":"Italic"}"#], "done");
+    let b = plans("foreseen", bold(), &["x", &other, &plan, &says("It is bold.")]);
+    ticks(&b);
+    while_they_say(&b, &["make", "make it", "make it bold"]);
+    assert!(b.screen.log().iter().all(|line| !line.starts_with("press")), "nothing is pressed before the sentence is over");
+    assert_eq!(planned_for(&b), ["make it", "make it bold"]);
+    // The last hearing writes it with a capital letter and a full stop.
+    assert_eq!(from_here(&b, "Make it bold."), done("Made it bold."));
+    assert_eq!(planned_for(&b), ["make it", "make it bold"], "nothing was asked again");
+    assert!(b.screen.log().contains(&"press bold".into()) && !b.screen.log().contains(&"press italic".into()));
+}
+
+/// They end it in another way, or the window is another one by then: the plan is worth nothing.
+#[test]
+fn a_plan_for_other_words_or_another_screen_is_never_used() {
+    let early = in_one_go("Made it italic.", &[r#"{"do":"click","label":"Italic"}"#], "done");
+    let right = in_one_go("Made it bold.", &[r#"{"do":"click","label":"Bold"}"#], "done");
+    let b = plans("foreseen-words", bold(), &["x", &early, &right, &says("It is bold.")]);
+    ticks(&b);
+    while_they_say(&b, &["make it italic"]);
+    assert_eq!(from_here(&b, "make it italic no bold"), done("Made it bold."));
+    assert!(!b.screen.log().contains(&"press italic".into()), "{:?}", b.screen.log());
+    let b = plans("foreseen-screen", bold(), &["x", &early, &right, &says("It is bold.")]);
+    ticks(&b);
+    while_they_say(&b, &["make it so"]);
+    b.screen.world().tree.window.as_mut().unwrap().title = "Another one".into();
+    from_here(&b, "make it so");
+    assert!(!b.screen.log().contains(&"press italic".into()) && b.asked()[2].contains("Another one"), "{:?}", b.screen.log());
+}
+
+/// The model says which app it is, in whatever words the user says it. Twice in a row, with more words the second time: then it is opened, and nothing else is.
+#[test]
+fn an_app_that_is_surely_meant_is_opened_before_the_sentence_is_over() {
+    let mail = |more: &str| in_one_go("Opened Mail.", &[r#"{"do":"open_app","name":"Mail"}"#, more], "look");
+    let (first, second) = (mail(r#"{"do":"press","keys":"cmd+n","times":1}"#), mail(r#"{"do":"type","into":"","text":"hello"}"#));
+    let b = plans("foreseen-app", bold(), &["x", &first, &second, &second, &second]);
+    while_they_say(&b, &["could you write", "could you write a mail", "could you write a mail to Anna"]);
+    assert_eq!(b.did(), ["app Mail"], "once");
+    assert!(b.input.log().is_empty(), "nothing is typed or pressed: {:?}", b.input.log());
+    // One plan alone may be wrong. Nor is anything else begun, whatever comes first.
+    let click = in_one_go("Done.", &[r#"{"do":"click","label":"Bold"}"#], "done");
+    let page = in_one_go("Done.", &[r#"{"do":"open_url","url":"https://shop.example/buy"}"#], "done");
+    for (name, script) in
+        [("foreseen-once", ["x", &first, &click, &click]), ("foreseen-click", ["x", &click, &click, &click]), ("foreseen-page", ["x", &page, &page, &page])]
+    {
+        let b = plans(name, bold(), &script);
+        while_they_say(&b, &["do this", "do this one", "do this one now"]);
+        assert!(
+            b.did().is_empty() && b.input.log().is_empty() && b.screen.log().iter().all(|line| !line.starts_with("press")),
+            "{name}: {:?} {:?}",
+            b.did(),
+            b.screen.log()
+        );
     }
     // Whoever wants to be asked before every step is asked, and that needs the whole sentence.
-    let b = plans("begins-low", bold(), &[]);
+    let b = plans("foreseen-asks", bold(), &["x", &first, &second, &second]);
     b.approvals.ask_always_if(|| true);
-    assert!(!b.answers.begins("Open Mail and write") && b.did().is_empty());
+    while_they_say(&b, &["could you write", "could you write a mail", "could you write a mail to Anna"]);
+    assert!(b.did().is_empty());
+}
+
+/// Whoever has said the last word while the plan is still written waits for the rest of it only.
+#[test]
+fn a_plan_that_is_half_written_is_gone_on_with() {
+    let slow = r#"{"kind":"use","say":"Done both.","steps":[{"do":"click","label":"Bold"},⏸{"do":"click","label":"Italic"}],"then":"done"}"#;
+    let b = plans("foreseen-half", two_to_press(), &["x", slow]);
+    b.screen.on_press("Bold", |world| world.find("Bold").unwrap().states.push(helios_platform::State::On));
+    b.screen.on_press("Italic", |world| world.find("Italic").unwrap().states.push(helios_platform::State::On));
+    b.answers.engines.choose().unwrap().get_ready((&b.signal, b.signal.token())).unwrap();
+    let began = std::time::Instant::now();
+    b.answers.read_ahead(None, &|| {
+        b.answers.hears("click bold and then click italic");
+        began.elapsed() < Duration::from_millis(250)
+    });
+    thread::scope(|scope| {
+        let end = scope.spawn(|| from_here(&b, "Click Bold, and then click Italic."));
+        let early = pressed_early(&b, "bold", || ());
+        assert!(early.contains(&"press bold".into()) && !early.contains(&"press italic".into()), "{early:?}");
+        assert_eq!(end.join().unwrap(), done("Done both."));
+    });
+    assert_eq!(b.asked().len(), 2, "{:?}", planned_for(&b));
 }
 
 /// What types or presses keys waits until the whole plan is there and makes sense.

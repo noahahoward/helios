@@ -656,17 +656,6 @@ pub(crate) fn bare(request: &str) -> String {
     rest
 }
 
-/// The app of "open Messages and…", as soon as it is clear that its name is complete because the sentence goes on after it.
-pub(crate) fn opens_first(so_far: &str, find: &dyn Fn(&str) -> Option<String>) -> Option<String> {
-    let all = so_far.trim().to_lowercase();
-    let mut rest = all.as_str();
-    for call in ["hey ", "ok ", "okay ", "helios"] {
-        rest = rest.strip_prefix(call).unwrap_or(rest).trim_start_matches([',', '.', '!', ' ']);
-    }
-    let end = [" and ", " then ", ", "].iter().filter_map(|link| format!("{rest} ").find(link)).min()?;
-    opens(&rest[..end], find)
-}
-
 /// What is to be opened, whatever it is.
 pub(crate) fn opened(request: &str) -> Option<String> {
     let rest = bare(request);

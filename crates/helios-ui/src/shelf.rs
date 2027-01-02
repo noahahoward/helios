@@ -393,6 +393,18 @@ impl Shelf {
     pub fn keeper(&self) -> &Keeper {
         &self.0.keeper
     }
+
+    /// Loads the model that is chosen before anybody needs it, if so much memory is free that nobody misses it. Then the very first wish is answered at once.
+    pub fn load_if_plenty(&self) {
+        let Some(model) = self.0.keeper.model() else { return };
+        let length = |path: &std::path::Path| path.metadata().map_or(0, |facts| facts.len());
+        let bytes: u64 = helios_engine::parts(&model.weights).iter().map(|part| length(part)).sum::<u64>() + model.vision.as_deref().map_or(0, length);
+        // Of its size a fifth more, for what it keeps in mind.
+        if bytes > 0 && memory::has_plenty_besides(self.0.computer.memory(), bytes + bytes / 5) {
+            self.0.keeper.open();
+            self.0.keeper.close(helios_core::tunables::MODEL_IDLE);
+        }
+    }
 }
 
 /// Whether a model fits into memory right now, and how much of a conversation it can keep then.

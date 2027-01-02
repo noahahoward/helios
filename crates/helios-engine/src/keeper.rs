@@ -25,6 +25,8 @@ const SILENCE: Duration = Duration::from_secs(300);
 /// Bytes. No token of any model is longer, so more than this times the limit is no honest answer.
 const LONGEST_TOKEN: usize = 512;
 const LOOK: Duration = Duration::from_millis(30);
+/// So often it is asked whether an unused model may still stay.
+const ASKS_AGAIN: Duration = Duration::from_millis(if cfg!(test) { 40 } else { 20_000 });
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Model {
@@ -85,6 +87,8 @@ struct Shared {
     fits: Fits,
     /// The engine gets a second slot.
     beside: bool,
+    /// Asked when nobody has needed the model for a while: whether there is so much memory that it may stay all the same.
+    may_stay: Box<dyn Fn() -> bool + Send + Sync>,
     #[cfg(debug_assertions)]
     replay: Option<Arc<Replay>>,
     inner: Mutex<Inner>,
@@ -122,6 +126,7 @@ impl Keeper {
             folder,
             fits: Box::new(fits),
             beside: false,
+            may_stay: Box::new(|| false),
             #[cfg(debug_assertions)]
             replay: Replay::from_env(),
             inner: Mutex::new(inner),
@@ -132,6 +137,13 @@ impl Keeper {
     /// With a second slot, `ask_beside` is answered while `ask` still writes. Set it before the keeper is handed to anybody.
     pub fn with_beside(mut self) -> Self {
         Arc::get_mut(&mut self.0).expect("nobody else has it yet").beside = true;
+        self
+    }
+
+    /// A model that nobody uses stays for as long as this says so, and whoever comes back after a break does not wait for it. Asked again and again, because another app may
+    /// need the memory by then. Set it before the keeper is handed to anybody.
+    pub fn with_stay(mut self, may_stay: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        Arc::get_mut(&mut self.0).expect("nobody else has it yet").may_stay = Box::new(may_stay);
         self
     }
 
@@ -318,9 +330,26 @@ impl Keeper {
             if !is_running {
                 inner.fell = Some(run);
             }
-            if !is_running || (inner.users == 0 && Instant::now() >= inner.until) {
+            if !is_running {
                 self.let_go(inner);
                 return;
+            }
+            if inner.users == 0 && Instant::now() >= inner.until {
+                // Without the lock: counting the memory takes a moment.
+                drop(inner);
+                let stays = (self.0.may_stay)();
+                let mut inner = self.inner();
+                if inner.run != run {
+                    return;
+                }
+                if inner.users > 0 || Instant::now() < inner.until {
+                    continue; // somebody has come meanwhile
+                }
+                if !stays {
+                    self.let_go(inner);
+                    return;
+                }
+                inner.until = Instant::now() + ASKS_AGAIN;
             }
         }
     }
@@ -728,6 +757,13 @@ mod tests {
             keeper.choose(Some(model("Holo")));
             Self { keeper, cages, folder, signal: StopSignal::default() }
         }
+        fn staying(pretend: Pretend, may_stay: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+            let folder = std::env::temp_dir().join(format!("hk-{}-stays", std::process::id()));
+            let cages = Arc::new(pretend);
+            let keeper = Keeper::new(cages.clone(), "/engine".into(), folder.clone(), |_| Ok(16_384)).with_stay(may_stay);
+            keeper.choose(Some(model("Holo")));
+            Self { keeper, cages, folder, signal: StopSignal::default() }
+        }
         fn ask(&self, tell: &mut dyn FnMut(&str)) -> Result<Answer> {
             self.keeper.ask(&[Message::new(crate::Speaker::User, "18% of 2450?")], 100, None, (&self.signal, self.signal.token()), tell)
         }
@@ -800,6 +836,22 @@ mod tests {
         b.ask(&mut |_| ()).unwrap();
         assert_eq!((b.cages.starts.load(SeqCst), b.keeper.memory()), (1, 7), "it stays for the next question");
         assert!(b.cages.asked.lock().unwrap()[0].contains("18% of 2450?"));
+    }
+
+    /// With much memory it stays, and when another app needs that it goes.
+    #[test]
+    fn stays_as_long_as_there_is_plenty_of_memory() {
+        let plenty = Arc::new(AtomicBool::new(true));
+        let says = plenty.clone();
+        let b = Bench::staying(Pretend::default(), move || says.load(SeqCst));
+        b.keeper.open();
+        b.until(State::Ready);
+        b.keeper.close(Duration::from_millis(20));
+        thread::sleep(Duration::from_millis(400));
+        assert_eq!(b.keeper.state(), State::Ready);
+        plenty.store(false, SeqCst);
+        b.until(State::Off);
+        assert!(!b.cages.alive.load(SeqCst) && b.cages.starts.load(SeqCst) == 1);
     }
 
     /// The model loads while the user is still typing, and goes if they change their mind.

@@ -59,6 +59,7 @@ export component BarView inherits Rectangle {
     in property <bool> adds;
     in property <[FileChip]> files;
     callback submit(bool);
+    callback typed(string);
     callback cancel;
     callback earlier;
     callback later;
@@ -92,6 +93,7 @@ export component BarView inherits Rectangle {
                     wrap: word-wrap;
                     accessible-role: text-input;
                     accessible-label: "What should Helios do?";
+                    edited => { root.typed(self.text); }
                     key-pressed(event) => {
                         if event.text == Key.Return && !event.modifiers.shift { root.submit(event.modifiers.alt); return accept; }
                         if event.text == Key.Escape { root.leaves = true; CameraState.stop(); return accept; }

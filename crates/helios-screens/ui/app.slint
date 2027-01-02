@@ -92,6 +92,8 @@ export component BarWindow inherits Window {
     in property <bool> adds <=> view.adds;
     in property <[FileChip]> files <=> view.files;
     callback submit <=> view.submit;
+    // After every letter.
+    callback typed <=> view.typed;
     callback cancel <=> view.cancel;
     callback earlier <=> view.earlier;
     callback later <=> view.later;

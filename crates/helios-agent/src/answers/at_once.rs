@@ -3,7 +3,9 @@
 //! may be in another tab or another app, and each step is judged by the same rules, and asked about like any other. As soon as something is not as
 //! planned, the model looks again and goes on step by step.
 use super::{
-    Answers, Engine, Known, Record, doubt, lock, looks,
+    Answers, Engine, Known, Record, doubt,
+    foreseen::{Draft, Sentence},
+    lock, looks,
     screen::{Seat, submit::SendsOff},
     tools::Call,
 };
@@ -202,6 +204,11 @@ impl Planned {
             }
             _ => false,
         }
+    }
+
+    /// The app it opens.
+    pub(super) fn opens(&self) -> Option<&str> {
+        if let Self::OpenApp(name) = self { Some(name) } else { None }
     }
 
     /// The control it is for, if it names one.
@@ -403,6 +410,7 @@ fn plain(window: &str) -> String {
 }
 
 /// The window as it was read while the user was still speaking or typing.
+#[derive(Clone)]
 pub(super) struct Ahead {
     pid: u32,
     place: (String, String, String),
@@ -442,6 +450,15 @@ impl Ahead {
         let same = old.intersection(&new).count();
         self.pid == now.pid && self.place == now.place && same * 10 >= old.len().max(new.len()) * 9
     }
+}
+
+/// The whole question for a plan. Made here alone, so that one that was asked while the user still spoke is word for word the same. `more`: what follows the order.
+fn question(app: &str, now: &Ahead, before: &str, (order, more): (&str, &str), weighs: bool) -> (Sentence, Vec<Message>, u32, Form) {
+    let mut messages = shown(app, &now.others, (&now.window, &now.offers), &now.mark).to_vec();
+    messages.push(Message::new(Speaker::User, format!("{before}The user says: {order}{more}")));
+    let form = if weighs { with_notes(form(&now.offers)) } else { form(&now.offers) };
+    let rest = [app, &now.mark, &now.offers, before, more, if weighs { "weighs" } else { "" }].join("\n\n");
+    (Sentence::of(order, rest), messages, if weighs { LONGEST_WITH_NOTES } else { LONGEST }, form)
 }
 
 /// Whether it is time to stop waiting for a control. `quiet`: since when nothing has moved, in a window that loads nothing.
@@ -557,7 +574,6 @@ impl Answers {
                 now = Some(Ahead { offers, ..ahead }); // what is switched on may have changed
             }
             let now = now.unwrap_or_else(|| Ahead::unseen(seat));
-            let mut messages = shown(&clean(&seat.work.app.name), &now.others, (&now.window, &now.offers), &now.mark).to_vec();
             let so_far = if done.is_empty() {
                 String::new()
             } else {
@@ -567,8 +583,8 @@ impl Answers {
                     done.join("\n")
                 )
             };
-            // What stood on the way, such as the amount on a page that is no longer in front.
-            let elsewhere = match seat.seen_before(&window) {
+            // What stood on the way, such as the amount on a page that is no longer in front. At the beginning that is only this very page once more.
+            let elsewhere = match if done.is_empty() { String::new() } else { seat.seen_before(&window) } {
                 lines if lines.is_empty() => lines,
                 lines => {
                     let mark = helios_core::id::TaskId::new().0;
@@ -583,16 +599,18 @@ impl Answers {
                      or sort the list so that what is wanted stands at its top."
                 );
             }
-            messages.push(Message::new(Speaker::User, format!("{before}The user says: {order}{elsewhere}{so_far}{about_work}")));
-            let form = if weighs { with_notes(form(&now.offers)) } else { form(&now.offers) };
+            let (sentence, messages, longest, form) =
+                question(&clean(&seat.work.app.name), &now, before, (order, &format!("{elsewhere}{so_far}{about_work}")), weighs);
+            // Planned while they still spoke, for these very words and this very screen.
+            let foreseen = self.foreseen_for(&sentence);
+            let was_foreseen = foreseen.is_some();
             let looked = began.elapsed();
             // The first step is carried out while the model still writes the next one.
             let (give, steps) = mpsc::channel::<Planned>();
             let is_broken = AtomicBool::new(false);
             let (round, written) = thread::scope(|scope| {
                 let writes = scope.spawn(|| {
-                    let longest = if weighs { LONGEST_WITH_NOTES } else { LONGEST };
-                    let reply = self.write_plan(engine, (&messages, longest), &form, give, &is_broken, stop);
+                    let reply = self.write_plan(engine, (&messages, longest), &form, foreseen.as_deref(), give, &is_broken, stop);
                     (reply, began.elapsed())
                 });
                 let steps = Arriving { steps, is_broken: &is_broken };
@@ -612,7 +630,17 @@ impl Answers {
                 Err(problem) => return Err(problem),
             };
             self.journal.note(&engine.name(), || {
-                format!("(plans ahead, looked {looked:.1?}, decided {:.1?}{}) {reply}", decided - looked, if was_read { ", read before" } else { "" })
+                format!(
+                    "(plans ahead, looked {looked:.1?}, decided {:.1?}{}) {reply}",
+                    decided - looked,
+                    if was_foreseen {
+                        ", planned while they spoke"
+                    } else if was_read {
+                        ", read before"
+                    } else {
+                        ""
+                    }
+                )
             });
             if is_broken.load(SeqCst) {
                 break;
@@ -672,18 +700,21 @@ impl Answers {
         ))
     }
 
-    /// Has the model write the plan, and hands over what may begin before all of it is there and checked. The rest follows as soon as it is.
+    /// Has the model write the plan, and hands over what may begin before all of it is there and checked. The rest follows as soon as it is. `foreseen`: it is being
+    /// written already.
+    #[allow(clippy::too_many_arguments)]
     fn write_plan(
         &self,
         engine: &Engine,
         (messages, longest): (&[Message], u32),
         form: &Form,
+        foreseen: Option<&Draft>,
         give: mpsc::Sender<Planned>,
         is_broken: &AtomicBool,
         stop: StopToken,
     ) -> Result<String, Problem> {
         let mut given: Vec<Planned> = vec![];
-        let reply = engine.ask(messages, longest, form, (&self.signal, stop), &mut |so_far| {
+        let mut tell = |so_far: &str| {
             if is_broken.load(SeqCst) {
                 return;
             }
@@ -697,20 +728,27 @@ impl Answers {
                     }
                 }
             }
-        });
-        let whole = reply.as_ref().ok().and_then(|reply| read(&reply.text));
+        };
+        let reply = match foreseen.map(|draft| draft.follow((&self.signal, stop), &mut tell)) {
+            Some(Ok(Some(reply))) => Ok(reply),
+            Some(Err(problem)) => Err(problem),
+            Some(Ok(None)) | None => engine.ask(messages, longest, form, (&self.signal, stop), &mut tell).map(|reply| reply.text),
+        };
+        let whole = reply.as_ref().ok().and_then(|reply| read(reply));
         match whole.filter(|plan| plan.steps.starts_with(&given)) {
             Some(plan) => plan.steps.into_iter().skip(given.len()).for_each(|step| _ = give.send(step)),
             // Something else than an order has no steps, and that is no fault.
             None if given.is_empty() => {}
             None => is_broken.store(true, SeqCst),
         }
-        reply.map(|reply| reply.text)
+        reply
     }
 
     /// Reads the window in front again and again, as long as the user speaks or types, and has the engine read it whenever it has changed.
     pub(super) fn keep_reading(&self, from: Option<&App>, is_wanted: &dyn Fn() -> bool) {
         let Some(screen) = self.screen.as_ref().filter(|_| self.plans_ahead) else { return };
+        lock(&self.foreseen).clear();
+        let before = self.talked_before();
         let (end, stop) = (Instant::now() + READS_AHEAD, self.signal.token());
         let goes_on = || is_wanted() && lock(&self.added).is_none() && Instant::now() < end && self.signal.check(stop).is_ok();
         while goes_on() {
@@ -736,6 +774,19 @@ impl Answers {
             }
             let next = Instant::now() + LOOKS_EVERY;
             while Instant::now() < next && goes_on() {
+                // What was said so far gets its plan, on the screen as it was read last.
+                let ahead = lock(&self.ahead).clone();
+                if let (Ok(engine), Some(now), Some(app)) = (self.engines.choose(), ahead, screen.hand.apps.front().as_ref().or(from))
+                    && engine.works()
+                    && engine.is_ready()
+                    && now.pid == app.pid
+                {
+                    self.foresee(&engine, &now.mark, |words| {
+                        let weighs = looks::weighs(words);
+                        question(&clean(&app.name), &now, &before, (words, if weighs { ABOUT_WORK } else { "" }), weighs)
+                    });
+                }
+                self.begin_what_is_sure();
                 thread::sleep(BETWEEN);
             }
         }

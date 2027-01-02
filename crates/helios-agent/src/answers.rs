@@ -6,6 +6,7 @@ mod ears;
 mod films;
 #[cfg(unix)]
 mod for_guests;
+mod foreseen;
 mod known_file;
 mod moments;
 mod reminding;
@@ -393,6 +394,8 @@ pub struct Answers {
     plans_ahead: bool,
     /// What the engine has read while the user was still speaking or typing.
     ahead: Mutex<Option<at_once::Ahead>>,
+    /// The plan that is made meanwhile, see `foreseen`.
+    foreseen: Mutex<foreseen::Foreseen>,
     /// The short order that "again" and "the other way" are about, see `short`.
     short: Mutex<Option<short_done::Last>>,
     /// The last change Helios has made to files. It outlasts the talk, and only one is kept.
@@ -449,6 +452,7 @@ impl Answers {
             goes_on: Default::default(),
             plans_ahead: false,
             ahead: Mutex::default(),
+            foreseen: Mutex::default(),
             short: Mutex::default(),
             journal,
             habits: None,
@@ -1162,12 +1166,7 @@ impl Answers {
             && let (Some(screen), Some(app)) = (acts, &task.starting_app)
             && let Some(mut sits) = self.sit_here(screen, app, task, &by_user, sees, stop)?
         {
-            let mut before = lock(&self.talk).turns.last().map_or_else(String::new, |turn| {
-                // Its first line is about the time and the app in front.
-                let said = turn.question.parts.iter().filter_map(|part| if let Part::Text(text) = part { Some(text.as_str()) } else { None });
-                let said: String = said.flat_map(str::lines).filter(|line| !line.starts_with('[')).collect::<Vec<_>>().join(" ").chars().take(300).collect();
-                format!("Before this the user said: {said}\nand you answered: {}\n", turn.answer.chars().take(200).collect::<String>())
-            });
+            let mut before = self.talked_before();
             if let Some(place) = &learned {
                 before += &format!("The last times the user wanted something like this, it was done in {}.\n", place.name);
             }
@@ -2279,6 +2278,16 @@ impl Answers {
         Ok(seat)
     }
 
+    /// What the two talked about last, so that "the other one" means something.
+    fn talked_before(&self) -> String {
+        lock(&self.talk).turns.last().map_or_else(String::new, |turn| {
+            // Its first line is about the time and the app in front.
+            let said = turn.question.parts.iter().filter_map(|part| if let Part::Text(text) = part { Some(text.as_str()) } else { None });
+            let said: String = said.flat_map(str::lines).filter(|line| !line.starts_with('[')).collect::<Vec<_>>().join(" ").chars().take(300).collect();
+            format!("Before this the user said: {said}\nand you answered: {}\n", turn.answer.chars().take(200).collect::<String>())
+        })
+    }
+
     /// Opens a page Helios has put together itself, from a site it knows and the words of the user.
     /// False if the user did not want it, see `agrees_to_open`.
     fn go(&self, address: &str, task: &NewTask, stop: StopToken, record: &mut Record) -> Result<bool, Problem> {
@@ -2904,22 +2913,8 @@ impl Runner for Answers {
         }
     }
 
-    fn begins(&self, so_far: &str) -> bool {
-        let Some(screen) = self.screen.as_ref().filter(|screen| self.plans_ahead && !screen.hand.approvals.asks_always()) else { return false };
-        let Some(app) = tools::opens_first(so_far, &|name| self.hands.find_app(name)) else { return false };
-        // Somebody who may not see the screen has to do nothing in an app, and a task that runs has the screen.
-        if !self.engines.choose().is_ok_and(|engine| engine.works())
-            || lock(&self.added).is_some()
-            || screen.hand.arbiter.current().is_some_and(|hold| hold != helios_core::Hold::Voice)
-        {
-            return false;
-        }
-        let call = Call::OpenApp(app);
-        let told = self.carry_out(&call, &Known { by_user: so_far, outside: false, here: "", clock: None }, &|_| (), self.signal.token());
-        self.journal.note("helios", || {
-            format!("{} (while the user still speaks): {}", call.words(), told.as_ref().map_or_else(|problem| problem.message(), |told| told.line.clone()))
-        });
-        told.is_ok_and(|told| told.is_done)
+    fn hears(&self, so_far: &str) {
+        self.hears_so_far(so_far);
     }
 
     fn read_ahead(&self, from: Option<&App>, is_wanted: &dyn Fn() -> bool) {
