@@ -478,6 +478,10 @@ pub fn read() -> Result<(), Box<dyn Error>> {
                 // What else a control is called is not in the list of the model, but the rules go by it.
                 let other = |element: &&helios_platform::Element| element.names.iter().any(|name| *name != element.label);
                 report += &format!("window: {:?}\n", tree.window);
+                for other in &tree.beside {
+                    let names: Vec<_> = other.elements.iter().map(|one| format!("{:?} {:?}", one.role, one.label)).collect();
+                    report += &format!("  beside it: {:?} with {}\n", other.window.title, names.join(", "));
+                }
                 for element in tree.elements.iter().filter(other) {
                     report += &format!("  {:?} {:?} is also called {:?}\n", element.role, element.label, element.names);
                 }

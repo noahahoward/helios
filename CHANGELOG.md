@@ -4,18 +4,22 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
-## 0.38.0 — 2027-01-01
+## 0.39.0 — 2027-01-02
 - **Works with several windows of one app.** A settings window, a palette or the window of a plug-in beside the main one is now listed by name with what is in it, and Helios can
   act there. What it may do there is decided by that window. A window with a vault or a sign-in stays closed, and then there is no picture. Tried on a pretended screen only so far.
+- **Other agents such as Claude Code ask you less, and you decide more plainly.** A program that wants to use Helios can be let in this time, or, if Apple vouches for who made it, until
+  Helios quits. It looks at ordinary apps without asking, and opens a few well-known sites and first pages without asking. It still asks before mail, messages, settings and command windows, before other web
+  addresses, and for everything risky. Not tried with a real agent yet.
+- **Other agents can do more of what Helios itself can do**: click at a place in the picture, fill in a form in one go, read a whole page, open, rename, move and write files, take that back,
+  move windows, change the volume and set reminders. All of it by the same rules, and every change to files shows you a card with each name.
+
+## 0.38.0 — 2027-01-01
 - **Allow everything at once.** At the first start one button asks macOS for everything Helios can ever ask for, one question after the other, so that none comes up in
   the middle of a task. Beside each stands why and whether it is allowed. You can leave single ones out or skip it all. Asking opens no microphone and no camera.
 - On the page Permissions: **"Ask again for what is missing"** and **"Reset permissions"**. A reset is for Helios only and asks you first. Where macOS has to be told
   in System Settings, or Helios has to start again, it says so.
 - Fixed: when macOS asked whether Helios may look into a folder in the middle of a task, the task hung and could not be stopped. Helios now says what it waits for, and
   stop ends the wait at once. Not tried with a real question of macOS yet.
-- **Other agents such as Claude Code ask you less, and you decide more plainly.** A program that wants to use Helios can be let in this time, or, if Apple vouches for who made it, until
-  Helios quits. It looks at ordinary apps without asking, and opens a few well-known sites and first pages without asking. It still asks before mail, messages, settings and command windows, before other web
-  addresses, and for everything risky. Not tried with a real agent yet.
 - **Helios waits while you sign in.** If a page or an app wants a password, a code or proof that you are no robot, Helios says so, gives you mouse and keyboard and goes on by itself when you are
   done. You can also say "go on" or "never mind". What you type there is never read, and a window with a secret in it is closed to every model. Tried on pages made for it, and not on a real sign-in yet.
 - **Helios makes up no numbers in forms.** In a trial two large models went from an invoice to a form, had forgotten the amount, wrote another one and said that it was done. Now a number
