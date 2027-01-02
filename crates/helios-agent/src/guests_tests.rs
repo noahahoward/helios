@@ -6,7 +6,7 @@ use helios_platform::{
     Element, Moment, Role,
     files::{File, Found, Wanted},
 };
-use helios_test::{FakeInput, FakePermissions, FakeScreen, control};
+use helios_test::{FakeFeed, FakeInput, FakePermissions, FakeScreen, control};
 use std::{
     sync::{Mutex, atomic::AtomicBool, atomic::Ordering::SeqCst},
     thread,
@@ -74,6 +74,7 @@ struct Bench {
     approvals: Approvals,
     arbiter: Arbiter,
     permissions: FakePermissions,
+    feed: Arc<FakeFeed>,
     seen: Arc<Seen>,
     /// Every card that was shown, in order.
     cards: Arc<Mutex<Vec<Card>>>,
@@ -98,14 +99,21 @@ impl Bench {
     }
 
     fn of(id: &str, name: &str, elements: Vec<Element>) -> Self {
+        Self::made(id, name, elements, false)
+    }
+
+    /// `sees`: a picture of the window comes with a look.
+    fn made(id: &str, name: &str, elements: Vec<Element>, sees: bool) -> Self {
         let screen = FakeScreen::new(id, name, elements);
         let permissions = FakePermissions::default();
-        permissions.set(|granted| granted.all = true);
+        permissions.set(|granted| (granted.all, granted.screen) = (true, sees));
         // The folders are decided, as on a computer that is set up.
         for folder in [helios_platform::Permission::Desktop, helios_platform::Permission::Documents, helios_platform::Permission::Downloads] {
             permissions.reply(folder, true);
         }
         let (signal, arbiter) = (StopSignal::default(), Arbiter::default());
+        let feed = FakeFeed::new();
+        let eyes = sees.then(|| crate::Eyes::new(feed.clone(), Arc::new(permissions.clone()), &arbiter, &signal));
         let approvals = Approvals::new(signal.clone());
         let hand = Hand {
             cursor: None,
@@ -125,7 +133,7 @@ impl Bench {
         };
         let seen = Arc::new(Seen::default());
         let guests = Guests::new(Parts {
-            screen: Screen { hand, takeover: None, eyes: None, finder: None },
+            screen: Screen { hand, takeover: None, eyes: eyes.map(Arc::new), finder: None },
             files: Some(Arc::new(Films)),
             moments: Some(Arc::new(Films)),
             shows: seen.clone(),
@@ -137,6 +145,7 @@ impl Bench {
             approvals,
             arbiter,
             permissions,
+            feed,
             seen,
             cards: Arc::default(),
             door: Arc::new(Mutex::new(Answer::Once)),
@@ -769,5 +778,19 @@ fn a_window_with_a_filled_code_is_closed_to_a_guest() {
     for text in ["482913", "Next"] {
         let found = bench.call(1, "wait_for", &format!(r#"{{"app":"TextEdit","text":"{text}","seconds":1}}"#)).unwrap();
         assert!(found.contains("not appear"), "{text}: {found}");
+    }
+}
+
+/// The own model often gets the whole screen. For another program the open mail would be in it, beside the window it has asked for.
+#[test]
+fn the_picture_shows_the_window_that_was_asked_for_and_nothing_beside_it() {
+    for (id, name) in [("com.apple.TextEdit", "TextEdit"), ("com.google.Chrome", "Google Chrome")] {
+        let bench = Bench::made(id, name, buttons(), true);
+        bench.enter(1);
+        let stop = StopSignal::default();
+        let told = bench.guests.call(1, "look", &Json::parse(b"{}").unwrap(), (&stop, stop.token())).unwrap();
+        assert!(told.iter().any(|one| matches!(one, Out::Jpeg(_))), "there is a picture");
+        let log = bench.feed.log();
+        assert!(log.iter().any(|line| line.starts_with(&format!("watch {name} "))) && !log.iter().any(|line| line.starts_with("screen")), "{log:?}");
     }
 }
