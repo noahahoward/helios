@@ -2301,7 +2301,9 @@ impl Seat<'_> {
                 // The list may be the same although the picture is another one. Whoever is told to look again may point there again.
                 let is_dragged = matches!(step.action, Action::DragAt { .. });
                 let is_refused = outcome.verdict == Verdict::Refused && (is_dragged || matches!(step.action, Action::ClickAt { .. }));
-                if !(is_refused || is_dragged && !has_held && outcome.verdict == Verdict::NoEffect) {
+                // Ended before anybody had answered the card: it was not tried at all.
+                let was_ended = outcome.verdict == Verdict::Declined && hand.signal.is_tripped(stop);
+                if !(is_refused || was_ended || is_dragged && !has_held && outcome.verdict == Verdict::NoEffect) {
                     let tried = self.tried.entry(key).or_insert((0, has_worked));
                     *tried = (tried.0 + 1, has_worked);
                 }

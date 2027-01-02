@@ -124,7 +124,7 @@ impl Call<'_> {
         lock(&self.guests.read).gone.add(words);
         self.says(&format!("searching the web for {}", short(words)));
         let (signal, token) = (self.seated.signal.clone(), self.token);
-        let found = hands.search(words, &move || !signal.is_tripped(token)).map_err(|problem| problem.message())?;
+        let found = hands.search(words, &move || signal.is_tripped(token)).map_err(|problem| problem.message())?;
         Ok(vec![Out::Text(found)])
     }
 

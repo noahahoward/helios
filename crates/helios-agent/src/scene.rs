@@ -507,7 +507,8 @@ impl Scene {
             save: save.as_deref().map(|name| Save { name }),
             clipboard: moment.clipboard.as_deref(),
             carries_private: moment.carries_private,
-            default_button: self.tree.default_button.as_deref(),
+            // Some windows for saving do not say which of their buttons return presses. It is always the same one.
+            default_button: self.tree.default_button.as_deref().or_else(|| self.saves_with()),
             default_names: &[],
             menu_is_open: self.tree.menu_is_open,
             nearby: &nearby,
@@ -711,6 +712,13 @@ impl Scene {
         self.save_name().is_some()
     }
 
+    /// The button of that window that saves.
+    fn saves_with(&self) -> Option<&str> {
+        self.save_name()?;
+        let is_it = |one: &&Element| one.role == Role::Button && !one.in_page && one.label.trim() == "Save" && !one.states.contains(&State::Disabled);
+        self.tree.elements.iter().find(is_it).map(|one| one.label.as_str())
+    }
+
     /// The folder that a small window for saving names, which lists none. Only of the three that everybody has: of another one nobody knows where it is.
     fn save_folder(&self) -> Option<PathBuf> {
         self.save_name()?;
@@ -778,8 +786,11 @@ impl Scene {
             Role::Field | Role::TextArea | Role::SecureField | Role::Checkbox | Role::Radio | Role::Popup | Role::Slider | Role::Stepper => true,
             _ => element.states.contains(&State::Selected),
         };
-        let mut all: Vec<_> = self.tree.elements.iter().filter(counts).map(line).collect();
         let target = self.targets(action).ok().and_then(|(element, _)| element);
+        // Around its own line a browser shows and hides things whenever the keyboard comes and goes, as it does with every card. What is in the page counts.
+        let is_line = matches!(action, Action::Type { replace: true, .. })
+            && target.is_some_and(|field| !field.in_page && crate::act::leads_somewhere(&self.tree.app, field));
+        let mut all: Vec<_> = self.tree.elements.iter().filter(counts).filter(|one| !is_line || one.in_page).map(line).collect();
         let end = self.targets(action).ok().and_then(|(_, end)| end).filter(|_| matches!(action, Action::DragAt { .. }));
         for one in [target, end] {
             let nearby = one.map(|element| self.nearby(element)).unwrap_or_default();
@@ -1096,6 +1107,9 @@ mod tests {
             scene.tree.elements[0].value = Some(name.into());
             if home("~/Documents").is_dir() {
                 assert_eq!(judge(&scene, click("e2")), says, "{place} {name}");
+                // The return key in the line for the name presses "Save", whether the window says so or not.
+                let types = Action::Type { on: "e1".into(), text: format!("{name}\n"), replace: true };
+                assert_eq!(judge(&scene, types), says, "{place} {name} and return");
             }
         }
     }

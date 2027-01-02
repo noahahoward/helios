@@ -664,6 +664,20 @@ impl Call<'_> {
     /// is nobody else's business. None for everything else.
     fn search_of(&self, seat: &Seat, action: &helios_actions::Action) -> Option<(String, usize, bool)> {
         let helios_actions::Action::Type { on, text, .. } = action else { return None };
+        if let Some(line) = seat.scene()?.element(on).filter(|field| !field.in_page) {
+            // An address in the line of the browser goes to its site like one that is opened, so it is the same yes, and for plain pages only.
+            let address = crate::act::leads_somewhere(&seat.scene()?.tree.app, line).then(|| full_address(text))??;
+            let host = host_of(&address)?;
+            let rest = &address["https://".len() + host.len()..];
+            if !sites::is_plain(&address) || is_vault(&address) || lock(&self.guests.read).refused.contains(&site(&host)) {
+                return None;
+            }
+            let read = lock(&self.guests.read);
+            let shown = sites::in_address(rest).to_lowercase();
+            let joined: String = shown.chars().filter(|sign| sign.is_alphanumeric()).collect();
+            let carries = read.private.holds_known(&shown, &read.gone, "") || read.private.is_hidden_in(&joined, &read.gone);
+            return Some((host, rest.len().max(1), carries));
+        }
         let field = seat.scene()?.element(on).filter(|field| field.in_page && (field.is_search || says_search(&field.label)))?;
         let (host, words) = (host_of(&field.page)?, text.trim());
         if words.chars().count() > MOST_SEARCHED || words.contains('\n') || lock(&self.guests.read).refused.contains(&site(&host)) {
@@ -979,6 +993,9 @@ impl Call<'_> {
                 if has_room && !carries && !self.approvals().asks_always() {
                     // For this one action only.
                     seat.work.private = Private::default();
+                    if let helios_actions::Action::Type { text, .. } = &step.action {
+                        seat.work.may_go = Some(text.trim().into());
+                    }
                 } else if !carries {
                     seat.work.also = Some(format!("more searches and pages of {host} without asking, while it is connected. They can carry what it has seen"));
                 }
@@ -1006,16 +1023,18 @@ impl Call<'_> {
             let is_known_command = Group::of(&app.id.0).is_none()
                 && screen.hand.around.is_english()
                 && matches!(&step.action, helios_actions::Action::Menu(path) if path.last().is_some_and(|last| helios_actions::is_known_command(last)));
+            // Where and as what it is saved the rules have looked at, and if there is such a file already, another window asks.
+            let is_saving = seat.scene().is_some_and(crate::scene::Scene::asks_where_to_save);
             // There nothing can be lost but a sum, and its key says "All Clear".
             let is_calculator = app.id.0.eq_ignore_ascii_case("com.apple.calculator");
             let (doubts, signal) = (&self.guests.parts.doubts, &self.seated.signal);
             let has_doubts = |app: &str, label: &str, around: &str| {
-                !(is_known_command || is_ordinary && (is_calculator || !ends_something(label)))
+                !(is_known_command || is_saving && label.trim() == "Save" || is_ordinary && (is_calculator || !ends_something(label)))
                     && doubts.as_ref().is_none_or(|doubts| doubts(&crate::doubt::Control { app, label, around }, (signal, self.token)))
             };
             let line = seat.act(&step, self.token, &has_doubts).map_err(said);
             let has_agreed = std::mem::take(&mut seat.work.agreed_to_also);
-            (seat.work.also, seat.work.private) = (None, Private::unknown());
+            (seat.work.also, seat.work.private, seat.work.may_go) = (None, Private::unknown(), None);
             if let (Some((host, letters, _)), helios_actions::Action::Type { text, .. }) = (search, &step.action)
                 && seat.verdict() != Some(&Verdict::Declined)
             {
@@ -1348,6 +1367,19 @@ fn end_of(verdict: Option<&Verdict>) -> End {
 
 /// The host of an address that can be shown on a card as it is and opened as it is shown, in the one form in which it is kept
 /// and shown: small letters and no dot at its end. None for every other, also with a port.
+/// What is typed into the line of a browser, as an address in full. None if it is a search or anything else.
+fn full_address(typed: &str) -> Option<String> {
+    let typed = typed.trim();
+    if typed.contains(char::is_whitespace) || !helios_actions::words::is_address(typed) {
+        return None;
+    }
+    let rest = typed.strip_prefix("https://").unwrap_or(typed);
+    // The host in one way only, as in the lists.
+    let at = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let host = host_of(&format!("https://{}", &rest[..at]))?;
+    Some(format!("https://{host}{}", &rest[at..]))
+}
+
 fn host_of(address: &str) -> Option<String> {
     // Letters of other alphabets can look like these. In an address they can be written with %.
     if !address.chars().all(|sign| sign.is_ascii_graphic()) || clean(address) != address {

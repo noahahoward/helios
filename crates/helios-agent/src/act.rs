@@ -131,6 +131,8 @@ pub struct Work {
     pub(crate) also: Option<String>,
     /// The user has said yes to a card on which `also` stood. Nothing else counts as that.
     pub(crate) agreed_to_also: bool,
+    /// For another program: this very address may be gone to, because of a yes for its site.
+    pub(crate) may_go: Option<String>,
     /// The model thinks that the action it is about to do may be hard to take back. It can add a question by that, and never lift one.
     has_doubts: bool,
     /// For another program: what it types over is not the user's to take back.
@@ -163,6 +165,7 @@ impl Work {
             wants_hold: HashSet::new(),
             also: None,
             agreed_to_also: false,
+            may_go: None,
             has_doubts: false,
             is_for_program: false,
             restores: None,
@@ -728,6 +731,7 @@ impl Hand {
             wants_look: crate::looks::wants_dark_or_light(&work.by_user),
             has_typed_here: work.typed.contains(&work.window(scene)),
             is_known_address: is_wanted
+                || is_line && is_whole && work.may_go.as_deref() == Some(address.as_str())
                 || is_line && crate::sites::is_own_list(&address)
                 || crate::tools::may_open(&address, &work.by_user, work.has_read_outside)
                 || crate::sites::is_named_home(&address, &work.by_user),
@@ -1111,6 +1115,8 @@ impl Hand {
                 Ok(false)
             }
             Answer::ForTask => Ok(true),
+            // The card was taken away before anybody had answered it, such as by a program that waits no longer. That is no word of the user.
+            Answer::No if self.signal.is_tripped(stop) => Err("this was ended before the user had answered"),
             // A no to one harmless step says nothing about the next one.
             Answer::No if category == Category::Nothing => Err("the user said no to this step. Try another way, or answer"),
             // Only a door can be answered so, and `ask` is never one.

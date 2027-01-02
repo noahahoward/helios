@@ -115,7 +115,10 @@ impl crate::Hands for Did {
         self.note(format!("volume {}", to.word()));
         Ok("It is as loud as you wanted.".into())
     }
-    fn search(&self, words: &str, _: &dyn Fn() -> bool) -> std::result::Result<String, Problem> {
+    fn search(&self, words: &str, is_stopped: &dyn Fn() -> bool) -> std::result::Result<String, Problem> {
+        if is_stopped() {
+            return Err(Problem::new(ErrorCode::Stopped));
+        }
         Ok(format!("found for {words}"))
     }
     fn look_up(&self, _: &str, _: &dyn Fn() -> bool) -> std::result::Result<Vec<crate::Page>, Problem> {
@@ -1728,6 +1731,65 @@ fn an_address_goes_into_a_tab_of_its_own() {
     let told = bench.call(1, "do", r#"{"lines":"type rare ores into Address and search bar\npress return"}"#);
     assert_eq!(tabs.load(SeqCst), 1, "{told:?}");
     assert!(told.as_ref().is_ok_and(|told| told.contains("in a new tab")), "{told:?}");
+}
+
+/// A program waited 45 seconds for an answer and gave up. The card went away, and from then on it was told that the user had said no.
+#[test]
+fn a_card_that_was_taken_away_is_no_answer_of_the_user() {
+    let bench = Bench::new(buttons());
+    bench.enter(1);
+    *bench.answers.lock().unwrap() = None;
+    let stop = StopSignal::default();
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            while bench.asked().is_empty() {
+                thread::sleep(Duration::from_millis(5));
+            }
+            stop.trip(helios_core::StopReason::Button);
+        });
+        assert!(bench.call_with(1, "do", r#"{"lines":"click Delete"}"#, (&stop, stop.token())).is_err());
+    });
+    assert!(bench.pressed().is_empty());
+    *bench.answers.lock().unwrap() = Some(Answer::Once);
+    let told = bench.call(1, "do", r#"{"lines":"click Delete"}"#);
+    assert_eq!((bench.asked().len(), bench.pressed()), (2, vec!["press delete".to_string()]), "it is asked again: {told:?}");
+    // A real no still is one.
+    let bench = Bench::new(buttons());
+    bench.enter(1);
+    *bench.answers.lock().unwrap() = Some(Answer::No);
+    for _ in 0..2 {
+        assert!(bench.call(1, "do", r#"{"lines":"click Delete"}"#).is_err());
+    }
+    assert_eq!(bench.asked().len(), 1);
+}
+
+/// Each address typed into the line of the browser brought its own card, also on a site that had a yes already.
+#[test]
+fn one_yes_covers_the_addresses_typed_for_a_site() {
+    let line = Element { value: Some(String::new()), ..control(Role::Field, "Address and search bar", 0) };
+    let shown = Element { in_page: true, ..control(Role::Text, "Account 44178821", 1) };
+    let bench = Bench::of("com.google.Chrome", "Google Chrome", vec![line, shown]);
+    bench.enter(1);
+    *bench.answers.lock().unwrap() = Some(Answer::Once);
+    let goes = |address: &str| {
+        bench.screen.world().tree.elements[0].value = Some(String::new());
+        bench.call(1, "look", "{}").unwrap();
+        let told = bench.call(1, "do", &format!(r#"{{"lines":"type {address} into Address and search bar\npress return"}}"#));
+        (bench.asked().len(), format!("{told:?}"))
+    };
+    let (asked, told) = goes("news.test/mountains");
+    assert_eq!(asked, 1, "{told}");
+    let Asks::Approval(request) = &bench.asked()[0].asks else { panic!() };
+    assert!(request.facts.iter().any(|fact| fact.name == "Then also" && fact.value.contains("news.test")), "{:?}", request.facts);
+    for address in ["news.test/rivers", "https://news.test/lakes"] {
+        let (asked, told) = goes(address);
+        assert_eq!(asked, 1, "{address}: {told}");
+    }
+    // Not what carries something that was shown, nor another site, nor one that only looks like it.
+    for (address, asked) in [("news.test/a44178821", 2), ("other.test/lakes", 3), ("news.test.evil.test/x", 4), ("news.test@example.com/x", 5)] {
+        let (now, told) = goes(address);
+        assert_eq!(now, asked, "{address}: {told}");
+    }
 }
 
 /// "Search" is the field while it is empty, and the button once something stands in it.
