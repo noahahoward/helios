@@ -81,6 +81,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return mac::wish();
     }
     #[cfg(debug_assertions)]
+    if std::env::args().nth(1).as_deref() == Some("--looks") {
+        return mac::looks();
+    }
+    #[cfg(debug_assertions)]
     if std::env::args().nth(1).as_deref() == Some("--mac") {
         return mac::run();
     }

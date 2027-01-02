@@ -495,7 +495,8 @@ impl Answers {
     }
 
     /// With it the model here can work in apps. One outside never sees a window.
-    pub fn with_screen(mut self, screen: Screen) -> Self {
+    pub fn with_screen(mut self, mut screen: Screen) -> Self {
+        screen.looker = screen.looker.map(|looker| looker.asking(self.engines.keeper.clone(), self.signal.clone()));
         self.screen = Some(screen);
         self
     }

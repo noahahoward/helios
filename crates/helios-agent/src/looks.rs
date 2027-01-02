@@ -767,6 +767,50 @@ pub(crate) fn says_only_one(words_said: &str) -> bool {
     has(&["front", "one", "this"]) && !has(&["don", "dont", "none", "neither", "nothing"])
 }
 
+/// "Use my photos", "put this picture in", "the clips from my desktop": the user has offered files of their own. Not "make me a car edit".
+pub(crate) fn offers_own_files(wish: &str) -> bool {
+    const KINDS: [&str; 27] = [
+        "photo",
+        "photos",
+        "picture",
+        "pictures",
+        "pic",
+        "pics",
+        "image",
+        "images",
+        "video",
+        "videos",
+        "clip",
+        "clips",
+        "film",
+        "films",
+        "recording",
+        "recordings",
+        "screenshot",
+        "screenshots",
+        "song",
+        "songs",
+        "file",
+        "files",
+        "document",
+        "documents",
+        "pdf",
+        "footage",
+        "folder",
+    ];
+    let wish = wish.to_lowercase().replace('\u{2019}', "'");
+    let all: Vec<_> = words(&wish).collect();
+    let is_theirs = |word: &str| matches!(word, "my" | "this" | "that" | "these" | "those" | "our" | "the");
+    all.iter().enumerate().any(|(at, word)| is_theirs(word) && all[at + 1..].iter().take(3).any(|next| KINDS.contains(next)))
+}
+
+/// Whether the user has called this file by its name, whole or without its ending.
+pub(crate) fn names_the_file(wish: &str, name: &str) -> bool {
+    let plain = |text: &str| text.to_lowercase().split(|sign: char| !sign.is_alphanumeric()).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
+    let stem = plain(name.rsplit_once('.').map_or(name, |(stem, _)| stem));
+    !stem.is_empty() && format!(" {} ", plain(wish)).contains(&format!(" {stem} "))
+}
+
 /// "Unless there is already one", "if there isn't one yet", "only if it doesn't exist".
 pub(crate) fn only_if_there_is_none(wish: &str) -> bool {
     let wish = wish.to_lowercase().replace('’', "'");
@@ -883,6 +927,19 @@ mod tests {
         }
     }
 
+    #[test]
+    fn knows_when_files_of_their_own_are_offered() {
+        for wish in ["make a video from my photos", "put this picture into the letter", "use the clips on my desktop", "add those videos", "attach that file"] {
+            assert!(offers_own_files(wish), "{wish}");
+        }
+        for wish in ["make me a car edit in capcut", "add a picture of a car", "make a video about dogs", "import a song"] {
+            assert!(!offers_own_files(wish), "{wish}");
+        }
+        assert!(names_the_file("open helios-list.txt from the Desktop", "helios-list.txt") && names_the_file("use beach 1", "Beach 1.jpeg"));
+        assert!(
+            !names_the_file("make me a car edit", "biike43.jpeg") && !names_the_file("open beach 12", "Beach 1.jpeg") && !names_the_file("anything", ".jpeg")
+        );
+    }
     #[test]
     fn hears_that_a_second_one_is_not_wanted() {
         for said in [

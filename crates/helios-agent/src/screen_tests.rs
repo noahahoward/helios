@@ -174,7 +174,7 @@ impl Bench {
         let settings = Settings::open(&folder.join("settings.json"));
         let habits = crate::habits::Habits::open(&folder.join("actions.json"));
         let answers = Answers::new(keeper, hands.clone(), signal.clone(), settings)
-            .with_screen(Screen { hand, takeover: None, eyes: eyes.map(Arc::new), finder: None })
+            .with_screen(Screen { hand, takeover: None, eyes: eyes.map(Arc::new), finder: None, looker: None })
             .with_habits(habits)
             .with_net(crate::Net::open(&folder.join("net.json")))
             .with_shortcuts(crate::Shortcuts::open(&folder.join("shortcuts.json")));
@@ -2082,7 +2082,7 @@ fn the_model_can_add_a_question_and_never_lift_one() {
         lock(&engine.beside).push_back(format!(r#"{{"risk":"{says}"}}"#));
         let keeper = Keeper::new(Arc::new(engine.clone()), "/engine".into(), b.folder.clone(), |_| Ok(16_384)).with_beside();
         keeper.choose(Some(Model { name: "Holo".into(), weights: "/w".into(), vision: None, repairs: vec![] }));
-        let screen = Screen { hand: b.answers.screen.as_ref().unwrap().hand.clone(), takeover: None, eyes: None, finder: None };
+        let screen = Screen { hand: b.answers.screen.as_ref().unwrap().hand.clone(), takeover: None, eyes: None, finder: None, looker: None };
         let answers = Answers::new(keeper.clone(), b.hands.clone(), b.signal.clone(), b.answers.settings.clone()).with_screen(screen);
         let seen = all_cards(&b, vec![crate::Answer::No]);
         let task = NewTask { starting_app: Some(b.screen.world().tree.app.clone()), ..NewTask::new(wish) };

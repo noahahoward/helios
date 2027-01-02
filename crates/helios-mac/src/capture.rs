@@ -13,14 +13,17 @@ use objc2::{
     rc::{Retained, autoreleasepool},
 };
 use objc2_app_kit::NSRunningApplication;
-use objc2_core_foundation::{CFData, CFDictionary, CFMutableData, CFNumber, CFRetained, CFString, CFType, CGPoint, CGRect, CGSize};
+use objc2_core_foundation::{CFBoolean, CFData, CFDictionary, CFMutableData, CFNumber, CFRetained, CFString, CFType, CFURL, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGContext, CGDataProvider, CGImage, CGImageAlphaInfo,
     CGWindowListCopyWindowInfo, CGWindowListOption, kCGColorSpaceSRGB, kCGWindowAlpha, kCGWindowBounds, kCGWindowLayer, kCGWindowNumber, kCGWindowOwnerPID,
     kCGWindowSharingState,
 };
 use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSError, NSNumber, NSObject, NSString};
-use objc2_image_io::{CGImageDestination, kCGImageDestinationLossyCompressionQuality};
+use objc2_image_io::{
+    CGImageDestination, CGImageSource, kCGImageDestinationLossyCompressionQuality, kCGImageSourceCreateThumbnailFromImageAlways,
+    kCGImageSourceCreateThumbnailWithTransform, kCGImageSourceThumbnailMaxPixelSize,
+};
 use objc2_screen_capture_kit::{
     SCContentFilter, SCDisplay, SCRunningApplication, SCScreenshotManager, SCShareableContent, SCStreamConfiguration, SCStreamErrorCode, SCWindow,
 };
@@ -512,6 +515,26 @@ pub fn png(picture: &Picture) -> Result<Vec<u8>> {
     if is_done { Ok(data.to_vec()) } else { Err(failed()) }
 }
 
+/// A picture of the user as a JPEG that is large enough to see what is in it. None if it is no picture, or cannot be opened.
+pub fn preview(file: &std::path::Path) -> Option<Vec<u8>> {
+    const LARGEST: i32 = 900;
+    let address = CFURL::from_file_path(file)?;
+    let data = CFMutableData::new(None, 0)?;
+    // SAFETY: the keys are strings and their values what the header says they are, and everything lives longer than the calls.
+    let is_done = unsafe {
+        let source = CGImageSource::with_url(&address, None)?;
+        let (yes, most) = (CFBoolean::new(true), CFNumber::new_i32(LARGEST));
+        let keys = [kCGImageSourceCreateThumbnailFromImageAlways, kCGImageSourceCreateThumbnailWithTransform, kCGImageSourceThumbnailMaxPixelSize];
+        let values: [&CFType; 3] = [yes, yes, &most];
+        let how = CFDictionary::<CFString, CFType>::from_slices(&keys, &values);
+        let image = source.thumbnail_at_index(0, Some(how.as_opaque()))?;
+        let jpeg = CGImageDestination::with_data(&data, &CFString::from_str("public.jpeg"), 1, None)?;
+        jpeg.add_image(&image, None);
+        jpeg.finalize()
+    };
+    is_done.then(|| data.to_vec())
+}
+
 /// The picture as a JPEG, the way models take it.
 pub fn jpeg(picture: &Picture) -> Result<Vec<u8>> {
     let image = image(picture)?;
@@ -531,6 +554,23 @@ pub fn jpeg(picture: &Picture) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_is_opened_small_and_everything_else_is_not() {
+        let folder = std::env::temp_dir().join(format!("helios-preview-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (width, height) = (2400, 1200);
+        let large = Picture { rgba: [90, 120, 30, 255].repeat(width * height), width: width as u32, height: height as u32, captured: Rect::default() };
+        let (file, text) = (folder.join("a b.jpeg"), folder.join("text.jpeg"));
+        std::fs::write(&file, jpeg(&large).unwrap()).unwrap();
+        std::fs::write(&text, "no picture at all").unwrap();
+        let small = preview(&file).unwrap();
+        assert!(small.starts_with(b"\xff\xd8") && small.len() < std::fs::metadata(&file).unwrap().len() as usize, "smaller than it was");
+        for none in [&text, &folder, &folder.join("gone.png")] {
+            assert_eq!(preview(none), None, "{none:?}");
+        }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn one_window_that_asks_to_be_left_out_keeps_the_whole_app_from_being_heard() {

@@ -336,6 +336,27 @@ fn desktop() -> PathBuf {
 /// `helios --wish MODEL FOLDER APP WISH…`: real wishes, one after the other, in an app that is open already, such as `com.apple.garageband10`. Only that app is
 /// used, and it stays open as it is. Cards get a yes unless they are about more than the work in the app itself. What was done stands in `talks.txt`, and what
 /// it looked like after each wish in a picture.
+/// `helios --looks MODEL REPORT WISH FILE…`: what the model sees in each picture, and whether it is what is wanted.
+pub fn looks() -> Result<(), Box<dyn Error>> {
+    let all: Vec<String> = std::env::args().skip(2).collect();
+    let [model, report, wish, files @ ..] = &all[..] else { return Err("helios --looks MODEL REPORT WISH FILE…".into()) };
+    let settings = Settings::open(&PathBuf::from(format!("{report}.settings.json")));
+    let shelf = parts::shelf(&settings);
+    shelf.choose(model);
+    let keeper = shelf.keeper().clone();
+    keeper.model().ok_or("this model is not here")?;
+    let looker = helios_agent::lookup::Looker::new(Arc::new(helios_mac::preview));
+    let mut told = String::new();
+    for file in files {
+        let start = Instant::now();
+        let seen = looker.tell(keeper.clone(), std::path::Path::new(file), wish);
+        told += &format!("{} {:.1}s {seen}\n", std::path::Path::new(file).file_name().unwrap_or_default().to_string_lossy(), start.elapsed().as_secs_f64());
+        fs::write(report, &told)?;
+    }
+    keeper.end();
+    Ok(())
+}
+
 /// Nobody agrees to terms, signs in, updates or joins anything for the owner of this computer while something is tried.
 fn is_for_the_owner(facts: &[String]) -> bool {
     const WORDS: [&str; 12] = ["terms", "privacy", "policy", "agree", "license", "licence", "sign in", "log in", "update", "install", "join", "subscri"];

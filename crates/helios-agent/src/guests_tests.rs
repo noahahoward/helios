@@ -199,7 +199,7 @@ impl Bench {
         let memory = Arc::new(Memory::default());
         let did = Arc::new(Did::default());
         let guests = Guests::new(Parts {
-            screen: Screen { hand, takeover: None, eyes: eyes.map(Arc::new), finder: None },
+            screen: Screen { hand, takeover: None, eyes: eyes.map(Arc::new), finder: None, looker: None },
             files: Some(Arc::new(Films)),
             moments: Some(Arc::new(Films)),
             hands: Some(did.clone()),

@@ -642,3 +642,49 @@ fn a_button_that_leads_on_each_time_was_not_pressed_in_vain() {
     from_here(&b, "go to the last page of this order");
     assert_eq!(b.screen.world().tree.window.as_ref().unwrap().title, "Step 4");
 }
+
+/// "Make me a car edit": Helios went into the user's own pictures, saw a small picture of a bicycle, called it "the car image" and wanted to import it.
+#[test]
+fn a_picture_of_the_user_is_looked_at_and_offered_before_it_is_used() {
+    let press = r#"{"say":"","do":"click","on":"e6","label":"Import","expect":""}"#;
+    let picker = || {
+        let is = |element: Element, chosen: bool| Element { states: if chosen { vec![Is::Selected] } else { vec![] }, ..element };
+        vec![
+            control(Role::List, "sidebar", 0),
+            is(control(Role::Row, "Images", 1), true),
+            Element { file: Some("/home/Images/biike43.jpeg".into()), ..is(control(Role::Image, "biike43.jpeg, 4,032 × 3,024", 2), true) },
+            control(Role::Popup, "Where:", 3),
+            control(Role::Button, "Cancel", 4),
+            control(Role::Button, "Import", 5),
+        ]
+    };
+    // The app, the wish, what the model sees in it and says about it, what the user answers, whether it is pressed, and how many cards come up.
+    type Case = (&'static str, &'static str, &'static [&'static str], crate::Answer, bool, usize);
+    let all: [Case; 8] = [
+        ("com.example.video", "make me a car edit", &["A bicycle on grass", "no"], crate::Answer::Once, false, 0),
+        ("com.apple.Keynote", "put a picture of a car on this slide", &["A bicycle on grass", "no"], crate::Answer::Once, false, 0),
+        // It is a car, but nobody has offered it.
+        ("com.example.video", "make me a car edit", &["A red car", "yes"], crate::Answer::No, false, 1),
+        ("com.example.video", "make me a car edit", &["A red car", "yes"], crate::Answer::Once, true, 1),
+        ("com.apple.Keynote", "make me a car edit", &["A toy car", "not sure"], crate::Answer::No, false, 1),
+        // Offered, and it is what they want. Or offered, and it is not.
+        ("com.example.video", "make a car video from my photos", &["A red car", "yes"], crate::Answer::No, true, 0),
+        ("com.example.video", "make a car video from my photos", &["A bicycle on grass", "no"], crate::Answer::Once, false, 0),
+        // Called by its name, whatever is in it.
+        ("com.apple.Keynote", "import biike43.jpeg", &[], crate::Answer::No, true, 0),
+    ];
+    for (number, (app, wish, sees, answer, is_pressed, cards)) in all.into_iter().enumerate() {
+        let script: Vec<&str> = [USE, press].into_iter().chain(sees.iter().copied()).chain(["{}"; 0]).collect();
+        let end = claims("There is none.", "not done");
+        let script: Vec<&str> = script.into_iter().chain([end.as_str(), end.as_str(), end.as_str()]).collect();
+        let mut b = Bench::with(&format!("own-file-{number}"), picker(), &script, Some("/v".into()), |_, _| None);
+        b.screen.world().tree.app.id = AppId(app.into());
+        let looker =
+            crate::lookup::Looker::new(Arc::new(|_: &std::path::Path| Some(b"\xff\xd8".to_vec()))).asking(b.answers.engines.keeper.clone(), b.signal.clone());
+        Arc::get_mut(&mut b.answers).unwrap().screen.as_mut().unwrap().looker = Some(looker);
+        let seen = all_cards(&b, vec![answer]);
+        from_here(&b, wish);
+        let pressed = b.screen.log().iter().any(|line| line == "press import") || b.input.log().iter().any(|line| line == "left down");
+        assert_eq!((pressed, lock(&seen).len()), (is_pressed, cards), "{number} {app}: {wish}, {:?}", lock(&seen));
+    }
+}

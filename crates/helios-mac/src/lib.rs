@@ -40,7 +40,7 @@ pub use caller::other_end;
 pub use camera::MacCamera;
 #[cfg(debug_assertions)]
 pub use capture::png;
-pub use capture::{MacCapture, jpeg};
+pub use capture::{MacCapture, jpeg, preview};
 pub use changes::MacChanges;
 pub use computer::MacComputer;
 #[cfg(debug_assertions)]

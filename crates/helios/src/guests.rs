@@ -289,7 +289,7 @@ mod tests {
             };
             let bridge = Arc::new(Bridge::default());
             let guests = Guests::new(Parts {
-                screen: helios_agent::Screen { hand, takeover: None, eyes: None, finder: None },
+                screen: helios_agent::Screen { hand, takeover: None, eyes: None, finder: None, looker: None },
                 files: None,
                 moments: None,
                 hands: None,

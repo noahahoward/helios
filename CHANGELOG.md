@@ -12,6 +12,11 @@ feature or a visible change in how something works, the first only for a rewrite
   addresses, and for everything risky. Not tried with a real agent yet.
 - **Other agents can do more of what Helios itself can do**: click at a place in the picture, fill in a form in one go, read a whole page, open, rename, move and write files, take that back,
   move windows, change the volume and set reminders. All of it by the same rules, and every change to files shows you a card with each name.
+- **Faster in apps that draw themselves**, such as many for videos and music: Helios reads what stands on their buttons and presses them at once, or takes the command from the menus. A
+  harmless word needs no card there any more. Money, sending, deleting, signing in, installing and what cannot be read still ask.
+- **Agreeing to terms always asks**, in every app.
+- **Your own pictures are only used if you have offered them**, and Helios looks first whether the picture shows what you want.
+- A button is pressed once, like a person would, and never a second time because nothing could be seen.
 
 ## 0.38.2 — 2027-01-01
 - Fixed: opening a file could take eight seconds although it was there at once: Helios had not noticed that it was open. And "open that file" also means the only one it has just found.

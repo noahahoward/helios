@@ -30,6 +30,8 @@ pub mod history;
 pub mod journal;
 mod logins;
 mod looks;
+#[cfg(unix)]
+pub mod lookup;
 mod musician;
 #[cfg(unix)]
 mod needs_user;

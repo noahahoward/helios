@@ -325,7 +325,7 @@ fn the_wait_for_a_folder_gives_the_watch_for_a_hand_back_however_it_ends() {
     let input = Arc::new(helios_test::FakeInput::at(helios_core::Point { x: 5.0, y: 5.0 }));
     let fingers = Arc::new(helios_fast::Fingers::new(input.clone(), hand.arbiter.clone()));
     let watch = Arc::new(helios_fast::Takeover::new(input, fingers, hand.arbiter.clone(), || true));
-    let screen = Screen { hand, takeover: Some(watch.clone()), eyes: None, finder: None };
+    let screen = Screen { hand, takeover: Some(watch.clone()), eyes: None, finder: None, looker: None };
     let wait = |report: &dyn Fn(Phase)| screen.wait_for_folders(&[Permission::Desktop], report, b.signal.token());
     // Nobody had started it: then the wait does not start it either.
     b.permissions.reset(Permission::Desktop);

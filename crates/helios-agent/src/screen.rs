@@ -12,6 +12,7 @@ use crate::{
     eyes::{Eyes, Sight},
     finder::Finder,
     habits::{Done, Trail},
+    lookup::Looked,
     offers,
     scene::Scene,
     shortcuts::Searched,
@@ -75,6 +76,8 @@ pub struct Screen {
     pub eyes: Option<Arc<Eyes>>,
     /// Finds in the picture what the model means. Without one the model says itself where it is.
     pub finder: Option<Arc<dyn Finder>>,
+    /// Looks at a picture of the user before it is used for something.
+    pub looker: Option<crate::lookup::Looker>,
 }
 
 /// One task that works in an app. While it exists, the user's hands are watched.
@@ -118,6 +121,8 @@ pub(crate) struct Seat<'a> {
     acted_in: Option<App>,
     /// It was told once that no file is chosen in a picker.
     was_told_no_file: bool,
+    /// Files that may be used in this task: the user has said so, or has offered them and they are what is wanted.
+    may_use: Vec<std::path::PathBuf>,
     /// The last page of a list was looked at.
     has_seen_the_end: bool,
     /// The pages on which a choice was sent back because their list goes on.
@@ -432,6 +437,8 @@ pub(crate) fn is_about_a_text(line: &str) -> bool {
 }
 
 pub(crate) const WHOLE_FOLDER: &str = "opens a whole folder";
+/// The title of the card, as a question.
+pub(crate) const OWN_FILE: &str = "Use this file of yours";
 
 /// The line for the model about a button of just this name that is there and off, while none of that name can be pressed.
 fn is_off(scene: &Scene, label: &str) -> Option<String> {
@@ -896,6 +903,7 @@ impl<'a> Seat<'a> {
             memory: Default::default(),
             acted_in: None,
             was_told_no_file: false,
+            may_use: vec![],
             has_seen_the_end: false,
             sent_back: HashSet::new(),
             lists_nothing: None,
@@ -1414,6 +1422,72 @@ impl Seat<'_> {
         let hand = self.screen.hand.clone();
         let request = hand.request(&self.work, scene, action, assessment);
         hand.agreed_to(&mut self.work, request, stop).err().map(|why| (format!("not done: {why}."), Verdict::Declined))
+    }
+
+    /// A file of the user that is about to be taken in a file picker. Two things have to be so: it is what is wanted, which is looked at and not guessed from its name,
+    /// and the user has offered it. Whoever says "make me a car edit" has offered none of their own pictures.
+    fn sends_back_a_file(&mut self, scene: &Scene, action: &Action, stop: StopToken) -> Result<Option<(String, Verdict)>> {
+        if !is_file_picker(scene) {
+            return Ok(None);
+        }
+        let file = |one: &Element| one.file.clone().filter(|path| !is_folder(path, &one.label));
+        let takes = match action {
+            Action::DoubleClick(on) => scene.element(on).and_then(file).into_iter().collect(),
+            Action::Click(_) | Action::Press { .. } => {
+                let pressed = match action {
+                    Action::Click(on) => scene.element(on).filter(|one| one.role == Role::Button).map(|one| clean(&one.label)),
+                    Action::Press { keys, .. } if keys.is("return") => Some(scene.tree.default_button.clone().unwrap_or_else(|| "Open".into())),
+                    _ => None,
+                };
+                let is_chosen = |one: &&Element| one.states.contains(&State::Selected);
+                if pressed.is_some_and(|name| opens_what_is_chosen(&name)) {
+                    scene.tree.elements.iter().filter(is_chosen).filter_map(file).collect::<Vec<_>>()
+                } else {
+                    vec![]
+                }
+            }
+            _ => vec![],
+        };
+        for path in takes {
+            let name = clean(&path.file_name().unwrap_or_default().to_string_lossy());
+            // Called by its name, it is the one they want, whatever is in it.
+            if self.may_use.contains(&path) || crate::looks::names_the_file(&self.work.by_user, &name) {
+                continue;
+            }
+            let wish = self.work.by_user.lines().last().unwrap_or_default().to_string();
+            let looked = self.screen.looker.as_ref().and_then(|looker| looker.look(&path, &wish, stop));
+            self.screen.hand.signal.check(stop)?;
+            if let Some(Looked { shows, fits: Some(false) }) = &looked {
+                let line = format!(
+                    "not done: Helios has looked into \"{name}\". It shows: {}. That is not what the user wants. Take another one only if it is, or press \"Cancel\" and say that there is none.",
+                    clean(shows)
+                );
+                return Ok(Some((line, Verdict::Refused)));
+            }
+            let is_sure = looked.as_ref().is_none_or(|looked| looked.fits == Some(true));
+            if is_sure && crate::looks::offers_own_files(&self.work.by_user) {
+                self.may_use.push(path);
+                continue;
+            }
+            let assessment = helios_actions::Assessment {
+                level: helios_actions::Level::Ask,
+                category: helios_actions::Category::Files,
+                rule: OWN_FILE,
+                always_asks: true,
+                takes_a_hand: false,
+            };
+            let hand = self.screen.hand.clone();
+            let mut request = hand.request(&self.work, scene, action, assessment);
+            request.facts.insert(0, crate::approval::Fact { name: "File", value: name });
+            if let Some(looked) = &looked {
+                request.facts.insert(1, crate::approval::Fact { name: "It shows", value: clean(&looked.shows) });
+            }
+            if let Err(why) = hand.agreed_to(&mut self.work, request, stop) {
+                return Ok(Some((format!("not done: {why}."), Verdict::Declined)));
+            }
+            self.may_use.push(path);
+        }
+        Ok(None)
     }
 
     /// "Change the street", and the text would go over what stands in the field "Name". Sent back once: the right one may be on another page.
@@ -1986,6 +2060,12 @@ impl Seat<'_> {
             return Ok(why);
         }
         if let Some((why, verdict)) = self.sends_back_a_folder(&scene, &step.action, stop) {
+            self.failures += 1;
+            self.last = Some(verdict);
+            self.now = Some((scene, words, epoch));
+            return Ok(why);
+        }
+        if let Some((why, verdict)) = self.sends_back_a_file(&scene, &step.action, stop)? {
             self.failures += 1;
             self.last = Some(verdict);
             self.now = Some((scene, words, epoch));

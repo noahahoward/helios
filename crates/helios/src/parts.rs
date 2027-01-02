@@ -258,7 +258,13 @@ pub fn screen(
         allowance: helios_agent::Allowance::new(helios_mac::permissions()),
     };
     let finder = helios_agent::finder::Pointer::new(pointer(&finds_with).keeper().clone(), signal.clone());
-    Screen { hand, takeover: Some(Arc::new(takeover)), eyes: Some(Arc::new(eyes)), finder: Some(Arc::new(finder)) }
+    Screen {
+        hand,
+        takeover: Some(Arc::new(takeover)),
+        eyes: Some(Arc::new(eyes)),
+        finder: Some(Arc::new(finder)),
+        looker: Some(helios_agent::lookup::Looker::new(Arc::new(helios_mac::preview))),
+    }
 }
 
 /// What finds a moment in a film file.
