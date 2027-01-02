@@ -168,6 +168,13 @@ offer 1.0.9; out=$(updates build "$app"); check "ready-made: not an older one" "
 offer 1.2.0; echo more >> "$work/ready/release/Helios-mac.zip"; out=$(updates build "$app"); check "ready-made: not a damaged one" "$? $(grep -c damaged <<< "$out") $([ -e "$waits" ] && echo there)" "1 1 "
 offer 1.2.0 1.1.5; out=$(updates build "$app"); check "ready-made: not another version than it says" "$? $([ -e "$waits" ] && echo there)" "1 "
 out=$(HELIOS_RELEASE="file://$work/nowhere" updates check "$app"); check "ready-made: without a connection" "$? $(grep -c internet <<< "$out")" "1 1"
+# The Helios that runs has started the script itself, and it is that one which has to go: pkill overlooks whoever has started it, unless told not to.
+# Once the new one lay there and the old one went on running.
+offer 1.3.0; updates build "$app" > /dev/null
+(exec -a "$app/Contents/MacOS/Helios" /bin/bash -c '/bin/bash "$1/update.sh" install "$2" > "$3" 2>&1; sleep 20; :' helios "$root" "$app" "$work/ready/log") 2> /dev/null &
+old=$!; disown $old; for _ in $(seq 100); do grep -q -e opening -e '✗' "$work/ready/log" 2> /dev/null && break; sleep 0.1; done
+check "the Helios that has asked for the update is quit" "$(kill -0 $old 2> /dev/null && echo runs || echo gone) $(number "$app")" "gone 1.3.0"
+kill $old 2> /dev/null; pkill -f "^$app/Contents/MacOS/Helios"
 check "ready-made: git is never asked" "$(cat "$work/ready/asked" 2>/dev/null)" ""
 echo "$passed passed, $failed failed"
 [ "$failed" -eq 0 ]

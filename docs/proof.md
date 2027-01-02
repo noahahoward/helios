@@ -56,4 +56,5 @@ Real screen: macOS 27.3, M5 Max, MiniCPM-o 5.5, 1 January 2027, if nothing else 
 | Own server | never | | not proven |
 | Installs with one line, updates, uninstalls | earlier versions | broken downloads, no room, a running app | partly: the full install test is on hold |
 | Starts again when a newer version is installed already | missing: seen as a fault on another Mac, not yet tried there | it restarts by itself only once for each version, so that it cannot go round in circles (automatic test) | not proven on a real Mac |
+| An update from inside Helios quits the old one and opens the new one | missing: to be tried with two real versions | a Helios that has started the update itself, which `pkill` overlooked: 0.28.0 went on running on another Mac while 0.33.0 lay there (`update-test.sh`, failed before) | not proven on a real Mac |
 | Offline but for what the user has asked for | `check-offline` on each build | | partly: no run without a network on this version |
