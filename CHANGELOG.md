@@ -15,6 +15,7 @@ feature or a visible change in how something works, the first only for a rewrite
 - **Faster in apps that draw themselves**, such as many for videos and music: Helios reads what stands on their buttons and presses them at once, or takes the command from the menus. A
   harmless word needs no card there any more. Money, sending, deleting, signing in, installing and what cannot be read still ask.
 - **Agreeing to terms always asks**, in every app.
+- **Long work is planned first**, such as editing a video, writing a program or making a presentation: by the stronger model, if you have chosen one under Models. Short orders stay quick.
 - **Your own pictures are only used if you have offered them**, and Helios looks first whether the picture shows what you want.
 - A button is pressed once, like a person would, and never a second time because nothing could be seen.
 

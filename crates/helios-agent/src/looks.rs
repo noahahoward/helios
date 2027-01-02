@@ -767,6 +767,64 @@ pub(crate) fn says_only_one(words_said: &str) -> bool {
     has(&["front", "one", "this"]) && !has(&["don", "dont", "none", "neither", "nothing"])
 }
 
+/// "Make me a car edit", "build a website for my shop": work of many steps, which is planned before it is begun. Not "make a folder", "edit this sentence" or "play the
+/// video".
+pub(crate) fn is_big_work(wish: &str) -> bool {
+    const MAKES: [&str; 12] = ["make", "create", "build", "edit", "write", "produce", "design", "code", "program", "develop", "compose", "cut"];
+    const WORKS: [&str; 34] = [
+        "edit",
+        "edits",
+        "video",
+        "montage",
+        "film",
+        "movie",
+        "trailer",
+        "reel",
+        "tiktok",
+        "vlog",
+        "slideshow",
+        "presentation",
+        "website",
+        "webpage",
+        "app",
+        "game",
+        "program",
+        "script",
+        "tool",
+        "bot",
+        "essay",
+        "article",
+        "report",
+        "story",
+        "book",
+        "song",
+        "track",
+        "remix",
+        "album",
+        "poster",
+        "logo",
+        "animation",
+        "course",
+        "budget",
+    ];
+    let wish = wish.to_lowercase();
+    let all: Vec<_> = words(&wish).collect();
+    // The verb has to be the order itself: "how do I make a website" is a question, and "open the video I made" opens something.
+    let first = orders(&wish);
+    all.iter().enumerate().any(|(at, word)| {
+        let is_new = |rest: &[&str]| rest.iter().take(4).any(|word| matches!(*word, "a" | "an" | "me" | "my" | "new" | "this" | "some"));
+        MAKES.contains(word) && first.iter().any(|order| order == word) && {
+            let rest = &all[at + 1..];
+            is_new(rest)
+                && rest
+                    .iter()
+                    .take(7)
+                    .take_while(|word| !matches!(**word, "called" | "named" | "about" | "with" | "in" | "on"))
+                    .any(|word| WORKS.contains(word))
+        }
+    })
+}
+
 /// "Use my photos", "put this picture in", "the clips from my desktop": the user has offered files of their own. Not "make me a car edit".
 pub(crate) fn offers_own_files(wish: &str) -> bool {
     const KINDS: [&str; 27] = [
@@ -927,6 +985,35 @@ mod tests {
         }
     }
 
+    #[test]
+    fn knows_work_that_is_planned_first() {
+        for wish in [
+            "make me a car edit in capcut",
+            "edit this video so that it fits the music",
+            "build me a website for my bakery",
+            "can you code a small game for me, make a new snake game",
+            "write an essay about bees",
+            "create a presentation about our trip",
+            "compose a song",
+        ] {
+            assert!(is_big_work(wish), "{wish}");
+        }
+        for wish in [
+            "make a folder called video",
+            "make a new folder on my desktop",
+            "open the video",
+            "play a video about cars",
+            "write a note with milk and eggs",
+            "write an email to Ada about the website",
+            "how do I make a website?",
+            "what is a car edit?",
+            "make the text larger",
+            "create a text file called script",
+            "don't make a video",
+        ] {
+            assert!(!is_big_work(wish), "{wish}");
+        }
+    }
     #[test]
     fn knows_when_files_of_their_own_are_offered() {
         for wish in ["make a video from my photos", "put this picture into the letter", "use the clips on my desktop", "add those videos", "attach that file"] {

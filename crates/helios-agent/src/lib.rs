@@ -59,7 +59,7 @@ mod steps;
 pub mod sums;
 pub mod task;
 #[cfg(unix)]
-mod thinker;
+pub mod thinker;
 pub mod times;
 pub mod tools;
 pub mod trace;

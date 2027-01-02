@@ -336,6 +336,34 @@ fn desktop() -> PathBuf {
 /// `helios --wish MODEL FOLDER APP WISH…`: real wishes, one after the other, in an app that is open already, such as `com.apple.garageband10`. Only that app is
 /// used, and it stays open as it is. Cards get a yes unless they are about more than the work in the app itself. What was done stands in `talks.txt`, and what
 /// it looked like after each wish in a picture.
+/// `helios --plans MODEL STRONGER REPORT WISH…`: how each long work would be planned. STRONGER is "-" for none.
+pub fn plans() -> Result<(), Box<dyn Error>> {
+    let all: Vec<String> = std::env::args().skip(2).collect();
+    let [model, stronger, report, wishes @ ..] = &all[..] else { return Err("helios --plans MODEL STRONGER REPORT WISH…".into()) };
+    let settings = Settings::open(&PathBuf::from(format!("{report}.settings.json")));
+    if stronger != "-" {
+        settings.set(&helios_ui::shelf::THINKING, stronger)?;
+    }
+    let shelf = parts::shelf(&settings);
+    shelf.choose(model);
+    let (quick, strong) = (shelf.keeper().clone(), shelf.thinker().ok_or("no place for a stronger model")?);
+    if stronger != "-" && strong.model().is_none() {
+        let names: Vec<_> = shelf.rows().into_iter().map(|row| row.entry.name).collect();
+        fs::write(report, format!("there is no {stronger}. There are: {}\n", names.join(" | ")))?;
+        return Ok(());
+    }
+    let mut told = format!("{model}, planned by {}\n", strong.model().map_or("itself".into(), |model| model.name));
+    for wish in wishes {
+        let start = Instant::now();
+        let plan = helios_agent::thinker::plan_for(strong.clone(), &quick, wish).unwrap_or_else(|problem| format!("FAILED {problem:?}"));
+        told += &format!("\n== {wish} ({:.1}s)\n{plan}\n", start.elapsed().as_secs_f64());
+        fs::write(report, &told)?;
+    }
+    strong.end();
+    quick.end();
+    Ok(())
+}
+
 /// `helios --looks MODEL REPORT WISH FILE…`: what the model sees in each picture, and whether it is what is wanted.
 pub fn looks() -> Result<(), Box<dyn Error>> {
     let all: Vec<String> = std::env::args().skip(2).collect();

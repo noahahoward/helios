@@ -1157,6 +1157,8 @@ impl Answers {
             && !has_no_search
             && !is_quick
             && !(is_about_files || wants_to_see || changes.any() || was_replayed || results.is_some())
+            // Long work is planned by the stronger model first, and not by the quick one from one look at a window.
+            && !(strong.is_some() && looks::is_big_work(&order))
             && let (Some(screen), Some(app)) = (acts, &task.starting_app)
             && let Some(mut sits) = self.sit_here(screen, app, task, &by_user, sees, stop)?
         {
@@ -2220,7 +2222,11 @@ impl Answers {
             };
             talk.turns.iter().skip(talk.turns.len().saturating_sub(thinker::PAST_TASKS)).map(past).collect()
         };
-        let asks = if let Why::Model(asks) = &why { Some(asks.as_str()) } else { None };
+        let asks = match &why {
+            Why::Model(asks) => Some(asks.as_str()),
+            Why::Big => Some(thinker::BIG),
+            Why::User | Why::Stuck => None,
+        };
         let mut actions: Vec<_> = consulted.tools.iter().filter(|tool| !matches!(tool, Tool::Answer | Tool::Think)).map(|tool| tool.line()).collect();
         if consulted.tools.contains(&Tool::UseApp) {
             actions.extend(screen::lines(consulted.sees, self.finds_places(consulted.sees)));

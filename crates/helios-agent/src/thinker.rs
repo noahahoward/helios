@@ -27,6 +27,11 @@ const MOST_SAID: usize = 500;
 const MOST_DONE: usize = 1500;
 pub(crate) const PAST_TASKS: usize = 2;
 
+/// What it is asked about long work.
+pub(crate) const BIG: &str = "This is long work, and nothing has been done yet. First write one line that begins with \"Meaning:\" and says what the user most likely means. They speak the way people \
+speak today: an \"edit\" of cars, for example, is a short video of quick shots cut to the beat of a song. Then plan it from the beginning to the end: what is needed and where it comes \
+from, how it is checked that each part is the right one, the steps in the app in their order, and how the result is looked at. Do not use the user's own pictures or films unless they have \
+offered them. If something only the user can decide is missing, say what to ask.";
 const ROLE: &str = "You are the thinking model behind Helios, an assistant that works on the user's own computer. A smaller and quicker \
 model talks to the user and acts. You only advise it: you cannot act, and you see only what is written here. Reply with a short numbered \
 procedure for the assistant, or with the answer if nothing has to be done on the computer. Use only the actions listed. Keep it under 300 \
@@ -57,6 +62,8 @@ fn is_asked_for(wish: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Why {
     User,
+    /// Editing, coding and other long work is planned by the stronger model before anything is done. The quick one is no judge of that itself.
+    Big,
     /// Half of what may go wrong in an app has gone wrong.
     Stuck,
     /// The model that talks wants to know this.
@@ -87,6 +94,10 @@ impl Thoughts {
             self.for_user = true;
             self.for_stuck |= is_struggling;
             return Some(Why::User);
+        }
+        if turns == 0 && !self.for_user && crate::looks::is_big_work(wish) {
+            self.for_user = true;
+            return Some(Why::Big);
         }
         (is_struggling && !std::mem::replace(&mut self.for_stuck, true)).then_some(Why::Stuck)
     }
@@ -279,6 +290,22 @@ impl Thinker {
     }
 }
 
+/// For `helios --plans`: what the stronger model says to long work, as Helios asks it before anything is done. Without one, `quick` thinks itself.
+#[cfg(debug_assertions)]
+pub fn plan_for(strong: Keeper, quick: &Keeper, wish: &str) -> Result<String> {
+    let (signal, question) = (StopSignal::default(), Message::new(Speaker::User, wish));
+    let actions = vec![
+        "open an app, click, type, drag, press keys and use the menus in its window, by what stands there or by the picture",
+        "open a page in the browser, read it and work in it",
+        "search the web",
+        "find, open, rename, move and write files",
+        "ask the user",
+    ];
+    let brief = Brief { question: &question, sees: false, wish, earlier: "", happened: &[], found: "", screen: None, actions, asks: Some(BIG) };
+    let token = signal.token();
+    Thinker::new(strong).ask(quick, &brief.messages(), (&signal, token))
+}
+
 fn advice(text: String, name: &str) -> Result<String> {
     let text: String = text.trim().chars().take(MOST_ADVICE).collect();
     // A model that was still thinking when it reached the limit has said nothing.
@@ -312,6 +339,10 @@ mod tests {
     fn asks_by_itself_once_for_each_reason() {
         let mut thoughts = Thoughts::default();
         assert_eq!(thoughts.due("think hard", false, 0), None, "not before a first turn");
+        let mut big = Thoughts::default();
+        assert_eq!(big.due("make me a car edit in capcut", false, 0), Some(Why::Big), "before anything is done");
+        assert_eq!(big.due("make me a car edit in capcut", false, 0), None, "once");
+        assert_eq!(Thoughts::default().due("open the video", false, 0), None);
         assert_eq!(thoughts.due("think hard", false, 1), Some(Why::User));
         assert_eq!(thoughts.due("think hard", true, 2), Some(Why::Stuck));
         assert_eq!(thoughts.due("think hard", true, 3), None);
