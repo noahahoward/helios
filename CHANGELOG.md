@@ -4,6 +4,14 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.38.1 — 2027-01-02
+- Fixed: "open that file", right after Helios had written it, went through the file picker of the app in front, opened the whole desktop folder there in place of the work that was open, and
+  said that the file was open. A file Helios has just written, moved or found is opened as itself now, in the app that belongs to it, and it is called open only if it can be seen.
+- Fixed: in a file picker, Helios no longer presses "Open" while only a folder or a place is chosen and you meant a file. If nothing else works it asks you first.
+- Fixed: no file could be clicked in the window in which apps let you choose one, in no app at all, because macOS draws that window and not the app. Helios chooses files there now.
+- Fixed: if a button is there and cannot be pressed yet, Helios says so, and no longer takes a command of the same name in the menus for it.
+- Fixed: a "yes" a moment after a card had been answered already was taken for a new request.
+
 ## 0.38.0 — 2027-01-01
 - **Allow everything at once.** At the first start one button asks macOS for everything Helios can ever ask for, one question after the other, so that none comes up in
   the middle of a task. Beside each stands why and whether it is allowed. You can leave single ones out or skip it all. Asking opens no microphone and no camera.

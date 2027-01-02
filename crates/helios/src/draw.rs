@@ -17,6 +17,9 @@ impl Surroundings for Ungated {
     fn is_secret_typed(&self) -> bool {
         MacSurroundings.is_secret_typed()
     }
+    fn draws_file_pickers(&self, pid: u32) -> bool {
+        MacSurroundings.draws_file_pickers(pid)
+    }
     fn owner_at(&self, point: Point) -> Option<u32> {
         MacSurroundings.owner_at(point)
     }

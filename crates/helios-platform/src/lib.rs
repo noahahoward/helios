@@ -269,6 +269,10 @@ pub trait Surroundings: Send + Sync {
     fn is_secret_typed(&self) -> bool;
     /// The app that would get a click there, whatever Helios believes to lie there. None if nobody knows.
     fn owner_at(&self, point: Point) -> Option<u32>;
+    /// Whether this is the part of the system that draws the windows in which files are chosen, for every app. Nothing but that very program of the system.
+    fn draws_file_pickers(&self, _pid: u32) -> bool {
+        false
+    }
     /// Whether the names of controls are in English.
     fn is_english(&self) -> bool;
     /// The display on which this place lies.

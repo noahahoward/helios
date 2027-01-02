@@ -6,6 +6,7 @@ mod ears;
 mod films;
 #[cfg(unix)]
 mod for_guests;
+mod known_file;
 mod moments;
 mod reminding;
 mod research;
@@ -769,6 +770,10 @@ impl Answers {
                 research::Came::Ended(end) => return Ok(end),
                 research::Came::NoSearch => has_no_search = true,
             }
+        }
+        // "Open that file", and it is known which one.
+        if let Some(end) = self.open_known_file(task, acts.filter(|_| is_plain), record, stop)? {
+            return Ok(end);
         }
         // "Scroll down", "next tab", "again": keys and the wheel, and nothing to think about. Before what opens an app: "go to the top" is none.
         if let Some(end) = self.short_order(task, acts.filter(|_| is_plain), record, stop)? {

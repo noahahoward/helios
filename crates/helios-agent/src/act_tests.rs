@@ -1024,3 +1024,30 @@ fn a_field_of_several_lines_in_a_page_is_written_into_by_keys() {
     b.act(write("e1", "one\ntwo", true)).unwrap();
     assert!(typed(&b).iter().all(|line| !line.starts_with("text ")) && b.screen.log().iter().any(|did| did.starts_with("set Message")), "{:?}", b.screen.log());
 }
+
+/// The window in which files are chosen is drawn by the system for every app. No file could be clicked there, in no app at all.
+#[test]
+fn a_file_is_clicked_in_a_picker_that_the_system_draws_and_in_nothing_else_that_is_not_the_apps() {
+    let file = || Element { actions: vec![], file: Some("/home/Desktop/list.txt".into()), ..control(Role::Image, "list.txt", 0) };
+    let clicks = |b: &Bench| b.input.log().iter().filter(|line| line.contains("left down")).count();
+    // Who draws it, whether the system says that this one draws pickers, and what really lies there.
+    let said = |label: &str| Some(Element { role: Role::SeenText, label: label.into(), ..file() });
+    let all = [
+        (77, Some(77), None, true),
+        // What the app lists as a picture, the system tells of as the words in one: seen in TextEdit.
+        (77, Some(77), said("list.txt"), true),
+        (77, Some(77), said("other.txt"), false),
+        (77, None, None, false),
+        (78, Some(77), None, false),
+        (77, Some(77), Some(control(Role::Button, "Allow", 0)), false),
+    ];
+    for (owner, picker, lies_there, is_clicked) in all {
+        let mut b = Bench::new(vec![file()]);
+        {
+            let mut world = b.screen.world();
+            (world.owner, world.picker, world.lies_there) = (Some(owner), picker, lies_there.clone());
+        }
+        let outcome = b.act(click("e1"));
+        assert_eq!(clicks(&b), usize::from(is_clicked), "{owner} {picker:?} {:?}: {:?}", lies_there.map(|one| one.label), outcome.map(|outcome| outcome.line));
+    }
+}

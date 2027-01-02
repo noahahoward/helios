@@ -1280,7 +1280,19 @@ impl Hand {
 
     /// Where the pointer has to go. Refused if another app would get the click: a question of the system may have come up.
     fn place(&self, work: &Work, element: &Element) -> Result<Point> {
-        self.free(work, Scene::middle(element).ok_or_else(|| Problem::new(ErrorCode::TargetGone))?)
+        let at = Scene::middle(element).ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;
+        self.free(work, at).or_else(|why| if self.lies_in_its_picker(work, element, at) { Ok(at) } else { Err(why) })
+    }
+    /// The window in which files are chosen is listed by the app and drawn by the system, so the place belongs to another program. It counts as the app's if that
+    /// is the very program of the system, and if what it has at this place is just what the app has listed and still lists there.
+    fn lies_in_its_picker(&self, work: &Work, element: &Element, at: Point) -> bool {
+        let is_in_front = self.apps.front().is_some_and(|front| front.pid == work.app.pid);
+        let Some(owner) = self.around.owner_at(at).filter(|owner| is_in_front && self.around.draws_file_pickers(*owner)) else { return false };
+        let drawn_by = App { pid: owner, id: AppId(String::new()), name: String::new() };
+        let lies_there = self.reader.at_surely(&drawn_by, at).ok().flatten();
+        // The app and the system do not always call it the same kind of thing.
+        let is_it = |found: &Element| is_the_same(element, found) || is_part_of(element, found) || found.label == element.label && is_at(element, found);
+        lies_there.is_some_and(|found| is_it(&found)) && self.fresh(element).is_some_and(|now| is_the_same(element, &now) && is_at(element, &now))
     }
     fn free(&self, work: &Work, at: Point) -> Result<Point> {
         self.to_front(work, Some(at))?;
@@ -1312,17 +1324,8 @@ impl Hand {
     /// Whether what is dropped at `at` lands in this control: it still stands there, and what lies at that place is the control
     /// itself or a mere part of it, like the words in a row.
     fn lands_in(&self, work: &Work, end: &Element, at: Point) -> std::result::Result<(), &'static str> {
-        let is_part = |found: &Element| {
-            let (inner, outer) = (found.frame, end.frame);
-            let is_inside =
-                inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height;
-            is_inside
-                && matches!(found.role, Role::Cell | Role::Text | Role::Image | Role::Heading | Role::SeenText)
-                && found.leads_to.is_empty()
-                && found.file.is_none()
-        };
         // Some apps say nothing about a place. Then the control itself has to do.
-        let is_free = self.reader.at_surely(&work.app, at).is_ok_and(|found| found.is_none_or(|found| is_the_same(end, &found) || is_part(&found)));
+        let is_free = self.reader.at_surely(&work.app, at).is_ok_and(|found| found.is_none_or(|found| is_the_same(end, &found) || is_part_of(end, &found)));
         let stands = self.fresh(end).is_some_and(|now| is_the_same(end, &now) && is_at(end, &now));
         if self.around.owner_at(at) != Some(work.app.pid) {
             Err("check: another app owns the place it goes to")
@@ -1655,6 +1658,17 @@ fn never(assessment: &Assessment) -> &'static str {
 
 fn same_text(one: &str, other: &str) -> bool {
     one.replace("\r\n", "\n").trim_end() == other.replace("\r\n", "\n").trim_end()
+}
+
+/// A mere part of a control, like the words in a row.
+fn is_part_of(whole: &Element, found: &Element) -> bool {
+    let (inner, outer) = (found.frame, whole.frame);
+    let is_inside =
+        inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height;
+    is_inside
+        && matches!(found.role, Role::Cell | Role::Text | Role::Image | Role::Heading | Role::SeenText)
+        && found.leads_to.is_empty()
+        && found.file.is_none()
 }
 
 /// Everything a control is called and where it belongs, except for its place and what stands in it.

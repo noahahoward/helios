@@ -293,7 +293,8 @@ fn a_card_seen_while_speaking_counts() {
         rig.words(1, "yes, do it", true);
         assert_eq!(rig.orders, [Order::ConfirmOnScreen]);
         rig.orders.clear();
-        assert_eq!(rig.says(2, "yes, do it"), [Order::AddToTask("yes, do it".into())], "the next one is free again");
+        assert_eq!(rig.says(2, "yes, do it"), [], "said twice, and there is nothing left to say yes to");
+        assert_eq!(rig.says(3, "and open my mail"), [Order::AddToTask("and open my mail".into())], "everything else is free again");
     }
 }
 
@@ -1661,6 +1662,23 @@ fn at_a_card(number: u64) -> Rig {
     let mut rig = Rig::new(true);
     rig.control.set_scene(Scene::Consent(number));
     rig
+}
+
+/// Said a moment after the card had been answered already, and "Yes." became an order of its own.
+#[test]
+fn a_yes_right_after_a_card_has_gone_is_no_new_order() {
+    for (words, after, is_order) in [("Yes.", 600, false), ("Yes, please do it", 2000, false), ("Yes.", 9000, true), ("Open my mail", 600, true)] {
+        let mut rig = at_a_card(7);
+        rig.control.set_scene(Scene::Working);
+        rig.control.set_scene(Scene::Idle);
+        rig.sound(QUIET, after);
+        assert_eq!(!rig.says(1, words).is_empty(), is_order, "{words} after {after} ms");
+    }
+    // Helios has asked something meanwhile, and that is what the yes is for.
+    let mut rig = at_a_card(7);
+    rig.control.set_scene(Scene::Question);
+    rig.sound(QUIET, 600);
+    assert!(!rig.says(1, "Yes.").is_empty());
 }
 
 /// The owner decided it: in a talk that began by voice, a yes counts. Whoever can press nothing would be stuck otherwise.

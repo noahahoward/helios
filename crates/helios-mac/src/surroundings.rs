@@ -69,6 +69,14 @@ impl Surroundings for MacSurroundings {
         unsafe { IsSecureEventInputEnabled() != 0 }
     }
 
+    /// By where the program lies: nobody can put anything there, and a name could be borrowed.
+    fn draws_file_pickers(&self, pid: u32) -> bool {
+        const LIES_IN: &str = "/System/Library/Frameworks/AppKit.framework/";
+        const IS: &str = "com.apple.appkit.xpc.openAndSavePanelService";
+        let path = i32::try_from(pid).ok().and_then(crate::caller::path_of);
+        path.is_some_and(|path| path.starts_with(LIES_IN) && path.file_name().is_some_and(|name| name == IS))
+    }
+
     fn owner_at(&self, point: Point) -> Option<u32> {
         let (mut element, mut pid) = (std::ptr::null(), 0);
         // SAFETY: asks the whole screen, so it finds what really lies in front. Both elements are let go once.

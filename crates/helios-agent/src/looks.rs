@@ -114,6 +114,57 @@ pub(crate) fn switches_tabs(wish: &str) -> bool {
         && !has(&["back", "again", "return", "first", "both", "each", "every", "all", "two", "previous", "original", "copy", "into", "from", "compare"])
 }
 
+/// Which file an order to open one is about.
+#[derive(Debug, PartialEq)]
+pub(crate) enum ThatFile {
+    /// "That file", "it", "the note": the one there was to do with last.
+    Last,
+    /// By its name, in single words.
+    Named(Vec<String>),
+}
+
+/// "Okay, now go open that file on my screen". None for everything that says more than that: another app, a second wish, or a no.
+pub(crate) fn opens_a_file(wish: &str) -> Option<ThatFile> {
+    const BEFORE: [&str; 17] =
+        ["okay", "ok", "now", "then", "please", "go", "ahead", "and", "can", "could", "would", "you", "just", "great", "thanks", "alright", "helios"];
+    const AFTER: [&str; 16] = ["please", "now", "for", "me", "on", "in", "my", "the", "screen", "here", "up", "again", "then", "so", "desktop", "thanks"];
+    const KINDS: [&str; 8] = ["file", "note", "document", "text", "list", "one", "picture", "pdf"];
+    let wish = wish.to_lowercase().replace('’', "'");
+    // A second sentence or a second wish is for the model.
+    let wish = wish.trim().trim_end_matches(['.', '!', '?']);
+    let all: Vec<&str> = wish.split(|sign: char| !sign.is_alphanumeric() && sign != '\'').filter(|word| !word.is_empty()).collect();
+    let start = all.iter().position(|word| !BEFORE.contains(word))?;
+    let rest = match &all[start..] {
+        ["open", "up", rest @ ..] | ["open", rest @ ..] => rest,
+        ["show", "me", rest @ ..] | ["pull", "up", rest @ ..] | ["bring", "up", rest @ ..] => rest,
+        _ => return None,
+    };
+    let (is_pointed, rest) = match rest {
+        ["that" | "this" | "it", rest @ ..] => (true, rest),
+        ["the" | "my", rest @ ..] => (false, rest),
+        _ => return None,
+    };
+    let end = rest.iter().rposition(|word| !AFTER.contains(word)).map_or(0, |last| last + 1);
+    // "In Preview" says more than where the user looks.
+    let (named, said_after) = rest.split_at(end);
+    let place = said_after.join(" ");
+    if !["", "please", "now", "again", "up", "here", "for me", "then"].contains(&place.as_str())
+        && !said_after.iter().any(|word| matches!(*word, "screen" | "desktop" | "me" | "please" | "here"))
+    {
+        return None;
+    }
+    match named {
+        [] if is_pointed => Some(ThatFile::Last),
+        [kind] if KINDS.contains(kind) => Some(ThatFile::Last),
+        ["text" | "new", "file"] if is_pointed => Some(ThatFile::Last),
+        [] => None,
+        // "That file in Preview", "it and read it to me".
+        _ if is_pointed => None,
+        [name @ .., "file" | "note" | "document"] if !name.is_empty() => Some(ThatFile::Named(name.iter().map(|word| word.to_string()).collect())),
+        name => Some(ThatFile::Named(name.iter().map(|word| word.to_string()).collect())),
+    }
+}
+
 /// What sends something off for good, as people say it.
 const SENDS_OFF: [&str; 11] = ["send", "submit", "order", "buy", "pay", "post", "publish", "book", "purchase", "place", "checkout"];
 
@@ -773,6 +824,30 @@ pub(crate) fn speaks_of_the_screen(answer: &str, app: &App) -> bool {
 mod tests {
     use super::*;
     use helios_platform::AppId;
+
+    #[test]
+    fn knows_an_order_to_open_a_file_that_is_known() {
+        let named = |words: &str| Some(ThatFile::Named(words.split(' ').map(String::from).collect()));
+        for (wish, what) in [
+            ("Okay, now go open that file in my screen.", Some(ThatFile::Last)),
+            ("open it", Some(ThatFile::Last)),
+            ("can you open the note for me please?", Some(ThatFile::Last)),
+            ("show me that file", Some(ThatFile::Last)),
+            ("pull up the document", Some(ThatFile::Last)),
+            ("open the shopping list", named("shopping list")),
+            ("open my tax return 2026 file please", named("tax return 2026")),
+            ("open that file in Preview", None),
+            ("open it in TextEdit", None),
+            ("open it and read it to me", None),
+            ("don't open it", None),
+            ("open Safari", None),
+            ("open a new file", None),
+            ("open the", None),
+            ("write it down", None),
+        ] {
+            assert_eq!(opens_a_file(wish), what, "{wish}");
+        }
+    }
 
     #[test]
     fn hears_what_is_not_to_be_sent_off() {
