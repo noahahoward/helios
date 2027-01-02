@@ -479,6 +479,7 @@ fn a_switch_to_another_tab_is_not_taken_back_by_the_same_order() {
         // They want to be back there, or something from each of them.
         ("switch tabs and then go back to the first one", "Cams"),
         ("compare what is in the two tabs", "Cams"),
+        ("switch tabs, take the number and put it into the form in the previous tab", "Cams"),
     ] {
         let rounds = [in_one_go("Switched.", &[&click("Cats")], "look"), in_one_go("Switched.", &[&click("Cams")], "done"), claims("It is so.", "done")];
         let rounds: Vec<&str> = rounds.iter().map(String::as_str).collect();
@@ -495,6 +496,35 @@ fn a_switch_to_another_tab_is_not_taken_back_by_the_same_order() {
         let title = b.screen.world().tree.window.as_ref().unwrap().title.clone();
         assert_eq!(title, ends_at, "{wish}");
     }
+}
+
+/// What was planned for the tab that is not gone back to is not done in the one that is in front.
+#[test]
+fn what_was_meant_for_the_other_tab_is_not_done_in_this_one() {
+    let tab = |title: &str, at: u16, is_on: bool| {
+        let states = if is_on { vec![Is::Selected] } else { vec![] };
+        Element { states, actions: vec![helios_platform::Action::Press], ..control(Role::Tab, title, at) }
+    };
+    let click = |label: &str| format!(r#"{{"do":"click","label":"{label}"}}"#);
+    let rounds = [
+        in_one_go("Switched.", &[&click("Cats")], "look"),
+        in_one_go("Helped.", &[&click("Cams"), &click("Help")], "done"),
+        in_one_go("It is done.", &[], "done"),
+    ];
+    let rounds: Vec<&str> = rounds.iter().map(String::as_str).collect();
+    let page = on("https://films.example/", vec![control(Role::Button, "Help", 5)]);
+    let b = plans("work-tab-meant", [vec![tab("Cams", 0, true), tab("Cats", 1, false)], page].concat(), &rounds);
+    b.screen.on_press("Cats", |world| {
+        world.find("Cats").unwrap().states = vec![Is::Selected];
+        world.find("Cams").unwrap().states.clear();
+        world.tree.window.as_mut().unwrap().title = "Cats".into();
+    });
+    agrees(&b, crate::Answer::Once);
+    let end = from_here(&b, "switch tabs");
+    let log = b.screen.log();
+    assert!(!log.iter().any(|line| line.contains("help")), "{log:?}");
+    assert!(b.asked()[2].contains("the user wants to be in this tab"), "{}", b.asked()[2]);
+    assert!(matches!(end, Phase::Done(_)), "{end:?}");
 }
 
 /// The app was killed right after the text had been written and seen there. Whoever reads "done" would look for the text in vain.

@@ -111,7 +111,7 @@ pub(crate) fn switches_tabs(wish: &str) -> bool {
     let has = |all: &[&str]| said.iter().any(|word| all.contains(word));
     has(&["switch", "switching", "change", "swap"])
         && has(&["tab", "tabs"])
-        && !has(&["back", "again", "return", "first", "both", "each", "every", "all", "two"])
+        && !has(&["back", "again", "return", "first", "both", "each", "every", "all", "two", "previous", "original", "copy", "into", "from", "compare"])
 }
 
 /// What sends something off for good, as people say it.

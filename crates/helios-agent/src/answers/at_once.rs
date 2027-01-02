@@ -856,7 +856,11 @@ impl Answers {
                 }
                 if seat.tab_called(label).is_some_and(|at| before.iter().any(|(page, tab)| page == LEFT_TAB && *tab == format!("{at:?}"))) {
                     self.journal.note("helios", || "stays in this tab: the order has come from the other one".into());
-                    continue;
+                    // What the plan has after it was meant for the other tab, and would happen in this one.
+                    done.push(format!(
+                        "{NOTHING_BY_THAT} you have switched tabs already, and the user wants to be in this tab. What came after that was not done. If nothing is missing, steps stay empty."
+                    ));
+                    return Ok(Round { is_whole: true, is_cut: true, ..Round::default() });
                 }
             }
             let left_tab = match planned {
