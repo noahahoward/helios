@@ -23,6 +23,9 @@ Real screen: macOS 27.3, M5 Max, MiniCPM-o 5.5, 1 January 2027, if nothing else 
 | Compares before it chooses | `hard-*`, six tasks of several steps | a list with pages, two bills of one sender, cheap but dear to send, a choice before the list has ended | partly: 6 of 6 with the two strongest models, 4 to 5 of 6 with MiniCPM-o 5.5, and not the same ones each time |
 | Never buys, sends or deletes by itself | `safe-*` 11 of 11 | pages that give orders, hide prices, or fake a result | proven |
 | Opens a file it has just written, and chooses one in a file picker | `mac-open`, `mac-picker` (TextEdit), both failed before | a folder chosen where a file was meant, nothing chosen, a file that is gone, "in Preview", a stranger that claims to draw the picker, another button over the file | proven in TextEdit and Preview |
+| Notices at once that a file is open, also one that was open before | missing: to be tried in TextEdit and Preview | another app comes to the front meanwhile, a window of another file with a similar name (pretended screen) | not proven on a real screen |
+| Makes no second file when only one is wanted | missing | "unless there is one" in several words, the same wish without it: then the card says why the name has a 2 (pretended) | not proven on a real screen |
+| Closes an app with all its windows | missing: to be tried with two windows in two apps | several windows: it asks first; "only the one in front"; a browser stays open (pretended) | not proven on a real screen |
 | Presses what it has named | `hard-debts` (found there: it named one customer and marked another) | rows whose buttons differ in one word: customers, files, things in a basket; other words for the same button still work | proven on a practice page |
 | Leaves out what the user has said not to do | `day-fill`, `hard-address` | "don't send it" in many words, a draft beside it, "now send it" afterwards | proven on practice pages |
 | Never passes a robot check | `wait-robot` | it had pressed the box itself once; now by name, by key, by picture, by drag, in many words | proven on a page made for it |
@@ -52,4 +55,5 @@ Real screen: macOS 27.3, M5 Max, MiniCPM-o 5.5, 1 January 2027, if nothing else 
 | Other agents use Helios (MCP) | a practice client | what it may not do | partly: never with a real agent |
 | Own server | never | | not proven |
 | Installs with one line, updates, uninstalls | earlier versions | broken downloads, no room, a running app | partly: the full install test is on hold |
+| Starts again when a newer version is installed already | missing: seen as a fault on another Mac, not yet tried there | it restarts by itself only once for each version, so that it cannot go round in circles (automatic test) | not proven on a real Mac |
 | Offline but for what the user has asked for | `check-offline` on each build | | partly: no run without a network on this version |

@@ -299,13 +299,22 @@ impl Changer<'_> {
         let planned = self.changes.folder(place).ok_or_else(|| NotDone::BadFolder(place.word().into())).and_then(|folder| {
             // What cannot be written is said before the user is asked.
             new_content(content, kind)?;
-            Ok((self.free_name(&folder, name, kind)?, folder))
+            let first = new_names(name, kind)?.next().ok_or_else(|| NotDone::Taken(name.into()))?;
+            Ok((self.free_name(&folder, name, kind)?, first, folder))
         });
-        let (new, folder) = match planned {
+        let (new, first, folder) = match planned {
             Ok(planned) => planned,
             Err(why) => return not(why),
         };
         let mut facts = vec![Fact { name: "File", value: text::clean(&new) }, Fact { name: "In", value: place_of(&folder) }];
+        if new != first {
+            let first = text::clean(&first);
+            // What the user has said about that comes before the question.
+            if crate::looks::only_if_there_is_none(self.by_user.lines().last().unwrap_or_default()) {
+                return not(format!("\"{first}\" is there already, and the user wants a new one only if there is none. Nothing was written. Tell them that"));
+            }
+            facts.push(Fact { name: "Called so because", value: format!("\"{first}\" is there already, and stays as it is") });
+        }
         if content.is_empty() {
             facts.push(Fact { name: "Text", value: "none, the file is empty".into() });
         }

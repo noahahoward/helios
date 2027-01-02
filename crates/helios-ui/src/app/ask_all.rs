@@ -220,7 +220,7 @@ impl App {
         }
     }
 
-    fn start_again(&self) {
+    pub(super) fn start_again(&self) {
         if !self.may_quit() {
             return;
         }

@@ -123,6 +123,8 @@ pub enum State {
     Updating(News, Progress),
     /// It lies ready. `install` ends this Helios and opens the new one.
     Built(News),
+    /// A newer one lies in the place of this app already, and this one goes on running all the same: it only has to start again.
+    Replaced(String),
     /// Looking or updating did not work, and why. Helios is still what it was.
     Failed(Option<News>, String),
 }
@@ -166,8 +168,25 @@ impl Updater {
         self.running.is_some()
     }
 
+    /// The version of the app as it lies on the disk. Somebody may have put a newer one there while this one was running.
+    fn on_the_disk(&self) -> Option<String> {
+        let list = fs::read_to_string(self.app.join("Contents/Info.plist")).ok()?;
+        let after = list.split_once("<key>CFBundleShortVersionString</key>")?.1;
+        let (version, _) = after.split_once("<string>")?.1.split_once("</string>")?;
+        numbers(version).map(|_| version.trim().to_string())
+    }
+    /// True if there is nothing to fetch, because the new one is there and only has to be started.
+    fn is_replaced(&mut self) -> bool {
+        let there = self.on_the_disk().filter(|there| is_newer(there, &self.here));
+        let is_so = there.is_some();
+        if let Some(there) = there {
+            self.state = State::Replaced(there);
+        }
+        is_so
+    }
+
     pub fn look(&mut self) {
-        if !self.is_busy() {
+        if !self.is_busy() && !self.is_replaced() {
             self.start("check", State::Looking);
         }
     }
@@ -175,8 +194,8 @@ impl Updater {
     /// Builds what has been found. This app is not touched.
     pub fn update(&mut self) {
         let (State::Ready(news) | State::Failed(Some(news), _)) = &self.state else { return };
-        if !self.is_busy() {
-            let news = news.clone();
+        let news = news.clone();
+        if !self.is_busy() && !self.is_replaced() {
             self.start("build", State::Updating(news, Progress::default()));
         }
     }

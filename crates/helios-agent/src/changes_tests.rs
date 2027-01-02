@@ -461,3 +461,99 @@ fn an_order_for_something_else_opens_no_file_by_itself() {
     from_here(&b, "open that file");
     assert!(b.screen.log().iter().all(|line| !line.starts_with("open file")));
 }
+
+/// "Unless there is already one", and a card came up for "shopping list 2". Nobody had said why it was a second one.
+#[test]
+fn a_note_that_is_only_wanted_if_there_is_none_is_not_written_twice() {
+    let there = ["Desktop/shopping list.txt"];
+    for (number, wish) in [
+        "write a note with milk and bread and save it on my desktop, unless there is already one",
+        "write a shopping list with milk and bread on my desktop if there isn't one yet",
+        "write a text file called shopping list on the desktop, but only if it doesn't exist already",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (b, home) = bench(&format!("write-unless-{number}"), &[WRITE, &claims("There is one already.", "not done")], &there);
+        let seen = cards(&b, crate::Answer::Once, || ());
+        from_here(&b, wish);
+        assert_eq!((home.names("Desktop"), lock(&seen).len()), (vec!["shopping list.txt".to_string()], 0), "{wish}");
+        assert!(b.asked()[1].contains("is there already"), "{}", b.asked()[1]);
+        // With none there it is written like any other.
+        let (b, home) = bench(&format!("write-unless-none-{number}"), &[WRITE, &claims("It is written.", "done")], &[]);
+        cards(&b, crate::Answer::Once, || ());
+        from_here(&b, wish);
+        assert_eq!(home.names("Desktop"), ["shopping list.txt"], "{wish}");
+    }
+    // Without such words a second one is made, and the card says why it is called so.
+    let (b, home) = bench("write-second", &[WRITE, &claims("It is written.", "done")], &there);
+    let seen = cards(&b, crate::Answer::Once, || ());
+    from_here(&b, WRITE_WISH);
+    assert_eq!(home.names("Desktop"), ["shopping list 2.txt", "shopping list.txt"]);
+    assert!(lock(&seen)[0].contains("\"shopping list.txt\" is there already"), "{:?}", lock(&seen));
+}
+
+/// It had looked for it and found just this one, and then took the long way, which waited for eight seconds.
+#[test]
+fn that_file_is_also_the_only_one_it_has_just_found() {
+    let found = |names: &[&str]| {
+        let (b, home) = bench(&format!("open-found-{}", names.len()), &[PDFS, &claims("There it is.", "done"), &says("Which one?")], names);
+        from_here(&b, "is there a pdf on my desktop?");
+        let asked = b.asked().len();
+        b.screen.log();
+        b.screen.world().tree.window.as_mut().unwrap().title = "march.pdf".into();
+        let end = from_here(&b, "okay, open that file");
+        let opened: Vec<_> = b.screen.log().into_iter().filter(|line| line.starts_with("open file")).collect();
+        (end, opened, b.asked().len() - asked, home)
+    };
+    let (end, opened, asked, home) = found(&["Desktop/march.pdf"]);
+    assert_eq!((opened, asked), (vec![format!("open file {}", home.0.join("Desktop/march.pdf").display())], 0), "{end:?}");
+    // Of two nobody knows which one is meant.
+    let (_, opened, asked, _) = found(&["Desktop/march.pdf", "Desktop/april.pdf"]);
+    assert!(opened.is_empty() && asked > 0);
+}
+
+/// "Close the text editor", and one of its two windows stayed.
+#[test]
+fn closing_an_app_closes_all_of_it_and_asks_first_if_there_is_more_than_one_window() {
+    use crate::{Asks, Reply};
+    // How many windows there are, what is answered, and whether the app quits without a model.
+    for (number, (app, many, answer, quits)) in [
+        ("TextEdit", Some(1), None, true),
+        ("TextEdit", None, None, true),
+        ("TextEdit", Some(2), Some("yes, all of them"), true),
+        ("Mail", Some(5), Some("no, only the one in front"), false),
+        // All that is open in a browser does not go for that.
+        ("Brave Browser", Some(1), None, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let b = Bench::new(&format!("close-app-{number}"), bold(), &[&says("All right."), &says("All right.")]);
+        let id = AppId(if app == "Brave Browser" { "com.brave.Browser".into() } else { format!("test.{app}") });
+        {
+            let mut world = b.screen.world();
+            (world.tree.app.id, world.tree.app.name) = (id.clone(), app.into());
+            world.front = world.tree.app.clone();
+            world.installed = vec![(id, app.into(), "/Applications/x.app".into())];
+            world.windows_open = many;
+        }
+        let (approvals, questions) = (b.approvals.clone(), Arc::new(Mutex::new(vec![])));
+        let notes = questions.clone();
+        b.approvals.on_change(move || {
+            let Some(card) = approvals.card() else { return };
+            let Asks::Question(question) = &card.asks else { return };
+            lock(&notes).push(question.text.clone());
+            let approvals = approvals.clone();
+            thread::spawn(move || {
+                approvals.shown(card.number);
+                approvals.reply(card.number, Reply::Words(answer.unwrap_or("no").into()));
+            });
+        });
+        from_here(&b, &format!("close {app} on my screen"));
+        let (did, asked) = (b.did(), lock(&questions).clone());
+        assert_eq!(did.contains(&format!("quit {app}")), quits, "{app} {many:?}: {did:?}");
+        assert_eq!(asked.len(), usize::from(answer.is_some()), "{asked:?}");
+        assert!(asked.iter().all(|text| text.contains(&format!("{app} has {} windows open", many.unwrap()))), "{asked:?}");
+    }
+}

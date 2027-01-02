@@ -36,6 +36,8 @@ fn words(state: &State, waits: bool) -> (String, &'static str) {
         State::Updating(news, progress) => (format!("Updating to {}. {}", news.version, progress.stage.words()), ""),
         State::Built(news) if waits => (format!("Version {} is ready. Helios restarts with it as soon as it has nothing to do.", news.version), ""),
         State::Built(news) => (format!("Version {} is ready.", news.version), "Restart now"),
+        State::Replaced(version) if waits => (format!("Version {version} is installed already. Helios restarts with it as soon as it has nothing to do."), ""),
+        State::Replaced(version) => (format!("Version {version} is installed already. Helios only has to restart."), "Restart now"),
         State::Failed(_, why) => (why.clone(), "Try again"),
     }
 }
@@ -127,7 +129,7 @@ impl App {
                 self.update.is_wanted.set(true);
                 self.build_update();
             }
-            State::Built(_) => {
+            State::Built(_) | State::Replaced(_) => {
                 self.update.is_wanted.set(true);
                 self.follow_updates();
             }
@@ -159,6 +161,15 @@ impl App {
             State::Built(_) if may => {
                 if self.is_free() {
                     self.install_update();
+                }
+            }
+            // By itself only once for each version: if it does not come up as the new one, it would start again and again.
+            State::Replaced(version) if self.update.is_wanted.get() || may && self.settings.get(&UPDATE_FAILED) != version => {
+                if self.is_free() {
+                    self.update.is_wanted.set(false);
+                    self.keep(&UPDATE_FAILED, version);
+                    self.update.follows.stop();
+                    self.start_again();
                 }
             }
             State::Failed(Some(News { version, .. }), _) => {

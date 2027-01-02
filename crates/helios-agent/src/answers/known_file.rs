@@ -1,10 +1,7 @@
-//! "Open that file", when it is known which one: the one Helios has just written or moved, or one of those that were found, by its name. It is opened as
+//! "Open that file", when it is known which one: the only one Helios has just written, moved or found, or one of them by its name. It is opened as
 //! itself, in the app the system has for it, like a double click. Nothing is looked for in the app in front: that one is the user's, and something else may
 //! come up in place of their work.
 use super::*;
-
-/// For so long "that file" is the one that was written or moved last.
-const STILL_MEANT: Duration = Duration::from_secs(600);
 
 impl Answers {
     /// None: this is no such order, or nobody can be sure which file is meant. Then it goes the way of every other.
@@ -39,19 +36,7 @@ impl Answers {
 
     fn known_file(&self, what: &looks::ThatFile) -> Option<helios_platform::files::File> {
         match what {
-            looks::ThatFile::Last => {
-                lock(&self.changed_at).filter(|at| at.elapsed() < STILL_MEANT)?;
-                match &*lock(&self.changed) {
-                    Some(Done::Wrote(file)) => Some(file.clone()),
-                    // Of several nobody knows which one is meant.
-                    Some(Done::Moved { plan, .. }) if plan.steps.len() == 1 => {
-                        let talk = lock(&self.talk);
-                        let numbers = talk.shelf.numbers();
-                        numbers.iter().filter_map(|number| talk.shelf.get(*number)).find(|file| file.path == plan.steps[0].to).cloned()
-                    }
-                    _ => None,
-                }
-            }
+            looks::ThatFile::Last => lock(&self.talk).shelf.newest().cloned(),
             looks::ThatFile::Named(words) => {
                 let talk = lock(&self.talk);
                 let numbers = talk.shelf.numbers();

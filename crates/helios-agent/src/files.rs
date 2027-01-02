@@ -43,6 +43,8 @@ impl Use {
 pub(crate) struct Shelf {
     known: Vec<(usize, File)>,
     last: usize,
+    /// Those of the last search or the last change.
+    newest: Vec<usize>,
 }
 impl Shelf {
     pub fn numbers(&self) -> Vec<usize> {
@@ -55,6 +57,14 @@ impl Shelf {
     pub fn known_names(&self) -> String {
         let line = |(number, file): &(usize, File)| format!("f{number} \"{}\" in {}", text::clean(&file.name()), text::clean(&folder(file)));
         self.known[self.known.len().saturating_sub(MOST)..].iter().map(line).collect::<Vec<_>>().join("\n")
+    }
+    /// A search or a change begins. What is kept from now on is what there was to do with last.
+    pub fn begin(&mut self) {
+        self.newest.clear();
+    }
+    /// "That file", if there was just one.
+    pub fn newest(&self) -> Option<&File> {
+        if let [number] = self.newest[..] { self.get(number) } else { None }
     }
     /// Those that are folders, by their names.
     pub fn folders(&self) -> impl Iterator<Item = &File> {
@@ -74,9 +84,12 @@ impl Shelf {
     pub fn keep(&mut self, file: File) -> usize {
         if let Some((number, known)) = self.known.iter_mut().find(|(_, known)| known.path == file.path && known.which == file.which) {
             *known = file;
-            return *number;
+            let number = *number;
+            self.newest.push(number);
+            return number;
         }
         self.last += 1;
+        self.newest.push(self.last);
         self.known.push((self.last, file));
         let surplus = self.known.len().saturating_sub(MOST_KNOWN);
         self.known.drain(..surplus);
@@ -235,6 +248,7 @@ pub(crate) fn find(
         }
     }
     let is_there = !found.files.is_empty();
+    shelf.begin();
     if is_there && lines.is_empty() {
         lines.push("Found, the newest first:".into());
     }

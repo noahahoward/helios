@@ -753,15 +753,42 @@ pub(crate) fn wants_the_marks_gone(wish: &str) -> bool {
     )
 }
 
-/// "Quit Spotify", and "close System Settings", which has one window only. Closing any other app may mean only a window of it.
-pub(crate) fn quits(wish: &str, find: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+/// "Yes", "all of them", "yes, close everything". Everything else is no yes to all of it.
+pub(crate) fn says_all(words_said: &str) -> bool {
+    let said = words_said.to_lowercase();
+    let has = |any: &[&str]| words(&said).any(|word| any.contains(&word));
+    has(&["yes", "yeah", "yep", "sure", "all", "everything", "both"]) && !has(&["no", "not", "only", "just", "don", "dont", "front", "one"])
+}
+
+/// "Unless there is already one", "if there isn't one yet", "only if it doesn't exist".
+pub(crate) fn only_if_there_is_none(wish: &str) -> bool {
+    let wish = wish.to_lowercase().replace('’', "'");
+    let said: Vec<_> = wish.split(|sign: char| !sign.is_alphanumeric() && sign != '\'').filter(|word| !word.is_empty()).collect();
+    let after = |word: &str| said.iter().position(|one| *one == word).map(|at| &said[at + 1..]);
+    let is_there = |rest: &[&str]| rest.iter().any(|word| matches!(*word, "there" | "there's" | "exists" | "exist" | "have" | "already" | "got"));
+    let is_not =
+        |rest: &[&str]| rest.iter().any(|word| matches!(*word, "no" | "not" | "none" | "isn't" | "doesn't" | "don't" | "isnt" | "doesnt" | "dont" | "haven't"));
+    after("unless").is_some_and(is_there) || after("if").is_some_and(|rest| is_there(rest) && is_not(rest))
+}
+
+/// "Quit Spotify", "close the text editor on my screen". Whoever names the app wants it gone, with all its windows: the system asks by itself about what is
+/// not saved. With whether it was said as "close": a browser is not quit for that, with everything that is open in it.
+pub(crate) fn quits(wish: &str, find: &dyn Fn(&str) -> Option<String>) -> Option<(String, bool)> {
     let wish = wish.to_lowercase().replace(" and ", ". ").replace(" then ", ". ").replace([',', ';', '!', '?', '\n'], ". ");
     wish.split('.').find_map(|part| {
-        let all: Vec<_> = part.split_whitespace().skip_while(|word| matches!(*word, "please" | "can" | "could" | "you" | "now" | "then" | "ok")).collect();
+        let all: Vec<_> =
+            part.split_whitespace().skip_while(|word| matches!(*word, "please" | "can" | "could" | "you" | "now" | "then" | "ok" | "okay")).collect();
         let (verb, name) = all.split_first()?;
-        let name = name.iter().filter(|word| !matches!(**word, "the" | "app" | "please")).copied().collect::<Vec<_>>().join(" ");
+        // "On my screen" is where they look.
+        let end = name.iter().position(|word| matches!(*word, "on" | "in" | "from")).filter(|at| name[at + 1..].contains(&"screen")).unwrap_or(name.len());
+        let name = name[..end]
+            .iter()
+            .filter(|word| !matches!(**word, "the" | "app" | "please" | "my" | "down" | "program" | "now"))
+            .copied()
+            .collect::<Vec<_>>()
+            .join(" ");
         let app = find(&name).filter(|_| matches!(*verb, "quit" | "exit" | "close"))?;
-        (*verb != "close" || app == "System Settings").then_some(app)
+        Some((app, *verb == "close"))
     })
 }
 
@@ -846,6 +873,33 @@ mod tests {
             ("write it down", None),
         ] {
             assert_eq!(opens_a_file(wish), what, "{wish}");
+        }
+    }
+
+    #[test]
+    fn hears_that_a_second_one_is_not_wanted() {
+        for said in [
+            "write a note, unless there is already one",
+            "make one if there isn't one yet",
+            "only if it doesn't exist already",
+            "if I don't have one",
+            "unless it exists",
+        ] {
+            assert!(only_if_there_is_none(said), "{said}");
+        }
+        for said in ["write a note with milk and eggs", "tell me if there is one already", "write down what to do if it rains", "ask me unless I say so"] {
+            assert!(!only_if_there_is_none(said), "{said}");
+        }
+        for (said, all) in [
+            ("yes", true),
+            ("Yes, all of them.", true),
+            ("everything", true),
+            ("no", false),
+            ("only the one in front", false),
+            ("no, just this one", false),
+            ("what?", false),
+        ] {
+            assert_eq!(says_all(said), all, "{said}");
         }
     }
 
@@ -1189,11 +1243,15 @@ mod tests {
 
     /// A real conversation: "can you open Helios", "go to settings", and it opened those of the Mac. Then it said that there was no app called Helios settings.
     #[test]
-    fn quitting_needs_a_whole_app_and_closing_may_mean_a_window() {
+    fn quitting_and_closing_need_a_whole_app() {
         let find = |name: &str| ["System Settings", "Spotify"].iter().find(|app| app.to_lowercase() == name).map(|app| app.to_string());
-        assert_eq!(quits("Not system settings. Close system settings and go to Helios settings.", &find).as_deref(), Some("System Settings"));
-        assert_eq!(quits("please quit Spotify", &find).as_deref(), Some("Spotify"));
-        for wish in ["close Spotify", "close the window", "quit complaining", "don't quit Spotify"] {
+        let is = |wish: &str| quits(wish, &find);
+        assert_eq!(is("Not system settings. Close system settings and go to Helios settings."), Some(("System Settings".into(), true)));
+        assert_eq!(is("please quit Spotify"), Some(("Spotify".into(), false)));
+        for wish in ["close Spotify", "Close the Spotify app on my screen.", "okay now close Spotify please"] {
+            assert_eq!(is(wish), Some(("Spotify".into(), true)), "{wish}");
+        }
+        for wish in ["close the window", "close the Spotify window", "close the tab", "quit complaining", "don't quit Spotify"] {
             assert_eq!(quits(wish, &find), None, "{wish}");
         }
     }

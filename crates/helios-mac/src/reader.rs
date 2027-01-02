@@ -1578,6 +1578,10 @@ impl ScreenReader for MacReader {
         until_it_stands(|| self.read_once(app, limits), || crate::apps::runs(app))
     }
 
+    fn windows(&self, app: &App) -> Option<usize> {
+        Ax::app(app.pid)?.count("AXWindows").and_then(|count| usize::try_from(count).ok())
+    }
+
     fn document(&self, app: &App) -> Option<std::path::PathBuf> {
         let [window] = Ax::app(app.pid)?.ask(["AXFocusedWindow"]).ok()?;
         let [document] = ax(&window)?.ask(["AXDocument"]).ok()?;

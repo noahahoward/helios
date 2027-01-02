@@ -185,6 +185,10 @@ pub trait ScreenReader: Send + Sync {
     fn document(&self, _app: &App) -> Option<std::path::PathBuf> {
         None
     }
+    /// How many windows it has open. None if it does not say.
+    fn windows(&self, _app: &App) -> Option<usize> {
+        None
+    }
     /// Whether the app answers questions at all. One that hangs does not, and takes no clicks and keys either. The system has a sign of its own for that, but
     /// tells it to nobody. Takes a quarter of a second at most.
     fn answers(&self, _app: &App) -> bool {

@@ -121,3 +121,45 @@ fn asks_once_whether_it_may() {
     b.app.command(Command::Updates);
     assert!(b.desk.take_log().iter().any(|line| line.ends_with("/releases")));
 }
+
+/// Seen on the computer of somebody who tries Helios: 0.33.0 lay there, 0.28.0 was running and said that there is nothing newer than 0.33.0.
+#[test]
+fn a_newer_one_that_is_installed_already_only_has_to_be_started() {
+    let restarts = |b: &Bench| b.desk.take_log().iter().filter(|line| *line == "restart").count();
+    let lies_there = |b: &Bench, version: &str| {
+        let list = format!("<plist><dict><key>CFBundleShortVersionString</key>\n<string>{version}</string></dict></plist>");
+        std::fs::write(b.folder.join("Helios.app/Contents/Info.plist"), list).unwrap();
+    };
+    // On request.
+    let b = with("update-replaced", WORKS, |_| ());
+    lies_there(&b, "1.5.0");
+    b.app.command(Command::Updates);
+    let settings = b.app.windows.borrow().settings.as_ref().unwrap().clone_strong();
+    b.follow_until("noticed", |b| b.update_state() == State::Replaced("1.5.0".into()));
+    assert_eq!(
+        (settings.get_update_detail().as_str(), settings.get_update_button().as_str()),
+        ("Version 1.5.0 is installed already. Helios only has to restart.", "Restart now")
+    );
+    assert_eq!((restarts(&b), b.asked().len()), (0, 0), "nothing without a yes, and nothing is fetched");
+    settings.invoke_press_update();
+    b.follow_until("started again", |b| restarts(b) == 1);
+    // By itself, and only once for each version.
+    let b = with("update-replaced-auto", WORKS, |settings| settings.set(&AUTO_UPDATE, &true).unwrap());
+    lies_there(&b, "1.5.0");
+    for times in [1, 0] {
+        b.app.look_for_updates();
+        for _ in 0..3 {
+            b.app.follow_update();
+            b.turn();
+        }
+        assert_eq!(restarts(&b), times);
+    }
+    // The same or an older one is no reason.
+    for version in ["1.0.0", "0.9.0", "nonsense"] {
+        let b = with(&format!("update-same-{version}"), WORKS, |_| ());
+        lies_there(&b, version);
+        b.app.look_for_updates();
+        b.follow_until("looked", |b| matches!(b.update_state(), State::Ready(_)));
+        assert_eq!(restarts(&b), 0, "{version}");
+    }
+}

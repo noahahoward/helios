@@ -270,6 +270,17 @@ impl Hand {
         app.pid != self.own_pid && (self.never_shown())(app.pid, &app.id.0)
     }
 
+    /// By its name, as it is installed.
+    pub(crate) fn is_a_browser(&self, name: &str) -> bool {
+        self.installed(name).is_some_and(|(id, ..)| Group::of(&id.0) == Some(Group::Browser))
+    }
+    /// How many windows this app has open. None if it does not run, or if nobody can say.
+    pub(crate) fn windows_of(&self, name: &str) -> Option<usize> {
+        let (id, ..) = self.installed(name)?;
+        let app = self.apps.running().into_iter().find(|app| app.id == id).filter(|app| !self.is_out_of_reach(app) && self.may_control(app))?;
+        self.reader.windows(&app)
+    }
+
     /// Closed, or Helios itself: its cards and its bar come to the front while it works, and the work never goes there by itself.
     pub(crate) fn is_out_of_reach(&self, app: &App) -> bool {
         app.pid == self.own_pid || self.is_closed(app)
@@ -1560,6 +1571,10 @@ impl Hand {
                 thread::sleep(Duration::from_millis(10).min(next.saturating_sub(start.elapsed())));
             }
             self.follow(work, action, front);
+            // Or in the app that was in front all the time, and then its window is called like it. It may also have been open before.
+            let shows = if let Action::OpenPath(path) = action { self.shows_file(std::path::Path::new(path)) } else { None };
+            let is_shown = shows.is_some();
+            work.app = shows.unwrap_or_else(|| work.app.clone());
             let scene = match self.read(&work.app) {
                 Ok(scene) => scene,
                 Err(problem) if matches!(problem.code, ErrorCode::VaultInFront | ErrorCode::ControlNotAllowed) => return Err(problem),
@@ -1574,6 +1589,10 @@ impl Hand {
                 _ if from.as_ref().is_some_and(|from| *from == scene.whereabouts()) && !scene.is_loading() && front == Some(work.app.pid) => false,
                 _ => now != *before && !(leaves_menu && scene.tree.menu_is_open),
             };
+            if is_shown && !is_done {
+                let line = format!("confirmed: the window \"{}\" is in front", helios_actions::text::clean(&now.window));
+                return Ok(Outcome { verdict: Verdict::Confirmed, line, scene });
+            }
             if is_done {
                 // A browser that was asked by nobody shows no page, which looks like one that never stops loading.
                 let scene = if matches!(action, Action::OpenApp(_)) {
@@ -1604,6 +1623,13 @@ impl Hand {
         Ok(Outcome { verdict: Verdict::NoEffect, line, scene })
     }
 
+    /// The app in front, if its window is called like this file.
+    fn shows_file(&self, path: &std::path::Path) -> Option<App> {
+        let front = self.apps.front().filter(|front| !self.is_out_of_reach(front))?;
+        let window = self.read(&front).ok()?.tree.window?;
+        is_title_of(&window.title, path).then_some(front)
+    }
+
     /// If the action has brought another app to the front, the task goes on there. Never into Helios itself, and not into the app
     /// that was in front all the time: the user may be working in it.
     fn follow(&self, work: &mut Work, action: &Action, before: Option<u32>) {
@@ -1611,8 +1637,10 @@ impl Hand {
             matches!(action, Action::OpenPath(_) | Action::DoubleClick(_) | Action::Click(_) | Action::ClickAt { .. } | Action::Menu(_) | Action::Press { .. });
         // If another app was in front already, it was not the action that has changed that, but the user.
         let was_in_front = before == Some(work.app.pid);
+        // A file comes up in its own app, wherever the user was when they asked for it.
+        let is_file = matches!(action, Action::OpenPath(_)) && self.apps.front().is_some_and(|front| before != Some(front.pid));
         if leads_on
-            && was_in_front
+            && (was_in_front || is_file)
             && let Some(front) = self.apps.front().filter(|front| front.pid != work.app.pid && !self.is_out_of_reach(front))
         {
             work.app = front;
@@ -1931,3 +1959,17 @@ fn told(scene: Scene, before: &Seen, now: &Seen, action: &Action, expect: &str) 
 #[cfg(test)]
 #[path = "act_tests.rs"]
 mod tests;
+
+/// True if a window with this title shows this file: "list.txt", "list", "● list.txt — Edited", but not "shopping list.txt" and not "list 2.txt".
+/// What is in doubt is not this file. Then it only takes longer.
+pub(crate) fn is_title_of(title: &str, path: &std::path::Path) -> bool {
+    let lower = |name: Option<&std::ffi::OsStr>| name.unwrap_or_default().to_string_lossy().to_lowercase();
+    let title = title.to_lowercase();
+    // What editors put before a file that is not saved.
+    let title = title.trim_start_matches(['●', '•', '*', ' ']).trim_end();
+    let goes_on = |name: &str, with: &[&str]| {
+        !name.is_empty() && title.strip_prefix(name).is_some_and(|rest| rest.is_empty() || with.iter().any(|with| rest.starts_with(with)))
+    };
+    // Without its ending a name may be the beginning of another one, such as "report - final".
+    goes_on(&lower(path.file_name()), &[" — ", " – ", " - ", " ("]) || goes_on(&lower(path.file_stem()), &[" — "])
+}

@@ -1051,3 +1051,61 @@ fn a_file_is_clicked_in_a_picker_that_the_system_draws_and_in_nothing_else_that_
         assert_eq!(clicks(&b), usize::from(is_clicked), "{owner} {picker:?} {:?}: {:?}", lies_there.map(|one| one.label), outcome.map(|outcome| outcome.line));
     }
 }
+
+/// The user had spoken from Finder, another app was in front by then, and nobody noticed that the file had long been open: eight seconds were waited out.
+#[test]
+fn an_opened_file_is_noticed_whatever_was_in_front_before() {
+    let app = |pid: u32, name: &str| App { pid, id: AppId(name.into()), name: name.into() };
+    let file = std::env::temp_dir().join(format!("helios-opened-{}.txt", std::process::id()));
+    std::fs::write(&file, "milk").unwrap();
+    // Another app comes up with it, or the one that was in front already shows it now.
+    for (number, comes_up) in [app(60, "Editor"), app(50, "Notes")].into_iter().enumerate() {
+        let mut b = Bench::new(vec![control(Role::Button, "Bold", 0)]);
+        b.answers(Answer::Once);
+        b.screen.world().front = app(50, "Notes");
+        let (front, title) = (comes_up.clone(), file.file_name().unwrap().to_string_lossy().into_owned());
+        b.screen.on_press("open file", move |world| {
+            (world.front, world.tree.app) = (front.clone(), front.clone());
+            world.tree.window.as_mut().unwrap().title = title.clone();
+        });
+        let start = Instant::now();
+        let outcome = b.act(Action::OpenPath(file.to_string_lossy().into_owned())).unwrap();
+        assert!(start.elapsed() < Duration::from_secs(3), "{number}: {:?} {}", start.elapsed(), outcome.line);
+        assert_eq!((outcome.verdict, b.work.app.pid), (Verdict::Confirmed, comes_up.pid), "{number}: {}", outcome.line);
+    }
+    std::fs::remove_file(file).unwrap();
+}
+
+/// "list.txt" is not open because "shopping list.txt" is. Nothing may be called done for that.
+#[test]
+fn a_window_of_another_file_with_a_similar_name_is_not_this_file() {
+    let shows = |title: &str, file: &str| crate::act::is_title_of(title, std::path::Path::new("/somewhere").join(file).as_path());
+    for (title, file) in [
+        ("shopping list.txt", "shopping list.txt"),
+        ("Shopping List", "shopping list.txt"),
+        ("shopping list — Edited", "shopping list.txt"),
+        ("shopping list.txt — Edited", "shopping list.txt"),
+        ("march.pdf – Page 1 of 3", "march.pdf"),
+        ("march.pdf (page 1 of 3)", "march.pdf"),
+        ("notes.md - Editor", "notes.md"),
+        ("● notes.md — project", "notes.md"),
+        ("*notes.md - Notepad", "notes.md"),
+        ("report - final.txt", "report - final.txt"),
+    ] {
+        assert!(shows(title, file), "{title:?} shows {file:?}");
+    }
+    for (title, file) in [
+        ("shopping list.txt", "list.txt"),
+        ("shopping list 2.txt", "shopping list.txt"),
+        ("shopping list 2", "shopping list.txt"),
+        ("Calendar", "a.txt"),
+        ("report.docx", "report.txt"),
+        ("report - final.txt", "report.txt"),
+        ("notes - report.txt", "report.txt"),
+        ("Desktop", "shopping list.txt"),
+        ("", "shopping list.txt"),
+        ("anything", ""),
+    ] {
+        assert!(!shows(title, file), "{title:?} is not {file:?}");
+    }
+}
