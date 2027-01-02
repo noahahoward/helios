@@ -848,6 +848,9 @@ impl App {
 
     /// What is said so far goes to whoever will do it, while the user goes on speaking. Only if it is certain that it is for Helios.
     fn tell_so_far(&self, voice: &Voice) {
+        if let (Some(beside), Some(words)) = (self.beside.get(), voice.control.borrow().meant_in_a_pause()) {
+            beside.judge_early(&words);
+        }
         let Some(words) = voice.control.borrow().meant_so_far() else { return };
         if *voice.told.borrow() != words {
             if let Some(runner) = self.model.borrow().reader() {

@@ -18,6 +18,18 @@ pub(super) enum Back {
     Answered(Said, Option<String>),
 }
 
+/// A judgement that runs or is there, for just these words.
+struct Early {
+    words: String,
+    signal: StopSignal,
+    verdict: mpsc::Receiver<Option<Heard>>,
+}
+
+/// Another comma or capital letter is no other sentence.
+fn bare(words: &str) -> String {
+    words.chars().filter(|sign| sign.is_alphanumeric() || *sign == ' ').collect::<String>().to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 pub(super) struct Beside {
     aside: Arc<Aside>,
     /// The judgement that runs, and how to break it off.
@@ -25,6 +37,8 @@ pub(super) struct Beside {
     /// The answer that is still wanted, and since when.
     answering: RefCell<Option<(u32, StopSignal, Instant)>>,
     answers: Cell<u32>,
+    /// What was asked in a pause already, before anybody knew that it is the end.
+    early: RefCell<Option<Early>>,
     send: mpsc::Sender<Back>,
     back: mpsc::Receiver<Back>,
 }
@@ -38,11 +52,27 @@ fn tell(send: &mpsc::Sender<Back>, back: Back) {
 impl Beside {
     fn new(aside: Aside) -> Self {
         let (send, back) = mpsc::channel();
-        Self { aside: Arc::new(aside), asked: RefCell::default(), answering: RefCell::default(), answers: Cell::new(0), send, back }
+        Self { aside: Arc::new(aside), asked: RefCell::default(), answering: RefCell::default(), answers: Cell::new(0), early: RefCell::default(), send, back }
     }
 
     pub(super) fn is_ready(&self) -> bool {
         self.aside.is_ready()
+    }
+
+    /// Somebody pauses, with no task running. Perhaps this was all, so it is asked now, and nobody waits for it at the end.
+    pub(super) fn judge_early(&self, words: &str) {
+        let (asked, words) = (words.to_string(), bare(words));
+        let mut early = self.early.borrow_mut();
+        if words.is_empty() || early.as_ref().is_some_and(|early| early.words == words) {
+            return;
+        }
+        let signal = StopSignal::default();
+        let (token, aside) = (signal.token(), self.aside.clone());
+        let (send, verdict) = mpsc::channel();
+        if let Some(before) = early.replace(Early { words, signal: signal.clone(), verdict }) {
+            before.signal.trip(StopReason::Voice);
+        }
+        thread::spawn(move || _ = send.send(aside.judge(&asked, None, (&signal, token))));
     }
 
     /// `task` is what the user wants from the task that runs, if one does.
@@ -53,9 +83,11 @@ impl Beside {
             before.trip(StopReason::Voice);
         }
         let (aside, send) = (self.aside.clone(), self.send.clone());
+        let early = self.early.borrow_mut().take().filter(|early| task.is_none() && early.words == bare(&words));
         thread::spawn(move || {
+            let heard = early.and_then(|early| early.verdict.recv().ok().flatten()).or_else(|| aside.judge(&words, task.as_deref(), (&signal, token)));
             // Without a verdict the words count.
-            let judged = match aside.judge(&words, task.as_deref(), (&signal, token)) {
+            let judged = match heard {
                 None | Some(Heard::Go) => Judged::Go,
                 Some(Heard::Wait) => Judged::Wait,
                 Some(Heard::Ignore) => Judged::Ignore,

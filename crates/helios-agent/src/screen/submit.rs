@@ -60,7 +60,7 @@ fn means_sending_off(label: &str) -> bool {
 }
 
 /// What the address says was searched for.
-fn searched_for(page: &str) -> Option<String> {
+pub(crate) fn searched_for(page: &str) -> Option<String> {
     let (_, _, query) = shortcuts::parts(page)?;
     let value = query.iter().find(|(name, _)| SEARCHED_FOR.contains(name))?.1;
     let value = crate::sites::decoded(value)?.split_whitespace().collect::<Vec<_>>().join(" ");

@@ -1306,6 +1306,22 @@ fn a_request_goes_and_an_unfinished_one_waits() {
     b.until("it runs", |b| b.seen().last() == Some(&("run", "open the browser".into())));
 }
 
+/// Asked in the pause, it is there at the end, and the model is not asked a second time. For other words it is.
+#[test]
+fn what_was_asked_in_the_pause_is_not_asked_again() {
+    for (name, early, asked) in [("early-same", "Open the browser", 1), ("early-other", "open the", 2)] {
+        let b = Bench::known(&format!("voice-{name}")).talking();
+        let judge = Judge::of(&b, name, &[r#"{"heard":"go"}"#, r#"{"heard":"go"}"#]);
+        let beside = b.app.beside.get().unwrap();
+        beside.judge_early(early);
+        beside.judge_early(early);
+        b.until("asked", |_| judge.asked() == 1);
+        b.says("open the browser.");
+        b.until("it runs", |b| b.seen().last() == Some(&("run", "open the browser.".into())));
+        assert_eq!(judge.asked(), asked, "{name}");
+    }
+}
+
 /// For somebody who only listens: what went wrong in everyday words, and never a long silence.
 #[test]
 fn with_simple_words_nobody_is_left_in_silence() {

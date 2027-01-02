@@ -272,7 +272,7 @@ impl Listener for MacListener {
         // Looked at every time: Apple's rule "only on this Mac" holds only if this Mac can do it.
         self.ready()?;
         let Some(recognizer) = self.speaking.borrow().recognizer.clone() else { return Err(Problem::new(ErrorCode::ListeningFailed)) };
-        self.finish();
+        self.finish(std::time::Duration::ZERO);
         let heard = Arc::new(Mutex::new(Heard::default()));
         let news = heard.clone();
         let block = RcBlock::new(move |result: *mut SFSpeechRecognitionResult, error: *mut NSError| {
@@ -320,7 +320,10 @@ impl Listener for MacListener {
         });
     }
 
-    fn finish(&self) {
+    /// It writes all the time.
+    fn pauses(&self) {}
+
+    fn finish(&self, _: std::time::Duration) {
         let Some(running) = self.running.borrow_mut().take() else { return };
         // SAFETY: no more sound follows.
         unsafe { running.request.endAudio() };

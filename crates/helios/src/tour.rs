@@ -924,7 +924,7 @@ pub fn hear() -> Result<(), Box<dyn Error>> {
                 run_main_loop(piece.lasts());
             }
             let end = Instant::now();
-            listener.finish();
+            listener.finish(Duration::ZERO);
             let heard = loop {
                 match wait(&told) {
                     Some(Ok(words)) if !words.is_final => {}

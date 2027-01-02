@@ -144,6 +144,8 @@ struct Utterance {
     above_noise: Option<f32>,
     /// A key was held for it, so it is certainly meant for Helios.
     is_held: bool,
+    /// Nobody has spoken for a moment, and it was asked for what was said so far.
+    pauses: bool,
 }
 
 /// The key that talks is down.
@@ -328,6 +330,11 @@ impl VoiceControl {
         words.map(|words| before.map_or_else(String::new, |before| format!("{} ", before.words)) + &self.own_words.mend(&words))
     }
 
+    /// The same in a pause, which may be the end: whether it is whole can be asked now already.
+    pub fn meant_in_a_pause(&self) -> Option<String> {
+        self.meant_so_far().filter(|_| self.can_judge && self.utterances.last().is_some_and(|one| one.pauses))
+    }
+
     /// The microphone is open or opening, whatever else goes on.
     pub fn is_open(&self) -> bool {
         self.microphone != Microphone::Closed
@@ -381,7 +388,7 @@ impl VoiceControl {
             one.ended = Some(now);
             one.level = self.ear.take_level();
             one.above_noise = one.level.map(|level| self.ear.above_noise(level));
-            self.listener.finish();
+            self.listener.finish(self.ear.silent());
         }
         if held.opened {
             self.microphone = Microphone::Closed;
@@ -672,7 +679,11 @@ impl VoiceControl {
             one.ended = Some(now);
             one.level = self.ear.take_level();
             one.above_noise = one.level.map(|level| self.ear.above_noise(level));
-            self.listener.finish();
+            self.listener.finish(self.ear.silent());
+        } else if self.ear.silent() < PAUSE_LOOKED_AT {
+            one.pauses = false;
+        } else if is_judged && !std::mem::replace(&mut one.pauses, true) {
+            self.listener.pauses();
         }
         None
     }
@@ -691,6 +702,7 @@ impl VoiceControl {
         }
         self.utterances.push(Utterance {
             is_held: self.held.is_some(),
+            pauses: false,
             number: self.number,
             began,
             last: now,

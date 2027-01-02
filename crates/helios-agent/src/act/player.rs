@@ -66,6 +66,12 @@ pub(crate) fn runs_here(elements: &[Element]) -> bool {
     time_line(elements).is_some() && what_plays(elements).is_some()
 }
 
+/// A film or a song that does not run: it has a time line, and what it offers is to play.
+pub(crate) fn stands_here(elements: &[Element]) -> bool {
+    let plays = |element: &Element| element.role == Role::Button && crate::screen::is_button(&element.label, "play");
+    time_line(elements).is_some() && what_plays(elements).is_none() && elements.iter().any(plays)
+}
+
 /// Goes from the frame that is shown to this one. `shown` waits until the player stands still. `press` is told whether to go forward and how often, and
 /// says false if it may not.
 fn steps_to(wanted: u64, shown: &dyn Fn() -> Result<Option<u64>>, press: &dyn Fn(bool, u8) -> Result<bool>) -> Result<Stands> {

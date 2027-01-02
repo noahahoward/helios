@@ -131,7 +131,8 @@ impl Listener for FakeVoice {
         Ok(())
     }
     fn hear(&self, _: &Clip) {}
-    fn finish(&self) {}
+    fn pauses(&self) {}
+    fn finish(&self, _: std::time::Duration) {}
     fn cancel(&self) {}
 }
 

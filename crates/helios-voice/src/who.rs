@@ -324,12 +324,16 @@ impl Listener for Knowing {
         self.inside.hear(clip);
     }
 
-    fn finish(&self) {
+    fn pauses(&self) {
+        self.inside.pauses();
+    }
+
+    fn finish(&self, silent: std::time::Duration) {
         // While it is written down, so that nobody waits for this.
         if let Some(sentence) = self.now.take() {
             thread::spawn(move || sentence.who());
         }
-        self.inside.finish();
+        self.inside.finish(silent);
     }
 
     fn cancel(&self) {
@@ -351,7 +355,7 @@ mod tests {
         listener.begin(1, Arc::new(move |_, words| send.send(words.unwrap()).unwrap())).unwrap();
         listener.hear(&Clip { rate: 48_000, samples: vec![0.1; 48_000] });
         voice.understands("open", false);
-        listener.finish();
+        listener.finish(std::time::Duration::ZERO);
         voice.understands("open Finder", true);
         let next = || told.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
         [next(), next()].map(|words| (words.text, words.is_final, words.by)).to_vec()

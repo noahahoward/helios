@@ -46,7 +46,7 @@ fn main() {
         assert_eq!(MacSound::default().open(Arc::new(|_| panic!("nothing was opened"))).unwrap_err().code, ErrorCode::MicrophoneNotAllowed);
     }
     listener.hear(&short);
-    listener.finish();
+    listener.finish(std::time::Duration::ZERO);
     listener.cancel();
     assert_eq!(MacListener::new("tlh").works_here(), None, "nobody dictates in Klingon");
     println!("voice: ok, microphone and dictation allowed: {allowed:?}, works without the internet: {:?}", listener.works_here());

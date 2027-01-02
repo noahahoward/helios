@@ -61,7 +61,10 @@ impl Listener for Part {
     fn hear(&self, clip: &Clip) {
         *self.0.heard.lock().unwrap() += clip.lasts().as_millis();
     }
-    fn finish(&self) {
+    fn pauses(&self) {
+        self.0.note("pauses");
+    }
+    fn finish(&self, _: Duration) {
         self.0.note("finish");
     }
     fn cancel(&self) {
@@ -796,6 +799,23 @@ fn a_sentence_ends_sooner_where_a_model_can_say_whether_it_is_whole() {
         rig.sound(QUIET, 40);
         assert!(rig.log().contains(&"finish".into()), "{can_judge} {patience:?} {scene:?}: too late");
     }
+}
+
+/// In the pause already it is written down and asked, once for each pause.
+#[test]
+fn a_pause_is_looked_at_before_the_sentence_counts_as_over() {
+    let mut rig = judging();
+    rig.sound(VOICE, 400);
+    rig.words(1, "open the", false);
+    rig.sound(QUIET, 160);
+    assert_eq!((rig.log().contains(&"pauses".into()), rig.control.meant_in_a_pause()), (false, None));
+    rig.sound(QUIET, 100);
+    assert_eq!(rig.log().iter().filter(|line| *line == "pauses").count(), 1);
+    assert_eq!(rig.control.meant_in_a_pause().as_deref(), Some("open the"));
+    rig.sound(VOICE, 200);
+    assert_eq!(rig.control.meant_in_a_pause(), None, "they go on");
+    rig.sound(QUIET, 260);
+    assert_eq!(rig.log().iter().filter(|line| *line == "pauses").count(), 1);
 }
 
 /// What was said before the pause is planned for together with what comes now.

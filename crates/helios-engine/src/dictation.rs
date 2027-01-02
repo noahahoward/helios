@@ -17,13 +17,23 @@ use std::{
 const NEWS: Duration = Duration::from_millis(500);
 /// Tokens. A minute of quick speech has about 300.
 const LONGEST: u32 = 600;
+/// The ear takes the last faint sounds of a word for silence. So much silence at least has to be in what was written down.
+const FADES: Duration = Duration::from_millis(80);
 /// Nobody can say more things than this before the first was written down.
 const MOST_ENDING: usize = 8;
 
 type Tell = Arc<dyn Fn(u32, Result<Words>) + Send + Sync>;
 
+/// What comes from the microphone.
+enum Heard {
+    Clip(Clip),
+    Pause,
+    /// It is over, after so much silence.
+    End(Duration),
+}
+
 struct Utterance {
-    clips: Sender<Clip>,
+    clips: Sender<Heard>,
     stop: StopSignal,
 }
 
@@ -121,7 +131,7 @@ fn rules(languages: &[String]) -> Option<String> {
 }
 
 /// Everything that was said so far is written down anew each time: what comes later often makes clear what came before.
-fn write_down(keeper: &Keeper, rules: Option<&str>, number: u32, clips: &Receiver<Clip>, (stop, token): (&StopSignal, StopToken), tell: &Tell) {
+fn write_down(keeper: &Keeper, rules: Option<&str>, number: u32, clips: &Receiver<Heard>, (stop, token): (&StopSignal, StopToken), tell: &Tell) {
     let (mut rate, mut samples, mut looked_at) = (0, vec![], 0);
     let ask = |rate: u32, samples: &[f32]| {
         let sound = Message { speaker: Speaker::User, parts: vec![Part::Wav(wav(rate, samples))] };
@@ -131,21 +141,26 @@ fn write_down(keeper: &Keeper, rules: Option<&str>, number: u32, clips: &Receive
         };
         answer.map(|answer| mended(only_words(&answer.text)))
     };
-    let mut is_over = false;
+    let (mut is_over, mut is_pause, mut silent, mut last) = (false, false, Duration::ZERO, None::<String>);
     while !is_over {
         // Everything that has come meanwhile, and at least one.
         let mut next = clips.recv_timeout(Duration::from_secs(5));
         loop {
             match next {
-                Ok(clip) => {
+                Ok(Heard::Clip(clip)) => {
                     rate = clip.rate;
                     samples.extend(clip.samples);
                 }
+                Ok(Heard::Pause) => is_pause = true,
+                Ok(Heard::End(after)) => (is_over, silent) = (true, after),
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => {
                     is_over = true;
                     break;
                 }
+            }
+            if is_over {
+                break;
             }
             next = clips.recv_timeout(Duration::ZERO);
         }
@@ -153,16 +168,26 @@ fn write_down(keeper: &Keeper, rules: Option<&str>, number: u32, clips: &Receive
             return;
         }
         let news = Duration::from_secs_f64((samples.len() - looked_at) as f64 / f64::from(rate.max(1)));
-        if !is_over && news < NEWS {
+        if !is_over && !(is_pause && news > Duration::ZERO) && news < NEWS {
             continue;
         }
+        is_pause = false;
+        // Nothing but silence has come since it was written down last.
+        let is_known = is_over && news + FADES <= silent;
         looked_at = samples.len();
-        let text = if samples.is_empty() { Ok(String::new()) } else { ask(rate, &samples) };
+        let text = match last.take() {
+            Some(known) if is_known => Ok(known),
+            _ if samples.is_empty() => Ok(String::new()),
+            _ => ask(rate, &samples),
+        };
         if stop.check(token).is_err() {
             return;
         }
         match text {
-            Ok(text) => tell(number, Ok(Words { number, text, is_final: is_over, by: By::Unknown })),
+            Ok(text) => {
+                last = Some(text.clone());
+                tell(number, Ok(Words { number, text, is_final: is_over, by: By::Unknown }));
+            }
             Err(problem) => return tell(number, Err(problem)),
         }
     }
@@ -217,7 +242,7 @@ impl Listener for Dictation {
     }
 
     fn begin(&self, number: u32, tell: Tell) -> Result<()> {
-        self.finish();
+        self.finish(Duration::ZERO);
         if !self.has_model() {
             return self.system.begin(number, tell);
         }
@@ -235,13 +260,21 @@ impl Listener for Dictation {
 
     fn hear(&self, clip: &Clip) {
         match &*self.running.borrow() {
-            Some(running) => _ = running.clips.send(clip.clone()),
+            Some(running) => _ = running.clips.send(Heard::Clip(clip.clone())),
             None => self.system.hear(clip),
         }
     }
 
-    fn finish(&self) {
-        let Some(running) = self.running.borrow_mut().take() else { return self.system.finish() };
+    fn pauses(&self) {
+        match &*self.running.borrow() {
+            Some(running) => _ = running.clips.send(Heard::Pause),
+            None => self.system.pauses(),
+        }
+    }
+
+    fn finish(&self, silent: Duration) {
+        let Some(running) = self.running.borrow_mut().take() else { return self.system.finish(silent) };
+        let _ = running.clips.send(Heard::End(silent));
         let mut ending = self.ending.borrow_mut();
         ending.truncate(MOST_ENDING - 1);
         ending.insert(0, running.stop); // the clips end here, and the final words follow
@@ -345,12 +378,30 @@ mod tests {
         let first = b.next();
         assert_eq!((first.number, first.text.as_str(), first.is_final), (3, "Open the", false));
         b.dictation.hear(&speech(100));
-        b.dictation.finish();
+        b.dictation.finish(Duration::ZERO);
         let last = b.next();
         assert_eq!((last.number, last.text.as_str(), last.is_final), (3, "Open the report.", true));
         let asked = b.engine.asked.lock().unwrap();
         assert!(asked[1].contains("input_audio") && asked[1].len() > asked[0].len(), "all of it again");
         assert!(asked.iter().all(|asked| asked.contains("English") && asked.contains("None<asr_text>") && !asked.contains("Chinese")), "{}", asked[1].len());
+    }
+
+    /// After a pause it is written down at once, and the end brings the same words without writing them down a second time. If there was more than silence since, it is.
+    #[test]
+    fn what_was_written_down_in_the_pause_is_the_end_if_nothing_more_was_said() {
+        let silence = |ms: usize| Clip { rate: 16_000, samples: vec![0.0; 16 * ms] };
+        for (after, asked, text) in [(400, 1, "Open the"), (150, 2, "Open the report.")] {
+            let b = Bench::new(&format!("pause-{after}"), &["Open the", "Open the report."], true);
+            b.dictation.begin(1, b.tell.clone()).unwrap();
+            b.dictation.hear(&speech(300));
+            b.dictation.hear(&silence(180));
+            b.dictation.pauses();
+            assert_eq!(b.next().text, "Open the", "sooner than after half a second");
+            b.dictation.hear(&silence(220));
+            b.dictation.finish(Duration::from_millis(after));
+            let last = b.next();
+            assert_eq!((last.text.as_str(), last.is_final, b.engine.asked.lock().unwrap().len()), (text, true, asked));
+        }
     }
 
     /// "嗯。" stood there whenever nobody spoke.
@@ -370,7 +421,7 @@ mod tests {
         for number in [1, 2] {
             b.dictation.begin(number, b.tell.clone()).unwrap();
             b.dictation.hear(&speech(100));
-            b.dictation.finish();
+            b.dictation.finish(Duration::ZERO);
             assert!(b.next().is_final);
             *b.speaks.lock().unwrap() = vec!["de".into()];
         }
@@ -387,7 +438,7 @@ mod tests {
         b.dictation.cancel();
         assert!(b.told.recv_timeout(Duration::from_millis(200)).is_err());
         b.dictation.begin(2, b.tell.clone()).unwrap();
-        b.dictation.finish();
+        b.dictation.finish(Duration::ZERO);
         let none = b.next();
         assert_eq!((none.number, none.text.as_str(), none.is_final), (2, "", true), "nobody has said anything");
     }
@@ -419,7 +470,7 @@ mod tests {
         b.engine.fails.store(1, std::sync::atomic::Ordering::SeqCst);
         b.dictation.begin(1, b.tell.clone()).unwrap();
         b.dictation.hear(&speech(100));
-        b.dictation.finish();
+        b.dictation.finish(Duration::ZERO);
         assert!(b.told.recv_timeout(Duration::from_secs(5)).unwrap().1.is_err());
     }
 }

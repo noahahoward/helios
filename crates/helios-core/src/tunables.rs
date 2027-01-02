@@ -56,6 +56,8 @@ pub const LISTENS_AGAIN: Duration = Duration::from_secs(5);
 pub const HOLD_TO_TALK: Duration = Duration::from_millis(250);
 /// Voice. How long somebody has to be quiet until the utterance is over, and how long one may be.
 pub const UTTERANCE_PAUSE: Duration = Duration::from_millis(700);
+/// After so much silence it is written down what was said so far, and asked whether that is whole. Both are there when the sentence counts as over.
+pub const PAUSE_LOOKED_AT: Duration = Duration::from_millis(180);
 /// The same where a model says whether the sentence is whole. If it is not, nothing is lost: what comes next is joined to it.
 pub const UTTERANCE_PAUSE_JUDGED: Duration = Duration::from_millis(400);
 pub const UTTERANCE_LONGEST: Duration = Duration::from_secs(60);

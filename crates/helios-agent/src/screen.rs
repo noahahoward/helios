@@ -53,7 +53,7 @@ pub(crate) const DONE_YET: &str = "\nIf that was all the user wanted, answer now
 const UNDOES: &str = "not done: you have just pressed this and it has worked. Pressing it once more would undo it or change nothing. If the user has what \
 they wanted, answer now.";
 /// A video begins by itself as soon as it is opened, and the key that was to start it would stop it.
-const PLAYS_ALREADY: &str = "not done: it plays already, and this key would pause it. If the user has what they wanted, answer now.";
+const PLAYS_ALREADY: &str = "not done: it plays already, and this would pause it. If the user has what they wanted, answer now.";
 /// "More actions", four times in a row, to play the video beside it.
 const WRONG_ONE: &str = "not done: you have pressed this twice, and it did not do what you expected, or the user does not want it. It is the wrong control. Choose \
 another one. The title of a thing opens it.";
@@ -345,17 +345,38 @@ fn in_menus(app: &App, commands: &[MenuCommand], with_keys: bool) -> String {
     if Group::of(&app.id.0) == Some(Group::Browser) { String::new() } else { offers::in_words(commands, with_keys) }
 }
 
-/// Whether this key would stop a film or a song that the user wants to run.
+/// Whether this key or this button would stop a film or a song that the user wants to run.
 pub(crate) fn would_pause(elements: &[Element], action: &Action, by_user: &str) -> bool {
-    let Action::Press { keys, .. } = action else { return false };
     let types = || elements.iter().any(|element| element.states.contains(&State::Focused) && matches!(element.role, Role::Field | Role::TextArea));
-    matches!(keys.to_string().as_str(), "space" | "k") && crate::act::runs_here(elements) && !types() && !wants_it_still(by_user)
+    let is_for_it = match action {
+        Action::Press { keys, .. } => matches!(keys.to_string().as_str(), "space" | "k") && !types(),
+        _ => false,
+    };
+    is_for_it && plays_as_wanted(elements, by_user)
 }
 
-/// "Pause it", "press space": then the key that pauses is meant.
-fn wants_it_still(by_user: &str) -> bool {
-    const WORDS: [&str; 12] = ["pause", "paused", "stop", "stopped", "halt", "freeze", "hold", "still", "space", "spacebar", "key", "toggle"];
-    by_user.to_lowercase().split(|sign: char| !sign.is_alphanumeric()).any(|word| WORDS.contains(&word) || word == "k")
+/// Something plays here, and the user wants to hear or see something. So nothing may pause it.
+pub(crate) fn plays_as_wanted(elements: &[Element], by_user: &str) -> bool {
+    crate::act::runs_here(elements) && wants_to_hear(by_user, true)
+}
+
+/// "Play some jazz", and never "pause it". `also_finds`: as in "find me a video", where a page is wanted that plays by itself. Whoever says it in another language is not understood here,
+/// and then nothing is kept from being pressed.
+fn wants_to_hear(by_user: &str, also_finds: bool) -> bool {
+    const HEARS: [&str; 9] = ["play", "plays", "playing", "watch", "listen", "hear", "start", "resume", "unpause"];
+    const FINDS: [&str; 7] = ["find", "show", "get", "open", "put", "search", "look"];
+    const STILL: [&str; 7] = ["paus", "stop", "halt", "freez", "hold", "still", "anhalt"];
+    const OTHER: [&str; 9] = ["space", "spacebar", "key", "k", "toggle", "not", "don", "dont", "never"];
+    let by_user = by_user.to_lowercase();
+    let words: Vec<&str> = by_user.split(|sign: char| !sign.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
+    let has = |all: &[&str]| words.iter().any(|word| all.contains(word));
+    (has(&HEARS) || also_finds && has(&FINDS)) && !has(&OTHER) && !words.iter().any(|word| STILL.iter().any(|start| word.starts_with(start)))
+}
+
+/// "Pause", "Pause (k)", "Pause video": the button of a player, and not "Pause the download".
+pub(crate) fn is_button(label: &str, name: &str) -> bool {
+    let mut words = without_key(label).split(|sign: char| !sign.is_alphanumeric()).filter(|word| !word.is_empty());
+    words.next().is_some_and(|first| first.eq_ignore_ascii_case(name)) && !words.any(|word| word.chars().count() > 1 && !word.eq_ignore_ascii_case("video"))
 }
 
 /// "Pause keyboard shortcut k" is the button Pause. Some pages tell those who listen to them the key that way, and only while the button has the keyboard.
@@ -2221,7 +2242,8 @@ impl Seat<'_> {
             self.failures += SAME_AGAIN;
             return Ok(UNDOES.into()); // whether the first press has worked is known already
         }
-        if would_pause(&scene.tree.elements, &step.action, &self.work.by_user) {
+        let is_pause = matches!(&step.action, Action::Click(on) if scene.element(on).is_some_and(|button| is_button(&button.label, "pause")));
+        if would_pause(&scene.tree.elements, &step.action, &self.work.by_user) || is_pause && plays_as_wanted(&scene.tree.elements, &self.work.by_user) {
             self.failures += 1;
             self.last = Some(Verdict::Refused);
             return Ok(PLAYS_ALREADY.into());
@@ -2443,6 +2465,15 @@ impl Seat<'_> {
     /// What came of the last thing it did.
     pub fn verdict(&self) -> Option<&Verdict> {
         self.last.as_ref()
+    }
+    /// The user wants to hear or see something, and the player here offers to play it: so it does not. None can be told without a player.
+    pub(crate) fn stands_still(&self) -> bool {
+        let Some(scene) = self.scene() else { return false };
+        crate::act::stands_here(&scene.tree.elements) && wants_to_hear(&self.work.by_user, false)
+    }
+    /// Something plays here as the user wants it.
+    pub(crate) fn plays_as_wanted(&self) -> bool {
+        self.scene().is_some_and(|scene| plays_as_wanted(&scene.tree.elements, &self.work.by_user))
     }
     /// The last thing it did has shown as expected, or the user did not want it. If not, nobody may simply say that it is done.
     pub fn is_settled(&self) -> bool {

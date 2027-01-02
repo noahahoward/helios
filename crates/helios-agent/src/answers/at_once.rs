@@ -659,7 +659,12 @@ impl Answers {
             let Some(plan) = read(&reply) else { break };
             if plan.steps.is_empty() {
                 // After something was done, this means that nothing is missing. At the beginning it means that it does not know how.
-                if done.iter().any(|line| !line.starts_with(NOTHING_BY_THAT)) && plan.then == Then::Done && seat.is_settled() && seat.unstarted().is_none() {
+                if done.iter().any(|line| !line.starts_with(NOTHING_BY_THAT))
+                    && plan.then == Then::Done
+                    && seat.is_settled()
+                    && seat.unstarted().is_none()
+                    && !seat.stands_still()
+                {
                     // What was worked out on the way is the answer, and not what was done for it.
                     let is_result = looks::weighs(order) && !plan.say.is_empty();
                     return Ok(Came::All(if said.is_empty() || is_result { plan.say } else { said }));
@@ -874,6 +879,19 @@ impl Answers {
             if seat.work.was_told_no() || seat.instead(by_user).is_some() || !seat.may_go_on(stop) {
                 return Ok(Round::default());
             }
+            // "Play some jazz", it plays already, and the plan presses the button that is there: that one pauses.
+            if let Planned::Click(label) = planned
+                && crate::screen::is_button(label, "pause")
+            {
+                if seat.scene().is_none() {
+                    self.has_seen(&seat.look(report, stop)?);
+                }
+                if seat.plays_as_wanted() {
+                    self.journal.note("helios", || format!("leaves \"{label}\" alone: it plays, as the user wants it"));
+                    done.push("It plays already, as the user wants it: done.".into());
+                    continue;
+                }
+            }
             let switch = if let Planned::Click(label) = planned { opposite(label).and_then(|other| Some((opposite(other)?, other))) } else { None };
             if let Some((_, other)) = switch
                 && !before.is_empty()
@@ -1079,7 +1097,7 @@ impl Answers {
                 }
             }
         }
-        is_clear &= seat.unstarted().is_none();
+        is_clear &= seat.unstarted().is_none() && !seat.stands_still();
         Ok(Round { is_whole: true, is_clear, ..Round::default() })
     }
 

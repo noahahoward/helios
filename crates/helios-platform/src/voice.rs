@@ -82,8 +82,10 @@ pub trait Listener {
     /// Clips from now on belong to this utterance.
     fn begin(&self, number: u32, tell: Arc<dyn Fn(u32, Result<Words>) + Send + Sync>) -> Result<()>;
     fn hear(&self, clip: &Clip);
-    /// No more clips. The final words follow, also if there are none, or a problem.
-    fn finish(&self);
+    /// Whoever speaks has paused. What was said until now is worth writing down at once. They may go on.
+    fn pauses(&self);
+    /// No more clips. The final words follow, also if there are none, or a problem. `silent`: for so long nobody has spoken, so what was written down since then is all of it.
+    fn finish(&self, silent: Duration);
     /// Forgets everything.
     fn cancel(&self);
 }

@@ -3129,6 +3129,40 @@ fn a_button_that_names_its_key_is_still_that_button() {
     assert_eq!(crate::screen::without_key("Learn a keyboard shortcut today"), "Learn a keyboard shortcut today");
 }
 
+/// Seen with a real voice: the music played already, the plan pressed the button that was there, which paused it, and the user was told that it plays.
+#[test]
+fn what_should_play_is_never_paused_and_never_said_to_play_when_it_stands() {
+    let line = || control(Role::Slider, "Seek slider", 2);
+    let button = |label: &str| control(Role::Button, label, 1);
+    let click = |label: &str| in_one_go("Playing it.", &[&format!(r#"{{"do":"click","label":"{label}"}}"#)], "done");
+    let has_pressed = |b: &Bench| b.screen.log().iter().any(|line| line.starts_with("press"));
+    for (name, label, wish, is_pressed) in [
+        ("never-play", "Pause keyboard shortcut k", "play some electronic jazz", false),
+        ("never-pause", "Pause (k)", "pause it", true),
+        ("never-german", "Pause (k)", "halte das Video an", true),
+        ("never-other", "Pause the download", "play the film", true),
+    ] {
+        let b = plans(name, vec![button(label), line()], &[&click(label), &says("It is so."), &says("It is so."), &says("It is so.")]);
+        let end = from_here(&b, wish);
+        assert_eq!(
+            has_pressed(&b) || b.input.log().iter().any(|line| line.starts_with("move")),
+            is_pressed,
+            "{name}: {end:?} {:?} {:?}",
+            b.screen.log(),
+            b.input.log()
+        );
+        if !is_pressed {
+            assert_eq!(end, done("Playing it."), "{name}");
+        }
+    }
+    // It was to play, the player shows Play, and the model says that it plays.
+    let claims = r#"{"say":"","do":"answer","text":"It is playing.","claims":"done"}"#;
+    let nothing = r#"{"kind":"use","say":"It plays.","steps":[],"then":"done"}"#;
+    let b = plans("stands-still", vec![button("Play (k)"), line()], &[nothing, claims, claims, claims, claims]);
+    let end = from_here(&b, "play this one");
+    assert!(!matches!(end, Phase::Done(_)), "{end:?}");
+}
+
 /// Whoever has said the last word while the plan is still written waits for the rest of it only.
 #[test]
 fn a_plan_that_is_half_written_is_gone_on_with() {
