@@ -39,6 +39,8 @@ feature or a visible change in how something works, the first only for a rewrite
 - Fixed: if an app closes by itself right after Helios has done something in it, Helios no longer says that it is done. It looks again, or tells you that it may be gone.
 - Fixed: in some apps of the Mac, such as Dictionary, Helios asked "Allow this anyway?" before it wrote into the search field.
 - Fixed: after "pause it, switch tabs and play" Helios sometimes went back to the first tab.
+- Fixed: after a long answer the card at the bottom stayed as tall as that answer, also for one short line. The same for the bar, the cards that ask you something and the
+  note about an update.
 - Fixed: a click on the tab that was in front already counted as something done, and Helios could say that it was finished.
 - Fixed: "put it into the basket, but do not order it" was taken for two things to do, and something was added once more.
 - Fixed: what you want changed, such as the street, is no longer written into another field that happens to be there, such as the name.

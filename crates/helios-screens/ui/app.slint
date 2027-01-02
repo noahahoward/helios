@@ -101,6 +101,9 @@ export component BarWindow inherits Window {
     // It grew or shrank, so it has to be put in its place again.
     callback resized <=> view.resized;
     public function take-focus() { view.take-focus(); }
+    // As tall as what is in it, and no taller. Without this the window grows with a long text and stays like that.
+    min-height: view.preferred-height;
+    max-height: view.preferred-height;
     view := BarView { }
 }
 
@@ -129,6 +132,8 @@ export component StatusWindow inherits Window {
     callback act <=> view.act;
     callback dismiss <=> view.dismiss;
     callback resized <=> view.resized;
+    min-height: view.preferred-height;
+    max-height: view.preferred-height;
     view := StatusView { }
 }
 
@@ -146,6 +151,8 @@ export component UpdateWindow inherits Window {
     callback show-log <=> view.show-log;
     callback dismiss <=> view.dismiss;
     callback resized <=> view.resized;
+    min-height: view.preferred-height;
+    max-height: view.preferred-height;
     view := UpdateView { }
 }
 
@@ -215,6 +222,8 @@ export component CardWindow inherits Window {
     callback resized <=> view.resized;
     public function begin() { view.begin(); }
     public function take-focus() { view.take-focus(); }
+    min-height: view.preferred-height;
+    max-height: view.preferred-height;
     view := CardView { }
 }
 

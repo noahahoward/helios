@@ -2097,9 +2097,17 @@ mod tests {
             self.size.set(size.to_physical(scale));
             self.window.dispatch_event(slint::platform::WindowEvent::Resized { size: size.to_logical(scale) });
         }
-        /// As large as what is in it, like the real ones without a frame.
+        /// Like the real ones: what is in it says how large it is when it comes up. Afterwards it only has to stay between the smallest and the largest size,
+        /// and keeps a room that is no longer needed.
         fn update_window_properties(&self, properties: slint::platform::WindowProperties<'_>) {
-            let wanted = properties.layout_constraints().preferred;
+            let (limits, scale) = (properties.layout_constraints(), self.window.scale_factor());
+            let now = self.size.get().to_logical(scale);
+            let wanted = if now.width <= 0.0 || now.height <= 0.0 {
+                limits.preferred
+            } else {
+                let most = limits.max.map_or(now, |max| slint::LogicalSize::new(now.width.min(max.width), now.height.min(max.height)));
+                limits.min.map_or(most, |min| slint::LogicalSize::new(most.width.max(min.width), most.height.max(min.height)))
+            };
             if wanted.width > 0.0 && wanted.height > 0.0 && wanted.to_physical(self.window.scale_factor()) != self.size.get() {
                 self.set_size(wanted.into());
             }
@@ -2943,6 +2951,53 @@ mod tests {
         b.app.status.invoke_dismiss();
         assert!(!b.app.status.window().is_visible() && !b.app.status.get_open(), "the steps are folded in again for the next time");
         assert!(tunables::STOPPED_SHOWN < tunables::ANSWER_SHOWN, "there is nothing to read");
+    }
+
+    /// Seen by the owner: after a long answer the next short line stood in a card as tall as that answer.
+    #[test]
+    fn a_card_is_only_as_tall_as_what_is_in_it() {
+        use helios_screens::{Glow, Line};
+        let b = Bench::known("tall");
+        let (status, bar, card, update) = (&b.app.status, &b.app.bar_window, &b.app.card_window, UpdateWindow::new().unwrap());
+        let tall = |window: &slint::Window| {
+            // Only what the toolkit does by itself. A turn of the app would put its own words there.
+            for _ in 0..3 {
+                window.take_snapshot().unwrap(); // what is drawn for the first time is there only then
+                slint::platform::update_timers_and_animations();
+            }
+            window.size().to_logical(window.scale_factor()).height
+        };
+        let long = "Each of the 14 invoices names a customer, an amount and a date. ".repeat(6);
+        status.show().unwrap();
+        status.set_now(Line { words: "Reading Safari".into(), glow: Glow::Working });
+        let short = tall(status.window());
+        for is_long in [true, false] {
+            status.set_now(Line { words: long.clone().into(), glow: Glow::Done });
+            status.set_long(is_long);
+            let now = tall(status.window());
+            assert!(now > short + 40.0, "it grows with a long one: {short} {now} {is_long}");
+            status.set_long(false);
+            status.set_now(Line { words: "Reading Safari".into(), glow: Glow::Working });
+            assert_eq!(tall(status.window()), short, "and is as small as before with a short one");
+        }
+        bar.show().unwrap();
+        let empty = tall(bar.window());
+        bar.set_words(long.clone().into());
+        assert!(tall(bar.window()) > empty);
+        bar.set_words("".into());
+        assert_eq!(tall(bar.window()), empty);
+        card.show().unwrap();
+        let none = tall(card.window());
+        card.set_reason(long.clone().into());
+        assert!(tall(card.window()) > none);
+        card.set_reason("".into());
+        assert_eq!(tall(card.window()), none);
+        update.show().unwrap();
+        let none = tall(update.window());
+        update.set_note(long.into());
+        assert!(tall(update.window()) > none);
+        update.set_note("".into());
+        assert_eq!(tall(update.window()), none);
     }
 
     /// After a stop the cursor stands still until the user starts or continues something.

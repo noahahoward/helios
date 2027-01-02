@@ -28,6 +28,11 @@ And:
       about scrolling. An app that does not answer loses its marks today. Small diagrams are missing.
 - [ ] Finding a moment in a film works for files in QuickTime Player. Still missing: films in the browser, where only the picture can be seen, other players, and
       things that happen "repeatedly".
+- [ ] Moments by what is heard: "skip to when he says …" and "skip to the scream". Files: write down all that is said, with its times, and look there; noises with
+      a small model of our own that runs on Mac and Windows alike and comes with Helios (look at YAMNet first: licence, size, how often it is wrong). The one built into macOS
+      (303 sounds) is only what ours is measured against. Then "pause when …" while it plays, and "when I snap
+      my fingers …" only within a conversation by voice, where the microphone is open anyway: no switch of its own, never in the background, over when the conversation is, and
+      said so plainly if somebody types it. Measure the delay and how often it is wrong. In the browser only what has played was heard: pause when it is said, go back to it, and go ahead only by captions.
 - [ ] Working from the picture alone, as in iPhone Mirroring: find by what is written or drawn, press long, drag, and look after every step whether it worked.
 - [ ] Other agents over MCP: try it with the real Claude Code and Codex, and with `helios --guest-trial FOLDER` on a real screen.
 - [ ] "Only my voice" with a real microphone: does it still know the user on another day, with noise, with headphones? See `docs/findings/voiceprint.md`.
