@@ -188,6 +188,7 @@ impl<'a> Gate<'a> {
             // The text goes into this page and not through the keyboard, so a password read elsewhere does not matter.
             secure_input: false,
             has_typed_here: self.has_typed,
+            is_beside_search: false,
             settings_page: None,
             is_own_window: false, // that means the windows with Helios' settings and questions
             is_expected_app: true,

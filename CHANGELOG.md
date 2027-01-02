@@ -4,6 +4,12 @@ Versions are `MAJOR.MINOR.PATCH`: the last number for bug fixes and speed or bat
 feature or a visible change in how something works, the first only for a rewrite or a break (see `CLAUDE.md`).
 `MARKETING_VERSION` in `Config/Version.xcconfig` is what About shows; the build number beside it is the commit count.
 
+## 0.40.0 — 2027-01-02
+- **Other agents with a small model get further.** Helios understands "press Multiply" and "click the Save button", says what on the screen comes closest when nothing is called like that, and answers differently
+  when the same line comes a third time.
+- After a web search Helios reminds the agent that no page is open yet, so that you get to see the article you asked for.
+- Return after a text goes to the field that was filled, also when it comes later, and "Go" beside a filled search field no longer asks as if it were a form.
+
 ## 0.39.0 — 2027-01-02
 - **Works with several windows of one app.** A settings window, a palette or the window of a plug-in beside the main one is now listed by name with what is in it, and Helios can
   act there. What it may do there is decided by that window. A window with a vault or a sign-in stays closed, and then there is no picture. Tried on a pretended screen only so far.

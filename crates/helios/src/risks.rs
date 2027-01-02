@@ -143,6 +143,7 @@ fn facts<'a>(action: &'a Action, app: &'a str, target: &'a Target, nearby: &'a [
         is_known_address: false,
         secure_input: false,
         has_typed_here: false,
+        is_beside_search: false,
         settings_page: None,
         is_own_window: false,
         is_expected_app: true,

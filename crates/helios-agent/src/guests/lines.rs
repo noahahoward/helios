@@ -16,6 +16,9 @@ const COMES_UP: Duration = Duration::from_millis(if cfg!(test) { 60 } else { 250
 const IS_FILLING: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 700 });
 /// How the line about a step begins after which everything looks the same.
 const NO_CHANGE: &str = "no change was seen";
+const CLOSEST: &str = "What comes closest is";
+/// A line that was refused so often gets another answer than the first times.
+const TOO_OFTEN: usize = 3;
 const HOW: &str = "A line begins with click, double click, right click, hover, type, press, scroll, menu, drag or wait for.";
 
 /// What a line says, before it is known what on the screen is meant.
@@ -159,17 +162,18 @@ impl Line {
             }
             return if text.is_empty() { Err("type needs the text, such as: type Ada into Name.".into()) } else { Ok(Self::Type(text.into())) };
         }
-        if let Some(rest) = after(line, "press") {
-            let rest = rest.trim_end_matches("times").trim();
+        if let Some(all) = after(line, "press") {
+            let rest = all.trim_end_matches("times").trim();
             let (keys, times) = match rest.rsplit_once(' ') {
                 Some((keys, times)) if times.parse::<u8>().is_ok() => (keys, times.parse().unwrap_or(1)),
                 _ => (rest, 1),
             };
-            return if keys.is_empty() {
-                Err("press needs a key, such as: press return, or press cmd+f.".into())
-            } else {
-                Ok(Self::Press(bare(keys).replace(' ', ""), times))
-            };
+            if all.is_empty() {
+                return Err("press needs a key, such as: press return, or press cmd+f.".into());
+            }
+            // "press Multiply" means the button. No key is called so.
+            let known = bare(keys).replace(' ', "");
+            return Ok(if helios_actions::Combo::parse(&known).is_some() { Self::Press(known, times) } else { Self::On("click", bare(all)) });
         }
         if let Some(rest) = after(line, "scroll") {
             let side = ["down", "up", "left", "right"].into_iter().find(|side| after(rest, side).is_some()).ok_or("scroll needs up, down, left or right.")?;
@@ -212,8 +216,82 @@ impl Line {
     }
 }
 
-/// The one of these controls that is meant by the words: by its id, by all of its words, by how it begins, or by what stands in it.
+/// What people call a key of a calculator, and what it is called in the list of one system or another.
+const KEYS_OF_SUMS: [&[&str]; 8] = [
+    &["multiply", "multiply by", "times", "×", "*", "x"],
+    &["add", "plus", "+"],
+    &["subtract", "minus", "−", "-"],
+    &["divide", "divide by", "divided by", "÷", "/"],
+    &["equals", "equal", "="],
+    &["percent", "%"],
+    &["all clear", "clear", "ac", "c"],
+    &["point", "decimal point", "decimal separator", "."],
+];
+/// Kinds of controls. Many models put them before or after the name: "click link Deutsch", "click the Save button".
+const KINDS: [&str; 14] = ["link", "button", "field", "text field", "tab", "checkbox", "menu item", "item", "icon", "image", "popup", "radio", "option", "key"];
+
+/// The same words without the kind of the control around them. None if there is none.
+fn without_kind(words: &str) -> Option<String> {
+    let words = words.trim();
+    let own = after(words, "the").unwrap_or(words);
+    let before = KINDS.iter().find_map(|kind| after(own, kind)).map(|rest| after(rest, "called").or_else(|| after(rest, "named")).unwrap_or(rest));
+    let behind = || {
+        KINDS.iter().find_map(|kind| {
+            own.len()
+                .checked_sub(kind.len())
+                .filter(|at| own.is_char_boundary(*at) && own[*at..].eq_ignore_ascii_case(kind) && own[..*at].ends_with(' '))
+                .map(|at| &own[..at])
+        })
+    };
+    let name = bare(before.or_else(behind).unwrap_or(own));
+    (!name.is_empty() && name != words).then_some(name)
+}
+
+/// The one of these controls that is meant by the words. If nothing is called so, the kind before a name is left out, and the signs of a sum are known by all
+/// their names. What fits at all closely is named in the answer.
 pub(super) fn find(words: &str, ids: &[String], scene: &Scene) -> Result<String, String> {
+    let why = match find_exactly(words, ids, scene) {
+        Err(why) if why.starts_with(NOTHING) => why,
+        found => return found,
+    };
+    let signs = |words: &str| KEYS_OF_SUMS.iter().find(|names| names.contains(&words.trim().to_lowercase().as_str())).copied().unwrap_or_default();
+    let other = without_kind(words);
+    let names = other.iter().map(String::as_str).chain(signs(words).iter().copied()).chain(other.iter().flat_map(|other| signs(other).iter().copied()));
+    for name in names {
+        // Only what is called exactly so, except for a name that was given in full.
+        let is_sign = other.as_deref() != Some(name);
+        let is_called = |id: &String| scene.element(id).is_some_and(|one| one.label.trim().eq_ignore_ascii_case(name));
+        match find_exactly(name, ids, scene) {
+            Ok(id) if !is_sign || is_called(&id) => return Ok(id),
+            Err(several) if !is_sign && !several.starts_with(NOTHING) => return Err(several),
+            _ => {}
+        }
+    }
+    let close = closest(other.as_deref().unwrap_or(words), ids, scene);
+    Err(if close.is_empty() { why } else { format!("{why} {CLOSEST} {}.", close.iter().map(|name| format!("\"{name}\"")).collect::<Vec<_>>().join(", ")) })
+}
+
+/// Up to three names that have a word with these in common, those with the most first.
+fn closest(words: &str, ids: &[String], scene: &Scene) -> Vec<String> {
+    let parts = |text: &str| {
+        text.to_lowercase().split(|sign: char| !sign.is_alphanumeric()).filter(|part| part.chars().count() > 2).map(String::from).collect::<Vec<_>>()
+    };
+    let wanted = parts(words);
+    let same = |one: &str, other: &str| one == other || one.len().min(other.len()) > 3 && (one.starts_with(other) || other.starts_with(one));
+    let mut all: Vec<(usize, String)> = vec![];
+    for label in ids.iter().filter_map(|id| scene.element(id)).map(|one| short(&one.label)) {
+        let has = parts(&label);
+        let hits = wanted.iter().filter(|word| has.iter().any(|other| same(word, other))).count();
+        if hits > 0 && !all.iter().any(|(_, known)| *known == label) {
+            all.push((hits, label));
+        }
+    }
+    all.sort_by_key(|(hits, label)| (std::cmp::Reverse(*hits), label.len()));
+    all.into_iter().take(3).map(|(_, label)| label).collect()
+}
+
+/// By its id, by all of its words, by how it begins, or by what stands in it.
+fn find_exactly(words: &str, ids: &[String], scene: &Scene) -> Result<String, String> {
     let wanted = words.trim().to_lowercase();
     if ids.contains(&wanted) {
         return Ok(wanted);
@@ -373,6 +451,18 @@ fn shows_nothing(line: &Line) -> bool {
     }
 }
 
+fn in_app(name: &str, members: Vec<(&'static str, Json)>) -> Json {
+    let members = [("app", Json::text(name))].into_iter().chain(members);
+    Json::Object(members.map(|(name, value)| (name.to_string(), value)).collect())
+}
+
+/// The field and the text of a step that only writes.
+fn written(step: &Json) -> Option<(String, String)> {
+    let word = |name: &str| step.get(name).and_then(Json::as_str);
+    (word("action") == Some("type")).then_some(())?;
+    Some((word("on")?.into(), word("text").filter(|text| !text.contains('\n'))?.into()))
+}
+
 /// The same step with the return key after the text, if it goes into a line. In a longer text return begins a new one, and a calculator takes it as a key.
 fn with_return(step: Json, took_both: &mut bool) -> Json {
     let Json::Object(mut members) = step else { return step };
@@ -404,7 +494,8 @@ impl Call<'_> {
         args.only(&["app", "lines"])?;
         let lines = args.text("lines", 4000)?.ok_or_else(|| format!("do needs lines. {HOW}"))?;
         let orders = orders(lines);
-        let read: Vec<(&str, Line)> = orders.iter().map(|line| Ok((line.as_str(), Line::read(line)?))).collect::<Result<_, String>>()?;
+        let read: Result<Vec<(&str, Line)>, String> = orders.iter().map(|line| Ok((line.as_str(), Line::read(line)?))).collect();
+        let read = read.map_err(|why| self.refuses(lines, why))?;
         if read.len() > MOST_LINES {
             return Err(format!("At most {MOST_LINES} lines go in one call."));
         }
@@ -430,6 +521,7 @@ impl Call<'_> {
                 break;
             }
             // Return after a text into a line belongs to it: in one step it surely goes to that field, and one yes is enough.
+            let back = self.returns_to(line);
             let is_sent = matches!(line, Line::Type(_))
                 && matches!(read.get(at + 1), Some((_, Line::Press(keys, 1))) if matches!(keys.to_lowercase().as_str(), "return" | "enter"));
             let mut took_both = false;
@@ -444,10 +536,13 @@ impl Call<'_> {
                     let is_there = came.is_ok();
                     (came, is_there)
                 }
-                _ => match self.step_of(line, &name, at > 0) {
+                _ => match back.map_or_else(|| self.step_of(line, &name, at > 0), |step| Ok(in_app(&name, step))) {
                     Ok(step) => {
+                        let typed = written(&step);
                         let step = if is_sent { with_return(step, &mut took_both) } else { step };
-                        self.act_line(line, step, &name)
+                        let came = self.act_line(line, step, &name);
+                        self.inner.wrote = typed.filter(|_| came.0.is_ok() && !took_both);
+                        came
                     }
                     Err(why)
                         if let Line::On("click", what) = line
@@ -476,7 +571,45 @@ impl Call<'_> {
         }
         let news = self.news(&name).unwrap_or_default();
         let told = told.join("\n") + &news;
-        if done == 0 { Err(told) } else { Ok(vec![Out::Text(told)]) }
+        if done == 0 {
+            Err(self.refuses(lines, told))
+        } else {
+            self.inner.refused_last = (String::new(), 0);
+            Ok(vec![Out::Text(told)])
+        }
+    }
+
+    /// The answer to lines that were not done. Who sends the very same ones again and again does not get out of it alone, and hears something else the third time.
+    fn refuses(&mut self, lines: &str, why: String) -> String {
+        let (last, times) = &mut self.inner.refused_last;
+        *times = if last == lines.trim() { *times + 1 } else { 1 };
+        *last = lines.trim().into();
+        if *times < TOO_OFTEN {
+            return why;
+        }
+        let times = *times;
+        // A name to copy: what came closest, or else what can be pressed at all.
+        let close = why.split_once(CLOSEST).and_then(|(_, rest)| rest.split('"').nth(1)).map(String::from);
+        let any = || {
+            let scene = self.inner.kept.scene()?;
+            scene.choices().pressable.iter().filter_map(|id| scene.element(id)).map(|one| short(&one.label)).find(|label| label.trim().chars().count() > 1)
+        };
+        let try_this = close.or_else(any).map(|name| format!(" One that would be understood: click {name}")).unwrap_or_default();
+        format!("You have sent this {times} times and it will never work. Send something else, or say that you cannot do it.{try_this}\n{why}")
+    }
+
+    /// Return in a call of its own, after a text that was put into a field: it goes to that field, where a person would have the keyboard. Only as long as the text
+    /// still stands there and nothing else has the keyboard that takes text.
+    fn returns_to(&self, line: &Line) -> Option<Vec<(&'static str, Json)>> {
+        let Line::Press(keys, 1) = line else { return None };
+        let (id, text) = self.inner.wrote.as_ref().filter(|_| matches!(keys.to_lowercase().as_str(), "return" | "enter"))?;
+        let scene = self.inner.kept.scene()?;
+        let field = scene.element(id).filter(|field| field.role == Role::Field && field.value.as_deref().is_some_and(|value| value.trim() == text.trim()))?;
+        let has_keyboard = |one: &Element| one.states.contains(&helios_platform::State::Focused);
+        let is_elsewhere = scene.tree.elements.iter().any(|one| has_keyboard(one) && matches!(one.role, Role::Field | Role::TextArea | Role::SecureField));
+        (!has_keyboard(field) && !is_elsewhere).then(|| {
+            vec![("action", Json::text("type")), ("text", Json::text(format!("{}\n", text.trim()))), ("replace", Json::Bool(true)), ("on", Json::text(id))]
+        })
     }
 
     /// A step, and what a person would do without a word if it does not go at once.
@@ -536,10 +669,7 @@ impl Call<'_> {
                 step(line, &with_words(scene.choices(), scene), scene)
             };
             match found {
-                Ok(members) => {
-                    let members = [("app", Json::text(name))].into_iter().chain(members);
-                    return Ok(Json::Object(members.map(|(name, value)| (name.to_string(), value)).collect()));
-                }
+                Ok(members) => return Ok(in_app(name, members)),
                 Err(why) if Instant::now() >= end => return Err(why),
                 Err(_) => {
                     self.stopped()?;

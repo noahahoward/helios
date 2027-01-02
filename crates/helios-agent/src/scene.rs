@@ -26,6 +26,8 @@ const OUTLINE: usize = 12_000;
 const OUTLINE_BESIDE: usize = 4000;
 /// How far from a control a text still belongs to it, in points.
 const NEAR: f64 = 120.0;
+/// So close a button stands to the field it belongs to.
+const BESIDE: f64 = 40.0;
 /// A question on a page may be this far from its buttons.
 const ON_PAGE: f64 = 400.0;
 /// The name field in the save panel of macOS.
@@ -455,7 +457,9 @@ impl Scene {
         let mut around = self.question(element);
         // "OK" says nothing. The question above it does.
         let is_plain = |name: &String| name.trim().chars().count() < 3 && around.is_empty() || helios_actions::is_known_harmless(name);
-        if names.iter().all(is_plain) {
+        let sends_search =
+            |name: &String| ["go", "find"].contains(&name.trim().to_lowercase().as_str()) && element.is_some_and(|element| self.is_beside_search(element));
+        if names.iter().all(|name| is_plain(name) || sends_search(name)) {
             return Ok(None);
         }
         around.extend(element.map(|element| self.nearby(element)).unwrap_or_default());
@@ -519,6 +523,7 @@ impl Scene {
             is_known_address: moment.is_known_address,
             secure_input: moment.is_secret_typed,
             has_typed_here: moment.has_typed_here,
+            is_beside_search: element.is_some_and(|element| self.is_beside_search(element)),
             settings_page: settings.as_deref(),
             is_own_window: self.tree.app.pid == moment.own_pid,
             is_expected_app: moment.is_expected_app,
@@ -734,6 +739,28 @@ impl Scene {
             |element: &&Element| !std::ptr::eq(*element, target) && target.in_page && !target.page.is_empty() && element.in_page && element.page == target.page;
         let page = self.tree.elements.iter().filter(is_same_page).flat_map(|element| [element.label.as_str(), element.value.as_deref().unwrap_or_default()]);
         page.collect::<Vec<_>>().join("\n")
+    }
+
+    /// Whether this button of a page stands right beside a search field that somebody has written into. Then "Go" sends the search off and nothing else. The field
+    /// has to say that it is for searching and for nothing besides.
+    pub(crate) fn is_beside_search(&self, button: &Element) -> bool {
+        let is_for_search = |field: &Element| field.is_search || matches!(field.label.trim().to_lowercase().as_str(), "search" | "find");
+        let is_it = |field: &Element| {
+            field.role == Role::Field
+                && field.in_page
+                && field.page == button.page
+                && is_for_search(field)
+                && field.value.as_deref().is_some_and(|value| !value.trim().is_empty())
+                && gap(field.frame, button.frame) <= BESIDE
+        };
+        // Another field as near, such as one for an amount, and it may belong to that one.
+        let is_other = |field: &Element| {
+            matches!(field.role, Role::Field | Role::TextArea | Role::SecureField)
+                && field.in_page
+                && !is_for_search(field)
+                && gap(field.frame, button.frame) <= NEAR
+        };
+        button.in_page && button.role == Role::Button && self.tree.elements.iter().any(is_it) && !self.tree.elements.iter().any(is_other)
     }
 
     /// Texts close to a control, among them perhaps a price.

@@ -143,6 +143,10 @@ struct Inner {
     listed: String,
     /// The hosts for which the user has said yes in this connection, each with the letters that have gone to it since.
     hosts: HashMap<String, usize>,
+    /// The field it has just written into without sending it off, and the text.
+    wrote: Option<(String, String)>,
+    /// The lines that were refused last, and how often in a row.
+    refused_last: (String, usize),
 }
 
 /// A program that the user has let in.
@@ -306,6 +310,8 @@ impl Guests {
             changed: None,
             listed: String::new(),
             hosts: HashMap::new(),
+            wrote: None,
+            refused_last: (String::new(), 0),
         };
         let seated = Seated {
             connection,

@@ -13,6 +13,8 @@ const MOST_STEPS: usize = 20;
 /// Letters of a page in one answer.
 const MOST_OF_A_PAGE: usize = 20_000;
 /// Stands for the search of the web among the hosts.
+const NOTHING_OPEN: &str = "None of these pages is open, and the user sees nothing of this. If they asked to find, open or show a page or an article, you are not done: open it now with do, \
+                            in the browser: type ADDRESS into Address and search bar, and on the next line: press return. If they only asked a question, answer it.";
 const SEARCH: &str = "the search of the web";
 /// Letters of a new file. The card shows all of them.
 const MOST_WRITTEN: usize = tools::MOST_WRITTEN;
@@ -125,7 +127,8 @@ impl Call<'_> {
         self.says(&format!("searching the web for {}", short(words)));
         let (signal, token) = (self.seated.signal.clone(), self.token);
         let found = hands.search(words, &move || signal.is_tripped(token)).map_err(|problem| problem.message())?;
-        Ok(vec![Out::Text(found)])
+        // Six of seven models took the number from here and ended, although somebody had asked to find the article.
+        Ok(vec![Out::Text(format!("{found}\n\n{NOTHING_OPEN}"))])
     }
 
     /// The text of the whole page in front, also of what is scrolled out of sight.

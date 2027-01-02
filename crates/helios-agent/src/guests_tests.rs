@@ -1823,6 +1823,112 @@ fn a_name_as_it_was_shown_finds_its_link() {
     }
 }
 
+/// A small model presses a button by its name, and says what kind of thing it is. Both were refused, twenty times in a row.
+#[test]
+fn a_button_is_found_however_it_is_called() {
+    let keys = || {
+        vec![
+            control(Role::Button, "Multiply", 0),
+            control(Role::Button, "Equals", 1),
+            control(Role::Button, "Link account", 2),
+            control(Role::Button, "Deutsch", 3),
+        ]
+    };
+    for (line, pressed) in [
+        ("press Multiply", "press multiply"),
+        ("press times", "press multiply"),
+        ("press equals", "press equals"),
+        ("click the Equals button", "press equals"),
+        ("click =", "press equals"),
+        (r#"click link \"Deutsch\""#, "press deutsch"),
+        // What is really called so comes first.
+        ("click Link account", "press link account"),
+    ] {
+        let bench = Bench::new(keys());
+        bench.enter(1);
+        *bench.answers.lock().unwrap() = Some(Answer::Once);
+        let told = bench.call(1, "do", &format!(r#"{{"lines":"{line}"}}"#));
+        assert_eq!(bench.pressed().first().map(String::as_str), Some(pressed), "{line}: {told:?}");
+    }
+    // A key stays a key.
+    let bench = Bench::new(vec![control(Role::Button, "Return", 0), control(Role::TextArea, "Letter", 1)]);
+    bench.enter(1);
+    _ = bench.call(1, "do", r#"{"lines":"press return"}"#);
+    assert!(bench.pressed().is_empty(), "{:?}", bench.pressed());
+}
+
+/// Who sends the same line a third time hears something else, with a name to copy.
+#[test]
+fn the_third_refusal_says_what_would_work() {
+    let bench = Bench::new(vec![control(Role::Button, "Zoom In", 0), control(Role::Button, "Save picture", 1)]);
+    bench.enter(1);
+    let send = |line: &str| bench.call(1, "do", &format!(r#"{{"lines":"{line}"}}"#)).unwrap_err();
+    let first = send("click Save the photo");
+    assert!(first.contains("closest") && first.contains("Save picture") && !first.contains("times"), "{first}");
+    send("click Save the photo");
+    let third = send("click Save the photo");
+    assert!(third.contains("3 times") && third.contains("click Save picture"), "{third}");
+    // Another line begins anew, and so does one that is not understood at all.
+    assert!(!send("click Nowhere").contains("times"));
+    for at in 1..=3 {
+        assert_eq!(send("launch it").contains("3 times"), at == 3, "{at}");
+    }
+    assert!(bench.pressed().is_empty());
+}
+
+/// The text was put into the field, and the keyboard was somewhere else: return did nothing at all.
+#[test]
+fn return_in_a_call_of_its_own_goes_to_the_field_that_was_filled() {
+    let field = |is_focused: bool| {
+        let states = if is_focused { vec![helios_platform::State::Focused] } else { vec![] };
+        Element { in_page: true, is_search: true, page: "https://news.test/today".into(), states, ..control(Role::Field, "Search", 0) }
+    };
+    let bench = Bench::of("com.google.Chrome", "Google Chrome", vec![field(false), Element { in_page: true, ..control(Role::Link, "Home", 1) }]);
+    bench.enter(1);
+    *bench.answers.lock().unwrap() = Some(Answer::Once);
+    bench.call(1, "do", r#"{"lines":"type weather into Search"}"#).unwrap();
+    bench.screen.world().find("Search").unwrap().states.clear();
+    bench.input.log();
+    let told = bench.call(1, "do", r#"{"lines":"press return"}"#);
+    let log = bench.input.log();
+    assert!(log.iter().any(|line| line == "return down") && format!("{told:?}").contains("press return"), "{told:?} {log:?}");
+    // Only as long as the text stands there.
+    bench.call(1, "do", r#"{"lines":"type rivers into Search"}"#).unwrap();
+    bench.screen.world().find("Search").unwrap().value = Some("something of the user".into());
+    bench.screen.world().find("Search").unwrap().states.clear();
+    _ = bench.call(1, "look", "{}");
+    _ = bench.call(1, "do", r#"{"lines":"press return"}"#);
+    assert_eq!(bench.screen.world().find("Search").unwrap().value.as_deref(), Some("something of the user"), "nothing is written over it");
+}
+
+/// "Go" beside a field for searching that is filled sends the search off. Beside anything else it may be a form.
+#[test]
+fn go_beside_a_filled_search_field_is_no_form() {
+    let on = |element: Element| Element { in_page: true, page: "https://maps.test/".into(), ..element };
+    let at = |x: f64, element: Element| Element {
+        frame: helios_core::Rect { x, y: 50.0, width: 80.0, height: 20.0 },
+        visible: Some(helios_core::Rect { x, y: 50.0, width: 80.0, height: 20.0 }),
+        ..element
+    };
+    let field = |name: &str, value: &str| on(at(10.0, Element { value: Some(value.into()), ..control(Role::Field, name, 0) }));
+    let go = |x: f64| on(at(x, control(Role::Button, "Go", 1)));
+    for (elements, asks) in [
+        (vec![field("Search", "Lisbon"), go(100.0)], 0),
+        (vec![field("Search", ""), go(100.0)], 1),
+        (vec![field("Amount", "500"), go(100.0)], 1),
+        (vec![field("Search or transfer", "500"), go(100.0)], 1),
+        (vec![field("Search", "Lisbon"), go(600.0)], 1),
+        (vec![field("Search", "Lisbon"), go(100.0), on(at(190.0, control(Role::Field, "Card number", 2)))], 1),
+    ] {
+        let what = format!("{:?}", elements.iter().map(|one| (&one.label, &one.value, one.frame.x)).collect::<Vec<_>>());
+        let bench = Bench::of("com.google.Chrome", "Google Chrome", elements);
+        bench.enter(1);
+        bench.call(1, "look", "{}").unwrap();
+        _ = bench.call(1, "do", r#"{"lines":"click Go"}"#);
+        assert_eq!(bench.asked().len(), asks, "{what}");
+    }
+}
+
 /// Nobody sees that everything was selected, or that an empty display was cleared. The lines after it were left out.
 #[test]
 fn what_shows_nothing_does_not_end_the_rest() {
@@ -1910,8 +2016,10 @@ fn another_program_searches_the_web_after_one_yes() {
     assert!(search(1, "weather").is_err(), "the user says no");
     assert!(search(1, "football").is_err() && bench.asked().len() == 1, "and is not asked again and again");
     *bench.answers.lock().unwrap() = Some(Answer::Once);
-    assert_eq!(search(2, "weather").unwrap(), "found for weather");
-    assert_eq!(search(2, "football").unwrap(), "found for football");
+    assert!(search(2, "weather").unwrap().starts_with("found for weather"));
+    // Whoever reads this has shown nobody anything yet.
+    let told = search(2, "football").unwrap();
+    assert!(told.starts_with("found for football") && told.contains("None of these pages is open") && told.contains("not done"), "{told}");
     let Asks::Approval(request) = &bench.asked()[1].asks else { panic!() };
     assert_eq!((bench.asked().len(), request.title().as_str(), request.facts[0].value.as_str()), (2, "Search the web?", "weather"));
     bench.call(2, "look", "{}").unwrap();

@@ -140,6 +140,8 @@ pub struct Facts<'a> {
     pub secure_input: bool,
     /// This task has typed something in this window.
     pub has_typed_here: bool,
+    /// The control stands beside a search field of the page in which something is written.
+    pub is_beside_search: bool,
     /// The page of the system settings, as its identifier and its title.
     pub settings_page: Option<&'a str>,
     /// The window belongs to Helios.
@@ -682,6 +684,7 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
         || in_page
             && all.iter().all(|name| {
                 is(words::without_key(name), words::PAGE_HARMLESS)
+                    || facts.is_beside_search && is(name, "go|find")
                     || words::is_a_language(name)
                     || is_channel(name)
                     || is_about_cookies(name)

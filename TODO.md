@@ -21,16 +21,6 @@ Answers that come almost at once: the model "thinks" in commands. In this order,
       guesses, and the memory it takes. Then offer it in the app beside its model. For models without one: guesses from the words of the list (`--spec-type ngram-*`).
 - [ ] **A small extra training** (LoRA) of a model that exists, on runs of Helios that went right, with none of the user's own words in them. Not on the user's computer.
 
-What the comparison with three other programs has shown (56 runs each, 2027-01-02, see `docs/findings/trials.md`), the most expensive first:
-
-- [ ] **A question is answered from the web search and no page is opened**, also where somebody asked to see it ("find the article and tell me …"). Six of seven models did that. The answer
-      of the search should open the page it is taken from if the wish names one, or say in its first line that nothing is open yet.
-- [ ] **Words a small model uses for a control**: "press Multiply" for a button of that name, and "click link \"…\"" or "click button \"…\"" with the kind before the name. Both were refused, and the same
-      line came again twenty times.
-- [ ] **The same refused line for the third time** needs another answer than the first two: what is on the screen that comes closest, ready to be copied.
-- [ ] **Return in a call of its own after a text was typed** has to go to that field. Today it goes to the page and shows nothing.
-- [ ] **The button beside a search field that was just filled in** ("Go") is a search and no form. It brought the card "Submit this form?".
-
 And:
 
 - [ ] Use without hands, with a real voice: a yes by voice, simple words, and a word now and then while something takes long. All of it is tested with a pretended
