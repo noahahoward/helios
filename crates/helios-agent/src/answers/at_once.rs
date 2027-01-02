@@ -123,6 +123,8 @@ const ONCE_MORE: Duration = Duration::from_millis(if cfg!(test) { 60 } else { 30
 /// So long a page may take to be there after it was opened.
 const ARRIVES: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 5000 });
 /// How the line goes on when something of that name stood on another page.
+/// So many pages of a list are turned back to find what stood there.
+const MOST_TURNED: usize = 5;
 const STOOD: &str = "It stood on ";
 const STOOD_HERE: &str = "that is not shown now. It stood in this list before, on another of its pages";
 /// How a line begins that tells of a step by which nothing was done.
@@ -921,7 +923,19 @@ impl Answers {
                     menu = if let Planned::Click(label) = planned { Some(label.clone()) } else { None };
                     // What starts or stops something opens nothing.
                     let keeps = if matches!(planned, Planned::Click(_)) && switch.is_none() { Some(&mut before_click) } else { None };
-                    let came = self.planned_step(seat, planned, number, keeps, (&has_doubts, record, report), stop);
+                    let mut came = self.planned_step(seat, planned, number, keeps, (&has_doubts, record, report), stop);
+                    // It stood on an earlier page of this list. A page is turned without the model, which would only say once more what it wants.
+                    for _ in 0..MOST_TURNED {
+                        let Some(back) = seat.turns_back().filter(|_| matches!(&came, Ok((_, line, false)) if line.contains(STOOD_HERE))) else { break };
+                        self.journal.note("helios", || format!("turns back with \"{back}\": what is wanted stood on an earlier page of this list"));
+                        let (what, line, has_turned) = self.planned_step(seat, &Planned::Click(back), number, None, (&has_doubts, record, report), stop)?;
+                        if !has_turned {
+                            self.journal.note("helios", || format!("{what}: {line}"));
+                            break;
+                        }
+                        done.push(format!("You {what}: done."));
+                        came = self.planned_step(seat, planned, number, None, (&has_doubts, record, report), stop);
+                    }
                     // Only what opened a menu. Whether it did was seen before the click.
                     menu = menu.filter(|_| seat.pressed_a_choice());
                     match (came, open, planned) {

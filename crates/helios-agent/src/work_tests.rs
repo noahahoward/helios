@@ -256,12 +256,16 @@ fn customers(page: u16, names: [&str; 2]) -> Vec<Element> {
 #[test]
 fn what_stood_on_an_earlier_page_of_the_same_list_is_gone_back_to() {
     let click = |label: &str| format!(r#"{{"do":"click","label":"{label}"}}"#);
-    let (next, mark, back) = (click("Next page"), click("Mark Silva"), click("Previous page"));
+    let (next, mark, back) = (click("Next page"), click("Mark Silva"), click("Earlier customers"));
     let script =
         [in_one_go("Looked further.", &[&next], "look"), in_one_go("Marked Silva.", &[&mark], "done"), in_one_go("Marked Silva.", &[&back, &mark], "done")];
     let script: Vec<&str> = script.iter().map(String::as_str).collect();
     let b = plans("work-back", customers(1, ["Silva", "Tran"]), &script);
-    b.screen.on_press("Next page", |world| world.tree.elements = customers(2, ["Wong", "Young"]));
+    // By a name nobody can know, so Helios does not turn back by itself.
+    b.screen.on_press("Next page", |world| {
+        world.tree.elements = customers(2, ["Wong", "Young"]);
+        world.find("Previous page").unwrap().label = "Earlier customers".into();
+    });
     b.screen.on_press("Previous page", |world| world.tree.elements = customers(1, ["Silva", "Tran"]));
     b.screen.on_press("Mark Silva", |world| world.tree.window.as_mut().unwrap().title = "Called Silva".into());
     agrees(&b, crate::Answer::Once);
@@ -304,6 +308,52 @@ fn nobody_is_chosen_before_the_list_has_ended() {
     let b = Bench::new("work-ends-slow", customers(1, ["Silva", "Tran"]), &[USE, press, &claims("No.", "not done")]);
     b.last(most);
     assert!(b.asked()[2].contains("this list goes on"), "{}", b.asked()[2]);
+}
+
+/// It said "Mark Silva as called" and gave the number of "Mark Young as called". Half of the words were right, so Young was marked, and it said "done".
+#[test]
+fn among_things_that_are_called_almost_the_same_the_one_word_counts() {
+    let press = |label: &str| format!(r#"{{"say":"","do":"click","on":"e1","label":"{label}","expect":""}}"#);
+    for (stands, meant, is_pressed) in [
+        (["Mark Young as called", "Mark Wong as called"], "Mark Silva as called", false),
+        (["Delete report June.pdf", "Delete report July.pdf"], "Delete report May.pdf", false),
+        (["Remove the blue lamp from the basket", "Remove the red lamp from the basket"], "Remove the green lamp from the basket", false),
+        (["Mark Young as called", "Mark Wong as called"], "Mark Young", true),
+        // Nothing else is called like it, so the other word is only another word for it.
+        (["Dismiss this dialog", "Help"], "Close this dialog", true),
+        (["Sign in with your account", "Help"], "Sign in to your account", true),
+    ] {
+        let elements = stands.iter().zip(0..).map(|(label, at)| control(Role::Button, label, at)).collect();
+        let b = Bench::new("work-almost", elements, &[USE, &press(meant), &claims("No.", "not done"), &claims("No.", "not done")]);
+        agrees(&b, crate::Answer::Once);
+        b.last("do it");
+        assert_eq!(b.screen.log().iter().any(|line| line.contains("press")), is_pressed, "{meant}: {:?}", b.screen.log());
+    }
+}
+
+/// It said three times whom it wants, and never turned back to the page where they stand.
+#[test]
+fn a_page_of_the_same_list_is_turned_back_to_without_the_model() {
+    let click = |label: &str| format!(r#"{{"do":"click","label":"{label}"}}"#);
+    let (next, mark) = (click("Next page"), click("Mark Silva"));
+    for has_back in [true, false] {
+        let script = [in_one_go("Looked further.", &[&next], "look"), in_one_go("Marked Silva.", &[&mark], "done"), claims("No.", "not done")];
+        let script: Vec<&str> = script.iter().map(String::as_str).collect();
+        let b = plans(if has_back { "work-turns" } else { "work-turns-not" }, customers(1, ["Silva", "Tran"]), &script);
+        b.screen.on_press("Next page", move |world| {
+            world.tree.elements = customers(2, ["Wong", "Young"]);
+            if !has_back {
+                world.find("Previous page").unwrap().states = vec![Is::Disabled];
+            }
+        });
+        b.screen.on_press("Previous page", |world| world.tree.elements = customers(1, ["Silva", "Tran"]));
+        b.screen.on_press("Mark Silva", |world| world.tree.window.as_mut().unwrap().title = "Called Silva".into());
+        agrees(&b, crate::Answer::Once);
+        from_here(&b, "mark the customer who owes the most");
+        let title = b.screen.world().tree.window.as_ref().unwrap().title.clone();
+        assert_eq!(title == "Called Silva", has_back, "{:?}", b.screen.log());
+        assert!(!b.screen.log().iter().any(|line| line.contains("mark wong") || line.contains("mark young")), "{:?}", b.screen.log());
+    }
 }
 
 /// The slower way, with a picture, goes on where the plan has ended, and has to know the same.

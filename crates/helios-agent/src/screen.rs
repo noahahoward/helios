@@ -549,7 +549,16 @@ pub(crate) fn aim_among(scene: &Scene, action: &Action, meant: Option<&str>, lis
     let says_it = wanted.iter().all(|word| shown.contains(word));
     let is_just_that = |id: &&String| scene.element(id).is_some_and(|other| is_named(&other.label));
     let is_elsewhere = !says_it && of_app.is_none() && (list.iter().any(|id| is_just_that(&id)) || word_on_page(scene, meant.trim()).is_some());
-    if !is_elsewhere && called(on, element) * 2 >= wanted.len() {
+    // "Mark Silva as called", and this is "Mark Young as called" among others like it: then the word that is missing is the one that counts. Where nothing
+    // else has these words it is only another word for the same thing.
+    let has = |name: &[String], word: &String| name.iter().any(|known| known == word || word.len() > 3 && known.starts_with(word.as_str()));
+    let (common, missing): (Vec<_>, Vec<_>) = wanted.iter().partition(|word| has(&shown, word));
+    let is_like_it = |id: &String| {
+        let other = scene.element(id).filter(|_| id != on).map(|other| telling(&other.label)).unwrap_or_default();
+        other != shown && common.iter().all(|word| has(&other, word))
+    };
+    let is_another = !common.is_empty() && !missing.is_empty() && called(on, element) < wanted.len() && list.iter().any(is_like_it);
+    if !is_elsewhere && !is_another && called(on, element) * 2 >= wanted.len() {
         return Aim::Right;
     }
     let fits: Vec<_> = list.iter().filter_map(|id| Some((id, scene.element(id)?))).filter(|(id, other)| called(id, other) == wanted.len()).collect();
@@ -1238,6 +1247,17 @@ impl Seat<'_> {
     /// Whether the window says itself that it shows only a part of a list: another page, or more to load.
     pub(crate) fn shows_a_part(&self) -> Option<String> {
         part_shown(self.scene()?)
+    }
+
+    /// The button that turns this list back by a page, if it can be pressed.
+    pub(crate) fn turns_back(&self) -> Option<String> {
+        let is_it = |element: &&Element| {
+            let plain = clean(&element.label).trim().to_lowercase();
+            let plain = plain.trim_matches(['‹', '«', '←', '<', ' ']);
+            let is_open = element.in_page && element.visible.is_some() && !element.states.contains(&State::Disabled);
+            is_open && matches!(element.role, Role::Button | Role::Link) && matches!(plain, "previous page" | "previous" | "prev")
+        };
+        self.scene()?.tree.elements.iter().find(is_it).map(|element| element.label.clone())
     }
 
     /// Somebody is chosen in a list that goes on, and what was asked for can only be told from all of it. Sent back once for each page: whoever does the same
