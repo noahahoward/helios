@@ -7,7 +7,7 @@ feature or a visible change in how something works, the first only for a rewrite
 ## 0.38.2 — 2027-01-01
 - Fixed: opening a file could take eight seconds although it was there at once: Helios had not noticed that it was open. And "open that file" also means the only one it has just found.
 - Fixed: "write a note, unless there is already one" wrote a second one. Helios now tells you that there is one. If you do want another, the card says why it is called "… 2".
-- **"Close the text editor" closes all of it**, and no longer only one of its windows. If an app has several windows open, Helios asks first. Browsers are left open.
+- **"Close the text editor" closes all of it**, and no longer only one of its windows. If an app has several windows open, Helios asks first, and closes nothing if the answer is not clear. Browsers are left open.
 - Fixed: an update from inside Helios put the new version in its place, but the old one was never quit and went on running. Now it quits, and the new one opens. If you update from an
   older version, quit Helios once yourself afterwards and open it again.
 - Fixed: Helios could crash while it was reading its own window, for example if you asked for something while the welcome window was open.

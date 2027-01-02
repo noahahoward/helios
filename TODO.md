@@ -172,3 +172,4 @@ described picture, checking facts beside a video.
       the beats. Tried in two video apps, with films and music of our own.
 - [ ] A word that may have a special meaning in a wish ("make an edit") is looked up before the work begins, if searching is allowed, or asked about. Long or complex
       work (editing, coding and the like) goes to the stronger model by itself, and its plan is shown first. Short orders stay with the fast one. To be tried with at least three kinds of wish, not only with videos.
+- [ ] Remember title, channel and address of every film and song that was fetched, and put credits into a video when the user asks for them.
