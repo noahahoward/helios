@@ -17,6 +17,8 @@ Helios acts while somebody still speaks (the plan is made meanwhile since 0.40.0
       said at speaking speed, 21 of 21 were right with and without it, and the time after the last word fell from 4.2 to 3.7 s.
 - [ ] **Talking while Helios speaks.** What began while its own voice was to be heard is never carried out, and it asks to say it again: a page that it reads out could give orders, and of "don't delete
       everything" the first word could be missing. With a voice that is surely the user's (voiceprint) or a microphone that never hears Helios, such as headphones, it could count.
+- [ ] "Send myself a text with my packing list" and "give me a report of twelve pages" are understood and not yet done well: the plan does not look at the list first, and the quick model says that it
+      cannot write so much. For the stronger model, or the trained one.
 - [ ] After the right video is open, the plan sometimes looks for it once more, which takes up to nine seconds.
 - [ ] Whether a sentence is over (built in 0.40.0): try it on a real screen, and measure how often somebody who goes on after 0.4 s is cut off. The words alone, with MiniCPM-o: ten whole sentences of a real
       voice count as whole, and the ten pauses inside them as pauses (before: three). Of 134 sentences for Helios 122 begin at once, 9 wait for 2.5 s, 3 are taken for somebody else's. With

@@ -513,18 +513,22 @@ fn what_was_meant_for_the_other_tab_is_not_done_in_this_one() {
     ];
     let rounds: Vec<&str> = rounds.iter().map(String::as_str).collect();
     let page = on("https://films.example/", vec![control(Role::Button, "Help", 5)]);
-    let b = plans("work-tab-meant", [vec![tab("Cams", 0, true), tab("Cats", 1, false)], page].concat(), &rounds);
-    b.screen.on_press("Cats", |world| {
-        world.find("Cats").unwrap().states = vec![Is::Selected];
-        world.find("Cams").unwrap().states.clear();
-        world.tree.window.as_mut().unwrap().title = "Cats".into();
-    });
-    agrees(&b, crate::Answer::Once);
-    let end = from_here(&b, "switch tabs");
-    let log = b.screen.log();
-    assert!(!log.iter().any(|line| line.contains("help")), "{log:?}");
-    assert!(b.asked()[2].contains("the user wants to be in this tab"), "{}", b.asked()[2]);
-    assert!(matches!(end, Phase::Done(_)), "{end:?}");
+    // With one part still open the model is told why nothing more came of it. With all of it done nobody asks it a third time: in one run it paused, switched and played all over again.
+    for (wish, asks) in [("switch tabs and close the box", 3), ("switch tabs", 2)] {
+        let b = plans("work-tab-meant", [vec![tab("Cams", 0, true), tab("Cats", 1, false)], page.clone()].concat(), &rounds);
+        b.screen.on_press("Cats", |world| {
+            world.find("Cats").unwrap().states = vec![Is::Selected];
+            world.find("Cams").unwrap().states.clear();
+            world.tree.window.as_mut().unwrap().title = "Cats".into();
+        });
+        agrees(&b, crate::Answer::Once);
+        let end = from_here(&b, wish);
+        let log = b.screen.log();
+        assert!(!log.iter().any(|line| line.contains("help")), "{log:?}");
+        assert_eq!(b.asked().len(), asks, "{wish}");
+        assert!(asks == 2 || b.asked()[2].contains("the user wants to be in this tab"), "{}", b.asked()[2]);
+        assert!(matches!(end, Phase::Done(_)), "{end:?}");
+    }
 }
 
 /// As a file picker of the system tells of itself: places at the side, what is in the one that is chosen, and the buttons below.

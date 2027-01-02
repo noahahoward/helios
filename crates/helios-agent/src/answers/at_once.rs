@@ -52,7 +52,7 @@ Each step is one of:
 {"do":"open_app","name":"..."} {"do":"open_url","url":"https://..."} {"do":"scroll","to":"down","pages":1}
 {"do":"drag","what":"...","to":"..."} whatever is to be dragged, or moved onto or into something with the mouse: say it like this, and never with clicks or keys in its place
 How a computer works: the user means the app, site or window they name, and the one in front if they name none. If another app is named than the one in front, open_app comes first. Helios is an app too, your own, with a window of its own. Whoever says Helios means that app, also if a folder or a window in front is called so.
-Settings of an app: cmd+comma, or its own Settings button or row. Settings of a web site: in the page itself, behind the account menu, a gear or a menu of the site, never in the browser.
+Settings of an app, also of a browser such as Chrome: cmd+comma, or its own Settings button or row. They have no address on the web. Settings of a web site: in the page itself, behind the account menu, a gear or a menu of the site, never in the browser.
 open_url goes to an address in a new tab. Use it for every other site and for a search on the web, never type into the address line, and go straight to what is wanted if the address can say it: https://www.google.com/search?q=sea+stars, https://www.youtube.com/results?search_query=sea+stars, https://www.google.com/maps/dir/Boston/New+York, https://translate.google.com/?sl=auto&tl=es&text=good+morning&op=translate, https://en.wikipedia.org/wiki/Tide_pool, https://github.com/owner/project/releases.
 cmd+t new tab, cmd+w closes the tab, cmd+l address line, cmd+f find. A click on a tab only shows it: a video there stays as it was, so "play the other video" is always two steps, click its tab and click Play, also in the middle of an order. The words on a button say what it does: Play plays, Pause pauses, Unmute turns the sound on.
 In a calculator type the whole sum into the empty field, such as 12*3=.
@@ -543,6 +543,8 @@ impl Answers {
     ) -> Result<Came, Problem> {
         let mut done: Vec<String> = vec![];
         let (mut said, mut missed) = (String::new(), 0);
+        // So much was done when every part of the order was, and the model only wanted to look once more.
+        let mut was_all_done: Option<usize> = None;
         // What this order has switched or found as it should be, with the page: "pause" there, "play" here.
         let mut settled: Vec<Switched> = vec![];
         seat.forget_missed();
@@ -685,6 +687,13 @@ impl Answers {
             // "Show me the issues and then go back" needs two steps at least. With fewer, a part was forgotten, and it has to look once more.
             let did = done.iter().filter(|line| !line.starts_with(NOTHING_BY_THAT)).count();
             let has_all = did >= looks::to_do(order).max(1) && !looks::describes_its_end(order);
+            // It has looked, and its new plan would only take back what is done: pause, switch, play, and then once more from the beginning.
+            if round.is_cut && was_all_done == Some(did) {
+                return Ok(Came::All(said));
+            }
+            if round.is_whole && round.is_clear && has_all {
+                was_all_done = Some(did);
+            }
             if round.is_whole && round.is_clear && has_all && plan.then == Then::Done {
                 // What the last round says is about the last round only.
                 return Ok(Came::All(both(said, plan.say)));

@@ -279,10 +279,10 @@ fn lies_at(place: &str, host: &str, path: &str) -> bool {
     }
 }
 
-/// The lists a browser keeps itself. They only show something, and nothing of the address leaves the computer.
+/// The lists a browser keeps itself, and the first page of its settings. They only show something, and nothing of the address leaves the computer. What is pressed there is judged then.
 pub(crate) fn is_own_list(address: &str) -> bool {
     let rest = ["chrome://", "brave://", "edge://", "vivaldi://"].iter().find_map(|kind| address.trim().strip_prefix(kind));
-    rest.is_some_and(|rest| matches!(rest.trim_end_matches('/'), "downloads" | "history" | "bookmarks" | "newtab" | "version"))
+    rest.is_some_and(|rest| matches!(rest.trim_end_matches('/'), "downloads" | "history" | "bookmarks" | "newtab" | "version" | "settings"))
 }
 
 /// The words that go out with an address, as they are read there.
@@ -492,6 +492,20 @@ pub(crate) fn encoded(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn of_its_own_pages_only_those_that_show_something_are_free() {
+        assert!(["chrome://settings", "chrome://settings/", "brave://downloads"].iter().all(|page| is_own_list(page)));
+        let others = [
+            "chrome://settings/passwords",
+            "chrome://settings/reset",
+            "chrome://restart",
+            "chrome://extensions",
+            "https://settings",
+            "chrome://settings.evil.example",
+        ];
+        assert!(others.iter().all(|page| !is_own_list(page)));
+    }
 
     #[test]
     fn knows_the_well_known_sites_by_name_and_as_a_place_to_search() {
