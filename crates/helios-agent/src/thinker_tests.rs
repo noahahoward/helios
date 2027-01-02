@@ -303,3 +303,21 @@ fn the_brief_says_what_a_model_that_sees_can_do() {
         assert!(!plan.contains("data:image"));
     }
 }
+
+/// Asked for a car edit, the quick model began to click after one look at the window.
+#[test]
+fn long_work_is_planned_before_anything_is_done() {
+    let mut t = two("t-big", &[&says("This is the plan."), &says("Yes.")], &["Meaning: a short video cut to the beat.\n1. Get the clips."]);
+    Arc::get_mut(&mut t.b.answers).unwrap().plans_ahead = true;
+    t.b.answers.settings.set(&helios_core::settings::USER_NOTES, &"I get videos from films.example".to_string()).unwrap();
+    from_here(&t.b, "make me a car edit");
+    let plans = t.plans();
+    assert_eq!(plans.len(), 1, "once");
+    assert!(plans[0].contains("films.example") && plans[0].contains("Nothing has been tried yet"), "{}", plans[0]);
+    assert!(t.b.asked()[0].contains("Get the clips"), "the quick one works by it: {}", t.b.asked()[0]);
+    // Short orders do not wait for it.
+    let mut t = two("t-small", &[&says("Yes."), &says("Yes.")], &[]);
+    Arc::get_mut(&mut t.b.answers).unwrap().plans_ahead = true;
+    from_here(&t.b, "make the text bold");
+    assert!(t.plans().is_empty());
+}

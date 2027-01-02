@@ -557,6 +557,22 @@ impl Reel for MacReel {
     }
 }
 
+/// Three moments of a film side by side: one alone may be a title or the dark between two shots.
+pub(crate) fn moments(file: &std::path::Path) -> Option<Picture> {
+    const WIDE: u32 = 480;
+    let signal = helios_core::StopSignal::default();
+    let stop = (&signal, signal.token());
+    let reel = MacFilms.open(file, stop).ok()?;
+    let seconds = reel.facts().seconds;
+    let all: Vec<Picture> = [0.2, 0.5, 0.8].iter().filter_map(|part| reel.picture_at(seconds * part, WIDE, stop).ok()).collect();
+    let (width, height) = (all.first()?.width, all.first()?.height);
+    let all: Vec<_> = all.into_iter().filter(|one| one.width == width && one.height == height).collect();
+    let row = width as usize * 4;
+    let rgba = (0..height as usize).flat_map(|line| all.iter().flat_map(move |one| one.rgba[line * row..(line + 1) * row].iter().copied())).collect();
+    let wide = width * u32::try_from(all.len()).ok()?;
+    Some(Picture { rgba, width: wide, height, captured: Rect::new(0.0, 0.0, f64::from(wide), f64::from(height)) })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -4,10 +4,10 @@ use helios_core::{StopSignal, StopToken};
 use helios_engine::{Keeper, Message, Speaker, chat::Part};
 use std::{path::Path, sync::Arc};
 
-/// Opens a picture of the user large enough to see what is in it. None for everything that is no picture or cannot be opened.
+/// Opens a picture of the user large enough to see what is in it, or three moments of a film side by side. None for everything else, and for what cannot be opened.
 pub type Opens = dyn Fn(&Path) -> Option<Vec<u8>> + Send + Sync;
 
-const WHAT: &str = "What is in this picture? Name the main thing first. At most twelve words. If you are not sure, say: not sure.";
+const WHAT: &str = "What is in this picture? If it is three pictures side by side, they are three moments of one film: say what the film shows. Name the main thing first. At most twelve words. If you are not sure, say: not sure.";
 const LONGEST: u32 = 60;
 const FITS: &str = r#"root ::= "yes" | "no" | "not sure""#;
 

@@ -515,8 +515,11 @@ pub fn png(picture: &Picture) -> Result<Vec<u8>> {
     if is_done { Ok(data.to_vec()) } else { Err(failed()) }
 }
 
-/// A picture of the user as a JPEG that is large enough to see what is in it. None if it is no picture, or cannot be opened.
+/// A picture of the user as a JPEG that is large enough to see what is in it, or three moments of a film side by side. None if it is neither, or cannot be opened.
 pub fn preview(file: &std::path::Path) -> Option<Vec<u8>> {
+    still(file).or_else(|| jpeg(&crate::film::moments(file)?).ok())
+}
+fn still(file: &std::path::Path) -> Option<Vec<u8>> {
     const LARGEST: i32 = 900;
     let address = CFURL::from_file_path(file)?;
     let data = CFMutableData::new(None, 0)?;

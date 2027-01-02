@@ -128,7 +128,10 @@ fn the_one_red_frame_of_a_small_film() {
     assert!(reel.scan(0.0..3.0, 4, stop, &mut |_, _| panic!("after a stop")).is_err());
 
     let stop = (&signal, signal.token());
+    // Three moments of it side by side, for a model that has to say what the film shows.
+    assert!(helios_mac::preview(&path).is_some_and(|jpeg| jpeg.starts_with(b"\xff\xd8")));
     std::fs::write(folder.0.join("noise.mp4"), vec![7u8; 4096]).unwrap();
+    assert_eq!(helios_mac::preview(&folder.0.join("noise.mp4")), None);
     assert!(MacFilms.open(&folder.0.join("noise.mp4"), stop).is_err());
     assert!(MacFilms.open(&folder.0.join("nothing.mp4"), stop).is_err());
     let whole = std::fs::read(&path).unwrap();

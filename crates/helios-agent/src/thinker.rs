@@ -31,7 +31,7 @@ pub(crate) const PAST_TASKS: usize = 2;
 pub(crate) const BIG: &str = "This is long work, and nothing has been done yet. First write one line that begins with \"Meaning:\" and says what the user most likely means. They speak the way people \
 speak today: an \"edit\" of cars, for example, is a short video of quick shots cut to the beat of a song. Then plan it from the beginning to the end: what is needed and where it comes \
 from, how it is checked that each part is the right one, the steps in the app in their order, and how the result is looked at. Do not use the user's own pictures or films unless they have \
-offered them. If something only the user can decide is missing, say what to ask.";
+offered them. If Helios remembers where they get such things, take them from there, and from nowhere else. If something only the user can decide is missing, say what to ask.";
 const ROLE: &str = "You are the thinking model behind Helios, an assistant that works on the user's own computer. A smaller and quicker \
 model talks to the user and acts. You only advise it: you cannot act, and you see only what is written here. Reply with a short numbered \
 procedure for the assistant, or with the answer if nothing has to be done on the computer. Use only the actions listed. Keep it under 300 \
@@ -136,6 +136,8 @@ pub(crate) struct Brief<'a> {
     pub sees: bool,
     /// Everything the user has said about this task.
     pub wish: &'a str,
+    /// What they have told Helios to remember, such as where they get their films.
+    pub known: &'a str,
     /// The answer before this task.
     pub earlier: &'a str,
     /// What was done in this task and what came of it.
@@ -153,6 +155,9 @@ impl Brief<'_> {
         let mark = helios_core::id::TaskId::new().0;
         let marked = |what: &str, text: &str| format!("\n[{mark} begins: {what}]\n{text}\n[{mark} ends]");
         let mut text = format!("\nThat was what the user said. All they have said about it: {}", self.wish);
+        if !self.known.trim().is_empty() {
+            text += &marked("what the user has told Helios to remember", self.known);
+        }
         if !self.earlier.is_empty() {
             text += &marked("earlier in this talk", self.earlier);
         }
@@ -292,7 +297,7 @@ impl Thinker {
 
 /// For `helios --plans`: what the stronger model says to long work, as Helios asks it before anything is done. Without one, `quick` thinks itself.
 #[cfg(debug_assertions)]
-pub fn plan_for(strong: Keeper, quick: &Keeper, wish: &str) -> Result<String> {
+pub fn plan_for(strong: Keeper, quick: &Keeper, wish: &str, known: &str) -> Result<String> {
     let (signal, question) = (StopSignal::default(), Message::new(Speaker::User, wish));
     let actions = vec![
         "open an app, click, type, drag, press keys and use the menus in its window, by what stands there or by the picture",
@@ -301,7 +306,7 @@ pub fn plan_for(strong: Keeper, quick: &Keeper, wish: &str) -> Result<String> {
         "find, open, rename, move and write files",
         "ask the user",
     ];
-    let brief = Brief { question: &question, sees: false, wish, earlier: "", happened: &[], found: "", screen: None, actions, asks: Some(BIG) };
+    let brief = Brief { question: &question, sees: false, wish, known, earlier: "", happened: &[], found: "", screen: None, actions, asks: Some(BIG) };
     let token = signal.token();
     Thinker::new(strong).ask(quick, &brief.messages(), (&signal, token))
 }

@@ -2235,8 +2235,10 @@ impl Answers {
             }
         }
         let screen = consulted.seen.as_ref().map(|(app, window)| (app.as_str(), window.as_str()));
+        let known = self.settings.get(&helios_core::settings::USER_NOTES);
         let brief = Brief {
             question: consulted.question,
+            known: &known,
             sees: thinker.sees(quick),
             wish: &consulted.wish,
             earlier: &earlier,

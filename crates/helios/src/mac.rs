@@ -355,7 +355,8 @@ pub fn plans() -> Result<(), Box<dyn Error>> {
     let mut told = format!("{model}, planned by {}\n", strong.model().map_or("itself".into(), |model| model.name));
     for wish in wishes {
         let start = Instant::now();
-        let plan = helios_agent::thinker::plan_for(strong.clone(), &quick, wish).unwrap_or_else(|problem| format!("FAILED {problem:?}"));
+        let plan = helios_agent::thinker::plan_for(strong.clone(), &quick, wish, &std::env::var("HELIOS_KNOWN").unwrap_or_default())
+            .unwrap_or_else(|problem| format!("FAILED {problem:?}"));
         told += &format!("\n== {wish} ({:.1}s)\n{plan}\n", start.elapsed().as_secs_f64());
         fs::write(report, &told)?;
     }
