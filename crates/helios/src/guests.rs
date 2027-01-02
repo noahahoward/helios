@@ -292,6 +292,7 @@ mod tests {
                 screen: helios_agent::Screen { hand, takeover: None, eyes: None, finder: None },
                 files: None,
                 moments: None,
+                hands: None,
                 shows: Arc::new(Quiet),
                 remembers: Arc::new(Remembered::default()),
                 is_ours: Arc::new(|_| false),

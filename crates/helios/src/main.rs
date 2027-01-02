@@ -210,6 +210,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let (signal, ends) = (given.signal.clone(), others.clone());
         stops_others = Some(given.signal.on_trip(move |_| ends.stop()));
         let (files, keys) = (helios_agent::answers::Hands::files(hands.as_ref()), kept.clone());
+        let same_hands = hands.clone();
         let remembered = lent.clone();
         let lends = screen.clone();
         let mut answers = helios_agent::Answers::new(engines, hands, given.signal, kept)
@@ -234,6 +235,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             screen: lends,
             files,
             moments: Some(answers.clone()),
+            hands: Some(same_hands),
             shows: given.guests,
             remembers: std::sync::Arc::new(remembered),
             is_ours: std::sync::Arc::new(move |combo| guests::is_ours(&keys, combo)),

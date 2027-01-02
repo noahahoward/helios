@@ -202,6 +202,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         screen,
         files: None,
         moments: None,
+        hands: None,
         shows: Arc::new(report.clone()),
         remembers: Arc::new(Nobody),
         is_ours: Arc::new(move |combo| guests::is_ours(&keys, combo)),

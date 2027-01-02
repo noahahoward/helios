@@ -35,6 +35,8 @@ pub(crate) struct Changer<'a> {
     pub approvals: &'a Approvals,
     /// All that the user has said, and nothing else.
     pub by_user: &'a str,
+    /// It comes from another program, and no word of it is the user's. Each card shows where everything goes, and the yes on it stands for their words.
+    pub is_for_program: bool,
     /// What was composed, if that is what it is about.
     pub music: Option<&'a Piece>,
     pub stop: StopToken,
@@ -217,9 +219,9 @@ impl Changer<'_> {
         if let Some(one) = Place::ALL.into_iter().find(|one| one.folder().is_some_and(|folder| folder.eq_ignore_ascii_case(name))) {
             (place, name) = (one, "");
         }
-        let place = Some(place).filter(|&place| names_place(self.by_user, place));
+        let place = Some(place).filter(|&place| self.is_for_program || names_place(self.by_user, place));
         if !name.is_empty() {
-            if !tools::is_said(name, self.by_user) {
+            if !self.is_for_program && !tools::is_said(name, self.by_user) {
                 return Err(NotDone::Failed(format!("the user has not named a folder \"{name}\"")));
             }
             if let Some(why) = name_problem(name) {

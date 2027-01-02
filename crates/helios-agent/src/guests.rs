@@ -8,7 +8,7 @@ use crate::{
     Approvals, Fact, Question, Reply, Request,
     act::{Hand, Verdict, Work},
     approval::{Answer, Entry},
-    files,
+    changes, files,
     screen::{DONE_YET, Kept, Screen, Seat},
     sites,
     tools::Private,
@@ -33,6 +33,10 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+mod more;
+
+/// What is done at a place in the picture of the last look.
+const POINTED: [&str; 2] = ["click_at", "drag_at"];
 /// The player whose open film can be searched without naming a file.
 const PLAYER: &str = "com.apple.QuickTimePlayerX";
 /// Letters of a name that a program or an app has chosen, where Helios shows it.
@@ -105,6 +109,8 @@ pub struct Parts {
     pub screen: Screen,
     pub files: Option<Arc<dyn Files>>,
     pub moments: Option<Arc<dyn Moments>>,
+    /// What is no work in a window: the volume, reminders.
+    pub hands: Option<Arc<dyn crate::Hands>>,
     pub shows: Arc<dyn Shows>,
     pub remembers: Arc<dyn Remembers>,
     /// Whether this is one of Helios' own shortcuts, which no other program may press.
@@ -118,6 +124,8 @@ struct Inner {
     declined: HashSet<String>,
     shelf: files::Shelf,
     steps: Vec<Traced>,
+    /// What this program has changed last. What the user or another program has changed is not for it to take back.
+    changed: Option<changes::Done>,
     /// The hosts for which the user has said yes in this connection, each with the letters that have gone to it since.
     hosts: HashMap<String, usize>,
 }
@@ -266,6 +274,7 @@ impl Guests {
             kept: Kept::new(outside(nowhere), usize::try_from(connection % 1000 + 1).unwrap_or(1) * 1000),
             shelf: files::Shelf::default(),
             steps: vec![],
+            changed: None,
             hosts: HashMap::new(),
         };
         let seated = Seated {
@@ -309,7 +318,15 @@ impl Guests {
         let mut call = Call { guests: self, shown: &shown, seated: &seated, inner: &mut inner, token };
         let told = match tool {
             "look" => call.look(&args),
-            "act" => call.act(&args),
+            "act" => call.act(&args).0,
+            "steps" => call.steps(&args),
+            "read_page" => call.read_page(&args),
+            "set_volume" => call.set_volume(&args),
+            "move_window" => call.move_window(&args),
+            "move_pointer" => call.move_pointer(&args),
+            "set_reminder" => call.set_reminder(&args),
+            "use_file" => call.use_file(&args),
+            "rename_files" | "move_files" | "write_file" | "undo_changes" => call.change_files(&args),
             "open_app" => call.open_app(&args),
             "open_page" => call.open_page(&args),
             "find_files" => call.find_files(&args),
@@ -582,14 +599,21 @@ impl Call<'_> {
         drop(seat);
         self.did(Kind::Read, Some(name), if looked.is_ok() { End::Worked } else { End::Failed }, began);
         let words = looked.map_err(said)?;
-        let words = words.replace(" and click_at.", ".");
+        let words = if jpeg.is_some() { words } else { words.replace(" and click_at.", ".") };
         let mut told = vec![Out::Text(format!("app: {}\n{words}{offers}{}", clean(&app.name), if jpeg.is_none() { about } else { "" }))];
         told.extend(jpeg.map(Out::Jpeg));
         Ok(told)
     }
 
-    fn act(&mut self, args: &Args) -> Told {
-        args.only(&["app", "action", "on", "label", "onto", "text", "replace", "keys", "times", "to", "pages", "path"])?;
+    /// And whether it shows that it is done, so that another step may follow.
+    fn act(&mut self, args: &Args) -> (Told, bool) {
+        let mut goes_on = false;
+        let told = self.act_once(args, &mut goes_on);
+        (told, goes_on)
+    }
+
+    fn act_once(&mut self, args: &Args, goes_on: &mut bool) -> Told {
+        args.only(&["app", "action", "on", "label", "onto", "text", "replace", "keys", "times", "to", "pages", "path", "x", "y", "x2", "y2"])?;
         let (name, action) = (args.needed("app", 100)?, args.needed("action", 20)?);
         let takes: &[&str] = match action {
             "click" | "double_click" | "right_click" => &["on", "label"],
@@ -599,6 +623,8 @@ impl Call<'_> {
             "drag" => &["on", "onto"],
             "hover" => &["on"],
             "menu" => &["path"],
+            "click_at" => &["x", "y"],
+            "drag_at" => &["x", "y", "x2", "y2"],
             _ => return Err(args.misfit()),
         };
         args.only(&[&["app", "action"], takes].concat())?;
@@ -642,7 +668,13 @@ impl Call<'_> {
         let screen = self.screen();
         let mut seat = Seat::new(&screen, outside(app.clone()));
         seat.swap(&mut self.inner.kept);
-        let choices = seat.choices().map(|choices| Choices { can_point: false, can_drag_at: false, can_open_path: false, ..choices });
+        // Whoever points has seen the picture itself and says where, so no model of ours looks for it.
+        let choices = seat.choices().map(|choices| Choices { names_places: false, can_open_path: false, ..choices });
+        if POINTED.contains(&action) && !(choices.as_ref().is_some_and(|choices| choices.can_point) && seat.sees_it_again()) {
+            seat.see_from_now(false);
+            seat.swap(&mut self.inner.kept);
+            return Err("There is no picture from your last look, so there is no place in it. Look again.".into());
+        }
         let step = choices.and_then(|choices| choices.read(&Json::Object(members)));
         let told = match step {
             None => Err(LOOK_FIRST.to_string()),
@@ -670,15 +702,19 @@ impl Call<'_> {
             let line = seat.act(&step, self.token, &|_, _, _| true).map_err(said);
             (step.action, line, seat.verdict().cloned(), began)
         });
+        seat.see_from_now(false);
         seat.swap(&mut self.inner.kept);
         drop(seat);
         let (action, line, verdict, began) = done?;
         let kind = match action {
-            helios_actions::Action::Click(_) | helios_actions::Action::DoubleClick(_) | helios_actions::Action::RightClick(_) => Kind::Click,
+            helios_actions::Action::Click(_)
+            | helios_actions::Action::ClickAt { .. }
+            | helios_actions::Action::DoubleClick(_)
+            | helios_actions::Action::RightClick(_) => Kind::Click,
             helios_actions::Action::Type { .. } => Kind::Write,
             helios_actions::Action::Press { .. } => Kind::Press,
             helios_actions::Action::Scroll { .. } => Kind::Scroll,
-            helios_actions::Action::Drag { .. } => Kind::Drag,
+            helios_actions::Action::Drag { .. } | helios_actions::Action::DragAt { .. } => Kind::Drag,
             helios_actions::Action::Hover(_) => Kind::Point,
             _ => Kind::Choose,
         };
@@ -688,7 +724,8 @@ impl Call<'_> {
         if line.as_ref().is_ok_and(|line| line.contains(&hangs)) {
             return Err(frozen(&app.name));
         }
-        let line = line?.replace(DONE_YET, "").replace(" If you see it in the picture only, use click_at.", "");
+        let line = line?.replace(DONE_YET, "");
+        *goes_on = verdict == Some(Verdict::Confirmed);
         match verdict {
             Some(Verdict::Refused | Verdict::Declined) => Err(line),
             _ => Ok(vec![Out::Text(line)]),

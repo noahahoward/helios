@@ -68,7 +68,7 @@ pub enum Loud {
     To(u8),
 }
 impl Loud {
-    fn read(word: &str) -> Option<Self> {
+    pub(crate) fn read(word: &str) -> Option<Self> {
         match word {
             "up" => Some(Loud::Up),
             "down" => Some(Loud::Down),
@@ -104,6 +104,9 @@ pub enum Spot {
 impl Spot {
     const ALL: [Spot; 9] = [Spot::Top, Spot::Bottom, Spot::Left, Spot::Right, Spot::Middle, Spot::TopLeft, Spot::TopRight, Spot::BottomLeft, Spot::BottomRight];
 
+    pub(crate) fn read(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|spot| spot.word() == word)
+    }
     pub fn word(self) -> &'static str {
         match self {
             Spot::Top => "top",
@@ -588,7 +591,7 @@ fn file_number(word: &str) -> Option<usize> {
 }
 
 /// "f1, f2", and nothing else.
-fn file_numbers(words: &str) -> Option<Vec<usize>> {
+pub(crate) fn file_numbers(words: &str) -> Option<Vec<usize>> {
     let all: Option<Vec<_>> = words.split(',').map(|word| file_number(word.trim())).collect();
     all.filter(|all| all.len() <= MOST_NAMED)
 }
@@ -603,7 +606,7 @@ fn fits(json: &Json, tool: Tool) -> bool {
             ("do", _) => true,
             (_, Some((_, "short"))) => (1..=120).contains(&length),
             (_, Some((_, "long"))) => (1..=400).contains(&length),
-            (_, Some((_, "places"))) => value.as_str().is_some_and(|word| Spot::ALL.iter().any(|spot| spot.word() == word)),
+            (_, Some((_, "places"))) => value.as_str().is_some_and(|word| Spot::read(word).is_some()),
             (_, Some((_, "areas"))) => value.as_str().is_some_and(|word| Area::ALL.iter().any(|area| area.word() == word)),
             (_, Some((_, "games"))) => value.as_str().is_some_and(|word| helios_fast::games::names().contains(&word)),
             (_, Some((_, "kinds"))) => value.as_str().is_some_and(|word| Sort::ALL.iter().any(|sort| sort.word() == word)),
@@ -698,7 +701,7 @@ pub fn parse(text: &str, tools: &[Tool]) -> Result<Reply> {
         Tool::Volume => Call::Volume(Loud::read(&word("level")?).ok_or_else(|| bad("no such volume"))?),
         Tool::Pointer => {
             let to = word("to")?;
-            Call::Pointer(Spot::ALL.into_iter().find(|spot| spot.word() == to).ok_or_else(|| bad("no such place"))?)
+            Call::Pointer(Spot::read(&to).ok_or_else(|| bad("no such place"))?)
         }
         Tool::Think => Call::Think(word("question")?),
         Tool::Draw => {

@@ -244,13 +244,14 @@ impl Screen {
 
 impl Screen {
     /// Opens a file that Helios has found itself, by the same rules as every other way to open one.
-    pub(crate) fn open_file(&self, path: &std::path::Path, task: &NewTask, by_user: &str, stop: StopToken) -> Result<Sits<'_>> {
+    pub(crate) fn open_file(&self, path: &std::path::Path, from: Option<App>, (by_user, is_for_program): (&str, bool), stop: StopToken) -> Result<Sits<'_>> {
         let hand = &self.hand;
         let front = || hand.apps.front().filter(|app| app.pid != hand.own_pid && !is_own(app.pid));
         let anywhere = || hand.apps.running().into_iter().find(|app| app.pid != hand.own_pid);
-        let app = task.starting_app.clone().or_else(front).or_else(anywhere).ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;
+        let app = from.or_else(front).or_else(anywhere).ok_or_else(|| Problem::new(ErrorCode::TargetGone))?;
         let mut work = Work::new(TaskId::new(), by_user, app.clone());
         work.has_read_outside = true;
+        work.is_for_program = is_for_program;
         work.expects(&app); // it is not about the app that happens to be in front
         let empty = Tree {
             app,
@@ -1432,6 +1433,15 @@ impl Seat<'_> {
     /// From the next look on with pictures, for a model that sees.
     pub fn see_from_now(&mut self, sees: bool) {
         self.sight = self.screen.eyes.as_deref().filter(|_| sees).map(Eyes::open);
+    }
+
+    /// Pictures of the window it has looked at run again, for a click into the picture of that look: right before the click the place has to look as it did.
+    /// False if there are none.
+    pub(crate) fn sees_it_again(&mut self) -> bool {
+        self.see_from_now(true);
+        let arbiter = self.screen.hand.arbiter.clone();
+        let (Some(sight), Some((scene, ..))) = (self.sight.as_mut(), self.now.as_ref()) else { return false };
+        !scene.is_closed && scene.view.is_some() && sight.see(scene, Instant::now(), &arbiter).0.is_some()
     }
 
     /// The picture that belongs to it, as a JPEG, and a line about it. Both are empty if the model cannot see.
