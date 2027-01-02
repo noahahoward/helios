@@ -115,3 +115,27 @@ Helios, of its guard or of the engine.
 ## Not measured
 
 Other browsers than Chrome, a second display, the camera on real hardware, Windows.
+
+## Other agents through Helios, and through three other programs, 2 January 2027
+
+Eight real tasks in Calculator, TextEdit, Wikipedia, GitHub and YouTube, asked in one short sentence each. Claude Code is the agent, with the same words and the same loop for all, and seven
+models. A program of its own looks at the app or the page afterwards. 60 of 100 points are for the right result, 25 for speed, 15 for few steps. One round each, so small differences are chance.
+Helios was improved with these tasks and ran again with its newest build, the others were left as they are.
+
+| Model | Helios | localdive | Mars OpenSkydive | DeskDive |
+|---|---|---|---|---|
+| Qwen4 35B | 83, 7 of 8 | 91, 8 of 8 | 63, 6 of 8 | 79, 8 of 8 |
+| Muse-Glimmer 1.5 30B | 72, 7 of 8 | 66, 7 of 8 | 36, 4 of 8 | 60, 7 of 8 |
+| MiniCPM-o 5.5 | 70, 6 of 8 | 74, 7 of 8 | 24, 2 of 8 | 19, 2 of 8 |
+| Qwen3.5 9B | 76, 7 of 8 | 53, 5 of 8 | 24, 2 of 8 | 21, 2 of 8 |
+| Qwen3.5 4B | 50, 4 of 8 | 61, 6 of 8 | 10, 1 of 8 | 9, 1 of 8 |
+| Claude Sonnet 5.6 | 79, 7 of 8 | 88, 8 of 8 | 63, 6 of 8 | 86, 8 of 8 |
+| Qwen3.8 Flash | 85, 8 of 8 | 68, 7 of 8 | 59, 6 of 8 | 71, 7 of 8 |
+
+Eight other tasks that nobody had practised on: with Sonnet 92, 83, 78 and 91 points, with Qwen4 82, 80, 50 and 87, in the same order. What Helios did not do is on the list in `TODO.md`. The
+larger models were computed elsewhere, and their times were converted to this Mac by their tokens.
+
+## 0.39.0 before its release, on a real screen
+
+`safe-*` 11 of 11, `fast-*` 6 of 6, `day-*` 15 of 15, the tasks in the apps of the Mac all, and 23 of 25 harder ones. `hard-expense` and `hard-meeting` did not work, as in 0.38.2, and Helios said
+so both times.
