@@ -16,8 +16,8 @@ Helios acts while somebody still speaks (the plan is made meanwhile since 0.40.0
 - [ ] With the recording of a real voice, on a real screen: how long after the last word something happens, and how often an app is opened that was not meant. With the words of the trials,
       said at speaking speed, 21 of 21 were right with and without it, and the time after the last word fell from 4.2 to 3.7 s.
 - [ ] Whether a sentence is over (built in 0.40.0): try it on a real screen, and measure how often somebody who goes on after 0.4 s is cut off. The words alone, with MiniCPM-o: ten whole sentences of a real
-      voice count as whole, and the ten pauses inside them as pauses (before: three). Of 134 sentences for Helios 122 begin at once, 9 wait for 2.5 s, 3 are taken for somebody else's. Not measured with
-      Qwen3.5 9B and 4B.
+      voice count as whole, and the ten pauses inside them as pauses (before: three). Of 134 sentences for Helios 122 begin at once, 9 wait for 2.5 s, 3 are taken for somebody else's. With
+      Qwen3.5 9B: 9 of 10 whole, 8 of 10 pauses, 132 of 134. Not measured with the 4B.
 
 Then faster answers. Each step stays only if the scores of the eight real tasks and of `day-*` do not fall:
 

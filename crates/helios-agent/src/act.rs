@@ -2050,6 +2050,8 @@ fn seconds_in(value: &str) -> Option<f64> {
     }
     any.then_some(all)
 }
+/// How the line begins after a press that has led the browser to another page.
+pub(crate) const ARRIVED: &str = "confirmed: the browser is at ";
 /// After a click on a tab of a browser.
 const ONLY_SHOWN: &str = ". A click on a tab only shows it. To close the tab in front, press cmd+w";
 /// So many new things are named. If nearly everything is new, it is another page, and its title says more.

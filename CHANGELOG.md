@@ -15,6 +15,8 @@ feature or a visible change in how something works, the first only for a rewrite
 - Fixed: since 0.33.0 Helios no longer read the window in front while you were still speaking or typing, so every answer began later than it could.
 - Fixed: with the window of Helios in front, "open Safari and…" was refused, because Helios does not touch its own windows.
 - Fixed: a search for a page could go into the address line of the browser, where nothing came of it. And a video that plays already is no longer paused by the key that was to start it.
+- Fixed: "Not done: opening the page" although the page was open, after Helios had first tried an address that does not exist.
+- Fixed: on YouTube Helios did not always notice that a video plays already, and looked for Play again and again.
 - Fixed: a page opened in your usual browser although you had just asked for another one. Now it opens in the browser that is in front.
 - **Helios knows better whether you have finished.** A whole sentence counts as over after 0.4 s in place of 0.7 s. If something is still missing, as in "Give me a report" or "Open the settings and turn on", it
   waits for the rest, and what you say after the pause belongs to it. If nothing more comes, it begins after two and a half seconds.

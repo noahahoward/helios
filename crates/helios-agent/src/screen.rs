@@ -358,6 +358,11 @@ fn wants_it_still(by_user: &str) -> bool {
     by_user.to_lowercase().split(|sign: char| !sign.is_alphanumeric()).any(|word| WORDS.contains(&word) || word == "k")
 }
 
+/// "Pause keyboard shortcut k" is the button Pause. Some pages tell those who listen to them the key that way, and only while the button has the keyboard.
+pub(crate) fn without_key(name: &str) -> &str {
+    name.rsplit_once(" keyboard shortcut ").filter(|(_, key)| key.trim().chars().count() <= 2).map_or(name, |(name, _)| name)
+}
+
 /// The apps that are open besides this one, by name.
 pub(crate) fn others(hand: &Hand, pid: u32) -> Vec<String> {
     let mut names: Vec<String> = hand.apps.running().into_iter().filter(|app| app.pid != pid).map(|app| clean(&app.name)).collect();
@@ -1078,6 +1083,7 @@ impl Seat<'_> {
     fn all_named_exactly(&self, label: &str) -> Vec<String> {
         let Some((scene, ..)) = &self.now else { return vec![] };
         let bare = |name: &str| {
+            let name = without_key(name);
             clean(name).trim().trim_end_matches(')').rsplit_once(" (").map_or(clean(name).trim().to_lowercase(), |(name, key)| {
                 if key.chars().count() <= 2 { name.trim().to_lowercase() } else { clean(name).trim().trim_end_matches(')').to_lowercase() }
             })

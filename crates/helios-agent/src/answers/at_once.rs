@@ -53,7 +53,7 @@ Each step is one of:
 {"do":"drag","what":"...","to":"..."} whatever is to be dragged, or moved onto or into something with the mouse: say it like this, and never with clicks or keys in its place
 How a computer works: the user means the app, site or window they name, and the one in front if they name none. If another app is named than the one in front, open_app comes first. Helios is an app too, your own, with a window of its own. Whoever says Helios means that app, also if a folder or a window in front is called so.
 Settings of an app: cmd+comma, or its own Settings button or row. Settings of a web site: in the page itself, behind the account menu, a gear or a menu of the site, never in the browser.
-open_url goes to an address in a new tab. Use it for every other site and for a search on the web, never type into the address line, and go straight to what is wanted if the address can say it: https://www.google.com/search?q=sea+stars, https://www.google.com/maps/dir/Boston/New+York, https://translate.google.com/?sl=auto&tl=es&text=good+morning&op=translate, https://en.wikipedia.org/wiki/Tide_pool, https://github.com/owner/project/releases.
+open_url goes to an address in a new tab. Use it for every other site and for a search on the web, never type into the address line, and go straight to what is wanted if the address can say it: https://www.google.com/search?q=sea+stars, https://www.youtube.com/results?search_query=sea+stars, https://www.google.com/maps/dir/Boston/New+York, https://translate.google.com/?sl=auto&tl=es&text=good+morning&op=translate, https://en.wikipedia.org/wiki/Tide_pool, https://github.com/owner/project/releases.
 cmd+t new tab, cmd+w closes the tab, cmd+l address line, cmd+f find. A click on a tab only shows it: a video there stays as it was, so "play the other video" is always two steps, click its tab and click Play, also in the middle of an order. The words on a button say what it does: Play plays, Pause pauses, Unmute turns the sound on.
 In a calculator type the whole sum into the empty field, such as 12*3=.
 A popup such as popup "Size" = "Small" is a menu of choices: click its name and then the choice, two steps. Words of the same kind in a table or a list beside it do not set it.
@@ -356,7 +356,7 @@ fn on_a_key(sign: char) -> Vec<String> {
 /// A button that says the opposite of what is wanted stands there because it is so already: "Pause" on a video that plays.
 fn opposite(label: &str) -> Option<&'static str> {
     const PAIRS: [(&str, &str); 2] = [("play", "pause"), ("mute", "unmute")];
-    let mut words = label.split(|sign: char| !sign.is_alphanumeric()).filter(|word| !word.is_empty());
+    let mut words = crate::screen::without_key(label).split(|sign: char| !sign.is_alphanumeric()).filter(|word| !word.is_empty());
     let first = words.next()?.to_lowercase();
     // "Play (k)" and "Play video", but not "Play the cats": a Pause button says nothing about those.
     if words.any(|word| word.chars().count() > 1 && !word.eq_ignore_ascii_case("video")) {

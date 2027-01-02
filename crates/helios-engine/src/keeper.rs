@@ -778,7 +778,9 @@ mod tests {
             Self { keeper, cages, folder, signal: StopSignal::default() }
         }
         fn staying(pretend: Pretend, may_stay: impl Fn() -> bool + Send + Sync + 'static) -> Self {
-            let folder = std::env::temp_dir().join(format!("hk-{}-stays", std::process::id()));
+            // One of its own for each: two tests with the same socket end each other's engine.
+            static COUNT: AtomicU32 = AtomicU32::new(0);
+            let folder = std::env::temp_dir().join(format!("hk-{}-stays-{}", std::process::id(), COUNT.fetch_add(1, SeqCst)));
             let cages = Arc::new(pretend);
             let keeper = Keeper::new(cages.clone(), "/engine".into(), folder.clone(), |_| Ok(16_384)).with_stay(may_stay);
             keeper.choose(Some(model("Holo")));

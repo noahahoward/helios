@@ -126,6 +126,11 @@ impl Deeds {
         }
     }
 
+    /// A click has led the browser to another page. Whatever address was refused before, they have a page now, and were told to get there like this.
+    pub fn arrived(&mut self) {
+        self.broken.retain(|broken| Some(*broken) != deed(&Call::OpenPage(String::new())));
+    }
+
     /// It went to another app. `is_all`: the user wanted nothing else, as in "open Mail".
     pub fn went(&mut self, is_all: bool) {
         (self.has_gone, self.has_opened) = (true, true);
@@ -391,6 +396,21 @@ mod tests {
         assert_eq!(deeds.notice(Some(Claim::Done), false), "Not done: opening the app.");
         deeds.used(&open(), true, true);
         assert!(deeds.bear_out(Some(Claim::Done)), "the second try has worked");
+    }
+
+    /// Seen with a real voice: it had made up an address, which was refused, and then clicked the very video. "Not done: opening the page", it said, and the video played.
+    #[test]
+    fn a_page_that_was_reached_by_a_click_makes_good_for_an_address_that_was_refused() {
+        let page = || Call::OpenPage("https://videos.example/made-up".into());
+        let mut deeds = Deeds::default();
+        deeds.used(&page(), false, true);
+        deeds.acted(&Action::Click("e1".into()), Some(&Verdict::Confirmed));
+        assert!(!deeds.bear_out(Some(Claim::Done)), "a click that leads nowhere else says nothing about the page");
+        deeds.arrived();
+        assert!(deeds.bear_out(Some(Claim::Done)));
+        deeds.used(&Call::OpenApp("Mail".into()), false, true);
+        deeds.arrived();
+        assert!(!deeds.bear_out(Some(Claim::Done)), "an app is no page");
     }
 
     #[test]

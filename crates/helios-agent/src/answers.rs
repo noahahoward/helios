@@ -1585,6 +1585,9 @@ impl Answers {
                     self.journal.note("helios", || format!("{what}: {}", line.as_ref().map_or_else(Problem::message, String::clone)));
                     record.acted(&step.action, sits.pressed_role(), sits.verdict().filter(|_| line.is_ok()));
                     record.note(&format!("You {what}: {}", line.as_deref().unwrap_or("it was broken off")));
+                    if line.as_ref().is_ok_and(|line| line.starts_with(crate::act::ARRIVED)) {
+                        record.deeds.arrived();
+                    }
                     line.map(|line| (what, line))
                 };
                 let (_, mut line) = take(sits, &step)?;

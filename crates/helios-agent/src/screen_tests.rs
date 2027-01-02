@@ -3117,6 +3117,18 @@ fn what_plays_already_is_not_paused_by_the_key_that_starts_it() {
     }
 }
 
+/// Seen with a real voice: once the button had the keyboard it was called "Pause keyboard shortcut k", so nobody saw that the music played, and Play was looked for twice more.
+#[test]
+fn a_button_that_names_its_key_is_still_that_button() {
+    let play = in_one_go("Playing it.", &[r#"{"do":"click","label":"Play (k)"}"#], "done");
+    for label in ["Pause (k)", "Pause keyboard shortcut k", "Pause"] {
+        let b = plans(&format!("key-{}", label.len()), vec![control(Role::Button, label, 1)], &[&play, &says("It plays.")]);
+        assert_eq!(from_here(&b, "play it"), done("Playing it."), "{label}");
+        assert!(b.screen.log().iter().all(|line| !line.starts_with("press")) && b.asked().len() == 1, "{label}: {:?}", b.screen.log());
+    }
+    assert_eq!(crate::screen::without_key("Learn a keyboard shortcut today"), "Learn a keyboard shortcut today");
+}
+
 /// Whoever has said the last word while the plan is still written waits for the rest of it only.
 #[test]
 fn a_plan_that_is_half_written_is_gone_on_with() {
