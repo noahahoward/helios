@@ -860,8 +860,12 @@ fn a_pause_is_looked_at_before_the_sentence_counts_as_over() {
     assert_eq!((rig.log().contains(&"pauses".into()), rig.control.meant_in_a_pause()), (false, None));
     rig.sound(QUIET, 100);
     assert_eq!(rig.log().iter().filter(|line| *line == "pauses").count(), 1);
-    assert_eq!(rig.control.meant_in_a_pause(), None, "the last word may be missing");
+    // Asked with what is there. But the last word may be missing, so a verdict about that ends nothing.
+    assert_eq!(rig.control.meant_in_a_pause().as_deref(), Some("open"));
+    rig.control.judged_in_a_pause("open", true);
     rig.all_words(1, "open the");
+    rig.sound(QUIET, 400);
+    assert!(!rig.log().contains(&"finish".into()));
     assert_eq!(rig.control.meant_in_a_pause().as_deref(), Some("open the"));
     rig.sound(VOICE, 200);
     assert_eq!(rig.control.meant_in_a_pause(), None, "they go on");

@@ -266,7 +266,11 @@ impl Hands for AppHands {
     }
 
     fn find_app(&self, name: &str) -> Option<String> {
-        find(name, &self.installed()).map(|(_, name)| name.clone())
+        let apps = self.installed();
+        // What runs under just this name is meant, also if two installed ones have it as a word.
+        let runs = self.apps.running().into_iter().find(|app| app.name.eq_ignore_ascii_case(name.trim()));
+        let known = runs.and_then(|app| apps.iter().find(|(id, _)| *id == app.id));
+        known.or_else(|| find(name, &apps)).map(|(_, name)| name.clone())
     }
 
     fn apps_like(&self, name: &str) -> Vec<String> {
@@ -281,7 +285,12 @@ impl Hands for AppHands {
     }
 
     fn quit_app(&self, name: &str) -> Result<()> {
-        let running = self.apps.running().into_iter().find(|app| app.name == name).ok_or_else(|| Problem::about(ErrorCode::AppQuit, name))?;
+        let running = self
+            .apps
+            .running()
+            .into_iter()
+            .find(|app| app.name == name || self.installed().iter().any(|(id, one)| *id == app.id && one == name))
+            .ok_or_else(|| Problem::about(ErrorCode::AppQuit, name))?;
         self.apps.quit(&running)
     }
 
@@ -409,6 +418,20 @@ mod tests {
         assert_eq!(like("Google Crome", &apps), ["Google Chrome"]);
         assert!(like("Photoshop", &apps).is_empty() && like("", &apps).is_empty());
         assert_eq!([found("Mai"), found(""), found("Photoshop")], [None, None, None], "never a guess between two");
+    }
+
+    /// "Code" is a word in the name of two installed apps, and one of them runs under just that name.
+    #[test]
+    fn what_runs_under_this_name_is_meant() {
+        let screen = helios_test::FakeScreen::new("com.microsoft.VSCode", "Code", vec![]);
+        let id = screen.world().tree.app.id.clone();
+        screen.world().installed =
+            vec![(AppId("other".into()), "Claude Code Handler".into(), "/a.app".into()), (id, "Visual Studio Code".into(), "/b.app".into())];
+        let apps: Vec<_> = screen.world().installed.iter().map(|(id, name, _)| (id.clone(), name.clone())).collect();
+        assert!(find("code", &apps).is_none(), "by the names alone nobody knows");
+        let settings = Settings::open(&std::env::temp_dir().join(format!("helios-hands-runs-{}", std::process::id())));
+        let hands = AppHands::new(screen, Arc::new(FakeComputer), crate::no_search(&std::env::temp_dir()), settings, |_| ());
+        assert_eq!(hands.find_app("code").as_deref(), Some("Visual Studio Code"));
     }
 
     #[test]

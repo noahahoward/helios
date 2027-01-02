@@ -148,8 +148,8 @@ struct Utterance {
     pauses: bool,
     /// The words are all that was said before this pause.
     is_all: bool,
-    /// What a model says about them in this pause. None: nothing yet.
-    is_whole: Option<bool>,
+    /// What a model says in this pause, and about which words. None: nothing yet.
+    is_whole: Option<(Vec<String>, bool)>,
     /// It was taken for unfinished, and nothing more came for a long while.
     has_waited: bool,
 }
@@ -338,15 +338,15 @@ impl VoiceControl {
 
     /// The same in a pause, which may be the end: whether it is whole can be asked now already.
     pub fn meant_in_a_pause(&self) -> Option<String> {
-        self.meant_so_far().filter(|_| self.can_judge && self.utterances.last().is_some_and(|one| one.pauses && one.is_all))
+        self.meant_so_far().filter(|_| self.can_judge && self.utterances.last().is_some_and(|one| one.pauses))
     }
 
-    /// What a model says about the words of `meant_in_a_pause`. Nothing happens if they have gone on since.
+    /// What a model says about the words of `meant_in_a_pause`. It counts once it is sure that these are all that was said, and not if more has come since.
     pub fn judged_in_a_pause(&mut self, words: &str, is_whole: bool) {
         if self.meant_in_a_pause().is_some_and(|now| now == words)
             && let Some(one) = self.utterances.last_mut()
         {
-            one.is_whole = Some(is_whole);
+            one.is_whole = Some((plain(&one.words), is_whole));
         }
     }
 
@@ -688,11 +688,13 @@ impl VoiceControl {
         let pause = match self.patience {
             _ if stop_of(&plain(&one.words)).is_some() => UTTERANCE_PAUSE,
             // They look for a word. The sentence stays one, because its parts alone are understood less well.
-            UTTERANCE_PAUSE if is_judged && one.is_all => match one.is_whole {
-                Some(true) => UTTERANCE_PAUSE_JUDGED,
-                Some(false) => UNFINISHED_WAIT,
-                None => UTTERANCE_PAUSE_ASKED,
-            },
+            UTTERANCE_PAUSE if is_judged && one.is_all => {
+                match one.is_whole.as_ref().filter(|(words, _)| *words == plain(&one.words)).map(|(_, is_whole)| *is_whole) {
+                    Some(true) => UTTERANCE_PAUSE_JUDGED,
+                    Some(false) => UNFINISHED_WAIT,
+                    None => UTTERANCE_PAUSE_ASKED,
+                }
+            }
             patience => patience,
         };
         if (self.ear.silent() >= pause && self.held.is_none()) || now.duration_since(one.began) >= UTTERANCE_LONGEST {

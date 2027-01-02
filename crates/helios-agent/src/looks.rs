@@ -901,6 +901,46 @@ pub(crate) fn quits(wish: &str, find: &dyn Fn(&str) -> Option<String>) -> Option
     })
 }
 
+/// The browser the user has named, if the plan opens another one: "stop Google Chrome from running in the background", and it opened the one that was in front before. None if the plan
+/// is right, or nobody has named any.
+pub(crate) fn other_browser(by_user: &str, planned: &str, find: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    const BROWSERS: [&str; 10] = ["chrome", "brave", "safari", "firefox", "edge", "opera", "vivaldi", "arc", "chromium", "orion"];
+    let is_in = |name: &str, one: &str| name.to_lowercase().split(|sign: char| !sign.is_alphanumeric()).any(|word| word == one);
+    let opens = BROWSERS.iter().find(|one| is_in(planned, one))?;
+    let named: Vec<_> = BROWSERS.iter().filter(|one| is_in(by_user, one)).collect();
+    if named.contains(&opens) {
+        None
+    } else if let [one] = named[..] {
+        find(one).filter(|app| is_in(app, one))
+    } else {
+        None
+    }
+}
+
+/// "packing list contents", "[your name]", "<address>": words that stand for something nobody has looked up. As a message to somebody they would be nonsense. Whoever says just these words
+/// wants them written.
+pub(crate) fn is_placeholder(text: &str, by_user: &str) -> bool {
+    let plain = text.trim().trim_end_matches(['.', '…', ':']).to_lowercase();
+    let said = by_user.to_lowercase();
+    if plain.is_empty() || said.contains(&plain) {
+        return false;
+    }
+    let words: Vec<&str> = plain.split_whitespace().collect();
+    let in_brackets = |open: char, close: char| {
+        let inside = plain.split_once(open).and_then(|(_, rest)| rest.split_once(close)).map(|(inside, _)| inside);
+        // "a < b and c > d" is a sum, and "<b>" belongs to a page.
+        let least = if open == '<' { 2 } else { 1 };
+        inside.is_some_and(|inside| {
+            let many = inside.split_whitespace().count();
+            inside.starts_with(char::is_alphabetic) && !inside.ends_with(' ') && (least..=6).contains(&many) && !inside.contains(['=', '/', '"'])
+        })
+    };
+    let stands_for = words.len() <= 8
+        && (words.len() > 1 && matches!(words.last(), Some(&("contents" | "content")))
+            || ["contents of ", "content of ", "the text of "].iter().any(|start| plain.starts_with(start) || plain.starts_with(&format!("the {start}"))));
+    stands_for || in_brackets('[', ']') || in_brackets('<', '>')
+}
+
 /// Whether these words are about Helios and its own window. Most of what is said in front of it is about something else: it is only there because they have just begun to talk to it. With
 /// its list of old tasks before its eyes, the model planned to delete them.
 pub(crate) fn is_about_helios(order: &str) -> bool {
@@ -969,6 +1009,42 @@ pub(crate) fn speaks_of_the_screen(answer: &str, app: &App) -> bool {
 mod tests {
     use super::*;
     use helios_platform::AppId;
+
+    #[test]
+    fn words_that_stand_for_something_are_no_text() {
+        for (text, by_user, is_one) in [
+            ("packing list contents", "send myself a text with the contents of my packing list", true),
+            ("the contents of your list", "send Anna my list", true),
+            ("Hi [name], see you at eight", "write Anna that I come at eight", true),
+            ("<your address>", "fill in my address", true),
+            ("milk, eggs, bread", "send myself my list", false),
+            ("table of contents", "write table of contents at the top", false),
+            ("I am content", "write that I am content", false),
+            ("see you at eight", "write Anna see you at eight", false),
+            ("a[0] = 1", "type a[0] = 1", false),
+            ("if a < b and c > d", "write the condition", false),
+            ("<b>Hello</b>", "write a bold hello", false),
+        ] {
+            assert_eq!(is_placeholder(text, by_user), is_one, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_browser_that_was_named_is_the_one() {
+        let find = |name: &str| ["Google Chrome", "Brave Browser", "Safari"].into_iter().find(|app| app.to_lowercase().contains(name)).map(String::from);
+        let other = |wish: &str, planned: &str| other_browser(wish, planned, &find);
+        assert_eq!(other("open settings and stop Google Chrome from running in the background", "Brave Browser").as_deref(), Some("Google Chrome"));
+        for (wish, planned) in [
+            ("open brave and find me a video", "Brave Browser"),
+            ("open brave and get the chrome installer", "Brave Browser"),
+            ("find me a video", "Brave Browser"),
+            ("stop chrome from running", "System Settings"),
+            ("move this from safari to brave", "Google Chrome"),
+            ("open firefox", "Brave Browser"),
+        ] {
+            assert_eq!(other(wish, planned), None, "{wish}");
+        }
+    }
 
     #[test]
     fn knows_an_order_to_open_a_file_that_is_known() {

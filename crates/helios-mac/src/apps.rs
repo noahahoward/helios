@@ -23,7 +23,15 @@ pub struct MacApps;
 fn describe(app: &NSRunningApplication) -> Option<App> {
     let id = app.bundleIdentifier()?.to_string();
     let name = app.localizedName().map_or_else(|| id.clone(), |name| name.to_string());
+    let file = app.bundleURL().and_then(|url| url.path()).and_then(|path| Some(Path::new(&path.to_string()).file_stem()?.to_string_lossy().into_owned()));
+    let name = whole_name(name, file);
     Some(App { pid: app.processIdentifier().try_into().ok()?, id: AppId(id), name })
+}
+
+/// Some apps call themselves by half of their name while they run: "Code" is Visual Studio Code. In the list of installed apps, in the Finder and in the mouth of the user it has all of it.
+fn whole_name(name: String, file: Option<String>) -> String {
+    let is_part = |file: &String| file.len() > name.len() && file.split(' ').any(|word| word == name);
+    file.filter(is_part).unwrap_or(name)
 }
 
 fn running(app: &App) -> Result<objc2::rc::Retained<NSRunningApplication>> {
@@ -262,6 +270,14 @@ pub fn show_the_first() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_app_that_runs_is_called_as_in_the_list_of_apps() {
+        let whole = |name: &str, file: &str| whole_name(name.into(), Some(file.into()));
+        assert_eq!(whole("Code", "Visual Studio Code"), "Visual Studio Code");
+        assert_eq!(whole("Rechner", "Calculator"), "Rechner", "the name in the language of the user");
+        assert_eq!((whole("Safari", "Safari"), whole("Code", "Xcode"), whole_name("Tool".into(), None)), ("Safari".into(), "Code".into(), "Tool".into()));
+    }
     use std::fs;
 
     #[test]

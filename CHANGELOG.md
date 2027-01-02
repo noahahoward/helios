@@ -19,6 +19,8 @@ feature or a visible change in how something works, the first only for a rewrite
 - **Helios begins about half a second sooner after your last word**: it writes down what you said and asks whether that was all while you pause, and not only afterwards.
 - Helios no longer says that it cannot order, book or send something. It begins, and asks you right before the last press, as always.
 - Fixed: with the window of Helios in front it planned with what stands there, also when you wanted something else.
+- Helios writes only real words. If it has not looked up yet what is on your list, it does not write "list contents" in its place.
+- Fixed: an app that runs under half of its name, such as Code for Visual Studio Code, was not found or not recognised. And a wish about one browser could go to another one.
 - Fixed: "Not done: opening the page" although the page was open, after Helios had first tried an address that does not exist.
 - Fixed: on YouTube Helios did not always notice that a video plays already, and looked for Play again and again.
 - Fixed: a page opened in your usual browser although you had just asked for another one. Now it opens in the browser that is in front.

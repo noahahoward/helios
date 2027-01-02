@@ -52,6 +52,9 @@ pub(crate) const DONE_YET: &str = "\nIf that was all the user wanted, answer now
 /// "Play" that has become "Pause", or a box that is on now.
 const UNDOES: &str = "not done: you have just pressed this and it has worked. Pressing it once more would undo it or change nothing. If the user has what \
 they wanted, answer now.";
+/// A message that says "packing list contents".
+pub(crate) const STANDS_FOR: &str =
+    "not done: these are not the real words, they only stand for something. Open the place where it stands, read it there, and then write what it says.";
 /// A video begins by itself as soon as it is opened, and the key that was to start it would stop it.
 const PLAYS_ALREADY: &str = "not done: it plays already, and this would pause it. If the user has what they wanted, answer now.";
 /// "More actions", four times in a row, to play the video beside it.
@@ -2241,6 +2244,11 @@ impl Seat<'_> {
         if presses.as_ref().is_some_and(has_flipped) {
             self.failures += SAME_AGAIN;
             return Ok(UNDOES.into()); // whether the first press has worked is known already
+        }
+        if matches!(&step.action, Action::Type { text, .. } if crate::looks::is_placeholder(text, &self.work.by_user)) {
+            self.failures += 1;
+            self.last = Some(Verdict::Refused);
+            return Ok(STANDS_FOR.into());
         }
         let is_pause = matches!(&step.action, Action::Click(on) if scene.element(on).is_some_and(|button| is_button(&button.label, "pause")));
         if would_pause(&scene.tree.elements, &step.action, &self.work.by_user) || is_pause && plays_as_wanted(&scene.tree.elements, &self.work.by_user) {

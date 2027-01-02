@@ -184,7 +184,12 @@ impl Answers {
             let has_browser =
                 || self.screen.as_ref().and_then(|screen| screen.hand.apps.front()).is_some_and(|app| Group::of(&app.id.0) == Some(Group::Browser));
             let for_page = || self.hands.browser().filter(|_| first.is_page() && !has_browser());
-            let Some(app) = first.opens().and_then(|name| self.hands.find_app(name)).or_else(for_page) else {
+            let Some(app) = first
+                .opens()
+                .and_then(|name| self.hands.find_app(name))
+                .filter(|app| crate::looks::other_browser(&foreseen.heard, app, &|name| self.hands.find_app(name)).is_none())
+                .or_else(for_page)
+            else {
                 foreseen.meant = None;
                 return;
             };
