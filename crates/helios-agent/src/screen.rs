@@ -18,7 +18,7 @@ use crate::{
 };
 use crate::{needs_user, sign_ins::CLOSED};
 use helios_actions::{Action, Choices, Group, Step, text::clean};
-use helios_core::{Epoch, ErrorCode, Hold, Problem, Result, StopToken, id::TaskId};
+use helios_core::{Epoch, ErrorCode, Hold, Problem, Rect, Result, StopToken, id::TaskId};
 use helios_fast::Takeover;
 use helios_platform::{Allowed, App, Element, MenuCommand, Permission, Permissions, Role, State, Tree, Vault, WindowMark, window::is_own};
 use std::{
@@ -1540,6 +1540,62 @@ impl Seat<'_> {
         })
     }
 
+    /// The command of the menus that is called exactly this and can be chosen now.
+    pub(crate) fn command_called(&mut self, label: &str) -> Option<Vec<String>> {
+        let plain = |text: &str| clean(text).trim().trim_end_matches(['…', '.']).to_lowercase();
+        let wanted = plain(label);
+        self.commands = (self.work.app.pid, self.screen.commands(&self.work.app));
+        let mut fits = self.commands.1.iter().filter(|one| one.is_enabled && one.path.len() > 1 && one.path.last().is_some_and(|last| plain(last) == wanted));
+        fits.next().filter(|_| !wanted.is_empty() && fits.next().is_none()).map(|one| one.path.clone())
+    }
+
+    pub(crate) fn is_in_a_browser(&self) -> bool {
+        Group::of(&self.work.app.id.0) == Some(Group::Browser)
+    }
+
+    /// The window once more, with its picture, and everything that is written in it. Apps that draw themselves give their buttons no name, or only one for
+    /// themselves, and a person reads what stands there.
+    pub(crate) fn read_picture(&mut self, report: &dyn Fn(Phase), stop: StopToken) -> Result<Vec<(String, Rect)>> {
+        let was_brief = std::mem::replace(&mut self.is_brief, false);
+        let looked = self.look(report, stop);
+        self.is_brief = was_brief;
+        looked?;
+        let Some((scene, ..)) = self.now.as_ref() else { return Ok(vec![]) };
+        let (Some(view), Some(window)) = (&scene.view, &scene.tree.window) else { return Ok(vec![]) };
+        // What somebody has written into a field or a text is no button.
+        let is_written = |at: &Rect| {
+            let lies_there = |element: &Element| element.visible.is_some_and(|frame| frame.contains(at.center()));
+            scene.tree.elements.iter().any(|element| matches!(element.role, Role::Field | Role::TextArea | Role::SecureField) && lies_there(element))
+        };
+        Ok(view.words_on(&window.frame).into_iter().filter(|(_, at)| !is_written(at)).collect())
+    }
+
+    /// Where these words stand in the picture, as a click on them. None if they do not stand there, or more than once.
+    pub(crate) fn drawn(&mut self, label: &str, report: &dyn Fn(Phase), stop: StopToken) -> Result<Option<Action>> {
+        let plain =
+            |text: &str| clean(text).split(|sign: char| !sign.is_alphanumeric()).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ").to_lowercase();
+        let (wanted, words) = (plain(label), self.read_picture(report, stop)?);
+        let mut fits = words.iter().filter(|(text, _)| !wanted.is_empty() && plain(text) == wanted);
+        let Some((_, at)) = fits.next().filter(|_| fits.next().is_none()) else { return Ok(None) };
+        let place = self.now.as_ref().and_then(|(scene, ..)| scene.view.as_ref()?.thousandths(at.center()));
+        Ok(place.map(|(x, y)| Action::ClickAt { x, y }))
+    }
+
+    /// The same for what has no words, such as a symbol: the model for pointing looks for it in the picture that was made last.
+    pub(crate) fn pointed(&mut self, label: &str, stop: StopToken) -> Result<Option<Action>> {
+        let Some((scene, ..)) = self.now.as_ref().filter(|_| self.screen.finds_places()) else { return Ok(None) };
+        Ok(self.find_in_picture(scene, label, stop)?.ok())
+    }
+
+    /// Whether this app tells so little about its buttons that what is written in its window has to be read: it is no browser, and hardly anything in it has
+    /// a name for people.
+    pub(crate) fn names_little(&self) -> bool {
+        const ENOUGH: usize = 6;
+        let Some((scene, ..)) = self.now.as_ref().filter(|_| !self.is_in_a_browser()) else { return false };
+        let named = scene.choices().pressable.iter().filter_map(|id| scene.element(id)).filter(|element| is_for_people(&element.label)).count();
+        named < ENOUGH && !scene.is_closed
+    }
+
     /// Whether the control with this name has a tick or is pressed in.
     pub(crate) fn is_on(&self, label: &str) -> bool {
         self.named(label).and_then(|id| self.scene()?.element(&id)).is_some_and(|element| element.states.contains(&State::On))
@@ -1704,7 +1760,7 @@ impl Seat<'_> {
             let known: Vec<_> = std::iter::once(&hit.label).chain(&hit.names).chain(&hit.identifier).flat_map(|name| telling(name)).collect();
             meant.iter().any(|word| known.iter().any(|known| known == word || word.len() > 3 && known.contains(word.as_str())))
         };
-        if let Some(other) = hit.filter(|hit| !hit.label.trim().is_empty() && !fits(hit)) {
+        if let Some(other) = hit.filter(|hit| is_for_people(&hit.label) && !fits(hit)) {
             let id = scene.choices().pressable.into_iter().find(|id| scene.element(id).is_some_and(|one| std::ptr::eq(one, other))).unwrap_or_default();
             let label: String = clean(&other.label).chars().take(60).collect();
             return Ok(Err(format!(
@@ -2252,5 +2308,27 @@ impl Seat<'_> {
     /// True once: the model has to look again before its answer counts. If something else has happened, it has seen that already.
     pub fn challenge(&mut self) -> bool {
         !self.is_settled() && self.last != Some(Verdict::Unexpected) && !std::mem::replace(&mut self.is_challenged, true)
+    }
+}
+
+/// "Save" and "New folder" are. "automationconfirmBtn", "HomePageStartProjectName" and "icon_close_24" are what programmers call it, and the three buttons that
+/// every window has say nothing about the app.
+pub(crate) fn is_for_people(label: &str) -> bool {
+    let label = label.trim();
+    let turns_large = label.chars().zip(label.chars().skip(1)).any(|(one, next)| one.is_lowercase() && next.is_uppercase());
+    let is_of_every_window = matches!(label, "Close window" | "Minimize window" | "Full screen" | "Zoom window");
+    !label.is_empty() && !is_of_every_window && (label.contains(' ') || !(turns_large || label.contains('_')))
+}
+
+#[cfg(test)]
+mod names {
+    #[test]
+    fn knows_names_that_are_not_for_people() {
+        for name in ["Save", "New folder", "OK", "Import…", "macOS Sonoma", "7"] {
+            assert!(super::is_for_people(name), "{name}");
+        }
+        for name in ["", "automationconfirmBtn", "HomePageStartProjectName", "icon_close_24", "Close window"] {
+            assert!(!super::is_for_people(name), "{name}");
+        }
     }
 }

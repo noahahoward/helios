@@ -15,7 +15,7 @@ use crate::{
     task::Phase,
 };
 use helios_actions::{Action, Combo, Side, Step, text::clean};
-use helios_core::{ErrorCode, Json, Problem, StopToken};
+use helios_core::{ErrorCode, Json, Problem, Rect, StopToken};
 use helios_engine::{Form, Message, Speaker};
 use helios_platform::App;
 use std::{
@@ -141,6 +141,8 @@ const MOST_ROUNDS_TO_COMPARE: usize = 10;
 const READS_AHEAD: Duration = Duration::from_secs(90);
 const LOOKS_EVERY: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 600 });
 const BETWEEN: Duration = Duration::from_millis(40);
+/// So long something may take to come up before it is looked for in the picture by a model.
+const SOON: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 300 });
 /// So many new things to choose from after a click mean that it has opened a list or a panel.
 const A_LIST: usize = 3;
 
@@ -543,6 +545,8 @@ impl Answers {
             if seat.is_closed() || !done.is_empty() && seat.needs_user().is_some() {
                 break;
             }
+            // What is only drawn belongs to what can be pressed, or the plan is made with words that stand nowhere.
+            let window = if seat.names_little() { window + &drawn_words(&seat.read_picture(report, stop)?) } else { window };
             let offers = if seat.scene().is_some() { seat.offers(false) } else { String::new() };
             self.has_seen(&format!("{window}{offers}"));
             seat.work.private = self.private();
@@ -1121,7 +1125,7 @@ impl Answers {
         // The window as it was read last, and since when it is like that.
         let mut still: Option<(String, Instant)> = None;
         let mut is_so_since: Option<Instant> = None;
-        let mut is_first = number == 0;
+        let (mut is_first, mut was_pointed) = (number == 0, false);
         let actions = loop {
             // The plan was made for the window that was just looked at, so the first step needs no second look.
             if !std::mem::take(&mut is_first) {
@@ -1162,6 +1166,22 @@ impl Answers {
             let off = if let Planned::Click(label) = planned { seat.is_off(label) } else { None };
             if let Some(actions) = bound(seat, planned).filter(|_| off.is_none()) {
                 break actions;
+            }
+            // In an app nobody waits for a name that may never come: the menus say it exactly, and what is drawn can be read. A browser knows its names.
+            if let (Planned::Click(label), None, false) = (planned, &off, seat.is_in_a_browser()) {
+                if let Some(path) = seat.command_called(label) {
+                    break vec![(Action::Menu(path), None)];
+                }
+                if let Some(action) = seat.drawn(label, report, stop)? {
+                    break vec![(action, None)];
+                }
+                // Once, when it does not just come up.
+                if began.elapsed() > SOON
+                    && !std::mem::replace(&mut was_pointed, true)
+                    && let Some(action) = seat.pointed(label, stop)?
+                {
+                    break vec![(action, None)];
+                }
             }
             if is_in_vain(began.elapsed(), still.as_ref().map(|(_, since)| since.elapsed()), seat.was_missed(&planned.words())) {
                 seat.missed(planned.words());
@@ -1237,6 +1257,23 @@ fn target(seat: &Seat, planned: &Planned) -> Option<String> {
         _ => None,
     }?;
     Some(clean(&seat.scene()?.element(&id)?.label))
+}
+
+/// What is written in the window and not in its list, for the model.
+fn drawn_words(words: &[(String, Rect)]) -> String {
+    const MOST: usize = 90;
+    let mut all: Vec<String> = vec![];
+    for (text, _) in words {
+        let text: String = clean(text).chars().take(60).collect();
+        if !all.contains(&text) && all.len() < MOST {
+            all.push(text);
+        }
+    }
+    if all.is_empty() {
+        String::new()
+    } else {
+        format!("This is only drawn in the window. To press one of these, click it by exactly these words: \"{}\"\n", all.join("\", \""))
+    }
 }
 
 /// The step as an action on what is on the screen now. Several for a text that has to be entered key by key. None if what it needs is not there yet.

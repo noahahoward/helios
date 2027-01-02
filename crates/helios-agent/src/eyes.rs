@@ -56,6 +56,12 @@ fn is_held(hold: Option<Hold>) -> bool {
 
 impl Eyes {
     pub fn new(feed: Arc<dyn Feed>, permissions: Arc<dyn Permissions>, arbiter: &Arbiter, signal: &StopSignal) -> Self {
+        // The first text that is read takes macOS more than twenty seconds, and every one after it a tenth of one. So that is done before anybody waits for it.
+        let reads = feed.clone();
+        std::thread::spawn(move || {
+            let empty = Picture { rgba: [255; 4].repeat(64 * 64), width: 64, height: 64, captured: Rect::new(0.0, 0.0, 64.0, 64.0) };
+            let _ = reads.read_text(&empty);
+        });
         let (held, stopped) = (feed.clone(), feed.clone());
         arbiter.on_change(move |hold| {
             if is_held(hold) {
@@ -118,6 +124,12 @@ impl View {
     /// Whether the same still lies around this place, `since` then or later. If nobody can say, it does not.
     pub fn still_shows(&self, at: Point, since: Instant) -> bool {
         self.feed.newest(since).is_ok_and(|now| same_around(&self.picture, &now, at))
+    }
+    /// Everything that can be read in this window, and where. Nothing if it cannot be read.
+    pub(crate) fn words_on(&self, window: &Rect) -> Vec<(String, Rect)> {
+        let part = cut_out(&self.picture, window.center(), (window.width / 2.0, window.height / 2.0));
+        let lines = part.and_then(|part| self.feed.read_text(&part).ok()).unwrap_or_default();
+        lines.into_iter().filter(|(text, sure, _)| *sure >= SURE && !text.trim().is_empty()).map(|(text, _, at)| (text, at)).collect()
     }
     /// The words drawn at this place, and the others around it. None if it could not be read, or if nobody can tell which words are
     /// meant. That nothing was read at the place itself is an answer: letters in a drawing are not always recognised.

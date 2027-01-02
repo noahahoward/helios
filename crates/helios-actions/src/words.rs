@@ -49,6 +49,18 @@ pub const DRAWN_HARMLESS: &str = "easy|medium|hard|normal|expert|beginner|play|s
 /// Beside a button these mean that a yes agrees to more than cookies.
 pub const ASKS_MORE: &str = "terms|conditions|agreement|agree|contract|licence|license|payment|pay|subscription|subscribe|trial|access|permission|permissions|\
                              account|transfer|order|purchase|location|notifications|camera|microphone|share|sell";
+/// On a button these agree to whatever stands around it, and say nothing themselves.
+pub const GOES_ALONG: &str = "ok|okay|yes|yes please|continue|confirm|got it|i understand|start|start now|get|get started|get it|try|try it|try now|next|done|proceed|go ahead|agree|\
+                              i agree|agree and continue|accept|i accept|accept all|allow|apply|submit";
+/// What somebody agrees to there, as it is called all over the world.
+pub const TERMS: &str =
+    "terms of service|terms of use|terms and conditions|terms & conditions|privacy policy|license agreement|licence agreement|user agreement|eula";
+/// That a press agrees to them. A link to them at the edge of a window says no such thing.
+pub const BY_A_PRESS: &str =
+    "agree|agreeing|agreed|accept|accepting|consent|by clicking|by continuing|by tapping|by using|updates to our|updated our|updating our";
+/// What a word that is only drawn on a button of an app must not say, besides everything that no button may say: it begins an account or a contract.
+pub const DRAWN_ASKS: &str =
+    "sign in|log in|login|sign up|register|create account|account|agree|accept|trial|upgrade|update|premium|go pro|get pro|join|unlock|restore purchase|allow";
 /// "Pause (k)" and "Pause keyboard shortcut k" are called "Pause". Only a real key counts, and nothing else in brackets.
 pub fn without_key(name: &str) -> &str {
     let is_key = |hint: &str| {

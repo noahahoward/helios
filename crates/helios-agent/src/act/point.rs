@@ -86,8 +86,15 @@ impl Hand {
             return Err("nothing of this window lies there.".into());
         }
         let spot = self.spot(scene, at)?;
-        // Games draw their buttons. What stands there is read on this computer, from the picture the model has seen.
-        let is_drawn = !spot.is_known && spot.hit.as_ref().is_some_and(|hit| hit.in_page && !is_known_control(&as_target(hit)));
+        // Games draw their buttons, and so do some apps, or they give them names that only programmers know. What stands there is read on this computer, from the
+        // picture the model has seen.
+        let is_app = Group::of(&scene.tree.app.id.0) != Some(Group::Browser);
+        let says_nothing = |hit: &Element| !is_known_control(&as_target(hit)) || is_app && !crate::screen::is_for_people(&hit.label);
+        let is_drawn = match &spot.hit {
+            Some(hit) if hit.in_page => !spot.is_known && !is_known_control(&as_target(hit)),
+            Some(hit) => is_app && says_nothing(hit),
+            None => is_app && spot.is_ours && !spot.is_unread,
+        };
         let read = is_drawn.then(|| view.words_at(at)).flatten();
         let was_read = read.is_some();
         let (drawn, beside) = read.unwrap_or_default();

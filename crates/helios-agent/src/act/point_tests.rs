@@ -245,8 +245,8 @@ fn an_unknown_place_is_compared_until_the_very_last_moment() {
         assert!(s.has_clicked());
         s.feed.looks()
     };
-    assert_eq!(count, 6, "the model, its choice, the yes of the user, the way there, and before the click a slow look and a quick one");
-    for number in 2..=6 {
+    assert_eq!(count, 7, "the model, its choice, the yes of the user, what is written there, the way there, and before the click a slow look and a quick one");
+    for number in 2..=7 {
         let mut s = Sees::new(vec![]);
         s.answers(Answer::Once, |_| ());
         let feed = s.feed.clone();
@@ -331,9 +331,9 @@ fn who_owns_the_place_is_asked_last() {
         let mut s = Sees::new(vec![]);
         s.answers(Answer::Once, |_| ());
         let screen = s.b.screen.clone();
-        s.feed.before_look(5, move || change(&mut screen.world()));
+        s.feed.before_look(6, move || change(&mut screen.world()));
         let outcome = s.click(PLAY);
-        assert_eq!((outcome.verdict, s.has_clicked(), s.feed.looks()), (Verdict::Refused, false, 5), "{number}: {}", outcome.line);
+        assert_eq!((outcome.verdict, s.has_clicked(), s.feed.looks()), (Verdict::Refused, false, 6), "{number}: {}", outcome.line);
     }
 }
 

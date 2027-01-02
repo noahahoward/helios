@@ -298,6 +298,15 @@ fn effects<'a>(facts: &Facts<'a>) -> Vec<Effect<'a>> {
         // Nobody has looked yet where that is.
         Action::ClickSeen(_) | Action::KeepClicking { .. } | Action::DragSeen { .. } => vec![Anything],
         Action::ClickAt { .. } if is_drawn_for_a_game(facts) => vec![Game],
+        Action::ClickAt { .. } if let Some(word) = drawn_in_an_app(facts) => {
+            // What the app calls it counts as well, if it calls it anything.
+            let mut all = if target.is_some_and(|target| !is_nameless(target)) { press(facts, target) } else { vec![] };
+            all.push(Press(Name { label: word, others: &[], role: Role::SeenText, leads_to: "" }));
+            if says(word, words::DRAWN_ASKS) || is(word, words::GOES_ALONG) && speaks_of_more(facts) {
+                all.push(Anything);
+            }
+            all
+        }
         Action::ClickAt { .. } => {
             let mut all = press(facts, target);
             if target.is_some_and(|target| !is_known_control(target)) {
@@ -496,6 +505,32 @@ fn menu<'a>(facts: &Facts<'a>, path: &'a [String]) -> Vec<Effect<'a>> {
 
 type Found = (&'static str, Level, Category);
 
+/// The word that is read on a button of an ordinary app which draws itself. Whoever sits before it has no more to go by either, so the word is as good as a name:
+/// the rules judge it like one. Not on a page, where whoever made it writes the words, not where a press does more than in an ordinary app, and not if
+/// anything about it is unsure.
+fn drawn_in_an_app<'a>(facts: &Facts<'a>) -> Option<&'a str> {
+    let is_plain_app = Group::of(facts.app).is_none() && !is_finder(facts) && !facts.in_web_page && !facts.is_own_window;
+    let is_known = facts.is_drawing_read && facts.is_english && !facts.is_unsure && !facts.is_half_read;
+    let is_word =
+        |text: &&str| text.split_whitespace().any(|part| part.chars().filter(|sign| sign.is_alphanumeric()).count() > 1) && !words::is_disguised(text);
+    facts.drawn.filter(|_| is_plain_app && is_known).filter(is_word)
+}
+/// Whether what stands around speaks of money, takes something away or asks for more than a press.
+fn speaks_of_more(facts: &Facts) -> bool {
+    let around = || facts.drawn_around.iter().chain(facts.nearby).chain(facts.dialog);
+    let has_price = |text: &String| words::is_price(text) || text.split_whitespace().any(words::is_price);
+    around().any(|text| has_price(text) || words::takes_away(text) || words::is_cut(text) || says(text, words::ASKS_MORE) || says(text, words::DELETE))
+}
+/// "OK" below "by clicking below, you agree to our terms of service". That is for the user alone, in every app.
+fn agrees_to_terms(facts: &Facts, all: &[&str]) -> bool {
+    let drawn = facts.drawn_around.iter().filter(|_| matches!(facts.action, Action::ClickAt { .. }));
+    let around: Vec<&String> = drawn.chain(facts.dialog).chain(facts.nearby.iter().filter(|_| facts.in_dialog)).collect();
+    !facts.in_web_page
+        && all.iter().any(|name| is(name, words::GOES_ALONG))
+        && around.iter().any(|text| says(text, words::TERMS))
+        && around.iter().any(|text| says(text, words::BY_A_PRESS))
+}
+
 /// Games draw their buttons, and then no control says what a press does. The words on it are as good as the name of a control, which
 /// the page has chosen as well. But only these few count, only on a page, and only if nothing around speaks of money or asks for more.
 fn is_drawn_for_a_game(facts: &Facts) -> bool {
@@ -651,6 +686,8 @@ fn judge_name(facts: &Facts, name: &Name) -> Vec<Found> {
     let is_half_read = facts.is_half_read || facts.dialog.iter().any(|text| words::is_cut(text));
     // In a dialog any name may be the yes. Only the ways out are known.
     let is_way_out = is_way_abroad || all.iter().all(|name| is(name, words::WAY_OUT));
+    // First, so that the card says it. Whatever else applies, such as a price, still counts.
+    ask(agrees_to_terms(facts, &all), AGREES, Category::Unknown);
     if !is_harmless && !is_calculator {
         // A box to tick sends and buys nothing by itself.
         ask(!is_switch && (hits(words::SEND) || hits(foreign::SEND)) || is_switch && hits("share"), "says send", Send);
@@ -878,6 +915,7 @@ fn must_ask(facts: &Facts, found: &[Found]) -> bool {
         || has(&[Category::Unknown, Category::Submit]) && (facts.nearby.iter().any(says_price) || facts.dialog.iter().any(says_price))
 }
 
+pub const AGREES: &str = "agrees to terms";
 const A_FILE: &str = "a file goes out or opens";
 const ENDS_IT: &str = "says turn off";
 
@@ -936,7 +974,7 @@ pub fn assess(facts: &Facts) -> Assessment {
                 level: *level,
                 category,
                 rule,
-                always_asks: must_ask(facts, &found) || matches!(category, Category::Purchase | Category::Delete),
+                always_asks: must_ask(facts, &found) || *rule == AGREES || matches!(category, Category::Purchase | Category::Delete),
                 takes_a_hand: takes_a_hand(facts, &found, category),
             }
         },

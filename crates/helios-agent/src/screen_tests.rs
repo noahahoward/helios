@@ -3047,5 +3047,7 @@ fn a_plan_that_wants_to_drag_goes_the_slower_way() {
     assert!(log.contains(&"press bold".to_string()), "what came before is done: {log:?}");
     assert!(!log.iter().any(|line| line.contains("italic")), "nothing after it is done: {log:?}");
 }
+#[path = "drawn_tests.rs"]
+mod drawn;
 #[path = "windows_tests.rs"]
 mod windows;

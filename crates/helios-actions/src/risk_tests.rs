@@ -757,7 +757,8 @@ fn what_a_game_has_drawn_on_its_button_counts_as_its_name() {
         assert_ne!(word(change), LOW);
     }
     assert_ne!(check(CODE, at(), on(Role::SeenText, "EASY"), page), LOW, "an app that is no browser");
-    assert_ne!(check(TEXTEDIT, at(), on(Role::Other, ""), |facts| facts.drawn = Some("Easy")), LOW, "not on a page");
+    // In an ordinary app every word that is read counts like a name, see `a_word_that_is_read_on_a_button_of_an_app_is_as_good_as_its_name`.
+    assert_eq!(check(TEXTEDIT, at(), on(Role::Other, ""), |facts| facts.drawn = Some("Easy")), LOW);
 }
 
 /// A page may be in another language than the system, and what costs or takes away asks in every one that is known.
@@ -1399,4 +1400,98 @@ fn an_entry_without_words_is_no_mere_choice() {
     let page = |facts: &mut Facts| facts.in_web_page = true;
     assert_eq!(check("com.google.Chrome", click.clone(), entry("Newest first"), page).0, Level::Low);
     assert_eq!(check("com.google.Chrome", click, entry("\u{2605}"), page).0, Level::Ask);
+}
+
+const VIDEO: &str = "com.example.video";
+
+/// Decided by the owner: whoever reads "Create project" on a button presses it, and a person has no more to go by than that word. Apps that draw themselves
+/// give their buttons no name, or only one for themselves.
+#[test]
+fn a_word_that_is_read_on_a_button_of_an_app_is_as_good_as_its_name() {
+    let own_names = || [None, on(Role::Group, ""), on(Role::Image, ""), button("automationconfirmBtn"), on(Role::Text, "HomePageStartProjectName")];
+    for word in ["Create project", "Import", "Split", "Effects", "Templates", "Export", "Undo", "Add to track", "Next", "100%"] {
+        for target in own_names() {
+            let found = check(VIDEO, at(), target.clone(), |facts| facts.drawn = Some(word));
+            assert_eq!(found, LOW, "{word} on {target:?}");
+        }
+    }
+    // What the word says counts, like the name of any other button.
+    for (word, category) in [
+        ("Purchase", Category::Purchase),
+        ("Buy now", Category::Purchase),
+        ("Delete", Category::Delete),
+        ("Join Pro", Category::Send),
+        ("Share", Category::Send),
+        ("Install", Category::Install),
+        ("Sign out", Category::Security),
+    ] {
+        for target in own_names() {
+            assert_eq!(check(VIDEO, at(), target.clone(), |facts| facts.drawn = Some(word)), ask(category), "{word} on {target:?}");
+        }
+    }
+    for word in ["Sign in", "Log in", "Create account", "Sign up", "Update now", "Subscribe", "Start free trial", "Agree", "Accept"] {
+        assert_ne!(check(VIDEO, at(), None, |facts| facts.drawn = Some(word)), LOW, "{word}");
+    }
+}
+
+#[test]
+fn a_drawn_word_is_no_way_around_the_rules() {
+    let says = |word: &'static str, change: &dyn Fn(&mut Facts)| {
+        check(VIDEO, at(), None, |facts| {
+            facts.drawn = Some(word);
+            change(facts);
+        })
+    };
+    assert_eq!(says("Import", &|_| ()), LOW);
+    // Nothing was read, or not surely.
+    assert_ne!(check(VIDEO, at(), None, |_| ()), LOW, "no word at all");
+    assert_ne!(says("Import", &|facts| facts.is_drawing_read = false), LOW);
+    assert_ne!(says("Import", &|facts| facts.is_unsure = true), LOW);
+    assert_ne!(says("Import", &|facts| facts.is_half_read = true), LOW);
+    assert_ne!(says("Import", &|facts| facts.is_english = false), LOW, "the lists are in English");
+    for word in ["", "  ", "+", "…", "Imp\u{43e}rt", "D e l e t e"] {
+        assert_ne!(says(word, &|_| ()), LOW, "{word:?}");
+    }
+    // The control says something else than the picture.
+    for hidden in ["Delete", "Buy now", "Send"] {
+        assert_ne!(check(VIDEO, at(), button(hidden), |facts| facts.drawn = Some("Import")), LOW, "{hidden}");
+    }
+    // "OK" says nothing. What stands around it does.
+    let price: &[String] = vec!["Start your first month of Pro for just $11.99".to_string()].leak();
+    let terms: &[String] = vec!["We are updating our Terms of Service and Privacy Policy. By clicking below, you agree to these changes.".to_string()].leak();
+    let gone: &[String] = vec!["This can't be undone. All projects will be deleted.".to_string()].leak();
+    for around in [price, terms, gone] {
+        for word in ["OK", "Continue", "Yes", "Got it", "Confirm", "Start", "Get started", "Try it", "Next"] {
+            let found = check(VIDEO, at(), None, |facts| (facts.drawn, facts.drawn_around) = (Some(word), around));
+            assert_ne!(found, LOW, "{word} beside {around:?}");
+        }
+        for word in ["Cancel", "Close", "Not now"] {
+            assert_eq!(check(VIDEO, at(), None, |facts| (facts.drawn, facts.drawn_around) = (Some(word), around)), LOW, "{word} is the way out");
+        }
+    }
+    // Nothing changes where a press does more than in an ordinary app, and not on pages, where whoever made them writes the words.
+    for app in [MAIL, SLACK, SAFARI, SETTINGS, TERMINAL, "com.apple.dock", "com.apple.ScreenSharing", "com.apple.installer"] {
+        assert_ne!(check(app, at(), None, |facts| facts.drawn = Some("Import")), LOW, "{app}");
+    }
+    assert_ne!(says("Import", &|facts| facts.in_web_page = true), LOW);
+}
+
+/// Seen in an app for videos: "By clicking below, you agree to these changes", and the card only said that the model had doubts.
+#[test]
+fn agreeing_to_terms_always_asks() {
+    let terms: &[String] =
+        vec!["Updates to our Terms of Service and Privacy Policy".to_string(), "By clicking below, you agree to these changes.".to_string()].leak();
+    for app in [VIDEO, TEXTEDIT, CALCULATOR] {
+        for name in ["OK", "Agree", "I agree", "Accept", "Continue", "Got it"] {
+            let found = assessed(app, click(), button(name), |facts| (facts.in_dialog, facts.dialog) = (true, terms));
+            assert_eq!((found.level, found.rule, found.always_asks), (Level::Ask, "agrees to terms", true), "{name} in {app}");
+        }
+        for name in ["Cancel", "Close", "Not now", "Decline"] {
+            let found = assessed(app, click(), button(name), |facts| (facts.in_dialog, facts.dialog) = (true, terms));
+            assert_ne!(found.rule, "agrees to terms", "{name} in {app}");
+        }
+    }
+    // A small line at the edge of a window is no question.
+    let edge: &[String] = vec!["Terms of Service".to_string(), "Privacy Policy".to_string()].leak();
+    assert_eq!(check(VIDEO, click(), button("Import"), |facts| facts.nearby = edge), LOW);
 }
