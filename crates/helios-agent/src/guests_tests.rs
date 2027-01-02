@@ -1654,8 +1654,9 @@ fn plain_lines_do_the_same_as_steps() {
     assert_eq!((value("Name").as_deref(), value("Town").as_deref()), (Some("Ada"), Some("Lisbon")), "{told}");
     assert_eq!(bench.pressed(), ["press next", "press more choices"], "{told}");
     assert!(told.contains("type Ada into Name: confirmed") && !told.contains("were not done"), "{told}");
-    // What is written into a line takes the place of what stood there. "in" and "on" mean the same, and both may stand on one line.
-    bench.call(1, "do", r#"{"lines":"type Rome in Town; type Bo on Name"}"#).unwrap();
+    // What is written into a line takes the place of what stood there. "in" and "on" mean the same.
+    bench.call(1, "do", r#"{"lines":"type Rome in Town\ntype Bo on Name"}"#).unwrap();
+    assert!(bench.call(1, "do", r#"{"lines":"type Ada in Town; type Bo on Name"}"#).unwrap_err().contains("its own line"));
     assert_eq!(value("Town").as_deref(), Some("Rome"));
     assert_eq!(value("Name").as_deref(), Some("Bo"));
     assert!(bench.asked().is_empty());

@@ -59,32 +59,36 @@ fn place(words: &str) -> Option<(u16, u16)> {
     }
 }
 
+const BEGIN: [&str; 15] = [
+    "click",
+    "double click",
+    "double-click",
+    "right click",
+    "right-click",
+    "hover",
+    "type",
+    "write",
+    "press",
+    "scroll",
+    "menu",
+    "drag",
+    "wait for",
+    "wait",
+    "look",
+];
+fn is_order(part: &str) -> bool {
+    BEGIN.iter().any(|begin| after(part.trim(), begin).is_some())
+}
+
 /// The single orders in what was written. Many models put several on one line with a semicolon between them. It separates only before another order, because
 /// a text that is typed may hold one. What is typed is often copied from somewhere, and somebody may have written an order into it. So within quotation marks
 /// nothing is separated, and after a text only the key that ends it, or whatever follows once its field was named.
 pub(super) fn orders(lines: &str) -> Vec<String> {
-    const BEGIN: [&str; 15] = [
-        "click",
-        "double click",
-        "double-click",
-        "right click",
-        "right-click",
-        "hover",
-        "type",
-        "write",
-        "press",
-        "scroll",
-        "menu",
-        "drag",
-        "wait for",
-        "wait",
-        "look",
-    ];
     let mut all: Vec<String> = vec![];
     for line in lines.lines() {
         let mut begins_new = true;
         for part in line.split(';') {
-            let is_order = BEGIN.iter().any(|begin| after(part.trim(), begin).is_some());
+            let is_order = is_order(part);
             let may_follow = |last: &str| {
                 let types = after(last, "type").or_else(|| after(last, "write"));
                 let is_open = last.matches('"').count() % 2 == 1;
@@ -120,6 +124,12 @@ impl Line {
             };
         }
         if let Some(text) = after(line, "type").or_else(|| after(line, "write")) {
+            // One text, or a text and an order after it? Nothing is guessed: typed by mistake it would stand in a field of somebody.
+            let mut parts = text.split(';');
+            let is_quoted = parts.next().is_some_and(|first| first.matches('"').count() % 2 == 1);
+            if !is_quoted && parts.any(is_order) {
+                return Err("Put each order on its own line, or the text in quotation marks: this could be one text or several orders.".into());
+            }
             return if text.is_empty() { Err("type needs the text, such as: type Ada into Name.".into()) } else { Ok(Self::Type(text.into())) };
         }
         if let Some(rest) = after(line, "press") {
@@ -438,6 +448,7 @@ mod tests {
             ("scroll", "up, down"),
             ("press", "press return"),
             ("clickety", "not understood"),
+            ("type a; click Send", "its own line"),
         ] {
             assert!(Line::read(line).unwrap_err().contains(says), "{line}: {:?}", Line::read(line));
         }
