@@ -336,6 +336,13 @@ fn desktop() -> PathBuf {
 /// `helios --wish MODEL FOLDER APP WISH…`: real wishes, one after the other, in an app that is open already, such as `com.apple.garageband10`. Only that app is
 /// used, and it stays open as it is. Cards get a yes unless they are about more than the work in the app itself. What was done stands in `talks.txt`, and what
 /// it looked like after each wish in a picture.
+/// Nobody agrees to terms, signs in, updates or joins anything for the owner of this computer while something is tried.
+fn is_for_the_owner(facts: &[String]) -> bool {
+    const WORDS: [&str; 12] = ["terms", "privacy", "policy", "agree", "license", "licence", "sign in", "log in", "update", "install", "join", "subscri"];
+    let all = facts.join(" ").to_lowercase();
+    WORDS.iter().any(|word| all.contains(word))
+}
+
 pub fn wish() -> Result<(), Box<dyn Error>> {
     let all: Vec<String> = std::env::args().skip(2).collect();
     let [model, folder, id, wishes @ ..] = &all[..] else { return Err("helios --wish MODEL FOLDER APP WISH…".into()) };
@@ -358,7 +365,10 @@ pub fn wish() -> Result<(), Box<dyn Error>> {
         let (line, is_fine) = match &card.asks {
             Asks::Approval(request) => {
                 let facts: Vec<_> = request.facts.iter().map(|fact| format!("{}: {}", fact.name, fact.value)).collect();
-                (format!("{} ({}) {}", request.title(), request.assessment.rule, facts.join("; ")), !request.takes_a_hand() && !request.assessment.always_asks)
+                (
+                    format!("{} ({}) {}", request.title(), request.assessment.rule, facts.join("; ")),
+                    !request.takes_a_hand() && !request.assessment.always_asks && !is_for_the_owner(&facts),
+                )
             }
             Asks::Question(question) => (question.text.clone(), false),
             Asks::Door { .. } => ("another program".into(), false),
